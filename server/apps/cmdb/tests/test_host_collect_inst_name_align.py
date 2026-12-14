@@ -12,7 +12,7 @@ class _Graph:
         self.rows = rows
         self.name_queries = []
 
-    def query_entity(self, _label, params):
+    def query_entity(self, _label, params, **kwargs):
         fields = {item["field"]: item for item in params}
         if "collect_task" in fields:
             task_id = str(fields["collect_task"]["value"])

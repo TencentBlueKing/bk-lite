@@ -16,15 +16,18 @@ from apps.monitor.models.monitor_metrics import Metric
 from apps.monitor.models.monitor_object import MonitorInstance, MonitorInstanceOrganization, MonitorObject, MonitorObjectType
 from apps.monitor.models.plugin import MonitorPlugin
 from apps.monitor.services.host_container_asset_ip import fill_missing_host_container_asset_ips
+from apps.monitor.services.list_asset_ip import present_list_asset_ips
 from apps.monitor.tasks.grouping_rule import sync_instance_and_group
+from apps.monitor.utils.alert_name_variables import summary_facts_with_model_ip
 from apps.monitor.utils.dimension import parse_instance_id
 from apps.monitor.utils.display_fields_metrics import display_field_key, extract_field_bindings, extract_metric_bindings
 from apps.monitor.utils.instance import list_reporting_status
-from apps.monitor.utils.last_sample import LAST_SAMPLE_LOOKBACK, last_sample_timestamp_query, last_sample_unix_seconds
+from apps.monitor.utils.last_sample import LAST_SAMPLE_LOOKBACK, last_sample_unix_seconds
 from apps.monitor.utils.victoriametrics_api import VictoriaMetricsAPI
 from apps.monitor.utils.vm_query_batch import run_unique_vm_queries
 
 DISPLAY_METRICS_VM_MAX_WORKERS = 2
+_PROMQL_IDENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 # 实例 status 映射短 TTL 缓存，缓解列表/轮询重复打 VM。
 _INSTANCE_STATUS_CACHE_TTL_SECONDS = 15.0
@@ -32,6 +35,14 @@ _INSTANCE_STATUS_CACHE_MAX = 128
 _instance_status_cache: dict[str, tuple[float, dict]] = {}
 # status 查询硬上限，避免无界 series 打爆 VM；已带 topk/bottomk/limitk 的查询不改写。
 STATUS_QUERY_MAX_SERIES = 10000
+
+
+def _restrict_chain_problems(queryset, chain_problem):
+    if not chain_problem:
+        return queryset
+    from apps.monitor.services.chain_status import restrict_queryset_to_chain_problems
+
+    return restrict_queryset_to_chain_problems(queryset)
 
 
 class MonitorObjectService:
@@ -88,6 +99,10 @@ class MonitorObjectService:
         if not metric:
             return {}
 
+        from apps.monitor.utils.script_series_isolation import isolate_status_timestamp_query
+
+        # 默认状态按原始样本时间排除脚本序列。脚本探测自己已带 collect_type，不会被改写。
+        metric = isolate_status_timestamp_query(metric)
         cache_key = hashlib.md5(f"{metric}|{','.join(instance_id_keys or [])}".encode("utf-8")).hexdigest()
         now = time.monotonic()
         cached = _instance_status_cache.get(cache_key)
@@ -96,7 +111,7 @@ class MonitorObjectService:
 
         from apps.monitor.services.metrics import Metrics
 
-        query = last_sample_timestamp_query(metric)
+        query = metric
         if not Metrics.query_already_limited(query):
             query = f"limitk({STATUS_QUERY_MAX_SERIES}, {query})"
 
@@ -129,6 +144,14 @@ class MonitorObjectService:
             _instance_status_cache.clear()
         _instance_status_cache[cache_key] = (now, instance_map)
         return instance_map
+
+    @staticmethod
+    def plugin_status_query_covers_identity(status_query, instance_id_keys) -> bool:
+        """插件 status_query 必须带出对象全部身份标签，才能用来过滤实例列表。"""
+        if not status_query or not instance_id_keys:
+            return False
+        labels = set(_PROMQL_IDENT_RE.findall(str(status_query)))
+        return all(str(key) in labels for key in instance_id_keys)
 
     @staticmethod
     def _safe_get_instances_by_metric(metric: str, instance_id_keys: list):
@@ -230,6 +253,8 @@ class MonitorObjectService:
         instance_ids=None,
         ordering=None,
         order="asc",
+        script_attach_candidates=False,
+        chain_problem=False,
     ):
         """获取监控对象实例"""
         from apps.monitor.services.instance_list_ordering import apply_ordering_to_instances, parse_ordering_params
@@ -268,27 +293,52 @@ class MonitorObjectService:
             monitor_object_id=monitor_obj.id,
         )
 
+        instance_id_keys = obj_metric_map.get("instance_id_keys") or []
         status_query = obj_metric_map.get("default_metric", "")
+        list_plugin = None
         if monitor_plugin_id:
             plugin = (
                 MonitorPlugin.objects.filter(
                     id=monitor_plugin_id,
                     monitor_object=monitor_object_id,
                 )
-                .only("id", "status_query")
+                .only("id", "status_query", "collect_type", "template_type", "template_id")
                 .first()
             )
             if not plugin:
                 return {"count": 0, "results": []}
-            if plugin.status_query:
+            from apps.monitor.services.script_attach import script_plugin_status_probe
+
+            list_plugin = plugin
+            script_probe = script_plugin_status_probe(plugin, instance_id_keys)
+            if script_probe:
+                status_query = script_probe
+            # 复合插件（K8S Cluster/Pod/Node）共用集群级 status_query。
+            # 派生对象身份键更长，硬套插件查询会拼出 ('cluster', None) 把列表洗空。
+            elif plugin.status_query and MonitorObjectService.plugin_status_query_covers_identity(
+                plugin.status_query,
+                instance_id_keys,
+            ):
                 status_query = plugin.status_query
+
+        if script_attach_candidates:
+            from apps.monitor.services.script_attach import exclude_script_only_instances
+
+            qs = exclude_script_only_instances(qs)
 
         instance_map = MonitorObjectService._safe_get_instances_by_metric(
             status_query,
-            obj_metric_map.get("instance_id_keys"),
+            instance_id_keys,
         )
-        if monitor_plugin_id:
-            qs = qs.filter(id__in=instance_map.keys())
+        if list_plugin is not None:
+            from apps.monitor.services.script_attach import plugin_filter_membership
+
+            script_membership = plugin_filter_membership(monitor_obj, list_plugin)
+            if script_membership is not None:
+                # 脚本只列出已挂上这份插件的实例。卸载后过期点不再占位。
+                qs = qs.filter(id__in=script_membership)
+            else:
+                qs = qs.filter(id__in=instance_map.keys())
 
         status_raw = None
         if isinstance(vm_params, dict):
@@ -299,6 +349,7 @@ class MonitorObjectService:
         from apps.monitor.services.monitor_instance import order_monitor_instances
 
         qs = order_monitor_instances(qs.distinct())
+        qs = _restrict_chain_problems(qs, chain_problem)
 
         count = qs.count()
         projected_qs = MonitorObjectService._project_instance_identity(qs)
@@ -309,6 +360,7 @@ class MonitorObjectService:
             # 排序阶段先用空 org_map 序列化，分页后再补组织。
             candidates = [MonitorObjectService._serialize_instance_list_item(obj, instance_map, {}) for obj in all_objs]
             fill_missing_host_container_asset_ips(candidates, monitor_obj.name)
+            present_list_asset_ips(candidates, monitor_obj.name)
             filled_out_key = apply_ordering_to_instances(
                 monitor_object_id,
                 obj_metric_map,
@@ -354,6 +406,7 @@ class MonitorObjectService:
             for obj in objs:
                 result.append(MonitorObjectService._serialize_instance_list_item(obj, instance_map, org_map))
             fill_missing_host_container_asset_ips(result, monitor_obj.name)
+            present_list_asset_ips(result, monitor_obj.name)
 
         if add_metrics and page_size != -1:
             MonitorObjectService._safe_fill_display_metrics(
@@ -364,6 +417,10 @@ class MonitorObjectService:
             )
 
         MonitorObjectService.add_attr(result, visible_organization_ids)
+        if script_attach_candidates:
+            from apps.monitor.services.script_attach import fill_script_attach_collector_nodes
+
+            fill_script_attach_collector_nodes(result, visible_organization_ids)
 
         return dict(count=count, results=result)
 
@@ -381,6 +438,9 @@ class MonitorObjectService:
             query_parts.append(f'{key}=~"{values}"')
 
         query = metric_obj.query.replace("__$labels__", f"{', '.join(query_parts)}")
+        from apps.monitor.utils.script_series_isolation import isolate_metric_query
+
+        query = isolate_metric_query(query, metric_obj)
         vm_api = VictoriaMetricsAPI()
         metrics = vm_api.query(query)
         metric_results = metrics.get("data", {}).get("result", [])
@@ -461,12 +521,17 @@ class MonitorObjectService:
     def _build_field_query(metric_obj, labels_str):
         """按实例标签过滤条件拼出字段展示列的取数查询。"""
         query_template = (getattr(metric_obj, "query", "") or "").strip()
+        from apps.monitor.utils.script_series_isolation import isolate_metric_query
+
         if "__$labels__" in query_template:
-            return query_template.replace("__$labels__", labels_str)
-        metric_name = (getattr(metric_obj, "name", "") or "").strip()
-        if metric_name:
-            return f"{metric_name}{{{labels_str}}}" if labels_str else metric_name
-        return query_template
+            built = query_template.replace("__$labels__", labels_str)
+        else:
+            metric_name = (getattr(metric_obj, "name", "") or "").strip()
+            if metric_name:
+                built = f"{metric_name}{{{labels_str}}}" if labels_str else metric_name
+            else:
+                built = query_template
+        return isolate_metric_query(built, metric_obj)
 
     @staticmethod
     def query_field_label_values(metric_obj, field):
@@ -631,8 +696,11 @@ class MonitorObjectService:
             supplementary = obj_metric_map.get("supplementary_indicators", [])
             if not supplementary:
                 return
-            for metric_obj in Metric.objects.filter(monitor_object_id=monitor_object_id, name__in=supplementary):
-                if metric_obj.name in skip_out_keys:
+            from apps.monitor.services.script_attach import is_script_plugin
+
+            for metric_obj in Metric.objects.filter(monitor_object_id=monitor_object_id, name__in=supplementary).select_related("monitor_plugin"):
+                # 只按名字取数的旧路径不取脚本指标，同名时不让脚本值盖掉原生列。
+                if metric_obj.name in skip_out_keys or is_script_plugin(metric_obj.monitor_plugin):
                     continue
                 value_map = MonitorObjectService._query_metric_values(metric_obj, result)
                 for instance in result:
@@ -654,6 +722,8 @@ class MonitorObjectService:
         MonitorObjectService._merge_reported_plugin_coverage(monitor_object_id, result, instance_plugin_map, needed_plugins=needed_plugins)
 
         # 同名指标可能分属多个插件,按 (plugin, name) 精确取;另留 name 兜底给遗留无 plugin 的绑定
+        from apps.monitor.services.script_attach import is_script_plugin
+
         metric_by_plugin = {}
         metric_by_name = {}
         for metric_obj in Metric.objects.filter(
@@ -662,7 +732,9 @@ class MonitorObjectService:
         ).select_related("monitor_plugin"):
             plugin_name = metric_obj.monitor_plugin.name if metric_obj.monitor_plugin_id else ""
             metric_by_plugin[(plugin_name, metric_obj.name)] = metric_obj
-            metric_by_name.setdefault(metric_obj.name, metric_obj)
+            # 没写插件的旧绑定只认原生指标。脚本指标要显式绑定到脚本插件。
+            if not is_script_plugin(metric_obj.monitor_plugin):
+                metric_by_name.setdefault(metric_obj.name, metric_obj)
 
         # 先把每个绑定解析成 (plugin, metric, metric_obj, eligible)
         resolved = []
@@ -687,7 +759,9 @@ class MonitorObjectService:
         groups = {}
         for item in resolved:
             metric_obj = item[2]
-            group_key = (metric_obj.query, tuple(metric_obj.instance_id_keys))
+            # 原生插件查询相同就合并成一次。脚本指标按插件收窄，各自单独查。
+            script_plugin_id = metric_obj.monitor_plugin_id if is_script_plugin(metric_obj.monitor_plugin) else None
+            group_key = (script_plugin_id, metric_obj.query, tuple(metric_obj.instance_id_keys))
             groups.setdefault(group_key, []).append(item)
 
         for items in groups.values():
@@ -729,7 +803,7 @@ class MonitorObjectService:
             "time": instance_map.get(obj.id, {}).get("time", ""),
             "cloud_region_id": obj.cloud_region_id,
             "ip": obj.ip,
-            "summary_facts": obj.summary_facts,
+            "summary_facts": summary_facts_with_model_ip(obj.summary_facts, obj.ip),
             "fallback_sampling_rate": obj.fallback_sampling_rate,
             "node_id": obj.node_id or "",
             "cmdb_id": obj.cmdb_id or "",

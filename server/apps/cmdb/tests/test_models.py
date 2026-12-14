@@ -212,7 +212,7 @@ def test_collect_model_save_encrypts_credential(monkeypatch):
     # mock 凭据字段列表，避免依赖图数据库
     monkeypatch.setattr(
         "apps.cmdb.models.collect_model.get_collect_model_passwords",
-        lambda collect_model_id, driver_type: ["password"],
+        lambda collect_model_id, driver_type, task_type: ["password"],
     )
     m = CollectModels.objects.create(
         name="t",

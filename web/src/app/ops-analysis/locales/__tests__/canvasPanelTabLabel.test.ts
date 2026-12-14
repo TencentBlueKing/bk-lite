@@ -9,7 +9,7 @@ const readLocale = (locale: 'en' | 'zh') =>
 
 const sourceFiles = (dir: string, out: string[] = []): string[] => {
   for (const entry of readdirSync(dir)) {
-    if (entry === '__tests__') {
+    if (entry === '__tests__' || entry === 'node_modules') {
       continue;
     }
     const path = join(dir, entry);
@@ -55,7 +55,7 @@ test('canvas panel tab is 画布 / Canvases and directory copy stays put', () =>
 
   assert.equal(hits.length, 1);
   assert.equal(hits[0].count, 1);
-  assert.match(hits[0].path, /components\/sidebar\.tsx$/);
+  assert.match(hits[0].path, /components[/\\]sidebar\.tsx$/);
   assert.match(
     hits[0].text,
     /label: t\('opsCarousel\.directory'\), value: 'directory'/,

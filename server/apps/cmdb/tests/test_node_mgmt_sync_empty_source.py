@@ -52,6 +52,7 @@ def _patch_sync_boundaries(mocker, *, raw_nodes, patch_ensure=True, patch_reconc
             "update_data": [],
             "errors": [],
             "changed_instance_ids": [],
+            "changed_fields": {},
         },
     )
     if patch_reconcile:

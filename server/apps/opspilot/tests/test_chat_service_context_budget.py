@@ -7,7 +7,7 @@ from apps.opspilot.models.model_provider_mgmt import LLMModel, ModelVendor
 from apps.opspilot.services.chat_attachment_service import attachment_token_budget, render_document
 from apps.opspilot.services.chat_service import ChatService
 
-pytestmark = pytest.mark.django_db
+pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("deterministic_tokenizer")]
 
 
 def _vendor():
@@ -35,6 +35,19 @@ def _kwargs(history):
         "enable_suggest": False,
         "enable_query_rewrite": False,
     }
+
+
+def test_format_chat_server_kwargs_keeps_the_editing_dashboard_id():
+    model = LLMModel.objects.create(name="chat-edit-id", vendor=_vendor(), model="gpt-4", context_window_tokens=200_000)
+    kwargs = _kwargs([])
+    kwargs["skill_type"] = SkillTypeChoices.BASIC_TOOL
+    kwargs["editing_dashboard_id"] = 7
+    kwargs["dashboard_canvas"] = {"widgets": [], "groups": []}
+
+    chat_kwargs, _, _ = ChatService.format_chat_server_kwargs(kwargs, model)
+
+    assert chat_kwargs["extra_config"]["editing_dashboard_id"] == 7
+    assert chat_kwargs["extra_config"]["dashboard_canvas"] == {"widgets": [], "groups": []}
 
 
 def test_format_chat_server_kwargs_injects_derived_budget_and_keeps_count_window():
@@ -87,6 +100,7 @@ def test_non_knowledge_chat_always_includes_attachment_tool():
 
     names = [item.get("name") for item in chat_kwargs["tools_servers"]]
     assert names.count("attachment_file") == 1
+    assert names.count("current_time") == 1
     assert "【附件生成】" in chat_kwargs["system_message_prompt"]
     assert "附件生成强制规则" not in chat_kwargs["system_message_prompt"]
 
@@ -96,18 +110,20 @@ def test_knowledge_chat_does_not_include_attachment_tool():
 
     chat_kwargs, _, _ = ChatService.format_chat_server_kwargs(_kwargs([]), model)
 
-    assert not chat_kwargs.get("tools_servers")
+    names = [item.get("name") for item in chat_kwargs.get("tools_servers") or []]
+    assert names == ["current_time"]
+    assert "【当前时间】" in chat_kwargs["system_message_prompt"]
     assert "【附件生成】" not in chat_kwargs["system_message_prompt"]
 
 
-def test_format_chat_server_kwargs_passes_run_model_call_limit():
+def test_format_chat_server_kwargs_ignores_legacy_run_model_call_limit():
     model = LLMModel.objects.create(name="chat-call-limit", vendor=_vendor(), model="gpt-4", context_window_tokens=8_000)
     kwargs = _kwargs([])
     kwargs["run_model_call_limit"] = 6
 
     chat_kwargs, _, _ = ChatService.format_chat_server_kwargs(kwargs, model)
 
-    assert chat_kwargs["run_model_call_limit"] == 6
+    assert "run_model_call_limit" not in chat_kwargs
 
 
 def test_file_injection_truncates_inside_knowledge_budget_and_keeps_derived_budget():

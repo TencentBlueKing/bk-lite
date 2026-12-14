@@ -26,6 +26,7 @@ import type { ElasticsearchInstanceFormValue } from '@/app/opspilot/components/s
 import type { JenkinsInstanceFormValue } from '@/app/opspilot/components/skill/jenkinsToolEditor';
 import type { KubernetesInstanceFormValue } from '@/app/opspilot/components/skill/kubernetesToolEditor';
 import type { ActiveDirectoryInstanceFormValue } from '@/app/opspilot/components/skill/activeDirectoryToolEditor';
+import { selectableLlmModels } from '@/app/opspilot/utils/modelOption';
 
 export const useSkillApi = () => {
   const { get, post, patch, del, put } = useApiClient();
@@ -59,7 +60,11 @@ export const useSkillApi = () => {
   };
 
   const fetchLlmModels = async (): Promise<LlmModel[]> => {
-    return get('/opspilot/model_provider_mgmt/llm_model/', { params: { enabled: 1 } });
+    const rows = await get('/opspilot/model_provider_mgmt/llm_model/', { params: { enabled: 1 } });
+    if (!Array.isArray(rows)) {
+      return rows;
+    }
+    return selectableLlmModels(rows);
   };
 
   const saveSkillDetail = async (id: string | null, payload: SkillDetailPayload): Promise<void> => {
@@ -72,6 +77,13 @@ export const useSkillApi = () => {
 
   const fetchTimeseriesPredictServings = async (): Promise<{ id: number; name: string }[]> => {
     const res = await get('/opspilot/model_provider_mgmt/skill_tools/timeseries_predict_servings/');
+    const payload = res?.data ?? res;
+    const items = Array.isArray(payload?.items) ? payload.items : [];
+    return items.map((item: { id: number; name: string }) => ({ id: item.id, name: item.name }));
+  };
+
+  const fetchLogClusteringServings = async (): Promise<{ id: number; name: string }[]> => {
+    const res = await get('/opspilot/model_provider_mgmt/skill_tools/log_clustering_servings/');
     const payload = res?.data ?? res;
     const items = Array.isArray(payload?.items) ? payload.items : [];
     return items.map((item: { id: number; name: string }) => ({ id: item.id, name: item.name }));
@@ -161,6 +173,24 @@ export const useSkillApi = () => {
     return (res?.data ?? res) as any[];
   };
 
+  const fetchSkillChannelAccountAssociationOptions = async (params: {
+    channel_type: string;
+    corp_id?: string;
+    agent_id?: string;
+    app_id?: string;
+    client_id?: string;
+  }) => {
+    const res = await get('/opspilot/model_provider_mgmt/skill_channel/account_association_options/', {
+      params,
+    });
+    return (res?.data ?? res) as Array<{
+      id: number;
+      name: string;
+      integration_instance_id: number;
+      integration_instance_name: string;
+    }>;
+  };
+
   const createSkillChannel = async (payload: Record<string, any>) => {
     const res = await post('/opspilot/model_provider_mgmt/skill_channel/', payload);
     return res?.data ?? res;
@@ -228,9 +258,28 @@ export const useSkillApi = () => {
     };
   };
 
-  const fetchAdminSkillSessionMessages = async (sessionId: string) => {
+  const exportAgent = async (id: string | number): Promise<Blob> => {
+    return get(`/opspilot/model_provider_mgmt/llm/${id}/export/`, {
+      responseType: 'blob',
+      suppressErrorNotification: true,
+    });
+  };
+
+  const importAgent = async (file: File): Promise<{ id: number; name: string; notes: string[] }> => {
+    const form = new FormData();
+    form.append('file', file);
+    // 客户端默认 Content-Type 是 application/json。axios 1.19 会因此把 FormData
+    // 收成 {"file":{}}，服务端拿不到 ZIP。必须改成 multipart，和技能包导入一致。
+    return post('/opspilot/model_provider_mgmt/llm/import_agent/', form, {
+      headers: {
+        'Content-Type': 'multipart/form-data',
+      },
+    });
+  };
+
+  const fetchAdminSkillSessionMessages = async (sessionId: string, messageId?: number) => {
     const res = await get('/opspilot/model_provider_mgmt/skill_channel/admin_conversation_messages/', {
-      params: { session_id: sessionId },
+      params: { session_id: sessionId, message_id: messageId },
     });
     const payload = res?.data ?? res;
     if (Array.isArray(payload)) {
@@ -243,6 +292,8 @@ export const useSkillApi = () => {
     fetchInvocationLogs,
     fetchSkill,
     fetchSkillDetail,
+    exportAgent,
+    importAgent,
     updateRule,
     createRule,
     fetchRules,
@@ -251,6 +302,7 @@ export const useSkillApi = () => {
     saveSkillDetail,
     fetchSkillTools,
     fetchTimeseriesPredictServings,
+    fetchLogClusteringServings,
     testRedisConnection,
     testMysqlConnection,
     testOracleConnection,
@@ -268,6 +320,7 @@ export const useSkillApi = () => {
     updateSkillPackage,
     deleteSkillPackage,
     fetchSkillChannels,
+    fetchSkillChannelAccountAssociationOptions,
     createSkillChannel,
     updateSkillChannel,
     setSkillChannelEnabled,

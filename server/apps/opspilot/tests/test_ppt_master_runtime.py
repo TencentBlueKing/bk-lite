@@ -21,6 +21,7 @@ from apps.opspilot.services.ppt_master_runtime import (
     attachment_filename,
     begin_ppt_run,
     conversation_workspace,
+    execution_guidance,
     inspect_ppt_run,
     message_continues_ppt,
     ppt_probe_reason,
@@ -31,11 +32,12 @@ from apps.opspilot.services.ppt_master_runtime import (
     repair_svg_markup,
     session_id_from_request,
     settle_ppt_export,
+    turn_uses_ppt,
 )
 from apps.opspilot.services.skill_channel_chat_service import delete_skill_session
 from apps.opspilot.services.skill_package.builtin_seed import seed_builtin_skill_package
 from apps.opspilot.services.skill_package.materializer import materialize_skill_package
-from apps.opspilot.services.skill_package.runtime import select_skill_packages_for_message
+from apps.opspilot.services.skill_package.runtime import build_skill_package_prompt, prefer_external_skill_packages, select_skill_packages_for_message
 
 pytestmark = pytest.mark.django_db
 
@@ -305,6 +307,14 @@ def test_execution_guidance_blocks_pdf_and_unsupported_routes():
     assert "attribution_guard.py" in text
     assert "svg_to_pptx.py" in text
     assert "/ppt-workspace" in text
+    mixed = DeepAgentAssemblyMixin._skill_only_step_guidance(
+        [{"package_id": "ppt-master"}, {"package_id": "slack-gif"}],
+        ppt_workspace="",
+    )
+    assert "文件只写这个目录" not in mixed
+    assert "/skills/slack-gif/scripts/" in mixed
+    virtual = execution_guidance("/ppt-workspace")
+    assert "目录名时间戳是 ppt-workspace" not in virtual
     assert "read_file /skills/ppt-master/SKILL.md" in text
 
 
@@ -378,13 +388,14 @@ def test_release_svg_quality_gate_skips_unparseable_svg(tmp_path):
 
 def test_publish_records_download_event(tmp_path, monkeypatch):
     monkeypatch.setenv("OPSPILOT_PPT_TMP_ROOT", str(tmp_path))
-    request = SimpleNamespace(extra_config={"execution_id": "exec-ppt"}, thread_id="thread-ppt")
+    request = SimpleNamespace(extra_config={"execution_id": "exec-ppt", "flow_id": "workflow-7", "node_id": "report"}, thread_id="thread-ppt")
     run = begin_ppt_run(request)
     export_dir = run / "projects" / "demo" / "exports"
     export_dir.mkdir(parents=True)
     (export_dir / "demo.pptx").write_bytes(b"PK-fake-pptx")
 
     def _create(**kwargs):
+        assert (kwargs["flow_id"], kwargs["source_node_id"]) == ("workflow-7", "report")
         return SimpleNamespace(id=7, **kwargs)
 
     monkeypatch.setattr(
@@ -427,6 +438,26 @@ def test_short_confirmation_stays_on_ppt_master():
     assert message_continues_ppt("请继续") is False
     assert message_continues_ppt("帮我写个广州美食介绍的ppt") is False
     assert message_continues_ppt("你好") is False
+    gif = "请用 Slack GIF 技能做一张 128×128 的表情动图"
+    slides = "做一份 PPT"
+    external = {"package_id": "slack-gif", "name": "Slack GIF", "triggers": ["gif", "表情", "技能"]}
+    builtin = {"package_id": "ppt-master", "name": "ppt-master", "triggers": ["ppt", "幻灯片", "技能"]}
+    both = [builtin, external]
+    assert [item["package_id"] for item in select_skill_packages_for_message(both, gif)] == ["slack-gif"]
+    assert [item["package_id"] for item in select_skill_packages_for_message(both, slides)] == ["ppt-master"]
+    assert [item["package_id"] for item in prefer_external_skill_packages(both, "画一个从左滚到右的圆")] == ["slack-gif"]
+    assert turn_uses_ppt(both, gif) is False
+    assert turn_uses_ppt(both, slides) is False
+    assert turn_uses_ppt([builtin], slides) is True
+    assert turn_uses_ppt([external], gif) is False
+    prompt, matched = build_skill_package_prompt(base_prompt="", skill_packages=both, user_message=gif)
+    assert [item["package_id"] for item in matched] == ["slack-gif"]
+    assert "Slack GIF" in prompt
+    assert "ppt-master" not in prompt
+    slides_prompt, slides_matched = build_skill_package_prompt(base_prompt="", skill_packages=both, user_message=slides)
+    assert [item["package_id"] for item in slides_matched] == ["ppt-master"]
+    assert "ppt-master" in slides_prompt
+    assert "Slack GIF" not in slides_prompt
 
 
 def test_ppt_master_requirements_are_not_pip_installed(tmp_path, monkeypatch):

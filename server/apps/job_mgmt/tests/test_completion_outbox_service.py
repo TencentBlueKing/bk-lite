@@ -69,17 +69,18 @@ def _terminal_execution(callback_type=CallbackType.BOTH):
 
 
 @pytest.mark.django_db
-def test_0014_schema_allows_0013_worker_to_insert_execution():
-    """维护窗口或紧急回滚期间，旧模型 INSERT 不能被新增字段阻断。"""
-    old_apps = MigrationLoader(connection).project_state([("job_mgmt", "0013_dangerous_builtin_metadata")]).apps
+def test_current_schema_allows_previous_worker_to_insert_execution():
+    """当前 schema 下，上一版模型仍可写入执行记录。"""
+    old_apps = MigrationLoader(connection).project_state([("job_mgmt", "0016_jobexecution_enforce_scheduled_team_boundary")]).apps
     OldJobExecution = old_apps.get_model("job_mgmt", "JobExecution")
 
     old_execution = OldJobExecution.objects.create(name="old-worker", job_type=JobType.SCRIPT)
 
     current_execution = JobExecution.objects.get(pk=old_execution.pk)
-    assert current_execution.terminal_source is None
-    assert current_execution.playbook_temp_file_key is None
+    assert current_execution.terminal_source == ""
+    assert current_execution.playbook_temp_file_key == ""
     assert current_execution.cancel_finalize_at is None
+    assert current_execution.enforce_scheduled_team_boundary is False
 
 
 @pytest.mark.django_db

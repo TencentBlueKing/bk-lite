@@ -239,12 +239,24 @@ const Information: React.FC<InformationProps> = ({
               : '--'}
           </Descriptions.Item>
         )}
-        <Descriptions.Item label={t('monitor.events.notify')}>
+        <Descriptions.Item label={t('monitor.events.noticeSetting')}>
           {t(
             `monitor.events.${
               formData.policy?.notice ? 'notified' : 'unnotified'
             }`
           )}
+        </Descriptions.Item>
+        <Descriptions.Item label={t('monitor.events.noticeResult')}>
+          {Array.isArray(formData.notice_result?.channels) && formData.notice_result.channels.length
+            ? formData.notice_result.channels.map((channel: { channel_id?: number; name?: string; status?: string; next_step?: string; message?: string }) => (
+              <div key={String(channel.channel_id || channel.name)} className="text-[var(--color-text-1)]">
+                {channel.name || '--'} ·{' '}
+                {channel.status ? t(`monitor.events.noticeChannelStatus.${channel.status}`) : '--'}
+                {channel.next_step ? ` · ${channel.next_step}` : ''}
+                {channel.message ? ` · ${channel.message}` : ''}
+              </div>
+            ))
+            : '--'}
         </Descriptions.Item>
         <Descriptions.Item label={t('monitor.events.handler')}>
           {formatAlertHandlers(formData.handlers, formData.handlers_display, userList)}

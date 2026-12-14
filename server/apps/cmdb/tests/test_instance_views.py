@@ -677,8 +677,8 @@ def test_association_instance_list_ok(superuser, monkeypatch):
 def test_instance_association_ok(superuser, monkeypatch):
     monkeypatch.setattr(f"{VIEWS}.InstanceManage.query_entity_by_uuid", lambda pk: {"_id": 5, "organization": [1]})
     monkeypatch.setattr(
-        f"{VIEWS}.InstanceManage.instance_association_instance_list_by_uuid",
-        lambda model_id, inst_uuid, **kwargs: [{"inst_list": [{"_id": 9, "inst_uuid": U(9)}]}],
+        f"{VIEWS}.InstanceManage.instance_association_by_uuid",
+        lambda model_id, inst_uuid, **kwargs: [{"_id": 9, "src_inst_uuid": inst_uuid, "dst_inst_uuid": U(9)}],
     )
     request = _req("get", superuser)
     response = _call({"get": "instance_association"}, request, model_id="host", inst_uuid=U(5))

@@ -41,7 +41,7 @@ class FakeExecutor:
             raise self.test_connection_error
         self.test_connection_calls.append(connection_config)
 
-    def preview(self, connection_config, query_config, limit=100):
+    def preview(self, connection_config, query_config, limit=100, **kwargs):
         self.preview_calls.append(
             {
                 "connection_config": connection_config,

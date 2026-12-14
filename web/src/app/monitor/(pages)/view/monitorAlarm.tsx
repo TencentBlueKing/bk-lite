@@ -331,7 +331,7 @@ const Alert: React.FC<ViewModalProps> = ({
       </div>
       <div className={fillContainer ? 'min-h-0 flex-1' : ''}>
         <CustomTable
-          scroll={fillContainer ? { x: 890 } : { y: 'calc(100vh - 420px)', x: 890 }}
+          scroll={fillContainer ? { x: 890 } : { y: 'calc(100vh - 401px)', x: 890 }}
           columns={columns}
           dataSource={tableData}
           pagination={pagination}

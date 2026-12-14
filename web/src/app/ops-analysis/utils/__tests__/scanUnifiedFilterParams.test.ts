@@ -3,6 +3,7 @@ import type { DatasourceItem, InputControlConfig } from '@/app/ops-analysis/type
 import type { UnifiedFilterDefinition } from '@/app/ops-analysis/types/dashBoard';
 import { processDataSourceParams } from '@/app/ops-analysis/utils/widgetDataTransform';
 import { scanDataSourceFilterParams } from '@/app/ops-analysis/utils/scanUnifiedFilterParams';
+import { toComposedValueConfig } from '@/app/ops-analysis/composedLineBar/config';
 
 const roomSource = (restApi = 'cmdb/get_room_list'): InputControlConfig => ({
   control: 'select',
@@ -217,5 +218,58 @@ describe('scan unified filter params', () => {
       filterDefinitions: definitions,
     });
     expect(params.server_room_id).toBe('room-b');
+  });
+
+  it('scans both data sources stored inside a composed chart', () => {
+    const saved = toComposedValueConfig({
+      sources: [
+        {
+          chartType: 'line',
+          dataSource: 11,
+          dimensionField: 'day',
+          valueField: 'n',
+          mergeTitle: '甲',
+          x: 0,
+          y: 0,
+          w: 4,
+          h: 4,
+          groupId: null,
+        },
+        {
+          chartType: 'bar',
+          dataSource: 22,
+          dimensionField: 'day',
+          valueField: 'n',
+          mergeTitle: '乙',
+          x: 4,
+          y: 0,
+          w: 4,
+          h: 4,
+          groupId: null,
+        },
+      ],
+    });
+    expect(saved.ok).toBe(true);
+    if (!saved.ok) return;
+    const scanned = scanDataSourceFilterParams(
+      [{ valueConfig: saved.valueConfig }],
+      [
+        source(11, '甲源', [{
+          name: 'region',
+          alias_name: '区域',
+          type: 'string',
+          filterType: 'filter',
+          value: null,
+        }]),
+        source(22, '乙源', [{
+          name: 'room',
+          alias_name: '机房',
+          type: 'string',
+          filterType: 'filter',
+          value: null,
+        }]),
+      ],
+    );
+    expect(scanned.map((item) => item.suggestedName).sort()).toEqual(['区域', '机房']);
   });
 });

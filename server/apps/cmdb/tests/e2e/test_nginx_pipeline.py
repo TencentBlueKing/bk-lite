@@ -18,7 +18,6 @@ import pytest
 
 from apps.cmdb.tests.e2e import pipeline
 
-
 # ============================================================================
 # 段 1: 采集脚本原始输出契约
 # ============================================================================
@@ -65,8 +64,7 @@ def test_nginx_pipeline_end_to_end(load_fixture, load_schema, monkeypatch):
     # 字段值对齐预期(end_to_end 用 01_raw_collector.json → 10.0.0.21 raw)
     actual = nginx_instances[0]
     for field, expected_value in expected["expected_instance_subset_end_to_end"].items():
-        assert actual.get(field) == expected_value, \
-            f"end_to_end 字段 {field}：期望 {expected_value!r}，实际 {actual.get(field)!r}"
+        assert actual.get(field) == expected_value, f"end_to_end 字段 {field}：期望 {expected_value!r}，实际 {actual.get(field)!r}"
 
 
 # ============================================================================
@@ -137,7 +135,5 @@ def test_nginx_pipeline_fixture_driven(monkeypatch, load_fixture, load_schema):
         got = inst.get(field)
         assert got == want, f"fixture_driven 字段 {field}：期望 {want!r}，实际 {got!r}"
 
-    # inst_name 规则 {ip}-{model_id}-{port} 兜底校验
-    port = raw_items.get("listen_port") or raw_items.get("port")
-    assert inst["inst_name"] == f"{ip_addr}-nginx-{port}", \
-        f"inst_name 规则违反：{inst['inst_name']}"
+    # inst_name 规则 {ip}-{model_id}，监听口不进实例名
+    assert inst["inst_name"] == f"{ip_addr}-nginx", f"inst_name 规则违反：{inst['inst_name']}"

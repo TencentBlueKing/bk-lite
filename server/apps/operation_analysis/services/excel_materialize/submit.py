@@ -9,7 +9,8 @@ from django.db import transaction
 
 from apps.core.logger import operation_analysis_logger as logger
 from apps.operation_analysis.models.excel_materialization_models import ExcelMaterializationSlot
-from apps.operation_analysis.services.excel_materialize.materializer import ExcelMaterializer, script_hash
+from apps.operation_analysis.services.excel_materialize.materializer import ExcelMaterializer, query_hash
+from apps.operation_analysis.services.transform.config import TransformConfigError, prepare_transform_config
 from apps.operation_analysis.services.user_messages import oa_message
 
 
@@ -22,11 +23,13 @@ def submit_excel_candidate(
     schedule: bool = True,
 ) -> ExcelMaterializationSlot:
     """持久化原文件为新候选并递增 generation。默认 on_commit 投递 Celery。"""
-    transform_config = transform_config if isinstance(transform_config, dict) else (datasource.transform_config or {})
-    enabled = bool(transform_config.get("enabled"))
-    script = transform_config.get("script") if isinstance(transform_config.get("script"), str) else ""
-    if enabled and not script.strip():
-        raise ValueError(oa_message("messages.excel_script_required", "启用转换时 script 不能为空"))
+    incoming = transform_config if isinstance(transform_config, dict) else (datasource.transform_config or {})
+    try:
+        prepared = prepare_transform_config(incoming, datasource.source_type)
+    except TransformConfigError as exc:
+        raise ValueError(exc.message) from exc
+    enabled = bool(prepared.get("enabled"))
+    query = prepared.get("query") if isinstance(prepared.get("query"), str) else ""
 
     filename = getattr(uploaded_file, "name", "") or "upload.xlsx"
     if not str(filename).lower().endswith(".xlsx"):
@@ -44,8 +47,10 @@ def submit_excel_candidate(
                 status=ExcelMaterializationSlot.STATUS_PENDING,
                 source_filename=filename,
                 transform_enabled=enabled,
-                script_snapshot=script if enabled else "",
-                script_hash=script_hash(script) if enabled else "",
+                script_snapshot="",
+                script_hash="",
+                query_snapshot=query if enabled else "",
+                query_hash=query_hash(query) if enabled else "",
             )
             slot.source_file.save(filename, uploaded_file, save=False)
             slot.save()

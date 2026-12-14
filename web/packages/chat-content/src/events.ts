@@ -10,8 +10,27 @@ import type {
   ReportFileDownload,
   SkillViewItem,
   WikiCitation,
+  WikiMaterialWrite,
+  JobFollowupCheckFailure,
 } from "./types";
 import { normalizeUserChoiceOptions } from "./userChoiceOptions";
+import { parseJobOutput, type JobOutputValue } from "./jobOutput";
+
+const jobTaskStatuses = [
+  "not_submitted", "failed", "verification_failed", "verified", "partial", "unconfirmed", "cancelled",
+] as const;
+
+export interface JobTaskOutcome {
+  status: typeof jobTaskStatuses[number];
+  task_id?: number;
+  reason?: string;
+}
+
+export interface JobSubmitted {
+  task_id: number;
+  received_at: number;
+  tool_call_id?: string;
+}
 
 export interface ChatContentState {
   agentStepProgress?: AgentStepProgressData[];
@@ -25,7 +44,16 @@ export interface ChatContentState {
   repairCommands?: RepairCommands[];
   skillViews?: SkillViewItem[];
   wikiCitations?: WikiCitation[];
+  wikiMaterialWrites?: WikiMaterialWrite[];
+  jobOutputs?: JobOutputValue[];
+  jobSubmitted?: JobSubmitted;
+  jobFollowupFailures?: JobFollowupCheckFailure[];
+  jobTaskOutcome?: JobTaskOutcome;
 }
+export const JOB_FOLLOWUP_CHECK_FAILED_EVENT = "job_followup_check_failed";
+export const JOB_TASK_OUTCOME_EVENT = "job_task_outcome";
+export const JOB_SUBMITTED_EVENT = "job_submitted";
+
 const names = new Set([
   "agent_step_progress",
   "sub_agent_progress",
@@ -41,6 +69,11 @@ const names = new Set([
   "repair_commands",
   "skill_view",
   "wiki_citations",
+  "wiki_material_write",
+  "job_script_output",
+  JOB_SUBMITTED_EVENT,
+  JOB_FOLLOWUP_CHECK_FAILED_EVENT,
+  JOB_TASK_OUTCOME_EVENT,
 ]);
 export const isChatContentEvent = (name: string) => names.has(name);
 const record = (value: unknown): Record<string, any> | null => {
@@ -79,6 +112,50 @@ export function applyChatContentEvent(
       typeof value.received_at === "number" ? value.received_at : receivedAt,
   };
   switch (name) {
+    case JOB_SUBMITTED_EVENT: {
+      const { task_id, tool_call_id }: Record<string, unknown> = value;
+      if (typeof task_id !== "number" || !Number.isSafeInteger(task_id) || task_id <= 0) return state;
+      if (state.jobSubmitted?.task_id === task_id) return state;
+      return {
+        ...state,
+        jobSubmitted: {
+          task_id,
+          received_at: receivedAt,
+          ...(typeof tool_call_id === "string" && tool_call_id.trim() ? { tool_call_id } : {}),
+        },
+      };
+    }
+    case "job_script_output": {
+      const output = parseJobOutput(value);
+      if (!output) return state;
+      return { ...state, jobOutputs: upsert(state.jobOutputs, output, "task_id") };
+    }
+    case JOB_FOLLOWUP_CHECK_FAILED_EVENT: {
+      const { task_id, attempt, stage, reason }: Record<string, unknown> = value;
+      if (
+        typeof task_id !== "number" || !Number.isSafeInteger(task_id) || task_id <= 0 ||
+        typeof attempt !== "number" || !Number.isSafeInteger(attempt) || attempt <= 0 ||
+        (stage !== "drafting" && stage !== "validation" && stage !== "reviewing") ||
+        typeof reason !== "string" || !reason.trim()
+      ) return state;
+      const failures = state.jobFollowupFailures || [];
+      if (failures.some(item => item.task_id === task_id && item.attempt === attempt)) return state;
+      return { ...state, jobFollowupFailures: [...failures, { task_id, attempt, stage, reason }] };
+    }
+    case JOB_TASK_OUTCOME_EVENT: {
+      const fields: Record<string, unknown> = value;
+      const status = jobTaskStatuses.find(candidate => candidate === fields.status);
+      if (!status) return state;
+      const { task_id, reason } = fields;
+      return {
+        ...state,
+        jobTaskOutcome: {
+          status,
+          ...(typeof task_id === "number" && Number.isSafeInteger(task_id) && task_id > 0 ? { task_id } : {}),
+          ...(typeof reason === "string" && reason.trim() ? { reason } : {}),
+        },
+      };
+    }
     case "agent_step_progress":
     case "sub_agent_progress": {
       if (typeof value.status !== "string") return state;
@@ -133,6 +210,11 @@ export function applyChatContentEvent(
       const previous = state.userChoiceRequests?.find(
         (item) => item.choice_id === value.choice_id,
       );
+      const purpose = value.purpose === "job_target" || value.purpose === "job_confirmation" ? value.purpose : previous?.purpose;
+      const jobTargets = Array.isArray(value.job_targets)
+        && value.job_targets.every((label) => typeof label === "string" && label.trim())
+        ? value.job_targets
+        : previous?.job_targets;
       const request = {
         multiple: false,
         min_select: 1,
@@ -142,6 +224,8 @@ export function applyChatContentEvent(
         display_hint: "auto",
         ...timed,
         options: normalizeUserChoiceOptions(value.options),
+        purpose,
+        job_targets: purpose === "job_confirmation" ? jobTargets : undefined,
         status: previous?.status ?? "pending",
         selected: previous?.selected,
         received_at: previous?.received_at ?? timed.received_at,
@@ -253,6 +337,22 @@ export function applyChatContentEvent(
           (item) => item && typeof item.name === "string",
         ),
       };
+    case "wiki_material_write": {
+      const materialId = Number(value.material_id);
+      const phases = ["writing", "published", "needs_decision", "failed"];
+      if (!Number.isInteger(materialId) || materialId <= 0) return state;
+      const phase = phases.includes(value.phase) ? value.phase : "writing";
+      const item = {
+        material_id: materialId,
+        phase,
+        summary: typeof value.summary === "string" ? value.summary : "",
+        received_at: timed.received_at,
+      } as WikiMaterialWrite;
+      return {
+        ...state,
+        wikiMaterialWrites: upsert(state.wikiMaterialWrites, item, "material_id"),
+      };
+    }
     case "wiki_citations": {
       let citations = state.wikiCitations || [];
       for (const item of Array.isArray(value.citations)

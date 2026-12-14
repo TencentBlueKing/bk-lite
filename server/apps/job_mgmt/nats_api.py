@@ -7,6 +7,7 @@ from datetime import timedelta
 from django.db import IntegrityError
 from django.db.models import Q
 from django.utils import timezone
+from rest_framework.exceptions import ValidationError
 
 import nats_client
 from apps.core.logger import job_logger as logger
@@ -26,10 +27,12 @@ from apps.job_mgmt.services.execution_cancellation_service import (
     ExecutionCancellationError,
     request_execution_cancel,
 )
+from apps.job_mgmt.services.execution_service import ExecutionAuthorizationError, ExecutionDispatchError, ExecutionService
 from apps.job_mgmt.services.nats_module_service import get_module_data, get_module_list
 from apps.job_mgmt.services.param_crypto import ParamCrypto
 from apps.job_mgmt.services.script_normalize import normalize_script_line_endings
 from apps.job_mgmt.services.script_params_service import ScriptParamsService
+from apps.job_mgmt.services.target_vault import credential_actor, uses_vault_targets
 from apps.job_mgmt.tasks import distribute_files_task, execute_script_task
 from apps.job_mgmt.utils.i18n import job_message
 from apps.job_mgmt.utils.team_authz import is_team_authorized, normalize_team
@@ -295,6 +298,13 @@ def _prepare_script_async_fields(async_ctx: dict, team: list, actor_name: str, a
     }, None
 
 
+def _trusted_vault_actor(actor, team):
+    teams = normalize_team(team)
+    if len(teams) != 1:
+        return {}
+    return credential_actor(actor.get("user"), actor.get("domain"), next(iter(teams)))
+
+
 def _run_script_execute(data: dict, *, trusted_actor=None):
     """
     脚本执行实现。
@@ -393,6 +403,9 @@ def _run_script_execute(data: dict, *, trusted_actor=None):
     if idempotent_replay is not None:
         return idempotent_replay
 
+    scope = _trusted_vault_actor(actor, team)
+    if not scope and uses_vault_targets(target_source, target_list):
+        return {"result": False, "message": "使用仓库凭据目标需要可信身份和唯一执行组织"}
     # 创建执行记录
 
     create_kwargs = {
@@ -412,6 +425,7 @@ def _run_script_execute(data: dict, *, trusted_actor=None):
         "callback_url": callback_url,
         "callback_subject": callback_subject,
         "executor_user": actor_name,
+        "credential_actor": scope,
         "created_by": actor_name[:32],
         "updated_by": actor_name[:32],
         "domain": actor_domain,
@@ -569,6 +583,9 @@ def _run_file_distribute(data: dict, *, trusted_actor=None):
     # 构建文件信息
     files_info = [{"name": df.original_name, "file_key": df.file_key} for df in distribution_files]
 
+    scope = _trusted_vault_actor(actor, team)
+    if not scope and uses_vault_targets(target_source, target_list):
+        return {"result": False, "message": "使用仓库凭据目标需要可信身份和唯一执行组织"}
     create_kwargs = {
         "name": name,
         "job_type": JobType.FILE_DISTRIBUTION,
@@ -586,6 +603,7 @@ def _run_file_distribute(data: dict, *, trusted_actor=None):
         "callback_url": callback_url,
         "callback_subject": callback_subject,
         "executor_user": actor_name,
+        "credential_actor": scope,
         # 通用 MaintainerInfo 字段历史上限为 32；完整可信身份保存在
         # executor_user + domain，维护人列仅作兼容投影，避免合法长账号落库失败。
         "created_by": actor_name[:32],
@@ -641,62 +659,240 @@ def _validate_openapi_distribute_scope(file_keys, target_source, target_list, au
     return _validate_openapi_target_scope(target_source, target_list, authorized_team_ids)
 
 
-@openapi_expose(
-    path="job-mgmt/file-distribute",
-    method="POST",
-    schema=FileDistributeRequestSerializer,
-    inject="team_list_with_user",
-    summary="提交文件分发作业（组织口径：API 令牌绑定组织精确匹配，不级联子组织）",
-)
-def openapi_file_distribute(
+def _validate_openapi_source_scope(target_source, source_node_ids, source_target_ids, authorized_team_ids):
+    """校验源主机属于可信身份绑定组织。缺失与越权使用同一文案。"""
+    if target_source == "manual":
+        source_ids = list(source_target_ids or [])
+        targets = list(Target.objects.filter(id__in=source_ids))
+        authorized = len(targets) == len(set(source_ids)) and all(is_team_authorized(item.team, authorized_team_ids) for item in targets)
+    else:
+        source_ids = list(source_node_ids or [])
+        authorized = Node.objects.filter(
+            id__in=source_ids,
+            nodeorganization__organization__in=authorized_team_ids,
+        ).distinct().count() == len(set(source_ids))
+    if not authorized:
+        return "部分源目标不存在或无权访问该组织的源目标"
+    return None
+
+
+def _reject_openapi_file_scope(user_info, authorized_team_id, file_keys, target_source, target_list, scope_error):
+    id_field = "target_id" if target_source == "manual" else "node_id"
+    logger.warning(
+        "[openapi_file_distribute] scope rejected: user=%s domain=%s team=%s file_keys=%s target_source=%s target_ids=%s reason=%s",
+        (user_info or {}).get("user", ""),
+        (user_info or {}).get("domain", ""),
+        authorized_team_id,
+        file_keys,
+        target_source,
+        [item.get(id_field) for item in target_list],
+        scope_error,
+    )
+    return {"result": False, "message": scope_error}
+
+
+def _reject_openapi_source_scope(user_info, authorized_team_id, target_source, target_list, source_ids, scope_error):
+    id_field = "target_id" if target_source == "manual" else "node_id"
+    logger.warning(
+        "[openapi_file_distribute] source scope rejected: user=%s domain=%s team=%s target_source=%s target_count=%s source_count=%s reason=%s",
+        (user_info or {}).get("user", ""),
+        (user_info or {}).get("domain", ""),
+        authorized_team_id,
+        target_source,
+        len([item.get(id_field) for item in target_list]),
+        len(source_ids),
+        scope_error,
+    )
+    return {"result": False, "message": scope_error}
+
+
+def _dangerous_path_message(target_path, team):
+    check_result = DangerousChecker.check_path(target_path, team)
+    if check_result.can_execute:
+        return None
+    forbidden_rules = [rule["rule_name"] for rule in check_result.forbidden]
+    return job_message(
+        None,
+        "error.dangerous_path_forbidden",
+        "Target path is high-risk and cannot be used for distribution: {rules}",
+        rules=", ".join(forbidden_rules),
+    )
+
+
+def _openapi_execution_actor(user_info):
+    actor = user_info if isinstance(user_info, dict) else {}
+    actor_name = actor.get("user") or "api"
+    return actor, actor_name, actor.get("domain") or "domain.com"
+
+
+def _run_openapi_source_file_distribute(
+    *,
     name,
-    file_keys,
     target_source,
     target_list,
     target_path,
     overwrite_strategy,
     timeout,
+    source_node_ids,
+    source_target_ids,
+    source_file_path,
+    group_by_source,
+    authorized_team_id,
+    user_info,
+):
+    """从授权范围内的源主机拉取文件，再按网关作业口径落库并派发。"""
+    team = [authorized_team_id]
+    path_error = _dangerous_path_message(target_path, team)
+    if path_error:
+        return {"result": False, "message": path_error}
+
+    actor, actor_name, actor_domain = _openapi_execution_actor(user_info)
+    scope = _trusted_vault_actor(actor, team)
+    try:
+        destinations = ExecutionService._source_destinations(target_source, target_list, {authorized_team_id}, scope)
+        files = ExecutionService._distribution_files(
+            {
+                "file_source": "target",
+                "source_node_ids": source_node_ids or [],
+                "source_target_ids": source_target_ids or [],
+                "source_file_path": source_file_path,
+                "group_by_source": group_by_source,
+            },
+            {authorized_team_id},
+            destinations,
+            scope,
+        )
+    except ExecutionAuthorizationError as exc:
+        return {"result": False, "message": exc.message}
+
+    execution = JobExecution.objects.create(
+        name=name,
+        job_type=JobType.FILE_DISTRIBUTION,
+        trigger_source=TriggerSource.API,
+        status=ExecutionStatus.PENDING,
+        files=files,
+        **ExecutionService._source_params(files),
+        target_path=target_path,
+        overwrite_strategy=overwrite_strategy,
+        timeout=timeout,
+        total_count=len(destinations),
+        target_source=target_source,
+        target_list=destinations,
+        team=team,
+        callback_type=CallbackType.WEB,
+        callback_url="",
+        executor_user=actor_name,
+        credential_actor=scope,
+        created_by=actor_name[:32],
+        updated_by=actor_name[:32],
+        domain=actor_domain,
+        updated_by_domain=actor_domain,
+    )
+    if not dispatch_celery_task(distribute_files_task, execution):
+        return {
+            "result": False,
+            "message": job_message(None, "error.scheduler_unavailable", "Task scheduling service is temporarily unavailable; try again later"),
+        }
+    return {"result": True, "data": {"task_id": execution.id}}
+
+
+@openapi_expose(
+    path="job-mgmt/file-distribute",
+    method="POST",
+    schema=FileDistributeRequestSerializer,
+    inject="team_list_with_user",
+    summary=(
+        "提交文件分发作业。已上传文件只传 file_keys；从源主机拉取不要传 file_keys，"
+        "节点管理传 source_node_ids，目标管理传 source_target_ids，并传 source_file_path。"
+        "target_source=node_mgmt 时 target_list 只填 node_id，manual 时只填 target_id。"
+        "字段或来源不匹配返回 SCHEMA_INVALID，目标不在授权组织返回 TEAM_OUT_OF_SCOPE，"
+        "源路径或同机单源不合法返回 BUSINESS_REJECTED"
+        "（组织口径：API 令牌绑定组织精确匹配，不级联子组织）"
+    ),
+)
+def openapi_file_distribute(
+    name,
+    target_source,
+    target_list,
+    target_path,
+    file_keys=None,
+    overwrite_strategy="overwrite",
+    timeout=600,
+    source_node_ids=None,
+    source_target_ids=None,
+    source_file_path="",
+    group_by_source=None,
     *,
     team=None,
     user_info=None,
 ):
-    """经统一网关绑定可信组织后复用旧 NATS 文件分发实现。"""
+    """经统一网关绑定可信组织后提交文件分发。只传 file_keys 的旧调用保持原路径。"""
     authorized_team_ids = normalize_team(team)
     authorized_team_id = next(iter(authorized_team_ids), None)
     if len(authorized_team_ids) != 1 or not GroupUtils.active_queryset(id=authorized_team_id).exists():
         return {"result": False, "message": job_message(None, "error.user_no_active_team", "User is not associated with an active team")}
 
-    scope_error = _validate_openapi_distribute_scope(file_keys, target_source, target_list, authorized_team_ids)
-    if scope_error:
-        id_field = "target_id" if target_source == "manual" else "node_id"
-        logger.warning(
-            "[openapi_file_distribute] scope rejected: user=%s domain=%s team=%s file_keys=%s " "target_source=%s target_ids=%s reason=%s",
-            (user_info or {}).get("user", ""),
-            (user_info or {}).get("domain", ""),
-            authorized_team_id,
-            file_keys,
-            target_source,
-            [item.get(id_field) for item in target_list],
-            scope_error,
+    file_keys = list(file_keys or [])
+    if source_node_ids or source_target_ids:
+        scope_error = _validate_openapi_target_scope(target_source, target_list, authorized_team_ids)
+        if scope_error is None:
+            scope_error = _validate_openapi_source_scope(target_source, source_node_ids, source_target_ids, authorized_team_ids)
+        if scope_error:
+            return _reject_openapi_source_scope(
+                user_info,
+                authorized_team_id,
+                target_source,
+                target_list,
+                list(source_target_ids or source_node_ids or []),
+                scope_error,
+            )
+        result = _run_openapi_source_file_distribute(
+            name=name,
+            target_source=target_source,
+            target_list=target_list,
+            target_path=target_path,
+            overwrite_strategy=overwrite_strategy,
+            timeout=timeout,
+            source_node_ids=source_node_ids,
+            source_target_ids=source_target_ids,
+            source_file_path=source_file_path,
+            group_by_source=group_by_source,
+            authorized_team_id=authorized_team_id,
+            user_info=user_info,
         )
-        return {"result": False, "message": scope_error}
-
-    result = _run_file_distribute(
-        {
-            "name": name,
-            "file_keys": file_keys,
-            "target_source": target_source,
-            "target_list": target_list,
-            "target_path": target_path,
-            "overwrite_strategy": overwrite_strategy,
-            "timeout": timeout,
-            "team": [authorized_team_id],
-            # 新入口暂不接受调用方控制的出站回调；调用方通过查询接口获取结果。
-            "callback_type": CallbackType.WEB,
-            "callback_url": "",
-        },
-        trusted_actor=user_info,
-    )
+    else:
+        scope_error = _validate_openapi_distribute_scope(file_keys, target_source, target_list, authorized_team_ids)
+        if scope_error:
+            return _reject_openapi_file_scope(
+                user_info,
+                authorized_team_id,
+                file_keys,
+                target_source,
+                target_list,
+                scope_error,
+            )
+        actor, _, _ = _openapi_execution_actor(user_info)
+        scope = _trusted_vault_actor(actor, [authorized_team_id])
+        try:
+            target_list = ExecutionService._source_destinations(target_source, target_list, {authorized_team_id}, scope)
+        except ExecutionAuthorizationError as exc:
+            return {"result": False, "message": exc.message}
+        result = _run_file_distribute(
+            {
+                "name": name,
+                "file_keys": file_keys,
+                "target_source": target_source,
+                "target_list": target_list,
+                "target_path": target_path,
+                "overwrite_strategy": overwrite_strategy,
+                "timeout": timeout,
+                "team": [authorized_team_id],
+                # 新入口暂不接受调用方控制的出站回调；调用方通过查询接口获取结果。
+                "callback_type": CallbackType.WEB,
+                "callback_url": "",
+            },
+            trusted_actor=user_info,
+        )
     if not result.get("result"):
         return result
     return result.get("data") or {}
@@ -992,6 +1188,134 @@ def execute_automation_script_local(data: dict, actor_context: dict):
     return _run_script_execute(data or {}, trusted_actor=actor)
 
 
+def _positive_template_id(value):
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        return None
+    return value
+
+
+def _align_template_params(definitions, submitted) -> list:
+    by_name = {}
+    for item in submitted or []:
+        if not isinstance(item, dict):
+            continue
+        name = item.get("name")
+        if isinstance(name, str) and name and name not in by_name:
+            by_name[name] = item
+    ordered = []
+    seen = set()
+    for definition in definitions or []:
+        if not isinstance(definition, dict):
+            continue
+        name = definition.get("name")
+        if not isinstance(name, str) or not name or name in seen:
+            continue
+        seen.add(name)
+        incoming = by_name.get(name)
+        if isinstance(incoming, dict) and incoming.get("is_modified") is True:
+            value = incoming.get("value", "")
+            ordered.append({"name": name, "value": "" if value is None else value, "is_modified": True})
+        else:
+            ordered.append({"name": name, "value": "", "is_modified": False})
+    return ordered
+
+
+def _validation_error_message(exc: ValidationError) -> str:
+    detail = exc.detail
+    texts = []
+    if isinstance(detail, dict):
+        values = detail.values()
+    elif isinstance(detail, list):
+        values = detail
+    else:
+        values = [detail]
+    for value in values:
+        if isinstance(value, (list, tuple)):
+            texts.extend(str(item) for item in value)
+        else:
+            texts.append(str(value))
+    message = "; ".join(item for item in texts if item)[:500]
+    return message or "作业参数非法"
+
+
+def execute_automation_template_local(data: dict, actor_context: dict):
+    """同进程模板执行：按可信组织加载脚本或 Playbook 的当前内容。"""
+    actor = _automation_actor_context(actor_context)
+    if actor is None:
+        return {"result": False, "message": "缺少可信执行上下文"}
+    payload = data or {}
+    requested_team_ids = normalize_team(payload.get("team"))
+    if not requested_team_ids or not requested_team_ids <= actor["authorized_team_ids"]:
+        return {"result": False, "message": "无权在目标组织执行作业"}
+    terminated_message = _reject_if_workflow_execution_terminated(str(payload.get("workflow_execution_id") or ""))
+    if terminated_message:
+        return {"result": False, "message": terminated_message}
+
+    script_id = _positive_template_id(payload.get("script_id"))
+    playbook_id = _positive_template_id(payload.get("playbook_id"))
+    if bool(script_id) == bool(playbook_id):
+        return {"result": False, "message": "script_id 与 playbook_id 不能同时存在" if script_id else "必须指定脚本或 Playbook 模板"}
+    if payload.get("script_content"):
+        return {"result": False, "message": "临时脚本和作业模板不能同时使用"}
+    target_source = payload.get("target_source")
+    target_list = payload.get("target_list") or []
+    if playbook_id and (target_source == "node_mgmt" or any(isinstance(item, dict) and item.get("node_id") for item in target_list)):
+        return {"result": False, "message": "Playbook 执行仅支持 Ansible 驱动的目标管理主机"}
+    target_scope_error = _validate_openapi_target_scope(target_source, target_list, requested_team_ids)
+    if target_scope_error:
+        return {"result": False, "message": target_scope_error}
+
+    template_id = script_id or playbook_id
+    try:
+        template = (
+            ExecutionService.fetch_authorized_script(script_id, requested_team_ids)
+            if script_id
+            else ExecutionService.fetch_authorized_playbook(playbook_id, requested_team_ids)
+        )
+        try:
+            timeout = int(payload.get("timeout") or 600)
+        except (TypeError, ValueError):
+            return {"result": False, "message": "超时参数非法"}
+        execution = ExecutionService.create_quick_execution(
+            data={
+                "name": str(payload.get("name") or "编排中心-作业模板")[:256],
+                "target_source": target_source,
+                "target_list": target_list,
+                "team": list(requested_team_ids),
+                "timeout": max(30, min(timeout, 3600)),
+                "params": _align_template_params(getattr(template, "params", None), payload.get("params") or []),
+                **({"script_id": script_id} if script_id else {"playbook_id": playbook_id}),
+            },
+            team=list(requested_team_ids),
+            authorized_team_ids=requested_team_ids,
+            username=actor["user"],
+            timeout_explicit=True,
+            credential_actor=_trusted_vault_actor(actor, list(requested_team_ids)),
+        )
+    except ExecutionAuthorizationError as exc:
+        return {"result": False, "message": exc.message}
+    except ExecutionDispatchError as exc:
+        return {"result": False, "message": exc.message}
+    except ValidationError as exc:
+        return {"result": False, "message": _validation_error_message(exc)}
+    except Exception as exc:
+        logger.exception(
+            "automation template submit failed: failed_stage=create template_id=%s error_type=%s",
+            template_id,
+            type(exc).__name__,
+        )
+        return {"result": False, "message": "作业模板执行失败"}
+
+    logger.info(
+        "automation template submitted: kind=%s template_id=%s task_id=%s target_count=%s",
+        "script" if script_id else "playbook",
+        template_id,
+        execution.id,
+        len(target_list) if isinstance(target_list, list) else 0,
+    )
+    return {"result": True, "data": {"task_id": execution.id}}
+
+
 def execute_automation_file_distribute_local(data: dict, actor_context: dict):
     """同进程文件分发入口：身份与组织来自已鉴权的调用上下文。"""
     actor = _automation_actor_context(actor_context)
@@ -1155,3 +1479,22 @@ def cancel_automation_execution_local(data: dict, actor_context: dict):
 
 # 导入即注册。放在文件末尾，避免和本模块的校验函数形成循环导入。
 from apps.job_mgmt import nats_opspilot as _job_opspilot_nats  # noqa: E402,F401
+
+
+@nats_client.register
+def job_count_credential_refs(credential_ids):
+    """按凭据仓库约定统计直接绑定的目标，不计作业和执行历史。"""
+    from django.db.models import Count
+
+    from apps.job_mgmt.constants import CredentialSource
+
+    if not isinstance(credential_ids, list) or len(credential_ids) > 100 or any(not isinstance(key, str) or not key for key in credential_ids):
+        return {"result": False, "message": "invalid"}
+    counts = dict.fromkeys(credential_ids, 0)
+    rows = (
+        Target.objects.filter(credential_source=CredentialSource.CREDENTIAL, credential_id__in=counts)
+        .values("credential_id")
+        .annotate(total=Count("pk"))
+    )
+    counts.update((row["credential_id"], row["total"]) for row in rows)
+    return {"result": True, "data": {"counts": counts}}

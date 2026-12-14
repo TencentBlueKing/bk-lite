@@ -27,8 +27,9 @@ import {
   type ThemeMode,
 } from '@/theme';
 import { useTranslation } from '@/utils/i18n';
+import { buildEmbeddedAlarmHref } from '@/app/monitor/utils/embeddedObjectLink';
 import { fullscreenPopupContainer } from '@/utils/fullscreenPopupContainer';
-import type { ApplicationTopologyBandNode } from './bandModel';
+import type { ApplicationTopologyBandNode, ApplicationTopologyProcess } from './bandModel';
 import styles from './detailPanel.module.scss';
 
 /** 大屏单独呈现时抽屉会离开画布，用实色，避免半透明表面透出底下的画面。 */
@@ -123,8 +124,17 @@ export function resolveApplicationTopologyDetailTabs(input: {
   return tabs;
 }
 
+export function resolveApplicationTopologyDetailTab(input: {
+  tabs: ApplicationTopologyDetailTabKey[];
+  processSelected: boolean;
+}): ApplicationTopologyDetailTabKey | undefined {
+  if (input.processSelected && input.tabs.includes('monitor')) return 'monitor';
+  return input.tabs[0];
+}
+
 interface ApplicationTopologyDetailPanelProps {
   node: ApplicationTopologyBandNode;
+  process?: ApplicationTopologyProcess | null;
   statusLabel: string;
   shareMode: boolean;
   chartThemeMode?: OpsChartThemeMode;
@@ -139,6 +149,7 @@ const TAB_LABEL_KEY: Record<ApplicationTopologyDetailTabKey, string> = {
 
 const ApplicationTopologyDetailPanel = ({
   node,
+  process = null,
   statusLabel,
   shareMode,
   chartThemeMode,
@@ -169,7 +180,9 @@ const ApplicationTopologyDetailPanel = ({
     }),
     [chartThemeMode, presentedAlone, systemMode, systemTokens],
   );
-  const [tab, setTab] = useState<ApplicationTopologyDetailTabKey>('cmdb');
+  const [tab, setTab] = useState<ApplicationTopologyDetailTabKey>(
+    process ? 'monitor' : 'cmdb',
+  );
   const [headerAction, setHeaderAction] = useState<React.ReactNode>(null);
   const baseInfo = useAppWidget('cmdb.baseInfo');
   const monitorView = useAppWidget('monitor.monitorView');
@@ -183,7 +196,11 @@ const ApplicationTopologyDetailPanel = ({
   const waiting = tabs.length === 0 && [baseInfo, monitorView, alertList].some(
     (widget) => widget.status === 'loading',
   );
-  const activeTab = tabs.includes(tab) ? tab : tabs[0];
+  const preferredTab = resolveApplicationTopologyDetailTab({
+    tabs,
+    processSelected: Boolean(process),
+  });
+  const activeTab = tabs.includes(tab) ? tab : preferredTab;
   const monitorReady = Boolean(node.monitorId) && !shareMode;
   const baseWidget = useLazyAppWidget({
     loadWidget: shareMode ? null : baseInfo.loadWidget,
@@ -198,17 +215,49 @@ const ApplicationTopologyDetailPanel = ({
     active: monitorReady && activeTab === 'alerts',
   });
 
-  useEffect(() => {
+  const [nodeScope, setNodeScope] = useState(node.id);
+  const [processScope, setProcessScope] = useState(process?.id || '');
+  if (nodeScope !== node.id) {
+    setNodeScope(node.id);
     setHeaderAction(null);
-    setTab('cmdb');
-  }, [node.id]);
+    setTab(process ? 'monitor' : 'cmdb');
+    setProcessScope(process?.id || '');
+  } else if ((process?.id || '') !== processScope) {
+    setProcessScope(process?.id || '');
+    if (process) setTab('monitor');
+  }
 
   const BaseInfo = baseWidget.Widget as React.ComponentType<{
     instUuid: string;
     onHeaderAction?: (action: React.ReactNode) => void;
   }> | null;
-  const MonitorView = monitorWidget.Widget as React.ComponentType<{ monitorId: string }> | null;
-  const AlertList = alertWidget.Widget as React.ComponentType<{ monitorId: string }> | null;
+  const MonitorView = monitorWidget.Widget as React.ComponentType<{
+    monitorId: string;
+    processName?: string;
+    onHeaderAction?: (action: React.ReactNode) => void;
+  }> | null;
+  const AlertList = alertWidget.Widget as React.ComponentType<{
+    monitorId: string;
+    onHeaderAction?: (action: React.ReactNode) => void;
+  }> | null;
+  const alertFallbackHref = !headerAction && activeTab === 'alerts'
+    ? buildEmbeddedAlarmHref(node.monitorId)
+    : '';
+  const monitorFallback = headerAction
+    ? null
+    : activeTab === 'monitor' && node.monitorId
+      ? (
+        <Button type="link" disabled>
+          {t('opsAnalysis.architecture.linkOpenMonitor')}
+        </Button>
+      )
+      : alertFallbackHref
+        ? (
+          <Button type="link" href={alertFallbackHref} target="_blank" rel="noopener noreferrer">
+            {t('opsAnalysis.architecture.linkOpenAlarm')}
+          </Button>
+        )
+        : null;
 
   const screenSurface = chrome.surface
     ? {
@@ -265,7 +314,11 @@ const ApplicationTopologyDetailPanel = ({
               setHeaderAction(null);
               setTab(value as ApplicationTopologyDetailTabKey);
             }}
-            tabBarExtraContent={activeTab === 'cmdb' ? headerAction : null}
+            tabBarExtraContent={
+              activeTab === 'cmdb' || activeTab === 'monitor' || activeTab === 'alerts'
+                ? (headerAction || monitorFallback)
+                : null
+            }
           />
           <div className="min-h-0 flex-1 overflow-auto px-4 pt-3 pb-4">
             {activeTab === 'cmdb' ? (
@@ -297,10 +350,14 @@ const ApplicationTopologyDetailPanel = ({
                   unavailableText={t('dashboard.applicationTopologyWidgetUnavailable')}
                 >
                   {activeTab === 'monitor' && MonitorView ? (
-                    <MonitorView monitorId={node.monitorId} />
+                    <MonitorView
+                      monitorId={node.monitorId}
+                      processName={process?.name}
+                      onHeaderAction={setHeaderAction}
+                    />
                   ) : null}
                   {activeTab === 'alerts' && AlertList ? (
-                    <AlertList monitorId={node.monitorId} />
+                    <AlertList monitorId={node.monitorId} onHeaderAction={setHeaderAction} />
                   ) : null}
                 </WidgetSlot>
               ) : (

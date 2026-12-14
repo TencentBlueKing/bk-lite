@@ -41,6 +41,8 @@ class AlertModelFilter(FilterSet):
     rule_id = CharFilter(field_name="rule_id", label="是否有事故")
     resource_type = CharFilter(field_name="resource_type", lookup_expr="exact", label="资源类型")
     resource_id = CharFilter(field_name="resource_id", lookup_expr="exact", label="资源ID")
+    resource_name = CharFilter(field_name="resource_name", lookup_expr="icontains", label="告警对象")
+    resource_names = CharFilter(method="filter_resource_names", label="告警对象")
     owner = CharFilter(method="filter_owner", label="告警责任人")
     enrichment_key = CharFilter(method="filter_enrichment", label="丰富字段路径")
     enrichment_value = CharFilter(method="filter_enrichment_value", label="丰富字段值")
@@ -64,6 +66,8 @@ class AlertModelFilter(FilterSet):
             "rule_id",
             "resource_type",
             "resource_id",
+            "resource_name",
+            "resource_names",
             "owner",
             "enrichment_key",
             "enrichment_value",
@@ -155,6 +159,40 @@ class AlertModelFilter(FilterSet):
         validate_rules_for_serializer(rules, "assignment")
         pks = MonitorSourceRuleMatcher({}, source_field="push_source_ids").filter_queryset(qs, rules)
         return qs.filter(pk__in=pks)
+
+    def filter_resource_names(self, qs, field_name, value):
+        """按告警对象名称多选。名称与 resource_name 精确匹配，不区分大小写。"""
+        if not value:
+            return qs
+        try:
+            names = json.loads(value)
+        except (ValueError, TypeError) as error:
+            self._reject_resource_names(error)
+        if not isinstance(names, list) or len(names) > 50 or any(not isinstance(name, str) for name in names):
+            self._reject_resource_names()
+        cleaned = []
+        seen = set()
+        for name in names:
+            text = name.strip()
+            if not text:
+                continue
+            if len(text) > 128:
+                self._reject_resource_names()
+            key = text.casefold()
+            if key in seen:
+                continue
+            seen.add(key)
+            cleaned.append(text)
+        if not cleaned:
+            return qs
+        matched = Q()
+        for name in cleaned:
+            matched |= Q(resource_name__iexact=name)
+        return qs.filter(matched)
+
+    def _reject_resource_names(self, error=None):
+        message = alerts_message(getattr(self, "request", None), "error.resource_names_must_be_json_array")
+        raise ValidationError({"resource_names": message}) from error
 
     def filter_incident(self, qs, field_name, value):
         """过滤是否有事故"""

@@ -59,6 +59,40 @@ class TestApplyIpDiscoveryVmRows:
         assert complete["created"] == 1
         assert complete["offline"] == 1
 
+    def test_探活未执行或调用失败时不把地址标离线(self, monkeypatch):
+        from apps.cmdb.services import ipam_discovery
+
+        subnet_uuid = "63e4a531-b6bb-43cc-9eae-8eb8a09f795e"
+        task = SimpleNamespace(params={"subnet_uuids": [subnet_uuid]}, instances={})
+        calls = []
+
+        def fake_apply(subnet_id, alive, snapshot_complete=True):
+            calls.append(snapshot_complete)
+            return {"created": 0, "updated": 0, "offline": 0, "failed": 0, "format_data": empty_format_data()}
+
+        monkeypatch.setattr(ipam_discovery, "apply_discovery_result", fake_apply)
+
+        ipam_discovery.apply_ip_discovery_vm_rows(
+            task,
+            [],
+            snapshot_complete=True,
+            scan_summary={"outcome": "probe_error", "scan_method": "icmp"},
+        )
+        ipam_discovery.apply_ip_discovery_vm_rows(
+            task,
+            [],
+            snapshot_complete=True,
+            scan_summary={"outcome": "no_targets", "scan_method": "tcp"},
+        )
+        ipam_discovery.apply_ip_discovery_vm_rows(
+            task,
+            [],
+            snapshot_complete=True,
+            scan_summary={"outcome": "no_reply", "scan_method": "icmp"},
+        )
+
+        assert calls == [False, False, True]
+
     def test_忽略失败行和缺少关键字段的行(self, monkeypatch):
         from apps.cmdb.services import ipam_discovery
 
@@ -707,10 +741,11 @@ class TestIpDiscoveryPluginForwardsSnapshot:
         task = SimpleNamespace(id=7001, model_id="ip", instances={}, params={})
         observed = {}
 
-        def fake_apply(collect_task, rows, snapshot_complete=None):
+        def fake_apply(collect_task, rows, snapshot_complete=None, scan_summary=None):
             observed["task"] = collect_task
             observed["rows"] = rows
             observed["snapshot_complete"] = snapshot_complete
+            observed["scan_summary"] = scan_summary
             return {"format_data": empty_format_data()}
 
         monkeypatch.setattr(IPAMDiscoveryCollectionPlugin, "get_collect_inst", lambda self: task)
@@ -726,4 +761,5 @@ class TestIpDiscoveryPluginForwardsSnapshot:
 
         assert observed["task"] is task
         assert observed["snapshot_complete"] is snapshot_complete
+        assert observed["scan_summary"] is None
         assert observed["rows"] == [{"ip_addr": "10.0.1.10", "collect_status": "success"}]

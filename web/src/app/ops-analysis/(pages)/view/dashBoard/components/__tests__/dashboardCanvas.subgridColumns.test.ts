@@ -8,6 +8,15 @@ const dashboardCanvasSource = readFileSync(
   'utf8',
 );
 
+test('分组内组件改高度时同步子网格，不只改分组外框', () => {
+  const sync = dashboardCanvasSource.match(
+    /const syncGroupPresentation = useCallback\([\s\S]*?\n  \);/,
+  );
+  assert.ok(sync, '必须能定位分组外观同步');
+  assert.match(sync[0], /subGrid\.update\(/);
+  assert.match(sync[0], /h:\s*child\.h/);
+});
+
 test('分组子网格列数与根栅格显式对齐，禁止 auto 回落默认 12', () => {
   const rootInit = dashboardCanvasSource.match(
     /const rootGrid = GridStack\.init\(\s*\{[\s\S]*?\},\s*gridRootRef\.current,/,

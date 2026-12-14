@@ -4,19 +4,27 @@ from pydantic import BaseModel, ConfigDict, Field
 
 # 分步执行期间由引擎写入 extra_config：为 True 时 AG-UI 不推步内助手正文。
 HIDE_PLANNED_STEP_TEXT_KEY = "opspilot_hide_planned_step_text"
+# PPT 终稿句。一旦写下，流里只放行这句，页面清单不能再进气泡。
+PLANNED_FINAL_TEXT_KEY = "opspilot_planned_final_text"
 # 保活 / 步内隐藏正文：走 CUSTOM，不进 TEXT_MESSAGE_*，前端静默，也不落库。
 STREAM_KEEPALIVE_EVENT_NAME = "stream_keepalive"
 HIDDEN_STEP_TEXT_EVENT_NAME = "planned_step_hidden_text"
+PLANNED_EXECUTION_ACTIVITY_EVENT = "planned_execution_activity"
+JOB_SUBMITTED_EVENT = "job_submitted"
+JOB_TASK_OUTCOME_EVENT = "job_task_outcome"
+JOB_RECEIPT_ANALYSIS_FINAL = "opspilot_job_receipt_analysis_final"
 EPHEMERAL_AGUI_CUSTOM_EVENT_NAMES = frozenset(
     {
         STREAM_KEEPALIVE_EVENT_NAME,
         HIDDEN_STEP_TEXT_EVENT_NAME,
+        PLANNED_EXECUTION_ACTIVITY_EVENT,
+        JOB_SUBMITTED_EVENT,
     }
 )
 
 
 def is_ephemeral_agui_custom_event(payload) -> bool:
-    """SSE 保活或步内隐藏正文：刷新连接，不进气泡、不进历史。"""
+    """识别仅用于本次连接的 SSE 事件，保存会话时应排除。"""
     if not isinstance(payload, dict):
         return False
     return payload.get("type") == "CUSTOM" and payload.get("name") in EPHEMERAL_AGUI_CUSTOM_EVENT_NAMES
@@ -420,6 +428,7 @@ class ToolsServer(BaseModel):
 
 
 class BasicLLMRequest(BaseModel):
+    skip_ssl_verify: bool = False
     openai_api_base: str = "https://api.openai.com"
     openai_api_key: str = ""
     model: str = "gpt-4o"
@@ -459,7 +468,6 @@ class BasicLLMRequest(BaseModel):
     # stopWhen 灵活停止配置
     max_steps: int = Field(default=50, description="最大步数限制（0=不限制，由 recursion_limit 兜底）")
     max_model_calls: int = Field(default=0, description="单次请求模型调用硬上限（0=不限制）")
-    run_model_call_limit: int = Field(default=0, description="智能体配置的每步模型调用次数（0=回退环境变量）")
     max_tokens_budget: int = Field(default=0, description="累计 token 预算上限（0=不限制）")
     soft_budget_ratio: float = Field(default=0.8, description="软预算比例（0-1），达到时注入 wrap-up 提示；1.0=禁用软预算")
     stop_when_conditions: List[Any] = Field(default_factory=list, description="自定义停止条件列表", exclude=True)

@@ -1,4 +1,4 @@
-from django_filters import FilterSet, CharFilter, IsoDateTimeFromToRangeFilter, BaseInFilter
+from django_filters import BaseInFilter, CharFilter, FilterSet, IsoDateTimeFromToRangeFilter
 
 from apps.monitor.models.monitor_policy import MonitorAlert
 
@@ -20,7 +20,8 @@ class MonitorAlertFilter(FilterSet):
     level_in = CommaSeparatedCharInFilter(field_name="level", lookup_expr="in", label="告警级别")
     created_at = IsoDateTimeFromToRangeFilter(field_name="created_at", label="创建时间范围")
     content = CharFilter(field_name="content", lookup_expr="icontains", label="告警内容")
+    notice_state_in = CommaSeparatedCharInFilter(field_name="notice_state", lookup_expr="in", label="通知结果")
 
     class Meta:
         model = MonitorAlert
-        fields = ["monitor_instance_id", "status_in", "level_in", "created_at", "content"]
+        fields = ["monitor_instance_id", "status_in", "level_in", "created_at", "content", "notice_state_in"]

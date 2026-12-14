@@ -7,16 +7,17 @@ function Get-HostMachineType {
         [string]$Manufacturer = "",
         [string]$Model = ""
     )
+    # 虚拟化型号、已知物理整机、HypervisorPresent，其余未知。
+    # 已知整机优先于 Hypervisor 位，避免 Hyper-V / VBS 物理机被收成虚拟机。
     $blob = "$Manufacturer $Model"
-    if ($blob -match 'VMware|VirtualBox|KVM|QEMU|Xen|Virtual Machine|Hyper-V|Bochs|Parallels|AHV|Nutanix|Amazon EC2|Alibaba Cloud|OpenStack|BHYVE|oVirt') {
+    if ($blob -match 'VMware|VirtualBox|KVM|QEMU|Xen|Virtual Machine|Hyper-V|Bochs|Parallels|AHV|Nutanix|Amazon EC2|Alibaba Cloud|OpenStack|BHYVE|oVirt|Google Compute Engine|Tencent Cloud|Huawei Cloud|innotek|CNwareKV') {
         return "virtual"
     }
-    $hasIdentity = -not [string]::IsNullOrWhiteSpace($Manufacturer) -or -not [string]::IsNullOrWhiteSpace($Model)
+    if ($blob -match 'PowerEdge|ProLiant|ThinkSystem|ThinkServer|TaiShan|2288|Inspur|Sugon|Supermicro|Surface|H3C|浪潮|曙光') {
+        return "physical_server"
+    }
     if ($HypervisorPresent -eq $true) {
         return "virtual"
-    }
-    if ($hasIdentity) {
-        return "physical_server"
     }
     return "unknown"
 }

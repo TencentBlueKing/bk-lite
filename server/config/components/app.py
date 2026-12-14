@@ -177,5 +177,10 @@ _RETURNED_MESSAGE_LOCALE_MIDDLEWARE = "apps.opspilot.middlewares.returned_messag
 if "apps.opspilot" in INSTALLED_APPS and _RETURNED_MESSAGE_LOCALE_MIDDLEWARE not in MIDDLEWARE:
     MIDDLEWARE += (_RETURNED_MESSAGE_LOCALE_MIDDLEWARE,)
 
+# 周期 sidecar 闸门放在整条链最外层（含 Dameng 与 DEBUG 前置之后），排队请求不会先占用数据库连接。
+SIDECAR_GATE_CONCURRENCY_PER_WORKER = int(os.getenv("SIDECAR_GATE_CONCURRENCY_PER_WORKER", "5"))
+SIDECAR_GATE_QUEUE_TIMEOUT_SECONDS = float(os.getenv("SIDECAR_GATE_QUEUE_TIMEOUT_SECONDS", "10"))
+MIDDLEWARE = ("apps.core.middlewares.sidecar_gate_middleware.SidecarGateMiddleware",) + MIDDLEWARE
+
 # 文件上传数量限制
 DATA_UPLOAD_MAX_NUMBER_FILES = 100

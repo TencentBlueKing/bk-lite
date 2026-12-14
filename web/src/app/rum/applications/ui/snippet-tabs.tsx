@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { Button, Tabs, Tooltip } from 'antd';
+import { Button, Collapse, Tabs, Tooltip } from 'antd';
 import { CheckOutlined, CopyOutlined } from '@ant-design/icons';
 
 import { RumCodeSkeleton } from '@/app/rum/components/rum-skeleton';
@@ -9,19 +9,22 @@ import { useTranslation } from '@/utils/i18n';
 
 type TabKey = 'npm' | 'react' | 'cdn' | 'generic';
 
-const TABS: TabKey[] = ['npm', 'react', 'cdn', 'generic'];
+const TABS: TabKey[] = ['cdn', 'npm', 'react', 'generic'];
 
 export default function SnippetTabs({
   codeByTab,
+  advancedByTab,
   labels,
 }: {
   codeByTab: Record<TabKey, string>;
+  advancedByTab: Record<TabKey, string>;
   labels: Record<TabKey, string>;
 }) {
   const { t } = useTranslation();
-  const [tab, setTab] = useState<TabKey>('npm');
+  const [tab, setTab] = useState<TabKey>('cdn');
   const [copied, setCopied] = useState(false);
   const code = codeByTab[tab] || '';
+  const advanced = advancedByTab[tab] || '';
   const copyLabel = copied ? t('rum.common.copied', '已复制') : t('rum.common.copy', '复制');
 
   async function copy() {
@@ -58,6 +61,26 @@ export default function SnippetTabs({
       ) : (
         <RumCodeSkeleton />
       )}
+      {advanced ? (
+        <Collapse
+          size="small"
+          items={[
+            {
+              key: 'advanced',
+              label: (
+                <span className="text-xs font-semibold text-[var(--color-text-3)]">
+                  {t('rum.detail.advancedSnippet', '高级，版本锁定与自定义路由名')}
+                </span>
+              ),
+              children: (
+                <pre className="max-h-[420px] overflow-auto whitespace-pre-wrap rounded-md border border-[var(--color-border-2)] bg-[var(--color-fill-2)] p-3 text-xs leading-relaxed">
+                  <code>{advanced}</code>
+                </pre>
+              ),
+            },
+          ]}
+        />
+      ) : null}
     </div>
   );
 }

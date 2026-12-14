@@ -95,6 +95,20 @@ def test_log_search_serializer_rejects_oversized_limit():
     assert "limit" in serializer.errors
 
 
+def test_log_hits_serializer_allows_total_histogram_without_field():
+    serializer = LogHitsSerializer(
+        data={
+            "query": "*",
+            "log_groups": ["g1"],
+            "start_time": "2026-04-22T00:00:00.000Z",
+            "end_time": "2026-04-23T00:00:00.000Z",
+        }
+    )
+
+    assert serializer.is_valid(), serializer.errors
+    assert serializer.validated_data["field"] == ""
+
+
 def test_log_hits_serializer_rejects_oversized_fields_limit():
     serializer = LogHitsSerializer(
         data={

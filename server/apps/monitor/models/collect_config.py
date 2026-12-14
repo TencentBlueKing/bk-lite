@@ -43,10 +43,11 @@ class CollectConfig(TimeInfo, MaintainerInfo):
     vault_sync_error = models.CharField(max_length=32, default="", verbose_name="凭据同步错误码")
     vault_synced_at = models.DateTimeField(null=True, blank=True, verbose_name="凭据下发时间")
     executor_node_removed = models.BooleanField(default=False, verbose_name="采集节点已删除")
-    executor_node_id = models.CharField(max_length=100, blank=True, default="", verbose_name="已删除的采集节点ID")
+    executor_node_id = models.CharField(max_length=100, blank=True, default="", db_index=True, verbose_name="已删除的采集节点ID")
     executor_node_name = models.CharField(max_length=100, blank=True, default="", verbose_name="已删除的采集节点名称")
 
     class Meta:
         verbose_name = "采集配置"
         verbose_name_plural = "采集配置"
-        unique_together = ("monitor_instance", "collector", "collect_type", "config_type")
+        # 脚本采集按插件分开。同一实例可以挂多份脚本，同一插件仍只保留一份。
+        unique_together = ("monitor_instance", "collector", "collect_type", "config_type", "monitor_plugin")

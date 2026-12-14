@@ -3,7 +3,7 @@
   "plugin_desc": "Collect generic DMTF Redfish BMC health, firmware, thermal, power, storage, drive, and NIC metrics over HTTPS. Discovers Systems/Managers/Chassis by @odata.id and does not split by brand or crawl Sensors, logs, DIMMs, or EthernetInterfaces.",
   "collector": "Telegraf",
   "collect_type": "redfish",
-  "support_collect_detect": false,
+  "support_collect_detect": true,
   "status_query": "any({instance_type='hardware_server', collect_type='redfish'}) by (instance_id)",
   "instance_fact_bindings": [{"fact":"asset.ip","value_type":"ip","resolver":"input","options":{"field":"ip"}}],
   "instance_summary_columns": [{"fact":"asset.ip","title":"monitor.views.assetIp","order":10}],

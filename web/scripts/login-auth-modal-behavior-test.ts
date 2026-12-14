@@ -7,6 +7,8 @@ import {
   resolveLoginAuthDefaultExternalField,
   resolveLoginAuthProviderKey,
   resolveLoginAuthTemplate,
+  allowsEmptyLoginAuthDefaultGroup,
+  isLoginAuthDefaultGroupLocked,
   shouldShowLoginAuthUnmatchedUserAction,
 } from '../src/app/system-manager/utils/loginAuthFormUtils';
 
@@ -42,8 +44,16 @@ assert.equal(shouldShowLoginAuthUnmatchedUserAction('wechat'), true);
 assert.equal(shouldShowLoginAuthUnmatchedUserAction('feishu'), true);
 assert.equal(shouldShowLoginAuthUnmatchedUserAction('wecom'), true);
 assert.equal(shouldShowLoginAuthUnmatchedUserAction('blueking'), true);
+assert.equal(shouldShowLoginAuthUnmatchedUserAction('ad'), true);
 assert.equal(shouldShowLoginAuthUnmatchedUserAction('bk_lite_builtin'), false);
-assert.equal(shouldShowLoginAuthUnmatchedUserAction('ad'), false);
+assert.equal(allowsEmptyLoginAuthDefaultGroup('wechat'), true);
+assert.equal(allowsEmptyLoginAuthDefaultGroup('ad'), true);
+assert.equal(allowsEmptyLoginAuthDefaultGroup('bk_lite_builtin'), false);
+assert.equal(isLoginAuthDefaultGroupLocked('wechat'), true);
+assert.equal(isLoginAuthDefaultGroupLocked('feishu'), false);
+assert.equal(isLoginAuthDefaultGroupLocked('wecom'), false);
+assert.equal(isLoginAuthDefaultGroupLocked('blueking'), false);
+assert.equal(isLoginAuthDefaultGroupLocked('ad'), false);
 assert.equal(
   resolveLoginAuthProviderKey(12, [{ id: 12, name: 'WeChat', provider_key: 'wechat', provider_name: 'WeChat' }], {
     id: 1,
@@ -183,7 +193,7 @@ assert.deepEqual(
       external_field: ' openid ',
       platform_field: 'email',
       unmatched_user_action: 'create',
-      default_group_name: '',
+      default_group_id: 9,
       order: 99,
     },
     'wechat',
@@ -196,7 +206,7 @@ assert.deepEqual(
     external_field: 'openid',
     platform_field: 'email',
     unmatched_user_action: 'create',
-    default_group_name: '',
+    default_group_id: null,
   }
 );
 
@@ -211,7 +221,7 @@ assert.deepEqual(
       external_field: ' user_id ',
       platform_field: 'username',
       unmatched_user_action: 'create',
-      default_group_name: '  默认组  ',
+      default_group_id: 4,
       order: 7,
     },
     'feishu',
@@ -224,7 +234,33 @@ assert.deepEqual(
     external_field: 'user_id',
     platform_field: 'username',
     unmatched_user_action: 'create',
-    default_group_name: '',
+    default_group_id: 4,
+  }
+);
+
+assert.deepEqual(
+  buildLoginAuthBindingPayload(
+    {
+      name: '内置登录',
+      integration_instance: 1,
+      icon: '',
+      description: '',
+      external_field: 'username',
+      platform_field: 'username',
+      unmatched_user_action: 'create',
+      default_group_id: 4,
+    },
+    'bk_lite_builtin',
+  ),
+  {
+    name: '内置登录',
+    integration_instance: 1,
+    icon: '',
+    description: '',
+    external_field: 'username',
+    platform_field: 'username',
+    unmatched_user_action: 'deny',
+    default_group_id: null,
   }
 );
 

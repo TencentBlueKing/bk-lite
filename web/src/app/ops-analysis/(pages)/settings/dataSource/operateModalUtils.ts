@@ -6,7 +6,12 @@ import {
   ParamItem,
   ResponseFieldDefinition,
 } from "@/app/ops-analysis/types/dataSource";
-import { validateDateRangeValue } from "@/app/ops-analysis/utils/dateRange";
+import {
+  getDateRangeTimezone,
+  resolveDateRange,
+  validateDateRangeValue,
+  type DateRangeResolutionContext,
+} from "@/app/ops-analysis/utils/dateRange";
 import {
   ensurePrometheusQueryRequired,
   isBindableDataSourceParamType,
@@ -127,33 +132,64 @@ export function normalizeTabularChartTypes(chartTypes?: string[]): string[] {
 
 export const PASSWORD_PLACEHOLDER = "******";
 
-export const DEFAULT_TRANSFORM_SCRIPT = `def transform(rows, params):
-    # rows: list[dict], params: {}
-    # return list[dict]; max 10000 rows / 5s
-    return rows
-`;
-
 export interface TransformConfig {
   enabled: boolean;
-  language: "python";
-  script: string;
+  query: string;
+  script?: string;
+}
+
+function transformText(value: unknown): string {
+  return typeof value === "string" ? value : "";
+}
+
+/** 与后端 is_legacy_enabled_python 一致：开关开着、脚本去空白后非空、且没有可用查询。 */
+export function isLegacyEnabledPython(value: unknown): boolean {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const config = value as Record<string, unknown>;
+  if (!config.enabled) return false;
+  return Boolean(transformText(config.script).trim()) && !transformText(config.query).trim();
+}
+
+export type TransformQueryMessageKey =
+  | "dataSource.transform.switchToQuery"
+  | "dataSource.transform.queryRequired";
+
+export function transformQueryValidationMessageKey(input: {
+  enabled?: unknown;
+  query?: unknown;
+  script?: unknown;
+}): TransformQueryMessageKey | null {
+  if (!input.enabled) return null;
+  if (transformText(input.query).trim()) return null;
+  if (
+    isLegacyEnabledPython({
+      enabled: true,
+      query: input.query,
+      script: input.script,
+    })
+  ) {
+    return "dataSource.transform.switchToQuery";
+  }
+  return "dataSource.transform.queryRequired";
 }
 
 export function createDefaultTransformConfig(
   partial?: {
     enabled?: boolean;
-    language?: string;
+    query?: string;
     script?: string;
   } | null,
 ): TransformConfig {
-  return {
+  const query = transformText(partial?.query);
+  const config: TransformConfig = {
     enabled: Boolean(partial?.enabled),
-    language: "python",
-    script:
-      typeof partial?.script === "string" && partial.script.trim()
-        ? partial.script
-        : DEFAULT_TRANSFORM_SCRIPT,
+    query,
   };
+  const script = transformText(partial?.script);
+  if (config.enabled && !query.trim() && script.trim()) {
+    config.script = script;
+  }
+  return config;
 }
 
 export function normalizeTransformConfig(value: unknown): TransformConfig {
@@ -163,14 +199,14 @@ export function normalizeTransformConfig(value: unknown): TransformConfig {
       : {};
   return createDefaultTransformConfig({
     enabled: Boolean(config.enabled),
+    query: typeof config.query === "string" ? config.query : "",
     script: typeof config.script === "string" ? config.script : "",
   });
 }
 
 export const DISABLED_TRANSFORM_CONFIG: TransformConfig = {
   enabled: false,
-  language: "python",
-  script: "",
+  query: "",
 };
 
 export function transformConfigForSourceType(
@@ -254,7 +290,10 @@ export const createDefaultSchemaField = (): SchemaField => ({
   description: "",
 });
 
-export const validateParams = (currentParams: ParamItem[]) => {
+export const validateParams = (
+  currentParams: ParamItem[],
+  options?: { sourceType?: DataSourceSourceType },
+) => {
   const nameCount: { [key: string]: number } = {};
   const duplicateNames: string[] = [];
   const emptyNames: string[] = [];
@@ -303,12 +342,35 @@ export const validateParams = (currentParams: ParamItem[]) => {
     return value === "" || value === null || value === undefined;
   });
 
+  const sourceType = options?.sourceType;
+  const restrictsDeclaredParams = isRestrictedDeclaredParamSource(sourceType);
+  const requiresIdentifierName = requiresIdentifierParamName(sourceType);
+  const identifierName = /^[A-Za-z_][A-Za-z0-9_]*$/;
+  const invalidNameIds: string[] = [];
+  const rangeCount = validParams.filter(
+    (param) => param.type === "timeRange" || param.type === "dateRange",
+  ).length;
+  const hasTooManyRanges = restrictsDeclaredParams && rangeCount > 1;
+  const hasConditionFilter =
+    restrictsDeclaredParams &&
+    validParams.some((param) => param.type === "conditionFilter");
+  if (requiresIdentifierName) {
+    validParams.forEach((param) => {
+      if (param.id && !identifierName.test(param.name)) {
+        invalidNameIds.push(param.id);
+      }
+    });
+  }
+
   return {
     duplicateNames,
     emptyNames,
     emptyAliases,
     invalidDateRangeIds,
     invalidFilterBindingIds,
+    invalidNameIds,
+    hasTooManyRanges,
+    hasConditionFilter,
     hasEmptyFixedValue,
     isValid:
       duplicateNames.length === 0 &&
@@ -316,6 +378,9 @@ export const validateParams = (currentParams: ParamItem[]) => {
       emptyAliases.length === 0 &&
       !hasInvalidDateRange &&
       invalidFilterBindingIds.length === 0 &&
+      invalidNameIds.length === 0 &&
+      !hasTooManyRanges &&
+      !hasConditionFilter &&
       !hasEmptyFixedValue,
   };
 };
@@ -347,33 +412,12 @@ export const validateSchemaFields = (fields: SchemaField[]) => {
 };
 
 export const normalizeFieldSchema = (schemaFields: SchemaField[]) =>
-  schemaFields.map(({ key, title, value_type, description, table, role, modes }) => {
-    const normalized: {
-      key: string;
-      title: string;
-      value_type: SchemaField["value_type"];
-      description: string;
-      table?: false;
-      role?: SchemaField["role"];
-      modes?: string[];
-    } = {
-      key: key.trim(),
-      title: title.trim(),
-      value_type,
-      description: description?.trim() || "",
-    };
-    if (table === false) {
-      normalized.table = false;
-    }
-    if (role) {
-      normalized.role = role;
-    }
-    const selectedModes = (modes || []).map((mode) => mode.trim()).filter(Boolean);
-    if (selectedModes.length > 0) {
-      normalized.modes = selectedModes;
-    }
-    return normalized;
-  });
+  schemaFields.map(({ key, title, value_type, description }) => ({
+    key: key.trim(),
+    title: title.trim(),
+    value_type,
+    description: description?.trim() || "",
+  }));
 
 export const normalizeParams = (params: ParamItem[]) =>
   params
@@ -386,6 +430,19 @@ export const normalizeParams = (params: ParamItem[]) =>
       value: param.value,
       required: param.required,
     }));
+
+export const resolvePreviewParams = (
+  params: ParamItem[],
+  context: DateRangeResolutionContext = {
+    referenceNow: Date.now(),
+    timezone: getDateRangeTimezone(),
+  },
+) =>
+  normalizeParams(params).map((param) => {
+    if (param.type !== "dateRange") return param;
+    const resolved = resolveDateRange(param.value, context);
+    return resolved ? { ...param, value: resolved } : param;
+  });
 
 function elasticsearchQueryConfig(
   queryConfig: Record<string, any>,
@@ -464,7 +521,7 @@ export const buildConnectorPayload = (
           response_path: queryConfig.response_path || "",
           params: parseJsonObject(
             queryConfig.paramsText,
-            `${options.t("dataSource.queryParams")}${options.t("dataSource.jsonObjectRequired")}`,
+            `${options.t("dataSource.urlParams")}${options.t("dataSource.jsonObjectRequired")}`,
           ),
           body: parseJsonObject(
             queryConfig.bodyText,
@@ -491,7 +548,7 @@ export const buildConnectorPayload = (
         response_path: queryConfig.response_path || "",
         params: parseJsonObject(
           queryConfig.paramsText,
-          `${options.t("dataSource.queryParams")}${options.t("dataSource.jsonObjectRequired")}`,
+          `${options.t("dataSource.urlParams")}${options.t("dataSource.jsonObjectRequired")}`,
         ),
         body: parseJsonObject(
           queryConfig.bodyText,
@@ -899,8 +956,38 @@ export interface DatasourceSourceFlags {
   supportsSharedConnection: boolean;
 }
 
+const RESTRICTED_DECLARED_PARAM_SOURCES = new Set<DataSourceSourceType>([
+  SOURCE_TYPE_MYSQL,
+  SOURCE_TYPE_POSTGRESQL,
+  SOURCE_TYPE_REST_API,
+  SOURCE_TYPE_EXCEL,
+  SOURCE_TYPE_ELASTICSEARCH,
+]);
+
+export function isRestrictedDeclaredParamSource(
+  sourceType?: DataSourceSourceType,
+): boolean {
+  return sourceType != null && RESTRICTED_DECLARED_PARAM_SOURCES.has(sourceType);
+}
+
+export function requiresIdentifierParamName(
+  sourceType?: DataSourceSourceType,
+): boolean {
+  return isRestrictedDeclaredParamSource(sourceType) && sourceType !== SOURCE_TYPE_EXCEL;
+}
+
+export function sourceShowsDeclaredParamTable(
+  sourceType?: DataSourceSourceType,
+): boolean {
+  return (
+    sourceType === SOURCE_TYPE_NATS
+    || sourceType === SOURCE_TYPE_PROMETHEUS
+    || isRestrictedDeclaredParamSource(sourceType)
+  );
+}
+
 export function getDatasourceSourceFlags(
-  sourceType: DataSourceSourceType,
+  sourceType?: DataSourceSourceType,
 ): DatasourceSourceFlags {
   const isNatsSource = sourceType === SOURCE_TYPE_NATS;
   const isRestApiSource = sourceType === SOURCE_TYPE_REST_API;
@@ -1027,12 +1114,8 @@ export function buildHydratedDatasourceFormState(
   if (!row) {
     return {
       formValues: {
-        source_type: SOURCE_TYPE_NATS,
         connection_mode: "connection",
-        connection_config: {
-          method: "GET",
-          timeout: 10,
-        },
+        connection_config: {},
         query_config: {},
         transform_config: createDefaultTransformConfig(),
         ...(options?.selectedGroupId

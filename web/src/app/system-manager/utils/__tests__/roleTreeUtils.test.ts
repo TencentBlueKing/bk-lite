@@ -103,6 +103,25 @@ describe('resolveLeftExpandedKeys', () => {
     expect(afterClear.expandedKeys).toEqual([]);
     expect(afterClear.keysBeforeSearch).toBeNull();
   });
+
+  it('expands every organization when defaultExpandAll is set', () => {
+    const result = resolveLeftExpandedKeys({
+      searchValue: '',
+      mode: 'group',
+      treeData: guestTree,
+      selectedKeys: ['root-a'],
+      prevExpandedKeys: [],
+      keysBeforeSearch: null,
+      userHasExpanded: false,
+      defaultExpandAll: true,
+    });
+    expect(result.expandedKeys).toEqual([
+      'root-a',
+      'a-1',
+      'guest',
+      ...Array.from({ length: 8 }, (_, index) => `guest-${index}`),
+    ]);
+  });
 });
 
 const roleTree: TreeDataNode & { display_name?: string } = {
@@ -195,5 +214,25 @@ describe('resolveRoleTreeLabel', () => {
 
   it('keeps a role name', () => {
     expect(resolveRoleTreeLabel({ key: 1, title: 'admin', selectable: true }, t)).toBe('admin');
+  });
+
+  it('labels the two built-in module roles', () => {
+    expect(resolveRoleTreeLabel({ key: 1, title: 'module_admin', selectable: true }, t)).toBe('模块管理员');
+    expect(resolveRoleTreeLabel({ key: 2, title: 'module_auditor', selectable: true }, t)).toBe('模块审计员');
+  });
+});
+
+describe('module role parent application display name', () => {
+  it('keeps the fixed module role label when the parent app is present', () => {
+    const t = (key: string, fallback?: string) => {
+      if (key === 'apps.monitor') return 'Monitor Center';
+      if (key === 'system.role.moduleAdmin') return '模块管理员';
+      if (key === 'system.role.moduleAuditor') return '模块审计员';
+      return fallback || key;
+    };
+    const app = { name: 'monitor', display_name: '监控中心', is_build_in: true };
+    expect(resolveRoleTreeLabel({ key: 1, title: 'module_admin', app }, t)).toBe('模块管理员');
+    expect(resolveRoleTreeLabel({ key: 2, title: 'module_auditor', app }, t)).toBe('模块审计员');
+    expect(resolveRoleTreeLabel({ key: 3, title: 'admin', app }, t)).toBe('admin');
   });
 });

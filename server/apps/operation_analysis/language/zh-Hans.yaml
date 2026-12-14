@@ -856,6 +856,12 @@ screens:
     widgets:
       network-topology-builtin-main:
         title: 网络状态拓扑总览
+  "screen::监控值班总览_内置":
+    name: 监控概况大屏
+    desc: 基于当前监控数据快照，展示监控对象、运行规模、采集失败情况和当前未关闭的监控告警。
+  "screen::网络设备运行汇总_内置":
+    name: 网络设备运行汇总
+    desc: 基于当前监控数据快照，汇总网络设备的运行情况。总数、失联、采集失败和接口按整个网络设备分类统计。
 datasources:
   "监控异常严重度TOP5::monitor/query_latest_active_alerts":
     name: 监控异常严重度 TOP5
@@ -884,7 +890,7 @@ datasources:
       organization: 组织
   "机房设备类型分布::cmdb/get_room_device_type_distribution":
     name: 机房设备类型分布
-    desc: 统计机房内经机柜挂载的可见设备，按模型显示名分组计数。server_room_id 为空时取第一个可见机房
+    desc: 统计机房内经机柜挂载的可见设备，按模型显示名分组计数。server_room_id 为空时不取数，提示在头部选择机房
     fields:
       name:
         title: 设备类型
@@ -896,7 +902,7 @@ datasources:
       server_room_id: 机房
   "机房机柜容量::cmdb/get_room_rack_capacity":
     name: 机房机柜容量
-    desc: 统计机房内可见机柜的 U 位容量。summary 返回扁平对象，rack_top 按使用率降序。server_room_id 为空时取第一个可见机房
+    desc: 统计机房内可见机柜的 U 位容量。summary 返回扁平对象，rack_top 按使用率降序。server_room_id 为空时不取数，提示在头部选择机房
     fields:
       rack_count:
         title: 机柜数
@@ -938,7 +944,7 @@ datasources:
       limit: 返回条数
   "机房活跃告警::cmdb/get_room_active_alarms":
     name: 机房活跃告警
-    desc: 统计机房内经机柜挂载的可见设备的监控覆盖、活跃告警等级、机柜告警和告警设备。监控整体失败时覆盖视图记为暂不可用，其他视图返回失败。server_room_id 为空时取第一个可见机房
+    desc: 统计机房内经机柜挂载的可见设备的监控覆盖、活跃告警等级、机柜告警和告警设备。监控整体失败时覆盖视图记为暂不可用，其他视图返回失败。server_room_id 为空时不取数，提示在头部选择机房
     fields:
       name:
         title: 名称

@@ -9,12 +9,17 @@ import { cloneDeep } from 'lodash';
 import { AxiosRequestConfig } from 'axios';
 import {
   ExtractorPublicationStatus,
+  GrokPatternCatalogResponse,
   LogExtractorDraft,
   LogExtractorListResponse,
   LogExtractorPreviewResult,
   LogExtractorRule,
   LogExtractorScopeQuery
 } from '@/app/log/types/extractor';
+import {
+  SyslogSourceDeviceListResponse,
+  SyslogSourceDeviceQuery
+} from '@/app/log/types/syslogSourceDevice';
 interface NodeConfigParam {
   configs?: any;
   collect_type?: string;
@@ -108,6 +113,21 @@ const useIntegrationApi = () => {
     cloud_region_id?: number | string | null;
   }) => {
     return await post('/log/node_mgmt/cloud_region_proxy_address/', data);
+  };
+
+  const getCollectInstanceStatus = async (data: { instance_id: string }) => {
+    return await post('/log/collect_instances/collect_status/', data);
+  };
+
+  const getCollectInstanceStatusPage = async (
+    data: { instance_ids: string[] },
+    config?: AxiosRequestConfig
+  ) => {
+    return await post(
+      '/log/collect_instances/collect_status_page/',
+      data,
+      config
+    );
   };
 
   const getInstanceList = async (
@@ -265,10 +285,24 @@ const useIntegrationApi = () => {
     return await del(`/log/log_group/${String(id)}/`);
   };
 
+  const getSyslogSourceDevices = async (params: SyslogSourceDeviceQuery) => {
+    return await get<SyslogSourceDeviceListResponse>(
+      '/log/syslog_source_devices/',
+      { params }
+    );
+  };
+
   const getLogExtractors = async (scope: LogExtractorScopeQuery) => {
     return await get<LogExtractorListResponse>('/log/log_extractors/', {
       params: scope
     });
+  };
+
+  const getGrokPatterns = async () => {
+    return await get<GrokPatternCatalogResponse>(
+      '/log/log_extractors/grok_patterns/',
+      { suppressErrorNotification: true }
+    );
   };
 
   const createLogExtractor = async (data: LogExtractorDraft) => {
@@ -351,6 +385,8 @@ const useIntegrationApi = () => {
     getCloudRegionProxyAddress,
     batchCreateInstances,
     getInstanceList,
+    getCollectInstanceStatus,
+    getCollectInstanceStatusPage,
     getCloudRegionList,
     createK8sInstance,
     getK8sCommand,
@@ -373,7 +409,9 @@ const useIntegrationApi = () => {
     getCollectTypesById,
     getFields,
     getFieldValues,
+    getSyslogSourceDevices,
     getLogExtractors,
+    getGrokPatterns,
     createLogExtractor,
     updateLogExtractor,
     deleteLogExtractor,

@@ -9,13 +9,33 @@ from apps.monitor.tasks.utils import policy_methods as pm
 pytestmark = pytest.mark.unit
 
 
-@pytest.mark.parametrize("period,expected", [
-    ({"type": "min", "value": 5}, 300),
-    ({"type": "hour", "value": 2}, 7200),
-    ({"type": "day", "value": 1}, 86400),
-])
+@pytest.mark.parametrize(
+    "period,expected",
+    [
+        ({"type": "sec", "value": 10}, 10),
+        ({"type": "sec", "value": 59}, 59),
+        ({"type": "min", "value": 5}, 300),
+        ({"type": "hour", "value": 2}, 7200),
+        ({"type": "day", "value": 1}, 86400),
+    ],
+)
 def test_period_to_seconds(period, expected):
     assert pm.period_to_seconds(period) == expected
+
+
+@pytest.mark.parametrize(
+    "period",
+    [
+        {"type": "sec", "value": 0},
+        {"type": "sec", "value": 1},
+        {"type": "sec", "value": 9},
+        {"type": "sec", "value": 60},
+        {"type": "sec", "value": True},
+    ],
+)
+def test_period_to_seconds_rejects_seconds_outside_10_59(period):
+    with pytest.raises(BaseAppException, match="invalid period value"):
+        pm.period_to_seconds(period)
 
 
 def test_period_to_seconds_empty_raises():
@@ -28,11 +48,28 @@ def test_period_to_seconds_invalid_type_raises():
         pm.period_to_seconds({"type": "week", "value": 1})
 
 
+@pytest.mark.parametrize(
+    "period,expected",
+    [
+        ({"type": "sec", "value": 10}, "10s"),
+        ({"type": "sec", "value": 59}, "59s"),
+        ({"type": "min", "value": 5}, "5m"),
+        ({"type": "hour", "value": 2}, "2h"),
+        ({"type": "day", "value": 1}, "1d"),
+    ],
+)
+def test_format_period(period, expected):
+    assert pm.format_period(period) == expected
+
+
+@pytest.mark.parametrize("value", [0, 9, 60])
+def test_format_period_rejects_seconds_outside_10_59(value):
+    with pytest.raises(BaseAppException, match="invalid period value"):
+        pm.format_period({"type": "sec", "value": value})
+
+
 def test_build_policy_query_maps_legacy_aggregation_to_two_stage_query():
-    assert (
-        pm.build_policy_query("sum", "cpu", "5m", "instance_id")
-        == "sum_over_time((sum(cpu) by (instance_id))[5m:10s])"
-    )
+    assert pm.build_policy_query("sum", "cpu", "5m", "instance_id") == "sum_over_time((sum(cpu) by (instance_id))[5m:10s])"
 
 
 def test_build_policy_query_maps_legacy_window_algorithm_to_group_algorithm():
@@ -55,16 +92,23 @@ def test_build_policy_query_invalid_algorithm_raises():
         pm.build_policy_query("median", "cpu", "5m", "instance_id")
 
 
-@pytest.mark.parametrize("period,expected", [
-    ("5m", "10s"),
-    ("1h", "2m"),
-    ("1d", "48m"),
-])
+@pytest.mark.parametrize(
+    "period,expected",
+    [
+        ("1s", "1s"),
+        ("5s", "1s"),
+        ("10s", "1s"),
+        ("30s", "1s"),
+        ("5m", "10s"),
+        ("1h", "2m"),
+        ("1d", "48m"),
+    ],
+)
 def test_period_step_generates_thirty_subquery_samples(period, expected):
     assert pm.period_step(period) == expected
 
 
-@pytest.mark.parametrize("period", ["", "5s", "week", None])
+@pytest.mark.parametrize("period", ["", "week", None])
 def test_period_step_rejects_invalid_period(period):
     with pytest.raises(BaseAppException, match="invalid period"):
         pm.period_step(period)
@@ -113,9 +157,17 @@ def test_last_over_time_uses_range_query_with_two_stage_aggregation():
 
 def test_method_registry_maps_all_algorithms():
     assert set(pm.METHOD) == {
-        "sum", "avg", "max", "min", "count",
-        "max_over_time", "min_over_time", "avg_over_time", "sum_over_time",
-        "count_over_time", "last_over_time",
+        "sum",
+        "avg",
+        "max",
+        "min",
+        "count",
+        "max_over_time",
+        "min_over_time",
+        "avg_over_time",
+        "sum_over_time",
+        "count_over_time",
+        "last_over_time",
     }
 
 

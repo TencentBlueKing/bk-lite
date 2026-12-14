@@ -3,8 +3,12 @@ import {
   shouldShowAnalysisWidgetCopyAction,
 } from '@/app/ops-analysis/utils/widgetCopy';
 import { isWidgetCsvExportDataBlocked, supportsWidgetCsvExport } from '@/app/ops-analysis/utils/widgetCsvExport';
+import {
+  COMPOSED_LINE_BAR_CHART_TYPE,
+  isMergeableLineBarConfig,
+} from '@/app/ops-analysis/composedLineBar';
 
-export type DashboardWidgetMenuKey = 'edit' | 'copy' | 'delete' | 'exportCsv';
+export type DashboardWidgetMenuKey = 'edit' | 'copy' | 'delete' | 'exportCsv' | 'merge' | 'split';
 
 export type WidgetCsvExportSurface = 'dashboard' | 'screen' | 'topology' | 'report';
 
@@ -68,6 +72,7 @@ export const buildDashboardWidgetMenuKeys = ({
   chartType,
   sceneWidgetType,
   rawData,
+  valueConfig,
 }: {
   surface: WidgetCsvExportSurface;
   isEditMode: boolean;
@@ -78,6 +83,7 @@ export const buildDashboardWidgetMenuKeys = ({
   chartType?: string;
   sceneWidgetType?: string;
   rawData?: unknown;
+  valueConfig?: unknown;
 }): DashboardWidgetMenuKey[] => {
   const keys: DashboardWidgetMenuKey[] = [];
   const exportCsv = resolveWidgetCsvExportEntry({
@@ -103,6 +109,16 @@ export const buildDashboardWidgetMenuKeys = ({
       keys.push('copy');
     }
     if (exportCsv) keys.push('exportCsv');
+    if (
+      surface === 'dashboard'
+      && !shareMode
+      && !isBuiltIn
+      && !renderMode
+      && !fullscreen
+    ) {
+      if (chartType === COMPOSED_LINE_BAR_CHART_TYPE) keys.push('split');
+      else if (isMergeableLineBarConfig(valueConfig)) keys.push('merge');
+    }
     keys.push('delete');
     return keys;
   }
@@ -110,10 +126,11 @@ export const buildDashboardWidgetMenuKeys = ({
 };
 
 export interface AnalysisWidgetMenuItem {
-  key: DashboardWidgetMenuKey;
+  key: string;
   label: string;
   danger?: boolean;
-  onClick: () => void;
+  disabled?: boolean;
+  onClick?: () => void;
 }
 
 export const buildAnalysisWidgetMenuItems = ({
@@ -123,6 +140,8 @@ export const buildAnalysisWidgetMenuItems = ({
   onCopy,
   onDelete,
   onExportCsv,
+  onMerge,
+  onSplit,
 }: {
   keys: DashboardWidgetMenuKey[];
   t: (id: string) => string;
@@ -130,6 +149,8 @@ export const buildAnalysisWidgetMenuItems = ({
   onCopy?: () => void;
   onDelete: () => void;
   onExportCsv: () => void;
+  onMerge?: () => void;
+  onSplit?: () => void;
 }): AnalysisWidgetMenuItem[] => keys.map((key) => {
   if (key === 'edit') {
     return { key, label: t('common.edit'), onClick: onEdit };
@@ -139,6 +160,12 @@ export const buildAnalysisWidgetMenuItems = ({
   }
   if (key === 'exportCsv') {
     return { key, label: t('dashboard.exportCsv'), onClick: onExportCsv };
+  }
+  if (key === 'merge') {
+    return { key, label: t('dashboard.mergeWithChart'), onClick: () => onMerge?.() };
+  }
+  if (key === 'split') {
+    return { key, label: t('dashboard.splitChart'), onClick: () => onSplit?.() };
   }
   return {
     key,

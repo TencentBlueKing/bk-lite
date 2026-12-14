@@ -5,19 +5,20 @@ import pytest
 from django.contrib.auth.hashers import make_password
 from rest_framework.test import APIRequestFactory, force_authenticate
 
-from apps.system_mgmt.models import Group, Role, User
+from apps.system_mgmt.models import Group, OperationLog, Role, User
 from apps.system_mgmt.viewset.group_data_rule_viewset import GroupDataRuleViewSet
 from apps.system_mgmt.viewset.role_viewset import RoleViewSet
 from apps.system_mgmt.viewset.user_viewset import UserViewSet
 
 
-def _request_user(group_ids, permission, *, is_superuser=False):
+def _request_user(group_ids, permission, *, is_superuser=False, is_auditor=False):
     return types.SimpleNamespace(
         username="org-scope-operator",
         domain="domain.com",
         locale="en",
         is_authenticated=True,
         is_superuser=is_superuser,
+        is_auditor=is_auditor,
         permission={"system-manager": set(permission)},
         group_list=[{"id": group_id} for group_id in group_ids],
     )
@@ -162,9 +163,7 @@ def test_group_data_rule_patch_get_app_data_injects_authorized_team(monkeypatch)
         params.pop("app")
         return FakeClient()
 
-    monkeypatch.setattr(
-        GroupDataRuleViewSet, "get_client", staticmethod(fake_get_client)
-    )
+    monkeypatch.setattr(GroupDataRuleViewSet, "get_client", staticmethod(fake_get_client))
     request = APIRequestFactory().get(
         "/system_mgmt/api/group_data_rule/get_app_data/",
         {
@@ -176,13 +175,9 @@ def test_group_data_rule_patch_get_app_data_injects_authorized_team(monkeypatch)
             "group_id": "7",
         },
     )
-    force_authenticate(
-        request, user=_request_user([7], {"data_permission-View"})
-    )
+    force_authenticate(request, user=_request_user([7], {"data_permission-View"}))
 
-    response = GroupDataRuleViewSet.as_view(
-        {"get": "get_app_data"}
-    )(request)
+    response = GroupDataRuleViewSet.as_view({"get": "get_app_data"})(request)
 
     assert response.status_code == 200
     assert captured["team"] == [7]
@@ -252,6 +247,29 @@ def test_search_user_list_filters_to_accessible_groups():
     assert response.status_code == 200
     assert payload["data"]["count"] == 1
     assert [user["username"] for user in payload["data"]["users"]] == [allowed_user.username]
+
+
+@pytest.mark.django_db
+def test_search_user_list_auditor_sees_users_outside_own_groups():
+    other = Group.objects.create(name="scope-search-auditor-other", parent_id=0, is_virtual=False)
+    foreign_user = User.objects.create(
+        username="scope_search_auditor_foreign",
+        display_name="Foreign User",
+        email="auditor-foreign@example.com",
+        password=make_password("password"),
+        group_list=[other.id],
+    )
+
+    factory = APIRequestFactory()
+    view = UserViewSet.as_view({"get": "search_user_list"})
+    request = factory.get("/system_mgmt/api/user/search_user_list/", {"search": "scope_search_auditor"})
+    force_authenticate(request, user=_request_user([], {"user_group-View"}, is_auditor=True))
+
+    response = view(request)
+    payload = _json_payload(response)
+
+    assert response.status_code == 200
+    assert foreign_user.username in [user["username"] for user in payload["data"]["users"]]
 
 
 @pytest.mark.django_db
@@ -352,11 +370,265 @@ def test_create_user_allows_empty_personal_roles():
 
 
 @pytest.mark.django_db
+def test_create_user_auditor_binds_auditor_role_not_admin():
+    from apps.system_mgmt.services.platform_roles import ensure_platform_auditor_role
+
+    auditor_role = ensure_platform_auditor_role()
+    Role.objects.get_or_create(name="admin", app="")
+    factory = APIRequestFactory()
+    view = UserViewSet.as_view({"post": "create_user"})
+    request = factory.post(
+        "/system_mgmt/api/user/create_user/",
+        {
+            "username": "platform_auditor",
+            "lastName": "Auditor",
+            "email": "auditor@example.com",
+            "phone": None,
+            "locale": "zh-Hans",
+            "timezone": "Asia/Shanghai",
+            "groups": [],
+            "roles": [],
+            "rules": [],
+            "is_auditor": True,
+            "is_superuser": False,
+        },
+        format="json",
+    )
+    force_authenticate(request, user=_request_user([], {"user_group-Add User"}, is_superuser=True))
+    response = view(request)
+    assert response.status_code == 200
+    created = User.objects.get(username="platform_auditor")
+    assert auditor_role.id in created.role_list
+    assert Role.objects.get(name="admin", app="").id not in created.role_list
+    assert created.group_list == []
+
+
+@pytest.mark.django_db
+def test_create_user_superuser_wins_over_auditor_flag():
+    from apps.system_mgmt.services.platform_roles import ensure_platform_auditor_role
+
+    auditor_role = ensure_platform_auditor_role()
+    admin_role, _ = Role.objects.get_or_create(name="admin", app="")
+    factory = APIRequestFactory()
+    view = UserViewSet.as_view({"post": "create_user"})
+    request = factory.post(
+        "/system_mgmt/api/user/create_user/",
+        {
+            "username": "platform_admin_wins",
+            "lastName": "Admin Wins",
+            "email": "admin-wins@example.com",
+            "phone": None,
+            "locale": "zh-Hans",
+            "timezone": "Asia/Shanghai",
+            "groups": [],
+            "roles": [],
+            "rules": [],
+            "is_auditor": True,
+            "is_superuser": True,
+        },
+        format="json",
+    )
+    force_authenticate(request, user=_request_user([], {"user_group-Add User"}, is_superuser=True))
+    response = view(request)
+    assert response.status_code == 200
+    created = User.objects.get(username="platform_admin_wins")
+    assert admin_role.id in created.role_list
+    assert auditor_role.id not in created.role_list
+
+
+@pytest.mark.django_db
+def test_get_user_detail_returns_is_auditor():
+    from apps.system_mgmt.services.platform_roles import ensure_platform_auditor_role
+
+    auditor_role = ensure_platform_auditor_role()
+    Role.objects.get_or_create(name="admin", app="")
+    target = User.objects.create(
+        username="detail_auditor",
+        display_name="Detail Auditor",
+        email="detail-auditor@example.com",
+        password=make_password("password"),
+        group_list=[],
+        role_list=[auditor_role.id],
+    )
+    factory = APIRequestFactory()
+    view = UserViewSet.as_view({"post": "get_user_detail"})
+    request = factory.post("/system_mgmt/api/user/get_user_detail/", {"user_id": target.id}, format="json")
+    force_authenticate(request, user=_request_user([], {"user_group-View"}, is_superuser=True))
+    response = view(request)
+    payload = _json_payload(response)
+    assert response.status_code == 200
+    assert payload["result"] is True
+    assert payload["data"]["is_auditor"] is True
+    assert payload["data"]["is_superuser"] is False
+
+
+def _platform_user_body(username, **extra):
+    body = {
+        "username": username,
+        "lastName": username,
+        "email": f"{username}@example.com",
+        "phone": None,
+        "locale": "zh-Hans",
+        "timezone": "Asia/Shanghai",
+        "groups": [],
+        "roles": [],
+        "rules": [],
+    }
+    body.update(extra)
+    return body
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("flag", ["is_superuser", "is_auditor"])
+def test_create_user_rejects_platform_identity_from_non_superuser(flag):
+    from apps.system_mgmt.services.platform_roles import ensure_platform_auditor_role
+
+    Role.objects.get_or_create(name="admin", app="")
+    ensure_platform_auditor_role()
+    factory = APIRequestFactory()
+    view = UserViewSet.as_view({"post": "create_user"})
+    request = factory.post(
+        "/system_mgmt/api/user/create_user/",
+        _platform_user_body(f"forbid_{flag}", **{flag: True}),
+        format="json",
+    )
+    force_authenticate(request, user=_request_user([], {"user_group-Add User"}))
+    response = view(request)
+    payload = _json_payload(response)
+    assert response.status_code == 403
+    assert payload["result"] is False
+    assert not User.objects.filter(username=f"forbid_{flag}").exists()
+
+
+@pytest.mark.django_db
+def test_update_user_rejects_granting_platform_identity_from_non_superuser():
+    from apps.system_mgmt.services.platform_roles import ensure_platform_auditor_role
+
+    Role.objects.get_or_create(name="admin", app="")
+    ensure_platform_auditor_role()
+    group = Group.objects.create(name="identity-grant-group", parent_id=0, is_virtual=False)
+    role = Role.objects.create(name="identity-grant-role", app="cmdb")
+    target = User.objects.create(
+        username="identity_grant_target",
+        display_name="Identity Grant Target",
+        email="identity-grant@example.com",
+        password=make_password("password"),
+        group_list=[group.id],
+        role_list=[role.id],
+    )
+    factory = APIRequestFactory()
+    view = UserViewSet.as_view({"post": "update_user"})
+    request = factory.post(
+        "/system_mgmt/api/user/update_user/",
+        _platform_user_body(
+            target.username,
+            user_id=target.id,
+            lastName=target.display_name,
+            email=target.email,
+            groups=[group.id],
+            roles=[role.id],
+            is_superuser=True,
+        ),
+        format="json",
+    )
+    force_authenticate(request, user=_request_user([group.id], {"user_group-Edit User"}))
+    response = view(request)
+    payload = _json_payload(response)
+    target.refresh_from_db()
+    assert response.status_code == 403
+    assert payload["result"] is False
+    assert target.role_list == [role.id]
+
+
+@pytest.mark.django_db
+def test_update_user_rejects_revoking_platform_identity_from_non_superuser():
+    from apps.system_mgmt.services.platform_roles import ensure_platform_auditor_role
+
+    admin_role, _ = Role.objects.get_or_create(name="admin", app="")
+    ensure_platform_auditor_role()
+    group = Group.objects.create(name="identity-revoke-group", parent_id=0, is_virtual=False)
+    role = Role.objects.create(name="identity-revoke-role", app="cmdb")
+    target = User.objects.create(
+        username="identity_revoke_target",
+        display_name="Identity Revoke Target",
+        email="identity-revoke@example.com",
+        password=make_password("password"),
+        group_list=[group.id],
+        role_list=[admin_role.id],
+    )
+    factory = APIRequestFactory()
+    view = UserViewSet.as_view({"post": "update_user"})
+    request = factory.post(
+        "/system_mgmt/api/user/update_user/",
+        _platform_user_body(
+            target.username,
+            user_id=target.id,
+            lastName=target.display_name,
+            email=target.email,
+            groups=[group.id],
+            roles=[role.id],
+            is_superuser=False,
+            is_auditor=False,
+        ),
+        format="json",
+    )
+    force_authenticate(request, user=_request_user([group.id], {"user_group-Edit User"}))
+    response = view(request)
+    payload = _json_payload(response)
+    target.refresh_from_db()
+    assert response.status_code == 403
+    assert payload["result"] is False
+    assert admin_role.id in target.role_list
+
+
+@pytest.mark.django_db
+def test_update_user_keeps_existing_platform_identity_for_non_superuser():
+    from apps.system_mgmt.services.platform_roles import ensure_platform_auditor_role
+
+    admin_role, _ = Role.objects.get_or_create(name="admin", app="")
+    ensure_platform_auditor_role()
+    group = Group.objects.create(name="identity-keep-group", parent_id=0, is_virtual=False)
+    target = User.objects.create(
+        username="identity_keep_target",
+        display_name="Identity Keep Target",
+        email="identity-keep@example.com",
+        password=make_password("password"),
+        group_list=[group.id],
+        role_list=[admin_role.id],
+    )
+    factory = APIRequestFactory()
+    view = UserViewSet.as_view({"post": "update_user"})
+    request = factory.post(
+        "/system_mgmt/api/user/update_user/",
+        _platform_user_body(
+            target.username,
+            user_id=target.id,
+            lastName=target.display_name,
+            email=target.email,
+            is_superuser=True,
+            groups=[group.id],
+        ),
+        format="json",
+    )
+    force_authenticate(request, user=_request_user([group.id], {"user_group-Edit User"}))
+    response = view(request)
+    payload = _json_payload(response)
+    target.refresh_from_db()
+    assert response.status_code == 200
+    assert payload["result"] is True
+    assert target.role_list == [admin_role.id]
+
+
+@pytest.mark.django_db
 def test_import_users_creates_valid_rows_and_reports_conflicts():
     group = Group.objects.create(name="xlsx-import-group", parent_id=0, is_virtual=False)
     User.objects.create(
-        username="existing-import-user", password="p", display_name="Existing",
-        email="existing@example.com", group_list=[group.id], role_list=[],
+        username="existing-import-user",
+        password="p",
+        display_name="Existing",
+        email="existing@example.com",
+        group_list=[group.id],
+        role_list=[],
     )
     factory = APIRequestFactory()
     view = UserViewSet.as_view({"post": "import_users"})
@@ -367,12 +639,22 @@ def test_import_users_creates_valid_rows_and_reports_conflicts():
             "file_name": "users.xlsx",
             "users": [
                 {
-                    "row_number": 2, "username": "new-import-user", "lastName": "New User",
-                    "email": "new@example.com", "phone": "", "timezone": "", "locale": "",
+                    "row_number": 2,
+                    "username": "new-import-user",
+                    "lastName": "New User",
+                    "email": "new@example.com",
+                    "phone": "",
+                    "timezone": "",
+                    "locale": "",
                 },
                 {
-                    "row_number": 3, "username": "existing-import-user", "lastName": "Existing User",
-                    "email": "existing@example.com", "phone": "", "timezone": "Asia/Shanghai", "locale": "zh-Hans",
+                    "row_number": 3,
+                    "username": "existing-import-user",
+                    "lastName": "Existing User",
+                    "email": "existing@example.com",
+                    "phone": "",
+                    "timezone": "Asia/Shanghai",
+                    "locale": "zh-Hans",
                 },
             ],
         },
@@ -395,6 +677,10 @@ def test_import_users_creates_valid_rows_and_reports_conflicts():
     assert user.role_list == []
     assert user.timezone == "Asia/Shanghai"
     assert user.locale == "zh-Hans"
+    log = OperationLog.objects.get(action_type="create", target_type="organization", target_id=str(group.id))
+    assert log.outcome == "success"
+    assert log.failure_reason == ""
+    assert log.target_name == group.name
 
 
 @pytest.mark.django_db
@@ -409,8 +695,13 @@ def test_import_users_rejects_archived_group():
             "file_name": "users.xlsx",
             "users": [
                 {
-                    "row_number": 2, "username": "archived-import-user", "lastName": "Archived User",
-                    "email": "archived@example.com", "phone": "", "timezone": "", "locale": "",
+                    "row_number": 2,
+                    "username": "archived-import-user",
+                    "lastName": "Archived User",
+                    "email": "archived@example.com",
+                    "phone": "",
+                    "timezone": "",
+                    "locale": "",
                 },
             ],
         },
@@ -424,6 +715,7 @@ def test_import_users_rejects_archived_group():
     assert response.status_code == 400
     assert payload["result"] is False
     assert not User.objects.filter(username="archived-import-user").exists()
+    assert OperationLog.objects.filter(action_type="create", target_type="organization").count() == 0
 
 
 @pytest.mark.django_db
@@ -439,8 +731,13 @@ def test_import_users_rejects_unauthorized_groups():
             "file_name": "users.xlsx",
             "users": [
                 {
-                    "row_number": 2, "username": "scope-import-user", "lastName": "Scope User",
-                    "email": "scope-import@example.com", "phone": "", "timezone": "", "locale": "",
+                    "row_number": 2,
+                    "username": "scope-import-user",
+                    "lastName": "Scope User",
+                    "email": "scope-import@example.com",
+                    "phone": "",
+                    "timezone": "",
+                    "locale": "",
                 },
             ],
         },
@@ -454,6 +751,54 @@ def test_import_users_rejects_unauthorized_groups():
     assert response.status_code == 403
     assert payload["result"] is False
     assert not User.objects.filter(username="scope-import-user").exists()
+    assert OperationLog.objects.filter(action_type="create", target_type="organization").count() == 0
+
+
+@pytest.mark.django_db
+def test_import_users_all_rows_failed_logs_failure():
+    group = Group.objects.create(name="xlsx-import-all-fail", parent_id=0, is_virtual=False)
+    User.objects.create(
+        username="dup-import-user",
+        password="p",
+        display_name="Existing",
+        email="dup@example.com",
+        group_list=[group.id],
+        role_list=[],
+    )
+    factory = APIRequestFactory()
+    view = UserViewSet.as_view({"post": "import_users"})
+    request = factory.post(
+        "/system_mgmt/api/user/import_users/",
+        {
+            "group_id": group.id,
+            "file_name": "users.xlsx",
+            "users": [
+                {
+                    "row_number": 2,
+                    "username": "dup-import-user",
+                    "lastName": "Dup User",
+                    "email": "dup@example.com",
+                    "phone": "",
+                    "timezone": "",
+                    "locale": "",
+                },
+            ],
+        },
+        format="json",
+    )
+    force_authenticate(request, user=_request_user([group.id], {"user_group-Add User"}))
+
+    response = view(request)
+    payload = _json_payload(response)
+
+    assert response.status_code == 200
+    assert payload["data"]["success_count"] == 0
+    assert payload["data"]["failed_count"] == 1
+    log = OperationLog.objects.get(action_type="create", target_type="organization", target_id=str(group.id))
+    assert log.outcome == "failure"
+    assert log.failure_reason == "共 1 条，成功 0 条，失败 1 条"
+    assert "dup-import-user" not in log.failure_reason
+    assert log.target_name == group.name
 
 
 @pytest.mark.django_db

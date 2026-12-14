@@ -2,6 +2,7 @@ import {
   LAYER_KEYS,
   type LayerKey,
 } from '@/app/cmdb/utils/applicationResourceLayer';
+import { peerLaneExtra } from '@/app/cmdb/utils/applicationTopologyPeerLane';
 
 export { LAYER_KEYS, type LayerKey };
 
@@ -50,22 +51,30 @@ export function columnsForLaneWidth(laneWidth: number): number {
 export function packLayeredNodes(params: {
   layers: Record<LayerKey, Array<{ id: string }>>;
   laneWidth: number;
+  peerLaneCounts?: Partial<Record<LayerKey, number[]>>;
 }): { positions: PackedNodePosition[]; bands: LayerBand[] } {
   const columns = columnsForLaneWidth(params.laneWidth);
   const gridWidth = Math.max(0, columns - 1) * COL_STRIDE;
   const positions: PackedNodePosition[] = [];
   const bands: LayerBand[] = [];
   let yCursor = START_Y;
+  const rowGap = ROW_STRIDE - LAYOUT_NODE.height;
 
   for (const key of LAYER_KEYS) {
     const nodes = params.layers[key] || [];
     const centeredRoot = key === 'root' && nodes.length <= 1;
     const layerColumns = centeredRoot ? 1 : columns;
     const rows = Math.max(1, Math.ceil(nodes.length / layerColumns));
+    const laneCounts = params.peerLaneCounts?.[key] ?? [];
     const top = yCursor;
-    const firstCenterY = top + BAND_PAD_Y + LAYOUT_NODE.height / 2;
-    const lastCenterY = firstCenterY + (rows - 1) * ROW_STRIDE;
-    const bottom = lastCenterY + LAYOUT_NODE.height / 2 + BAND_PAD_Y;
+    const rowCenterY: number[] = [];
+    let cursor = top + BAND_PAD_Y;
+    for (let row = 0; row < rows; row += 1) {
+      rowCenterY[row] = cursor + LAYOUT_NODE.height / 2;
+      const extra = peerLaneExtra(laneCounts[row] ?? 0);
+      cursor += LAYOUT_NODE.height + extra + (row < rows - 1 ? rowGap : 0);
+    }
+    const bottom = cursor + BAND_PAD_Y;
 
     nodes.forEach((node, index) => {
       const row = Math.floor(index / layerColumns);
@@ -76,7 +85,7 @@ export function packLayeredNodes(params: {
       positions.push({
         id: node.id,
         x,
-        y: firstCenterY + row * ROW_STRIDE,
+        y: rowCenterY[row],
         layer: key,
       });
     });
@@ -85,7 +94,7 @@ export function packLayeredNodes(params: {
       key,
       top,
       bottom,
-      labelY: (firstCenterY + lastCenterY) / 2,
+      labelY: (rowCenterY[0] + rowCenterY[rows - 1]) / 2,
     });
     yCursor = bottom + LAYER_GAP;
   }

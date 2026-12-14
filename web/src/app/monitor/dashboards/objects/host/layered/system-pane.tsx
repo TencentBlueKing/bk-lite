@@ -1,6 +1,8 @@
 'use client';
 
 import React, { useMemo, useState } from 'react';
+import { Tooltip } from 'antd';
+import { QuestionCircleOutlined } from '@ant-design/icons';
 import type { ChartData } from '@/app/monitor/types';
 import { useDashboardText } from '../../../shared/utils/content-i18n';
 import { mergeChartSeries } from '../../../shared/utils/chart-data';
@@ -14,6 +16,7 @@ import { CardAlertDot, cardAlertClass, type CardAlertFold } from './card-alert';
 import ThinTimeSeries from './thin-time-series';
 import type { HostSurfaceAlerts } from './tab-level';
 import { metricBlockPhase, type MetricBlockPhase } from './performance-scope';
+import { composeMemorySegments } from './memory-composition';
 import {
   formatPlain,
   formatSharedBytePair,
@@ -491,20 +494,21 @@ export default function SystemPane({
   const swapHasSeries = swapUsedSeries.length > 0;
   const swapReading = swapUsedNow == null ? '--' : formatSharedBytePair(swapUsedNow, swapTotalNow);
   const memoryCompose = useMemo(() => {
-    const total = metrics.mem_total?.viewData;
-    const usedBytes = metricHasPoints(metrics.mem_used)
-      ? primaryChartSeries(metrics.mem_used?.viewData)
-      : subtractAligned(total, metrics.mem_available?.viewData);
-    const raw: Record<string, ChartData[]> = {
-      mem_used: usedBytes,
-      mem_cached: primaryChartSeries(metrics.mem_cached?.viewData),
-      mem_buffered: primaryChartSeries(metrics.mem_buffered?.viewData),
-      mem_shared: primaryChartSeries(metrics.mem_shared?.viewData)
-    };
-    const series = MEM_COMPOSITION.flatMap((item) => {
-      const data = raw[item.key] || [];
-      if (!data.length) return [];
-      return [{ ...item, data }];
+    // 总量、空闲和分解序列到齐后再算。缺一截时不拿采集 mem_used 或总量减可用先顶上。
+    const alignedNames = ['mem_total', 'mem_free', 'mem_cached', 'mem_buffered', 'mem_shared'] as const;
+    const alignedPending = alignedNames.some((name) => pendingMetricNames.has(name));
+    const segments = composeMemorySegments({
+      memTotal: alignedPending ? undefined : metrics.mem_total?.viewData,
+      memFree: alignedPending ? undefined : metrics.mem_free?.viewData,
+      memCached: alignedPending ? undefined : metrics.mem_cached?.viewData,
+      memBuffered: alignedPending ? undefined : metrics.mem_buffered?.viewData,
+      memShared: alignedPending ? undefined : metrics.mem_shared?.viewData,
+      memUsed: alignedPending ? undefined : metrics.mem_used?.viewData
+    });
+    const series = segments.flatMap((segment) => {
+      const tone = MEM_COMPOSITION.find((item) => item.key === segment.key);
+      if (!tone) return [];
+      return [{ ...tone, data: segment.data }];
     });
     const parts = series.flatMap((item) => {
       const bytes = latestSeriesValue(item.data);
@@ -519,21 +523,17 @@ export default function SystemPane({
         : []
     };
   }, [
-    metrics.mem_available?.viewData,
-    metrics.mem_available?.loadState,
     metrics.mem_buffered?.viewData,
-    metrics.mem_buffered?.loadState,
     metrics.mem_cached?.viewData,
-    metrics.mem_cached?.loadState,
+    metrics.mem_free?.viewData,
     metrics.mem_shared?.viewData,
-    metrics.mem_shared?.loadState,
     metrics.mem_total?.viewData,
-    metrics.mem_total?.loadState,
     metrics.mem_used?.viewData,
-    metrics.mem_used?.loadState
+    pendingMetricNames
   ]);
   const memoryBytes = memoryCompose.parts.reduce((sum, item) => sum + item.bytes, 0);
-  const composeNames = ['mem_used', 'mem_cached', 'mem_buffered', 'mem_shared', 'mem_total', 'mem_available'] as const;
+  const memoryCompositionHint = hostCategoryText(t, 'memoryCompositionHint');
+  const composeNames = ['mem_used', 'mem_free', 'mem_cached', 'mem_buffered', 'mem_shared', 'mem_total'] as const;
   const composeLoading = phaseFor(composeNames, memoryCompose.series.length > 0) === 'loading';
   const cpuCompose = useMemo(() => {
     const series = CPU_BREAKDOWN.flatMap((item) => {
@@ -605,7 +605,24 @@ export default function SystemPane({
       <div className={styles.detailTrio}>
         <section className={`${classic.panel} ${styles.chartPanel} ${styles.detailCard} ${styles.detailSlot}`} data-surface="memory">
           <div className={styles.chartHead}>
-            <div className={styles.chartTitle}>{hostCategoryText(t, 'memoryComposition')}</div>
+            <div className={styles.chartTitle}>
+              <span className="inline-flex items-center gap-1">
+                {hostCategoryText(t, 'memoryComposition')}
+                <Tooltip
+                  title={(
+                    <div className="max-w-[360px] text-[13px] font-normal leading-[1.55]">
+                      {memoryCompositionHint}
+                    </div>
+                  )}
+                  styles={{ body: { maxWidth: 360 } }}
+                >
+                  <QuestionCircleOutlined
+                    className="cursor-help text-[12px] text-[var(--color-text-3)] hover:text-[var(--color-primary)]"
+                    aria-label={memoryCompositionHint}
+                  />
+                </Tooltip>
+              </span>
+            </div>
             <ComposeViewSwitch
               value={memoryView}
               onChange={setMemoryView}

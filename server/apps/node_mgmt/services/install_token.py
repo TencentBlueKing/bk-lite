@@ -118,10 +118,8 @@ class InstallTokenService:
                 not task_node
                 or result.get(InstallerConstants.INSTALLER_EXECUTION_ID_KEY) != data.get("execution_id")
                 or result.get(InstallerConstants.EXECUTION_ATTEMPT_KEY) != data.get("execution_attempt")
-                or result.get(InstallerConstants.EXECUTION_PHASE_KEY)
-                != InstallerConstants.EXECUTION_PHASE_BOOTSTRAP_RUNNING
-                or result.get(InstallerConstants.EXECUTION_DEADLINE_UNIX_KEY)
-                != data.get("execution_deadline_unix")
+                or result.get(InstallerConstants.EXECUTION_PHASE_KEY) != InstallerConstants.EXECUTION_PHASE_BOOTSTRAP_RUNNING
+                or result.get(InstallerConstants.EXECUTION_DEADLINE_UNIX_KEY) != data.get("execution_deadline_unix")
                 or not isinstance(data.get("execution_deadline_unix"), int)
                 or int(time.time()) >= data["execution_deadline_unix"]
             ):

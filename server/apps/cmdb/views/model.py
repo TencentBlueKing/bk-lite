@@ -2,6 +2,7 @@ from rest_framework import status, viewsets
 from rest_framework.decorators import action
 
 from apps.cmdb.constants.constants import ASSOCIATION_TYPE, OPERATE, OPERATOR_MODEL, PERMISSION_MODEL, VIEW
+from apps.cmdb.constants.monitor_link import CMDB_MODEL_HAS_MONITOR_OBJECT
 from apps.cmdb.language.service import SettingLanguage
 from apps.cmdb.model_ops.extensions import is_file_attr_type
 from apps.cmdb.models import DELETE_INST, UPDATE_INST, FieldGroup
@@ -16,9 +17,23 @@ from apps.cmdb.validators import IdentifierValidator
 from apps.cmdb.views.mixins import CmdbPermissionMixin
 from apps.core.decorators.api_permission import HasPermission
 from apps.core.exceptions.base_app_exception import BaseAppException
+from apps.core.logger import cmdb_logger as logger
 from apps.core.utils.web_utils import WebUtils
 
 MODEL_ATTR_LIST_BATCH_LIMIT = 50
+
+
+def _monitor_syncable_model_ids(current_team: int | None) -> set[str]:
+    """可联动的模型 id：监控中心有对端对象的模型 ∪ 本团队已配过映射的模型。"""
+    linkable = set(CMDB_MODEL_HAS_MONITOR_OBJECT)
+    try:
+        from apps.module_link.services.cmdb_monitor import CmdbMonitorTaskService
+
+        linkable |= CmdbMonitorTaskService.team_mapped_model_ids(current_team)
+    except Exception:
+        # 胶水模块未装 / 查表失败：退回内置目录，不因能力位查询失败而让模型列表整体报错
+        logger.warning("event=cmdb_model_monitor_syncable_degraded team=%s", current_team, exc_info=True)
+    return linkable
 
 
 def _public_model_attrs(attrs: list) -> list:
@@ -129,6 +144,10 @@ class ModelViewSet(CmdbPermissionMixin, viewsets.ViewSet):
             permissions_map=permissions_map,
             include_hidden=include_hidden,
         )
+        # 回填联动能力位：前端据此决定是否出现「同步到监控」入口与新建后的同步确认
+        syncable_models = _monitor_syncable_model_ids(current_team)
+        for model in result:
+            model["monitor_syncable"] = model.get("model_id") in syncable_models
         # 重新把配置了的默认组织权限加上，因为默认组织权限是全部人都有查看的权限的 但是操作权限需要单独配置
         permissions_map[default_group_id]["inst_names"] = default_group_id_permission["inst_names"]
         # 补充权限
@@ -335,6 +354,17 @@ class ModelViewSet(CmdbPermissionMixin, viewsets.ViewSet):
             return WebUtils.response_error(reason, status_code=status_code)
         payload = request.data if hasattr(request.data, "get") else {}
         result = ModelManage.set_association_context_link(model_asst_id, payload.get("context_link"))
+        return WebUtils.response_success(result)
+
+    @HasPermission("model_management-Edit Model")
+    @action(detail=False, methods=["put"], url_path="association/(?P<model_asst_id>.+)/quick_filter")
+    def model_association_quick_filter(self, request, model_asst_id: str):
+        association_info, reason, error_code = self._association_operate_permission(request, model_asst_id)
+        if not association_info:
+            status_code = status.HTTP_403_FORBIDDEN if error_code == "permission_denied" else status.HTTP_404_NOT_FOUND
+            return WebUtils.response_error(reason, status_code=status_code)
+        payload = request.data if hasattr(request.data, "get") else {}
+        result = ModelManage.set_association_quick_filter(model_asst_id, payload.get("quick_filter"))
         return WebUtils.response_success(result)
 
     @HasPermission("model_management-Delete Model")
@@ -909,9 +939,7 @@ class ModelViewSet(CmdbPermissionMixin, viewsets.ViewSet):
         if not BusinessModelVisibility.is_visible(model_info):
             return False, missing_message, "not_found"
 
-        permissions_map = CmdbRulesFormatUtil.format_user_groups_permissions(
-            request=request, model_id=model_id, permission_type=PERMISSION_MODEL
-        )
+        permissions_map = CmdbRulesFormatUtil.format_user_groups_permissions(request=request, model_id=model_id, permission_type=PERMISSION_MODEL)
         organizations = self.organizations(request, model_info)
         if not organizations:
             return False, denied_message, "permission_denied"

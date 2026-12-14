@@ -111,10 +111,15 @@ error:
   network_whitelist_required: 目标 IP 不在白名单内，请前往系统管理的白名单管理中添加。
   go_to_network_whitelist: 前往白名单管理
   connection_target_forbidden: 该目标地址不允许访问。
+  message_required: 请提供消息内容
+  execution_id_required: execution_id 为必填项
+  execution_not_found: 未找到执行记录
+  llm_timeout: 智能体执行超时（>{seconds}s），请稍后重试
+  agent_execution_failed: 智能体执行失败
   no_group_id: 无组 ID
   no_view_permission: 你没有权限查看此实例
   model_in_use: 无法删除，仍被 {count} 个知识图谱引用。
-  vendor_in_use: 无法删除，仍被 {count} 个模型引用。
+  vendor_model_delete_denied: 你没有权限删除此供应商下的部分模型。
   delete_failed: 删除失败
   knowledge_graph_not_completed: 知识图谱未完成
   llm_model_name_exists: 组 {validate_msg} 中已存在同名 LLM 模型。
@@ -126,6 +131,7 @@ error:
   file_import_failed: 文件导入失败。
   bot_quota_exceeded: 机器人数量超过配额限制。
   bot_node_id_required: Bot ID 和 Node ID 为必填项。
+  invalid_is_test: is_test 必须为 true 或 false
   update_failed: 更新失败
   bot_not_online: 没有在线的机器人
   knowledge_graph_training: 知识图谱正在训练，无法删除
@@ -198,6 +204,7 @@ error:
   knowledge_base_build_running_wait: 知识库存在运行中的构建任务，请等待完成后再操作
   knowledge_base_build_running_retry: 知识库存在运行中的构建任务，请等待完成后再重试
   builtin_skill_package_not_deletable: 内置技能包不可删除
+  builtin_tool_not_deletable: 内置工具不可删除
   system_tags_not_removable: 系统标签不能删除
   skill_package_zip_required: 请上传技能包 ZIP 文件
   skill_package_must_be_zip: 技能包必须是 ZIP 文件
@@ -271,15 +278,17 @@ tools:
   mlops:
     name: MLOps
     description: |
-      调用已绑定的 MLOps 时序预测服务。模型先查监控或使用用户贴出的序列，再把序列交给预测服务，不自己心算外推。
+      调用已绑定的 MLOps 时序预测服务，或用已绑定的日志聚类发布记录归纳日志。模型不心算外推，也不自己选择未绑定的服务。
     tools:
       mlops_predict_timeseries:
         description: 按未来天数预测已绑定服务上的时序。summary 比较多条序列，trend 只看一条序列的走势。
+      mlops_predict_log_clustering:
+        description: 用已绑定的日志聚类发布记录归纳日志。有 txt 附件时读附件，否则可使用用户原文，再否则在已选择日志工具时查询日志中心。
   job_mgmt:
     name: 作业管理
     description: |
       用当前用户和当前组织执行脚本库脚本、自定义脚本，并分发本会话暂存的文件。
-      也可按 Playbook 包内路径选择脚本。有脚本输出时直接展示给用户，模型只看作业号和终态。没有输出时给出作业记录链接。文件分发终态只看成功或失败；还在执行时给出作业记录链接，请用户到作业管理查看。
+      可按脚本、定时任务和时间范围查询历史执行，再按作业号读取脚本输出。也可按 Playbook 包内路径选择脚本。没有输出时给出作业记录链接。文件分发终态只看成功或失败；还在执行时给出作业记录链接，请用户到作业管理查看。
     tools:
       job_mgmt_list_scripts:
         description: 列出当前组织的脚本库脚本，不含脚本正文。即使只有一个也要让用户确认名称和类型。
@@ -297,6 +306,8 @@ tools:
         description: 执行经用户确认的自定义脚本，可由智能体生成。script_type 只能是 shell、python、powershell、bat。target_ids 填查询结果的 id，不要填 IP。Linux 只接受 shell 和 python，Windows 只接受 powershell 和 bat。
       job_mgmt_distribute:
         description: 分发本会话暂存文件。target_ids 填查询结果的 id，不要填 IP。终态只有成功或失败。未结束时给出作业记录链接，请用户到作业管理查看，不要说成失败。
+      job_mgmt_list_executions:
+        description: 按脚本、定时任务和创建时间分页查询历史作业，返回执行 ID、状态和目标计数。用执行 ID 查询脚本输出。
       job_mgmt_query:
         description: 按作业号查询当前组织的作业；未指定时查询本会话最近的作业，不重新提交。
       job_mgmt_schedule_watch:
@@ -354,7 +365,7 @@ tools:
       用当前用户身份查询统一告警中心的告警列表、详情与关联事件。只读，不支持认领或关闭。
     tools:
       alerts_list_alerts:
-        description: 查询告警中心工单列表。status=active 表示未关闭的活动告警；「当前」「有哪些」不会当关键字。可按状态、级别筛选。
+        description: 查询告警中心工单列表。status=active 表示未关闭的活动告警。中文正文关键字只使用调用时传入、且原样出现在用户原话里的词。状态、时间和查询口头语不会变成关键字，中英文都一样。问句里的普通英文单词和输出格式也不会变成关键字。可按状态、级别筛选。start、end 按创建时间筛选，不传则不筛选。没写时区按当前用户时区理解。
       alerts_get_alert_detail:
         description: 按告警 ID 查询告警详情。
       alerts_list_alert_events:
@@ -367,7 +378,7 @@ tools:
       log_list_groups:
         description: 列出可访问的日志分组。
       log_search_structured:
-        description: 按关键词查询日志。没写时区的时间按当前用户时区理解，例如 2026-10-22 14:28:00；写了 Z 或 ±HH:MM 则按该偏移。不传则查近 24 小时。
+        description: 按正文关键词查询日志。中文正文关键字只使用调用时传入、且原样出现在用户原话里的词。状态、时间和查询口头语不会变成关键字，中英文都一样。问句里的普通英文单词和输出格式也不会变成关键字。没写时区的时间按当前用户时区理解，例如 2026-10-22 14:28:00；写了 Z 或 ±HH:MM 则按该偏移。不传则查近 24 小时。
       log_search_raw:
         description: 使用原生 LogsQL 查询日志。没写时区的时间按当前用户时区理解，例如 2026-10-22 14:28:00；写了 Z 或 ±HH:MM 则按该偏移。不传则查近 24 小时。
   ops_analysis_dashboard:
@@ -376,9 +387,11 @@ tools:
       用当前用户身份检索运营分析数据源，并把校验通过的方案应用到当前仪表盘。
     tools:
       search_data_sources:
-        description: 检索当前组织可用于搭建运营分析仪表盘的数据源。返回的 candidates[].id 是唯一合法的 dataSource，fields[].name 是唯一合法字段名，禁止编造。组件标题用 fields[].title，说明用 fields[].description。chart_type 是该数据源允许的图表。一张盘要混用目录里实际支持的类型，不要全部做成 single。概览源最多两个 single 或 gauge，其余改用 pie、topN、line、table 的其他数据源。检索后的下一步只能调用 prepare_dashboard_proposal，不要只回复文字，也不要让用户手工添加。
+        description: 检索当前组织可用于搭建运营分析仪表盘的数据源。返回的 candidates[].id 是唯一合法的 dataSource，fields[].name 是唯一合法字段名，禁止编造。组件标题用 fields[].title，说明用 fields[].description。chart_type 是该数据源允许的图表。一张盘要混用目录里实际支持的类型，不要全部做成 single。概览源最多两个 single 或 gauge，其余改用 pie、topN、line、table 的其他数据源。没有点名地址、SQL、接口或全名时不要调用 resolve_dashboard_data_origin，有候选就调用 prepare_dashboard_proposal。一个能用的都没有时说明没有适配并询问是否新增。用户已经给出地址、SQL 或接口时再调用 resolve_dashboard_data_origin 核对。指定了来源且有多条对得上时，先列出名称和 query，等用户选定，选定前不要写入画布。不要只回复文字，也不要让用户手工添加。
       prepare_dashboard_proposal:
         description: 校验并应用运营分析仪表盘方案。通过后页面直接写入当前画布，不要再次调用。proposal.schemaVersion 固定为 "1.0"。layout 是扁平组件数组，禁止 row、children。dataSource 只能填 search_data_sources 返回的数字 id，字段只能填该数据源 fields 里的 name。chartType 必须属于该数据源的 chart_type。single 和 gauge 的 selectedFields 必须有一个字段。pie 填写 dimensionField 与 valueField。画布 12 列，同一行宽度之和不得超过 12。dashboard_id 用 current。用户要求搭建时必须调用本工具，不能只输出文字方案。
+      resolve_dashboard_data_origin:
+        description: 决定仪表盘组件的数据从哪来。能复用已有数据源就复用。模糊搭盘没有定位信息时不要调用本工具，去检索再配置，不要追问类型。给出了地址、SQL 或接口但当前组织没有对应源时，先问是否新增，同意且必填项齐了再确认保存。确认不能代替是否新增。缺什么只问什么，端口不要默认。不新建命名空间，不修改内置数据源。
   attachment_file:
     name: 工作流附件文件
     description: |
@@ -386,6 +399,13 @@ tools:
     tools:
       generate_attachment_file:
         description: 生成 txt、md、pdf、docx、pptx、xlsx 或 csv 附件并返回下载链接。txt 和 md 用纯文本；pptx 按标题分页；xlsx 和 csv 需要带表头的逗号分隔数据。用户要 PPT 时必须用 pptx，禁止降级成 docx。用户要 txt 时不要改成 md。
+  conversation_skill_package:
+    name: 生成技能包
+    description: |
+      把对话内容或公开 GitHub 仓库做成可执行的技能包。
+    tools:
+      prepare_conversation_skill_package:
+        description: 把对话内容或公开 GitHub 仓库做成可执行的技能包。
   kubernetes:
     name: Kubernetes工具
     description: |
@@ -925,36 +945,22 @@ tools:
   python:
     name: Python执行
     description: |
-      Python工具模块
-
-      这个模块包含了所有Python相关的工具函数：
-      - executor: Python代码执行工具
-
-      **主要特性：**
-      - 在 Server 子进程中执行 Python 代码
-      - 支持数据处理和计算
-      - 返回执行结果
-
-      **工具列表：**
-      - python_execute_direct: 直接执行Python代码
+      在 Server 子进程中处理本轮工作区文件、附件和工具结果。支持解析、聚合和生成文件。
+      使用相对路径 large_tool_results/<文件名> 读取完整工具结果。
+      代码拥有 Server 运行用户的系统权限，不提供宿主隔离。目标主机或容器节点操作只走授权作业工具。
     tools:
       python_execute_direct:
-        description: 在 Server 子进程中执行 Python，支持常用库、网络访问和工作目录文件读写
+        description: 用 Python 处理本轮工作区文件与工具结果，目标主机或容器节点操作只走授权作业工具
   shell:
     name: Shell执行
     description: |
-      Shell工具模块
-
-      在 Server 内执行命令，与 Python 和技能 execute 共享本轮工作目录。
-      支持 curl、管道、重定向和脚本执行。命令列表在同一个 shell 中依次执行。
+      在 Server 子进程中处理本轮工作区文件和工具结果，与 Python 和技能 execute 共享本轮工作目录。
+      使用相对路径 large_tool_results/<文件名> 读取完整工具结果。命令列表在同一个 shell 中依次执行。
       默认总超时 120 秒，合并输出最多 64 KiB，不支持交互式输入。
-      代码拥有 Server 运行用户的系统权限，不提供宿主隔离；操作目标主机请使用 SSH、K8s 等对应工具。
-
-      **工具列表：**
-      - shell_execute: 执行shell命令列表，按顺序执行并返回结果
+      命令拥有 Server 运行用户的系统权限，不提供宿主隔离。目标主机或容器节点操作只走授权作业工具。
     tools:
       shell_execute:
-        description: 在 Server 本地任务工作目录中依次执行 shell 命令，返回合并输出，失败时附带退出码
+        description: 用 Shell 处理本轮工作区文件与工具结果，目标主机或容器节点操作只走授权作业工具
   browser_use:
     name: 浏览器自动化
     description: |

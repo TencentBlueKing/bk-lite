@@ -34,24 +34,69 @@ def normalize_skill_packages(raw_packages: Any) -> list[dict[str, Any]]:
     return [item for item in raw_packages if isinstance(item, dict)]
 
 
+def package_is_builtin(package: dict[str, Any]) -> bool:
+    """平台自带的技能包。用户从对话或 GitHub 生成的包不是内置。"""
+    if package.get("is_build_in") is True:
+        return True
+    return str(package.get("package_id") or "").strip().casefold() == "ppt-master"
+
+
 def select_skill_packages_for_message(
     skill_packages: Any,
     user_message: Any,
     limit: int = 3,
 ) -> list[dict[str, Any]]:
+    """外部技能包有命中时只返回外部的。外部都对不上，才返回内置命中。"""
     packages = normalize_skill_packages(skill_packages)
     if not packages:
         return []
 
     message = _message_to_text(user_message).casefold()
-    scored: list[tuple[int, int, dict[str, Any]]] = []
+    external: list[tuple[int, int, dict[str, Any]]] = []
+    builtin: list[tuple[int, int, dict[str, Any]]] = []
     for index, package in enumerate(packages):
         score = _match_score(package, message)
-        if score > 0:
-            scored.append((score, -index, package))
+        if score <= 0:
+            continue
+        bucket = builtin if package_is_builtin(package) else external
+        bucket.append((score, -index, package))
 
-    scored.sort(reverse=True)
-    return [package for _, _, package in scored[:limit]]
+    chosen = external or builtin
+    chosen.sort(reverse=True)
+    return [package for _, _, package in chosen[:limit]]
+
+
+def prefer_external_skill_packages(skill_packages: Any, user_message: Any) -> list[dict[str, Any]]:
+    """本轮实际装载的技能包。
+
+    外部对得上就只用外部。外部对不上、内置对得上，才用内置。
+    两边都对不上时，仍先给外部技能包，不把内置技能包塞进这一轮。
+    """
+    packages = normalize_skill_packages(skill_packages)
+    if not packages:
+        return []
+    selected = select_skill_packages_for_message(packages, user_message)
+    if selected:
+        return selected
+    external = [package for package in packages if not package_is_builtin(package)]
+    if external:
+        return external
+    return packages
+
+
+def _packages_listed_for_turn(
+    enabled: list[dict[str, Any]],
+    matched: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """目录和本轮选择一致。外部对得上时不把内置技能包列出来。"""
+    has_external = any(not package_is_builtin(package) for package in enabled)
+    builtin_chosen = any(package_is_builtin(package) for package in matched)
+    external_chosen = any(not package_is_builtin(package) for package in matched)
+    if external_chosen or (has_external and not builtin_chosen):
+        return [package for package in enabled if not package_is_builtin(package)]
+    if builtin_chosen:
+        return [package for package in enabled if package_is_builtin(package)]
+    return enabled
 
 
 def append_matching_skill_packages_to_prompt(
@@ -92,7 +137,7 @@ def build_skill_package_prompt(
     matched = select_skill_packages_for_message(enabled, user_message)
     matched_ids = {_package_match_key(package) for package in matched}
     matched_packages: list[dict[str, Any]] = []
-    for package in enabled:
+    for package in _packages_listed_for_turn(enabled, matched):
         package_name = _package_display_name(package)
         missing_tools = _missing_required_tools(package, available)
         if _package_match_key(package) in matched_ids:
@@ -107,18 +152,22 @@ def build_skill_package_prompt(
                 [
                     f"### {package_name}",
                     f"- 说明：{description}",
+                    f"- 目录：/skills/{_skill_dir_name(package)}/SKILL.md",
                     f"- 触发词：{_join_list(package.get('triggers')) or '无'}",
                     f"- 依赖工具：{_join_list(package.get('required_tools')) or '无'}{missing_notice}",
                 ]
             )
         )
     blocks.append(
-        "\n使用规则：以上是技能包**目录**(仅名称与短说明)。完整步骤在 DeepAgent 技能库的 "
-        "`/skills/<name>/SKILL.md` 中，需要时用 `read_file`（建议 `limit=1000`）按需读取，"
+        "\n使用规则：以上是技能包**目录**(仅名称、短说明和目录)。完整步骤在该条目的「目录」文件中。"
+        "用 `read_file` 工具读取那个路径，建议 `limit=1000`。目录名是技能包 id，不是显示名称。"
+        "不要把 `read_file` 调用写进正文，也不要改用显示名称拼路径。"
         "**不要假设本列表已包含全文**。"
         "以下技能包**已启用**(可被调用),但**仅当用户问题与某个技能包的能力边界相关时才采用**;"
         "用户明说「使用xx」时,直接调用对应那个,其他技能包忽略;用户没明说时,根据问题"
         "**挑 1 个或几个最相关的用**,不要「列出来的全用上」。"
+        "有外部技能包对得上当前问题时，只用外部技能包。"
+        "没有外部技能包对得上时，才使用内置技能包。"
         "如采用技能包方法,必须在思考区或最终答复开头写明 `已采用技能包:<技能包名称>`。"
         "技能包不是工具调用,不要把技能包写成已调用工具;技能包提供任务方法和输出约束,"
         "事实数据必须来自工具或上下文。"
@@ -127,12 +176,22 @@ def build_skill_package_prompt(
         "技能包若声明了 reports.source_tool，用该业务工具取数；不要用 `execute` 去探 "
         "`~/.kube` 代替已声明的业务工具。其他无业务工具覆盖的技能脚本，仍可用沙箱 "
         "`execute`/`read_file`/`write_file`。"
+        "脚本写出 gif、png、jpg、jpeg、webp、svg 或 zip，并且用户要拿到这个文件时，"
+        "调用 `generate_attachment_file`，`sandbox_path` 指向该文件，`content` 留空，`file_type` 与扩展名一致。"
+        "只把文件复制到沙箱里的 attachments 不会出现下载。"
         "只有工具不可用或执行失败时，才说明失败原因并给出人工执行步骤。"
     )
     return (base_prompt or "") + "\n".join(blocks), matched_packages
 
 
 _COMPACT_DESCRIPTION_LIMIT = 240
+
+
+def _skill_dir_name(package: dict[str, Any]) -> str:
+    # materializer 顶层会导入 ppt_master_runtime，再回到本模块，不能在这里顶层导入。
+    from apps.opspilot.services.skill_package.materializer import skill_dir_name
+
+    return skill_dir_name(package)
 
 
 def _compact_package_description(package: dict[str, Any]) -> str:
@@ -213,6 +272,8 @@ def hydrate_skill_packages(skill_packages: Any) -> list[dict[str, Any]]:
                 "workflows": manifest.get("workflows", {}),
                 "variables": manifest.get("variables", []),
                 "skill_markdown": stored.skill_markdown,
+                "source_type": stored.source_type,
+                "is_build_in": bool(stored.is_build_in),
             }
         )
         # 注入物化所需的 extracted_root + asset_roots(流式路径)。
@@ -312,6 +373,189 @@ def _skill_markdown_from_storage(storage_path: str) -> str:
     return skill_md
 
 
+_NAME_TOKEN_RE = re.compile(r"[a-z0-9]{4,}")
+_GENERIC_NAME_TOKENS = frozenset(
+    {
+        "skill",
+        "skills",
+        "python",
+        "master",
+        "package",
+        "file",
+        "files",
+        "tool",
+        "tools",
+        "data",
+        "test",
+        "main",
+        "disk",
+        "user",
+        "host",
+        "port",
+        "time",
+        "list",
+        "info",
+        "name",
+        "code",
+        "text",
+        "path",
+        "work",
+        "open",
+        "read",
+        "http",
+        "json",
+        "yaml",
+        "html",
+        "help",
+        "with",
+        "from",
+        "this",
+        "that",
+        "have",
+        "been",
+        "will",
+        "your",
+        "what",
+        "when",
+        "then",
+        "than",
+        "them",
+        "they",
+        "some",
+        "only",
+        "also",
+        "into",
+        "over",
+        "such",
+        "make",
+        "like",
+        "just",
+        "know",
+        "take",
+        "come",
+        "look",
+        "want",
+        "give",
+        "used",
+        "mode",
+        "type",
+        "size",
+        "true",
+        "none",
+        "null",
+        "args",
+        "auto",
+        "base",
+        "body",
+        "call",
+        "case",
+        "copy",
+        "core",
+        "date",
+        "desc",
+        "diff",
+        "docs",
+        "done",
+        "each",
+        "edit",
+        "else",
+        "exec",
+        "exit",
+        "fail",
+        "find",
+        "form",
+        "full",
+        "head",
+        "item",
+        "keep",
+        "last",
+        "line",
+        "link",
+        "load",
+        "logs",
+        "long",
+        "mark",
+        "meta",
+        "next",
+        "node",
+        "note",
+        "page",
+        "part",
+        "pass",
+        "play",
+        "plus",
+        "post",
+        "prev",
+        "real",
+        "role",
+        "root",
+        "rule",
+        "runs",
+        "save",
+        "scan",
+        "send",
+        "show",
+        "side",
+        "spec",
+        "step",
+        "stop",
+        "sync",
+        "tags",
+        "task",
+        "team",
+        "temp",
+        "term",
+        "view",
+        "warn",
+        "week",
+        "year",
+        "zone",
+        "check",
+        "error",
+        "value",
+        "state",
+        "index",
+        "query",
+        "table",
+        "admin",
+        "event",
+        "count",
+        "start",
+        "group",
+        "local",
+        "input",
+        "extra",
+        "other",
+        "using",
+        "first",
+        "every",
+        "while",
+        "empty",
+        "valid",
+        "apply",
+        "reset",
+        "clear",
+        "print",
+        "build",
+        "write",
+    }
+)
+
+
+def _contains_term(message: str, term: str) -> bool:
+    if not term:
+        return False
+    if re.search(r"[a-z0-9]", term):
+        return re.search(rf"(?<![a-z0-9]){re.escape(term)}(?![a-z0-9])", message) is not None
+    return term in message
+
+
+def _whole_identity_token(token: str, package: dict[str, Any]) -> bool:
+    fields = [package.get("name"), package.get("package_id"), package.get("id")]
+    fields.extend(_as_list(package.get("triggers")))
+    return any(token == str(field or "").strip().casefold() for field in fields)
+
+
 def _match_score(package: dict[str, Any], message: str) -> int:
     if not message:
         return 0
@@ -324,16 +568,32 @@ def _match_score(package: dict[str, Any], message: str) -> int:
         package.get("id"),
     ]
     for field in searchable_fields:
-        text = str(field or "").casefold()
-        if text and text in message:
+        text = str(field or "").casefold().strip()
+        if _contains_term(message, text):
             score += 2
     for trigger in _as_list(package.get("triggers")):
-        text = str(trigger).casefold()
-        if text and text in message:
+        text = str(trigger).casefold().strip()
+        if _contains_term(message, text):
             score += 5
     for package_aliases, message_aliases in _DOMAIN_MATCH_ALIASES:
         if any(alias in package_text for alias in package_aliases) and any(alias in message for alias in message_aliases):
             score += 4
+    identity = " ".join(
+        [
+            str(package.get("name") or ""),
+            str(package.get("package_id") or ""),
+            " ".join(str(item) for item in _as_list(package.get("triggers"))),
+        ]
+    ).casefold()
+    for token in set(_NAME_TOKEN_RE.findall(identity)):
+        if token in _GENERIC_NAME_TOKENS:
+            continue
+        if len(token) < 5 and not _whole_identity_token(token, package):
+            continue
+        if not _contains_term(message, token):
+            continue
+        score += 3
+        break
     return score
 
 

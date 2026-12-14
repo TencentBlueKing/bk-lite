@@ -9,6 +9,13 @@ export interface ApprovalRequest {
   status: 'pending' | 'approved' | 'rejected';
 }
 
+export interface JobFollowupCheckFailure {
+  task_id: number;
+  attempt: number;
+  stage: 'drafting' | 'validation' | 'reviewing';
+  reason: string;
+}
+
 export interface UserChoiceOption {
   key: string;
   label: string;
@@ -22,6 +29,8 @@ export interface UserChoiceRequest {
   execution_id: string;
   node_id: string;
   choice_id: string;
+  purpose?: 'job_target' | 'job_confirmation';
+  job_targets?: string[];
   a2ui?: A2UIReportContract;
   title: string;
   description?: string;
@@ -46,6 +55,13 @@ export interface WikiSearchExplanation {
   semantic_rank?: number;
   chunk_index?: number;
   fusion?: string;
+}
+
+export interface WikiMaterialWrite {
+  material_id: number;
+  phase: 'writing' | 'published' | 'needs_decision' | 'failed';
+  summary: string;
+  received_at: number;
 }
 
 export interface WikiCitation {

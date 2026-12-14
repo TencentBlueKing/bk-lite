@@ -1,14 +1,14 @@
 # OperationAnalysis 模块架构与代码结构分析
 
 > 分析日期：2026-08-21
-> 分析范围：`server/apps/operation_analysis/`，以及直接相连的 NATS、MySQL/PostgreSQL、REST/Prometheus、WeOps、Transform Runner、MinIO、Chromium、SMTP 和 Celery/Beat 边界。
+> 分析范围：`server/apps/operation_analysis/`，以及直接相连的 NATS、MySQL/PostgreSQL、REST/Prometheus、WeOps、MinIO、Chromium、SMTP 和 Celery/Beat 边界。REST/Excel 查询转换在 Server 进程和既有 Excel Worker 内完成，没有独立 Runner。
 > 分析方式：按“画布—数据源—查询执行—分享—订阅报告—制品与投递”完整模块分析，不以单个 tech-debt 或大文件为拆分依据。
 
 ## 1. 结论摘要
 
 OperationAnalysis 不是单纯的可视化 CRUD，而是一个可配置查询与报告执行平台：Dashboard、Screen、Topology、Report 等画布在 JSON 中声明 Widget 和数据源；DataSource/Connection 把配置编译为 NATS、数据库、REST、Prometheus、Excel 或 WeOps 调用；分享和报告渲染会复用同一取数路径；订阅执行再把结果渲染成 PDF 并通过 SMTP 投递。
 
-当前模块已经形成一批值得保留的可靠性基础：Connection 凭据加密和响应脱敏；REST/Prometheus 的 SSRF 防护与响应体限制；Transform Runner 的进程隔离；Excel candidate/success generation；订阅输入与渲染快照不可变；Execution 状态 CAS；一次性、限 scope 的 Render Token；分享会话、声明式参数和拓扑目标白名单。这些机制说明模块正在从页面后端走向运行平台，优化时应深化而非绕开它们。
+当前模块已经形成一批值得保留的可靠性基础：Connection 凭据加密和响应脱敏；REST/Prometheus 的 SSRF 防护与响应体限制；REST/Excel 只读查询只看见当次行集；Excel candidate/success generation；订阅输入与渲染快照不可变；Execution 状态 CAS；一次性、限 scope 的 Render Token；分享会话、声明式参数和拓扑目标白名单。这些机制说明模块正在从页面后端走向运行平台，优化时应深化而非绕开它们。
 
 最重要的问题是“数据源”同时充当了配置、权限、任意执行入口和容量边界，却没有统一的只读能力协议：
 
@@ -62,7 +62,7 @@ DataConnection 对敏感配置做加密与脱敏，并校验数据源组织范�
 
 ### 4.2 Transform 与 Excel 已具备隔离和 generation 思维
 
-自定义转换通过独立 Runner 执行，并限制时间和结果行数；Excel 使用 candidate/success slot 和 generation，成功后原子切换。这个方向正确。缺口是 PROCESSING claim 没有 lease token/heartbeat/reaper，而不是需要回退到同步上传即覆盖。
+自定义转换在进程内对当次行集执行一条只读查询，并限制时间和结果行数；Excel 使用 candidate/success slot 和 generation，成功后原子切换。这个方向正确。缺口是 PROCESSING claim 没有 lease token/heartbeat/reaper，而不是需要回退到同步上传即覆盖。
 
 ### 4.3 报告的不可变事实与一次性令牌值得保留
 
@@ -221,4 +221,4 @@ ScheduleRun / Execution
 7. **重试是持久调度事实，不是在一个 task 内循环。** 保存 retry_at、resume step、attempt 和失败分类，给其他租户释放 worker 容量。
 8. **每个列表和批量接口都要有四个上限。** item count、response bytes、duration/deadline、concurrency；达到上限时返回截断信息，不静默丢数据。
 9. **普通查看、分享和报告必须共用同一 QueryPlan 编译器。** 入口可有不同 scope adapter，但不得各自解释 Canvas JSON 或绕过预算。
-10. **保留现有安全与可靠性基础。** Connection 加密、HTTP SSRF 防护、Transform Runner、Excel generation、不可变快照、Render Token、分享 principal 和状态 CAS 都应继续深化。
+10. **保留现有安全与可靠性基础。** Connection 加密、HTTP SSRF 防护、REST/Excel 只读行查询、Excel generation、不可变快照、Render Token、分享 principal 和状态 CAS 都应继续深化。

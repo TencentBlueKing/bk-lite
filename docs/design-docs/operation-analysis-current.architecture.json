@@ -46,7 +46,7 @@
     {"id": "browser_datasource", "from": "browser", "to": "datasource", "variant": "security"}
   ],
   "cards": [
-    {"dot": "emerald", "title": "已形成的可靠性基础", "items": ["Connection 密文和脱敏、REST/Prometheus SSRF 防护、隔离 Transform Runner、Excel candidate/success generation 均值得保留", "Execution 输入与渲染快照不可变；状态终态 CAS、一次性 Render Token、分享 session 和参数白名单已形成清晰门禁"]},
+    {"dot": "emerald", "title": "已形成的可靠性基础", "items": ["Connection 密文和脱敏、REST/Prometheus SSRF 防护、进程内只读行查询、Excel candidate/success generation 均值得保留", "Execution 输入与渲染快照不可变；状态终态 CAS、一次性 Render Token、分享 session 和参数白名单已形成清晰门禁"]},
     {"dot": "rose", "title": "数据源能力过宽", "items": ["NATS 数据源以字符串选择任意 func_name；数据库仅用 SELECT 前缀判断，仍可调用耗时/副作用函数且没有 statement timeout", "数据库和 WeOps 目标未走统一 egress policy；Canvas JSON 引用 datasource id，删除数据源不产生依赖冲突"]},
     {"dot": "amber", "title": "运行身份与预算未贯通", "items": ["报告重试复用画布快照，却继续读取当前 DataSource/Connection/query_config；同一 Execution 不保证同一查询计划和输出", "Chromium、画布刷新、分享查询、网络拓扑 batch 与 Excel materialize 使用不同限流/claim 协议；PROCESSING Excel 无 reaper"]}
   ]

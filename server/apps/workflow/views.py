@@ -6,13 +6,14 @@ import re
 from datetime import datetime, time, timedelta
 from io import BytesIO
 
+from django.core.exceptions import PermissionDenied
 from django.db import IntegrityError, transaction
 from django.db.models import Count, IntegerField, OuterRef, Prefetch, Q, Subquery, Value
 from django.db.models.functions import Coalesce, TruncDate
 from django.http import FileResponse
 from django.utils import timezone
 from rest_framework import status
-from rest_framework.decorators import action
+from rest_framework.decorators import action, api_view, authentication_classes, permission_classes
 from rest_framework.generics import get_object_or_404
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.parsers import FormParser, MultiPartParser
@@ -22,6 +23,7 @@ from rest_framework.response import Response
 from apps.core.decorators.api_permission import HasPermission
 from apps.core.logger import workflow_logger as logger
 from apps.core.utils.loader import LanguageLoader
+from apps.core.utils.open_base import login_exempt
 from apps.core.utils.team_utils import get_current_team
 from apps.core.utils.viewset_utils import AuthViewSet, build_json_membership_query
 from apps.core.utils.web_utils import WebUtils
@@ -65,7 +67,7 @@ from apps.workflow.services.atom_registry import available_atom_catalog, ensure_
 from apps.workflow.services.atoms import TASK_DEFINITIONS, atom_catalog_payload, system_node_catalog_payload
 from apps.workflow.services.capability_profiles import capability_resource_snapshot
 from apps.workflow.services.conductor import ConductorClient, ConductorConflict, ConductorRejected, ConductorUnavailable
-from apps.workflow.services.data_contracts import validate_and_compile_workflow_data_contract
+from apps.workflow.services.data_contracts import validate_and_compile_workflow_data_contract, validate_job_execution_param_bindings
 from apps.workflow.services.definitions import (
     DefinitionValidationError,
     build_blank_canvas_metadata,
@@ -74,6 +76,7 @@ from apps.workflow.services.definitions import (
     build_health_inspection_definition,
     compile_disabled_nodes,
     prepare_definition_for_publish,
+    restore_job_execution_inputs,
     validate_conductor_definition,
     validate_user_facing_node_titles,
     validate_workflow_inputs,
@@ -83,7 +86,7 @@ from apps.workflow.services.execution_details import build_execution_node_detail
 from apps.workflow.services.execution_job_cancellation import cancel_linked_job_tasks
 from apps.workflow.services.executions import TERMINAL_STATUSES, apply_remote_execution
 from apps.workflow.services.file_distribute_assets import renew_workflow_file_distribute_assets
-from apps.workflow.services.graph_compiler import compile_canvas_graph
+from apps.workflow.services.graph_compiler import compile_canvas_graph, restore_authored_definition
 from apps.workflow.services.interactions import InteractionConflict, InteractionForbidden, decide_interaction
 from apps.workflow.services.launch_plans import (
     LaunchPlanTokenError,
@@ -106,7 +109,7 @@ from apps.workflow.services.report_links import read_report_download_link
 from apps.workflow.services.report_template_inputs import freeze_document_templates, store_uploaded_report_template
 from apps.workflow.services.reports import ReportTemplateError
 from apps.workflow.services.runtime import start_debug_execution, start_execution
-from apps.workflow.services.schedules import bind_schedule_timezones, build_schedule_preview, resolve_user_timezone
+from apps.workflow.services.schedules import bind_published_schedules, build_schedule_preview, resolve_user_timezone, schedule_execution_identity
 from apps.workflow.services.target_resolver import RpcTargetGateway, TargetDependencyUnavailable, TargetResolutionError, resolve_target_fields
 from apps.workflow.services.triggers import TriggerConflict, invoke_trigger, sync_published_triggers
 from apps.workflow.services.validation_messages import render_definition_error, render_known_message, render_workflow_error
@@ -120,7 +123,7 @@ from apps.workflow.services.webhook_test_sessions import (
 from apps.workflow.services.workflow_pack import MAX_PACK_MEMBERS, PackRejected, export_workflow_pack, import_workflow_pack
 from apps.workflow.services.workflow_projections import workflow_trigger_types
 from apps.workflow.services.workflows import WorkflowDeleteConflict, soft_delete_workflow
-from apps.workflow.utils.i18n import workflow_message
+from apps.workflow.utils.i18n import request_execution_locale, workflow_message
 
 APP_NAME = "workflow"
 
@@ -136,6 +139,18 @@ class WorkflowPageNumberPagination(PageNumberPagination):
 
 def _identity(request):
     return getattr(request.user, "username", ""), getattr(request.user, "domain", "domain.com")
+
+
+def _workflow_caller_identity(request) -> dict | None:
+    """编排使用单组织执行范围，身份仅从发起本次运行的请求捕获。"""
+    from apps.opspilot.services.caller_identity import CallerIdentityError, capture_caller_identity
+
+    try:
+        identity = capture_caller_identity(request)
+    except CallerIdentityError:
+        # 普通编排仍可运行，需要调用者身份的工具会在调用时拒绝。
+        return None
+    return {**identity, "include_children": False}
 
 
 def _has_menu_permission(request, name: str) -> bool:
@@ -440,16 +455,15 @@ class WorkflowViewSet(AuthViewSet):
 
     @HasPermission("workflow-Edit", app_name=APP_NAME)
     def partial_update(self, request, *args, **kwargs):
-        scoped = self._scoped_object(request, require_operate=True)
-        if scoped.is_builtin:
-            return Response(
-                {"detail": render_known_message(request, "内置流程不可保存草稿，请复制后再编辑"), "code": "BUILTIN_WORKFLOW_READONLY"},
-                status=status.HTTP_409_CONFLICT,
-            )
         supplied_revision = request.data.get("draft_revision")
         try:
             with transaction.atomic():
-                workflow = Workflow.objects.select_for_update().get(pk=scoped.pk)
+                workflow = get_object_or_404(self._scoped_queryset(request, require_operate=True).select_for_update(), pk=self.kwargs["pk"])
+                if workflow.is_builtin:
+                    return Response(
+                        {"detail": render_known_message(request, "内置流程不可保存草稿，请复制后再编辑"), "code": "BUILTIN_WORKFLOW_READONLY"},
+                        status=status.HTTP_409_CONFLICT,
+                    )
                 if supplied_revision is not None and supplied_revision != workflow.draft_revision:
                     return Response(
                         {
@@ -465,11 +479,9 @@ class WorkflowViewSet(AuthViewSet):
                     team_ids, error = self._team_ids_from_payload(request, payload.get("team"))
                     if error is not None:
                         return error
-                    if workflow.current_version and team_ids != self._sorted_team(workflow.team):
-                        return Response(
-                            {"detail": render_known_message(request, "已发布流程不可修改组织"), "code": "PUBLISHED_TEAM_LOCKED"},
-                            status=status.HTTP_409_CONFLICT,
-                        )
+                team_changed = team_ids is not None and team_ids != self._sorted_team(workflow.team)
+                if team_changed:
+                    payload.setdefault("name", workflow.name)
                 serializer = self.get_serializer(
                     workflow,
                     data=payload,
@@ -489,6 +501,10 @@ class WorkflowViewSet(AuthViewSet):
                 if team_ids is not None:
                     save_kwargs["team"] = team_ids
                 serializer.save(**save_kwargs)
+                if team_changed and workflow.current_version:
+                    workflow.triggers.update(team=team_ids)
+                    if workflow.triggers.filter(trigger_type=WorkflowTrigger.Type.NATS).exists():
+                        transaction.on_commit(lambda workflow_id=workflow.pk: sync_workflow_nats_channels(workflow_id))
                 renew_workflow_file_distribute_assets(definition=workflow.definition, team=workflow.team)
         except IntegrityError as error:
             if _is_workflow_name_conflict(error):
@@ -499,8 +515,9 @@ class WorkflowViewSet(AuthViewSet):
 
     @action(methods=["POST"], detail=True, url_path="enabled")
     @HasPermission("workflow-Publish", app_name=APP_NAME)
+    @transaction.atomic
     def set_enabled(self, request, pk=None):
-        scoped = self._scoped_object(request, require_operate=True)
+        scoped = get_object_or_404(self._scoped_queryset(request, require_operate=True).select_for_update(), pk=pk)
         enabled = request.data.get("enabled")
         if not isinstance(enabled, bool):
             return Response({"detail": render_known_message(request, "enabled 必须是布尔值")}, status=status.HTTP_400_BAD_REQUEST)
@@ -513,7 +530,7 @@ class WorkflowViewSet(AuthViewSet):
             catalog = available_atom_catalog(_team_id(request))
             try:
                 validate_conductor_definition(
-                    version.definition,
+                    restore_job_execution_inputs(version.definition),
                     atom_catalog=catalog,
                 )
             except DefinitionValidationError as error:
@@ -729,10 +746,12 @@ class WorkflowViewSet(AuthViewSet):
                     atom_catalog=catalog,
                 )
             )
-            compiled_metadata = bind_schedule_timezones(
-                compiled_metadata,
-                timezone_name=resolve_user_timezone(request.user),
-            )
+            if any(node.get("trigger_type") == "SCHEDULE" for node in compiled_metadata.get("trigger_nodes") or []):
+                if not _has_menu_permission(request, "workflow-Execute"):
+                    return _deny_menu_permission(request)
+                compiled_metadata = bind_published_schedules(compiled_metadata, user=request.user, current_team=team)
+        except PermissionDenied as error:
+            return Response({"detail": render_workflow_error(request, error)}, status=status.HTTP_403_FORBIDDEN)
         except (DefinitionValidationError, ValueError) as error:
             return Response(
                 {
@@ -873,6 +892,8 @@ class WorkflowViewSet(AuthViewSet):
             catalog = available_atom_catalog(_team_id(request))
             executable_definition = compile_disabled_nodes(compile_canvas_graph(draft_definition, draft_metadata), draft_metadata)
             task_reference = str(request.data.get("task_reference") or "")[:100]
+            if task_reference:
+                validate_job_execution_param_bindings(executable_definition, draft_metadata, catalog, task_reference=task_reference)
             debug_definition = _debug_definition(
                 executable_definition,
                 task_reference=task_reference,
@@ -908,11 +929,20 @@ class WorkflowViewSet(AuthViewSet):
                 _node_debug_input_schema(input_schema, raw_inputs, task_reference=task_reference),
             )
             username, domain = _identity(request)
+            if trigger_type == WorkflowTrigger.Type.SCHEDULE:
+                identity = schedule_execution_identity(selected_trigger["config"], user=request.user, current_team=_team_id(request))
+                execution_team_id = identity["team_id"]
+            else:
+                identity = _workflow_caller_identity(request)
+                execution_team_id = None
             execution = start_debug_execution(
                 workflow,
                 inputs=inputs,
                 started_by=username,
                 domain=domain,
+                locale=request_execution_locale(request),
+                caller_identity=identity,
+                execution_team_id=execution_team_id,
                 client=ConductorClient(),
                 definition_override=compiled_definition,
                 canvas_metadata_override=compiled_metadata,
@@ -1169,6 +1199,8 @@ class WorkflowViewSet(AuthViewSet):
                 inputs=inputs,
                 started_by=username,
                 domain=domain,
+                locale=request_execution_locale(request),
+                caller_identity=_workflow_caller_identity(request),
                 client=ConductorClient(),
                 version_number=version.version,
                 launch_token_hash=launch_token_digest(launch_token),
@@ -1221,7 +1253,10 @@ class WorkflowViewSet(AuthViewSet):
                     status=status.HTTP_409_CONFLICT,
                 )
             record = get_object_or_404(workflow.versions.all(), version=version)
-            workflow.definition = copy.deepcopy(record.definition)
+            workflow.definition = restore_authored_definition(
+                restore_job_execution_inputs(record.definition),
+                record.canvas_metadata,
+            )
             workflow.canvas_metadata = copy.deepcopy(record.canvas_metadata)
             workflow.has_draft = True
             workflow.draft_base_version = record.version
@@ -2069,6 +2104,8 @@ class WorkflowExecutionViewSet(AuthViewSet):
                 inputs=inputs,
                 started_by=username,
                 domain=domain,
+                locale=request_execution_locale(request),
+                caller_identity=_workflow_caller_identity(request),
                 client=ConductorClient(),
                 version_number=original.workflow_version,
                 parent_execution=original,
@@ -2355,6 +2392,8 @@ class WorkflowTriggerViewSet(AuthViewSet):
                 idempotency_key=request.data.get("idempotency_key") or "",
                 started_by=username,
                 domain=domain,
+                locale=request_execution_locale(request),
+                caller_identity=_workflow_caller_identity(request),
             )
         except DefinitionValidationError as error:
             return Response(
@@ -2381,40 +2420,46 @@ class WorkflowTriggerViewSet(AuthViewSet):
         )
 
 
+@login_exempt
+@api_view(["GET"])
+@authentication_classes([])
+@permission_classes([AllowAny])
+def download_shared_artifact(request):
+    try:
+        payload = read_report_download_link(str(request.query_params.get("token") or ""))
+    except ValueError as error:
+        return Response({"detail": render_workflow_error(request, error)}, status=status.HTTP_403_FORBIDDEN)
+    artifact = ExecutionArtifact.objects.filter(pk=payload["artifact_id"]).first()
+    if artifact is None or artifact.team != [payload["team"]] or str(artifact.execution_id) != str(payload["execution_id"]):
+        return Response({"detail": workflow_message(request, "message.report_link_invalid", "附件下载链接无效")}, status=status.HTTP_403_FORBIDDEN)
+    return _download_artifact(request, artifact)
+
+
+def _download_artifact(request, artifact):
+    if artifact.deleted_at or artifact.expires_at <= timezone.now():
+        return Response({"detail": workflow_message(request, "message.report_expired", "附件已过期")}, status=status.HTTP_410_GONE)
+    if artifact.size > MAX_ARTIFACT_DOWNLOAD_BYTES:
+        return Response(
+            {"detail": workflow_message(request, "message.report_too_large", "附件超过下载大小限制")},
+            status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+        )
+    try:
+        content, _, _ = WorkflowObjectStore().get(artifact.object_key)
+    except ArtifactTooLarge:
+        return Response(
+            {"detail": workflow_message(request, "message.report_too_large", "附件超过下载大小限制")},
+            status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+        )
+    except Exception:
+        return Response({"detail": workflow_message(request, "message.report_unavailable", "附件暂不可用")}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+    response = FileResponse(BytesIO(content), content_type=artifact.content_type, as_attachment=True, filename=artifact.filename)
+    response["X-Content-Type-Options"] = "nosniff"
+    return response
+
+
 class ExecutionArtifactViewSet(AuthViewSet):
     queryset = ExecutionArtifact.objects.select_related("execution", "execution__workflow")
     ORGANIZATION_FIELD = "team"
-
-    @action(methods=["GET"], detail=False, url_path="shared", permission_classes=[AllowAny], authentication_classes=[])
-    def shared(self, request):
-        try:
-            payload = read_report_download_link(str(request.query_params.get("token") or ""))
-        except ValueError as error:
-            return Response({"detail": render_workflow_error(request, error)}, status=status.HTTP_403_FORBIDDEN)
-        artifact = ExecutionArtifact.objects.filter(pk=payload["artifact_id"]).first()
-        if artifact is None or artifact.team != [payload["team"]] or str(artifact.execution_id) != str(payload["execution_id"]):
-            return Response({"detail": workflow_message(request, "message.report_link_invalid", "报告下载链接无效")}, status=status.HTTP_403_FORBIDDEN)
-        if artifact.deleted_at or artifact.expires_at <= timezone.now():
-            return Response({"detail": workflow_message(request, "message.report_expired", "报告已过期")}, status=status.HTTP_410_GONE)
-        if artifact.size > MAX_ARTIFACT_DOWNLOAD_BYTES:
-            return Response(
-                {"detail": workflow_message(request, "message.report_too_large", "报告文件超过下载大小限制")},
-                status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-            )
-        try:
-            content, _, _ = WorkflowObjectStore().get(artifact.object_key)
-        except ArtifactTooLarge:
-            return Response(
-                {"detail": workflow_message(request, "message.report_too_large", "报告文件超过下载大小限制")},
-                status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-            )
-        except Exception:
-            return Response(
-                {"detail": workflow_message(request, "message.report_unavailable", "报告文件暂不可用")}, status=status.HTTP_503_SERVICE_UNAVAILABLE
-            )
-        response = FileResponse(BytesIO(content), content_type=artifact.content_type, as_attachment=True, filename=artifact.filename)
-        response["X-Content-Type-Options"] = "nosniff"
-        return response
 
     @action(methods=["GET"], detail=True)
     @HasPermission("workflow_execution-View", app_name=APP_NAME)
@@ -2425,25 +2470,7 @@ class ExecutionArtifactViewSet(AuthViewSet):
             self.get_queryset().filter(execution__workflow_id__in=workflows.values("pk")),
             pk=pk,
         )
-        if artifact.deleted_at or artifact.expires_at <= timezone.now():
-            return Response({"detail": workflow_message(request, "message.report_expired", "报告已过期")}, status=status.HTTP_410_GONE)
-        if artifact.size > MAX_ARTIFACT_DOWNLOAD_BYTES:
-            return Response(
-                {"detail": workflow_message(request, "message.report_too_large", "报告文件超过下载大小限制")},
-                status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-            )
-        try:
-            content, _, _ = WorkflowObjectStore().get(artifact.object_key)
-        except ArtifactTooLarge:
-            return Response(
-                {"detail": workflow_message(request, "message.report_too_large", "报告文件超过下载大小限制")},
-                status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-            )
-        except Exception:
-            return Response(
-                {"detail": workflow_message(request, "message.report_unavailable", "报告文件暂不可用")}, status=status.HTTP_503_SERVICE_UNAVAILABLE
-            )
-        response = FileResponse(BytesIO(content), content_type=artifact.content_type, as_attachment=True, filename=artifact.filename)
-        response["X-Content-Type-Options"] = "nosniff"
-        _audit(request, "download", "下载巡检报告", target_type="execution_artifact", target_id=artifact.id)
+        response = _download_artifact(request, artifact)
+        if response.status_code == status.HTTP_200_OK:
+            _audit(request, "download", "下载执行附件", target_type="execution_artifact", target_id=artifact.id)
         return response

@@ -15,9 +15,11 @@ import {
 } from '@ant-design/icons';
 import { useTranslation } from '@/utils/i18n';
 import { useClientData } from '@/context/client';
+import { moduleRoleLabel } from '@/app/system-manager/utils/moduleRoles';
 import { useLocalizedTime } from '@/hooks/useLocalizedTime';
 import { useUserApi } from '@/app/system-manager/api/user';
 import type { UserStatus } from '@/app/system-manager/types/user';
+import { USER_INHERIT_CHIP, USER_NEUTRAL_CHIP, USER_PRIMARY_CHIP, orgKindChipClass, orgKindOf } from '@/app/system-manager/components/user/userDrawerVisual';
 
 interface DetailCustomField {
   key: string;
@@ -76,6 +78,7 @@ interface UserDetailPayload {
   manager_username?: string;
   manager_display_name?: string;
   is_superuser?: boolean;
+  is_auditor?: boolean;
   custom_fields?: DetailCustomField[];
   groups?: DetailGroup[];
   effective_roles?: DetailRole[];
@@ -104,11 +107,6 @@ function groupByApp<T extends { app?: string }>(items: T[]): { app: string; item
   return Array.from(groups, ([app, groupedItems]) => ({ app, items: groupedItems }));
 }
 
-const PRIMARY_CHIP =
-  'rounded border border-[color-mix(in_srgb,var(--color-primary)_24%,transparent)] bg-[color-mix(in_srgb,var(--color-primary)_12%,var(--color-bg))] px-2 py-0.5 text-xs font-medium text-[var(--color-primary)]';
-const NEUTRAL_CHIP = 'rounded bg-[var(--color-fill-2)] px-2 py-0.5 text-xs font-medium text-[var(--color-text-2)]';
-const INHERIT_CHIP =
-  'inline-block max-w-full truncate rounded border border-[var(--color-border-3)] bg-[var(--color-fill-1)] px-2 py-0.5 text-xs font-medium text-[var(--color-text-2)]';
 
 const STATUS_TONE: Record<string, { badge: string; dot: string }> = {
   normal: {
@@ -487,11 +485,11 @@ const UserDetailDrawer: React.FC<UserDetailDrawerProps> = ({ open, userId, onClo
               <div className="grid grid-cols-2 gap-x-6 gap-y-2">
                 <DetailItem label={t('system.user.form.employmentStatus')}>
                   {detail.employment_status === 'employed' ? (
-                    <span className={PRIMARY_CHIP}>
+                    <span className={USER_PRIMARY_CHIP}>
                       {employmentText(detail.employment_status)}
                     </span>
                   ) : detail.employment_status === 'resigned' ? (
-                    <span className={NEUTRAL_CHIP}>
+                    <span className={USER_NEUTRAL_CHIP}>
                       {employmentText(detail.employment_status)}
                     </span>
                   ) : (
@@ -581,19 +579,13 @@ const UserDetailDrawer: React.FC<UserDetailDrawerProps> = ({ open, userId, onClo
                             <span className="truncate text-[13px] font-medium text-[var(--color-text-1)]">
                               {group.path || group.name}
                             </span>
-                            {group.sync_source != null ? (
-                              <span className={PRIMARY_CHIP}>
-                                {t('system.user.detail.syncedGroup')}
-                              </span>
-                            ) : group.is_virtual ? (
-                              <span className={NEUTRAL_CHIP}>
-                                {t('system.user.detail.virtualGroup')}
-                              </span>
-                            ) : (
-                              <span className={NEUTRAL_CHIP}>
-                                {t('system.user.detail.normalGroup')}
-                              </span>
-                            )}
+                            <span className={orgKindChipClass(orgKindOf(group.sync_source, group.is_virtual), 'field')}>
+                              {group.sync_source != null
+                                ? t('system.user.detail.syncedGroup')
+                                : group.is_virtual
+                                  ? t('system.user.detail.virtualGroup')
+                                  : t('system.user.detail.normalGroup')}
+                            </span>
                           </div>
                           <RightOutlined
                             aria-hidden
@@ -662,8 +654,12 @@ const UserDetailDrawer: React.FC<UserDetailDrawerProps> = ({ open, userId, onClo
               title={t('system.user.detail.roles')}
             >
               {detail.is_superuser ? (
-                <span className={`inline-block px-2.5 py-1 ${PRIMARY_CHIP}`}>
+                <span className={`inline-block px-2.5 py-1 ${USER_PRIMARY_CHIP}`}>
                   {t('system.user.form.superuser')}
+                </span>
+              ) : detail.is_auditor ? (
+                <span className={`inline-block px-2.5 py-1 ${USER_PRIMARY_CHIP}`}>
+                  {t('system.user.form.auditor')}
                 </span>
               ) : (detail.effective_roles || []).length === 0 ? (
                 <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} />
@@ -692,15 +688,15 @@ const UserDetailDrawer: React.FC<UserDetailDrawerProps> = ({ open, userId, onClo
                             return (
                               <Fragment key={role.id}>
                                 <div className={`flex min-w-0 items-center border-r border-[var(--color-border-2)] px-2.5 py-1.5 ${isLastRow ? '' : 'border-b'}`}>
-                                  <span className={`${PRIMARY_CHIP} inline-block max-w-full truncate`}>
-                                    {role.name}
+                                  <span className={`${USER_PRIMARY_CHIP} inline-block max-w-full truncate`}>
+                                    {moduleRoleLabel(role.name, t)}
                                   </span>
                                 </div>
                                 <div className={`flex min-w-0 flex-wrap items-center gap-1 px-2.5 py-1.5 ${isLastRow ? '' : 'border-b border-[var(--color-border-2)]'}`}>
                                   {role.sources.map((source, idx) => {
                                     if (source.kind === 'direct') {
                                       return (
-                                        <span key={`direct-${idx}`} className={PRIMARY_CHIP}>
+                                        <span key={`direct-${idx}`} className={USER_PRIMARY_CHIP}>
                                           {t('system.user.detail.directGrant')}
                                         </span>
                                       );
@@ -715,7 +711,7 @@ const UserDetailDrawer: React.FC<UserDetailDrawerProps> = ({ open, userId, onClo
                                     return (
                                       <span
                                         key={`group-${source.group_id ?? source.group_name ?? idx}`}
-                                        className={INHERIT_CHIP}
+                                        className={USER_INHERIT_CHIP}
                                         title={inheritText}
                                       >
                                         {inheritText}

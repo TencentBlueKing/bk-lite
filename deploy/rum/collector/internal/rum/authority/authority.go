@@ -4,8 +4,39 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"regexp"
 	"strings"
+	"unicode/utf8"
 )
+
+// Login material may contain '@'. safeStableID stays strict for session IDs.
+// Values that match the collector's existing secret or JWT rules are dropped.
+var (
+	loginSecretPattern = regexp.MustCompile(`(?i)(authorization|cookie|password|token|secret)\s*[:=]\s*[^\s,;]+`)
+	loginJWTPattern    = regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\b`)
+)
+
+const loginIdentityLimit = 128
+
+// LoginIdentityMaterial is the setUser account used for rum.user.login and the
+// user HMAC. Empty, secret, and JWT values are not identities.
+func LoginIdentityMaterial(raw string) string {
+	value := strings.TrimSpace(raw)
+	if value == "" || loginSecretPattern.MatchString(value) || loginJWTPattern.MatchString(value) {
+		return ""
+	}
+	if utf8.RuneCountInString(value) <= loginIdentityLimit {
+		return value
+	}
+	count := 0
+	for index := range value {
+		if count == loginIdentityLimit {
+			return value[:index]
+		}
+		count++
+	}
+	return value
+}
 
 const erasureIdentityDomain = "core-rum-identity-v1"
 const anonymousSessionIdentityDomain = "anonymous-session"

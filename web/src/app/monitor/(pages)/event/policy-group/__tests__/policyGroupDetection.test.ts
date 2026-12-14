@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
+  DURATION_UNIT_OPTIONS,
   buildPolicyGroupDetectionPayload,
   buildPolicyGroupRulePayload,
   defaultConfigTab,
   detectionConfirm,
   detectionDraftFromGroup,
   detectionSaveBlocker,
+  durationBounds,
+  durationValueAfterUnitChange,
   policyGroupDetectionBadges,
   policyGroupDetectionNotes,
   ruleEditClosesAlerts,
@@ -43,6 +46,48 @@ describe('策略组检测配置', () => {
     expect(buildPolicyGroupDetectionPayload(4, { ...draft, noDataEnabled: false }).no_data).toEqual({
       enabled: false,
     });
+  });
+
+  it('秒排在分钟前，已存分钟 5 仍读回分钟，换到秒超出 10–59 就清空', () => {
+    expect(DURATION_UNIT_OPTIONS.map((item) => item.value)).toEqual(['sec', 'min', 'hour', 'day']);
+    expect(durationBounds('sec')).toEqual({ min: 10, max: 59 });
+    expect(detectionDraftFromGroup({ schedule: { type: 'sec', value: 15 } })).toMatchObject({
+      scheduleValue: 15,
+      scheduleUnit: 'sec',
+    });
+    expect(detectionDraftFromGroup({ schedule: { type: 'min', value: 5 } })).toMatchObject({
+      scheduleValue: 5,
+      scheduleUnit: 'min',
+    });
+    expect(durationValueAfterUnitChange(5, 'sec')).toBeNull();
+    expect(durationValueAfterUnitChange(30, 'sec')).toBe(30);
+  });
+
+  it('无数据分钟 120 仍可保存，秒超出范围或短于恢复窗会被拦住', () => {
+    const minutes = detectionDraftFromGroup({
+      schedule: { type: 'min', value: 5 },
+      no_data: {
+        enabled: true,
+        period: { type: 'min', value: 120 },
+        level: 'warning',
+        alert_name: '无数据',
+        recovery_period: { type: 'min', value: 5 },
+      },
+    });
+    expect(minutes).toMatchObject({ noDataPeriodValue: 120, noDataPeriodUnit: 'min' });
+    expect(detectionSaveBlocker(minutes)).toBeNull();
+    expect(detectionSaveBlocker({ ...minutes, noDataPeriodValue: 9, noDataPeriodUnit: 'sec' })).toBe(
+      '请填写有效的无数据检测窗'
+    );
+    expect(
+      detectionSaveBlocker({
+        ...minutes,
+        noDataPeriodValue: 20,
+        noDataPeriodUnit: 'sec',
+        noDataRecoveryValue: 1,
+        noDataRecoveryUnit: 'min',
+      })
+    ).toBe('无数据检测窗不能小于恢复窗');
   });
 
   it('不一致时不把空频率填成 5 分钟，也不把无数据画成关闭', () => {

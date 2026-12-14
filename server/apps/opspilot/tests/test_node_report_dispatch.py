@@ -325,12 +325,12 @@ async def test_pending_repair_writes_markers_so_second_pass_is_noop():
     ):
         first = await node._run_pending_k8s_repair_workflow(
             messages,
-            {"configurable": {"execution_id": "exec-markers"}},
+            {"configurable": {"execution_id": "exec-markers", "thread_id": "markers"}},
             output_messages=output,
         )
         second = await node._run_pending_k8s_repair_workflow(
             messages + output,
-            {"configurable": {"execution_id": "exec-markers"}},
+            {"configurable": {"execution_id": "exec-markers", "thread_id": "markers"}},
             output_messages=output,
         )
 
@@ -638,6 +638,7 @@ async def test_deep_wrapper_checks_pending_repair_against_full_message_history()
 
     with (
         patch("apps.opspilot.metis.llm.chain.node.TemplateLoader.render_template", return_value="system"),
+        patch("apps.opspilot.metis.llm.chain.node.create_planned_agent", return_value=deep_agent),
         patch("apps.opspilot.metis.llm.chain.node.create_deep_agent", return_value=deep_agent),
         patch("apps.opspilot.metis.llm.chain.node.is_progressive_tools_enabled", return_value=False),
     ):
@@ -711,6 +712,7 @@ async def test_deep_wrapper_repair_workflow_uses_collected_messages_after_step_c
 
     with (
         patch("apps.opspilot.metis.llm.chain.node.TemplateLoader.render_template", return_value="system"),
+        patch("apps.opspilot.metis.llm.chain.node.create_planned_agent", return_value=deep_agent),
         patch("apps.opspilot.metis.llm.chain.node.create_deep_agent", return_value=deep_agent),
         patch("apps.opspilot.metis.llm.chain.node.is_progressive_tools_enabled", return_value=True),
         patch(
@@ -789,6 +791,7 @@ async def test_deep_wrapper_emits_config_choice_and_repair_events_in_order():
 
     with (
         patch("apps.opspilot.metis.llm.chain.node.TemplateLoader.render_template", return_value="system"),
+        patch("apps.opspilot.metis.llm.chain.node.create_planned_agent", return_value=deep_agent),
         patch("apps.opspilot.metis.llm.chain.node.create_deep_agent", return_value=deep_agent),
         patch("apps.opspilot.metis.llm.chain.node.is_progressive_tools_enabled", return_value=False),
     ):
@@ -805,6 +808,7 @@ async def test_deep_wrapper_emits_config_choice_and_repair_events_in_order():
                 "configurable": {
                     "graph_request": graph_request,
                     "execution_id": execution_id,
+                    "thread_id": "full-analysis",
                 }
             },
             version="v2",
@@ -836,7 +840,7 @@ async def test_choice_custom_events_use_explicit_runnable_config():
     choice_func._configurable = {}
     choice_func._execution_id = "exec-1"
     choice_func._node_id = "repair-flow"
-    runnable_config = {"configurable": {"execution_id": "exec-1"}}
+    runnable_config = {"configurable": {"execution_id": "exec-1", "thread_id": "explicit-choice"}}
 
     with patch("apps.opspilot.metis.llm.middleware.terminal_user_choice.dispatch_custom_event") as dispatch:
         await choice_func(
@@ -874,7 +878,7 @@ async def test_choice_custom_events_are_visible_in_real_async_event_stream():
     event_names = []
     async for event in RunnableLambda(_invoke_choice).astream_events(
         {},
-        config={"configurable": {"execution_id": "exec-choice-stream"}},
+        config={"configurable": {"execution_id": "exec-choice-stream", "thread_id": "choice-stream"}},
         version="v2",
     ):
         if event.get("event") == "on_custom_event":
@@ -1102,6 +1106,7 @@ async def test_deep_wrapper_emits_planned_execution_status_around_planning():
 
     with (
         patch("apps.opspilot.metis.llm.chain.node.TemplateLoader.render_template", return_value="system"),
+        patch("apps.opspilot.metis.llm.chain.node.create_planned_agent", return_value=deep_agent),
         patch("apps.opspilot.metis.llm.chain.node.create_deep_agent", return_value=deep_agent),
         patch("apps.opspilot.metis.llm.chain.node.is_progressive_tools_enabled", return_value=True),
         patch("apps.opspilot.metis.llm.chain.node.adispatch_custom_event", new=AsyncMock(side_effect=_capture_event)),

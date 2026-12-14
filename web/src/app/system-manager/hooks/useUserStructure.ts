@@ -17,6 +17,7 @@ import {
   nodeExistsInTree,
   findNodeByKey,
   filterTreeBySearch,
+  groupAncestorPath,
   hasChildren,
 } from '@/app/system-manager/utils/userTreeUtils';
 
@@ -136,7 +137,7 @@ export function useUserTable(
   const [loading, setLoading] = useState<boolean>(true);
   const [total, setTotal] = useState<number>(0);
   const [currentPage, setCurrentPage] = useState<number>(1);
-  const [pageSize, setPageSize] = useState<number>(10);
+  const [pageSize, setPageSize] = useState<number>(20);
   const [searchValue, setSearchValue] = useState<string>('');
   const [employmentStatus, setEmploymentStatus] = useState<string>('');
   const employmentStatusRef = useRef('');
@@ -391,6 +392,9 @@ export function useGroupManagement(
             groupName: editGroup.title as string,
             roleIds: editGroup.roleIds || [],
             canRename: editGroup.syncSource == null || editGroup.parentId == null,
+            parentPath: groupAncestorPath(treeData, groupKey),
+            isVirtual: editGroup.isVirtual === true,
+            syncSource: editGroup.syncSource ?? null,
           });
         }
         break;

@@ -218,6 +218,7 @@ def test_unbind_monitor_exception_does_not_clear_cmdb(mocker, caplog):
 
 def test_late_unbind_does_not_clear_rebound_monitor(mocker, monkeypatch):
     """后到的解绑读到旧 monitor_id 后，不能盖掉期间完成的新绑定。"""
+    mocker.patch("apps.cmdb.services.collect_service.CollectModelService.reproject_tasks_for_asset")
     entity = _entity(INST_UUID, monitor_id="m-old", node_id="node-keep")
     store = {"entity": entity}
     monitors = {

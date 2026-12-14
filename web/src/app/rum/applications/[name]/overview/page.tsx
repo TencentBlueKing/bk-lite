@@ -129,11 +129,13 @@ export default function ApplicationOverviewPage() {
   const kpi = overview?.kpi || null;
   const scope = `application=${encodeURIComponent(name)}&range=${range}`;
 
-  const countryRows: RumOverviewDistribution[] = (overview?.countries || []).map((row) => ({
-    key: row.country || t('rum.overview.unknown', '(未知)'),
-    sessions: row.sessions,
-    views: row.views,
-  }));
+  const countryRows: RumOverviewDistribution[] = (overview?.countries || [])
+    .filter((row) => row.country)
+    .map((row) => ({
+      key: row.country,
+      sessions: row.sessions,
+      views: row.views,
+    }));
   const countrySessions = countryRows.reduce((sum, r) => sum + r.sessions, 0);
 
   const deviceTotal = (overview?.devices.mobile || 0) + (overview?.devices.desktop || 0);
@@ -221,7 +223,17 @@ export default function ApplicationOverviewPage() {
           </div>
 
           {/* 会话趋势卡片 */}
-          <SessionTrendChart points={overview.trend} asCard />
+          <SessionTrendChart
+            points={overview.trend}
+            asCard
+            emptyText={
+              degrade === 'control'
+                ? t('rum.pipeline.emptyControl', '无法确认接入状态，列表暂时为空。')
+                : degrade === 'analytics'
+                  ? t('rum.pipeline.emptyAnalytics', '分析不可用，列表暂时为空。')
+                  : undefined
+            }
+          />
 
           {/* 4 个分布板块：统一卡片化 */}
           <div className="grid min-w-0 gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -234,6 +246,7 @@ export default function ApplicationOverviewPage() {
               <DistributionList
                 title={t('rum.overview.countries', '国家 / 地区')}
                 rows={countryRows}
+                emptyText={t('rum.overview.noGeo', '未采集地理信息')}
                 strokeColor="#0ea5e9"
                 hoverTextClass="group-hover/dist:text-sky-600"
               />

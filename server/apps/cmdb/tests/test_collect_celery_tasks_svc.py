@@ -66,31 +66,6 @@ def test_build_safe_error_message_falls_back_to_classname():
     assert ct._build_safe_error_message(WeirdError()) == "WeirdError"
 
 
-def test_build_traceback_excerpt_keeps_tail():
-    text = "\n".join(
-        [
-            "Traceback (most recent call last):",
-            '  File "a.py", line 1, in <module>',
-            '  File "b.py", line 2, in run',
-            "KeyError: 0",
-        ]
-    )
-    excerpt = ct._build_traceback_excerpt(text, max_lines=2)
-    assert excerpt == '  File "b.py", line 2, in run\nKeyError: 0'
-
-
-def test_build_traceback_location_returns_last_file_frame():
-    text = "\n".join(
-        [
-            "Traceback (most recent call last):",
-            '  File "a.py", line 1, in <module>',
-            '  File "b.py", line 2, in run',
-            "KeyError: 0",
-        ]
-    )
-    assert ct._build_traceback_location(text) == 'File "b.py", line 2, in run'
-
-
 # --------------------------------------------------------------------------
 # sync_periodic_update_task_status
 # --------------------------------------------------------------------------
@@ -1173,7 +1148,7 @@ def test_sync_collect_task_persists_inst_uuid_on_collect_snapshot(monkeypatch):
 
 
 @pytest.mark.django_db
-def test_sync_collect_task_handles_collect_exception(monkeypatch):
+def test_sync_collect_task_handles_collect_exception(monkeypatch, caplog):
     task = CollectModels.objects.create(
         name="boom-collect",
         task_type=CollectPluginTypes.PROTOCOL,
@@ -1192,11 +1167,27 @@ def test_sync_collect_task_handles_collect_exception(monkeypatch):
             raise RuntimeError("collect exploded")
 
     monkeypatch.setattr(ct, "ProtocolCollect", FakeCollect)
+    caplog.set_level(logging.ERROR, logger="cmdb")
     ct.sync_collect_task(task.id)
     task.refresh_from_db()
     assert task.exec_status == CollectRunStatusType.ERROR
-    assert "collect exploded" in task.collect_digest["message"]
-    assert "RuntimeError: collect exploded" in task.collect_digest["traceback"]
+    assert task.collect_digest["message"] == f"采集任务执行失败（task_id={task.id}）：collect exploded"
+    assert "traceback" not in task.collect_digest
+    assert 'File "' not in task.collect_digest["message"]
+    assert task.collect_digest["decision"] == "collection_exception"
+    stage_failed = [record for record in caplog.records if getattr(record, "msg", "").startswith("event=collect_task_stage_failed")]
+    assert len(stage_failed) == 1
+    record = stage_failed[0]
+    assert record.args == (task.id, task.task_id, "collection", "RuntimeError")
+    assert record.exc_info[0] is RuntimeError
+    assert record.exc_info[1].args == ("collect exploded",)
+    formatted = logging.Formatter().format(record)
+    assert record.getMessage() == (
+        f"event=collect_task_stage_failed task_id={task.id} execution_id={task.task_id} " "failed_stage=collection error_type=RuntimeError"
+    )
+    assert "Traceback (most recent call last):" in formatted
+    assert "collect exploded" in formatted
+    assert sum(item.exc_info is not None for item in caplog.records if item.name == "cmdb") == 1
 
 
 @pytest.mark.django_db
@@ -1228,8 +1219,9 @@ def test_repair_snapshot_exception_closes_owned_execution_and_same_delivery_does
     assert task.task_id == "execution-repair"
     assert task.exec_status == CollectRunStatusType.ERROR
     assert task.execution_claim_token is None
-    assert "repair snapshot exploded" in task.collect_digest["message"]
-    assert "RuntimeError: repair snapshot exploded" in task.collect_digest["traceback"]
+    assert task.collect_digest["message"] == f"采集任务执行失败（task_id={task.id}）：repair snapshot exploded"
+    assert "traceback" not in task.collect_digest
+    assert 'File "' not in task.collect_digest["message"]
 
 
 @pytest.mark.django_db
@@ -1255,9 +1247,9 @@ def test_sync_collect_task_handles_numeric_exception_with_traceback(monkeypatch)
     ct.sync_collect_task(task.id)
     task.refresh_from_db()
     assert task.exec_status == CollectRunStatusType.ERROR
-    assert "Exception(0)" in task.collect_digest["message"]
-    assert '@ File "' in task.collect_digest["message"]
-    assert "Exception: 0" in task.collect_digest["traceback"]
+    assert task.collect_digest["message"] == f"采集任务执行失败（task_id={task.id}）：Exception(0)"
+    assert "traceback" not in task.collect_digest
+    assert 'File "' not in task.collect_digest["message"]
 
 
 @pytest.mark.django_db

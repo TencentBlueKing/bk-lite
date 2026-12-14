@@ -58,6 +58,8 @@ interface TransferLeftTreeProps {
   onExpandedKeysChange: (keys: React.Key[]) => void;
   onChange: (keys: React.Key[]) => void;
   onSubGroupToggle: (node: TreeDataNode, includeAll: boolean) => void;
+  treeHeight?: number;
+  showSearch?: boolean;
 }
 
 function renderTreeNodeTitle(
@@ -179,7 +181,9 @@ const TransferLeftTree: React.FC<TransferLeftTreeProps> = ({
   onSearchChange,
   onExpandedKeysChange,
   onChange,
-  onSubGroupToggle
+  onSubGroupToggle,
+  treeHeight = TRANSFER_TREE_HEIGHT,
+  showSearch = true,
 }) => {
   const processedTreeData = React.useMemo(() => {
     if (mode === 'group' && enableSubGroupSelect) {
@@ -218,20 +222,22 @@ const TransferLeftTree: React.FC<TransferLeftTreeProps> = ({
 
   return (
     <div className="flex flex-col">
-      <div className="p-2">
-        <Input
-          prefix={<SearchOutlined />}
-          placeholder={t('common.search')}
-          value={leftSearchValue}
-          onChange={(e) => onSearchChange(e.target.value)}
-          allowClear
-        />
-      </div>
-      <div className="p-1">
+      {showSearch ? (
+        <div className="p-2">
+          <Input
+            prefix={<SearchOutlined />}
+            placeholder={t('common.search')}
+            value={leftSearchValue}
+            onChange={(e) => onSearchChange(e.target.value)}
+            allowClear
+          />
+        </div>
+      ) : null}
+      <div className={showSearch ? 'p-1' : 'px-1 pb-1 pt-3'}>
         <Tree
           blockNode
           virtual
-          height={TRANSFER_TREE_HEIGHT}
+          height={treeHeight}
           checkable={mode === 'group'}
           selectable={false}
           checkStrictly={mode === 'group'}

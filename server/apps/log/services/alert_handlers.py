@@ -257,14 +257,17 @@ def _write_lifecycle_event(
     )
 
 
-def record_closed_events(alerts, *, operator, event_time) -> None:
+def record_closed_events(alerts, *, operator, event_time, reason="") -> None:
     for alert in alerts:
+        content = _handler_event_content(Event.Action.CLOSED, actor=operator, handlers=alert.handlers)
+        if reason:
+            content = f"{reason}: {content}"
         _write_lifecycle_event(
             alert,
             action=Event.Action.CLOSED,
             actor=operator,
             event_time=event_time,
-            content=_handler_event_content(Event.Action.CLOSED, actor=operator, handlers=alert.handlers),
+            content=content,
             skip_if_exists=True,
         )
 

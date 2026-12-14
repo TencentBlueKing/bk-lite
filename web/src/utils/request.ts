@@ -26,12 +26,18 @@ import {
   getProxyTimeoutHeaderValue,
   PROXY_TIMEOUT_HEADER,
 } from '@/utils/proxyTimeout';
+import { isScreenDisplayRequest } from '@/app/routeScope';
 import { resolveAuthToken } from '@/utils/authRecovery';
 import { discardGmAxiosKey, openGmAxiosResponse, prepareGmAxiosRequest, retryGmAxiosRequest } from '@/utils/gmTransport';
 import {
   acquireMetricRequestSlot,
   shouldLimitMonitorQueryUrl,
 } from '@/app/monitor/utils/metricRequestSlot';
+import {
+  createTransportCancelError,
+  isTransportCanceled,
+  waitUntilDelayOrAbort,
+} from '@/utils/requestCancellation';
 
 const apiClient = axios.create({
   baseURL: '/api/proxy',
@@ -59,6 +65,10 @@ export interface RequestConfig extends AxiosRequestConfig {
   blobMeta?: boolean;
   /** Skip the site-wide monitor query slot (internal retry / non-query calls). */
   skipMetricRequestSlot?: boolean;
+  /** How long this call may keep a site slot. Default remains 60 seconds. */
+  metricSlotHoldTimeoutMs?: number;
+  /** Fires when that hold ends while the request is still out. Caller aborts. */
+  onMetricSlotHoldTimeout?: () => void;
 }
 
 const metricSlotReleases = new WeakMap<object, () => void>();
@@ -112,9 +122,48 @@ const handleResponse = (response: AxiosResponse) => {
   return data;
 };
 
+/**
+ * Next.js redirects `/foo/` → `/foo` with 308 before the BFF route runs.
+ * `api/proxy/[...path]` adds Django's trailing slash when it forwards.
+ * The browser URL must not end with `/`, or the redirect becomes a second request.
+ */
+export function stripBrowserTrailingSlash(url: string): string {
+  if (!url || /^[a-z][a-z\d+\-.]*:\/\//i.test(url)) {
+    return url;
+  }
+  const hashIndex = url.indexOf('#');
+  const hash = hashIndex >= 0 ? url.slice(hashIndex) : '';
+  const withoutHash = hashIndex >= 0 ? url.slice(0, hashIndex) : url;
+  const queryIndex = withoutHash.indexOf('?');
+  const query = queryIndex >= 0 ? withoutHash.slice(queryIndex) : '';
+  const path = queryIndex >= 0 ? withoutHash.slice(0, queryIndex) : withoutHash;
+  if (path.length <= 1 || !path.endsWith('/')) {
+    return url;
+  }
+  return `${path.replace(/\/+$/, '')}${query}${hash}`;
+}
+
 // Register interceptors once at module level
 apiClient.interceptors.request.use(
   async (config: InternalAxiosRequestConfig) => {
+    if (typeof config.url === 'string') {
+      config.url = stripBrowserTrailingSlash(config.url);
+    }
+    if (isScreenDisplayRequest(config.url)) {
+      config.withCredentials = true;
+      config.headers.delete('Authorization');
+      if (typeof window !== 'undefined') {
+        config.headers.set('X-BK-Locale', getStoredLocale());
+      }
+      const proxyTimeoutHeaderValue = getProxyTimeoutHeaderValue(config.timeout);
+      if (proxyTimeoutHeaderValue) {
+        config.headers.set(PROXY_TIMEOUT_HEADER, proxyTimeoutHeaderValue);
+      } else {
+        config.headers.delete(PROXY_TIMEOUT_HEADER);
+      }
+      return prepareGmAxiosRequest(config);
+    }
+
     if (isSessionExpiredState()) {
       return Promise.reject(createSessionExpiredRequestError());
     }
@@ -138,7 +187,13 @@ apiClient.interceptors.request.use(
       !requestConfig.skipMetricRequestSlot &&
       shouldLimitMonitorQueryUrl(config.url)
     ) {
-      const release = await acquireMetricRequestSlot({ signal: config.signal });
+      const release = await acquireMetricRequestSlot({
+        signal: config.signal,
+        holdTimeoutMs: requestConfig.metricSlotHoldTimeoutMs,
+        onHoldTimeout: () => {
+          requestConfig.onMetricSlotHoldTimeout?.();
+        },
+      });
       metricSlotReleases.set(config, release);
     }
     return prepareGmAxiosRequest(config);
@@ -155,6 +210,11 @@ apiClient.interceptors.response.use(
   },
   async (error) => {
     releaseMetricSlot(error?.config);
+    if (isTransportCanceled(error) || error?.config?.signal?.aborted) {
+      return Promise.reject(
+        isTransportCanceled(error) ? error : createTransportCancelError(),
+      );
+    }
     if (error.response) {
       try {
         error.response = await openGmAxiosResponse(error.response);
@@ -199,7 +259,10 @@ apiClient.interceptors.response.use(
             Number.isFinite(retryAfterSec) && retryAfterSec > 0
               ? retryAfterSec * 1000
               : 800 + Math.random() * 700;
-          await new Promise((resolve) => setTimeout(resolve, delayMs));
+          await waitUntilDelayOrAbort(delayMs, retryConfig.signal);
+          if (retryConfig.signal?.aborted) {
+            return Promise.reject(createTransportCancelError());
+          }
           return apiClient.request(retryConfig);
         }
         return Promise.reject(handledError);
@@ -207,11 +270,13 @@ apiClient.interceptors.response.use(
         void forceLogoutAndRedirect();
         return Promise.reject(error);
       } else if (status === 401) {
-        emitSessionExpired({
-          reason: passwordChangedErrorCode(payload) ? "password-changed" : "api-session-expired",
-          status,
-          errorCode: passwordChangedErrorCode(payload),
-        });
+        if (!isScreenDisplayRequest(error.config?.url)) {
+          emitSessionExpired({
+            reason: passwordChangedErrorCode(payload) ? "password-changed" : "api-session-expired",
+            status,
+            errorCode: passwordChangedErrorCode(payload),
+          });
+        }
         return Promise.reject(error);
       } else if ([400, 403].includes(status)) {
         if (!suppressErrorNotification && presentation) {
@@ -236,8 +301,8 @@ apiClient.interceptors.response.use(
       }
     }
 
-    // Network error / timeout / no response
-    if (!axios.isAxiosError(error) || error.code === "ECONNABORTED") {
+    // Network error / timeout / no response. Cancellation is returned above.
+    if (!axios.isAxiosError(error) || error.code === "ECONNABORTED" || isTransportCanceled(error)) {
       return Promise.reject(error);
     }
     return Promise.reject(new HandledRequestError("网络异常"));

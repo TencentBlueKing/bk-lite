@@ -1029,8 +1029,10 @@ class InstanceManage(object):
         case_sensitive: bool = True,
         advanced_filter: dict = None,
         permission_lookup=None,
+        relation_filters=None,
         condition_params: list = None,
         condition_logic: str = "AND",
+        order_clause: str | None = None,
     ):
         """实例列表"""
 
@@ -1040,11 +1042,13 @@ class InstanceManage(object):
 
         _page = dict(skip=(page - 1) * page_size, limit=page_size)
         order_type = "ASC"
-        if order and order.startswith("-"):
+        if order_clause:
+            order = ""
+        elif order and order.startswith("-"):
             order = order[1:]
             order_type = "DESC"
 
-        if advanced_filter:
+        if advanced_filter or relation_filters:
             from apps.cmdb.services.advanced_instance_query import run_advanced_instance_query
 
             return run_advanced_instance_query(
@@ -1058,6 +1062,8 @@ class InstanceManage(object):
                 order=order,
                 order_type=order_type,
                 case_sensitive=case_sensitive,
+                relation_filters=relation_filters,
+                order_clause=order_clause,
             )
 
         with GraphClient() as ag:
@@ -1071,6 +1077,7 @@ class InstanceManage(object):
                 case_sensitive=case_sensitive,
                 condition_params=list(condition_params or []),
                 condition_logic=condition_logic,
+                order_clause=order_clause,
             )
             inst_list, count = ag.query_entity(**query)
         return inst_list, count
@@ -1383,6 +1390,14 @@ class InstanceManage(object):
         return created
 
     @staticmethod
+    def _reproject_collect_tasks_for_asset(before, update_attr):
+        if not isinstance(update_attr, dict) or not update_attr:
+            return
+        from apps.cmdb.services.collect_service import CollectModelService
+
+        CollectModelService.reproject_tasks_for_asset(before)
+
+    @staticmethod
     def instance_update(
         user_groups: list,
         roles: list,
@@ -1397,6 +1412,7 @@ class InstanceManage(object):
         schedule_post_actions: bool = True,
         expected_monitor_id: str | None = None,
         audit_source: str = "",
+        audit_action: str = "修改模型实例属性",
     ):
         """修改实例属性"""
         from apps.cmdb.services.module_ingest import strip_system_link_fields
@@ -1501,7 +1517,7 @@ class InstanceManage(object):
                     operator=operator,
                     model_object=OPERATOR_INSTANCE,
                     message=format_instance_audit_message(
-                        "修改模型实例属性",
+                        audit_action,
                         model_info["model_name"],
                         result[0]["inst_name"],
                         source=audit_source,
@@ -1518,6 +1534,7 @@ class InstanceManage(object):
                     changed_fields=list(update_attr),
                 )
 
+            InstanceManage._reproject_collect_tasks_for_asset(inst_info, update_attr)
             return result[0]
 
     @staticmethod
@@ -1695,6 +1712,8 @@ class InstanceManage(object):
             model_id=model_info["model_id"],
             changed_fields=list(update_attr),
         )
+        for before in inst_list:
+            InstanceManage._reproject_collect_tasks_for_asset(before, update_attr)
 
         return result
 
@@ -2831,6 +2850,7 @@ class InstanceManage(object):
         advanced_filter: dict = None,
         permission_lookup=None,
         *,
+        relation_filters=None,
         file_backed: bool = False,
         row_limit=None,
         progress=None,
@@ -2845,6 +2865,7 @@ class InstanceManage(object):
         metadata_finished = perf_counter()
         if ids:
             advanced_filter = None
+            relation_filters = None
             query_list = [
                 {"field": "id", "type": "id[]", "value": ids},
                 {"field": "model_id", "type": "str=", "value": model_id},
@@ -2876,7 +2897,7 @@ class InstanceManage(object):
                 params = list(query_list)
                 if cursor is not None:
                     params.append({"field": "inst_uuid", "type": "str>", "value": cursor})
-                if advanced_filter:
+                if advanced_filter or relation_filters:
                     from apps.cmdb.services.advanced_instance_query import run_advanced_instance_query
 
                     batch, _ = run_advanced_instance_query(
@@ -2891,6 +2912,7 @@ class InstanceManage(object):
                         order_type="ASC",
                         fields=fields,
                         include_count=False,
+                        relation_filters=relation_filters,
                     )
                 else:
                     with GraphClient() as ag:
@@ -3558,6 +3580,7 @@ class InstanceManage(object):
         page: int = 1,
         page_size: int = 10,
         case_sensitive: bool = False,
+        include_count: bool = True,
     ):
         """
         全文检索 - 模型数据查询接口
@@ -3571,6 +3594,7 @@ class InstanceManage(object):
             page: 页码（从1开始）
             page_size: 每页大小
             case_sensitive: 是否精确匹配（True=精确匹配，False=不区分大小写模糊匹配，默认False）
+            include_count: 是否额外 COUNT。搜索页已有 stats 时传 False。
 
         Returns:
             {
@@ -3600,6 +3624,7 @@ class InstanceManage(object):
                 page_size=page_size,
                 case_sensitive=case_sensitive,
                 permission_params_dict=permission_params_dict,  # 传递参数字典
+                include_count=include_count,
             )
 
         logger.info(

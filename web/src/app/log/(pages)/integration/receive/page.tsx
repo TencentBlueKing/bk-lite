@@ -2,14 +2,17 @@
 import React, { useEffect, useState, useRef, useMemo } from 'react';
 import {
   Button,
+  Input,
   message,
   Dropdown,
   Popconfirm,
   Space,
-  Modal
+  Modal,
+  Tag,
+  Tooltip
 } from 'antd';
 import CatalogScopeSegmented from '@/components/catalog-scope-segmented';
-import SearchActionBar from '@/components/search-action-bar';
+import ToolbarSplitShell from '@/components/toolbar-split-shell';
 import useApiClient from '@/utils/request';
 import useLogApi from '@/app/log/api/integration';
 import { useTranslation } from '@/utils/i18n';
@@ -18,8 +21,7 @@ import {
   ModalRef,
   Organization,
   Pagination,
-  TableDataItem,
-  TreeItem
+  TableDataItem
 } from '@/app/log/types';
 import { ObjectItem } from '@/app/log/types/event';
 import CustomTable from '@/components/custom-table';
@@ -42,6 +44,14 @@ import {
   consumeExtractorCreateHandoff,
   consumeExtractorCreateSample
 } from './logExtractorLogic';
+import { buildReceiveTree, ReceiveCollectType } from './receiveTree';
+import CollectStatusDrawer from './collectStatusDrawer';
+import {
+  CollectInstanceStatus,
+  formatListCollectStatus,
+  unavailableListCollectStatus
+} from './collectStatusCopy';
+import { useLocalizedTime } from '@/hooks/useLocalizedTime';
 const { confirm } = Modal;
 
 type TableRowSelection<T extends object = object> =
@@ -56,9 +66,12 @@ const Asset = () => {
     reassignCollectorNode,
     getCollectTypes,
     getDisplayCategoryEnum,
-    getLogExtractors
+    getLogExtractors,
+    getCollectInstanceStatus,
+    getCollectInstanceStatusPage
   } = useLogApi();
   const { t } = useTranslation();
+  const { convertToLocalizedTime } = useLocalizedTime();
   const router = useRouter();
   const searchParams = useSearchParams();
   const commonContext = useCommon();
@@ -80,12 +93,17 @@ const Asset = () => {
   });
   const [tableLoading, setTableLoading] = useState<boolean>(false);
   const [tableData, setTableData] = useState<TableDataItem[]>([]);
+  const [statusById, setStatusById] = useState<
+    Record<string, CollectInstanceStatus>
+  >({});
+  const [statusFailed, setStatusFailed] = useState(false);
   const [searchText, setSearchText] = useState<string>('');
   const [unassignedOnly, setUnassignedOnly] = useState(false);
   const [frequence, setFrequence] = useState<number>(0);
   const [confirmLoading, setConfirmLoading] = useState(false);
   const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
-  const [treeData, setTreeData] = useState<TreeItem[]>([]);
+  const [collectTypes, setCollectTypes] = useState<ReceiveCollectType[]>([]);
+  const [categoryEnum, setCategoryEnum] = useState<{ id: string; name: string }[]>([]);
   const [objectId, setObjectId] = useState<React.Key>('');
   const [treeLoading, setTreeLoading] = useState<boolean>(false);
   const [collectTypeMap, setCollectTypeMap] = useState<Record<number, string>>(
@@ -103,6 +121,10 @@ const Asset = () => {
   const [extractorInitialSourceField, setExtractorInitialSourceField] =
     useState<string | null>(null);
   const [reassignInstanceId, setReassignInstanceId] = useState('');
+  const [statusInstance, setStatusInstance] = useState<{
+    id: string;
+    name: string;
+  } | null>(null);
   const [collectorRefreshKey, setCollectorRefreshKey] = useState(0);
   const extractorQueryHandled = useRef<string | null>(null);
 
@@ -120,43 +142,42 @@ const Asset = () => {
     onClick: handleAssetMenuClick
   };
 
+  const cellsFor = (record: TableDataItem) => {
+    if (statusFailed) {
+      return unavailableListCollectStatus(t);
+    }
+    const status = statusById[String(record.id)];
+    if (!status) {
+      return {
+        publishText: '',
+        processTag: null,
+        processStaleText: null,
+        lastLogText: ''
+      };
+    }
+    return formatListCollectStatus(status, t, convertToLocalizedTime);
+  };
+
   const columns: ColumnItem[] = [
     {
       title: t('common.name'),
       dataIndex: 'name',
-      key: 'name'
-    },
-    {
-      title: t('common.belongingGroup'),
-      dataIndex: 'organization',
-      key: 'organization',
-      render: (_, { organization }) => (
-        <EllipsisWithTooltip
-          className="w-full overflow-hidden text-ellipsis whitespace-nowrap"
-          text={
-            organization?.length
-              ? showGroupName(organization, organizationList)
-              : t('common.unassigned')
-          }
-        />
+      key: 'name',
+      render: (name: string, record: TableDataItem) => (
+        <Button
+          type="link"
+          className="h-auto max-w-full truncate p-0 text-left"
+          onClick={(event) => {
+            event.stopPropagation();
+            setStatusInstance({
+              id: String(record.id),
+              name: String(name || record.id)
+            });
+          }}
+        >
+          {name}
+        </Button>
       )
-    },
-    {
-      title: t('log.integration.collectionMethod'),
-      dataIndex: 'collect_type__name',
-      key: 'collect_type__name',
-      render: (_: string, record: TableDataItem) => {
-        return (
-          collectTypeMap[record.collect_type_id] ||
-          record.collect_type__name ||
-          '--'
-        );
-      }
-    },
-    {
-      title: t('log.integration.collector'),
-      dataIndex: 'collect_type__collector',
-      key: 'collect_type__collector'
     },
     {
       title: t('log.integration.collectionNode'),
@@ -203,6 +224,76 @@ const Asset = () => {
           </div>
         );
       }
+    },
+    {
+      title: t('log.integration.collectionMethod'),
+      dataIndex: 'collect_type__name',
+      key: 'collect_type__name',
+      render: (_: string, record: TableDataItem) => {
+        return (
+          collectTypeMap[record.collect_type_id] ||
+          record.collect_type__name ||
+          '--'
+        );
+      }
+    },
+    {
+      title: t('log.integration.collector'),
+      dataIndex: 'collect_type__collector',
+      key: 'collect_type__collector',
+      render: (collector: string, record: TableDataItem) => {
+        const name = collector || '--';
+        const cells = cellsFor(record);
+        if (!cells.processTag) {
+          return name;
+        }
+        const detail = cells.processStaleText
+          ? t('log.integration.collectStatus.reportedWithStale', undefined, {
+            status: cells.processTag.text,
+            stale: cells.processStaleText
+          })
+          : cells.processTag.text;
+        return (
+          <div className="flex flex-nowrap gap-1">
+            <Tooltip title={detail}>
+              <Tag
+                aria-label={detail}
+                color={cells.processTag.color}
+                className="py-1 px-2"
+              >
+                {name}
+              </Tag>
+            </Tooltip>
+          </div>
+        );
+      }
+    },
+    {
+      title: t('log.integration.collectStatus.configPublishTime'),
+      dataIndex: 'config_publish',
+      key: 'config_publish',
+      render: (_: unknown, record: TableDataItem) => cellsFor(record).publishText
+    },
+    {
+      title: t('log.integration.collectStatus.lastIngestedColumn'),
+      dataIndex: 'last_log',
+      key: 'last_log',
+      render: (_: unknown, record: TableDataItem) => cellsFor(record).lastLogText
+    },
+    {
+      title: t('common.belongingGroup'),
+      dataIndex: 'organization',
+      key: 'organization',
+      render: (_, { organization }) => (
+        <EllipsisWithTooltip
+          className="w-full overflow-hidden text-ellipsis whitespace-nowrap"
+          text={
+            organization?.length
+              ? showGroupName(organization, organizationList)
+              : t('common.unassigned')
+          }
+        />
+      )
     },
     {
       title: t('common.action'),
@@ -274,6 +365,11 @@ const Asset = () => {
     if (!selectedRowKeys.length) return true;
     return false;
   }, [selectedRowKeys]);
+
+  const treeData = useMemo(
+    () => buildReceiveTree(collectTypes, categoryEnum, t('common.all')),
+    [collectTypes, categoryEnum, t]
+  );
 
   useEffect(() => {
     if (!isLoading) {
@@ -399,8 +495,8 @@ const Asset = () => {
       ]);
       // 只有最新请求才处理数据
       if (currentRequestId !== treeRequestIdRef.current) return;
-      // 构建 collectType id 到 display_name 的映射
-      const typeMap = (data || []).reduce(
+      const types = (data || []) as ObjectItem[];
+      const typeMap = types.reduce(
         (acc: Record<number, string>, item: ObjectItem) => {
           acc[item.id] = item.display_name || item.name;
           return acc;
@@ -408,62 +504,22 @@ const Asset = () => {
         {}
       );
       setCollectTypeMap(typeMap);
-      setTreeData(getTreeData(data || [], categoryEnum || []));
+      setCollectTypes(
+        types.map((item) => ({
+          id: item.id,
+          name: item.name,
+          display_name: item.display_name,
+          display_category: item.display_category,
+          instance_count: typeof item.instance_count === 'number' ? item.instance_count : 0
+        }))
+      );
+      setCategoryEnum(categoryEnum || []);
     } finally {
       // 只有最新请求才控制 loading
       if (currentRequestId === treeRequestIdRef.current) {
         setTreeLoading(false);
       }
     }
-  };
-
-  const getTreeData = (
-    data: ObjectItem[],
-    categoryEnum: { id: string; name: string }[]
-  ): TreeItem[] => {
-    // Build category id to name map
-    const categoryMap = categoryEnum.reduce(
-      (acc: Record<string, string>, item) => {
-        acc[item.id] = item.name;
-        return acc;
-      },
-      {}
-    );
-
-    const groupedData = data.reduce(
-      (acc, item) => {
-        const category = item.display_category || 'other';
-        if (!acc[category]) {
-          acc[category] = {
-            title: categoryMap[category] || category,
-            key: category,
-            children: []
-          };
-        }
-        acc[category].children.push({
-          title: `${item.display_name || item.name}(${item.instance_count || 0})`,
-          label: item.display_name || item.name || '--',
-          key: item.id,
-          children: []
-        });
-        return acc;
-      },
-      {} as Record<string, TreeItem>
-    );
-
-    // Build tree in the order of categoryEnum
-    const orderedTree: TreeItem[] = categoryEnum
-      .filter((cat) => groupedData[cat.id])
-      .map((cat) => groupedData[cat.id]);
-
-    return [
-      {
-        title: t('common.all'),
-        key: 'all',
-        children: []
-      },
-      ...orderedTree
-    ];
   };
 
   const onRefresh = () => {
@@ -546,6 +602,8 @@ const Asset = () => {
     const currentRequestId = ++instanceRequestIdRef.current;
     try {
       setTableLoading(type !== 'timer');
+      setStatusById({});
+      setStatusFailed(false);
       const params = {
         page: pagination.current,
         page_size: pagination.pageSize,
@@ -558,11 +616,45 @@ const Asset = () => {
       });
       // 只有最新请求才处理数据
       if (currentRequestId !== instanceRequestIdRef.current) return;
-      setTableData(data?.items || []);
+      const items = data?.items || [];
+      setTableData(items);
       setPagination((prev: Pagination) => ({
         ...prev,
         total: data?.count || 0
       }));
+      setTableLoading(false);
+      const instanceIds = items
+        .map((item: TableDataItem) => String(item.id || ''))
+        .filter(Boolean);
+      if (!instanceIds.length) {
+        setStatusById({});
+        setStatusFailed(false);
+        return;
+      }
+      try {
+        const statusPage = await getCollectInstanceStatusPage(
+          { instance_ids: instanceIds },
+          { signal: abortController.signal }
+        );
+        if (currentRequestId !== instanceRequestIdRef.current) return;
+        const nextStatus: Record<string, CollectInstanceStatus> = {};
+        for (const item of statusPage?.items || []) {
+          if (item?.instance_id) {
+            nextStatus[String(item.instance_id)] = item;
+          }
+        }
+        setStatusById(nextStatus);
+        setStatusFailed(false);
+      } catch {
+        if (
+          abortController.signal.aborted ||
+          currentRequestId !== instanceRequestIdRef.current
+        ) {
+          return;
+        }
+        setStatusById({});
+        setStatusFailed(true);
+      }
     } finally {
       // 只有最新请求才控制 loading
       if (currentRequestId === instanceRequestIdRef.current) {
@@ -630,28 +722,30 @@ const Asset = () => {
         style={{ width: 236, height: 'calc(100vh - 146px)' }}
       />
       <div className="min-w-0 flex-1 bg-[var(--color-bg-1)] p-[20px]">
-        <SearchActionBar
-          filters={(
-            <CatalogScopeSegmented
-              unassignedOnly={unassignedOnly}
-              onChange={(checked) => {
-                setUnassignedOnly(checked);
-                setSelectedRowKeys([]);
-                setPagination((prev) => ({ ...prev, current: 1 }));
-              }}
+        <ToolbarSplitShell
+          leading={(
+            <Input.Search
+              allowClear
+              enterButton
+              className="w-60"
+              placeholder={t('common.searchPlaceHolder')}
+              value={searchText}
+              onChange={(event) => setSearchText(event.target.value)}
+              onPressEnter={() => getAssetInsts()}
+              onSearch={() => getAssetInsts()}
+              onClear={clearText}
             />
           )}
-          searchProps={{
-            allowClear: true,
-            placeholder: t('common.searchPlaceHolder'),
-            value: searchText,
-            onChange: (e) => setSearchText(e.target.value),
-            onPressEnter: () => getAssetInsts(),
-            onSearch: () => getAssetInsts(),
-            onClear: clearText,
-          }}
-          actions={(
+          trailing={(
             <>
+              <CatalogScopeSegmented
+                unassignedOnly={unassignedOnly}
+                onChange={(checked) => {
+                  setUnassignedOnly(checked);
+                  setSelectedRowKeys([]);
+                  setPagination((prev) => ({ ...prev, current: 1 }));
+                }}
+              />
               <Dropdown
                 overlayClassName="customMenu"
                 menu={assetMenuProps}
@@ -674,7 +768,7 @@ const Asset = () => {
         />
         <CustomTable
           className="w-full"
-          scroll={{ y: 'calc(100vh - 340px)', x: 'max-content' }}
+          scroll={{ y: 'calc(100vh - 321px)', x: 'max-content' }}
           columns={columns}
           dataSource={tableData}
           pagination={pagination}
@@ -706,6 +800,13 @@ const Asset = () => {
           ref={instanceRef}
           organizationList={organizationList}
           onSuccess={() => getAssetInsts()}
+        />
+        <CollectStatusDrawer
+          open={Boolean(statusInstance)}
+          instanceId={statusInstance?.id}
+          instanceName={statusInstance?.name}
+          onClose={() => setStatusInstance(null)}
+          loadStatus={(instanceId) => getCollectInstanceStatus({ instance_id: instanceId })}
         />
         <LogExtractorDrawer
           instance={extractorInstance}

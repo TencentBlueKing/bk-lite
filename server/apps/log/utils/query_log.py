@@ -1,5 +1,6 @@
 import asyncio
 import json
+import os
 import re
 import threading
 import time
@@ -15,13 +16,43 @@ from requests.auth import HTTPBasicAuth
 from apps.core.logger import log_logger as logger
 from apps.log.constants.victoriametrics import VictoriaLogsConstants
 
-
 TAIL_IDLE = object()
 TAIL_IDLE_INTERVAL_SECONDS = 3.0
+# 读线程解码会占 GIL。按批让出，单 worker 才能同时接受其他 API 的 TLS 握手。
+TAIL_READER_PACE_EVERY = 10
+TAIL_READER_PACE_SECONDS = 0.01
+# 浏览器代理默认 60s。留出返回超时文案的时间，避免代理先断开变成「系统错误」。
+_SCAN_TIMEOUT_CEILING = 55
+
+
+def _read_scan_timeout() -> int:
+    raw = os.getenv("VICTORIALOGS_SCAN_TIMEOUT_SECONDS", "45")
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        value = 45
+    return min(_SCAN_TIMEOUT_CEILING, max(10, value))
+
+
+class LogScanTimeout(requests.Timeout):
+    """全量扫描在客户端超时前没有返回。"""
+
+
+class LogTimeRangeRejected(requests.HTTPError):
+    """VictoriaLogs 拒绝了超出 -search.maxQueryTimeRange 的时间窗。"""
+
+
+def _time_range_rejected(response) -> bool:
+    try:
+        snippet = response.text[:500].lower()
+    except (AttributeError, UnicodeError):
+        return False
+    return "maxquerytimerange" in snippet or "too big time range" in snippet
 
 
 class VictoriaMetricsAPI:
     REQUEST_TIMEOUT = 10
+    SCAN_TIMEOUT = _read_scan_timeout()
 
     def __init__(self):
         self.host = VictoriaLogsConstants.HOST
@@ -65,6 +96,31 @@ class VictoriaMetricsAPI:
         if not normalized_host:
             raise ValueError("VictoriaLogs host is not configured")
         return f"{normalized_host}{path}"
+
+    def _call_scan(self, stage: str, request_fn):
+        try:
+            response = request_fn()
+        except requests.Timeout:
+            logger.warning(
+                "event=victorialogs_scan_timeout failed_stage=%s error_type=Timeout",
+                stage,
+            )
+            raise LogScanTimeout(stage) from None
+        self._raise_scan_status(response, stage)
+        return response
+
+    def _raise_scan_status(self, response, stage: str) -> None:
+        try:
+            response.raise_for_status()
+        except requests.HTTPError:
+            if response.status_code == 400 and _time_range_rejected(response):
+                logger.warning(
+                    "event=victorialogs_time_range_rejected failed_stage=%s error_type=HTTPError status=%s",
+                    stage,
+                    response.status_code,
+                )
+                raise LogTimeRangeRejected(stage) from None
+            raise
 
     @staticmethod
     def _extract_metric_value(metrics_text: str, metric_name: str, metric_type: str) -> int:
@@ -112,14 +168,16 @@ class VictoriaMetricsAPI:
             "start": start,
             "end": end,
         }
-        response = requests.get(
-            self._build_url(self.host, "/select/logsql/field_names"),
-            params=data,
-            auth=self.auth,
-            verify=self.ssl_verify,
-            timeout=self.REQUEST_TIMEOUT,
+        response = self._call_scan(
+            "field_names",
+            lambda: requests.get(
+                self._build_url(self.host, "/select/logsql/field_names"),
+                params=data,
+                auth=self.auth,
+                verify=self.ssl_verify,
+                timeout=self.SCAN_TIMEOUT,
+            ),
         )
-        response.raise_for_status()
         return response.json()
 
     def field_values(self, start, end, field, limit=100, query=None):
@@ -136,14 +194,16 @@ class VictoriaMetricsAPI:
             "end": end,
             "limit": limit,
         }
-        response = requests.get(
-            self._build_url(self.host, "/select/logsql/field_values"),
-            params=data,
-            auth=self.auth,
-            verify=self.ssl_verify,
-            timeout=self.REQUEST_TIMEOUT,
+        response = self._call_scan(
+            "field_values",
+            lambda: requests.get(
+                self._build_url(self.host, "/select/logsql/field_values"),
+                params=data,
+                auth=self.auth,
+                verify=self.ssl_verify,
+                timeout=self.SCAN_TIMEOUT,
+            ),
         )
-        response.raise_for_status()
         return response.json()
 
     def query(self, query, start, end, limit=10):
@@ -151,14 +211,16 @@ class VictoriaMetricsAPI:
         query = self._normalize_logsql_query(query)
         logger.info("event=victorialogs_query_sent start=%s end=%s limit=%s", start, end, limit)
         data = {"query": query, "start": start, "end": end, "limit": limit}
-        response = requests.post(
-            self._build_url(self.host, "/select/logsql/query"),
-            params=data,
-            auth=self.auth,
-            verify=self.ssl_verify,
-            timeout=self.REQUEST_TIMEOUT,
+        response = self._call_scan(
+            "query",
+            lambda: requests.post(
+                self._build_url(self.host, "/select/logsql/query"),
+                params=data,
+                auth=self.auth,
+                verify=self.ssl_verify,
+                timeout=self.SCAN_TIMEOUT,
+            ),
         )
-        response.raise_for_status()
         result = []
         skipped_lines = 0
 
@@ -200,16 +262,18 @@ class VictoriaMetricsAPI:
 
         return result
 
-    def hits(self, query, start, end, field, fields_limit=5, step="5m"):
-        fields_limit = VictoriaLogsConstants.normalize_hits_fields_limit(fields_limit, default=5, clamp=True)
+    def hits(self, query, start, end, field="", fields_limit=5, step="5m"):
         query = self._normalize_logsql_query(query)
+        grouping_field = "" if field in (None, "") else str(field)
+        if grouping_field:
+            fields_limit = VictoriaLogsConstants.normalize_hits_fields_limit(fields_limit, default=5, clamp=True)
         logger.info(
             "发送VictoriaLogs hits查询",
             extra={
                 "query": query,
                 "start": start,
                 "end": end,
-                "field": field,
+                "field": grouping_field,
                 "fields_limit": fields_limit,
                 "step": step,
             },
@@ -218,19 +282,22 @@ class VictoriaMetricsAPI:
             "query": query,
             "start": start,
             "end": end,
-            "field": field,
-            "fields_limit": fields_limit,
             "step": step,
         }
+        if grouping_field:
+            data["field"] = grouping_field
+            data["fields_limit"] = fields_limit
 
-        response = requests.post(
-            self._build_url(self.host, "/select/logsql/hits"),
-            params=data,
-            auth=self.auth,
-            verify=self.ssl_verify,
-            timeout=self.REQUEST_TIMEOUT,
+        response = self._call_scan(
+            "hits",
+            lambda: requests.post(
+                self._build_url(self.host, "/select/logsql/hits"),
+                params=data,
+                auth=self.auth,
+                verify=self.ssl_verify,
+                timeout=self.SCAN_TIMEOUT,
+            ),
         )
-        response.raise_for_status()
         return response.json()
 
     def get_disk_usage(self):
@@ -363,9 +430,13 @@ class VictoriaMetricsAPI:
             def _iter_lines_in_thread():
                 """在独立线程中消费流式响应，结果放入 Queue 供异步生成器读取。"""
                 try:
+                    produced = 0
                     for line in response.iter_lines(chunk_size=8192, decode_unicode=True):
                         if not _put_unless_stopped(line):
                             break
+                        produced += 1
+                        if produced % TAIL_READER_PACE_EVERY == 0:
+                            time.sleep(TAIL_READER_PACE_SECONDS)
                 except Exception as exc:
                     if not stop_event.is_set():
                         _put_unless_stopped(exc)

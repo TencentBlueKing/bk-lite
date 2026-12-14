@@ -9,7 +9,7 @@ import { AntdRegistry } from '@ant-design/nextjs-registry';
 import { SessionProvider, useSession } from 'next-auth/react';
 import { LocaleProvider } from '@/context/locale';
 import { useTranslation } from '@/utils/i18n';
-import { ThemeBootstrap, ThemeProvider } from '@/theme';
+import { ThemeBootstrap, ThemeProvider, useThemeTokens } from '@/theme';
 import {
   ConsoleLayoutBootstrap,
   ConsoleLayoutProvider,
@@ -31,6 +31,7 @@ import AppTopSideNav from '@/app/(core)/components/app-top-side-nav';
 import { Watermark, message } from 'antd';
 import Spin from '@/components/spin';
 import { portalBrandingDefaults, usePortalBranding } from '@/hooks/usePortalBranding';
+import { watermarkFontColor } from '@/utils/watermarkPaint';
 import { getProfessionalDashboardPermissionPath } from '@/app/monitor/dashboards/metadata';
 import { isProfessionalDashboardRoute } from '@/app/monitor/dashboards/shared/utils';
 import '@/styles/globals.css';
@@ -45,6 +46,7 @@ import { resolveAppDisplayName } from '@/utils/appDisplayName';
 import { isSessionExpiredState } from '@/utils/sessionExpiry';
 import { isModuleLinkRoute } from '@/utils/route';
 import { useUserInfoContext } from '@/context/userInfo';
+import { OrgScopeContent } from '@/app/(core)/OrgScopeContent';
 import { RouteScopedLayout } from '@/app/routeScopedLayout';
 import RumBootstrap from '@/components/rum-bootstrap';
 import dynamic from 'next/dynamic';
@@ -163,8 +165,10 @@ const LayoutWithProviders = ({ children }: { children: React.ReactNode }) => {
     username,
     displayName,
     loading: userInfoLoading,
+    scopeKey,
   } = useUserInfoContext();
   const { portalName, watermarkEnabled, watermarkText } = usePortalBranding();
+  const themeTokens = useThemeTokens();
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -200,14 +204,15 @@ const LayoutWithProviders = ({ children }: { children: React.ReactNode }) => {
   const isDashboardRoute = isProfessionalDashboardRoute(pathname);
   const isResponsiveAppRoute = pathname?.startsWith('/apm') || isDashboardRoute;
   const isDashboardShareRoute = pathname?.startsWith('/ops-analysis/share/');
+  const isScreenDisplayRoute = pathname?.startsWith('/ops-analysis/display/');
   const isDashboardRenderRoute = pathname?.startsWith(
     '/ops-analysis/render/execution/',
   );
   const isStandaloneDashboardRoute = (
-    isDashboardShareRoute || isDashboardRenderRoute
+    isDashboardShareRoute || isDashboardRenderRoute || isScreenDisplayRoute
   );
   // 仪表盘登录首页也锁定全幅视口：去掉 main 的 p-4 灰边，画布贴边铺满（与裸工作台一致）。
-  const lockConsoleViewport = hidePathChrome || isDashboardShareRoute || isDashboardHomepage;
+  const lockConsoleViewport = hidePathChrome || isDashboardShareRoute || isScreenDisplayRoute || isDashboardHomepage;
   const isLoading = isAuthLoading || (
     isAuthenticated
     && (
@@ -387,10 +392,16 @@ const LayoutWithProviders = ({ children }: { children: React.ReactNode }) => {
                   layoutType="segmented"
                   menuLevel={1}
                 >
-                  {children}
+                  <OrgScopeContent scopeKey={scopeKey}>
+                    {children}
+                  </OrgScopeContent>
                 </WithSideMenuLayout>
               ) : (
-                <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">{children}</div>
+                <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+                  <OrgScopeContent scopeKey={scopeKey}>
+                    {children}
+                  </OrgScopeContent>
+                </div>
               )}
             </div>
           ) : shouldRenderMenu ? (
@@ -398,17 +409,23 @@ const LayoutWithProviders = ({ children }: { children: React.ReactNode }) => {
               layoutType="segmented"
               menuLevel={1}
             >
-              {children}
+              <OrgScopeContent scopeKey={scopeKey}>
+                {children}
+              </OrgScopeContent>
             </WithSideMenuLayout>
           ) : screenMode ? (
             <div
               data-console-screen-workspace="true"
               className="flex h-full min-h-0 min-w-0 w-full flex-col overflow-auto"
             >
-              {children}
+              <OrgScopeContent scopeKey={scopeKey}>
+                {children}
+              </OrgScopeContent>
             </div>
           ) : (
-            children
+            <OrgScopeContent scopeKey={scopeKey}>
+              {children}
+            </OrgScopeContent>
           )}
         </main>
       </div>
@@ -433,7 +450,7 @@ const LayoutWithProviders = ({ children }: { children: React.ReactNode }) => {
         zIndex={20}
         style={{ overflow: 'visible' }}
         font={{
-          color: 'rgba(93,103,121,0.06)',
+          color: watermarkFontColor(themeTokens),
           fontSize: 13,
         }}
       >

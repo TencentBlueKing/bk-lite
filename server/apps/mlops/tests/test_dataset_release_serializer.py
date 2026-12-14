@@ -4,36 +4,12 @@ from unittest.mock import Mock
 import pytest
 from rest_framework import serializers as drf_serializers
 
-from apps.mlops.models.anomaly_detection import (
-    AnomalyDetectionDataset,
-    AnomalyDetectionDatasetRelease,
-    AnomalyDetectionTrainData,
-)
-from apps.mlops.models.classification import (
-    ClassificationDataset,
-    ClassificationDatasetRelease,
-    ClassificationTrainData,
-)
-from apps.mlops.models.image_classification import (
-    ImageClassificationDataset,
-    ImageClassificationDatasetRelease,
-    ImageClassificationTrainData,
-)
-from apps.mlops.models.log_clustering import (
-    LogClusteringDataset,
-    LogClusteringDatasetRelease,
-    LogClusteringTrainData,
-)
-from apps.mlops.models.object_detection import (
-    ObjectDetectionDataset,
-    ObjectDetectionDatasetRelease,
-    ObjectDetectionTrainData,
-)
-from apps.mlops.models.timeseries_predict import (
-    TimeSeriesPredictDataset,
-    TimeSeriesPredictDatasetRelease,
-    TimeSeriesPredictTrainData,
-)
+from apps.mlops.models.anomaly_detection import AnomalyDetectionDataset, AnomalyDetectionDatasetRelease, AnomalyDetectionTrainData
+from apps.mlops.models.classification import ClassificationDataset, ClassificationDatasetRelease, ClassificationTrainData
+from apps.mlops.models.image_classification import ImageClassificationDataset, ImageClassificationDatasetRelease, ImageClassificationTrainData
+from apps.mlops.models.log_clustering import LogClusteringDataset, LogClusteringDatasetRelease, LogClusteringTrainData
+from apps.mlops.models.object_detection import ObjectDetectionDataset, ObjectDetectionDatasetRelease, ObjectDetectionTrainData
+from apps.mlops.models.timeseries_predict import TimeSeriesPredictDataset, TimeSeriesPredictDatasetRelease, TimeSeriesPredictTrainData
 from apps.mlops.serializers.anomaly_detection import AnomalyDetectionDatasetReleaseSerializer
 from apps.mlops.serializers.classification import ClassificationDatasetReleaseSerializer
 from apps.mlops.serializers.image_classification import ImageClassificationDatasetReleaseSerializer
@@ -41,8 +17,8 @@ from apps.mlops.serializers.log_clustering import LogClusteringDatasetReleaseSer
 from apps.mlops.serializers.object_detection import ObjectDetectionDatasetReleaseSerializer
 from apps.mlops.serializers.timeseries_predict import TimeSeriesPredictDatasetReleaseSerializer
 from apps.mlops.tasks.object_detection import publish_dataset_release_async
-from .conftest import create_dataset_release_fixture, make_serializer_context
 
+from .conftest import create_dataset_release_fixture, make_serializer_context
 
 pytestmark = [pytest.mark.django_db, pytest.mark.integration]
 
@@ -227,7 +203,7 @@ def test_dataset_release_serializer_marks_release_failed_when_dispatch_raises(
 
     release = release_model.objects.get(dataset=dataset, version="v2.0.0")
     assert release.status == "failed"
-    assert "投递异步任务失败" in str(exc_info.value)
+    assert "Failed to enqueue dataset release task" in str(exc_info.value)
     assert "broker down" not in str(exc_info.value)
 
 
@@ -259,7 +235,7 @@ def test_dataset_release_serializer_hides_raw_generic_failure_message(
             test.id,
         )
 
-    assert "创建发布任务失败" in str(exc_info.value)
+    assert "Failed to create dataset release task" in str(exc_info.value)
     assert "db exploded" not in str(exc_info.value)
 
 
@@ -384,8 +360,9 @@ def test_object_detection_publish_dataset_release_marks_failed_on_class_conflict
     monkeypatch,
 ):
     class FakeStorage:
-        def __init__(self, bucket_name):
+        def __init__(self, bucket_name, replace_existing=False):
             self.bucket_name = bucket_name
+            self.replace_existing = replace_existing
 
         def save(self, path, file_obj):
             return path

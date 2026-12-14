@@ -73,6 +73,7 @@ class MonitorPolicyFilter(FilterSet):
     monitor_object_id = CharFilter(field_name="monitor_object", lookup_expr="exact", label="监控对象", method="filter_monitor_object_id")
     name = CharFilter(field_name="name", lookup_expr="icontains", label="策略名称")
     monitor_instance_id = CharFilter(method="filter_monitor_instance_id", label="监控实例ID")
+    last_scan_result_in = CharFilter(method="filter_last_scan_result_in", label="最近扫描结果")
 
     @staticmethod
     def filter_monitor_object_id(queryset, _name, value):
@@ -87,6 +88,15 @@ class MonitorPolicyFilter(FilterSet):
             return queryset
         return filter_policy_queryset_by_instance(queryset, text)
 
+    @staticmethod
+    def filter_last_scan_result_in(queryset, _name, value):
+        if value in (None, ""):
+            return queryset
+        results = [item.strip() for item in str(value).split(",") if item.strip()]
+        if not results:
+            return queryset
+        return queryset.filter(last_scan_result__in=results)
+
     class Meta:
         model = MonitorPolicy
-        fields = ["monitor_object_id", "name", "monitor_instance_id"]
+        fields = ["monitor_object_id", "name", "monitor_instance_id", "last_scan_result_in"]

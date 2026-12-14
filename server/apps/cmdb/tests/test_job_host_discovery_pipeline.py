@@ -108,6 +108,7 @@ def test_multiple_credentials_keep_host_scope_in_rendered_config():
 def test_host_discovery_first_collection_executes_the_same_persisted_config(mocker):
     from apps.cmdb.services.first_collection_orchestrator import FirstCollectionOrchestrator
 
+    mocker.patch("apps.cmdb.services.first_collection_orchestrator.cmdb_constants.CMDB_FIRST_COLLECTION_ENABLED", True)
     task = discovery_task()
     task.save()
     run = FirstCollectionOrchestrator.schedule(task)

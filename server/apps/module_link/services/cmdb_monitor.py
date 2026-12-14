@@ -391,6 +391,18 @@ def can_see_task(task: MonitorLinkTask, request, actor_scope: dict[str, Any]) ->
 
 class CmdbMonitorTaskService:
     @classmethod
+    def team_mapped_model_ids(cls, team: int | None) -> set[str]:
+        """本团队已配过监控对象映射的模型 id。
+
+        这些模型即使没有内置一对一映射，也算「监控中心有对端对象」，
+        CMDB 列表页要保留联动入口（见 cmdb.constants.monitor_link 的可联动目录）。
+        """
+        if team is None:
+            return set()
+        rows = ModuleLinkModelMap.objects.filter(team=team).values_list("model_id", flat=True)
+        return {str(item).strip() for item in rows if str(item or "").strip()}
+
+    @classmethod
     def create(cls, inst_uuids: list[str], *, request) -> MonitorLinkTask:
         if len(inst_uuids) > BATCH_LIMIT:
             raise ValueError("batch push exceeds limit of 100")

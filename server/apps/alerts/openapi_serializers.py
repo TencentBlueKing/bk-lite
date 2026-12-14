@@ -24,6 +24,8 @@ class AlertListRequestSerializer(PaginatedRequestSerializer):
     rule_id = serializers.CharField(required=False, allow_blank=True, default="")
     resource_type = serializers.CharField(required=False, allow_blank=True, default="")
     resource_id = serializers.CharField(required=False, allow_blank=True, default="")
+    resource_name = serializers.CharField(required=False, allow_blank=True, default="")
+    resource_names = serializers.CharField(required=False, allow_blank=True, default="")
 
 
 class AlertIdRequestSerializer(OpenAPIRequestSerializer):

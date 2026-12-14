@@ -64,6 +64,10 @@ export interface ConductorTask {
   defaultCase?: ConductorTask[];
   evaluatorType?: 'value-param' | 'javascript';
   expression?: string;
+  timeoutSeconds?: number;
+  timeoutPolicy?: 'TIME_OUT_WF' | 'ALERT_ONLY' | 'CONTINUE' | 'RETRY';
+  optional?: boolean;
+  permissive?: boolean;
 }
 
 export interface ConductorDefinition {
@@ -315,7 +319,7 @@ export interface AtomExecutionRecord {
 
 export interface DownloadableArtifact {
   id: string;
-  format: 'docx' | 'xlsx';
+  format: string;
   filename: string;
   size: number;
   created_at: string;
@@ -324,8 +328,9 @@ export interface DownloadableArtifact {
 }
 
 export interface ExecutionArtifactRecord {
+  deleted_at?: string | null;
   id: string;
-  format: 'docx' | 'xlsx';
+  format: string;
   filename: string;
   size: number;
   summary: Record<string, number | string>;
@@ -437,6 +442,7 @@ export interface ExecutionRecord {
   failed_stage?: string;
   termination_reason?: string;
   started_by: string;
+  execution_team_id?: number | null;
   created_at: string;
   finished_at: string | null;
   duration_ms: number | null;

@@ -8,6 +8,11 @@ from apps.job_mgmt.models.scheduled_task import ScheduledTask  # noqa
 from apps.job_mgmt.models.script import Script  # noqa
 from apps.job_mgmt.models.target import Target, TargetTeamConcurrentUpdateError, TargetTeamMembership  # noqa
 from apps.job_mgmt.models.template_revision import PlaybookRevision, ScriptRevision  # noqa
+from apps.job_mgmt.models.windows_ansible_file_dispatch import (  # noqa
+    WindowsAnsibleDistributionBarrier,
+    WindowsAnsibleFileDispatch,
+    WindowsAnsibleInflightGate,
+)
 
 __all__ = [
     "Target",
@@ -23,4 +28,7 @@ __all__ = [
     "JobExecution",
     "ScheduledTask",
     "DistributionFile",
+    "WindowsAnsibleFileDispatch",
+    "WindowsAnsibleInflightGate",
+    "WindowsAnsibleDistributionBarrier",
 ]

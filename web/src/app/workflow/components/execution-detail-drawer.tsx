@@ -5,10 +5,13 @@ import { Alert, App, Button, Descriptions, Empty, Input, Popconfirm, Skeleton, T
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 
 import OperateDrawer from '@/components/operate-drawer';
+import { useUserInfoContext } from '@/context/userInfo';
 import { useLocalizedTime } from '@/hooks/useLocalizedTime';
 import { useTranslation } from '@/utils/i18n';
 import useApiClient from '@/utils/request';
 import { downloadExecutionArtifact } from '../lib/download-artifact';
+import { executionJoinLanes, joinLaneStatusPresentation } from '../lib/join-dsl';
+import { executionOrganizationText } from '../lib/organization-display';
 import { executionStatusPresentation, formatDuration, formatStartedBy, formatTriggerTypeLabel, presentExecutionInfoItem, formatJson } from '../lib/presentation';
 import { useAutoRequest, useRequestCoordinator } from '../lib/use-request-coordinator';
 import type { ExecutionArtifactRecord, ExecutionNodeDetail, ExecutionNodeSummary, ExecutionNodesResponse, ExecutionRecord } from '../lib/types';
@@ -100,17 +103,74 @@ function JsonEvidence({ title, value }: { title: string; value: Record<string, u
   );
 }
 
-function NodeDetail({ detail, instancePermissions, onChanged }: { detail: ExecutionNodeDetail; instancePermissions?: string[]; onChanged: () => Promise<void> }) {
-  const { get, post } = useApiClient();
+function ArtifactDownloadButton({ artifact, showFilename = false }: { artifact: ExecutionArtifactRecord; showFilename?: boolean }) {
+  const { t } = useTranslation();
+  const { get } = useApiClient();
+  const [busy, setBusy] = useState(false);
+  const download = async () => {
+    setBusy(true);
+    try {
+      await downloadExecutionArtifact(get, artifact);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return <Button
+    type={showFilename ? 'link' : 'default'}
+    size={showFilename ? 'small' : 'middle'}
+    className={showFilename ? 'max-w-full px-0' : undefined}
+    aria-label={t('workflowOrchestration.execution.artifactDownload', '下载 {filename}', { filename: artifact.filename })}
+    icon={<DownloadOutlined />}
+    loading={busy}
+    onClick={() => void download()}
+  ><span className="truncate">{showFilename ? artifact.filename : t('common.download', '下载')}</span></Button>;
+}
+
+function LiveDuration({ startedAt }: { startedAt: string }) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+  return formatDuration(Math.max(0, now - Date.parse(startedAt)));
+}
+
+function JoinReadiness({ detail, nodes }: { detail: ExecutionNodeDetail; nodes: ExecutionNodeSummary[] }) {
+  const { t } = useTranslation();
+  if (detail.node.task_type !== 'JOIN') return null;
+  const lanes = executionJoinLanes(detail.control.join_on, nodes, detail.node.state);
+  if (!lanes.length) return null;
+  return <section aria-label={t('workflowOrchestration.editor.joinReadiness', '汇聚就绪')}>
+    <div className="mb-2 text-sm font-medium text-[var(--color-text-1)]">{t('workflowOrchestration.editor.joinReadiness', '汇聚就绪')}</div>
+    <ul className="m-0 flex list-none flex-col gap-1 p-0">
+      {lanes.map((lane) => {
+        const presentation = joinLaneStatusPresentation(lane.status);
+        return <li key={lane.id} className="flex items-center justify-between gap-3 rounded-md border border-[var(--color-border-1)] px-3 py-2 text-sm" data-join-lane={lane.status}>
+          <span className="min-w-0 truncate text-[var(--color-text-1)]" title={lane.label}>{lane.label}</span>
+          {presentation ? <span className={`shrink-0 ${presentation.className}`}>{t(presentation.id, presentation.fallback)}</span> : null}
+        </li>;
+      })}
+    </ul>
+  </section>;
+}
+
+function NodeDetail({ detail, nodes, executionActive, instancePermissions, onChanged }: { detail: ExecutionNodeDetail; nodes: ExecutionNodeSummary[]; executionActive: boolean; instancePermissions?: string[]; onChanged: () => Promise<void> }) {
+  const { post } = useApiClient();
   const { message } = App.useApp();
   const { t } = useTranslation();
   const { convertToLocalizedTime } = useLocalizedTime();
   const [comment, setComment] = useState('');
   const [busy, setBusy] = useState(false);
-  const [downloading, setDownloading] = useState<string>();
 
   const approval = detail.interaction?.type === 'APPROVAL' ? detail.interaction : undefined;
   const showFrozenConfigNotice = ['PENDING', 'SKIPPED', 'UNREACHABLE'].includes(detail.node.state) && detail.instances.length === 0;
+  const instance = detail.instances.find(({ id }) => id === detail.selected_instance_id);
+  const instanceState = instance?.state ?? detail.node.state;
+  const info = detail.execution_info;
+  const liveDuration = executionActive && ['RUNNING', 'WAITING', 'ACTIONABLE'].includes(instanceState)
+    && info.finished_at == null && typeof info.started_at === 'string'
+    ? <LiveDuration key={info.started_at} startedAt={info.started_at} />
+    : null;
   const hasNodeNotice = Boolean(detail.error) || detail.node.state === 'WARNING' || showFrozenConfigNotice;
 
   const decide = async (decision: 'APPROVED' | 'REJECTED') => {
@@ -126,15 +186,6 @@ function NodeDetail({ detail, instancePermissions, onChanged }: { detail: Execut
     }
   };
 
-  const download = async (artifact: ExecutionArtifactRecord) => {
-    setDownloading(artifact.id);
-    try {
-      await downloadExecutionArtifact(get, artifact);
-    } finally {
-      setDownloading(undefined);
-    }
-  };
-
   return (
     <div data-testid="node-detail-content" className="flex w-full min-w-0 max-w-full flex-col gap-5">
       {hasNodeNotice ? (
@@ -145,12 +196,13 @@ function NodeDetail({ detail, instancePermissions, onChanged }: { detail: Execut
         </div>
       ) : null}
       <section aria-label={t('workflowOrchestration.node.executionInfo', '节点执行信息')} className="py-1">
-        <Descriptions size="small" column={2} items={Object.entries(detail.execution_info).map(([key, value]) => {
+        <Descriptions size="small" column={2} items={Object.entries(showFrozenConfigNotice ? { ...info, duration_ms: null } : info).map(([key, value]) => {
           const item = presentExecutionInfoItem(key, value, t, convertToLocalizedTime);
-          return { key, label: item.label, children: item.children };
+          return { key, label: item.label, children: key === 'duration_ms' ? liveDuration ?? item.children : item.children };
         })} />
       </section>
-      {detail.artifacts.length ? <section className="flex flex-col gap-3"><h3 className="m-0 text-sm font-medium">{t('workflowOrchestration.node.artifacts', '产物')}</h3><div className="space-y-2">{detail.artifacts.map((artifact) => <div key={artifact.id} className="flex items-center justify-between gap-3 rounded-md border border-[var(--color-border-1)] p-3"><div className="min-w-0"><div className="truncate">{artifact.filename}</div><div className="mt-1 text-xs text-[var(--color-text-3)]">{artifact.format.toUpperCase()} · {(artifact.size / 1024).toFixed(1)} KiB</div></div><WorkflowPermission operation="View" area="executions" instancePermissions={instancePermissions}><Button icon={<DownloadOutlined />} loading={downloading === artifact.id} onClick={() => void download(artifact)}>{t('common.download', '下载')}</Button></WorkflowPermission></div>)}</div></section> : null}
+      <JoinReadiness detail={detail} nodes={nodes} />
+      {detail.artifacts.length ? <section className="flex flex-col gap-3"><h3 className="m-0 text-sm font-medium">{t('workflowOrchestration.node.artifacts', '产物')}</h3><div className="space-y-2">{detail.artifacts.map((artifact) => <div key={artifact.id} className="flex items-center justify-between gap-3 rounded-md border border-[var(--color-border-1)] p-3"><div className="min-w-0"><div className="truncate">{artifact.filename}</div><div className="mt-1 text-xs text-[var(--color-text-3)]">{artifact.format.toUpperCase()} · {(artifact.size / 1024).toFixed(1)} KiB</div></div><WorkflowPermission operation="View" area="executions" instancePermissions={instancePermissions}><ArtifactDownloadButton artifact={artifact} /></WorkflowPermission></div>)}</div></section> : null}
       {approval ? (
         <section className="flex flex-col gap-4">
           <Alert type={approval.can_act ? 'info' : 'warning'} showIcon message={approval.title} description={approval.description || t('workflowOrchestration.approval.waitingCandidate', '等待候选审批人处理')} />
@@ -191,6 +243,7 @@ export interface ExecutionDetailDrawerProps {
 export function ExecutionDetailDrawer({ executionId, initialNodeReference, initialInstanceId, open, onClose, onExecutionChanged, onRerunStarted }: ExecutionDetailDrawerProps) {
   const { get } = useApiClient();
   const { t } = useTranslation();
+  const { flatGroups } = useUserInfoContext();
   const { convertToLocalizedTime } = useLocalizedTime();
   const [execution, setExecution] = useState<ExecutionRecord>();
   const [nodes, setNodes] = useState<ExecutionNodeSummary[]>([]);
@@ -304,6 +357,8 @@ export function ExecutionDetailDrawer({ executionId, initialNodeReference, initi
     return () => window.clearInterval(timer);
   }, [execution, load, open]);
 
+  const availableFiles = execution?.artifacts?.filter((file) => !file.deleted_at && Date.parse(file.expires_at) > Date.now()) ?? [];
+  const executionActive = Boolean(open && execution && ACTIVE.has(execution.status) && !execution.finished_at);
   const status = execution ? executionStatusPresentation[execution.status] : undefined;
   const selectedNode = nodes.find((node) => node.reference === selectedNodeReference);
   const normalizedNodeSearch = nodeSearch.trim().toLowerCase();
@@ -355,8 +410,17 @@ export function ExecutionDetailDrawer({ executionId, initialNodeReference, initi
                 { key: 'mode', label: t('workflowOrchestration.execution.mode', '模式'), children: execution.mode === 'PRODUCTION' ? t('workflowOrchestration.execution.production', '正式') : t('workflowOrchestration.execution.debug', '调试') },
                 { key: 'trigger', label: t('workflowOrchestration.trigger.title', '触发器'), children: formatTriggerTypeLabel(execution.trigger_type, t) },
                 { key: 'actor', label: t('workflowOrchestration.execution.startedBy', '发起人'), children: formatStartedBy(execution.started_by, t) },
+                { key: 'organization', label: t('workflowOrchestration.execution.organization', '执行组织'), children: executionOrganizationText(execution.execution_team_id, flatGroups) },
                 { key: 'started', label: t('workflowOrchestration.execution.startedAt', '开始时间'), children: execution.created_at ? convertToLocalizedTime(execution.created_at) : '--' },
-                { key: 'duration', label: t('workflowOrchestration.execution.duration', '耗时'), children: formatDuration(execution.duration_ms) },
+                { key: 'duration', label: t('workflowOrchestration.execution.duration', '耗时'), children: executionActive && execution.created_at ? <LiveDuration key={execution.created_at} startedAt={execution.created_at} /> : formatDuration(execution.duration_ms) },
+                ...(availableFiles.length ? [{
+                  key: 'attachments', label: t('workflowOrchestration.execution.artifacts', '产物'), span: 2,
+                  children: <WorkflowPermission operation="View" area="executions" instancePermissions={execution.permission}>
+                    <div className="flex max-h-20 flex-wrap gap-x-3 overflow-y-auto">
+                      {availableFiles.map((file) => <ArtifactDownloadButton key={file.id} artifact={file} showFilename />)}
+                    </div>
+                  </WorkflowPermission>,
+                }] : []),
               ]} />
               {execution.termination_reason ? <Alert className="mt-3" type="info" message={t('workflowOrchestration.execution.terminationReasonValue', '终止原因：{reason}', { reason: execution.termination_reason })} /> : null}
             </section>
@@ -419,6 +483,8 @@ export function ExecutionDetailDrawer({ executionId, initialNodeReference, initi
                       <NodeDetail
                         key={selectedNode.reference}
                         detail={selectedNodeDetail}
+                        nodes={nodes}
+                        executionActive={executionActive}
                         instancePermissions={execution.permission}
                         onChanged={async () => { await load(true); onExecutionChanged?.(); }}
                       />

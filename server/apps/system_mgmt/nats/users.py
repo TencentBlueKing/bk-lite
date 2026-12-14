@@ -1,6 +1,6 @@
 # flake8: noqa
 from apps.core.exceptions.base_app_exception import BaseAppException
-from apps.core.utils.current_team_scope import _normalize_organization_ids
+from apps.core.utils.current_team_scope import _actor_app_id, _normalize_organization_ids
 from apps.core.utils.permission_cache import clear_all_permission_cache
 from apps.system_mgmt.services.archived_group_query import ArchivedGroupQuery
 from apps.system_mgmt.services.group_archive_types import ARCHIVED_LIST_MAX_PAGE_SIZE
@@ -23,6 +23,31 @@ def _is_persisted_superuser(user_obj):
 
     role_ids = get_user_all_roles(user_obj)
     return Role.objects.filter(id__in=role_ids, name="admin").filter(Q(app="") | Q(app="system-manager")).exists()
+
+
+def _is_persisted_auditor(user_obj):
+    """仅从持久化 auditor 角色解析，不接受请求参数声明。"""
+    if _is_persisted_superuser(user_obj):
+        return False
+    if not getattr(user_obj, "role_list", None):
+        return False
+    role_ids = get_user_all_roles(user_obj)
+    return Role.objects.filter(id__in=role_ids, name="auditor").filter(Q(app="") | Q(app="system-manager")).exists()
+
+
+def _has_unrestricted_org_scope(user_obj):
+    return _is_persisted_superuser(user_obj) or _is_persisted_auditor(user_obj)
+
+
+def _has_module_org_scope(user_obj, app):
+    from apps.core.utils.module_scope import EXCLUDED_CLIENTS, MODULE_ADMIN_ROLE, MODULE_AUDITOR_ROLE
+
+    if not app or app in EXCLUDED_CLIENTS:
+        return False
+    role_ids = get_user_all_roles(user_obj)
+    if not role_ids:
+        return False
+    return Role.objects.filter(id__in=role_ids, app=app, name__in=[MODULE_ADMIN_ROLE, MODULE_AUDITOR_ROLE]).exists()
 
 
 # SECURITY COMPATIBILITY: 仅为已知仓外消费者限时恢复；不得新增消费者。
@@ -74,8 +99,9 @@ def _get_actor_user_scope(actor_context, include_children=False):
     if not user_obj:
         return None, [], None
 
-    # 超管身份只能来自持久化用户，RPC 调用方声明不得提升权限。
-    is_superuser = _is_persisted_superuser(user_obj)
+    # 超管 / 审计员身份只能来自持久化用户，RPC 调用方声明不得提升权限。
+    # 模块角色仅在传入当前应用 ID 时放开该应用的组织范围。
+    unrestricted_scope = _has_unrestricted_org_scope(user_obj) or _has_module_org_scope(user_obj, _actor_app_id(actor_context))
 
     try:
         current_team = next(iter(_normalize_organization_ids([current_team])))
@@ -85,7 +111,7 @@ def _get_actor_user_scope(actor_context, include_children=False):
     if Group.objects.filter(id=current_team, is_delete=True).exists():
         return user_obj, [], _current_team_archived_message(user_obj)
 
-    if is_superuser:
+    if unrestricted_scope:
         if not GroupUtils.active_queryset(id=current_team).exists():
             return user_obj, [], _current_team_archived_message(user_obj)
         if include_children:
@@ -132,11 +158,15 @@ def get_group_users_scoped(actor_context, group=None, include_children=False, se
             return {"result": True, "data": []}
         if group not in authorized_groups:
             return {"result": True, "data": []}
-        query_groups = GroupUtils.get_user_authorized_child_groups(
-            user_obj.group_list,
-            group,
-            include_children=include_children,
-        )
+        if _has_unrestricted_org_scope(user_obj) or _has_module_org_scope(user_obj, _actor_app_id(actor_context)):
+            candidates = GroupUtils.get_group_with_descendants(group) if include_children else [group]
+            query_groups = [group_id for group_id in candidates if group_id in authorized_groups]
+        else:
+            query_groups = GroupUtils.get_user_authorized_child_groups(
+                user_obj.group_list,
+                group,
+                include_children=include_children,
+            )
     else:
         query_groups = authorized_groups
 
@@ -178,7 +208,7 @@ def get_assignable_groups(actor_context):
     if not user_obj:
         return {"result": True, "data": []}
 
-    if _is_persisted_superuser(user_obj):
+    if _has_unrestricted_org_scope(user_obj) or _has_module_org_scope(user_obj, _actor_app_id(actor_context)):
         return {"result": True, "data": list(GroupUtils.active_queryset().values_list("id", flat=True))}
 
     user_group_list = list(user_obj.group_list or [])
@@ -352,18 +382,29 @@ def get_group_id(group_name):
     return {"result": True, "data": group.id}
 
 
+_OPSPILOT_GUEST_DATA_RULES = (
+    ("OpsPilot内置规则", "opspilot"),
+    ("OpsPilotGuest数据权限", "monitor"),
+    ("游客数据权限", "cmdb"),
+    ("log内置规则", "log"),
+    ("节点管理内置数据权限", "node"),
+)
+
+
 def set_opspilot_guest_group_default_rule(default_group, user):
-    default_rule = GroupDataRule.objects.get(name="OpsPilot内置规则", app="opspilot", group_id=default_group.id)
-    monitor_rule = GroupDataRule.objects.get(name="OpsPilotGuest数据权限", app="monitor", group_id=default_group.id)
-    cmdb_rule = GroupDataRule.objects.get(name="游客数据权限", app="cmdb", group_id=default_group.id)
-    log_rule = GroupDataRule.objects.get(name="log内置规则", app="log", group_id=default_group.id)
-    node_rule = GroupDataRule.objects.get(name="节点管理内置数据权限", app="node", group_id=default_group.id)
     identity = {"username": user.username, "domain": user.domain}
-    UserRule.objects.get_or_create(**identity, group_rule_id=cmdb_rule.id)
-    UserRule.objects.get_or_create(**identity, group_rule_id=default_rule.id)
-    UserRule.objects.get_or_create(**identity, group_rule_id=monitor_rule.id)
-    UserRule.objects.get_or_create(**identity, group_rule_id=log_rule.id)
-    UserRule.objects.get_or_create(**identity, group_rule_id=node_rule.id)
+    for name, app in _OPSPILOT_GUEST_DATA_RULES:
+        rule, _ = GroupDataRule.objects.get_or_create(
+            name=name,
+            app=app,
+            group_id=default_group.id,
+            defaults={
+                "group_name": default_group.name,
+                "description": "",
+                "rules": {},
+            },
+        )
+        UserRule.objects.get_or_create(**identity, group_rule_id=rule.id)
 
 
 @nats_client.register
@@ -404,11 +445,7 @@ def get_user_group_tree(username, sync_source_id=None):
         active_ids = set(GroupUtils.active_queryset(id__in=user_group_ids).values_list("id", flat=True))
         user_group_ids = [group_id for group_id in user_group_ids if group_id in active_ids]
         visible_ids = _collect_ancestor_group_ids(user_group_ids)
-        queryset = list(
-            GroupUtils.active_queryset(id__in=visible_ids)
-            .prefetch_related("roles")
-            .order_by("id")
-        )
+        queryset = list(GroupUtils.active_queryset(id__in=visible_ids).prefetch_related("roles").order_by("id"))
         group_tree = GroupUtils.build_group_tree(queryset, is_superuser=False, user_groups=user_group_ids)
         return {
             "result": True,

@@ -31,6 +31,14 @@ class SkillChannel(TimeInfo):
         verbose_name=_("channel type"),
         db_index=True,
     )
+    account_association = models.ForeignKey(
+        "system_mgmt.IMAccountAssociation",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="skill_channels",
+        verbose_name="账号关联",
+    )
     channel_config = models.JSONField(default=dict, blank=True, verbose_name=_("channel config"))
     enabled = models.BooleanField(default=False, verbose_name=_("enabled"), db_index=True)
     usage_team = models.JSONField(default=list, verbose_name="使用组织")
@@ -73,6 +81,7 @@ class SkillConversation(TimeInfo):
         blank=True,
     )
     external_user_id = models.CharField(max_length=255, blank=True, default="", verbose_name="外部用户标识", db_index=True)
+    flow_name = models.CharField(max_length=255, blank=True, default="", verbose_name="来源流程名称")
     title = models.CharField(max_length=255, blank=True, default="", verbose_name="会话标题")
     is_active = models.BooleanField(default=True, verbose_name="是否活跃")
     memory_written_message_id = models.BigIntegerField(default=0, verbose_name="已写入记忆的最后消息ID")
@@ -93,6 +102,29 @@ class SkillConversation(TimeInfo):
 class SkillConversationMessage(models.Model):
     """智能体会话消息。"""
 
+    class Feedback(models.TextChoices):
+        LIKE = "like", "点赞"
+        DISLIKE = "dislike", "点踩"
+
+    FEEDBACK_REASONS = {
+        Feedback.LIKE: ("good_content", "well_written", "good_format", "followed_instructions", "fast"),
+        Feedback.DISLIKE: (
+            "wrong_length",
+            "poor_writing",
+            "poor_format",
+            "off_topic",
+            "missed_instructions",
+            "wrong_template",
+            "inaccurate",
+            "safety",
+            "incomplete",
+            "hard_to_use",
+        ),
+    }
+
+    feedback_reasons = models.JSONField(default=list, blank=True, verbose_name="评价标签")
+    feedback_comment = models.CharField(max_length=500, blank=True, default="", verbose_name="评价说明")
+
     ROLE_USER = "user"
     ROLE_ASSISTANT = "assistant"
     ROLE_CHOICES = [
@@ -106,6 +138,7 @@ class SkillConversationMessage(models.Model):
         related_name="messages",
         verbose_name="会话",
     )
+    feedback = models.CharField(max_length=7, choices=Feedback.choices, null=True, blank=True, verbose_name="回答评价")
     role = models.CharField(max_length=32, choices=ROLE_CHOICES, verbose_name="角色")
     content = models.TextField(verbose_name="内容")
     organization_id = models.IntegerField(null=True, blank=True, verbose_name="对话时的组织ID")
@@ -171,4 +204,60 @@ class ChatAttachment(models.Model):
         indexes = [
             models.Index(fields=["status", "created_at"], name="chat_att_status_created_idx"),
             models.Index(fields=["message", "status"], name="chat_att_message_status_idx"),
+        ]
+
+
+class SkillHistoryAnalysis(TimeInfo):
+    skill = models.ForeignKey("LLMSkill", on_delete=models.CASCADE, related_name="history_analyses")
+    team = models.CharField(max_length=64)
+    creator = models.CharField(max_length=255)
+    request_id = models.UUIDField()
+    name = models.CharField(max_length=120)
+    objective = models.CharField(max_length=24)
+    focus = models.CharField(max_length=500, blank=True)
+    locale = models.CharField(max_length=12)
+    scope = models.JSONField()
+    # Store references only. Recheck that every source still exists before model invocation.
+    snapshot = models.JSONField()
+    conversation_count = models.PositiveIntegerField()
+    question_count = models.PositiveIntegerField()
+    status = models.CharField(max_length=16, default="queued")
+    attempt = models.PositiveIntegerField(default=1)
+    failure = models.CharField(max_length=32, blank=True)
+    findings = models.JSONField(default=list)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["skill", "team", "creator", "request_id"], name="uniq_skill_history_request")]
+        indexes = [models.Index(fields=["skill", "team", "-id"], name="skill_history_team_list")]
+
+
+class SkillChannelToolOrganization(models.Model):
+    """一个技能渠道上一个平台用户的内置工具组织。
+
+    无 team_id 且 waiting 为空是未绑定。team_id 有值且 waiting 为空是已绑定。
+    waiting 有候选且 team_id 为空是等待选择。两条不同时有值。
+    """
+
+    channel = models.ForeignKey(
+        SkillChannel,
+        on_delete=models.CASCADE,
+        related_name="tool_organizations",
+        verbose_name="渠道",
+    )
+    user = models.ForeignKey(
+        "system_mgmt.User",
+        on_delete=models.CASCADE,
+        related_name="skill_channel_tool_organizations",
+        verbose_name="平台用户",
+    )
+    team_id = models.PositiveIntegerField(null=True, blank=True, verbose_name="组织")
+    waiting = models.JSONField(null=True, blank=True, verbose_name="待选组织")
+    announce_pending = models.BooleanField(default=False, verbose_name="待说明组织")
+
+    class Meta:
+        verbose_name = "渠道工具组织"
+        verbose_name_plural = verbose_name
+        db_table = "opspilot_skill_channel_tool_organization"
+        constraints = [
+            models.UniqueConstraint(fields=["channel", "user"], name="uniq_skill_channel_tool_org"),
         ]

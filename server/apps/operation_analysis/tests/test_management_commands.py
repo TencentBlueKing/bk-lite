@@ -156,7 +156,7 @@ def test_init_default_namespace_rejects_incomplete_nats_options_without_writing(
 def test_batch_init_warns_and_continues_when_default_namespace_config_is_invalid(settings):
     from apps.system_mgmt.models.user import Group
 
-    Group.objects.create(name="Default", parent_id=0)
+    Group.objects.create(name="Default", parent_id=0, is_builtin=True)
     settings.NATS_SERVERS = "nats://user:secret@[bad:4222"
     settings.NATS_OPTIONS = {}
     output = StringIO()
@@ -391,6 +391,49 @@ def test_init_source_api_data_retires_room3d_builtin_datasources(settings, caplo
     assert not _retire_log_records(caplog, _RESTORE_ROOM_LIST_TEMPLATE)
 
 
+_OLD_ALERT_KEY = "监控告警查询::monitor/query_monitor_alerts"
+_ALERT_LIST_KEY = "监控告警通用查询::monitor/query_monitor_alerts"
+
+
+@pytest.mark.django_db
+def test_retire_old_monitor_alert_query_keeps_list_source():
+    from apps.operation_analysis.management.commands.init_source_api_data import Command
+
+    old = DataSourceAPIModel.objects.create(
+        name="监控告警查询",
+        rest_api="monitor/query_monitor_alerts",
+        chart_type=["table", "topN"],
+        is_build_in=True,
+        is_active=True,
+        build_in_key=_OLD_ALERT_KEY,
+        created_by="system",
+        updated_by="system",
+    )
+    current = DataSourceAPIModel.objects.create(
+        name="监控告警列表查询",
+        rest_api="monitor/query_monitor_alerts",
+        chart_type=["table", "multiValue", "cardList"],
+        is_build_in=True,
+        is_active=True,
+        build_in_key=_ALERT_LIST_KEY,
+        created_by="system",
+        updated_by="system",
+    )
+
+    retired = Command().retire_scene_internal_datasources()
+
+    old.refresh_from_db()
+    current.refresh_from_db()
+    assert retired == 1
+    assert old.is_active is False
+    assert old.chart_type == []
+    assert old.build_in_key == _OLD_ALERT_KEY
+    assert current.is_active is True
+    assert current.chart_type == ["table", "multiValue", "cardList"]
+    assert current.build_in_key == _ALERT_LIST_KEY
+    assert current.name == "监控告警列表查询"
+
+
 @pytest.mark.django_db
 def test_init_source_api_data_creates_cloud_cost_distribution_contract(settings):
     settings.NATS_SERVERS = "nats://admin:secret@127.0.0.1:4222"
@@ -402,13 +445,10 @@ def test_init_source_api_data_creates_cloud_cost_distribution_contract(settings)
     fields = {item["key"]: item for item in source.field_schema}
 
     assert source.chart_type == ["topN"]
-    assert params["group_by"] == {
-        "name": "group_by",
-        "type": "string",
-        "value": "instance_type",
-        "alias_name": "排行主体",
-        "filterType": "params",
-    }
+    assert params["group_by"]["value"] == "instance_type"
+    assert params["group_by"]["alias_name"] == "分组维度"
+    assert params["group_by"]["inputConfig"]["control"] == "select"
+    assert params["group_by"]["required"] is True
     assert "options" not in params["group_by"]
     assert fields["key"]["value_type"] == "string"
     assert fields["total_cost"]["value_type"] == "number"
@@ -666,7 +706,10 @@ def test_init_default_groups_skips_builtin_datasource():
     from apps.operation_analysis.models.datasource_models import DataSourceAPIModel
     from apps.system_mgmt.models.user import Group
 
-    Group.objects.get_or_create(name="Default", parent_id=0)
+    default, _ = Group.objects.get_or_create(name="Default", parent_id=0, defaults={"is_builtin": True})
+    if not default.is_builtin:
+        default.is_builtin = True
+        default.save(update_fields=["is_builtin"])
     builtin = DataSourceAPIModel.objects.create(
         name="keep-empty",
         rest_api="keep/empty",
@@ -691,7 +734,10 @@ def test_init_default_groups_skips_builtin_datasource():
 def test_init_default_groups_fills_empty_groups():
     from apps.system_mgmt.models.user import Group
 
-    Group.objects.get_or_create(name="Default")
+    default, _ = Group.objects.get_or_create(name="Default", parent_id=0, defaults={"is_builtin": True})
+    if not default.is_builtin:
+        default.is_builtin = True
+        default.save(update_fields=["is_builtin"])
     obj = Directory.objects.create(name="无组织目录", groups=[], created_by="system")
     skip = Directory.objects.create(name="有组织目录", groups=[5], created_by="system")
 
@@ -707,7 +753,10 @@ def test_init_default_groups_fills_empty_groups():
 def test_init_default_groups_covers_all_registered_canvas_models():
     from apps.system_mgmt.models.user import Group
 
-    root_default, _ = Group.objects.get_or_create(name="Default", parent_id=0)
+    root_default, _ = Group.objects.get_or_create(name="Default", parent_id=0, defaults={"is_builtin": True})
+    if not root_default.is_builtin:
+        root_default.is_builtin = True
+        root_default.save(update_fields=["is_builtin"])
     records = []
     directory = Directory.objects.create(
         name="网络拓扑测试目录",
@@ -746,7 +795,10 @@ def test_init_default_groups_covers_all_registered_canvas_models():
 def test_init_default_groups_uses_root_default_group_when_child_has_same_name():
     from apps.system_mgmt.models.user import Group
 
-    root_default, _ = Group.objects.get_or_create(name="Default", parent_id=0)
+    root_default, _ = Group.objects.get_or_create(name="Default", parent_id=0, defaults={"is_builtin": True})
+    if not root_default.is_builtin:
+        root_default.is_builtin = True
+        root_default.save(update_fields=["is_builtin"])
     parent = Group.objects.create(name="业务组织", parent_id=0)
     Group.objects.create(name="Default", parent_id=parent.id)
     obj = Directory.objects.create(name="无组织目录", groups=[], created_by="system")
@@ -759,9 +811,10 @@ def test_init_default_groups_uses_root_default_group_when_child_has_same_name():
 
 @pytest.mark.django_db
 def test_init_default_groups_without_default_group_returns_early():
-    # 没有名为 Default 的组织 → 捕获异常并提前返回，不抛出
+    # 没有内置根组织 → 捕获异常并提前返回，不抛出
     from apps.system_mgmt.models.user import Group
 
+    Group.objects.filter(is_builtin=True).delete()
     Group.objects.filter(name="Default").delete()
     call_command("init_default_groups")
     assert True

@@ -14,7 +14,25 @@ class MonitorObjConstants:
     DEFAULT_OBJ_ORDER = [
         {"name_list": ["Host"], "type": "OS"},
         {"name_list": ["Website", "Ping"], "type": "Web"},
-        {"name_list": ["ElasticSearch", "InfluxDB", "MongoDB", "Mysql", "Postgres", "Redis", "Oracle"], "type": "Database"},
+        {
+            "name_list": [
+                "ElasticSearch",
+                "InfluxDB",
+                "MongoDB",
+                "Mysql",
+                "Postgres",
+                "Redis",
+                "Oracle",
+                "OceanBase OCP",
+                "OceanBase Cluster",
+                "OceanBase Tenant",
+                "OceanBase Observer",
+                "OceanBase Host",
+                "OceanBase Unit",
+                "OceanBase Proxy",
+            ],
+            "type": "Database",
+        },
         {
             "name_list": [
                 "RabbitMQ",

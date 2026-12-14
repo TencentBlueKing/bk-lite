@@ -15,9 +15,8 @@ import {
   Col,
   Row,
   Checkbox,
-  Tooltip,
 } from 'antd';
-import { QuestionCircleOutlined } from '@ant-design/icons';
+import AttrFieldHint from '@/app/cmdb/components/attrFieldHint';
 import OperateModal from '@/components/operate-modal';
 import { useTranslation } from '@/utils/i18n';
 import { useUserInfoContext } from '@/context/userInfo';
@@ -30,7 +29,7 @@ import styles from './filterBar.module.scss';
 import useAssetDataStore from '@/app/cmdb/store/useAssetDataStore';
 
 interface FieldModalProps {
-  onSuccess: (instUuid?: string) => void;
+  onSuccess: (instUuid?: string, associate?: boolean) => void;
   userList: UserItem[];
   createHandler?: (payload: {
     model_id: string;
@@ -190,28 +189,32 @@ const FieldMoadal = forwardRef<FieldModalRef, FieldModalProps>(
     };
 
     const renderFormLabel = (item: FullInfoAttrItem) => {
-      const labelContent = (
+      const hint = (
+        <AttrFieldHint
+          name={item.attr_name}
+          attrType={item.attr_type}
+          userPrompt={item.user_prompt}
+          showType
+          t={t}
+        />
+      );
+      const showCheckbox = type === 'batchEdit' && item.editable && !item.is_only;
+      return (
         <div className="flex items-center">
-          {type === 'batchEdit' && item.editable && !item.is_only ? (
+          {showCheckbox ? (
             <Checkbox
               checked={enabledFields[item.attr_id]}
               onChange={(e) =>
                 handleFieldToggle(item.attr_id, e.target.checked)
               }
             >
-              <span>{item.attr_name}</span>
+              {hint}
             </Checkbox>
           ) : (
-            <span className="ml-1">{item.attr_name}</span>
-          )}
-          {item.user_prompt && (
-            <Tooltip title={item.user_prompt}>
-              <QuestionCircleOutlined className="ml-1 text-[var(--color-text-4)] cursor-help" />
-            </Tooltip>
+            <span className="ml-1">{hint}</span>
           )}
         </div>
       );
-      return labelContent;
     };
 
     const getFieldRules = (item: FullInfoAttrItem) => {
@@ -374,7 +377,7 @@ const FieldMoadal = forwardRef<FieldModalRef, FieldModalProps>(
         }
         const instUuid = result?.inst_uuid;
         message.success(msg);
-        onSuccess(confirmType ? instUuid : '');
+        onSuccess(type === 'add' ? instUuid : confirmType ? instUuid : '', Boolean(confirmType));
         handleCancel();
       } catch (error) {
         console.log(error);

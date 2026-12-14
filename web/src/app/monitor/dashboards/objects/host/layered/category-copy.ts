@@ -10,6 +10,7 @@ export const HOST_CATEGORY_COPY = {
   swapSpaceUsageSubtitle: [textId('hostCategorySwapSpaceUsageSubtitle'), '已用占交换总量的比例'],
   swapSpaceUsageHint: [textId('hostCategorySwapSpaceUsageHint'), '交换已用：交换分区当前已用相对总量。主值展示已用/总量（GiB）；折线为已用容量趋势。升高通常表示物理内存紧张。'],
   memoryComposition: [textId('hostCategoryMemoryComposition'), '内存构成'],
+  memoryCompositionHint: [textId('hostCategoryMemoryCompositionHint'), '内存占用结构，分为进程占用、页缓存、块设备缓冲和共享内存。页缓存和缓冲在内存紧张时通常可以回收；看压力请看上方的内存使用率。'],
   composePie: [textId('hostCategoryComposePie'), '饼图'],
   composeLine: [textId('hostCategoryComposeLine'), '折线'],
   swapUtilization: [textId('hostCategorySwapUtilization'), '交换已用'],

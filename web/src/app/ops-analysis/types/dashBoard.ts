@@ -23,6 +23,7 @@ import type {
 } from './sceneWidget';
 import type { Application3DWallConfig } from '@/app/ops-analysis/utils/application3DWallConfig';
 import type { OpsAnalysisWidgetSurface } from '@/app/ops-analysis/utils/chartTypeSurface';
+import type { DataVariable } from '@/app/ops-analysis/utils/dataVariable';
 import type { DateRangeValue } from './dateRange';
 import type { SingleValueStyleConfig } from '@/app/ops-analysis/utils/singleValueStyle';
 
@@ -47,6 +48,8 @@ export interface TimeConfig {
 
 export interface OtherConfig {
   timeSelector?: TimeConfig;
+  /** 画布级数据变量。引用处只存 id，名称只用于回显。 */
+  dataVariables?: DataVariable[];
   /**
    * 仪表盘横向格数。缺省或 12 表示按旧 12 列保存的 x/w；
    * 当前运行时为 24，打开旧盘时换算一次后写入 24。
@@ -110,25 +113,20 @@ export interface TableColumnConfigItem {
   valueMappings?: ValueMapping[];
   /** 列级数值阈值配色 */
   cellThresholdColors?: ThresholdColorConfig[];
-  /** 运行时由模型属性列附上，不写入已保存配置。 */
-  modelFormat?: {
-    attrType?: string;
-    displayKey?: string;
-    displayFormat?: string;
-    options?: Array<{ value: string; label: string }>;
-  };
+  /** 只在仪表盘方案里表示删除该列。应用后不会留在画布上。 */
+  removed?: boolean;
 }
 
 /** 表格组件配置 */
 export interface TableConfig {
   filterFields?: TableFilterFieldConfig[];
   columns?: TableColumnConfigItem[];
-  /** 这些列所属的模型。换模型后与响应不一致时改用新模型的默认列。 */
-  columnModelKey?: string;
 }
 
 export interface ValueConfig {
   chartType?: string;
+  /** 折线柱状合成图的两路来源。普通图表没有这个字段。 */
+  sources?: unknown[];
   sceneWidgetType?: SceneWidgetType;
   networkStatusTopology?: NetworkStatusTopologyConfig;
   relatedTopology?: RelatedTopologyConfig;
@@ -154,12 +152,38 @@ export interface ValueConfig {
   barMode?: 'relative' | 'absolute';
   /** absolute 模式下的满分。条宽为 clamp(value, 0, barMax) / barMax。 */
   barMax?: number;
+  /** 排行、饼图、柱状图的展示条数。缺省为全部。 */
+  displayLimit?: number;
+  /** 饼图和柱状图按数值降序。只存 true，缺省为关闭。 */
+  sortByValue?: boolean;
+  /** 柱状图堆叠。只存 true，缺省为并排。 */
+  stackBars?: true;
+  /** 柱状图和折线图的水平参考线。name 是线上画出的文字。color 缺省时用主题告警色。 */
+  referenceLines?: Array<{ name: string; value: number; color?: string }>;
+  /** 大屏已取行自动滚动。只存 true。 */
+  autoScroll?: true;
+  /** 自动滚动时一行用掉的秒数。缺省 2。 */
+  scrollSeconds?: number;
   dimensionField?: string;
   valueField?: string;
   /** 折线/柱状多选数值。有值时优先于 valueField；只选一个时与 valueField 同时写入。 */
   valueFields?: string[];
   /** 折线/柱状按该字段取值拆系列。与两个及以上数值字段不能同时使用。 */
   seriesField?: string;
+  /**
+   * 与主图共用分类轴的另一组数值列，画成另一种形状。
+   * 可以和主图数值重复。空数组与缺省相同。
+   */
+  overlayFields?: string[];
+  /** 叠加按该字段取值拆成同一种形状。缺席表示不拆系列。不能等于分类字段。 */
+  overlaySeriesField?: string;
+  /** 叠加系列使用右侧纵轴。只存 true，缺省为与主系列共用左轴。 */
+  overlayRightAxis?: true;
+  /** 右轴打开后，叠加系列自己的单位。右轴关闭时忽略。 */
+  overlayUnit?: string;
+  overlayUnitId?: string;
+  overlayConversionFactor?: number;
+  overlayDecimalPlaces?: number;
   /** 从标量对象取两个及以上字段合成饼图；已有数组饼图不受影响。 */
   pieScalarFields?: Array<{ field: string; label?: string }>;
   multiValueLabelField?: string;
@@ -178,6 +202,8 @@ export interface ValueConfig {
   conversionFactor?: number;
   decimalPlaces?: number;
   thresholdColors?: ThresholdColorConfig[];
+  /** 未设置时仍读取第一条选定字段。计数不使用 field。最新值使用 timeField。 */
+  scalarCalc?: import('@/app/ops-analysis/utils/scalarReduction').ScalarCalcConfig;
   gaugeMin?: number;
   gaugeMax?: number;
   gaugeShape?: 'semicircle' | 'circle';
@@ -311,7 +337,8 @@ export interface ViewConfigProps {
   open: boolean;
   /** Dashboard keeps ViewConfig mounted and may pass undefined while closed. */
   item?: ViewConfigItem | null;
-  onConfirm?: (values: WidgetConfig) => void;
+  /** 同步返回 false 表示调用方拒绝了这份配置，表单保持未应用状态。异步确认不参与这次拒绝。 */
+  onConfirm?: (values: WidgetConfig) => void | false | Promise<void>;
   onClose?: () => void;
   builtinNamespaceId?: number;
   showChartThemeMode?: boolean;
@@ -341,6 +368,10 @@ export interface ViewConfigProps {
   previewSingleStyle?: SingleValueStyleConfig;
   /** 面板模式把预览传送到这个节点。抽屉模式忽略。 */
   previewHost?: HTMLElement | null;
+  /** 有 EditChart 时组件参数显示修复文案。不授予保存权限。 */
+  canRepairOptionSource?: boolean;
+  /** 把当前查询拷成画布上的一条数据变量。不传则不显示入口。 */
+  onCreateDataVariable?: (variable: DataVariable) => void;
 }
 
 export interface ComponentSelectorConfigItem extends DatasourceItem {
@@ -355,7 +386,11 @@ export interface ComponentSelectorProps {
   visible: boolean;
   onCancel: () => void;
   onOpenConfig?: (item: ComponentSelectorConfigItem) => void;
+  /** 只把选中的数据源交回去，不进入组件配置。没有图表类型的数据源也可以选。 */
+  onPickSource?: (item: DatasourceItem) => void;
   surface?: OpsAnalysisWidgetSurface;
+  /** 只选数据源，不提供场景组件。 */
+  hideSceneWidgets?: boolean;
 }
 
 export interface BaseWidgetProps {
@@ -383,8 +418,9 @@ export interface WidgetDefinition {
 
 /** 时间范围值 */
 export interface TimeRangeValue {
-  start: string; // ISO 8601 格式
-  end: string;
+  /** 自定义区间才有。快捷项只留 selectValue，避免把点选时的起止写死。 */
+  start?: string;
+  end?: string;
   selectValue?: number; // 快捷选择的分钟数，0表示自定义时间
 }
 

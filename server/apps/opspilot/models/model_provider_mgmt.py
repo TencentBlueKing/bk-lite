@@ -30,6 +30,7 @@ class ModelVendor(models.Model, EncryptMixin):
     vendor_type = models.CharField(max_length=50, choices=VENDOR_TYPE_CHOICES, default="openai", verbose_name="供应商类型")
     protocol_type = models.CharField(max_length=20, choices=PROTOCOL_TYPE_CHOICES, default="openai", verbose_name="协议类型")
     api_base = models.CharField(max_length=500, blank=True, default="", verbose_name="API地址")
+    skip_ssl_verify = models.BooleanField(default=False, verbose_name="跳过 SSL 证书校验")
     api_key = models.TextField(blank=True, default="", verbose_name="API Key")
     enabled = models.BooleanField(default=True, verbose_name="是否启用")
     team = models.JSONField(default=list, verbose_name="组织")
@@ -82,7 +83,7 @@ class LLMModel(models.Model, EncryptMixin):
     )
     vendor = models.ForeignKey(
         "ModelVendor",
-        on_delete=models.PROTECT,
+        on_delete=models.CASCADE,
         verbose_name="供应商",
         blank=True,
         null=True,
@@ -131,7 +132,7 @@ class EmbedProvider(models.Model, EncryptMixin):
     is_build_in = models.BooleanField(default=False, verbose_name="是否内置")
     vendor = models.ForeignKey(
         "ModelVendor",
-        on_delete=models.PROTECT,
+        on_delete=models.CASCADE,
         verbose_name="供应商",
         blank=True,
         null=True,
@@ -167,7 +168,7 @@ class RerankProvider(models.Model, EncryptMixin):
     is_build_in = models.BooleanField(default=False, verbose_name="是否内置")
     vendor = models.ForeignKey(
         "ModelVendor",
-        on_delete=models.PROTECT,
+        on_delete=models.CASCADE,
         verbose_name="供应商",
         blank=True,
         null=True,
@@ -203,7 +204,7 @@ class OCRProvider(models.Model, EncryptMixin):
     is_build_in = models.BooleanField(default=True, verbose_name="是否内置")
     vendor = models.ForeignKey(
         "ModelVendor",
-        on_delete=models.PROTECT,
+        on_delete=models.CASCADE,
         verbose_name="供应商",
         blank=True,
         null=True,
@@ -224,12 +225,14 @@ class OCRProvider(models.Model, EncryptMixin):
         if self.vendor_id:
             if self.vendor.vendor_type == "azure":
                 return {
+                    **({"skip_ssl_verify": True} if self.vendor.skip_ssl_verify else {}),
                     "ocr_type": "azure_ocr",
                     "endpoint": self.vendor.api_base,
                     "api_key": self.vendor.decrypted_api_key,
                     "model": self.model or "",
                 }
         return {
+            **({"skip_ssl_verify": True} if self.vendor_id and self.vendor.skip_ssl_verify else {}),
             "ocr_type": "olm_ocr",
             "base_url": self.vendor.api_base if self.vendor_id else "",
             "endpoint": self.vendor.api_base if self.vendor_id else "",
@@ -252,6 +255,7 @@ class LLMSkill(MaintainerInfo):
 
     enable_conversation_history = models.BooleanField(default=False, verbose_name="启用对话历史")
     conversation_window_size = models.IntegerField(default=10, verbose_name="对话窗口大小")
+    # 供旧配置 API 和导入导出往返保留。DeepAgent 执行不读取此值。
     run_model_call_limit = models.PositiveIntegerField(default=10, verbose_name="每步模型调用次数")
 
     introduction = models.TextField(blank=True, null=True, default="", verbose_name="介绍")

@@ -142,7 +142,9 @@ func TestSessionBoundariesStayAtFifteenMinutesAndFourHours(t *testing.T) {
 
 	longKey := "44444444444444444444444444444444"
 	longState := "ops:rum:v2:session:max"
-	_, err = store.assign(t.Context(), countedAssignment(longState, start, longKey, "/checkout", "1", "user", "prod", 1, 0, 0))
+	openedLong := countedAssignment(longState, start, longKey, "/checkout", "1", "user", "prod", 1, 0, 0)
+	openedLong.ViewAt = start
+	_, err = store.assign(t.Context(), openedLong)
 	require.NoError(t, err)
 	at := start
 	hops := 0
@@ -219,6 +221,37 @@ func newLuaStore(t *testing.T) *redisSessionStore {
 	return store
 }
 
+func TestSnapshotKeepsTheEarliestViewAndLogin(t *testing.T) {
+	store := newLuaStore(t)
+	stateKey := "ops:rum:v2:session:earliest"
+	later := time.Date(2026, 7, 27, 0, 0, 2, 0, time.UTC)
+	earlier := later.Add(-time.Second)
+	first := countedAssignment(stateKey, later, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "/collector", "1", "user-hash", "dev", 1, 1, 0)
+	first.ClientIP = "203.0.113.9"
+	_, err := store.assign(t.Context(), first)
+	require.NoError(t, err)
+	second := countedAssignment(stateKey, later.Add(time.Millisecond), "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "/cloudregion", "1", "user-hash", "dev", 1, 1, 0)
+	second.ViewAt = earlier
+	second.UserLogin = "admin@example.com"
+	second.UserAgent = "Mozilla/5.0"
+	second.ClientIP = "198.51.100.8"
+	_, err = store.assign(t.Context(), second)
+	require.NoError(t, err)
+	live := redisHash(t, store, stateKey)
+	require.Equal(t, "/cloudregion", live["route"])
+	require.Equal(t, "admin@example.com", live["login"])
+	require.Equal(t, "Mozilla/5.0", live["ua"])
+	require.Equal(t, "203.0.113.9", live["ip"])
+	require.Equal(t, "user-hash", live["user"])
+}
+
+func viewAtFor(views int64, observed time.Time) time.Time {
+	if views <= 0 {
+		return time.Time{}
+	}
+	return observed
+}
+
 func countedAssignment(stateKey string, observed time.Time, candidate, route, version, user, environment string, events, views, errors int64) assignment {
 	return assignment{
 		StateKey:          stateKey,
@@ -229,6 +262,7 @@ func countedAssignment(stateKey string, observed time.Time, candidate, route, ve
 		ViewDelta:         views,
 		ErrorDelta:        errors,
 		Route:             route,
+		ViewAt:            viewAtFor(views, observed),
 		Version:           version,
 		User:              user,
 		Environment:       environment,

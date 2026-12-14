@@ -58,4 +58,8 @@ def build_heredoc_command(interpreter: str, script: str) -> str:
     用于无法通过 ansible_shell_executable 直接切换解释器的场景，
     例如 python3 / pwsh 需要显式作为命令入口执行。
     """
-    return f"{interpreter} <<'__SCRIPT__'\n{script}\n__SCRIPT__"
+    delimiter = "__SCRIPT__"
+    script_lines = set(script.splitlines())
+    while delimiter in script_lines:
+        delimiter += "_"
+    return f"{interpreter} <<'{delimiter}'\n{script}\n{delimiter}"

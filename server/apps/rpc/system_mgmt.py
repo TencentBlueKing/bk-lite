@@ -187,14 +187,22 @@ class SystemMgmt(object):
     def get_pilot_permission_by_token(self, token, bot_id, group_list):
         return self.client.run("get_pilot_permission_by_token", token, bot_id, group_list)
 
-    def get_user_menus(self, client_id, roles, username, is_superuser):
+    def get_user_menus(self, client_id, roles, username, is_superuser, is_auditor=False):
         """
         :param client_id: 客户端的ID
         :param roles: 查询用户的角色ID列表
         :param username: 查询用户的用户名
         :param is_superuser: 是否超管
+        :param is_auditor: 是否平台审计员
         """
-        return_data = self.client.run("get_user_menus", client_id=client_id, roles=roles, username=username, is_superuser=is_superuser)
+        return_data = self.client.run(
+            "get_user_menus",
+            client_id=client_id,
+            roles=roles,
+            username=username,
+            is_superuser=is_superuser,
+            is_auditor=is_auditor,
+        )
         return return_data
 
     def get_user_rules(self, group_id, username):
@@ -258,7 +266,21 @@ class SystemMgmt(object):
         """
         return self.client.run("save_error_log", username=username, app=app, module=module, error_message=error_message, domain=domain)
 
-    def save_operation_log(self, username, source_ip, app, action_type, summary="", domain="domain.com", target_type="", target_id="", detail=None):
+    def save_operation_log(
+        self,
+        username,
+        source_ip,
+        app,
+        action_type,
+        summary="",
+        domain="domain.com",
+        target_type="",
+        target_id="",
+        detail=None,
+        outcome="",
+        failure_reason="",
+        target_name="",
+    ):
         """
         保存操作日志
         :param username: 用户名
@@ -270,6 +292,9 @@ class SystemMgmt(object):
         :param target_type: 操作目标类型（可选）
         :param target_id: 操作目标ID（可选）
         :param detail: 操作详情 JSON（可选，默认空字典）
+        :param outcome: 执行结果（可选，空表示未记录）
+        :param failure_reason: 失败原因（可选）
+        :param target_name: 操作发生时的对象名称（可选）
         """
         return self.client.run(
             "save_operation_log",
@@ -282,6 +307,9 @@ class SystemMgmt(object):
             target_type=target_type,
             target_id=target_id,
             detail=detail,
+            outcome=outcome,
+            failure_reason=failure_reason,
+            target_name=target_name,
         )
 
     def save_operation_logs(self, logs):
@@ -433,6 +461,7 @@ class SystemMgmt(object):
         internal_caller="",
         append_receivers=True,
         channel_type=None,
+        template_params=None,
     ):
         """
         通过指定通道发送消息
@@ -460,6 +489,8 @@ class SystemMgmt(object):
             request_payload["append_receivers"] = False
         if channel_type:
             request_payload["channel_type"] = channel_type
+        if template_params is not None:
+            request_payload["template_params"] = template_params
         return self.client.run("send_msg_with_channel", **request_payload)
 
     def sync_opspilot_nats_channels(self, bot_id, bot_name, team, nodes, timeout=60):

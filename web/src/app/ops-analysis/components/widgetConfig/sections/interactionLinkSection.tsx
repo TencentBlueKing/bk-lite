@@ -24,6 +24,8 @@ type Translate = (
 
 type InteractionChoice = 'none' | WidgetInteractionKind;
 
+const DEFAULT_INTERACTION_PREFIX = ['interaction'];
+
 interface InteractionLinkSectionProps {
   t: Translate;
   chartType?: string;
@@ -38,6 +40,8 @@ interface InteractionLinkSectionProps {
   clearOnNone?: boolean;
   /** setFieldsValue 不会触发 Form.onValuesChange，种类切换后补一次。 */
   onDraftChange?: () => void;
+  /** 合成图每一路自己的交互。缺省是整张图的 interaction。 */
+  namePrefix?: (string | number)[];
 }
 
 const InteractionLinkSection: React.FC<InteractionLinkSectionProps> = ({
@@ -50,10 +54,12 @@ const InteractionLinkSection: React.FC<InteractionLinkSectionProps> = ({
   besideText = false,
   clearOnNone = false,
   onDraftChange,
+  namePrefix = DEFAULT_INTERACTION_PREFIX,
 }) => {
   const form = Form.useFormInstance();
-  const watchedKind = Form.useWatch(['interaction', 'kind'], form) as InteractionChoice | undefined;
-  const kind = watchedKind ?? (form.getFieldValue(['interaction', 'kind']) as InteractionChoice | undefined);
+  const kindPath = useMemo(() => [...namePrefix, 'kind'], [namePrefix]);
+  const watchedKind = Form.useWatch(kindPath, form) as InteractionChoice | undefined;
+  const kind = watchedKind ?? (form.getFieldValue(kindPath) as InteractionChoice | undefined);
   const capability = besideText
     ? { title: true, data: false as const }
     : interactionCapability(chartType);
@@ -65,8 +71,8 @@ const InteractionLinkSection: React.FC<InteractionLinkSectionProps> = ({
 
   useEffect(() => {
     if (capability.data || kind !== 'data') return;
-    form.setFieldValue(['interaction', 'kind'], 'title');
-  }, [capability.data, form, kind]);
+    form.setFieldValue(kindPath, 'title');
+  }, [capability.data, form, kind, namePrefix]);
 
   const variables = useMemo(() => {
     const points = buildInteractionPoints(chartType, rawData, fieldConfig);
@@ -121,13 +127,11 @@ const InteractionLinkSection: React.FC<InteractionLinkSectionProps> = ({
     if (next === 'title' && titleLinkUnavailable) return;
     if (next === 'data' && !capability.data) return;
     if (next === 'none' && clearOnNone) {
-      form.setFieldsValue({
-        interaction: { kind: 'none', name: '', url: '', openMode: 'sameTab' },
-      });
+      form.setFieldValue(namePrefix, { kind: 'none', name: '', url: '', openMode: 'sameTab' });
       onDraftChange?.();
       return;
     }
-    form.setFieldValue(['interaction', 'kind'], next);
+    form.setFieldValue(kindPath, next);
     onDraftChange?.();
   };
 
@@ -149,7 +153,7 @@ const InteractionLinkSection: React.FC<InteractionLinkSectionProps> = ({
 
   return (
     <section>
-      <Form.Item name={['interaction', 'kind']} hidden>
+      <Form.Item name={[...namePrefix, 'kind']} hidden>
         <Input />
       </Form.Item>
       <div className="space-y-4">
@@ -195,14 +199,14 @@ const InteractionLinkSection: React.FC<InteractionLinkSectionProps> = ({
           <>
             <Form.Item
               label={t('dashboard.interactionName', '名称')}
-              name={['interaction', 'name']}
+              name={[...namePrefix, 'name']}
               preserve
             >
               <Input placeholder={t('dashboard.interactionNamePlaceholder', '例如：查看详情')} />
             </Form.Item>
             <Form.Item
               label={t('dashboard.interactionUrl', '目标 URL')}
-              name={['interaction', 'url']}
+              name={[...namePrefix, 'url']}
               required
               preserve
               rules={[{
@@ -226,7 +230,7 @@ const InteractionLinkSection: React.FC<InteractionLinkSectionProps> = ({
             </Form.Item>
             <Form.Item
               label={t('dashboard.interactionOpenMode', '打开方式')}
-              name={['interaction', 'openMode']}
+              name={[...namePrefix, 'openMode']}
               preserve
             >
               <Segmented

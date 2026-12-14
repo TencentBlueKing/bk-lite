@@ -30,7 +30,7 @@
     {
       "name": "主机内存使用率过高",
       "alert_name": "主机 ${resource_name} 内存使用率过高",
-      "description": "监控主机内存使用率，若长时间高于预设阈值会触发告警，提示用户检查内存消耗情况或性能瓶颈。",
+      "description": "按内存压力（总量中扣除当前可用内存后的占用比例）判断，长时间高于阈值时告警。",
       "metric_name": "mem_used_percent",
       "algorithm": "max_over_time",
       "threshold": [

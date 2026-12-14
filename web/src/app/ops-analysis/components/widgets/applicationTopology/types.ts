@@ -1,3 +1,10 @@
+export interface ApplicationTopologyProcessPayload {
+  id: string;
+  name: string;
+  alert_count: number | null;
+  max_level: string | null;
+}
+
 export interface ApplicationTopologyNodePayload {
   id: string;
   name: string;
@@ -8,6 +15,8 @@ export interface ApplicationTopologyNodePayload {
   monitor_id: string;
   alert_count: number | null;
   max_level: string | null;
+  processes?: ApplicationTopologyProcessPayload[];
+  process_overflow?: number;
 }
 
 export interface ApplicationTopologyLinkPayload {

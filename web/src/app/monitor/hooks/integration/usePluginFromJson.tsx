@@ -1,6 +1,7 @@
-import { useState, useCallback, useMemo, type ReactNode } from 'react';
+import { Fragment, useState, useCallback, useMemo } from 'react';
 import { Collapse, Form } from 'antd';
-import { FormFieldOptionControls, useConfigRenderer } from './useConfigRenderer';
+import { FormFieldOptionControls, FORM_WIDGET_WIDTH, useConfigRenderer } from './useConfigRenderer';
+import { FormFieldRow, groupFormFieldsIntoRows } from './formFieldRows';
 import {
   applyScriptCollectSubmit,
   inferScriptOs,
@@ -41,7 +42,15 @@ import {
  * `insecure_skip_verify = ` 这类非法 TOML，拖垮同机 Telegraf。
  *
  * 导出供单元测试使用。
+ *
+ * 重启间隔例外：留空不能补成空串。探针把 RESTART_INTERVAL 是否存在当成要定时重启。
  */
+const isRestartIntervalField = (field: { name?: string; omit_when_empty?: boolean }) =>
+  field?.omit_when_empty === true || field?.name === 'ENV_RESTART_INTERVAL';
+
+const isBlankRestartInterval = (value: unknown) =>
+  value == null || (typeof value === 'string' && value.trim() === '');
+
 export const fillOptionalFormFields = (
   formData: Record<string, any>,
   formFields: any[] | undefined
@@ -50,6 +59,12 @@ export const fillOptionalFormFields = (
   const result = { ...formData };
   formFields.forEach((field: any) => {
     if (field.required === true) return;
+    if (isRestartIntervalField(field)) {
+      if (isBlankRestartInterval(result[field.name])) {
+        delete result[field.name];
+      }
+      return;
+    }
     if (result[field.name] !== undefined) return;
     if (Object.prototype.hasOwnProperty.call(field, 'default_value')) {
       result[field.name] = field.default_value;
@@ -62,6 +77,21 @@ export const fillOptionalFormFields = (
     result[field.name] = '';
   });
   return result;
+};
+
+const dropRestartIntervalEnv = (result: any, targetPath?: string) => {
+  if (targetPath) {
+    DataMapper.deleteNestedValue(result, targetPath);
+  }
+  const envs = [result?.child?.env_config, result?.base?.env_config];
+  envs.forEach((env) => {
+    if (!env || typeof env !== 'object') return;
+    Object.keys(env).forEach((key) => {
+      if (key.split('__')[0] === 'RESTART_INTERVAL') {
+        delete env[key];
+      }
+    });
+  });
 };
 
 const WMI_USERNAME_HELP_MARKERS = [
@@ -362,28 +392,42 @@ export const usePluginFromJson = () => {
           />
         );
       };
-      const renderConfigFields = (fields: any[]) => {
-        const nodes: ReactNode[] = [];
+      const renderSingleConfigField = (fieldConfig: any) => {
         const scriptCollect = isScriptCollectConfig(config);
-        for (let index = 0; index < fields.length; index += 1) {
-          const fieldConfig = fields[index];
-          if (scriptCollect && fieldConfig?.name === 'interval') {
-            nodes.push(
-              <ScriptIntervalField
-                key="script-interval"
-                intervalField={fieldConfig}
-                mode={extra.mode}
-              />
-            );
-            continue;
-          }
-          if (scriptCollect && fieldConfig?.name === 'timeout') {
-            continue;
-          }
-          nodes.push(renderMaybeCredentialField(fieldConfig));
+        if (scriptCollect && fieldConfig?.name === 'interval') {
+          return (
+            <ScriptIntervalField
+              key="script-interval"
+              intervalField={fieldConfig}
+              mode={extra.mode}
+            />
+          );
         }
-        return nodes;
+        if (scriptCollect && fieldConfig?.name === 'timeout') {
+          return null;
+        }
+        return renderMaybeCredentialField(fieldConfig);
       };
+
+      const renderConfigFields = (fields: any[]) =>
+        groupFormFieldsIntoRows(fields).map((group) => {
+          if (!group.rowKey || group.fields.length < 2) {
+            return (
+              <Fragment key={group.fields.map((field) => field?.name).join('-') || 'field'}>
+                {group.fields.map((fieldConfig) => renderSingleConfigField(fieldConfig))}
+              </Fragment>
+            );
+          }
+          return (
+            <FormFieldRow
+              key={`form-row-${group.rowKey}`}
+              rowKey={group.rowKey}
+              fields={group.fields}
+              width={FORM_WIDGET_WIDTH}
+              renderField={renderSingleConfigField}
+            />
+          );
+        });
 
       const renderAdvancedFieldGroups = (fields: any[]) => {
         const hasSections = fields.some((field) => field.section);
@@ -570,6 +614,15 @@ export const usePluginFromJson = () => {
                 );
               }
             });
+            if (
+              formFields?.some((field: any) => field?.name === 'ENV_MAX_IDLE_CONNS_ARG') &&
+              (formValues.ENV_MAX_IDLE_CONNS_ARG === undefined ||
+                formValues.ENV_MAX_IDLE_CONNS_ARG === null ||
+                formValues.ENV_MAX_IDLE_CONNS_ARG === '')
+            ) {
+              // 旧实例没有这个参数时，不要套用新建默认 10，编辑其他字段不能补出连接参数。
+              formValues.ENV_MAX_IDLE_CONNS_ARG = null;
+            }
             // interface_filter_mode 不落库，需从 tagpass/tagdrop 反推，避免编辑回显恒为 exclude。
             if (formFields?.some((field: any) => field?.name === 'interface_filter_mode')) {
               formValues.interface_filter_mode = resolveSnmpInterfaceFilterMode(formValues);
@@ -685,6 +738,20 @@ export const usePluginFromJson = () => {
                 return;
               }
               if (formValue === undefined) {
+                return;
+              }
+              if (isRestartIntervalField(field) && isBlankRestartInterval(formValue)) {
+                let targetPath: string | undefined;
+                if (typeof transform_on_edit === 'string') {
+                  targetPath = transform_on_edit;
+                } else if (transform_on_edit) {
+                  targetPath =
+                    transform_on_edit.origin_path || transform_on_edit.originPath;
+                }
+                if (targetPath) {
+                  targetPath = DataMapper.resolvePathVariables(targetPath, configForm);
+                }
+                dropRestartIntervalEnv(result, targetPath);
                 return;
               }
               if (transform_on_edit) {
@@ -919,10 +986,21 @@ export const usePluginFromJson = () => {
             }
             // 如果有 base，统一同步 child.env_config 到 base.env_config
             if (result.base && result.child?.env_config) {
+              Object.keys(result.child.env_config).forEach((key) => {
+                if (key.split('__')[0] !== 'RESTART_INTERVAL') return;
+                const value = result.child.env_config[key];
+                if (!isBlankRestartInterval(value)) return;
+                delete result.child.env_config[key];
+                delete result.base.env_config.RESTART_INTERVAL;
+              });
               Object.entries(result.child.env_config).forEach(
                 ([key, value]) => {
                   // 移除 key 中的后缀（如 USER__8F39C34FEB234A52B9B43D4A846C10FF -> USER）
                   const baseEnvKey = key.split('__')[0];
+                  if (baseEnvKey === 'RESTART_INTERVAL' && isBlankRestartInterval(value)) {
+                    delete result.base.env_config[baseEnvKey];
+                    return;
+                  }
                   result.base.env_config[baseEnvKey] = value;
                 }
               );

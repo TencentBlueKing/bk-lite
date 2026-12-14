@@ -7,9 +7,13 @@ import {
   type ChartLinkPoint,
 } from '@/app/ops-analysis/utils/interactionLink';
 import {
+  activeOverlayFields,
   hasExplicitLineBarMapping,
+  implicitNameValueSeriesMapping,
+  lineBarCellIsEmpty,
   lineBarValueFieldsParse,
   planLineBarMapping,
+  planOverlayMapping,
   seriesLabelForField,
 } from '@/app/ops-analysis/utils/lineBarFieldMapping';
 import {
@@ -32,9 +36,13 @@ export interface ChartDataItem {
 }
 
 export interface SeriesDataItem {
+  /** 稳定系列键。同名的主系列和叠加系列靠它分开。 */
+  id?: string;
   name: string;
   data: Array<number | null>;
   points?: ChartLinkPoint[];
+  /** 同一查询里的叠加系列。缺省表示主系列。 */
+  overlay?: true;
 }
 
 export interface LineBarChartData {
@@ -56,6 +64,10 @@ export interface ChartFieldMapping {
   valueFields?: string[];
   /** 按取值拆系列。与两个及以上数值字段不能同时使用。 */
   seriesField?: string;
+  /** 叠加数值列。可以和主图数值重复，不能是分类字段。 */
+  overlayFields?: string[];
+  /** 叠加自己的系列字段。缺席表示不按系列拆。 */
+  overlaySeriesField?: string;
   /** 仅转换时使用，不入库。数值字段 key → 图例名。 */
   fieldLabels?: Record<string, string>;
   pieScalarFields?: PieScalarField[];
@@ -75,6 +87,17 @@ export type PieChartData = ChartDataItem[];
 
 const DECIMAL_NUMBER_PATTERN =
   /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
+
+/** 只有年-月，没有日。`2024-01` 不能被补成 `2024-01-01`。 */
+const MONTH_GRAIN = /^(\d{4})[-/](\d{1,2})$/;
+
+const monthGrainLabel = (value: string): string | null => {
+  const match = value.trim().match(MONTH_GRAIN);
+  if (!match) return null;
+  const month = Number(match[2]);
+  if (!Number.isInteger(month) || month < 1 || month > 12) return null;
+  return `${match[1]}-${String(month).padStart(2, '0')}`;
+};
 
 const parseFiniteDecimal = (value: unknown): number => {
   if (typeof value === 'number') {
@@ -178,43 +201,7 @@ export class ChartDataTransformer {
       : this.formatCategoryValue(value);
   }
 
-  private static genericStructure(rawData: any): 'category' | 'value' | 'series' | 'table' | null {
-    if (!rawData || typeof rawData !== 'object' || Array.isArray(rawData)) return null;
-    const structure = rawData.structure;
-    if (structure === 'category' || structure === 'value' || structure === 'series' || structure === 'table') {
-      return structure;
-    }
-    return null;
-  }
-
-  private static readNullableNumber(value: unknown): number | null {
-    if (value === null || value === undefined || value === '') return null;
-    const numeric = typeof value === 'number' ? value : parseFloat(String(value));
-    return Number.isFinite(numeric) ? numeric : null;
-  }
-
-  /** 只认通用查询的 structure 包络。没有 structure 的旧数据源仍走原来的空判断。 */
-  private static genericQueryIsEmpty(rawData: any): boolean {
-    const structure = this.genericStructure(rawData);
-    if (!structure) return false;
-    if (structure === 'category' || structure === 'table') {
-      return !Array.isArray(rawData.items) || rawData.items.length === 0;
-    }
-    if (structure === 'value') {
-      if (rawData.status === 'empty' || rawData.status === 'missing') return true;
-      if (rawData.status === 'ok') return false;
-      return this.readNullableNumber(rawData.value) === null;
-    }
-    const series = rawData.series;
-    if (!series || typeof series !== 'object' || Array.isArray(series)) return true;
-    return !Object.values(series).some((points) => (
-      Array.isArray(points)
-      && points.some((point) => point && typeof point === 'object' && this.readNullableNumber(point.value) !== null)
-    ));
-  }
-
   static isStructurallyEmpty(rawData: any): boolean {
-    if (this.genericQueryIsEmpty(rawData)) return true;
     if (!rawData) return true;
     if (Array.isArray(rawData)) return rawData.length === 0;
     if (typeof rawData === 'object') {
@@ -363,6 +350,10 @@ export class ChartDataTransformer {
   }
 
   private static formatTimeValueUncached(value: any): string {
+    if (typeof value === 'string') {
+      const month = monthGrainLabel(value);
+      if (month) return month;
+    }
     let dateValue: any = null;
 
     if (typeof value === 'number') {
@@ -392,161 +383,17 @@ export class ChartDataTransformer {
     return String(value);
   }
 
-  /** 序列点优先读 time。旧点仍用 name，避免把业务字段改成图表轴。 */
-  private static seriesPointAxis(item: unknown): { raw: unknown; key: string } | null {
-    if (!item || typeof item !== 'object') return null;
-    if ('time' in item) return { raw: (item as { time: unknown }).time, key: 'time' };
-    if ('name' in item) return { raw: (item as { name: unknown }).name, key: 'name' };
-    return null;
-  }
-
-  private static pieFromBinding(
-    rows: unknown[],
-    binding: { dimensionField?: string; measureField?: string; identityField?: string },
-  ): PieChartData {
-    const dimensionField = binding.dimensionField || '';
-    const measureField = binding.measureField || '';
-    const identityField = binding.identityField || '';
-    const slices: PieChartData = [];
-    let unfilledAt = -1;
-    rows.forEach((item) => {
-      if (!isPlainRecord(item)) return;
-      const value = coerceTopNNumericValue(item[measureField]);
-      if (value === null) return;
-      const identityRaw = identityField ? item[identityField] : undefined;
-      const identity = isUnfilledCategoryValue(identityRaw) ? '' : String(identityRaw);
-      const dimensionText = this.formatCategoryValue(item[dimensionField]);
-      const unfilled = !dimensionText && !identity;
-      const label = dimensionText || identity || UNFILLED_CATEGORY_LABEL;
-      const name = identity || dimensionText || UNFILLED_CATEGORY_LABEL;
-      if (unfilled && unfilledAt >= 0) {
-        const existing = slices[unfilledAt];
-        existing.value += value;
-        if (existing.__link && typeof existing.__link.numeric === 'number') {
-          existing.__link.numeric += value;
-        }
-        return;
-      }
-      if (unfilled) unfilledAt = slices.length;
-      slices.push({
-        name,
-        label: label || name,
-        value,
-        __link: this.linkPoint({
-          seriesName: label || name,
-          dimension: item[dimensionField],
-          dimensionKey: dimensionField || undefined,
-          numeric: value,
-          raw: item[measureField],
-          row: item,
-        }),
-      });
-    });
-    return slices;
-  }
-
-  private static transformGenericSeries(seriesMap: unknown): LineBarChartData {
-    if (!seriesMap || typeof seriesMap !== 'object' || Array.isArray(seriesMap)) {
-      return { categories: [], values: [] };
-    }
-    const entries = Object.entries(seriesMap as Record<string, unknown>)
-      .filter((entry): entry is [string, any[]] => Array.isArray(entry[1]));
-    if (entries.length === 0) return { categories: [], values: [] };
-
-    const rawNames: unknown[] = [];
-    entries.forEach(([, points]) => {
-      points.forEach((item) => {
-        const axis = this.seriesPointAxis(item);
-        if (axis) rawNames.push(axis.raw);
-      });
-    });
-    const shouldFormatAsTime = this.shouldFormatAsTimeDimension(rawNames);
-    const categories: string[] = [];
-    const seen = new Set<string>();
-    const categoryValue = new Map<string, unknown>();
-    const remember = (raw: unknown) => {
-      const key = this.formatDimensionValue(raw, shouldFormatAsTime);
-      if (seen.has(key)) return;
-      seen.add(key);
-      categories.push(key);
-      categoryValue.set(key, raw);
-    };
-    entries.forEach(([, points]) => {
-      points.forEach((item) => {
-        const axis = this.seriesPointAxis(item);
-        if (axis) remember(axis.raw);
-      });
-    });
-    categories.sort();
-
-    let anyNumber = false;
-    const series = entries.map(([name, points]) => {
-      const valueMap = new Map<string, number | null>();
-      const pointMap = new Map<string, ChartLinkPoint>();
-      points.forEach((item) => {
-        const axis = this.seriesPointAxis(item);
-        if (!axis || !item || typeof item !== 'object') return;
-        const key = this.formatDimensionValue(axis.raw, shouldFormatAsTime);
-        const numeric = this.readNullableNumber(item.value);
-        if (numeric !== null) anyNumber = true;
-        valueMap.set(key, numeric);
-        pointMap.set(key, this.linkPoint({
-          seriesName: name,
-          dimension: axis.raw,
-          dimensionKey: axis.key,
-          isTime: shouldFormatAsTime,
-          numeric,
-          raw: item.value,
-          row: item,
-        }));
-      });
-      return {
-        name,
-        data: categories.map((category) => (valueMap.has(category) ? valueMap.get(category)! : null)),
-        points: categories.map((category) => pointMap.get(category) ?? this.linkPoint({
-          seriesName: name,
-          dimension: categoryValue.get(category),
-          dimensionKey: 'name',
-          isTime: shouldFormatAsTime,
-          numeric: null,
-          row: shouldFormatAsTime ? undefined : { name: categoryValue.get(category) },
-        })),
-      };
-    });
-    if (!anyNumber) return { categories: [], values: [] };
-    return { categories, series };
-  }
-
   static transformToLineBarData(
     rawData: any,
     mapping?: ChartFieldMapping,
   ): LineBarChartData {
-    if (this.genericStructure(rawData) === 'series') {
-      return this.transformGenericSeries(rawData.series);
-    }
-    if (this.genericStructure(rawData) === 'category' || this.genericStructure(rawData) === 'table') {
-      const binding = resolveChartBinding(rawData, mapping);
-      const rows = Array.isArray(rawData.items) ? rawData.items : [];
-      const pivoted = Boolean(mapping?.seriesField?.trim())
-        || (mapping?.valueFields || []).filter((field) => field?.trim()).length > 1;
-      if (
-        !pivoted
-        && (binding.source === 'explicit' || binding.source === 'role')
-        && binding.dimensionField
-        && binding.measureField
-        && !binding.missingField
-      ) {
-        return this.transformMappedSingleSeries(
-          rows.filter(isPlainRecord),
-          binding.dimensionField,
-          binding.measureField,
-          binding.identityField,
-        );
-      }
-      return this.transformToLineBarData(rows, mapping);
-    }
     if (hasExplicitLineBarMapping(mapping)) {
       return this.transformMappedLineBar(rawData, mapping);
+    }
+
+    const implicit = implicitNameValueSeriesMapping(rawData);
+    if (implicit) {
+      return this.transformMappedLineBar(rawData, implicit);
     }
 
     if (!rawData) {
@@ -670,7 +517,6 @@ export class ChartDataTransformer {
     rows: Array<Record<string, unknown>>,
     dimensionField: string,
     valueField: string,
-    identityField?: string,
   ): LineBarChartData {
     const dimensionValues = rows.map((row) => row[dimensionField]);
     const shouldFormatAsTime = this.shouldFormatAsTimeDimension(dimensionValues);
@@ -697,11 +543,9 @@ export class ChartDataTransformer {
     let unfilledAt = -1;
     rows.forEach((row) => {
       const raw = row[dimensionField];
-      const identityRaw = identityField ? row[identityField] : undefined;
-      const identity = isUnfilledCategoryValue(identityRaw) ? '' : String(identityRaw);
       const text = this.formatCategoryValue(raw);
-      const unfilled = !text && !identity;
-      const label = text || identity || UNFILLED_CATEGORY_LABEL;
+      const unfilled = !text;
+      const label = text || UNFILLED_CATEGORY_LABEL;
       const numeric = coerceTopNNumericValue(row[valueField]);
       if (unfilled && unfilledAt >= 0) {
         const current = values[unfilledAt];
@@ -757,7 +601,7 @@ export class ChartDataTransformer {
       name: string;
       raw: unknown;
     }>,
-    seriesOrder: Array<{ id: string; name: string }> | null,
+    seriesOrder: Array<{ id: string; name: string; overlay?: true }> | null,
   ): LineBarChartData {
     const shouldFormatAsTime = this.shouldFormatAsTimeDimension(
       rows.map((row) => row[dimensionField]),
@@ -807,16 +651,15 @@ export class ChartDataTransformer {
 
     return {
       categories: categorySlots.map((category) => category.label),
-      series: slots.map((slot) => ({
-        name: slot.name,
-        data: categorySlots.map((category) => {
+      series: slots.map((slot) => {
+        const data = categorySlots.map((category) => {
           const hit = hits.get(category.key)?.get(slot.id);
           if (!hit || hit.count !== 1) {
             return null;
           }
           return hit.numeric;
-        }),
-        points: categorySlots.map((category) => {
+        });
+        const points = categorySlots.map((category) => {
           const hit = hits.get(category.key)?.get(slot.id);
           if (!hit || hit.count !== 1) {
             return this.linkPoint({
@@ -836,8 +679,208 @@ export class ChartDataTransformer {
             raw: hit.raw,
             row: hit.row,
           });
-        }),
+        });
+        return slot.overlay
+          ? { id: slot.id, name: slot.name, data, points, overlay: true as const }
+          : { id: slot.id, name: slot.name, data, points };
+      }),
+    };
+  }
+
+  /**
+   * 不拆系列的数值是分类上的读数，不是「分类 + 系列」格子。
+   * 同一分类多行时，空单元格不算一次；非空数值都相同就用这个数，不同才留空。
+   */
+  /** 与 transformMappedSingleSeries 同一条轴：一行一个点，不因为分类重复就把读数留空。 */
+  private static rowMeasureSeries(
+    rows: Array<Record<string, unknown>>,
+    dimensionField: string,
+    valueField: string,
+    labels: Record<string, string> | undefined,
+    side: string,
+  ): LineBarChartData {
+    const chart = this.transformMappedSingleSeries(rows, dimensionField, valueField);
+    const name = seriesLabelForField(valueField, labels);
+    return {
+      categories: chart.categories,
+      series: [{
+        id: `${side}:${valueField}`,
+        name,
+        data: chart.values ?? [],
+        points: chart.points?.map((point) => ({ ...point, seriesName: name })),
+      }],
+    };
+  }
+
+  /** 另一边已按系列拆开时，这一侧按分类加总。空单元格不计入，全部为空则该点为空。 */
+  private static repeatedCategoryMeasure(
+    rows: Array<Record<string, unknown>>,
+    dimensionField: string,
+    valueField: string,
+    name: string,
+    id: string,
+  ): LineBarChartData {
+    const shouldFormatAsTime = this.shouldFormatAsTimeDimension(
+      rows.map((row) => row[dimensionField]),
+    );
+    const categories: Array<{ key: string; label: string; raw: unknown }> = [];
+    const seen = new Set<string>();
+    const samples = new Map<string, Array<{
+      numeric: number | null;
+      raw: unknown;
+      row: Record<string, unknown>;
+    }>>();
+    rows.forEach((row) => {
+      const rawDimension = row[dimensionField];
+      const key = this.rawCategoryKey(rawDimension);
+      if (!seen.has(key)) {
+        seen.add(key);
+        categories.push({
+          key,
+          label: this.formatDimensionValue(rawDimension, shouldFormatAsTime),
+          raw: rawDimension,
+        });
+      }
+      const rawValue = row[valueField];
+      if (lineBarCellIsEmpty(rawValue)) return;
+      const list = samples.get(key) ?? [];
+      list.push({
+        numeric: coerceTopNNumericValue(rawValue),
+        raw: rawValue,
+        row,
+      });
+      samples.set(key, list);
+    });
+    const data = categories.map(({ key }) => {
+      const numbers = (samples.get(key) ?? [])
+        .map((item) => item.numeric)
+        .filter((value): value is number => typeof value === 'number' && Number.isFinite(value));
+      if (numbers.length === 0) return null;
+      return numbers.reduce((sum, value) => sum + value, 0);
+    });
+    const points = categories.map((category) => {
+      const list = samples.get(category.key) ?? [];
+      const first = list[0];
+      const numeric = data[categories.indexOf(category)];
+      return this.linkPoint({
+        seriesName: name,
+        dimension: category.raw,
+        dimensionKey: dimensionField || undefined,
+        isTime: shouldFormatAsTime,
+        numeric,
+        raw: first?.raw,
+        row: first?.row,
+      });
+    });
+    return {
+      categories: categories.map((category) => category.label),
+      series: [{ id, name, data, points }],
+    };
+  }
+
+  private static chartFromPlan(
+    rows: Array<Record<string, unknown>>,
+    plan: Exclude<ReturnType<typeof planLineBarMapping>, { kind: 'none' | 'conflict' | 'incomplete' }>,
+    labels: Record<string, string> | undefined,
+    side: string,
+  ): LineBarChartData {
+    if (plan.kind === 'long') {
+      return this.transformMappedPivotedSeries(
+        rows,
+        plan.dimensionField,
+        (row) => {
+          const name = this.formatCategoryValue(row[plan.seriesField]);
+          return [{ id: `${side}:${name}`, name, raw: row[plan.valueField] }];
+        },
+        null,
+      );
+    }
+    if (plan.kind === 'single' || plan.kind === 'legacy') {
+      return this.repeatedCategoryMeasure(
+        rows,
+        plan.dimensionField,
+        plan.valueField,
+        seriesLabelForField(plan.valueField, labels),
+        `${side}:${plan.valueField}`,
+      );
+    }
+    const fields = plan.valueFields;
+    const slots = fields.map((field) => ({
+      id: `${side}:${field}`,
+      name: seriesLabelForField(field, labels),
+    }));
+    return this.transformMappedPivotedSeries(
+      rows,
+      plan.dimensionField,
+      (row) => slots.map((slot, index) => ({
+        id: slot.id,
+        name: slot.name,
+        raw: row[fields[index]],
       })),
+      slots,
+    );
+  }
+
+  private static valueFieldsOf(
+    plan: Exclude<ReturnType<typeof planLineBarMapping>, { kind: 'none' | 'conflict' | 'incomplete' | 'long' }>,
+  ): string[] {
+    if (plan.kind === 'wide') return plan.valueFields;
+    return plan.valueField ? [plan.valueField] : [];
+  }
+
+  /**
+   * 不拆系列的一侧。另一边也不拆时逐行画点；另一边按系列拆开时按分类加总。
+   * 一个或多个数值字段都走这条，不因为多选就改成透视留空。
+   */
+  private static unsplitSideChart(
+    rows: Array<Record<string, unknown>>,
+    plan: Exclude<ReturnType<typeof planLineBarMapping>, { kind: 'none' | 'conflict' | 'incomplete' | 'long' }>,
+    labels: Record<string, string> | undefined,
+    side: string,
+    mode: 'row' | 'sum',
+  ): LineBarChartData {
+    const fields = this.valueFieldsOf(plan);
+    const charts = fields.map((field) => (
+      mode === 'row'
+        ? this.rowMeasureSeries(rows, plan.dimensionField, field, labels, side)
+        : this.repeatedCategoryMeasure(
+          rows,
+          plan.dimensionField,
+          field,
+          seriesLabelForField(field, labels),
+          `${side}:${field}`,
+        )
+    ));
+    return {
+      categories: charts[0]?.categories ?? [],
+      series: charts.flatMap((chart) => chart.series ?? []),
+    };
+  }
+
+  private static combineOverlayCharts(
+    main: LineBarChartData,
+    overlay: LineBarChartData,
+  ): LineBarChartData {
+    const aligned = main.categories.length === overlay.categories.length
+      && main.categories.every((label, index) => label === overlay.categories[index]);
+    const overlaySeries = (overlay.series ?? []).map((series) => {
+      if (aligned) return { ...series, overlay: true as const };
+      const indexByLabel = new Map(overlay.categories.map((label, index) => [label, index]));
+      return {
+        ...series,
+        overlay: true as const,
+        data: main.categories.map((label) => {
+          const index = indexByLabel.get(label);
+          return index == null ? null : series.data[index] ?? null;
+        }),
+      };
+    });
+    return {
+      categories: main.categories,
+      series: [
+        ...(main.series ?? []),
+        ...overlaySeries,
+      ],
     };
   }
 
@@ -851,6 +894,36 @@ export class ChartDataTransformer {
     }
 
     const rows = unwrapTopNData(rawData).filter(isPlainRecord);
+    const overlayPlan = planOverlayMapping(mapping);
+    if (
+      overlayPlan.kind === 'legacy'
+      || overlayPlan.kind === 'single'
+      || overlayPlan.kind === 'wide'
+      || overlayPlan.kind === 'long'
+    ) {
+      const mainLong = plan.kind === 'long';
+      const overlayLong = overlayPlan.kind === 'long';
+      return this.combineOverlayCharts(
+        mainLong
+          ? this.chartFromPlan(rows, plan, mapping?.fieldLabels, 'main')
+          : this.unsplitSideChart(
+            rows,
+            plan,
+            mapping?.fieldLabels,
+            'main',
+            overlayLong ? 'sum' : 'row',
+          ),
+        overlayLong
+          ? this.chartFromPlan(rows, overlayPlan, mapping?.fieldLabels, 'overlay')
+          : this.unsplitSideChart(
+            rows,
+            overlayPlan,
+            mapping?.fieldLabels,
+            'overlay',
+            mainLong ? 'sum' : 'row',
+          ),
+      );
+    }
     if (plan.kind === 'legacy' || plan.kind === 'single') {
       return this.transformMappedSingleSeries(rows, plan.dimensionField, plan.valueField);
     }
@@ -919,22 +992,6 @@ export class ChartDataTransformer {
     rawData: any,
     mapping?: ChartFieldMapping,
   ): PieChartData {
-    if (this.genericStructure(rawData) === 'category' || this.genericStructure(rawData) === 'table') {
-      const rows = Array.isArray(rawData.items) ? rawData.items : [];
-      if (scalarPieFields(mapping).length >= 2) {
-        return this.transformToPieData(rows, mapping);
-      }
-      const binding = resolveChartBinding(rawData, mapping);
-      if (
-        (binding.source === 'explicit' || binding.source === 'role')
-        && binding.dimensionField
-        && binding.measureField
-        && !binding.missingField
-      ) {
-        return this.pieFromBinding(rows, binding);
-      }
-      return this.transformToPieData(rows, mapping);
-    }
     const scalarFields = scalarPieFields(mapping);
     if (
       scalarFields.length >= 2
@@ -1039,7 +1096,7 @@ export class ChartDataTransformer {
     mapping?: ChartFieldMapping,
   ): { isValid: boolean; message?: string } {
     const plan = planLineBarMapping(mapping);
-    if (plan.kind === 'conflict') {
+    if (plan.kind === 'conflict' || planOverlayMapping(mapping).kind === 'conflict') {
       return { isValid: false, message: 'dashboard.lineBarSeriesFieldConflict' };
     }
     const binding = resolveChartBinding(rawData, mapping);
@@ -1055,6 +1112,14 @@ export class ChartDataTransformer {
 
       if (!transformedData.categories || transformedData.categories.length === 0) {
         return { isValid: false, message: errorMessage || 'dashboard.dataFormatMismatch' };
+      }
+
+      const overlay = activeOverlayFields(mapping);
+      if (overlay.length > 0) {
+        const overlayRows = unwrapTopNData(rawData).filter(isPlainRecord);
+        if (!lineBarValueFieldsParse(overlayRows, overlay)) {
+          return { isValid: false, message: 'dashboard.lineBarValueFieldNotNumeric' };
+        }
       }
 
       if (plan.kind === 'legacy') {

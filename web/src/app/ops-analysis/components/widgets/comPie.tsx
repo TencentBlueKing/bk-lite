@@ -4,6 +4,11 @@ import { Spin } from 'antd';
 import { randomColorForLegend } from '@/app/ops-analysis/utils/randomColorForChart';
 import { ChartDataTransformer } from '@/app/ops-analysis/utils/chartDataTransform';
 import {
+  CHART_DISPLAY_I18N,
+  presentPie,
+  readChartDisplay,
+} from '@/app/ops-analysis/utils/chartDisplay';
+import {
   getOpsChartColorsByMode,
   getOpsChartThemeByMode,
   isScreenChartThemeMode,
@@ -22,7 +27,6 @@ import {
 } from './shared/screenMetrics';
 import { useEchartsFinishedReady } from '@/app/ops-analysis/hooks/useEchartsFinishedReady';
 import { formatVisibleChartValue } from '@/app/ops-analysis/utils/chartValueFormat';
-import { piePageShare } from '@/app/ops-analysis/utils/genericStructure';
 import { useTranslation } from '@/utils/i18n';
 import { useWidgetDataLink } from '@/app/ops-analysis/components/interactionTitleIcon';
 import { pieSectorSelectedMode } from '@/app/ops-analysis/utils/interactionBehavior';
@@ -48,7 +52,6 @@ const OsPie: React.FC<OsPieProps> = ({
 }) => {
   const { t } = useTranslation();
   const pieTotalLabel = t('dashboard.pieTotal');
-  const pageShare = piePageShare(rawData);
   const chartRef = useRef<any>(null);
   const themeName = resolveOpsChartThemeName();
   const usesScreenChartTheme = isScreenChartThemeMode(config?.chartThemeMode);
@@ -73,12 +76,24 @@ const OsPie: React.FC<OsPieProps> = ({
   }, []);
 
   const chartData = useMemo(
-    () => ChartDataTransformer.transformToPieData(rawData, {
-      dimensionField: config?.dimensionField,
-      valueField: config?.valueField,
-      pieScalarFields: config?.pieScalarFields,
-    }),
-    [config?.dimensionField, config?.pieScalarFields, config?.valueField, rawData],
+    () => presentPie(
+      ChartDataTransformer.transformToPieData(rawData, {
+        dimensionField: config?.dimensionField,
+        valueField: config?.valueField,
+        pieScalarFields: config?.pieScalarFields,
+      }),
+      readChartDisplay(config),
+      t(CHART_DISPLAY_I18N.other),
+    ),
+    [
+      config?.dimensionField,
+      config?.displayLimit,
+      config?.pieScalarFields,
+      config?.sortByValue,
+      config?.valueField,
+      rawData,
+      t,
+    ],
   );
   const isDataReady = chartData.some(
     (item) => Number.isFinite(item.value) && item.value >= 0,
@@ -231,17 +246,7 @@ const OsPie: React.FC<OsPieProps> = ({
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      {pageShare ? (
-        <div className="px-2 text-xs text-[var(--color-text-3)]" data-testid="pie-page-share">
-          {t(
-            'dashboard.piePageShare',
-            '当前页占比，不是全部结果（第 {page} 页，每页 {pageSize}，共 {count} 项）',
-            pageShare,
-          )}
-        </div>
-      ) : null}
-      <div className="flex min-h-0 flex-1">
+    <div className="flex h-full min-h-0">
       {/* 图表区域 */}
       <div className="flex-1 min-w-0">
         <ReactEcharts
@@ -269,7 +274,6 @@ const OsPie: React.FC<OsPieProps> = ({
           onSelectionChange={handleLegendChange}
         />
       )}
-      </div>
     </div>
   );
 };

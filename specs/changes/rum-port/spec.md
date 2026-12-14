@@ -124,8 +124,8 @@ All tickets T00–T53 complete. See `tickets.md` and Completion evidence below.
 
 - **Scaffold / menus / ADRs**: `server/apps/rum`, `web/src/app/rum` (15 routes),
   `support-files` menus, ADR
-  [`0009`](../../../docs/adr/0009-rum-public-gateway.md) /
-  [`0010`](../../../docs/adr/0010-rum-requires-redis.md) **accepted**.
+  [`0014`](../../../docs/adr/0014-rum-public-gateway.md) /
+  [`0015`](../../../docs/adr/0015-rum-requires-redis.md) **accepted**.
 - **Data plane**: `deploy/rum/` (gateway/controller/maintainer/compose +
   ACCEPTANCE.md); APM 4318 untouched.
 - **BFF**: `/api/v1/rum/*` services + Django product stores (T52: HTTP defaults

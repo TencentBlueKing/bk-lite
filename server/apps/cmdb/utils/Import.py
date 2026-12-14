@@ -23,6 +23,7 @@ from apps.cmdb.services.instance_identity import prepare_new_instance_identity
 from apps.cmdb.services.model import ModelManage
 from apps.cmdb.services.unique_rule import build_unique_rule_context
 from apps.cmdb.utils.change_record import create_change_record_by_asso
+from apps.cmdb.utils.excel_template import data_start_row
 from apps.cmdb.validators.field_validator import normalize_tag_field_option, normalize_tag_input_values, validate_tag_values
 from apps.core.exceptions.base_app_exception import BaseAppException
 from apps.core.logger import cmdb_logger as logger
@@ -590,7 +591,13 @@ class Import:
             headers = [cell.value for cell in sheet[1]]
             keys = [cell.value for cell in sheet[3]]
             self.remember_transfer_columns(headers, keys)
-            for number, row in enumerate(sheet.iter_rows(min_row=4), 4):
+            try:
+                fourth = [cell.value for cell in sheet[4]]
+                fourth_label = fourth[0] if fourth else None
+            except IndexError:
+                fourth_label = None
+            start = data_start_row(fourth_label)
+            for number, row in enumerate(sheet.iter_rows(min_row=start), start):
                 if all(cell.value is None for cell in row):
                     continue
                 item = {"model_id": self.model_id}
@@ -641,9 +648,10 @@ class Import:
         if sheet1.title != self.model_id:
             raise ValueError(f"Excel sheet name '{sheet1.title}' does not match model_id '{self.model_id}'.")
 
-        # 获取列键名
+        # 获取列键名。字段说明行存在时，数据从下一行开始。
         keys = [cell.value for cell in sheet1[3]]
         seckeys = [cell.value for cell in sheet1[2]]
+        start = data_start_row(sheet1.cell(4, 1).value)
 
         # 构建关联字段映射
         asso_key_map = {}
@@ -653,7 +661,7 @@ class Import:
 
         # 处理数据行
         result = []
-        for row_index, row in enumerate(sheet1.iter_rows(min_row=4, min_col=1), start=4):
+        for row_index, row in enumerate(sheet1.iter_rows(min_row=start, min_col=1), start=start):
             item, row_has_data, row_has_errors = self._process_excel_row(row, keys, row_index, field_maps, allowed_org_set, asso_key_map)
 
             if row_has_data and len(item) > 1 and not row_has_errors:

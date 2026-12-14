@@ -5,10 +5,12 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from deepagents.middleware.filesystem import FilesystemMiddleware
 from langchain_core.messages import ToolMessage
 
-from apps.opspilot.metis.llm.middleware.python_sandbox import PythonSandboxMiddleware
-from apps.opspilot.services.python_sandbox.runtime import PythonSandbox, SandboxUnavailable
+from apps.opspilot.services.python_sandbox import runtime as runtime_mod
+from apps.opspilot.services.python_sandbox.result_backend import build_result_backend
+from apps.opspilot.services.python_sandbox.runtime import PythonSandbox, SandboxUnavailable, resolve_posix_shell
 
 
 @pytest.fixture
@@ -18,14 +20,38 @@ def runtime():
     runtime.close()
 
 
+def test_resolve_posix_shell_prefers_which(monkeypatch):
+    monkeypatch.setattr(runtime_mod.shutil, "which", lambda name: "/usr/bin/sh" if name == "sh" else None)
+    assert resolve_posix_shell() == "/usr/bin/sh"
+
+
+def test_resolve_posix_shell_falls_back_to_git_on_windows(monkeypatch, tmp_path):
+    fake_sh = tmp_path / "Git" / "bin" / "sh.exe"
+    fake_sh.parent.mkdir(parents=True)
+    fake_sh.write_bytes(b"")
+    monkeypatch.setattr(runtime_mod.shutil, "which", lambda *_a, **_k: None)
+    monkeypatch.setattr(runtime_mod.os, "name", "nt")
+    monkeypatch.setattr(runtime_mod, "_WINDOWS_SH_CANDIDATES", (str(fake_sh),))
+    assert resolve_posix_shell() == str(fake_sh)
+
+
+def test_resolve_posix_shell_returns_none_when_missing(monkeypatch):
+    monkeypatch.setattr(runtime_mod.shutil, "which", lambda *_a, **_k: None)
+    monkeypatch.setattr(runtime_mod.os, "name", "nt")
+    monkeypatch.setattr(runtime_mod, "_WINDOWS_SH_CANDIDATES", (r"C:\missing-git\bin\sh.exe",))
+    assert resolve_posix_shell() is None
+
+
 def test_large_result_is_local_file_without_starting_process(runtime, mocker):
     launch = mocker.patch("subprocess.Popen", side_effect=AssertionError("storage must not execute code"))
     payload = '[{"value":2},' + '{"value":3},' * 1000 + '{"value":4}]'
     message = ToolMessage(content=payload, tool_call_id="alerts", name="alerts")
-    result = PythonSandboxMiddleware(runtime).wrap_tool_call(SimpleNamespace(tool_call={"name": "alerts"}), lambda _: message)
+    result = FilesystemMiddleware(backend=build_result_backend(runtime), tool_token_limit_before_evict=1000).wrap_tool_call(
+        SimpleNamespace(tool_call={"name": "alerts"}, runtime=None), lambda _: message
+    )
     path = runtime.files()[0]
     assert Path(path).read_text() == payload
-    assert path in result.content and len(result.content) < len(payload)
+    assert "/large_tool_results/alerts" in result.content and len(result.content) < len(payload)
     assert result.tool_call_id == "alerts"
     launch.assert_not_called()
 
@@ -34,12 +60,14 @@ def test_python_and_shell_use_server_interpreter_and_shared_cwd(runtime, tmp_pat
     monkeypatch.setenv("DB_PASSWORD", "server-secret-sentinel")
     host_file = tmp_path / "host.txt"
     host_file.write_text("host-visible")
-    path = runtime.store_result('[{"value":3},{"value":4}]')
+    path = runtime.workspace + "/large_tool_results/query"
+    assert build_result_backend(runtime).write("/large_tool_results/query", '[{"value":3},{"value":4}]').error is None
     assert runtime.execute(f"import json\nsum(r['value'] for r in json.load(open({path!r})))") == "7"
     assert runtime.execute_command('python -c \'import pathlib; pathlib.Path("answer.txt").write_text("中文")\'').exit_code == 0
     assert runtime.execute("open('answer.txt').read()") == "中文"
     assert runtime.execute(f"open({str(host_file)!r}).read()") == "host-visible"
     assert runtime.execute("import os\nos.getenv('DB_PASSWORD', 'absent')") == "absent"
+    assert Path(runtime.execute("import pathlib\nstr(pathlib.Path.home())")).resolve() == Path(runtime.workspace).resolve()
     assert runtime.execute("import os\nos.getcwd()") == runtime.workspace
     assert Path(runtime.workspace).is_dir()
 
@@ -47,8 +75,10 @@ def test_python_and_shell_use_server_interpreter_and_shared_cwd(runtime, tmp_pat
 def test_close_removes_only_this_run_and_disallows_reuse(runtime):
     other = PythonSandbox()
     try:
-        first = Path(runtime.store_result("first"))
-        second = Path(other.store_result("second"))
+        assert build_result_backend(runtime).write("/large_tool_results/first", "first").error is None
+        assert build_result_backend(other).write("/large_tool_results/second", "second").error is None
+        first = Path(runtime.files()[0])
+        second = Path(other.files()[0])
         runtime.close()
         runtime.close()
         assert not first.parent.exists()

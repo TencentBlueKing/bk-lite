@@ -34,9 +34,10 @@ PC Web 登录页仍只主动发起企业微信扫码 OAuth。移动端网页授�
 
 - 推荐部署顺序是先执行企业微信用户同步，再启用扫码登录。
 - 新建的企业微信登录认证绑定默认拒绝未匹配用户。
-- 企业微信登录认证默认拒绝未匹配用户。管理员可以把绑定改成「创建用户」；
-  未填默认组织时进入 `OpsPilotGuest`。详见
-  `specs/changes/login-auth-unmatched-create/spec.md`。
+- 企业微信登录认证默认拒绝未匹配用户。管理员可以把绑定改成「创建用户」，
+  并可指定所属组织；未填组织时新建用户进入 `OpsPilotGuest`。详见
+  `specs/changes/login-auth-unmatched-create/spec.md` 与
+  `specs/changes/login-auth-instance-create-policy/spec.md`。
 - 管理员仍可在系统管理的用户管理入口显式创建平台用户；这属于后台用户管理，
   不属于外部登录认证的自动创建语义。
 - 企业微信 `userid` 是首期稳定的外部身份标识。用户同步、登录认证和 IM 通知应
@@ -153,14 +154,15 @@ Webhook，也不复用现有 `wecom_bot` 渠道。
 
 - 外部用户目录来自企业微信通讯录。
 - 首期接收标识只使用企业微信 `userid`。
-- 平台用户与企业微信用户的映射、映射同步记录、定时同步和状态机沿用现有
-  IMNotificationChannel 语义。
+- 平台用户与企业微信用户的对应已独立为账号关联，不再写在
+  `IMNotificationChannel` 上。当前规则见
+  `specs/capabilities/im-account-association.md`。
 - 首期消息类型只支持文本；标题和正文按现有通知服务输入合成为可读文本。
 
 #### 验收场景
 
-- **WHEN** 同步通知用户映射
-- **THEN** 系统按配置匹配平台用户，并将对应企业微信 `userid` 保存为接收标识。
+- **WHEN** 更新所选账号关联
+- **THEN** 系统按该关联的配置匹配平台用户，并将对应企业微信 `userid` 保存为接收标识。
 
 - **WHEN** 向一个或多个已映射用户发送通知
 - **THEN** adapter 使用共享 AgentId 和 access token 逐个发送应用文本消息。

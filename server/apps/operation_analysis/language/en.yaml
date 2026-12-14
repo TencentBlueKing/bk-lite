@@ -856,6 +856,12 @@ screens:
     widgets:
       network-topology-builtin-main:
         title: Network Status Topology Overview
+  "screen::监控值班总览_内置":
+    name: Monitoring Overview Screen
+    desc: Based on the current monitoring snapshot, shows monitor objects, operating scale, collection failures, and alerts that are still open.
+  "screen::网络设备运行汇总_内置":
+    name: Network Device Operations Summary
+    desc: Based on the current monitoring snapshot, summarizes network device operations. Totals, unavailable devices, collection failures, and interfaces are counted for the network device category.
 datasources:
   "监控异常严重度TOP5::monitor/query_latest_active_alerts":
     name: Monitor Anomaly Severity TOP 5
@@ -884,7 +890,7 @@ datasources:
       organization: Organization
   "机房设备类型分布::cmdb/get_room_device_type_distribution":
     name: Room Device Type Distribution
-    desc: Count visible devices mounted through racks in a room, grouped by model display name. An empty server_room_id uses the first visible room.
+    desc: Count visible devices mounted through racks in a room, grouped by model display name. An empty server_room_id does not select a room and asks the user to choose one in the header.
     fields:
       name:
         title: Device Type
@@ -896,7 +902,7 @@ datasources:
       server_room_id: Room
   "机房机柜容量::cmdb/get_room_rack_capacity":
     name: Room Rack Capacity
-    desc: U capacity of visible racks in a room. summary returns a flat object; rack_top is ordered by usage. An empty server_room_id uses the first visible room.
+    desc: U capacity of visible racks in a room. summary returns a flat object; rack_top is ordered by usage. An empty server_room_id does not select a room and asks the user to choose one in the header.
     fields:
       rack_count:
         title: Rack Count
@@ -938,7 +944,7 @@ datasources:
       limit: Limit
   "机房活跃告警::cmdb/get_room_active_alarms":
     name: Room Active Alarms
-    desc: Monitoring coverage, active alarm severity, rack alarms, and alarming devices for visible devices mounted through racks in a room. If monitor fails entirely, coverage counts bound devices as unavailable and other views fail. An empty server_room_id uses the first visible room.
+    desc: Monitoring coverage, active alarm severity, rack alarms, and alarming devices for visible devices mounted through racks in a room. If monitor fails entirely, coverage counts bound devices as unavailable and other views fail. An empty server_room_id does not select a room and asks the user to choose one in the header.
     fields:
       name:
         title: Name

@@ -4,7 +4,7 @@ import configparser
 
 import pytest
 
-from apps.core.celery_runtime.config import RuntimeConfig
+from apps.core.celery_runtime.config import BEAT_SCHEDULER, RuntimeConfig
 
 pytestmark = pytest.mark.unit
 
@@ -20,7 +20,7 @@ def runtime_env(**overrides):
 def test_four_consumers_have_independent_bounded_capacity():
     config = RuntimeConfig.from_env(runtime_env())
     commands = [config.worker_args(pool.name) for pool in config.pools]
-    assert [c[c.index("-Q") + 1] for c in commands] == ["critical", "notification", "state", "background,celery"]
+    assert [c[c.index("-Q") + 1] for c in commands] == ["critical", "notification", "state", "background,celery,job"]
     assert all("--autoscale=2,1" in c for c in commands[:3])
     assert "--autoscale=4,1" in commands[3]
     assert config.maximum_concurrency == 15
@@ -114,6 +114,12 @@ def test_supervisor_has_only_four_workers_and_one_beat():
         assert parser[section]["stopasgroup"] == "false"
     assert "critical@%%h" in parser["program:celery_critical"]["command"]
     assert 'AUTOSCALE_KEEPALIVE="60"' in parser["program:celery_critical"]["environment"]
+
+
+def test_beat_command_uses_future_last_run_scheduler():
+    beat = RuntimeConfig.from_env(runtime_env()).supervisor_config().split("[program:beat]", 1)[1]
+    assert f"--scheduler {BEAT_SCHEDULER}" in beat
+    assert "django_celery_beat.schedulers.DatabaseScheduler" not in beat
 
 
 def test_unknown_pool_is_rejected():

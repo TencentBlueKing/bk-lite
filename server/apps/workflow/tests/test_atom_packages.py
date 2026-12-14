@@ -100,7 +100,6 @@ def test_platform_executable_atoms_share_the_standard_package_contract():
         "agent_id",
         "knowledge_files",
         "message",
-        "prompt",
         "memory_context",
     }
     assert set(catalog["bklite_intent_classification"]["input_schema"]["properties"]) == {
@@ -124,6 +123,7 @@ def test_job_atom_exposes_script_contract_only():
         "script_type",
         "script_content",
         "execution_params",
+        "execution_param_bindings",
         "timeout_seconds",
     }
     assert "capability_selector" not in job["ui_schema"]

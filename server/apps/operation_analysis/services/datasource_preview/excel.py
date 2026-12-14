@@ -3,6 +3,7 @@ from typing import Any
 
 import pandas as pd
 
+from apps.operation_analysis.services.datasource_params.binding import filter_excel_rows
 from apps.operation_analysis.services.datasource_preview.base import BaseConnectorExecutor, ConnectorError, PreviewResult
 from apps.operation_analysis.services.datasource_preview.rest_api import maybe_apply_transform
 from apps.operation_analysis.services.datasource_preview.schema import infer_fields
@@ -66,31 +67,54 @@ def _preview_with_optional_transform(
     transform_config: dict[str, Any] | None,
     org_id: str | int | None,
     imported_fields: list | None = None,
+    param_specs: list | None = None,
+    resolved_params: dict | None = None,
 ) -> PreviewResult:
+    """先转换完整原表，再套用声明参数。参数不进入查询。"""
     safe_limit = min(max(int(limit or 100), 1), MAX_EXCEL_ROWS)
     raw_limited = items[:safe_limit]
     raw_fields = imported_fields if isinstance(imported_fields, list) and imported_fields else infer_fields(raw_limited)
     enabled = bool(isinstance(transform_config, dict) and transform_config.get("enabled"))
     if not enabled:
-        return PreviewResult(items=raw_limited, count=len(items), fields=raw_fields)
+        filtered = filter_excel_rows(items, param_specs, resolved_params, transform_enabled=False)
+        limited = filtered[:safe_limit]
+        fields = imported_fields if isinstance(imported_fields, list) and imported_fields else infer_fields(limited)
+        return PreviewResult(items=limited, count=len(filtered), fields=fields)
 
     try:
         transformed = maybe_apply_transform(items, transform_config, org_id=org_id)
     except ConnectorError as exc:
         return PreviewResult(
-            items=raw_limited,
-            count=len(items),
-            fields=raw_fields,
+            items=[],
+            count=0,
+            fields=[],
             raw_items=raw_limited,
             raw_count=len(items),
             raw_fields=raw_fields,
             transform_error={"code": exc.code, "message": exc.message},
         )
 
-    limited_rows = transformed[:safe_limit]
+    try:
+        filtered = filter_excel_rows(transformed, param_specs, resolved_params, transform_enabled=True)
+    except ConnectorError as exc:
+        if exc.code != "excel_filter_field_missing":
+            raise
+        # 查询已经成功。缺筛选列只说明参数套不上去，转换结果仍要留给预览。
+        limited_rows = transformed[:safe_limit]
+        return PreviewResult(
+            items=limited_rows,
+            count=len(transformed),
+            fields=infer_fields(limited_rows),
+            raw_items=raw_limited,
+            raw_count=len(items),
+            raw_fields=raw_fields,
+            filter_error={"code": exc.code, "message": exc.message},
+        )
+
+    limited_rows = filtered[:safe_limit]
     return PreviewResult(
         items=limited_rows,
-        count=len(transformed),
+        count=len(filtered),
         fields=infer_fields(limited_rows),
         raw_items=raw_limited,
         raw_count=len(items),
@@ -114,21 +138,16 @@ class ExcelConnectorExecutor(BaseConnectorExecutor):
         imported_items = query_config.get("imported_items")
         imported_fields = query_config.get("imported_fields")
         effective_transform = transform_config if isinstance(transform_config, dict) else {}
-        enabled = bool(effective_transform.get("enabled"))
 
         if isinstance(imported_items, list):
             items = [item for item in imported_items if isinstance(item, dict)]
-        elif enabled and connection_config.get("file"):
-            # Align with materialize: full row set (+ 10001 probe) then transform, then sample.
+        elif connection_config.get("file"):
+            # 先读完整张表再筛选。nrows 截断会把第 1000 行之后的匹配行丢掉。
             from apps.operation_analysis.services.excel_materialize.row_probe import read_excel_rows_for_materialize
 
-            file_obj = connection_config.get("file")
-            file_size = getattr(file_obj, "size", None)
-            if file_size and file_size > MAX_EXCEL_BYTES:
-                raise ConnectorError(oa_message("messages.excel_too_large", "Excel 文件不能超过 2MB"), code="excel_file_too_large", status_code=400)
             try:
                 items = read_excel_rows_for_materialize(
-                    file_obj,
+                    connection_config.get("file"),
                     sheet_name=query_config.get("sheet_name") or None,
                 )
             except ConnectorError:
@@ -152,10 +171,20 @@ class ExcelConnectorExecutor(BaseConnectorExecutor):
             transform_config=effective_transform,
             org_id=org_id,
             imported_fields=imported_fields if isinstance(imported_fields, list) else None,
+            param_specs=kwargs.get("param_specs"),
+            resolved_params=kwargs.get("resolved_params"),
         )
 
 
-def preview_excel_from_saved_source(datasource, *, transform_config: dict | None, limit: int = 100, org_id=None) -> PreviewResult:
+def preview_excel_from_saved_source(
+    datasource,
+    *,
+    transform_config: dict | None,
+    limit: int = 100,
+    org_id=None,
+    param_specs=None,
+    resolved_params=None,
+) -> PreviewResult:
     """已保存 Excel：用原文件 + 请求内脚本做预览，避免静默返回旧成功槽结果。"""
     from apps.operation_analysis.services.excel_materialize.row_probe import read_excel_rows_for_materialize
 
@@ -164,7 +193,12 @@ def preview_excel_from_saved_source(datasource, *, transform_config: dict | None
         # Fall back to legacy imported_items path via runtime only when no source file.
         from apps.operation_analysis.services.excel_materialize import load_excel_runtime
 
-        payload = load_excel_runtime(datasource, limit=limit)
+        payload = load_excel_runtime(
+            datasource,
+            limit=limit,
+            param_specs=param_specs,
+            resolved_params=resolved_params,
+        )
         return PreviewResult(
             items=payload.get("items", []),
             count=payload.get("count", 0),
@@ -184,4 +218,6 @@ def preview_excel_from_saved_source(datasource, *, transform_config: dict | None
         limit=limit,
         transform_config=transform_config if isinstance(transform_config, dict) else {},
         org_id=org_id if org_id is not None else ((datasource.groups or ["default"])[0] if datasource.groups else "default"),
+        param_specs=param_specs,
+        resolved_params=resolved_params,
     )

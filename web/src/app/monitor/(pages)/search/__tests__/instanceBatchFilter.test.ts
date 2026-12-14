@@ -1,0 +1,31 @@
+import { describe, expect, it } from 'vitest';
+
+import {
+  getInstanceSelectLabel,
+  getInstanceSelectTooltip,
+  matchInstanceBatchFilter,
+  matchInstanceSelectOption,
+} from '../searchQueryLogic';
+
+const pod = {
+  instance_id: 'inst-9001',
+  instance_name: 'coredns-7db6d8ff4-abcde',
+  instance_id_values: ['cluster-1', 'checkout-app', 'coredns-7db6d8ff4-abcde'],
+};
+
+describe('批量选择筛选已加载实例', () => {
+  it('命中身份路径中的应用名、Pod 名和实例 id，不命中无关词', () => {
+    expect(
+      matchInstanceSelectOption('checkout-app', {
+        label: getInstanceSelectLabel(pod),
+        title: getInstanceSelectTooltip(pod),
+        value: pod.instance_id,
+      })
+    ).toBe(false);
+
+    expect(matchInstanceBatchFilter('checkout-app', pod)).toBe(true);
+    expect(matchInstanceBatchFilter('coredns-7db6d8ff4-abcde', pod)).toBe(true);
+    expect(matchInstanceBatchFilter('inst-9001', pod)).toBe(true);
+    expect(matchInstanceBatchFilter('redis', pod)).toBe(false);
+  });
+});

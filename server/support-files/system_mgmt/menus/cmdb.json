@@ -26,6 +26,7 @@
             "Add",
             "Edit",
             "Delete",
+            "Export",
             "Add Associate",
             "Delete Associate"
           ]
@@ -52,6 +53,11 @@
             "Edit Group",
             "Delete Group"
           ]
+        },
+        {
+          "id": "owner_handover",
+          "name": "Owner Handover",
+          "operation": ["View", "Execute"]
         },
         {
         "id": "auto_collection",

@@ -86,6 +86,7 @@ func NewRedisClient(cfg Config) (*redis.Client, error) {
 	if err != nil {
 		return nil, err
 	}
+	applyAdmissionRedisTimeouts(options)
 	return redis.NewClient(options), nil
 }
 
@@ -158,6 +159,16 @@ func redisOptions(cfg Config) (*redis.Options, error) {
 	}
 	options.Password = password
 	return options, nil
+}
+
+func applyAdmissionRedisTimeouts(options *redis.Options) {
+	// The client default read timeout is 3s and then retries, which both
+	// drops a sampled replay before the export queue and can re-run a
+	// budget script whose reply was merely late.
+	options.DialTimeout = 8 * time.Second
+	options.ReadTimeout = 8 * time.Second
+	options.WriteTimeout = 8 * time.Second
+	options.MaxRetries = -1
 }
 
 func (admission *Admission) Start(ctx context.Context) error {

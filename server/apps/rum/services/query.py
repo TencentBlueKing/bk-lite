@@ -75,7 +75,14 @@ def empty_view_list(*, mode: str = "route", reason: str | None = None) -> dict:
     return _degrade(
         {
             "mode": mode or "route",
-            "summary": {"lcpP75": 0, "inpP75": 0, "clsP75": 0},
+            "summary": {
+                "lcpP75": None,
+                "inpP75": None,
+                "clsP75": None,
+                "lcpSamples": 0,
+                "inpSamples": 0,
+                "clsSamples": 0,
+            },
             "releases": [],
             "rows": [],
         },
@@ -104,6 +111,20 @@ def apply_degradation(page: dict, reason: str | None) -> dict:
     elif reason == "analytics":
         page["analyticsUnavailable"] = True
         page.pop("controlUnavailable", None)
+    return page
+
+
+def stamp_pipeline_flags(page: dict, *, control: bool = False, analytics: bool = False) -> dict:
+    """Set pipeline flags without clearing the other one.
+
+    Single-reason empty helpers keep using exclusive ``apply_degradation``.
+    List reads that observed both planes call this so neither flag is dropped.
+    """
+
+    if control:
+        page["controlUnavailable"] = True
+    if analytics:
+        page["analyticsUnavailable"] = True
     return page
 
 

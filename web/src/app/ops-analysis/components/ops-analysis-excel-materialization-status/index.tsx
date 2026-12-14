@@ -36,7 +36,7 @@ function resolveFailedHint(
     return t("dataSource.excelStatus.failedHintReupload");
   }
   if (code.includes("transform") || code.includes("runner")) {
-    return t("dataSource.excelStatus.failedHintRunner");
+    return t("dataSource.excelStatus.failedHintQuery");
   }
   if (code.includes("internal") || code.includes("storage") || !state.error_summary) {
     return t("dataSource.excelStatus.failedHintGeneric");

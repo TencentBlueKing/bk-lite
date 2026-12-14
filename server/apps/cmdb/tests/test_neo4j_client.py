@@ -380,6 +380,32 @@ def test_batch_update_node_property_values_empty_list_skips_query():
     assert c.session.calls == []
 
 
+def test_batch_set_node_properties_writes_different_values_in_one_query():
+    c = _client()
+    rows = [
+        {"id": 11, "properties": {"operator": [4], "operator_display": "李四(lisi)"}},
+        {"id": 12, "properties": {"operator": [4, 5], "operator_display": "李四(lisi), 王五(wangwu)"}},
+    ]
+
+    updated = c.batch_set_node_properties("instance", rows)
+
+    assert len(c.session.calls) == 1
+    assert "UNWIND $rows AS row" in c.session.last_query
+    assert "id(n) = row.id" in c.session.last_query
+    assert "SET n.operator = row.operator, n.operator_display = row.operator_display" in c.session.last_query
+    assert c.session.last_params["rows"][0]["operator"] == [4]
+    assert c.session.last_params["rows"][1]["operator"] == [4, 5]
+    assert updated == []
+
+
+def test_batch_set_node_properties_rejects_invalid_field():
+    c = _client()
+
+    with pytest.raises(BaseAppException):
+        c.batch_set_node_properties("instance", [{"id": 1, "properties": {"bad-field": [1]}}])
+    assert c.session.calls == []
+
+
 def test_batch_update_node_property_values_rejects_invalid_field():
     c = _client()
 
@@ -443,7 +469,7 @@ def test_create_node():
 
 
 def test_full_text_stats_groups_by_model(monkeypatch):
-    monkeypatch.setattr("apps.cmdb.graph.neo4j.ExcludeFieldsCache.get_exclude_fields", lambda: ["organization"])
+    monkeypatch.setattr("apps.cmdb.graph.neo4j.ExcludeFieldsCache.get_exclude_fields", lambda: ["host|organization"])
     c = _client([{"model_id": "host", "count": 3}, {"model_id": "switch", "count": 2}])
     out = c.full_text_stats("fusion-collector-default")
     assert out == {
@@ -457,7 +483,27 @@ def test_full_text_stats_groups_by_model(monkeypatch):
     assert "fusion-collector-default" not in query
     assert params["search_term"] == "fusion-collector-default"
     assert "CONTAINS" in query
-    assert "organization" in query
+    assert "n.model_id + '|' + key" in query
+    assert "NOT (" in query
+    assert "IN $fulltext_exclude_tokens" in query
+    assert "none(" not in query
+    assert params["fulltext_exclude_tokens"] == ["host|organization"]
+
+
+def test_full_text_skips_list_and_map_before_tostring(monkeypatch):
+    monkeypatch.setattr("apps.cmdb.graph.neo4j.ExcludeFieldsCache.get_exclude_fields", lambda: ["host|organization"])
+    c = _client([])
+    c.full_text_stats("h")
+    query, _params = c.session.calls[0]
+    assert "toString(CASE WHEN n[key] IS :: LIST OR n[key] IS :: MAP THEN NULL ELSE n[key] END)" in query
+    assert "toString(n[key])" not in query
+
+    node = FakeNode(1, ["instance"], {"inst_name": "h1", "model_id": "docker"})
+    listed = _client([(node,)])
+    listed.full_text("h1")
+    full_query, _ = listed.session.calls[0]
+    assert "n[key] IS :: LIST" in full_query
+    assert "THEN NULL ELSE n[key] END" in full_query
 
 
 def test_full_text_stats_merges_permission_params(monkeypatch):
@@ -475,11 +521,11 @@ def test_full_text_stats_merges_permission_params(monkeypatch):
     assert "n.organization IN $org1" in query
     assert params["org1"] == [1]
     assert params["created_by"] == "alice"
-    assert "toString(n[key]) = $search_term" in query
+    assert "toString(CASE WHEN n[key] IS :: LIST OR n[key] IS :: MAP THEN NULL ELSE n[key] END) = $search_term" in query
 
 
 def test_full_text_accepts_inst_name_and_permission_params(monkeypatch):
-    monkeypatch.setattr("apps.cmdb.graph.neo4j.ExcludeFieldsCache.get_exclude_fields", lambda: ["organization"])
+    monkeypatch.setattr("apps.cmdb.graph.neo4j.ExcludeFieldsCache.get_exclude_fields", lambda: ["host|organization"])
     node = FakeNode(1, ["instance"], {"inst_name": "nginx-80", "model_id": "nginx"})
     c = _client([(node,)])
     out = c.full_text(
@@ -496,7 +542,7 @@ def test_full_text_accepts_inst_name_and_permission_params(monkeypatch):
     assert params["list1"] == [1]
     assert params["search_term"] == "nginx"
     assert "CONTAINS" in query
-    assert "organization" in query
+    assert params["fulltext_exclude_tokens"] == ["host|organization"]
 
 
 def test_full_text_by_model_paginates(monkeypatch):
@@ -519,6 +565,19 @@ def test_full_text_by_model_paginates(monkeypatch):
     assert data_params["search_term"] == "h1"
     assert "SKIP 0 LIMIT 10" in data_query
     assert "n.model_id = $model_id" in count_query
+
+
+def test_full_text_by_model_skips_count_when_disabled(monkeypatch):
+    monkeypatch.setattr("apps.cmdb.graph.neo4j.ExcludeFieldsCache.get_exclude_fields", lambda: [])
+    node = FakeNode(1, ["instance"], {"inst_name": "h1", "model_id": "host"})
+    c = _client([(node,)])
+    out = c.full_text_by_model("h1", "host", page=1, page_size=10, include_count=False)
+    assert "total" not in out
+    assert out["data"][0]["inst_name"] == "h1"
+    assert len(c.session.calls) == 1
+    data_query, _params = c.session.calls[0]
+    assert "COUNT(n)" not in data_query
+    assert "SKIP 0 LIMIT 10" in data_query
 
 
 @pytest.mark.parametrize(

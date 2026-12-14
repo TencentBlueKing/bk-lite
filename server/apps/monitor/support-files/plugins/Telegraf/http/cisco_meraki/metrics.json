@@ -1,6 +1,7 @@
 {
   "plugin": "Cisco Meraki",
   "plugin_desc": "Collect Cisco Meraki organization, device, wireless AP, switch, and MX metrics from Dashboard API v1 with one organization API key.",
+  "support_collect_detect": true,
   "collector": "Telegraf",
   "collect_type": "http",
   "status_query": "any({instance_type='cisco_meraki', collect_type='http'}) by (instance_id)",

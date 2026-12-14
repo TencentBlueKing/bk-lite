@@ -5,7 +5,6 @@ from apps.core.fields import S3JSONField
 from apps.core.models.maintainer_info import MaintainerInfo
 from apps.core.models.time_info import TimeInfo
 from apps.mlops.constants import DatasetReleaseStatus, TrainJobStatus
-from apps.mlops.models.data_points_features_info import DataPointFeaturesInfo
 from apps.mlops.models.mixins import TrainDataFileCleanupMixin, TrainJobConfigSyncMixin
 
 
@@ -59,17 +58,11 @@ class LogClusteringTrainData(TrainDataFileCleanupMixin, MaintainerInfo, TimeInfo
         help_text="存储在MinIO中的训练数据元信息文件路径",
     )
 
-    is_train_data = models.BooleanField(
-        default=False, verbose_name="是否为训练数据", help_text="是否为训练数据"
-    )
+    is_train_data = models.BooleanField(default=False, verbose_name="是否为训练数据", help_text="是否为训练数据")
 
-    is_val_data = models.BooleanField(
-        default=False, verbose_name="是否为验证数据", help_text="是否为验证数据"
-    )
+    is_val_data = models.BooleanField(default=False, verbose_name="是否为验证数据", help_text="是否为验证数据")
 
-    is_test_data = models.BooleanField(
-        default=False, verbose_name="是否为测试数据", help_text="是否为测试数据"
-    )
+    is_test_data = models.BooleanField(default=False, verbose_name="是否为测试数据", help_text="是否为测试数据")
 
     class Meta:
         verbose_name = "日志聚类训练数据"
@@ -82,13 +75,9 @@ class LogClusteringTrainData(TrainDataFileCleanupMixin, MaintainerInfo, TimeInfo
 class LogClusteringDatasetRelease(MaintainerInfo, TimeInfo):
     """日志聚类数据集发布版本"""
 
-    name = models.CharField(
-        max_length=100, verbose_name="发布版本名称", help_text="数据集发布版本的名称"
-    )
+    name = models.CharField(max_length=100, verbose_name="发布版本名称", help_text="数据集发布版本的名称")
 
-    description = models.TextField(
-        blank=True, null=True, verbose_name="版本描述", help_text="发布版本的详细描述"
-    )
+    description = models.TextField(blank=True, null=True, verbose_name="版本描述", help_text="发布版本的详细描述")
 
     dataset = models.ForeignKey(
         LogClusteringDataset,
@@ -98,9 +87,7 @@ class LogClusteringDatasetRelease(MaintainerInfo, TimeInfo):
         help_text="关联的数据集",
     )
 
-    version = models.CharField(
-        max_length=50, verbose_name="版本号", help_text="数据集版本号，如 v1.0.0"
-    )
+    version = models.CharField(max_length=50, verbose_name="版本号", help_text="数据集版本号，如 v1.0.0")
 
     dataset_file = models.FileField(
         verbose_name="数据集压缩包",
@@ -109,9 +96,7 @@ class LogClusteringDatasetRelease(MaintainerInfo, TimeInfo):
         help_text="存储在MinIO中的数据集ZIP压缩包",
     )
 
-    file_size = models.BigIntegerField(
-        verbose_name="文件大小", help_text="压缩包文件大小（字节）", default=0
-    )
+    file_size = models.BigIntegerField(verbose_name="文件大小", help_text="压缩包文件大小（字节）", default=0)
 
     status = models.CharField(
         max_length=20,
@@ -193,9 +178,8 @@ class LogClusteringTrainJob(TrainJobConfigSyncMixin, MaintainerInfo, TimeInfo):
         help_text="MinIO 中的 JSON 文件备份",
     )
 
-    max_evals = models.IntegerField(
-        default=200, verbose_name="最大评估次数", help_text="超参数优化的最大评估次数"
-    )
+    max_evals = models.IntegerField(default=200, verbose_name="最大评估次数", help_text="超参数优化的最大评估次数")
+    is_builtin = models.BooleanField(default=False, verbose_name="内置记录")
 
     class Meta:
         verbose_name = "日志聚类训练任务"
@@ -255,6 +239,7 @@ class LogClusteringServing(MaintainerInfo, TimeInfo):
         verbose_name="容器状态信息",
         help_text="webhookd 返回的容器实时状态，格式：{status, id, state, port, detail, ...}",
     )
+    is_builtin = models.BooleanField(default=False, verbose_name="内置记录")
 
     class Meta:
         verbose_name = "日志聚类服务"

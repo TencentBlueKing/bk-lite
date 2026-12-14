@@ -95,6 +95,8 @@ uv run python manage.py run_workflow_live_acceptance \
   --report-path ../outputs/workflow-live-acceptance.json
 ```
 
+报告写在仓库根目录 `outputs/`。该目录已加入 `.gitignore`，验收 JSON 只留本机，不要提交。
+
 依赖缺失（例如作业平台无 responders、通知渠道未配置）时场景会标记 `FAILED` 并保留原始错误，命令以非零退出码结束。
 
 Wiki Markdown/OKF 导入 ZIP 上限 200MB、解压合计 400MB。反向代理（Nginx `client_max_body_size`、Next `/api/proxy` 等）须放行 ≥200MB 请求体，否则浏览器到 Django 的上传会在应用校验前被截断。
@@ -225,4 +227,4 @@ Celery Beat 静态任务对账使用 `CELERY_BEAT_SCHEDULE_RECONCILE_MODE`，代
 
 ### Celery 工作负载隔离
 
-默认任务按 critical、notification、state、background 四池独立运行，critical/notification/state 默认 MIN=1、MAX=2，background 默认 MIN=1、MAX=4；保留 OpsPilot、报表渲染和补丁维护专用消费者及上游 prefork 超时/回收行为。旧 CELERY_CONCURRENCY 仅提示废弃并忽略；各池范围可通过环境变量覆盖。CELERY_TOTAL_CONCURRENCY_LIMIT 默认15，四池MAX和既有专用并发（含所有副本/升级重叠）仍须满足该预算。作业执行、定时任务、回调和完成副作用仍进入 `job` 队列，由 `make job-celery` 或容器内 `job_celery` 消费，不进入上述四池。配置、只读巡检与回滚见[运行手册](docs/celery-runtime-runbook.md)，当前准确任务名见[182项清单](docs/celery-current-task-inventory.md)。
+默认任务按 critical、notification、state、background 四池独立运行，critical/notification/state 默认 MIN=1、MAX=2，background 默认 MIN=1、MAX=4；保留 OpsPilot、报表渲染和补丁维护专用消费者及上游 prefork 超时/回收行为。旧 CELERY_CONCURRENCY 仅提示废弃并忽略；各池范围可通过环境变量覆盖。CELERY_TOTAL_CONCURRENCY_LIMIT 默认15，四池MAX和既有专用并发（含所有副本/升级重叠）仍须满足该预算。作业执行、定时任务、回调和完成副作用仍进入 `job` 队列，由 `make job-celery` 或容器内 `job_celery` 消费，不进入上述四池。配置、只读巡检与回滚见[运行手册](docs/operations/celery-runtime-runbook.md)，当前准确任务名见[182项清单](docs/reviews/celery-workload-isolation/celery-current-task-inventory.md)。

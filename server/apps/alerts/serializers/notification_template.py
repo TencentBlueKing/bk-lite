@@ -15,6 +15,7 @@ SUPPORTED_CHANNEL_TYPES = {
     "enterprise_wechat_bot",
     "dingtalk_bot",
     "feishu_bot",
+    "teams_bot",
     "custom_webhook",
     "nats",
     "im_notification",

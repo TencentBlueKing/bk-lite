@@ -7,6 +7,7 @@ import os
 import time
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -147,6 +148,52 @@ def test_begin_ppt_run_sweeps_expired_tmp(tmp_path, monkeypatch):
     discard_ppt_run(request)
 
 
+def test_gif_request_does_not_enter_ppt_workspace(monkeypatch):
+    node = SkillSandboxMixin()
+    monkeypatch.setattr(SkillSandboxMixin, "_load_skill_package_runtime_params", lambda self, graph_request, packages: ({}, []))
+    monkeypatch.setattr("apps.opspilot.services.python_sandbox.provisioning.materialize_local_skill", lambda package, sandbox: None)
+    request = SimpleNamespace(user_message="请用 Slack GIF 技能做一张表情动图", extra_config={}, thread_id="")
+    packages = [
+        {"package_id": "ppt-master", "name": "ppt-master"},
+        {"package_id": "slack-gif", "name": "slack-gif-creator"},
+    ]
+    backend, sources, _ = node._build_skill_backend_and_sources(request, packages=packages, sandbox=MagicMock(workspace="/tmp/opspilot-test"))
+    assert sources == ["/skills/"]
+    assert backend._ppt_workspace == ""
+
+
+def test_question_uses_external_package_before_builtin_ppt(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPSPILOT_PPT_TMP_ROOT", str(tmp_path / "runs"))
+    gif = {"package_id": "slack-gif", "name": "Slack GIF", "triggers": ["gif"], "skill_markdown": "# gif\n"}
+    ppt = {"package_id": "ppt-master", "name": "ppt-master", "triggers": ["ppt", "幻灯片"], "skill_markdown": "# ppt\n"}
+    node = SkillSandboxMixin()
+    monkeypatch.setattr(SkillSandboxMixin, "_load_skill_package_runtime_params", lambda self, graph_request, packages: ({}, []))
+    monkeypatch.setattr("apps.opspilot.services.python_sandbox.provisioning.materialize_local_skill", lambda package, sandbox: None)
+
+    drawing = SimpleNamespace(
+        user_message="画一个从左滚到右的圆",
+        extra_config={"enabled_skill_packages": [ppt, gif], "matched_skill_packages": [ppt, gif]},
+        thread_id="",
+    )
+    resolved = node._resolve_skill_packages(drawing)
+    assert [item["package_id"] for item in resolved] == ["slack-gif"]
+    backend, _, _ = node._build_skill_backend_and_sources(drawing, packages=resolved, sandbox=MagicMock(workspace="/tmp/opspilot-test"))
+    assert backend._ppt_workspace == ""
+
+    slides = SimpleNamespace(
+        user_message="做一份 PPT",
+        extra_config={"enabled_skill_packages": [ppt, gif], "matched_skill_packages": [ppt, gif]},
+        thread_id="",
+    )
+    resolved_slides = node._resolve_skill_packages(slides)
+    assert [item["package_id"] for item in resolved_slides] == ["ppt-master"]
+    try:
+        backend, _, _ = node._build_skill_backend_and_sources(slides, packages=resolved_slides, sandbox=MagicMock(workspace="/tmp/opspilot-test"))
+        assert Path(backend._ppt_workspace).is_dir()
+    finally:
+        discard_ppt_run(slides)
+
+
 def test_confirmation_materializes_and_binds_ppt_workspace(tmp_path, monkeypatch):
     monkeypatch.setenv("OPSPILOT_PPT_TMP_ROOT", str(tmp_path / "runs"))
     ppt_pkg = {"package_id": "ppt-master", "name": "ppt-master", "skill_markdown": "# PPT Master\n"}
@@ -173,7 +220,7 @@ def test_confirmation_materializes_and_binds_ppt_workspace(tmp_path, monkeypatch
     monkeypatch.setattr("apps.opspilot.services.python_sandbox.provisioning.materialize_local_skill", materialize)
     backend, sources, sandbox_dir = node._build_skill_backend_and_sources(request, sandbox=sandbox)
     try:
-        assert sources == [sandbox.workspace + "/skills/"]
+        assert sources == ["/skills/"]
         assert backend.sandbox is sandbox
         assert Path(backend._ppt_workspace).is_dir()
         assert not (Path(sandbox_dir) / "ppt-workspace").is_symlink()

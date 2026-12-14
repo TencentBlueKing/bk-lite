@@ -10,6 +10,7 @@ import RumIconAction from '@/app/rum/components/rum-icon-action';
 import RumListToolbar from '@/app/rum/components/rum-list-toolbar';
 import { RumSingleWorkbench } from '@/app/rum/components/rum-dual-workbench';
 import RumPermission from '@/app/rum/components/rum-permission';
+import { RumDegradedEmpty } from '@/app/rum/components/pipeline-degraded';
 import { RumTableSkeleton, rumSkeletonColumns } from '@/app/rum/components/rum-skeleton';
 import { useRumSearchParams } from '@/app/rum/lib/search-params';
 import { useRumAuthedEffect } from '@/app/rum/lib/use-authed-effect';
@@ -48,14 +49,17 @@ export default function RumMonitorsPage() {
   const [selectedApp, setSelectedApp] = useState(appFromUrl);
   const [query, setQuery] = useState('');
   const [pending, setPending] = useState(true);
+  const [listFailed, setListFailed] = useState(false);
   const [acting, setActing] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setPending(true);
     try {
       setItems(await listMonitors());
+      setListFailed(false);
     } catch {
       setItems([]);
+      setListFailed(true);
     } finally {
       setPending(false);
     }
@@ -67,10 +71,16 @@ export default function RumMonitorsPage() {
       setPending(true);
       void listMonitors()
         .then((next) => {
-          if (!isCancelled()) setItems(next);
+          if (!isCancelled()) {
+            setItems(next);
+            setListFailed(false);
+          }
         })
         .catch(() => {
-          if (!isCancelled()) setItems([]);
+          if (!isCancelled()) {
+            setItems([]);
+            setListFailed(true);
+          }
         })
         .finally(() => {
           if (!isCancelled()) setPending(false);
@@ -398,7 +408,9 @@ export default function RumMonitorsPage() {
               dataSource={table.rows}
               columns={columns}
               locale={{
-                emptyText: (
+                emptyText: listFailed ? (
+                  <RumDegradedEmpty reason="analytics" />
+                ) : (
                   <Empty
                     description={
                       <div className="flex flex-col gap-1">

@@ -88,6 +88,10 @@ export const useModelApi = () => {
   const setAssociationContextLink = (modelAsstId: string, contextLink: 'follow' | 'include' | 'exclude') =>
     put(`/cmdb/api/model/association/${modelAsstId}/context_link/`, { context_link: contextLink });
 
+  const setAssociationQuickFilter = (modelAsstId: string, quickFilter: boolean) =>
+    put(`/cmdb/api/model/association/${modelAsstId}/quick_filter/`, { quick_filter: quickFilter });
+
+
   const getModelIslandCounts = (modelId: string) =>
     get(`/cmdb/api/model/${modelId}/island_counts/`);
 
@@ -100,6 +104,7 @@ export const useModelApi = () => {
     match_pairs: Array<{
       src_field_id: string;
       dst_field_id: string;
+      dst_tag_key?: string;
     }>;
   }) => post(`/cmdb/api/model/${modelId}/auto_association_rules/`, params);
 
@@ -108,6 +113,7 @@ export const useModelApi = () => {
     match_pairs: Array<{
       src_field_id: string;
       dst_field_id: string;
+      dst_tag_key?: string;
     }>;
   }) => put(`/cmdb/api/model/${modelId}/auto_association_rules/${modelAsstId}/${ruleId}/`, params);
 
@@ -282,6 +288,7 @@ export const useModelApi = () => {
     deleteModelDuplicateRule,
     setModelAssociationRequired,
     setAssociationContextLink,
+    setAssociationQuickFilter,
     getModelIslandCounts,
     getModelAutoAssociationRules,
     createModelAutoAssociationRule,

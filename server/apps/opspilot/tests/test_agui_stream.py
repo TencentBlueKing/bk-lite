@@ -122,6 +122,28 @@ def test_late_tool_events_keep_the_step_that_ran_them():
     assert results[1]["toolCallId"] == "call-monitor"
 
 
+@pytest.mark.parametrize("from_runtime", [True, False])
+def test_job_receipt_uses_the_same_display_id_as_the_tool_result(monkeypatch, from_runtime):
+    receipt = {"task_id": 73, "status": "成功"}
+    monkeypatch.setattr("apps.opspilot.services.job_tool_service.latest_display_payload", lambda task_id: receipt if task_id == 73 else None)
+    graph = _FakeBasicGraph([])
+    encoder = EventEncoder()
+    event = {"name": "job_mgmt_run_custom", "run_id": "runtime-job", "metadata": {"opspilot_step_index": 2}}
+    calls: dict = {}
+    start = graph._handle_tool_start_event(event, {"input": {}}, encoder, None, calls)
+    start_id = _parse_sse_payloads(start)[0]["toolCallId"]
+    result = ToolMessage(content="已完成", artifact={"task_id": 73}, tool_call_id="model-job", name=event["name"])
+
+    if from_runtime:
+        events = graph._handle_tool_end_event(event, {"output": result}, encoder, calls)
+    else:
+        events, _, _ = graph._emit_tool_result_events_from_messages([result], encoder, calls)
+
+    payloads = _parse_sse_payloads(events)
+    assert next(event for event in payloads if event["type"] == "TOOL_CALL_RESULT")["toolCallId"] == start_id
+    assert next(event for event in payloads if event.get("name") == "job_script_output")["value"] == {**receipt, "tool_call_id": start_id}
+
+
 def test_replayed_choice_marker_is_not_shown_as_a_tool_call():
     graph = _FakeBasicGraph([])
     backfill, _, _ = graph._emit_tool_result_events_from_messages(
@@ -2202,6 +2224,60 @@ def test_agui_stream_hides_planned_step_text_but_keeps_tools(monkeypatch):
     tool_results = [p for p in payloads if p["type"] == "TOOL_CALL_RESULT"]
     assert len(tool_results) == 1
     assert tool_results[0]["content"] == '[{"name":"calico"}]'
+
+
+def test_ppt_final_notice_replaces_late_page_inventory(monkeypatch):
+    """隐藏开关关掉之后，晚到的页面清单不能盖住导出结果。"""
+
+    async def _never_interrupted(_execution_id):
+        return False
+
+    monkeypatch.setattr(
+        "apps.opspilot.metis.llm.chain.graph.is_interrupt_requested_async",
+        _never_interrupted,
+    )
+    inventory = "已完成全部 7 页 SVG 的编写，文件位于 /ppt-workspace/projects/alert-overview/svg_output/"
+    notice = "PPT 已导出，可以下载。"
+
+    class _Compiled:
+        async def astream_events(self, *_args, **kwargs):
+            request = kwargs["config"]["configurable"]["graph_request"]
+            request.extra_config["opspilot_hide_planned_step_text"] = True
+            yield {
+                "event": "on_chat_model_stream",
+                "data": {"chunk": SimpleNamespace(content=inventory, tool_call_chunks=[], additional_kwargs={})},
+            }
+            yield {
+                "event": "on_chain_end",
+                "name": "model",
+                "data": {"output": {"messages": [AIMessage(content=inventory)]}},
+            }
+            request.extra_config["opspilot_hide_planned_step_text"] = False
+            request.extra_config["opspilot_planned_final_text"] = notice
+            yield {
+                "event": "on_chain_end",
+                "name": "model",
+                "data": {"output": {"messages": [AIMessage(content=inventory)]}},
+            }
+            yield {
+                "event": "on_chain_end",
+                "name": "deep_agent",
+                "data": {"output": {"messages": Overwrite([AIMessage(content=notice)])}},
+            }
+
+    class _Graph(BasicGraph):
+        async def compile_graph(self, _request):
+            return _Compiled()
+
+    request = BasicLLMRequest(thread_id="thread-ppt-final", extra_config={"show_think": False})
+
+    async def _collect():
+        return _parse_sse_payloads([line async for line in _Graph().agui_stream(request)])
+
+    payloads = asyncio.run(_collect())
+    text = "".join(str(item.get("delta") or "") for item in payloads if item.get("type") == "TEXT_MESSAGE_CONTENT")
+    assert inventory not in text
+    assert notice in text
 
 
 def _hidden_step_delta(payload):

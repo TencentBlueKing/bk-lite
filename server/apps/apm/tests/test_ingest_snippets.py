@@ -349,6 +349,8 @@ def test_host_snippet_installs_or_bootstraps_the_selected_sdk(language, expected
     assert snippet.environment["OTEL_LOGS_EXPORTER"] == "none"
     if language == "python":
         assert "CPython 3.12 is required" in snippet.code
+    if language in {"cpp", "erlang", "swift"}:
+        assert "要接续浏览器的调用链，需要在 HTTP 入口用该 SDK 的标准接口从请求头提取上下文。" in snippet.code
 
 
 @pytest.mark.parametrize("language", ["python", "nodejs", "java", "go", "dotnet", "php", "ruby", "cpp", "erlang", "swift"])
@@ -656,6 +658,11 @@ def test_go_snippet_is_an_explicit_manual_sdk_guide_with_complete_provider_setup
     assert "resource.WithFromEnv()" in snippet.code
     assert "sdktrace.WithBatcher(exporter)" in snippet.code
     assert "defer tracerProvider.Shutdown" in snippet.code
+    assert "otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator(propagation.TraceContext{}, propagation.Baggage{}))" in snippet.code
+    assert 'import "go.opentelemetry.io/otel/propagation"' in snippet.code
+    main_calls = snippet.code.split("在 main 中加入：", 1)[1].split("net/http 入口", 1)[0]
+    assert "import " not in main_calls
+    assert "otel.SetTracerProvider(tracerProvider)" in main_calls
     assert "Initialize the OpenTelemetry Go SDK" not in snippet.code
     assert subprocess.run(["sh", "-n"], input=snippet.code, text=True, capture_output=True).returncode == 0
 

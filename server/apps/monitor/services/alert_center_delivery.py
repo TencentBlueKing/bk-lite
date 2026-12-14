@@ -138,19 +138,12 @@ def enqueue_alert_center_deliveries(
                 blocking_generation_by_key[key] = row["generation"]
 
         existing_delivery_ids = set(
-            MonitorAlertCenterDelivery.objects.filter(
-                delivery_id__in=[delivery_id for _, _, delivery_id, _ in pending_rows]
-            ).values_list("delivery_id", flat=True)
+            MonitorAlertCenterDelivery.objects.filter(delivery_id__in=[delivery_id for _, _, delivery_id, _ in pending_rows]).values_list(
+                "delivery_id", flat=True
+            )
         )
-        next_generation_by_alert = {
-            alert_id: 0
-            for alert_id in alert_ids
-        }
-        for row in (
-            MonitorAlertCenterDelivery.objects.filter(alert_id__in=alert_ids)
-            .values("alert_id")
-            .annotate(value=Max("generation"))
-        ):
+        next_generation_by_alert = {alert_id: 0 for alert_id in alert_ids}
+        for row in MonitorAlertCenterDelivery.objects.filter(alert_id__in=alert_ids).values("alert_id").annotate(value=Max("generation")):
             next_generation_by_alert[row["alert_id"]] = row["value"] or 0
 
         for alert, channel_id, delivery_id, base_payload in pending_rows:
@@ -170,9 +163,7 @@ def enqueue_alert_center_deliveries(
                 delivery_id=delivery_id,
                 channel_id=channel_id,
                 payload=payload,
-                status=(
-                    MonitorAlertCenterDelivery.Status.FAILED if blocking_generation is not None else MonitorAlertCenterDelivery.Status.PENDING
-                ),
+                status=(MonitorAlertCenterDelivery.Status.FAILED if blocking_generation is not None else MonitorAlertCenterDelivery.Status.PENDING),
                 last_error=(f"blocked by terminal generation {blocking_generation}" if blocking_generation is not None else ""),
             )
             created_ids.append(delivery.id)
@@ -256,6 +247,7 @@ def deliver_alert_center_delivery(record_id):
             record.last_error = record.last_error or "retries exhausted"
             record.save(update_fields=["status", "next_retry_at", "last_error", "updated_at"])
             _fail_blocked_successors(record)
+            _note_delivery_changed(record.alert_id)
             return False
         record.status = record.Status.DELIVERING
         record.attempts += 1
@@ -314,6 +306,8 @@ def deliver_alert_center_delivery(record_id):
                 .exists()
             ):
                 MonitorAlert.objects.filter(id=record.alert_id).update(alert_center_notified=True, alert_center_retry_count=0)
+        if finalized:
+            _note_delivery_changed(record.alert_id)
         return bool(finalized)
 
     terminal = not retryable or claim_generation >= record.max_attempts
@@ -337,7 +331,15 @@ def deliver_alert_center_delivery(record_id):
         if finalized and terminal:
             record.status = MonitorAlertCenterDelivery.Status.FAILED
             _fail_blocked_successors(record)
+    if finalized:
+        _note_delivery_changed(record.alert_id)
     return False
+
+
+def _note_delivery_changed(alert_id):
+    from apps.monitor.services.notice_state import refresh_notice_states
+
+    refresh_notice_states([alert_id])
 
 
 def _fail_blocked_successors(record):

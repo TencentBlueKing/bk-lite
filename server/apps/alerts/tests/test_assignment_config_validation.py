@@ -107,6 +107,7 @@ def test_organization_target_is_normalized_and_clears_legacy_personnel():
         "usernames": [],
         "organization_ids": [group.id],
         "include_children": True,
+        "prefer_alert_owner": False,
     }
 
 

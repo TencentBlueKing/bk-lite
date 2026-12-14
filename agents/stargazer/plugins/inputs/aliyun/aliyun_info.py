@@ -39,6 +39,8 @@ from alibabacloud_nas20170626 import models as nas20170626_models
 from alibabacloud_nas20170626.client import Client as NAS20170626Client
 from alibabacloud_oss20190517 import models as oss_20190517_models
 from alibabacloud_oss20190517.client import Client as Oss20190517Client
+from alibabacloud_polardb20170801 import models as polardb_20170801_models
+from alibabacloud_polardb20170801.client import Client as PolarDB20170801Client
 from alibabacloud_r_kvstore20150101 import models as r_kvstore_20150101_models
 from alibabacloud_r_kvstore20150101.client import Client as R_kvstore20150101Client
 from alibabacloud_rds20140815 import models as rds_20140815_models
@@ -254,6 +256,27 @@ def _put_aliyun_tag(payload, data):
     return payload
 
 
+def _kafka_first(*values, default=0):
+    for value in values:
+        if value is not None and value != "":
+            return value
+    return default
+
+
+def _kafka_is_serverless(data):
+    if data.get("PaidType") in (3, "3"):
+        return True
+    if str(data.get("Series") or "").strip().lower() == "v3":
+        return True
+    return "serverless" in str(data.get("InstanceId") or "").lower()
+
+
+def _kafka_instance_class(data):
+    if _kafka_is_serverless(data):
+        return "serverless"
+    return _kafka_first(data.get("IoMaxSpec"), data.get("SpecType"), default="")
+
+
 class CwAliyun(object):
     """
     阿里云组件类,通过该类创建阿里云的Client实例，调用阿里云api接口
@@ -323,6 +346,20 @@ class CwAliyun(object):
             collection_task_id=self.collection_task_id,
         )
 
+    def _probe_connection(self):
+        return self.__getattr__("get_connection_result").get_connection_result()
+
+    async def probe(self):
+        from core.collection.contracts import AccessProbeResult, AccessProbeStatus
+
+        result = await asyncio.to_thread(self._probe_connection)
+        if isinstance(result, dict) and result.get("result"):
+            return AccessProbeResult(status=AccessProbeStatus.READY)
+        return AccessProbeResult(
+            status=AccessProbeStatus.SERVICE_UNAVAILABLE,
+            error_code="aliyun_connection_failed",
+        )
+
     async def list_all_resources(self, **kwargs):
         manager = self.__getattr__("list_all_resources")
         return await manager.list_all_resources(**kwargs)
@@ -374,6 +411,9 @@ class Aliyun(object):
         rds_config = copy.deepcopy(auth_config)
         rds_config.endpoint = custom_endpoint if custom_endpoint else "rds.aliyuncs.com"
         self.rds_client = Rds20140815Client(rds_config)
+        polardb_config = copy.deepcopy(auth_config)
+        polardb_config.endpoint = custom_endpoint if custom_endpoint else "polardb.aliyuncs.com"
+        self.polardb_client = PolarDB20170801Client(polardb_config)
         kvs_config = copy.deepcopy(auth_config)
         kvs_config.endpoint = custom_endpoint if custom_endpoint else "r-kvstore.aliyuncs.com"
         self.kvs_client = R_kvstore20150101Client(kvs_config)
@@ -1396,6 +1436,34 @@ class Aliyun(object):
             )
             return {"result": False, "message": repr(e)}
 
+    def list_polardb(self):
+        """查询 PolarDB 集群列表。不传 DBType，一次收下 MySQL / PostgreSQL / Oracle 兼容集群。"""
+        describe_db_clusters_request = polardb_20170801_models.DescribeDBClustersRequest()
+        runtime = util_models.RuntimeOptions()
+        describe_db_clusters_request.region_id = self.RegionId
+        describe_db_clusters_request.page_number = 1
+        describe_db_clusters_request.page_size = 100
+        clusters = []
+        try:
+            while True:
+                resp = self.polardb_client.describe_dbclusters_with_options(describe_db_clusters_request, runtime)
+                result = TeaCore.to_map(resp.body) or {}
+                page = (result.get("Items") or {}).get("DBCluster") or []
+                if not page:
+                    break
+                clusters.extend(page)
+                describe_db_clusters_request.page_number += 1
+            return {"result": True, "data": clusters}
+        except Exception as e:
+            logger.exception(
+                "event=aliyun_list_polardb_failed host=%s region=%s task_id=%s error_type=%s",
+                self.custom_endpoint,
+                self.RegionId,
+                self.collection_task_id,
+                type(e).__name__,
+            )
+            return {"result": False, "message": repr(e)}
+
     def list_redis(self):
         """
         查询redis实例列表
@@ -1469,15 +1537,44 @@ serverless"""
 
     def list_kafka(self):
         """
-        查询kafka实例列表
+        查询kafka实例列表。GetInstanceList 不传 Series 时默认只返回 v2 专享实例，
+        Serverless 在 v3、Confluent 在 confluent，需按系列分别拉取后合并。
         """
-        get_instance_list_request = alikafka_20190916_models.GetInstanceListRequest()
         runtime = util_models.RuntimeOptions()
-        get_instance_list_request.region_id = self.RegionId
+        kafka_instances = []
+        seen_ids = set()
+        last_error = None
+        any_success = False
         try:
-            resp = self.kafka_client.get_instance_list_with_options(get_instance_list_request, runtime)
-            result = TeaCore.to_map(resp.body)
-            kafka_instances = result.get("InstanceList", {}).get("InstanceVO", [])
+            for series in ("v2", "v3", "confluent"):
+                get_instance_list_request = alikafka_20190916_models.GetInstanceListRequest()
+                get_instance_list_request.region_id = self.RegionId
+                get_instance_list_request.series = series
+                try:
+                    resp = self.kafka_client.get_instance_list_with_options(get_instance_list_request, runtime)
+                    result = TeaCore.to_map(resp.body) or {}
+                    instances = result.get("InstanceList", {}).get("InstanceVO", []) or []
+                    for instance in instances:
+                        instance_id = instance.get("InstanceId")
+                        if instance_id and instance_id in seen_ids:
+                            continue
+                        if instance_id:
+                            seen_ids.add(instance_id)
+                        kafka_instances.append(instance)
+                    any_success = True
+                except Exception as error:
+                    last_error = error
+                    logger.warning(
+                        "event=aliyun_list_kafka_series_failed host=%s region=%s task_id=%s series=%s error_type=%s",
+                        self.custom_endpoint,
+                        self.RegionId,
+                        self.collection_task_id,
+                        series,
+                        type(error).__name__,
+                        exc_info=True,
+                    )
+            if not any_success:
+                return {"result": False, "message": repr(last_error)}
             self._overlay_service_tags(kafka_instances, "kafka", "InstanceId")
             return {"result": True, "data": kafka_instances}
         except Exception as e:
@@ -1978,6 +2075,7 @@ serverless"""
                 (self.list_buckets, "aliyun_bucket"),
                 (lambda: self.list_rds(engine="Mysql"), "aliyun_mysql"),
                 (lambda: self.list_rds(engine="PostgreSQL"), "aliyun_pgsql"),
+                (self.list_polardb, "aliyun_polardb"),
                 (self.list_redis, "aliyun_redis"),
                 (self.list_mongodb, "aliyun_mongodb"),
                 (lambda: kafka_result, "aliyun_kafka_inst"),
@@ -2133,6 +2231,38 @@ serverless"""
         return result
 
     @staticmethod
+    def format_aliyun_polardb(data_list):
+        result = []
+        for data in data_list:
+            cluster_id = data.get("DBClusterId")
+            result.append(
+                {
+                    "resource_name": data.get("DBClusterDescription") or cluster_id,
+                    "resource_id": cluster_id,
+                    "region": data.get("RegionId", ""),
+                    "zone": data.get("ZoneId", ""),
+                    "vpc": data.get("VpcId", ""),
+                    "engine": data.get("DBType", ""),
+                    "version": data.get("DBVersion", ""),
+                    "status": data.get("DBClusterStatus", ""),
+                    "class": _kafka_first(data.get("DBNodeClass"), default=""),
+                    "node_count": int(_kafka_first(data.get("DBNodeNumber"))),
+                    "cpu": int(_kafka_first(data.get("CpuCores"))),
+                    "memory_mb": int(_kafka_first(data.get("MemorySize"))),
+                    "storage_type": data.get("StorageType", ""),
+                    "storage_gb": int(_kafka_first(data.get("StorageSpace"))),
+                    "network_type": data.get("DBClusterNetworkType", ""),
+                    "lock_mode": data.get("LockMode", ""),
+                    "charge_type": data.get("PayType", ""),
+                    "serverless_type": _kafka_first(data.get("ServerlessType"), default=""),
+                    "create_time": utc_to_dts(data.get("CreateTime")),
+                    "expire_time": utc_to_dts(data.get("ExpireTime")),
+                }
+            )
+            _put_aliyun_tag(result[-1], data)
+        return result
+
+    @staticmethod
     def format_aliyun_redis(data_list):
         result = []
         for data in data_list:
@@ -2200,6 +2330,7 @@ serverless"""
                 if created_at is not None
                 else ""
             )
+            serverless = _kafka_is_serverless(data)
             result.append(
                 {
                     "resource_name": data.get("Name") or data.get("InstanceId"),
@@ -2208,14 +2339,20 @@ serverless"""
                     "zone": data.get("ZoneId"),
                     "vpc": data.get("VpcId"),
                     "status": data.get("ViewInstanceStatusCode", data.get("ServiceStatus")),
-                    "class": data.get("IoMaxSpec", ""),
-                    "storage_gb": data.get("DiskSize", ""),
+                    "class": _kafka_instance_class(data),
+                    "storage_gb": _kafka_first(data.get("DiskSize")),
                     "storage_type": data.get("DiskType", ""),
-                    "msg_retain": data.get("MsgRetain"),
-                    "topoc_num": data.get("TopicNumLimit", ""),
-                    "io_max_read": data.get("IoMaxRead", ""),
-                    "io_max_write": data.get("IoMaxWrite", ""),
-                    "charge_type": data.get("PaidType", ""),
+                    "msg_retain": _kafka_first(data.get("MsgRetain")),
+                    "topoc_num": _kafka_first(data.get("TopicNumLimit")),
+                    "io_max_read": _kafka_first(
+                        data.get("ReservedSubscribeCapacity") if serverless else None,
+                        data.get("IoMaxRead"),
+                    ),
+                    "io_max_write": _kafka_first(
+                        data.get("ReservedPublishCapacity") if serverless else None,
+                        data.get("IoMaxWrite"),
+                    ),
+                    "charge_type": _kafka_first(data.get("PaidType"), default=""),
                     "create_time": create_time,
                 }
             )
@@ -2251,6 +2388,7 @@ serverless"""
             "aliyun_bucket": self.format_bucket_data,
             "aliyun_mysql": self.format_aliyun_mysql,
             "aliyun_pgsql": self.format_aliyun_pgsql,
+            "aliyun_polardb": self.format_aliyun_polardb,
             "aliyun_mongodb": self.format_aliyun_mongodb,
             "aliyun_redis": self.format_aliyun_redis,
             "aliyun_clb": self.format_aliyun_clb,

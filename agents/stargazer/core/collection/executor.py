@@ -112,6 +112,12 @@ class TargetCollectionExecutor:
             metrics=self._metrics,
         )
 
+    async def execute_access_check(self, request: CollectionRequest, lease: RunLease):
+        """复用单目标预检和 probe。每完成一个目标产出该目标的行。"""
+        for target in request.targets:
+            result = await self._target_attempt_runner.run(request, target, lease)
+            yield tuple(result.access_rows)
+
     # fmt: off
     async def execute(  # noqa: C901
         self, request: CollectionRequest, lease: RunLease
@@ -370,11 +376,16 @@ class TargetCollectionExecutor:
             report.publish_failure_codes,
             report.publish_failure_samples,
         )
-        from core.collection.round_complete import publish_round_complete_marker, round_complete_skip_reason
+        from core.collection.round_complete import is_complete_round, publish_round_complete_marker, round_complete_skip_reason
 
         marker_skip_reason = round_complete_skip_reason(request, summary)
         if marker_skip_reason is None:
-            marker_published = await publish_round_complete_marker(request, round_ts)
+            marker_published = await publish_round_complete_marker(
+                request,
+                round_ts,
+                extra_labels={"round_key": lease.attempt_id},
+                snapshot_complete=is_complete_round(summary),
+            )
             summary = replace(
                 summary,
                 round_complete_marker_published=int(marker_published),

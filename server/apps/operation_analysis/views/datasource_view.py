@@ -47,6 +47,7 @@ from apps.operation_analysis.serializers.datasource_serializers import (
 )
 from apps.operation_analysis.services.data_connection import ConnectionResolveError, resolve_datasource_connection
 from apps.operation_analysis.services.datasource_preview import ConnectorError, get_preview_executor
+from apps.operation_analysis.services.option_source_identity import resolve_option_source
 from apps.operation_analysis.services.table_query_list import apply_query_list_to_payload
 from apps.operation_analysis.services.user_messages import oa_message
 from apps.operation_analysis.views.data_connection_view import extract_inline_connection
@@ -54,6 +55,20 @@ from config.drf.pagination import CustomPageNumberPagination
 from config.drf.viewsets import ModelViewSet
 
 RUNTIME_ALLOWED_KEYS = {"namespace_id", "page", "page_size", "query_list", "organization_param"}
+_ONE_HOP_RETIRED_CONDITION_APIS = frozenset(
+    {
+        "cmdb/query_cmdb_one_hop",
+        "cmdb/query_cmdb_one_hop_counts",
+        "cmdb/query_cmdb_one_hop_distribution",
+    }
+)
+_ALERT_INSTANCE_FILTER_RETIRED_APIS = frozenset(
+    {
+        "monitor/query_monitor_alerts",
+        "monitor/query_monitor_alert_counts",
+        "monitor/query_monitor_alert_distribution",
+    }
+)
 
 
 def _normalize_downstream_result(result):
@@ -82,6 +97,15 @@ def _normalize_preview_limit(value):
         raise ValueError(oa_message("messages.limit_must_be_int", "limit 必须是整数"))
 
 
+def _row_limit(params, request):
+    """page_size 只有在已是正整数时才当作返回条数。字符串游标不能拿来截断。"""
+    page_size = params.get("page_size") if isinstance(params, dict) else None
+    if isinstance(page_size, int) and not isinstance(page_size, bool) and page_size > 0:
+        return _normalize_preview_limit(page_size)
+    request_data = request.data if isinstance(getattr(request, "data", None), dict) else {}
+    return _normalize_preview_limit(request_data.get("limit"))
+
+
 def _normalize_preview_config(value):
     if isinstance(value, dict):
         return value
@@ -106,6 +130,19 @@ def _normalize_transform_config_payload(value):
             return {}
         return parsed if isinstance(parsed, dict) else {}
     return {}
+
+
+def _resolve_submitted_transform_config(raw, *, stored, source_type):
+    """`{}` 视为未传，沿用已保存配置。显式 enabled: false 不会被当成省略。"""
+    from apps.operation_analysis.services.transform.config import TransformConfigError, prepare_transform_config
+
+    parsed = _normalize_transform_config_payload(raw)
+    if not parsed:
+        parsed = stored if isinstance(stored, dict) else {}
+    try:
+        return prepare_transform_config(parsed, source_type)
+    except TransformConfigError as exc:
+        raise ValueError(exc.message) from exc
 
 
 def _request_flag_true(data, key: str, *, default: bool = False) -> bool:
@@ -138,6 +175,8 @@ def _execute_inline_preview(
     *,
     transform_config=None,
     org_id=None,
+    param_specs=None,
+    resolved_params=None,
 ):
     executor = get_preview_executor(source_type)
     result = executor.preview(
@@ -146,8 +185,35 @@ def _execute_inline_preview(
         limit=limit,
         transform_config=transform_config,
         org_id=org_id,
+        param_specs=param_specs,
+        resolved_params=resolved_params,
     )
     return result.as_dict()
+
+
+def _param_specs_from_payload(payload, fallback=None):
+    raw = payload.get("params") if isinstance(payload, dict) else None
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except json.JSONDecodeError:
+            raw = None
+    if isinstance(raw, list):
+        return raw
+    return fallback if isinstance(fallback, list) else []
+
+
+def _resolved_declared_params(specs):
+    from types import SimpleNamespace
+
+    declared = {item.get("name") for item in specs or [] if isinstance(item, dict) and isinstance(item.get("name"), str) and item.get("name")}
+    resolved = _resolve_request_params(SimpleNamespace(params=specs or [], rest_api=None), {})
+    return {key: value for key, value in resolved.items() if key in declared}
+
+
+def _preview_param_context(payload, fallback_specs=None):
+    specs = _param_specs_from_payload(payload, fallback_specs)
+    return specs, _resolved_declared_params(specs)
 
 
 def _query_non_nats_source(request, instance, params, current_team):
@@ -157,17 +223,20 @@ def _query_non_nats_source(request, instance, params, current_team):
             executor = get_preview_executor(instance.source_type)
             result = executor.execute(instance.connection_config or {}, params)
             return Response({"data": result.data, "warnings": result.warnings or []})
-        runtime_limit = _normalize_preview_limit(params.get("page_size") or request.data.get("limit"))
+        runtime_limit = _row_limit(params, request)
         if instance.source_type == DataSourceAPIModel.SOURCE_TYPE_EXCEL:
             from apps.operation_analysis.services.excel_materialize import load_excel_runtime
 
-            payload = load_excel_runtime(instance, limit=runtime_limit)
+            payload = load_excel_runtime(
+                instance,
+                limit=runtime_limit,
+                param_specs=instance.params or [],
+                resolved_params=params,
+            )
+            items = payload.get("items", [])
             return Response(
                 {
-                    "data": apply_query_list_to_payload(
-                        payload.get("items", []),
-                        params.get("query_list"),
-                    ),
+                    "data": apply_query_list_to_payload(items, params.get("query_list")),
                     "warnings": payload.get("warnings", []),
                 }
             )
@@ -187,6 +256,8 @@ def _query_non_nats_source(request, instance, params, current_team):
             runtime_limit,
             transform_config=instance.transform_config or {},
             org_id=current_team,
+            param_specs=instance.params or [],
+            resolved_params=params,
         )
     except ConnectionResolveError as exc:
         return _build_error_response(exc.message, exc.status_code, {"code": exc.code})
@@ -469,13 +540,6 @@ def _normalize_param_value(param_name, param_type, raw_value):
     if param_type == "conditionFilter":
         return _normalize_condition_filter(param_name, raw_value)
 
-    if param_type == "order":
-        if raw_value in (None, ""):
-            return raw_value
-        if not isinstance(raw_value, str):
-            raise ValueError(oa_message("messages.param_must_be_string", "参数 {param_name} 必须是字符串", param_name=param_name))
-        return raw_value
-
     return raw_value
 
 
@@ -555,19 +619,6 @@ def _unspecified_host_top_instance_ids(instance, param_name, default_value):
     return getattr(instance, "rest_api", None) == "monitor/get_host_resource_top" and param_name == "instance_ids" and default_value == []
 
 
-_GENERIC_QUERY_REST_APIS = frozenset(
-    {
-        "cmdb/query_cmdb_models",
-        "cmdb/query_cmdb_instances",
-        "cmdb/query_cmdb_one_hop",
-        "monitor/query_monitor_instances",
-        "monitor/query_monitor_metric",
-        "monitor/query_monitor_alerts",
-        "alert/query_alert_center",
-    }
-)
-
-
 def _resolve_request_params(instance, request_data):
     configured_params = instance.params if isinstance(instance.params, list) else []
     allowed_specs = {
@@ -576,15 +627,21 @@ def _resolve_request_params(instance, request_data):
         if isinstance(item, dict) and isinstance(item.get("name"), str) and item.get("name").strip()
     }
 
-    # 趋势数据源不再声明 group_by；剥离残留键，避免「未声明参数」400。
+    # 趋势数据源不再声明 group_by；一跳查询不再声明起点条件和终点条件。
+    # 剥离残留键，避免「未声明参数」400。
     sanitized_request = dict(request_data)
-    if getattr(instance, "rest_api", None) in TREND_GROUP_BY_AUTO_REST_APIS:
+    rest_api = getattr(instance, "rest_api", None)
+    if rest_api in TREND_GROUP_BY_AUTO_REST_APIS:
         sanitized_request.pop("group_by", None)
         allowed_specs.pop("group_by", None)
-    # 一跳关联不再声明排序和方向。顺序固定，走向由起点在关系的哪一侧决定。
-    if getattr(instance, "rest_api", None) == "cmdb/query_cmdb_one_hop":
-        sanitized_request.pop("order", None)
-        sanitized_request.pop("direction", None)
+    if rest_api in _ONE_HOP_RETIRED_CONDITION_APIS:
+        sanitized_request.pop("filters", None)
+        sanitized_request.pop("end_filters", None)
+        allowed_specs.pop("filters", None)
+        allowed_specs.pop("end_filters", None)
+    if rest_api in _ALERT_INSTANCE_FILTER_RETIRED_APIS:
+        sanitized_request.pop("instance_ids", None)
+        allowed_specs.pop("instance_ids", None)
 
     allowed_request_keys = set(allowed_specs.keys()) | RUNTIME_ALLOWED_KEYS
     unknown_keys = sorted(str(key) for key in sanitized_request.keys() if key not in allowed_request_keys)
@@ -601,10 +658,6 @@ def _resolve_request_params(instance, request_data):
             raw_value = default_value
         elif param_name in sanitized_request:
             raw_value = sanitized_request[param_name]
-            # 通用查询清空的分页不回填种子默认值，否则计数会一直带着页码失败。
-            # 其它数据源仍把请求里的空值原样交给归一化，缺省时才用种子默认值。
-            if getattr(instance, "rest_api", None) in _GENERIC_QUERY_REST_APIS and raw_value in (None, ""):
-                continue
         elif default_value not in (None, "") and not _unspecified_host_top_instance_ids(instance, param_name, default_value):
             raw_value = default_value
         else:
@@ -616,7 +669,8 @@ def _resolve_request_params(instance, request_data):
 
         resolved[param_name] = _normalize_param_value(param_name, param_type, raw_value)
 
-    resolved.update(_normalize_runtime_params(sanitized_request))
+    undeclared_request = {key: value for key, value in sanitized_request.items() if key not in allowed_specs}
+    resolved.update(_normalize_runtime_params(undeclared_request))
 
     return resolved
 
@@ -737,6 +791,35 @@ class DataSourceAPIModelViewSet(AuthViewSet):
         return super().get_serializer_class()
 
     @HasPermission("data_source-View")
+    @action(detail=False, methods=["post"], url_path="resolve_option_source")
+    def resolve_option_source_view(self, request, *args, **kwargs):
+        """按全表候选解析选项来源。不返回无权候选的名称或路径。"""
+        body = request.data if isinstance(request.data, dict) else {}
+        source_id = body.get("sourceId")
+        if source_id in ("", None):
+            source_id = None
+        else:
+            try:
+                source_id = int(source_id)
+            except (TypeError, ValueError):
+                return _build_error_response(
+                    oa_message("messages.datasource_missing_or_deleted", "数据源不存在或已删除"),
+                    status.HTTP_400_BAD_REQUEST,
+                )
+        source_ref = body.get("sourceRef")
+        ref_value = source_ref.get("value") if isinstance(source_ref, dict) else source_ref
+        current_team = self._parse_current_team_cookie(request)
+        return Response(
+            resolve_option_source(
+                source_id=source_id,
+                builtin_key=body.get("builtinKey"),
+                source_ref=ref_value if isinstance(ref_value, str) else None,
+                current_team=current_team,
+                is_superuser=bool(getattr(request.user, "is_superuser", False)),
+            )
+        )
+
+    @HasPermission("data_source-View")
     @action(detail=False, methods=["post"], url_path=r"get_source_data/(?P<pk>[^/.]+)")
     def get_source_data(self, request, *args, **kwargs):
         try:
@@ -845,6 +928,7 @@ class DataSourceAPIModelViewSet(AuthViewSet):
                 )
             limit = _normalize_preview_limit(request.data.get("limit"))
             transform_config = _normalize_transform_config_payload(request.data.get("transform_config"))
+            param_specs, resolved_params = _preview_param_context(request.data)
             payload = _execute_inline_preview(
                 source_type,
                 connection_config,
@@ -852,6 +936,8 @@ class DataSourceAPIModelViewSet(AuthViewSet):
                 limit,
                 transform_config=transform_config,
                 org_id=current_team,
+                param_specs=param_specs,
+                resolved_params=resolved_params,
             )
         except ConnectionResolveError as exc:
             return _build_error_response(exc.message, exc.status_code, {"code": exc.code})
@@ -887,6 +973,8 @@ class DataSourceAPIModelViewSet(AuthViewSet):
                 transform_config = _normalize_transform_config_payload(request.data.get("transform_config"))
                 if not transform_config:
                     transform_config = instance.transform_config or {}
+                param_specs, resolved_params = _preview_param_context(request.data, instance.params or [])
+
                 if isinstance(transform_config, dict) and transform_config.get("enabled"):
                     from apps.operation_analysis.services.datasource_preview.excel import preview_excel_from_saved_source
 
@@ -895,12 +983,19 @@ class DataSourceAPIModelViewSet(AuthViewSet):
                         transform_config=transform_config,
                         limit=limit,
                         org_id=current_team,
+                        param_specs=param_specs,
+                        resolved_params=resolved_params,
                     )
                     return Response(result.as_dict())
 
                 from apps.operation_analysis.services.excel_materialize import load_excel_runtime
 
-                payload = load_excel_runtime(instance, limit=limit)
+                payload = load_excel_runtime(
+                    instance,
+                    limit=limit,
+                    param_specs=param_specs,
+                    resolved_params=resolved_params,
+                )
                 return Response(
                     {
                         "items": payload.get("items", []),
@@ -920,6 +1015,7 @@ class DataSourceAPIModelViewSet(AuthViewSet):
             transform_config = _normalize_transform_config_payload(request.data.get("transform_config"))
             if not transform_config:
                 transform_config = instance.transform_config or {}
+            param_specs, resolved_params = _preview_param_context(request.data, instance.params or [])
             payload = _execute_inline_preview(
                 source_type,
                 connection_config,
@@ -927,6 +1023,8 @@ class DataSourceAPIModelViewSet(AuthViewSet):
                 limit,
                 transform_config=transform_config,
                 org_id=current_team,
+                param_specs=param_specs,
+                resolved_params=resolved_params,
             )
         except ConnectionResolveError as exc:
             return _build_error_response(exc.message, exc.status_code, {"code": exc.code})
@@ -1098,9 +1196,14 @@ class DataSourceAPIModelViewSet(AuthViewSet):
         if not uploaded:
             return _build_error_response(oa_message("messages.excel_file_required", "请上传 Excel 文件"), status.HTTP_400_BAD_REQUEST)
 
-        transform_config = _normalize_transform_config_payload(request.data.get("transform_config"))
-        if not transform_config:
-            transform_config = instance.transform_config or {}
+        try:
+            transform_config = _resolve_submitted_transform_config(
+                request.data.get("transform_config"),
+                stored=instance.transform_config or {},
+                source_type=instance.source_type,
+            )
+        except ValueError as exc:
+            return _build_error_response(str(exc), status.HTTP_400_BAD_REQUEST)
         sheet_name = request.data.get("sheet_name") or None
         # V1 上传主路径默认同步；显式 sync=0 仍可只落候选交给 Celery（兼容补扫）。
         sync = _request_flag_true(request.data, "sync", default=True)
@@ -1209,9 +1312,14 @@ class DataSourceAPIModelViewSet(AuthViewSet):
                 status.HTTP_400_BAD_REQUEST,
             )
 
-        transform_config = _normalize_transform_config_payload(request.data.get("transform_config"))
-        if not transform_config:
-            transform_config = instance.transform_config or {}
+        try:
+            transform_config = _resolve_submitted_transform_config(
+                request.data.get("transform_config"),
+                stored=instance.transform_config or {},
+                source_type=instance.source_type,
+            )
+        except ValueError as exc:
+            return _build_error_response(str(exc), status.HTTP_400_BAD_REQUEST)
         sync = _request_flag_true(request.data, "sync", default=True)
 
         try:
@@ -1298,7 +1406,7 @@ class DataSourceAPIModelViewSet(AuthViewSet):
             query,
             include_all_builtins=bool(getattr(request.user, "is_superuser", False)),
         )
-        queryset = queryset.filter(query).order_by(self.ORDERING_FIELD)
+        queryset = queryset.filter(query, is_active=True).order_by(self.ORDERING_FIELD)
         if ids:
             queryset = queryset.filter(id__in=ids)
         return self._list(queryset)

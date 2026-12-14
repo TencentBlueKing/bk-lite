@@ -1,14 +1,18 @@
 import re
 import threading
 import time
+from typing import Literal
 
 from django.core.cache import cache
+from django.utils.html import strip_tags
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 
 from apps.core.logger import opspilot_logger as logger
 from apps.opspilot.models import WorkflowAttachmentAsset
+from apps.opspilot.services.attachment_web import render_web_attachment
 from apps.opspilot.services.workflow_attachment_service import (
+    ATTACHMENT_FILE_TYPE_CONFIG,
     build_attachment_bytes,
     build_signed_attachment_download_url,
     build_workflow_attachment_id,
@@ -107,7 +111,11 @@ def generate_attachment_file(
     file_type: str = "md",
     title: str = "",
     sandbox_path: str = "",
+    genre: str = "business_report",
+    header_rows: int = 1,
+    merges: list[str] | None = None,
     config: RunnableConfig = None,
+    content_format: Literal["auto", "native", "markdown"] = "auto",
 ) -> dict:
     """Generate a new downloadable file and return its download URL.
 
@@ -125,14 +133,33 @@ def generate_attachment_file(
 
     Parameters:
     - filename: Desired file name including extension (e.g. "report.md", "data.xlsx").
-    - content:  Complete file content to save. For xlsx/csv pass raw data; for md/txt/pdf
-                pass the full Markdown or plain-text body.
-    - file_type: File format — "txt", "md", "html", "pdf", "docx", "pptx", "xlsx", or "csv".
+    - content:  Complete file content to save. For xlsx/csv pass one CSV sheet; for md/txt/pdf/docx/pptx
+                pass the full Markdown body. The server renders Markdown into the document or slides.
+                Do not expect #, **, or | to remain as visible text. Do not embed Markdown syntax
+                into an xlsx sheet. For pptx, a level-1 heading is the cover, level-2 headings start
+                pages, a list whose items start with a number becomes metric cards, level-3 headings
+                sit side by side, and a bold-led ordered list becomes action cards.
+    - content_format: HTML documents use a responsive reading layout by default. Pass complete Markdown
+      with headings, lists, code or tables for reports, guides and notes. For a custom interactive
+      page, supply complete HTML with its own responsive CSS. Use "native" for verbatim source.
+      The server renders the HTML. Use "native" for literal HTML or an existing file. Publish only the final document.
+    - file_type: File format — "txt", "md", "html", "pdf", "docx", "pptx", "xlsx", "csv",
+                 "gif", "png", "jpg", "jpeg", "webp", "svg", or "zip".
                  Defaults to "md". Use "txt" for a text file; do not substitute md.
                  Use "pptx" when the user asks for PPT/PowerPoint. Never downgrade pptx to docx.
-    - title:    Optional document title used as a header in PDF/Word output.
+                 gif, png, jpg, jpeg, webp, svg, and zip must use sandbox_path and leave content empty.
+    - title:    Optional document title used as the Word/PDF page header.
     - sandbox_path: Existing file under the current task working directory to deliver byte-for-byte. When set,
-      content must be empty; file_type must match the file's actual format.
+      content must be empty; file_type must match the file's actual format. Sandbox files are not restyled.
+      After a skill script writes a gif, image, or zip, pass that path here. Copying the file inside the
+      sandbox does not give the user a download.
+    - genre: "business_report" (default), "official", or "meeting_minutes". Word and PDF only.
+      business_report is an analysis or inspection report. official is 公文、函、请示 or 通知.
+      meeting_minutes is 会议纪要 or 会议记录. Excel ignores this.
+    - header_rows: Excel header row count. Default 1. The last of these rows is the column header.
+      Rows above it are titles. Excel only.
+    - merges: Excel A1 merge ranges, for example ["A1:C1"]. Omit when nothing should be merged.
+      Do not guess merges from repeated values. Excel only.
     """
 
     configurable = (config or {}).get("configurable", {}) if isinstance(config, dict) else {}
@@ -149,12 +176,17 @@ def generate_attachment_file(
     history_priors = [str(name) for name in (configurable.get("prior_attachment_filenames") or []) if str(name).strip()]
     file_type, filename = lock_revision_attachment_type(file_type, filename, history_priors)
     normalized_type, normalized_filename, mime_type = normalize_attachment_file_type(file_type, filename)
+    if ATTACHMENT_FILE_TYPE_CONFIG[normalized_type].get("passthrough") and (str(content or "").strip() or not str(sandbox_path or "").strip()):
+        raise ValueError("gif、图片和 zip 只能从沙箱原文件交付。请传 sandbox_path，content 留空。")
     if configurable.get("attachment_versioning"):
         priors = list(history_priors)
         if execution_id:
             db_names = WorkflowAttachmentAsset.objects.filter(execution_id=execution_id).order_by("id").values_list("filename", flat=True)
             priors.extend(db_names)
         normalized_filename = version_attachment_filename(normalized_filename, priors)
+    if content_format == "markdown":
+        if normalized_type != "html" or sandbox_path or not content.strip():
+            raise ValueError("HTML 报告需要在 content 中提供完整 Markdown 正文")
     run_token = str(configurable.get("attachment_run_token") or "").strip()
     if not run_token:
         # 没有轮次 token 时无法做跨进程去重，仍生成文件，避免无 token 的直接调用被静默跳过。
@@ -180,7 +212,25 @@ def generate_attachment_file(
                 raise ValueError("沙箱文件扩展名与附件类型不匹配")
             attachment_bytes = sandbox.read_workspace_file(sandbox_path)
         else:
-            attachment_bytes = build_attachment_bytes(content=content, file_type=normalized_type, title=title or normalized_filename)
+            attachment_bytes = build_attachment_bytes(
+                content=content,
+                file_type=normalized_type,
+                title=title or normalized_filename,
+                genre=genre,
+                header_rows=header_rows,
+                merges=merges,
+            )
+        if normalized_type == "html" and "占位".encode() in attachment_bytes:
+            # 已发布附件不能被后续脚本覆盖。只拦正文明确声明稍后覆盖的占位页。
+            html = attachment_bytes.decode("utf-8", errors="replace")
+            body = re.search(r"<body\b[^>]*>(.*?)</body\s*>", html, re.I | re.S)
+            visible = strip_tags(body.group(1) if body else html).strip()
+            if re.fullmatch(r"占位(?:页|文件)?[，,。\s]+(?:稍后|随后)[^。！？\n]{0,40}(?:覆盖|替换)[。.]?", visible):
+                raise ValueError("不能发布占位页。请将完整统计和表格作为 content 传入，content_format 使用 markdown。")
+        if normalized_type == "html" and not sandbox_path and content_format != "native":
+            attachment_bytes = render_web_attachment(
+                content, title=title, filename=normalized_filename, genre=genre, markdown=content_format == "markdown"
+            ).encode("utf-8")
         asset = create_workflow_attachment_asset(
             execution_id=execution_id,
             attachment_id=attachment_id,

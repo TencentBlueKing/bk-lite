@@ -117,8 +117,11 @@ def test_preview_saved_datasource_requires_edit_permission(
             name="rest-demo",
             groups=[1],
             source_type=DataSourceAPIModel.SOURCE_TYPE_REST_API,
+            rest_api="",
+            transform_config={},
             connection_config={"url": "https://example.com/api"},
             query_config={"response_path": "data"},
+            params=[],
         ),
     )
     api_client.cookies["current_team"] = "1"
@@ -143,8 +146,11 @@ def test_preview_saved_datasource_rejects_team_outside_user_groups(api_client, a
             name="rest-demo",
             groups=[2],
             source_type=DataSourceAPIModel.SOURCE_TYPE_REST_API,
+            rest_api="",
+            transform_config={},
             connection_config={"url": "https://example.com/api"},
             query_config={"response_path": "data"},
+            params=[],
         ),
     )
     api_client.cookies["current_team"] = "2"
@@ -216,8 +222,11 @@ def test_preview_saved_datasource_checks_group(api_client, authenticated_user, m
             name="rest-demo",
             groups=[2],
             source_type=DataSourceAPIModel.SOURCE_TYPE_REST_API,
+            rest_api="",
+            transform_config={},
             connection_config={"url": "https://example.com/api"},
             query_config={},
+            params=[],
         ),
     )
 
@@ -241,8 +250,11 @@ def test_preview_saved_datasource_uses_persisted_config(api_client, authenticate
             name="rest-demo",
             groups=[1],
             source_type=DataSourceAPIModel.SOURCE_TYPE_REST_API,
+            rest_api="",
+            transform_config={},
             connection_config={"url": "https://example.com/api"},
             query_config={"response_path": "data.items"},
+            params=[],
         ),
     )
     api_client.cookies["current_team"] = "1"
@@ -292,6 +304,8 @@ def test_get_source_data_executes_inline_datasource(api_client, authenticated_us
             name="rest-demo",
             groups=[1],
             source_type=DataSourceAPIModel.SOURCE_TYPE_REST_API,
+            rest_api="",
+            transform_config={},
             connection_config={"url": "https://example.com/api"},
             query_config={"response_path": "items"},
             params=[],
@@ -324,6 +338,10 @@ def test_get_source_data_returns_saved_excel_items(api_client, authenticated_use
             name="excel-demo",
             groups=[1],
             source_type=DataSourceAPIModel.SOURCE_TYPE_EXCEL,
+            rest_api="",
+            transform_config={},
+            excel_success_slot=None,
+            excel_candidate_slot=None,
             connection_config={},
             query_config={
                 "imported_items": [
@@ -365,6 +383,10 @@ def test_get_source_data_filters_excel_items_by_query_list(api_client, authentic
             name="excel-demo",
             groups=[1],
             source_type=DataSourceAPIModel.SOURCE_TYPE_EXCEL,
+            rest_api="",
+            transform_config={},
+            excel_success_slot=None,
+            excel_candidate_slot=None,
             connection_config={},
             query_config={},
             params=[],
@@ -372,7 +394,7 @@ def test_get_source_data_filters_excel_items_by_query_list(api_client, authentic
     )
     monkeypatch.setattr(
         "apps.operation_analysis.services.excel_materialize.load_excel_runtime",
-        lambda instance, limit=100: {
+        lambda instance, limit=100, **kwargs: {
             "items": [
                 {"name": "官网", "value": 120},
                 {"name": "广告", "value": 96},

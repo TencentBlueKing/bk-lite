@@ -3,9 +3,30 @@ import ReactEcharts from 'echarts-for-react';
 import { Spin } from 'antd';
 import { randomColorForLegend } from '@/app/ops-analysis/utils/randomColorForChart';
 import { ChartDataTransformer } from '@/app/ops-analysis/utils/chartDataTransform';
-import { withChartLinkPoints } from '@/app/ops-analysis/utils/interactionLink';
+import { applyBarLineGuides, withoutReferenceGuideSeries } from '@/app/ops-analysis/utils/barLineGuides';
+import {
+  CHART_DISPLAY_I18N,
+  readChartDisplay,
+} from '@/app/ops-analysis/utils/chartDisplay';
+import { buildLineBarSeries, lineBarSeriesTooltipLabel } from '@/app/ops-analysis/utils/lineBarSeries';
+import {
+  dashOverlayValueSplits,
+  hasOverlaySeries,
+  lineBarPointFormat,
+  lineBarTooltipMarkerRadius,
+  OVERLAY_CATEGORY_LABEL_INTERVAL,
+  overlayDashedPointer,
+  overlayLegendMark,
+  overlaySeriesStack,
+  overlayValueFormat,
+  planLineBarYAxis,
+  presentConfiguredLineBar,
+  restyleOverlayComboSeries,
+} from '@/app/ops-analysis/utils/lineBarOverlay';
+import { useOverlayPlotWidth } from './shared/useOverlayPlotWidth';
 import {
   resolveDataLinkTooltipTheme,
+  shouldShowDataLinkHint,
   wrapDataLinkTooltipFormatter,
 } from '@/app/ops-analysis/utils/interactionLinkHint';
 import {
@@ -36,7 +57,7 @@ import {
   scaleScreenMetric,
   scaleScreenMetricFloat,
 } from './shared/screenMetrics';
-import { placeEChartsAxisTooltip, useChartTooltipWheelScrollRef } from '@/components/echarts-tooltip-card';
+import { AXIS_TOOLTIP_FONT_PX, AXIS_TOOLTIP_HEADER_GAP_PX, AXIS_TOOLTIP_MARKER_PX, AXIS_TOOLTIP_PADDING_Y_PX, AXIS_TOOLTIP_ROW_GAP_PX, ECHARTS_AXIS_TOOLTIP_BODY_ATTR, ECHARTS_AXIS_TOOLTIP_HEADER_ATTR, ECHARTS_AXIS_TOOLTIP_SERIES_ATTR, axisTooltipComfortForScale, axisTooltipLinkHintHeight, axisTooltipSeriesColorStyle, bindAxisTooltipSeriesFocus, placeEChartsAxisTooltip, useChartTooltipWheelScrollRef } from '@/components/echarts-tooltip-card';
 import {
   formatLineBarAxisTick,
   formatVisibleChartValue,
@@ -65,7 +86,12 @@ const BarChart: React.FC<BarChartProps> = ({
 }) => {
   const { t } = useTranslation();
   const chartRef = useRef<any>(null);
-  const chartPaneRef = useChartTooltipWheelScrollRef();
+  const bindTooltipPane = useChartTooltipWheelScrollRef();
+  const { plotWidth, rememberPane } = useOverlayPlotWidth(chartRef, getScreenWidgetScale(screenRenderContext));
+  const chartPaneRef = useCallback((node: HTMLDivElement | null) => {
+    rememberPane(node);
+    bindTooltipPane(node);
+  }, [bindTooltipPane, rememberPane]);
   const themeName = resolveOpsChartThemeName();
   const usesScreenChartTheme = isScreenChartThemeMode(config?.chartThemeMode);
   const chartTheme = useMemo(
@@ -95,12 +121,22 @@ const BarChart: React.FC<BarChartProps> = ({
     [config, dataSource?.field_schema],
   );
   const chartData = useMemo(
-    () => ChartDataTransformer.transformToLineBarData(rawData, fieldMapping),
-    [fieldMapping, rawData],
+    () => presentConfiguredLineBar(
+      ChartDataTransformer.transformToLineBarData(rawData, fieldMapping),
+      config,
+      {
+        rawData,
+        mapping: fieldMapping,
+        otherName: t(CHART_DISPLAY_I18N.other),
+        chartType: 'bar',
+      },
+    ),
+    [config, fieldMapping, rawData, t],
   );
   const isDataReady = chartData.categories.length > 0;
   const openTrendRef = useRef<(offsetX: number, offsetY: number) => void>(() => {});
   const unbindTrendClickRef = useRef<(() => void) | null>(null);
+  const unbindSeriesFocusRef = useRef<(() => void) | null>(null);
   openTrendRef.current = (offsetX, offsetY) => {
     const chart = chartRef.current?.getEchartsInstance?.() as TrendGridChart | undefined;
     if (!chart) return;
@@ -122,14 +158,19 @@ const BarChart: React.FC<BarChartProps> = ({
   const handleChartReady = useCallback((chart: TrendGridChart) => {
     unbindTrendClickRef.current?.();
     unbindTrendClickRef.current = null;
-    if (!chart?.getZr) return;
-    unbindTrendClickRef.current = bindTrendGridClick(chart, (offsetX, offsetY) => {
-      openTrendRef.current(offsetX, offsetY);
-    });
+    unbindSeriesFocusRef.current?.();
+    unbindSeriesFocusRef.current = null;
+    if (chart?.getZr) {
+      unbindTrendClickRef.current = bindTrendGridClick(chart, (offsetX, offsetY) => {
+        openTrendRef.current(offsetX, offsetY);
+      });
+    }
+    unbindSeriesFocusRef.current = bindAxisTooltipSeriesFocus(chart);
   }, []);
 
   useEffect(() => () => {
     unbindTrendClickRef.current?.();
+    unbindSeriesFocusRef.current?.();
   }, []);
 
   useEffect(() => {
@@ -141,6 +182,7 @@ const BarChart: React.FC<BarChartProps> = ({
   }, [isDataReady, loading, onReady]);
 
   const option = useMemo(() => {
+    const tooltipSeries: Array<{ name?: string; displayName?: string }> = [];
     const built: any = {
       color: chartColors,
       animation: false,
@@ -150,16 +192,26 @@ const BarChart: React.FC<BarChartProps> = ({
       toolbox: { show: false },
       tooltip: {
         trigger: 'axis',
-        axisPointer: {
-          type: 'shadow',
-        },
+        axisPointer: hasOverlaySeries(chartData)
+          ? overlayDashedPointer(
+            chartTheme.axisPointerColor,
+            scaleScreenMetricFloat(1, screenRenderContext),
+          )
+          : { type: 'shadow' },
         enterable: true,
         confine: true,
         hideDelay: 300,
+        transitionDuration: 0,
         position: function (point: number[], _params: any, el: HTMLElement, _rect: any, size: any) {
           return placeEChartsAxisTooltip(point, size, el, {
             x: scaleScreenMetric(40, screenRenderContext),
             y: scaleScreenMetric(10, screenRenderContext),
+            ...axisTooltipComfortForScale(
+              (value) => scaleScreenMetric(value, screenRenderContext),
+              shouldShowDataLinkHint(surface, link)
+                ? axisTooltipLinkHintHeight(scaleScreenMetric(AXIS_TOOLTIP_FONT_PX, screenRenderContext))
+                : 0,
+            ),
           });
         },
         backgroundColor: chartTheme.tooltipBackgroundColor,
@@ -167,24 +219,24 @@ const BarChart: React.FC<BarChartProps> = ({
         borderColor: chartTheme.tooltipBorderColor,
         extraCssText: `box-shadow: ${chartTheme.tooltipShadow};`,
         textStyle: {
-          fontSize: scaleScreenMetric(12, screenRenderContext),
+          fontSize: scaleScreenMetric(AXIS_TOOLTIP_FONT_PX, screenRenderContext),
           color: chartTheme.tooltipTextColor,
         },
         formatter: wrapDataLinkTooltipFormatter(function (params: any) {
           if (!params || params.length === 0) return '';
-          const tooltipPaddingY = scaleScreenMetric(4, screenRenderContext);
+          const tooltipPaddingY = scaleScreenMetric(AXIS_TOOLTIP_PADDING_Y_PX, screenRenderContext);
           const tooltipPaddingX = scaleScreenMetric(8, screenRenderContext);
-          const tooltipGap = scaleScreenMetric(4, screenRenderContext);
-          const markerSize = scaleScreenMetric(10, screenRenderContext);
+          const tooltipGap = scaleScreenMetric(AXIS_TOOLTIP_HEADER_GAP_PX, screenRenderContext);
+          const markerSize = scaleScreenMetric(AXIS_TOOLTIP_MARKER_PX, screenRenderContext);
           const markerGap = scaleScreenMetric(6, screenRenderContext);
-          let content = `<div style="padding: ${tooltipPaddingY}px ${tooltipPaddingX}px;">
-            <div style="position: sticky; top: 0; z-index: 1; margin-bottom: ${tooltipGap}px; font-weight: bold; background: ${chartTheme.tooltipBackgroundColor};">${params[0].axisValueLabel}</div>`;
+          let content = `<div ${ECHARTS_AXIS_TOOLTIP_HEADER_ATTR} style="padding: ${tooltipPaddingY}px ${tooltipPaddingX}px 0; font-weight: bold;">${params[0].axisValueLabel}</div>`;
+          content += `<div ${ECHARTS_AXIS_TOOLTIP_BODY_ATTR} style="padding: ${tooltipGap}px ${tooltipPaddingX}px ${tooltipPaddingY}px;">`;
 
           params.forEach((param: any) => {
             content += `
-              <div style="display: flex; align-items: center; margin-bottom: ${scaleScreenMetric(2, screenRenderContext)}px;">
-                <span style="display: inline-block; width: ${markerSize}px; height: ${markerSize}px; background-color: ${param.color}; border-radius: ${scaleScreenMetric(2, screenRenderContext)}px; margin-right: ${markerGap}px;"></span>
-                <span>${param.seriesName}: ${formatVisibleChartValue(param.value, config)}</span>
+              <div ${ECHARTS_AXIS_TOOLTIP_SERIES_ATTR}="${Number.isInteger(param.seriesIndex) ? param.seriesIndex : ''}" style="${axisTooltipSeriesColorStyle(param.color)}display: flex; align-items: center; margin-bottom: ${scaleScreenMetric(AXIS_TOOLTIP_ROW_GAP_PX, screenRenderContext)}px;">
+                <span style="display: inline-block; width: ${markerSize}px; height: ${markerSize}px; background-color: ${param.color}; border-radius: ${hasOverlaySeries(chartData) ? lineBarTooltipMarkerRadius(param.seriesType, scaleScreenMetric(2, screenRenderContext)) : `${scaleScreenMetric(2, screenRenderContext)}px`}; margin-right: ${markerGap}px;"></span>
+                <span>${lineBarSeriesTooltipLabel(tooltipSeries, param.seriesIndex, param.seriesName)}: ${formatVisibleChartValue(param.value, hasOverlaySeries(chartData) ? lineBarPointFormat(config, chartData?.series?.[param.seriesIndex]) : config)}</span>
               </div>`;
           });
 
@@ -220,7 +272,9 @@ const BarChart: React.FC<BarChartProps> = ({
             fontSize: scaleScreenMetric(11, screenRenderContext),
           },
           rotate: 0,
-          interval: 'auto',
+          interval: hasOverlaySeries(chartData)
+            ? OVERLAY_CATEGORY_LABEL_INTERVAL
+            : 'auto',
           formatter: function (value: string) {
             return value;
           },
@@ -272,93 +326,87 @@ const BarChart: React.FC<BarChartProps> = ({
       },
     };
 
-    // 根据数据类型设置 series
-    if (chartData && chartData.series) {
-      built.series = chartData.series.map((item: any) => ({
-        name: item.name,
-        type: 'bar',
-        data: withChartLinkPoints(item.data, item.points),
-        barMaxWidth: scaleScreenMetric(40, screenRenderContext),
-        itemStyle: {
-          borderRadius: usesScreenChartTheme
-            ? [
-              scaleScreenMetric(4, screenRenderContext),
-              scaleScreenMetric(4, screenRenderContext),
-              0,
-              0,
-            ]
-            : [2, 2, 0, 0],
-          shadowBlur: usesScreenChartTheme
-            ? scaleScreenMetric(chartTheme.barShadowBlur, screenRenderContext)
-            : 0,
-          shadowColor: usesScreenChartTheme
-            ? chartTheme.barShadowColor
-            : 'transparent',
-        },
-        emphasis: {
-          focus: 'series',
-        },
-      }));
-    } else {
-      built.series = [
+    const axisPlan = chartData?.series
+      ? planLineBarYAxis({
+        chartType: 'bar',
+        series: chartData.series,
+        rightAxis: config?.overlayRightAxis === true,
+      })
+      : { mode: 'single' as const, yAxisIndex: [] as number[] };
+    if (axisPlan.mode === 'overlay') {
+      const rightFormat = overlayValueFormat(config);
+      const left = built.yAxis;
+      built.yAxis = [
+        left,
         {
-          name: t('topology.treeValueTitle'),
-          type: 'bar',
-          data: withChartLinkPoints(
-            chartData && chartData.values ? chartData.values : [],
-            chartData?.points,
-          ),
-          barMaxWidth: scaleScreenMetric(40, screenRenderContext),
-          itemStyle: {
-            borderRadius: usesScreenChartTheme
-              ? [
-                scaleScreenMetric(4, screenRenderContext),
-                scaleScreenMetric(4, screenRenderContext),
-                0,
-                0,
-              ]
-              : [2, 2, 0, 0],
-            shadowBlur: usesScreenChartTheme
-              ? scaleScreenMetric(chartTheme.barShadowBlur, screenRenderContext)
-              : 0,
-            shadowColor: usesScreenChartTheme
-              ? chartTheme.barShadowColor
-              : 'transparent',
+          ...left,
+          name: getLineBarYAxisName(rightFormat),
+          axisLabel: {
+            ...left.axisLabel,
+            formatter: (value: number) => formatLineBarAxisTick(value, rightFormat),
           },
-          emphasis: {
-            focus: 'series',
-          },
+          splitLine: { show: false },
         },
       ];
+      built.grid.right = scaleScreenMetric(40, screenRenderContext);
     }
 
-    // 阈值线（对齐 Grafana）：按 config.thresholdColors 在 Y 轴画水平虚线，
-    // 跳过基线 0，只挂在第一条系列上。
-    const thresholdLines = (config?.thresholdColors || [])
-      .map((th) => ({ value: Number(th.value), color: th.color }))
-      .filter((th) => !Number.isNaN(th.value) && th.value !== 0);
-    if (thresholdLines.length > 0 && built.series.length > 0) {
-      built.series[0].markLine = {
-        symbol: 'none',
-        silent: true,
-        data: thresholdLines.map((th) => ({
-          yAxis: th.value,
-          lineStyle: {
-            color: th.color,
-            type: 'dashed',
-            width: scaleScreenMetricFloat(1.5, screenRenderContext),
-          },
-          label: {
-            show: true,
-            position: 'insideEndTop',
-            formatter: String(th.value),
-            color: th.color,
-            fontSize: scaleScreenMetric(10, screenRenderContext),
-          },
-        })),
-      };
+    built.series = buildLineBarSeries({
+      data: chartData?.series
+        ? chartData
+        : { ...chartData, values: chartData?.values ?? [] },
+      role: 'bar',
+      overlayRole: 'line',
+      palette: chartColors,
+      singleSeriesName: t('topology.treeValueTitle'),
+      style: {
+        scale: (px: number) => scaleScreenMetric(px, screenRenderContext),
+        scaleFloat: (px: number) => scaleScreenMetricFloat(px, screenRenderContext),
+        usesScreenChartTheme,
+        lineWidth: chartTheme.lineWidth,
+        lineOpacity: chartTheme.lineOpacity,
+        lineShadowBlur: chartTheme.lineShadowBlur,
+        lineShadowColor: chartTheme.lineShadowColor,
+        panelBg: chartTheme.panelBg,
+        barShadowBlur: chartTheme.barShadowBlur,
+        barShadowColor: chartTheme.barShadowColor,
+      },
+    });
+    // 右轴关掉后 yAxis 回到单个对象。系列不写 yAxisIndex 时，ECharts 从双轴切回来会报 yAxis "0" not found。
+    if (chartData?.series) {
+      built.series.forEach((series: { yAxisIndex?: number }, index: number) => {
+        series.yAxisIndex = axisPlan.yAxisIndex[index] ?? 0;
+      });
+    }
+    if (hasOverlaySeries(chartData)) {
+      restyleOverlayComboSeries(built.series, {
+        plotWidth,
+        categoryCount: chartData?.categories.length ?? 0,
+        screenScale: widgetScale,
+        palette: chartColors,
+      });
     }
 
+    const display = readChartDisplay(config);
+    const overlay = hasOverlaySeries(chartData);
+    applyBarLineGuides({
+      series: built.series,
+      yAxis: Array.isArray(built.yAxis) ? built.yAxis[0] : built.yAxis,
+      ...(Array.isArray(built.yAxis) ? { yAxes: built.yAxis } : {}),
+    }, {
+      chart: 'bar',
+      display,
+      data: chartData,
+      ...(overlay ? { seriesStack: overlaySeriesStack(built.series, display.stackBars === true) } : {}),
+      thresholdColors: config?.thresholdColors,
+      scale: (px) => scaleScreenMetric(px, screenRenderContext),
+      scaleFloat: (px) => scaleScreenMetricFloat(px, screenRenderContext),
+    });
+    if (hasOverlaySeries(chartData)) {
+      dashOverlayValueSplits(built.yAxis);
+    }
+
+    tooltipSeries.splice(0, tooltipSeries.length, ...built.series);
     return built;
   }, [
     chartColors,
@@ -372,15 +420,24 @@ const BarChart: React.FC<BarChartProps> = ({
     link?.openMode,
     link?.url,
     linkTooltipTheme,
+    plotWidth,
     screenRenderContext,
     surface,
     t,
     usesScreenChartTheme,
+    widgetScale,
     yAxisName,
   ]);
 
-  const legendData = option.series.map((item: { name?: string }) => ({
+  const legendData = withoutReferenceGuideSeries(option.series).map((item: {
+    id?: string;
+    name?: string;
+    displayName?: string;
+    type?: string;
+  }) => ({
     name: item.name || t('topology.treeValueTitle'),
+    ...(item.displayName ? { label: item.displayName } : {}),
+    ...(hasOverlaySeries(chartData) ? { mark: overlayLegendMark(item.type) } : {}),
   }));
 
   if (loading) {
@@ -396,7 +453,7 @@ const BarChart: React.FC<BarChartProps> = ({
   }
 
   return (
-    <div className="mt-2 h-full flex flex-row">
+    <div className="flex h-full min-h-0 flex-row pt-2">
       {/* 图表区域 */}
       <div ref={chartPaneRef} className="flex-1 min-h-0">
         <ReactEcharts

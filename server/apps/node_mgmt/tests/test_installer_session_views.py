@@ -13,7 +13,6 @@ from apps.node_mgmt.services.install_token import InstallTokenService
 from apps.node_mgmt.services.installer import InstallerService
 from apps.node_mgmt.views.sidecar import OpenSidecarViewSet
 
-
 pytestmark = [pytest.mark.django_db, pytest.mark.integration]
 
 
@@ -97,10 +96,7 @@ def test_strict_credentials_failure_does_not_consume_install_token(
     assert env_values[NodeConstants.NATS_ADMIN_PASSWORD_KEY] not in failed_body
     assert token not in captured_logs.out
     assert token not in captured_logs.err
-    usage_key = (
-        f"{InstallerConstants.INSTALL_TOKEN_CACHE_PREFIX}:{token}:"
-        f"{InstallTokenService.USAGE_COUNT_CACHE_SUFFIX}"
-    )
+    usage_key = f"{InstallerConstants.INSTALL_TOKEN_CACHE_PREFIX}:{token}:" f"{InstallTokenService.USAGE_COUNT_CACHE_SUFFIX}"
     assert cache.get(usage_key) in (None, 0)
 
     SidecarEnv.objects.filter(
@@ -112,9 +108,7 @@ def test_strict_credentials_failure_does_not_consume_install_token(
 
     assert recovered_response.status_code == 200
     if exposes_remaining_usage:
-        assert recovered_response["X-Token-Remaining-Usage"] == str(
-            InstallerConstants.INSTALL_TOKEN_MAX_USAGE - 1
-        )
+        assert recovered_response["X-Token-Remaining-Usage"] == str(InstallerConstants.INSTALL_TOKEN_MAX_USAGE - 1)
     assert cache.get(usage_key) == 1
 
 
@@ -217,10 +211,7 @@ def test_linux_command_issuance_does_not_consume_install_token(monkeypatch, inst
         install_mode=install_mode,
     )
     token = re.search(r"linux_bootstrap\?token=([0-9a-f-]+)", command).group(1)
-    usage_key = (
-        f"{InstallerConstants.INSTALL_TOKEN_CACHE_PREFIX}:{token}:"
-        f"{InstallTokenService.USAGE_COUNT_CACHE_SUFFIX}"
-    )
+    usage_key = f"{InstallerConstants.INSTALL_TOKEN_CACHE_PREFIX}:{token}:" f"{InstallTokenService.USAGE_COUNT_CACHE_SUFFIX}"
 
     assert cache.get(usage_key) in (None, 0)
 

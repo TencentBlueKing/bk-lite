@@ -20,6 +20,51 @@ interface LinkedHostSnapshot {
   phase: 'loading' | 'ready';
 }
 
+type MonitorObjectReader = (params: { include_invisible: boolean }) => Promise<unknown>;
+type InstanceListReader = (
+  objectId: string | number,
+  params: { page: number; page_size: number }
+) => Promise<{ results?: unknown[] }>;
+
+/** 拉取主机对象下的实例，供顶栏槽和实例下拉共用同一套关联。 */
+export async function readLinkedHostCatalog(
+  getMonitorObject: MonitorObjectReader,
+  getInstanceList: InstanceListReader
+): Promise<LinkedHostCandidate[]> {
+  const objects = await getMonitorObject({ include_invisible: true });
+  if (!Array.isArray(objects)) return [];
+  const hostObject = objects.find((item: {
+    name?: string;
+    display_name?: string;
+    id?: unknown;
+    instance_id_keys?: unknown;
+  }) => (
+    isDashboardHostObject(item)
+  ));
+  if (hostObject?.id == null || hostObject.id === '') return [];
+  const pages = await fetchDashboardInstancePages(getInstanceList, hostObject.id as string | number);
+  const keys = Array.isArray(hostObject.instance_id_keys) && hostObject.instance_id_keys.length
+    ? hostObject.instance_id_keys.map((keyName: unknown) => String(keyName))
+    : ['instance_id'];
+  return (pages.results || []).map((item) => {
+    const row = item as {
+      instance_id?: unknown;
+      node_id?: unknown;
+      ip?: unknown;
+      instance_id_values?: unknown;
+    };
+    return {
+      instanceId: String(row.instance_id || ''),
+      name: buildInstanceDisplayName(row),
+      nodeId: String(row.node_id || '').trim(),
+      ip: String(row.ip || '').trim(),
+      instanceIdValues: resolveDashboardInstanceIdValues(row),
+      instanceIdKeys: keys,
+      monitorObjectId: String(hostObject.id)
+    };
+  }).filter((candidate) => candidate.instanceId);
+}
+
 /**
  * 按节点或 IP 关联所属主机。切实例时先丢掉上一台，避免顶栏残留旧主机名。
  */
@@ -52,39 +97,8 @@ export function useLinkedHost(nodeId: string, ip: string, enabled: boolean) {
     let active = true;
     const load = async () => {
       try {
-        const objects = await getMonitorObject({ include_invisible: true });
+        const hosts = await readLinkedHostCatalog(getMonitorObject, getInstanceList);
         if (!active) return;
-        if (!Array.isArray(objects)) {
-          setSnapshot({ key, host: null, phase: 'ready' });
-          return;
-        }
-        const hostObject = objects.find((item: { name?: string; display_name?: string }) => isDashboardHostObject(item));
-        if (!hostObject?.id) {
-          setSnapshot({ key, host: null, phase: 'ready' });
-          return;
-        }
-        const pages = await fetchDashboardInstancePages(getInstanceList, hostObject.id);
-        if (!active) return;
-        const keys = Array.isArray(hostObject.instance_id_keys) && hostObject.instance_id_keys.length
-          ? hostObject.instance_id_keys.map((keyName: unknown) => String(keyName))
-          : ['instance_id'];
-        const hosts: LinkedHostCandidate[] = (pages.results || []).map((item) => {
-          const row = item as {
-            instance_id?: unknown;
-            node_id?: unknown;
-            ip?: unknown;
-            instance_id_values?: unknown;
-          };
-          return {
-            instanceId: String(row.instance_id || ''),
-            name: buildInstanceDisplayName(row),
-            nodeId: String(row.node_id || '').trim(),
-            ip: String(row.ip || '').trim(),
-            instanceIdValues: resolveDashboardInstanceIdValues(row),
-            instanceIdKeys: keys,
-            monitorObjectId: String(hostObject.id)
-          };
-        }).filter((candidate) => candidate.instanceId);
         setSnapshot({
           key,
           host: matchLinkedHost({ nodeId: trimmedNodeId, ip: trimmedIp }, hosts),
@@ -107,4 +121,27 @@ export function useLinkedHost(nodeId: string, ip: string, enabled: boolean) {
     href: buildHostDashboardHref(resolved),
     pending
   };
+}
+
+/** 实例下拉要给每一行配所属主机，一次取出主机目录。 */
+export function useLinkedHostCatalog(enabled: boolean) {
+  const { getMonitorObject, getInstanceList } = useMonitorApi();
+  const [hosts, setHosts] = useState<readonly LinkedHostCandidate[] | null>(null);
+
+  useEffect(() => {
+    if (!enabled) return undefined;
+    let active = true;
+    readLinkedHostCatalog(getMonitorObject, getInstanceList)
+      .then((rows) => {
+        if (active) setHosts(rows);
+      })
+      .catch(() => {
+        if (active) setHosts([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [enabled, getInstanceList, getMonitorObject]);
+
+  return enabled ? hosts : null;
 }

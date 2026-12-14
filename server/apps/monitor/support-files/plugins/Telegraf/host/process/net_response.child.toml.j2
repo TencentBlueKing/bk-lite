@@ -1,9 +1,17 @@
 {% if ports %}
 {% for port in ports %}
+{%- set probe = (probe_address | default('', true) ~ '') | trim -%}
+{%- set inner = probe -%}
+{%- if probe[:1] == '[' and probe[-1:] == ']' -%}
+{%- set inner = (probe[1:-1] ~ '') | trim -%}
+{%- endif -%}
+{%- if not inner -%}
+{%- set inner = '127.0.0.1' -%}
+{%- endif %}
 [[inputs.net_response]]
     startup_error_behavior = "retry"
     protocol = "tcp"
-    address = "127.0.0.1:{{ port }}"
+    address = "{% if ':' in inner %}[{{ inner }}]{% else %}{{ inner }}{% endif %}:{{ port }}"
     timeout = "5s"
     interval = "{{ interval }}s"
     [inputs.net_response.tags]

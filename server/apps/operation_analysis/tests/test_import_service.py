@@ -255,9 +255,9 @@ def test_import_datasource_overwrite_existing():
     doc = _doc(datasources=[_ds_section(desc="new desc")])
     result = _service(doc, conflict_decisions={"ds1::api/x": ConflictAction.OVERWRITE.value}).execute()
 
-    assert result["summary"]["overwritten"] == 1
+    assert result["success"] is False
     existing.refresh_from_db()
-    assert existing.desc == "new desc"
+    assert existing.desc == "old"
 
 
 @pytest.mark.django_db
@@ -395,6 +395,8 @@ def test_import_datasource_overwrite_preserves_redacted_target_secret():
         query_config={"table": "old_table"},
         created_by="s",
         updated_by="s",
+        is_build_in=True,
+        build_in_key="mysql-source::",
     )
     doc = _doc(
         datasources=[
@@ -405,11 +407,12 @@ def test_import_datasource_overwrite_preserves_redacted_target_secret():
                 source_type="mysql",
                 connection_config={"host": "new.example.com", "password": "******"},
                 query_config={"table": "new_table"},
+                identity={"kind": "builtin", "build_in_key": "mysql-source::"},
             )
         ]
     )
 
-    result = _service(doc, conflict_decisions={"mysql-source::": ConflictAction.OVERWRITE.value}).execute()
+    result = _service(doc, builtin_seed=True).execute()
 
     assert result["success"] is True
     existing.refresh_from_db()
@@ -727,8 +730,7 @@ def test_import_excel_without_imported_items_is_needs_upload():
                 query_config={},
                 transform_config={
                     "enabled": True,
-                    "language": "python",
-                    "script": "def transform(rows, params):\n    return rows\n",
+                    "query": 'SELECT "name" FROM rows',
                 },
             )
         ]
@@ -736,8 +738,57 @@ def test_import_excel_without_imported_items_is_needs_upload():
     result = _service(doc).execute()
     assert result["success"] is True
     ds = DataSourceAPIModel.objects.get(name="excel-b")
-    assert ds.transform_config.get("enabled") is True
+    assert ds.transform_config == {"enabled": True, "query": 'SELECT "name" FROM rows'}
     assert resolve_excel_runtime_status(ds) == "needs_upload"
+
+
+@pytest.mark.django_db
+def test_import_rejects_enabled_python_and_strips_disallowed_types():
+    from apps.operation_analysis.constants.import_export import ImportExportErrorCode
+
+    rejected = _doc(
+        datasources=[
+            _ds_section(
+                key="excel-py::",
+                name="excel-py",
+                source_type="excel",
+                rest_api="",
+                connection_config={"filename": "a.xlsx"},
+                query_config={},
+                transform_config={
+                    "enabled": True,
+                    "language": "python",
+                    "script": "def transform(rows, params):\n    return rows\n",
+                },
+            )
+        ]
+    )
+    result = _service(rejected).execute()
+    assert result["success"] is False
+    assert result["results"][0]["code"] == ImportExportErrorCode.IMPORT_TRANSFORM_REJECTED
+    assert not DataSourceAPIModel.objects.filter(name="excel-py").exists()
+
+    accepted = _doc(
+        datasources=[
+            _ds_section(
+                key="mysql-py::",
+                name="mysql-py",
+                source_type="mysql",
+                rest_api="",
+                connection_config={"host": "127.0.0.1", "port": 3306, "database": "demo", "username": "u", "password": "p"},
+                query_config={"sql": "SELECT 1"},
+                transform_config={
+                    "enabled": True,
+                    "language": "python",
+                    "script": "def transform(rows, params):\n    return rows\n",
+                },
+            )
+        ]
+    )
+    imported = _service(accepted).execute()
+    assert imported["success"] is True
+    ds = DataSourceAPIModel.objects.get(name="mysql-py")
+    assert ds.transform_config == {"enabled": False, "query": ""}
 
 
 @pytest.mark.django_db

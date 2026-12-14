@@ -7,7 +7,6 @@ import pytest
 
 from apps.cmdb.display_field.handler import DisplayFieldConverter, DisplayFieldHandler
 
-
 # --------------------------------------------------------------------------
 # convert_enum / convert_tag / convert_table（纯函数）
 # --------------------------------------------------------------------------
@@ -269,19 +268,19 @@ def test_exclude_fields_excludes_raw_file_but_not_display():
     ]
     exclude = ExcludeFieldsCache._build_exclude_fields(models)
 
-    # 展示型字段（enum）被排除，普通 str 字段不排除
-    assert "status" in exclude
-    assert "inst_name" not in exclude
+    # 展示型字段（enum）被排除，普通 str 字段不排除。排除项带模型范围。
+    assert "host|status" in exclude
+    assert "host|inst_name" not in exclude
     # 冗余 _display 字段绝不能被排除 —— 否则展示名词干仍搜不到
-    assert "status_display" not in exclude
+    assert "host|status_display" not in exclude
 
     # 附件型：仅当部署支持 attachment（企业版）时原值才排除，且 _display 绝不排除
     if "attachment" in file_attr_types():
-        assert "doc" in exclude
-        assert "doc_display" not in exclude
+        assert "host|doc" in exclude
+        assert "host|doc_display" not in exclude
     else:
         # 社区版无 attachment 文件类型，doc 不被识别为文件字段 → 不排除
-        assert "doc" not in exclude
+        assert "host|doc" not in exclude
 
 
 def test_every_excluded_type_has_display_generator():
@@ -325,9 +324,9 @@ def test_exclude_fields_excludes_pwd_type_without_display():
         }
     ]
     exclude = ExcludeFieldsCache._build_exclude_fields(models)
-    assert "secret" in exclude  # 密文原值排除出索引
-    assert "name" not in exclude
-    assert "secret_display" not in exclude  # pwd 无可搜索冗余（刻意不可搜索）
+    assert "host|secret" in exclude  # 密文原值排除出索引
+    assert "host|name" not in exclude
+    assert "host|secret_display" not in exclude  # pwd 无可搜索冗余（刻意不可搜索）
 
 
 def test_build_display_fields_skips_pwd():
@@ -358,4 +357,25 @@ def test_readable_types_not_excluded_searchable_directly():
     ]
     exclude = ExcludeFieldsCache._build_exclude_fields(models)
     for fid in ("name", "cpu", "enabled", "created_at"):
-        assert fid not in exclude
+        assert f"host|{fid}" not in exclude
+
+
+def test_exclude_fields_do_not_cross_models():
+    """一个模型的表格 sn 不能把另一个模型的字符串 sn 排除出全文检索。"""
+    import json
+
+    from apps.cmdb.display_field.cache import ExcludeFieldsCache
+
+    models = [
+        {"model_id": "switch", "attrs": json.dumps([{"attr_id": "sn", "attr_type": "table"}])},
+        {
+            "model_id": "laptop",
+            "attrs": json.dumps(
+                [
+                    {"attr_id": "sn", "attr_type": "str"},
+                    {"attr_id": "SN", "attr_type": "str"},
+                ]
+            ),
+        },
+    ]
+    assert ExcludeFieldsCache._build_exclude_fields(models) == ["switch|sn"]

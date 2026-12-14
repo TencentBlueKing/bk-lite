@@ -8,8 +8,10 @@ import OperateModal from '@/components/operate-modal';
 import { useTranslation } from '@/utils/i18n';
 import useApiClient from '@/utils/request';
 
+import { normalizedType } from '../lib/data-references';
 import type { JsonSchema, NodeTarget, WorkflowTargetField } from '../lib/types';
 import { FileSampleLinks } from './file-sample-links';
+import { JsonValueInput, type JsonValueInputHandle } from './json-value-input';
 import { RuntimeTargetSelector, WORKFLOW_NESTED_SELECTOR_Z_INDEX } from './workflow-launch-dialog';
 import { WorkflowPermission } from './workflow-permission';
 import { WorkflowSchemaForm } from './workflow-schema-form';
@@ -106,12 +108,14 @@ function TestFileUpload({ workflowId, fieldKey, schema, value, disabled, onChang
   </div>;
 }
 
-export function WorkflowTriggerRuntimeForm({ workflowId, schema, value, disabled = false, onChange }: {
+export function WorkflowTriggerRuntimeForm({ workflowId, schema, value, disabled = false, onChange, jobParameterFields, onJobParameterJsonEditor }: {
   workflowId: number;
   schema: JsonSchema;
   value: Record<string, unknown>;
   disabled?: boolean;
   onChange: (value: Record<string, unknown>) => void;
+  jobParameterFields?: ReadonlySet<string>;
+  onJobParameterJsonEditor?: (key: string, editor: JsonValueInputHandle | null) => void;
 }) {
   const { t } = useTranslation();
   const targetFields = useMemo(() => triggerTargetFields(schema), [schema]);
@@ -165,9 +169,28 @@ export function WorkflowTriggerRuntimeForm({ workflowId, schema, value, disabled
             <TestFileUpload workflowId={workflowId} fieldKey={key} schema={field} value={value[key]} disabled={disabled} onChange={(next) => setField(key, next)} />
           </Form.Item>;
         }
+        const jobParameter = jobParameterFields?.has(key);
+        const type = normalizedType(field);
+        if (jobParameter && (type === 'object' || (type === 'array' && !field.items?.enum))) {
+          return <Form.Item className="mb-0" key={key} label={field.title || key} required={required}>
+            <JsonValueInput
+              ref={(editor) => onJobParameterJsonEditor?.(key, editor)}
+              value={value[key]}
+              expectedType={type}
+              ariaLabel={field.title || key}
+              rows={4}
+              disabled={disabled}
+              required={required}
+              onChange={(next) => setField(key, next)}
+            />
+          </Form.Item>;
+        }
+        const fieldSchema: JsonSchema = jobParameter && type === 'string' && !field['x-widget']
+          ? { ...field, 'x-widget': 'textarea' }
+          : field;
         return <WorkflowSchemaForm
           key={key}
-          schema={{ type: 'object', properties: { [key]: field }, required: required ? [key] : [], additionalProperties: false }}
+          schema={{ type: 'object', properties: { [key]: fieldSchema }, required: required ? [key] : [], additionalProperties: false }}
           value={{ [key]: value[key] }}
           disabled={disabled}
           onChange={(next) => setField(key, next[key])}

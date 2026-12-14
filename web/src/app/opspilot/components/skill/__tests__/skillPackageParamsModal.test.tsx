@@ -40,6 +40,16 @@ describe('mergeDeclaredParams', () => {
     expect(merged[1].value).toBe('https://example.com');
   });
 
+  it('prefills a declared default and keeps a saved value', () => {
+    const withDefault = {
+      ...pkg,
+      variables: [{ name: 'LOG_DIR', required: false, type: 'text' as const, default: '/tmp/mysql-5.7.32/' }],
+    };
+    expect(mergeDeclaredParams(withDefault, [])[0].value).toBe('/tmp/mysql-5.7.32/');
+    expect(mergeDeclaredParams(withDefault, [{ key: 'LOG_DIR', value: 'D:\\logs', type: 'text' }])[0].value).toBe('D:\\logs');
+    expect(mergeDeclaredParams(withDefault, [{ key: 'LOG_DIR', value: '', type: 'text' }])[0].value).toBe('');
+  });
+
   it('treats packages without declared variables as having nothing to configure', () => {
     expect(packageHasDeclaredParams(pkg)).toBe(true);
     expect(packageHasDeclaredParams({ ...pkg, variables: [] })).toBe(false);

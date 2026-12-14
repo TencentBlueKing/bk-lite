@@ -29,7 +29,7 @@ import type { UploadFile } from "antd/es/upload/interface";
 import ParamTable, { ParamTableRef } from "./paramTable";
 import FieldSchemaTable, { FieldSchemaTableRef } from "./fieldSchemaTable";
 import PreviewPanel from "./previewPanel";
-import TransformScriptPanel from "@/app/ops-analysis/components/ops-analysis-transform-script-panel";
+import TransformQueryPanel from "@/app/ops-analysis/components/ops-analysis-transform-query-panel";
 import { ExcelMaterializationState } from "@/app/ops-analysis/components/ops-analysis-excel-materialization-status";
 import {
   buildBuiltinGroupsPayload,
@@ -48,9 +48,11 @@ import {
   createPrometheusDefaultParams,
   ELASTICSEARCH_DEFAULT_QUERY_BODY,
   getDatasourceSourceFlags,
+  sourceShowsDeclaredParamTable,
   getPreviewFieldNames,
   normalizeFieldSchema,
   normalizeParams,
+  resolvePreviewParams,
   normalizeTransformConfig,
   PASSWORD_PLACEHOLDER,
   PROMETHEUS_DEFAULT_CHART_TYPES,
@@ -123,6 +125,9 @@ const OperateModal: React.FC<OperateModalProps> = ({
   const [transformPreviewError, setTransformPreviewError] = React.useState<
     string | null
   >(null);
+  const [filterPreviewError, setFilterPreviewError] = React.useState<
+    string | null
+  >(null);
   const [sourceInlineError, setSourceInlineError] = React.useState<string | null>(
     null,
   );
@@ -166,9 +171,9 @@ const OperateModal: React.FC<OperateModalProps> = ({
   const [connectionList, setConnectionList] = React.useState<DataConnectionItem[]>(
     [],
   );
-  const sourceType =
-    (Form.useWatch("source_type", form) as DataSourceSourceType | undefined) ||
-    SOURCE_TYPE_NATS;
+  const sourceType = Form.useWatch("source_type", form) as
+    | DataSourceSourceType
+    | undefined;
   const connectionMode =
     (Form.useWatch("connection_mode", form) as string | undefined) || "connection";
   const watchedConnectionConfig = Form.useWatch("connection_config", form);
@@ -177,10 +182,10 @@ const OperateModal: React.FC<OperateModalProps> = ({
   );
   const sourceTypeOptions = [
     { label: t("dataSource.sourceTypes.nats"), value: SOURCE_TYPE_NATS },
-    { label: "MySQL", value: SOURCE_TYPE_MYSQL },
-    { label: "PostgreSQL", value: SOURCE_TYPE_POSTGRESQL },
-    { label: "REST API", value: SOURCE_TYPE_REST_API },
-    { label: "Excel", value: SOURCE_TYPE_EXCEL },
+    { label: t("dataSource.sourceTypes.restApi"), value: SOURCE_TYPE_REST_API },
+    { label: t("dataSource.sourceTypes.postgresql"), value: SOURCE_TYPE_POSTGRESQL },
+    { label: t("dataSource.sourceTypes.mysql"), value: SOURCE_TYPE_MYSQL },
+    { label: t("dataSource.sourceTypes.excel"), value: SOURCE_TYPE_EXCEL },
     { label: t("dataSource.sourceTypes.prometheus"), value: SOURCE_TYPE_PROMETHEUS },
     { label: t("dataSource.sourceTypes.elasticsearch"), value: SOURCE_TYPE_ELASTICSEARCH },
   ];
@@ -194,6 +199,19 @@ const OperateModal: React.FC<OperateModalProps> = ({
     supportsTransform,
     supportsSharedConnection,
   } = getDatasourceSourceFlags(sourceType);
+  const showsDeclaredParams = sourceShowsDeclaredParamTable(sourceType);
+  const declaredParamTypes = isNatsSource
+    ? undefined
+    : ["string", "number", "boolean", "date", "timeRange", "dateRange"];
+  const declaredParamHintKey = isExcelSource
+    ? "paramHintExcel"
+    : isRestApiSource
+      ? "paramHintRest"
+      : isElasticsearchSource
+        ? "paramHintEs"
+        : isPrometheusSource
+          ? "paramHintPrometheus"
+          : "paramHintSql";
   const useSharedConnection =
     supportsSharedConnection && connectionMode !== "inline";
   const connectSubsectionTitle = isExcelSource
@@ -208,6 +226,7 @@ const OperateModal: React.FC<OperateModalProps> = ({
     setPreviewData(null);
     setRawPreviewData(null);
     setTransformPreviewError(null);
+    setFilterPreviewError(null);
     setPreviewInlineError(null);
   }, []);
 
@@ -553,7 +572,7 @@ const OperateModal: React.FC<OperateModalProps> = ({
       setExcelFileList([]);
       setExcelMaterialization(row?.excel_materialization || null);
 
-      const targetSourceType = row?.source_type || SOURCE_TYPE_NATS;
+      const targetSourceType = row?.source_type;
       hydratingSourceTypeRef.current = true;
       previousSourceTypeRef.current = targetSourceType;
 
@@ -633,7 +652,7 @@ const OperateModal: React.FC<OperateModalProps> = ({
   }, [open, supportsSharedConnection, sourceType, getDataConnectionList]);
 
   useEffect(() => {
-    if (!open || !!currentRow || namespaceList.length === 0) {
+    if (!open || !!currentRow || !isNatsSource || namespaceList.length === 0) {
       return;
     }
 
@@ -648,7 +667,7 @@ const OperateModal: React.FC<OperateModalProps> = ({
     form.setFieldsValue({ namespaces: [namespaceList[0].id] });
     // 只清掉这次程序赋值。命名空间列表可能晚于用户输入到达，不能把整张表单重新标成未改。
     form.setFields([{ name: "namespaces", touched: false }]);
-  }, [open, currentRow, namespaceList, form]);
+  }, [open, currentRow, isNatsSource, namespaceList, form]);
 
   useEffect(() => {
     if (!open) {
@@ -666,8 +685,8 @@ const OperateModal: React.FC<OperateModalProps> = ({
     }
 
     const previousSourceType = previousSourceTypeRef.current;
-    if (!previousSourceType) {
-      previousSourceTypeRef.current = sourceType;
+    if (!sourceType) {
+      previousSourceTypeRef.current = undefined;
       return;
     }
 
@@ -744,15 +763,20 @@ const OperateModal: React.FC<OperateModalProps> = ({
       setSchemaFields([]);
       fieldSchemaTableRef.current?.clearValidation();
       previousSourceTypeRef.current = sourceType;
+      // 首次选择来源只是把表单从「未选」带到该类型默认态，不应记成未保存修改
+      if (!previousSourceType) {
+        markFormPristine(form);
+      }
     }
   }, [open, sourceType, form, clearPreviewState, clearProcessInlineErrors]);
 
   const handlePreview = async () => {
-    if (isNatsSource) return;
+    if (!sourceType || isNatsSource) return;
 
     try {
       setPreviewLoading(true);
       setTransformPreviewError(null);
+      setFilterPreviewError(null);
       const previewFields = getPreviewFieldNames({
         sourceType,
         useSharedConnection,
@@ -760,7 +784,7 @@ const OperateModal: React.FC<OperateModalProps> = ({
         elasticsearchAuthType,
       });
       if (supportsTransform && transformEnabled) {
-        previewFields.push(["transform_config", "script"]);
+        previewFields.push(["transform_config", "query"]);
       }
       await form.validateFields(previewFields);
       const values = form.getFieldsValue(true);
@@ -777,6 +801,7 @@ const OperateModal: React.FC<OperateModalProps> = ({
         } else {
           setRawPreviewData(null);
         }
+        setFilterPreviewError(result.filter_error?.message || null);
         if (result.transform_error?.message) {
           setTransformPreviewError(result.transform_error.message);
           setPreviewData({
@@ -805,6 +830,7 @@ const OperateModal: React.FC<OperateModalProps> = ({
               enabled: transformEnabled,
             }),
           );
+          formData.append("params", JSON.stringify(resolvePreviewParams(params)));
           response = await previewDataSourceConfig(formData);
           applyPreviewResponse(response);
         } else if (
@@ -822,6 +848,7 @@ const OperateModal: React.FC<OperateModalProps> = ({
           response = await previewDataSource(currentRow.id, {
             source_type: SOURCE_TYPE_EXCEL,
             limit: 50,
+            params: resolvePreviewParams(params),
             transform_config: transformEnabled
               ? transformConfig
               : { ...transformConfig, enabled: false },
@@ -843,6 +870,7 @@ const OperateModal: React.FC<OperateModalProps> = ({
             t,
           }),
           groups: values.groups || [],
+          params: resolvePreviewParams(params),
           limit: 50,
           transform_config: isRestApiSource
             ? {
@@ -1062,7 +1090,7 @@ const OperateModal: React.FC<OperateModalProps> = ({
         return;
       }
 
-      if (isNatsSource) {
+      if (showsDeclaredParams) {
         if (!paramTableRef.current?.validate()) {
           scrollToFormError(undefined, "process", "connect");
           setLoading(false);
@@ -1102,7 +1130,7 @@ const OperateModal: React.FC<OperateModalProps> = ({
       }
 
       if (supportsTransform && transformEnabled) {
-        await form.validateFields([["transform_config", "script"]]);
+        await form.validateFields([["transform_config", "query"]]);
       }
 
       const fieldSchema = normalizeFieldSchema(schemaFields);
@@ -1128,7 +1156,7 @@ const OperateModal: React.FC<OperateModalProps> = ({
         groups: values.groups || [],
         field_schema: fieldSchema,
         params:
-          isNatsSource || isPrometheusSource ? normalizeParams(params) : [],
+          showsDeclaredParams || isPrometheusSource ? normalizeParams(params) : [],
       };
 
       const isEdit = Boolean(currentRow?.id);
@@ -1338,6 +1366,8 @@ const OperateModal: React.FC<OperateModalProps> = ({
             definitionReadOnly={definitionReadOnly}
             groupsReadOnly={groupsReadOnly}
             currentRow={currentRow}
+            sourceType={sourceType}
+            sourceTypeLocked={mode !== "add"}
             sourceTypeOptions={sourceTypeOptions}
             chartTypeOptions={chartTypeOptions}
             isNatsSource={isNatsSource}
@@ -1349,6 +1379,7 @@ const OperateModal: React.FC<OperateModalProps> = ({
           />
         </FormSection>
 
+        {sourceType ? (
         <FormSection
           id="process"
           step={2}
@@ -1358,7 +1389,7 @@ const OperateModal: React.FC<OperateModalProps> = ({
           id="connect"
           title={connectSubsectionTitle}
           extra={
-            isNatsSource && !definitionReadOnly ? (
+            showsDeclaredParams && isNatsSource && !definitionReadOnly ? (
               <Button
                 type="link"
                 size="small"
@@ -1444,13 +1475,47 @@ const OperateModal: React.FC<OperateModalProps> = ({
             }
           />
         )}
-        {isNatsSource && (
-          <ParamTable
-            ref={paramTableRef}
-            params={params}
-            onChange={setParams}
-            readOnly={definitionReadOnly}
-          />
+        {showsDeclaredParams && (
+          <>
+            {!isNatsSource && (
+              <div className="mb-3 flex min-h-[22px] items-center justify-between gap-3">
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <span className="text-sm font-semibold leading-[22px] text-[var(--color-text-1)]">
+                    {t("dataSource.queryParams")}
+                  </span>
+                  <Tooltip
+                    placement="topLeft"
+                    overlayStyle={{ maxWidth: 420 }}
+                    overlayInnerStyle={{ maxWidth: 420 }}
+                    title={t(`dataSource.${declaredParamHintKey}`)}
+                  >
+                    <QuestionCircleOutlined
+                      aria-label={t("dataSource.queryParams")}
+                      className="cursor-help text-[14px] text-[var(--color-text-3)]"
+                    />
+                  </Tooltip>
+                </div>
+                {!definitionReadOnly ? (
+                  <Button
+                    type="link"
+                    size="small"
+                    className="!px-1"
+                    onClick={() => setParams([...params, createDefaultParam()])}
+                  >
+                    {t("dataSource.addParam")}
+                  </Button>
+                ) : null}
+              </div>
+            )}
+            <ParamTable
+              ref={paramTableRef}
+              params={params}
+              onChange={setParams}
+              readOnly={definitionReadOnly}
+              sourceType={sourceType}
+              allowedTypes={declaredParamTypes}
+            />
+          </>
         )}
         </FormSubsection>
 
@@ -1461,11 +1526,11 @@ const OperateModal: React.FC<OperateModalProps> = ({
             extra={supportsTransform ? null : previewActions}
           >
             {supportsTransform ? (
-              <TransformScriptPanel
+              <TransformQueryPanel
                 enabled={transformEnabled}
                 readOnly={definitionReadOnly}
                 onEnabledChange={clearPreviewState}
-                onScriptChange={clearPreviewState}
+                onQueryChange={clearPreviewState}
               />
             ) : null}
             {supportsTransform ? previewActions : null}
@@ -1473,6 +1538,7 @@ const OperateModal: React.FC<OperateModalProps> = ({
               previewData={previewData}
               rawPreviewData={rawPreviewData}
               transformPreviewError={transformPreviewError}
+              filterPreviewError={filterPreviewError}
               previewActionError={previewInlineError}
               showTransformTabs={supportsTransform && transformEnabled}
             />
@@ -1521,6 +1587,7 @@ const OperateModal: React.FC<OperateModalProps> = ({
           </FormSubsection>
         )}
         </FormSection>
+        ) : null}
         </div>
       </Form>
     </Drawer>

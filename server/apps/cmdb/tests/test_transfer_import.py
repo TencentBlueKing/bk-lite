@@ -5,6 +5,116 @@ import openpyxl
 from apps.cmdb.utils.Import import Import
 
 
+def test_header_only_legacy_sheet_yields_no_rows(monkeypatch):
+    monkeypatch.setattr("apps.cmdb.services.model.ModelManage.model_association_search", lambda *a, **k: [])
+    importer = Import(
+        "host",
+        [{"attr_id": "inst_name", "attr_name": "实例名", "attr_type": "str"}],
+        [],
+        "admin",
+    )
+    book = openpyxl.Workbook()
+    sheet = book.active
+    sheet.title = "host"
+    for row in (
+        ["字段名(请勿编辑)", "实例名"],
+        ["字段类型(请勿编辑)", "字符串"],
+        ["字段标识(请勿编辑)", "inst_name"],
+    ):
+        sheet.append(row)
+    stream = io.BytesIO()
+    book.save(stream)
+    stream.seek(0)
+    assert list(importer.iter_transfer_rows(stream, [1])) == []
+
+
+def test_blank_field_notes_still_import(monkeypatch):
+    monkeypatch.setattr("apps.cmdb.services.model.ModelManage.model_association_search", lambda *a, **k: [])
+    importer = Import(
+        "host",
+        [{"attr_id": "inst_name", "attr_name": "实例名", "attr_type": "str", "user_prompt": "   "}],
+        [],
+        "admin",
+    )
+    book = openpyxl.Workbook()
+    sheet = book.active
+    sheet.title = "host"
+    for row in (
+        ["字段名(请勿编辑)", "实例名"],
+        ["字段类型(请勿编辑)", "字符串"],
+        ["字段标识(请勿编辑)", "inst_name"],
+        ["字段说明(请勿编辑)", None],
+        [None, "web-01"],
+    ):
+        sheet.append(row)
+    stream = io.BytesIO()
+    book.save(stream)
+    stream.seek(0)
+    rows = list(importer.iter_transfer_rows(stream, [1]))
+    assert rows[0][1] == {"model_id": "host", "inst_name": "web-01"}
+    stream.seek(0)
+    result, _asso = importer.format_excel_data(stream, [1])
+    assert result == [{"model_id": "host", "inst_name": "web-01"}]
+
+
+def test_edited_field_note_does_not_change_the_attribute_prompt(monkeypatch):
+    monkeypatch.setattr("apps.cmdb.services.model.ModelManage.model_association_search", lambda *a, **k: [])
+    attrs = [{"attr_id": "inst_name", "attr_name": "实例名", "attr_type": "str", "user_prompt": "原提示"}]
+    importer = Import("host", attrs, [], "admin")
+    book = openpyxl.Workbook()
+    sheet = book.active
+    sheet.title = "host"
+    for row in (
+        ["字段名(请勿编辑)", "实例名"],
+        ["字段类型(请勿编辑)", "字符串"],
+        ["字段标识(请勿编辑)", "inst_name"],
+        ["字段说明(请勿编辑)", "被人改过的说明"],
+        [None, "web-01"],
+    ):
+        sheet.append(row)
+    stream = io.BytesIO()
+    book.save(stream)
+    stream.seek(0)
+    result, _asso = importer.format_excel_data(stream, [1])
+    assert result == [{"model_id": "host", "inst_name": "web-01"}]
+    assert attrs[0]["user_prompt"] == "原提示"
+
+
+def test_field_note_row_is_not_imported_as_an_instance(monkeypatch):
+    monkeypatch.setattr("apps.cmdb.services.model.ModelManage.model_association_search", lambda *a, **k: [])
+    importer = Import(
+        "host",
+        [
+            {"attr_id": "inst_name", "attr_name": "实例名", "attr_type": "str", "user_prompt": "用于区分不同实例的唯一名称"},
+            {"attr_id": "count", "attr_name": "数量", "attr_type": "int"},
+        ],
+        [],
+        "admin",
+    )
+    book = openpyxl.Workbook()
+    sheet = book.active
+    sheet.title = "host"
+    for row in (
+        ["字段名(请勿编辑)", "实例名(必填)", "数量"],
+        ["字段类型(请勿编辑)", "字符串", "整数"],
+        ["字段标识(请勿编辑)", "inst_name", "count"],
+        ["字段说明(请勿编辑)", "用于区分不同实例的唯一名称", None],
+        [None, "web-01", 2],
+    ):
+        sheet.append(row)
+    stream = io.BytesIO()
+    book.save(stream)
+    stream.seek(0)
+    rows = list(importer.iter_transfer_rows(stream, [1]))
+    assert len(rows) == 1
+    assert rows[0][0] == 5
+    assert rows[0][1] == {"model_id": "host", "inst_name": "web-01", "count": 2}
+
+    stream.seek(0)
+    result, _asso = importer.format_excel_data(stream, [1])
+    assert result == [{"model_id": "host", "inst_name": "web-01", "count": 2}]
+
+
 def test_transfer_rows_preserve_zero_and_name_the_failing_column(monkeypatch):
     monkeypatch.setattr("apps.cmdb.services.model.ModelManage.model_association_search", lambda *a, **k: [])
     importer = Import(
@@ -158,6 +268,7 @@ def test_run_keeps_other_rows_when_one_unique_field_conflicts(monkeypatch):
     assert summary["created"] == 1
     assert summary["failed_rows"] == 1
     assert summary["updated"] == 0
+    assert summary["created_inst_uuids"] == ["22222222-2222-4222-8222-222222222222"]
     assert created[0]["inst_name"] == "two"
     assert errors[0][0] == 4
     assert errors[0][2] == "inst_name"
@@ -223,7 +334,14 @@ def test_run_updates_when_all_unique_fields_match(monkeypatch):
     task = SimpleNamespace(pk="task-1", model_id="host", team_id=1)
     context = SimpleNamespace(actor=SimpleNamespace(username="admin", roles=["admin"]), teams=[1], associations=[])
     summary, errors = TransferImport.run(task, stream=None, context=context, progress=lambda *a: None)
-    assert summary == {"created": 0, "updated": 1, "failed_rows": 0, "created_relations": 0, "failed_relations": 0}
+    assert summary == {
+        "created": 0,
+        "updated": 1,
+        "failed_rows": 0,
+        "created_relations": 0,
+        "failed_relations": 0,
+        "created_inst_uuids": [],
+    }
     assert errors == []
     assert updated[0]["inst_name"] == "one"
     assert updated[0]["serial"] == "IT-225"
@@ -351,5 +469,22 @@ def test_credential_reason_omits_submitted_value():
     reason = TransferImport._public_reason("password", "第4行，字段'密码'的值'SECRET-CELL'格式错误")
     assert reason == "凭据字段格式不正确"
     assert "SECRET-CELL" not in reason
+    assert TransferImport._public_reason("count", "第4行，字段'数量'的值'PRIVATE-CELL'格式错误") == "字段值格式错误"
     assert TransferExecution._excel_text("=1+1") == "'=1+1"
     assert TransferExecution._excel_text("数量") == "数量"
+
+
+def test_append_created_inst_uuid_skips_updates_duplicates_and_caps():
+    from apps.cmdb.services.monitor_link import BATCH_PUSH_LIMIT
+    from apps.cmdb.services.transfer_import import TransferImport
+
+    summary = {"created_inst_uuids": []}
+    TransferImport._append_created_inst_uuid(summary, {"inst_uuid": "  u-1  "})
+    TransferImport._append_created_inst_uuid(summary, {"inst_uuid": "u-1"})
+    TransferImport._append_created_inst_uuid(summary, {"inst_name": "no-id"})
+    TransferImport._append_created_inst_uuid(summary, "not-a-dict")
+    assert summary["created_inst_uuids"] == ["u-1"]
+    summary["created_inst_uuids"] = [f"u-{index}" for index in range(BATCH_PUSH_LIMIT)]
+    TransferImport._append_created_inst_uuid(summary, {"inst_uuid": "u-overflow"})
+    assert "u-overflow" not in summary["created_inst_uuids"]
+    assert len(summary["created_inst_uuids"]) == BATCH_PUSH_LIMIT

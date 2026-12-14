@@ -9,7 +9,7 @@ from neo4j.graph import Path
 from apps.cmdb.constants.constants import INSTANCE, ModelConstraintKey
 from apps.cmdb.display_field import ExcludeFieldsCache
 from apps.cmdb.graph.format_type import FORMAT_TYPE_PARAMS, ParameterCollector, apply_node_alias, attr_values_equal, coerce_cloud_id_properties
-from apps.cmdb.graph.validators import CQLValidator
+from apps.cmdb.graph.validators import CQLValidator, group_property_maps
 from apps.cmdb.services.unique_rule import raise_unique_rule_conflict_if_needed
 from apps.core.exceptions.base_app_exception import BaseAppException
 from apps.core.logger import cmdb_logger as logger
@@ -318,7 +318,8 @@ class Neo4jClient:
           - params_str: 带 $placeholder 的 Cypher WHERE 子句片段
           - query_params: 传给 session.run 的参数字典
 
-        bool: {"field": "is_host", "type": "bool", "value": True} -> "n.is_host = $bool1"
+        bool true: {"field": "is_host", "type": "bool", "value": True} -> "n.is_host = $bool1"
+        bool false: {"field": "is_host", "type": "bool", "value": False} -> "(n.is_host = $bool1 OR n.is_host IS NULL)"
         str=: {"field": "name", "type": "str=", "value": "host"} -> "n.name = $str1"
         id=:  {"field": "id",   "type": "id=",  "value": 115}   -> "ID(n) = $id1"
         """
@@ -366,6 +367,7 @@ class Neo4jClient:
         case_sensitive: bool = True,
         include_count: bool = True,
         fields: list[str] | None = None,
+        order_clause: str | None = None,
     ):
         """
         查询实体
@@ -428,7 +430,10 @@ class Neo4jClient:
         sql_str = f"MATCH (n{label_str}) {params_str} RETURN {projection}"
 
         # order by
-        sql_str += f" ORDER BY n.{order} {order_type}" if order else f" ORDER BY ID(n) {order_type}"
+        if order_clause:
+            sql_str += order_clause
+        else:
+            sql_str += f" ORDER BY n.{order} {order_type}" if order else f" ORDER BY ID(n) {order_type}"
 
         count_str = f"MATCH (n{label_str}) {params_str} RETURN COUNT(n) AS count"
         count = None
@@ -456,6 +461,7 @@ class Neo4jClient:
         order_type="ASC",
         fields=None,
         include_count=True,
+        order_clause=None,
     ):
         from apps.cmdb.graph.advanced_filter import ADVANCED_FILTER_TIMEOUT_SECONDS, AdvancedFilterTimeout, data_and_count_statements
         from apps.cmdb.graph.export_query import entity_projection
@@ -463,7 +469,7 @@ class Neo4jClient:
         validated_order = CQLValidator.validate_field(order) if order else None
         validated_order_type = CQLValidator.validate_order_type(order_type)
         projection = "n" if fields is None else entity_projection(fields)
-        data_sql, count_sql = data_and_count_statements(match, projection, validated_order, validated_order_type, page)
+        data_sql, count_sql = data_and_count_statements(match, projection, validated_order, validated_order_type, page, order_clause=order_clause)
         try:
             count = None
             if page and include_count:
@@ -646,6 +652,22 @@ class Neo4jClient:
         )
         result = self.session.run(query, property_values=validated_property_values)
         return self.entity_to_list(result)
+
+    def batch_set_node_properties(self, label: str, rows: list[dict]):
+        """一次查询按节点写入各自的属性。属性名相同的节点合并成一条 SET。"""
+        validated_label = CQLValidator.validate_label(label)
+        validated_rows = CQLValidator.validate_property_maps(rows)
+        if not validated_rows:
+            return []
+
+        updated = []
+        for fields, group in group_property_maps(validated_rows):
+            assignments = ", ".join(f"n.{field} = row.{field}" for field in fields)
+            payload = [{"id": item["id"], **item["properties"]} for item in group]
+            query = f"UNWIND $rows AS row MATCH (n:{validated_label}) WHERE id(n) = row.id SET {assignments} RETURN n"
+            result = self.session.run(query, rows=payload)
+            updated.extend(self.entity_to_list(result))
+        return updated
 
     def format_properties_remove(self, attrs: list):
         """格式化properties的remove数据"""
@@ -1087,19 +1109,6 @@ class Neo4jClient:
 
         return {i[group_by_attr]: i["count"] for i in data}
 
-    @staticmethod
-    def _build_exclude_fields_list(exclude_fields: list) -> str:
-        if not exclude_fields:
-            return "[]"
-        validated_fields = []
-        for field in exclude_fields:
-            try:
-                validated_fields.append(f"'{CQLValidator.validate_field(field)}'")
-            except Exception as exc:
-                logger.warning("event=cmdb_neo4j_exclude_field_skipped error_type=%s", type(exc).__name__)
-                continue
-        return "[" + ", ".join(validated_fields) + "]"
-
     def _full_text_where(
         self,
         *,
@@ -1122,22 +1131,18 @@ class Neo4jClient:
         if created:
             query_params["created_by"] = created
             conditions.append("n._creator = $created_by")
-        exclude_list_str = self._build_exclude_fields_list(ExcludeFieldsCache.get_exclude_fields())
+        exclude_clause, exclude_params = ExcludeFieldsCache.fulltext_exclude_clause(
+            ExcludeFieldsCache.get_exclude_fields(),
+            parameterized=True,
+        )
+        query_params.update(exclude_params)
         query_params["search_term"] = search
+        scalar = "CASE WHEN n[key] IS :: LIST OR n[key] IS :: MAP THEN NULL ELSE n[key] END"
         if case_sensitive:
-            search_condition = (
-                f"ANY(key IN keys(n) WHERE "
-                f"none(excluded IN {exclude_list_str} WHERE excluded = key) AND "
-                f"n[key] IS NOT NULL AND "
-                f"toString(n[key]) = $search_term)"
-            )
+            value_predicate = f"toString({scalar}) = $search_term"
         else:
-            search_condition = (
-                f"ANY(key IN keys(n) WHERE "
-                f"none(excluded IN {exclude_list_str} WHERE excluded = key) AND "
-                f"n[key] IS NOT NULL AND "
-                f"toLower(toString(n[key])) CONTAINS toLower($search_term))"
-            )
+            value_predicate = f"toLower(toString({scalar})) CONTAINS toLower($search_term)"
+        search_condition = f"ANY(key IN keys(n) WHERE " f"{exclude_clause} AND " f"n[key] IS NOT NULL AND " f"{value_predicate})"
         conditions.append(search_condition)
         if extra_conditions:
             conditions.extend(extra_conditions)
@@ -1181,6 +1186,7 @@ class Neo4jClient:
         page_size: int = 10,
         case_sensitive: bool = False,
         permission_params_dict: dict = None,
+        include_count: bool = True,
     ) -> dict:
         if not model_id:
             raise BaseAppException("model_id is required")
@@ -1200,19 +1206,23 @@ class Neo4jClient:
             extra_params={"model_id": model_id},
             permission_params_dict=permission_params_dict,
         )
-        count_query = f"MATCH (n:{INSTANCE}) WHERE {where_clause} RETURN COUNT(n) AS total"
-        count_row = self.session.run(count_query, **query_params).single()
-        total = int(count_row["total"] or 0) if count_row else 0
+        total = None
+        if include_count:
+            count_query = f"MATCH (n:{INSTANCE}) WHERE {where_clause} RETURN COUNT(n) AS total"
+            count_row = self.session.run(count_query, **query_params).single()
+            total = int(count_row["total"] or 0) if count_row else 0
         skip = (page - 1) * page_size
         data_query = f"MATCH (n:{INSTANCE}) WHERE {where_clause} RETURN n ORDER BY ID(n) SKIP {skip} LIMIT {page_size}"
         data = self.entity_to_list(self.session.run(data_query, **query_params))
-        return {
+        result = {
             "model_id": model_id,
-            "total": total,
             "page": page,
             "page_size": page_size,
             "data": data,
         }
+        if include_count:
+            result["total"] = total
+        return result
 
     def full_text(
         self,

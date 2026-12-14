@@ -61,11 +61,13 @@ function DistributionRows({
 export default function DistributionList({
   rows,
   title,
+  emptyText,
   strokeColor = 'var(--color-primary)',
   hoverTextClass = 'group-hover/dist:text-[var(--color-primary)]',
 }: {
   rows: RumOverviewDistribution[];
   title?: string;
+  emptyText?: string;
   strokeColor?: string;
   hoverTextClass?: string;
 }) {
@@ -79,7 +81,7 @@ export default function DistributionList({
   if (rows.length === 0) {
     return (
       <div className={`${bodyClass} items-center justify-center`}>
-        <p className="m-0 text-xs text-[var(--color-text-4)]">{t('rum.overview.noData', '当前窗口暂无数据')}</p>
+        <p className="m-0 text-xs text-[var(--color-text-4)]">{emptyText || t('rum.overview.noData', '当前窗口暂无数据')}</p>
       </div>
     );
   }

@@ -31,6 +31,7 @@ from apps.core.decorators.api_permission import HasPermission
 from apps.core.exceptions.base_app_exception import BaseAppException
 from apps.core.logger import cmdb_logger as logger
 from apps.core.utils.current_team_scope import resolve_assignable_organization_ids
+from apps.core.utils.platform_scope import has_unrestricted_org_scope
 from apps.core.utils.team_utils import get_current_team
 from apps.core.utils.web_utils import WebUtils
 from apps.rpc.node_mgmt import NodeMgmt
@@ -118,10 +119,11 @@ class InstanceViewSet(CmdbPermissionMixin, viewsets.ViewSet):
             resolved.append(internal_id)
         return resolved, None
 
-    @staticmethod
-    def _get_allowed_org_ids(request) -> list[int]:
-        # 超级管理员：不按当前组织裁剪，通过 system_mgmt NATS 取该用户可分配的组织。
-        if getattr(request.user, "is_superuser", False):
+    def _get_allowed_org_ids(self, request) -> list[int]:
+        # 超级管理员 / 审计员：不按当前组织裁剪，通过 system_mgmt NATS 取可分配组织。
+        from apps.core.utils.module_scope import client_id_from_module
+
+        if has_unrestricted_org_scope(request.user, client_id_from_module(self.__class__.__module__)):
             return list(resolve_assignable_organization_ids(request))
 
         current_team = get_current_team_from_request(request)
@@ -346,18 +348,24 @@ class InstanceViewSet(CmdbPermissionMixin, viewsets.ViewSet):
         case_sensitive = request.data.get("case_sensitive", True)
         permissions_map = CmdbRulesFormatUtil.format_user_groups_permissions(request, model_id)
         advanced_filter = request.data.get("advanced_filter") or None
+        relation_filters = request.data.get("relation_filters") or None
+        from apps.cmdb.graph.attr_sort import list_order_args
+
+        order, order_clause = list_order_args(model_id, request.data.get("order") or "")
         try:
             instance_list, count = InstanceManage.instance_list(
                 model_id=model_id,
                 params=query_list,
                 page=page,
                 page_size=page_size,
-                order=request.data.get("order", ""),
+                order=order,
+                order_clause=order_clause,
                 permission_map=permissions_map,
                 creator=request.user.username,
                 case_sensitive=case_sensitive,
                 advanced_filter=advanced_filter,
                 permission_lookup=lambda mid: CmdbRulesFormatUtil.format_user_groups_permissions(request, mid),
+                relation_filters=relation_filters,
             )
         except Exception as exc:
             from apps.cmdb.graph.advanced_filter import AdvancedFilterError, AdvancedFilterTimeout
@@ -1329,6 +1337,7 @@ class InstanceViewSet(CmdbPermissionMixin, viewsets.ViewSet):
                 advanced_filter=request.data.get("advanced_filter") or None,
                 permission_lookup=lambda mid: CmdbRulesFormatUtil.format_user_groups_permissions(request, mid),
                 creator=request.user.username,
+                relation_filters=request.data.get("relation_filters") or None,
                 file_backed=True,
             )
         except Exception as exc:
@@ -1429,6 +1438,7 @@ class InstanceViewSet(CmdbPermissionMixin, viewsets.ViewSet):
         page = request.data.get("page", 1)
         page_size = request.data.get("page_size", 10)
         case_sensitive = request.data.get("case_sensitive", False)
+        include_count = request.data.get("include_count", True)
 
         if not search:
             return WebUtils.response_error("search keyword is required")
@@ -1452,6 +1462,11 @@ class InstanceViewSet(CmdbPermissionMixin, viewsets.ViewSet):
         # 构建权限映射
         permissions_map = CmdbRulesFormatUtil.format_user_groups_permissions(request=request, model_id="")
 
+        if isinstance(include_count, str):
+            include_count = include_count.strip().lower() not in {"false", "0", "no"}
+        else:
+            include_count = bool(include_count)
+
         result = InstanceManage.fulltext_search_by_model(
             search=search,
             model_id=model_id,
@@ -1460,6 +1475,7 @@ class InstanceViewSet(CmdbPermissionMixin, viewsets.ViewSet):
             page=page,
             page_size=page_size,
             case_sensitive=case_sensitive,
+            include_count=include_count,
         )
 
         result["data"] = [self._transport_instance(item) for item in result.get("data", [])]
@@ -1738,6 +1754,7 @@ class InstanceViewSet(CmdbPermissionMixin, viewsets.ViewSet):
             depth=depth,
             permission_map=permissions_map,
             user=request.user,
+            language=request.user.locale,
         )
         return WebUtils.response_success(result)
 

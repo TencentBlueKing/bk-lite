@@ -7,8 +7,8 @@ from django.db.migrations.executor import MigrationExecutor
 def test_execution_claim_token_migration_is_nullable_and_preserves_existing_tasks():
     old_target = [("cmdb", "0039_node_mgmt_sync_reconciliation")]
     new_target = [("cmdb", "0040_collectmodels_execution_claim_token")]
-    latest_target = [("cmdb", "0042_collectmodels_system_code_unique")]
     executor = MigrationExecutor(connection)
+    restore_targets = list(executor.loader.graph.leaf_nodes())
     executor.migrate(old_target)
     try:
         old_apps = executor.loader.project_state(old_target).apps
@@ -27,4 +27,4 @@ def test_execution_claim_token_migration_is_nullable_and_preserves_existing_task
 
         assert migrated.execution_claim_token is None
     finally:
-        MigrationExecutor(connection).migrate(latest_target)
+        MigrationExecutor(connection).migrate(restore_targets)

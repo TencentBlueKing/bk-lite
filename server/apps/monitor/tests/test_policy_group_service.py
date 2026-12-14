@@ -3,7 +3,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from django.utils import timezone
-from django_celery_beat.models import PeriodicTask
+from django_celery_beat.models import IntervalSchedule, PeriodicTask
 
 from apps.core.exceptions.base_app_exception import BaseAppException, ValidationAppException
 from apps.monitor.filters.monitor_policy import exclude_policy_group_rules
@@ -19,9 +19,11 @@ from apps.monitor.models import (
     MonitorPolicy,
     PolicyGroupDefault,
     PolicyGroupMembership,
+    PolicyGroupRule,
     PolicyInstanceBaseline,
     PolicyTemplate,
 )
+from apps.monitor.services.alert_lifecycle_notify import AlertLifecycleNotifier
 from apps.monitor.services.policy import PolicyService
 from apps.monitor.services.policy_group import PolicyGroupService, no_data_carrier_rule_ids
 from apps.monitor.views.policy_group import _serialize_group, _serialize_rule
@@ -107,7 +109,8 @@ def test_member_group_names_only_current_org_members():
 
     found = PolicyGroupService.member_group_names([host.id, left.id, outsider.id], organization=1)
 
-    assert found == {host.id: {"id": group.id, "name": "主机默认告警"}}
+    assert found == {host.id: {"id": group.id, "name": "主机默认告警", "organization": 1}}
+    assert PolicyGroupService.member_group_names([host.id, left.id, outsider.id], organization={1}) == found
 
 
 @pytest.mark.django_db(transaction=True)
@@ -358,6 +361,136 @@ def test_join_covers_only_the_matching_plugin_and_one_group():
     assert MonitorPolicy.objects.filter(group_rule__group=group).count() == 2
 
 
+def test_list_members_returns_effective_templates_per_plugin():
+    monitor_object = _object()
+    wmi = _plugin(monitor_object, "WMI")
+    ssh = _plugin(monitor_object, "SSH")
+    group = PolicyGroupService.create_from_templates(
+        organization=1,
+        monitor_object=monitor_object,
+        name="主机默认告警",
+        templates=[_template(monitor_object, wmi, "WMI CPU"), _template(monitor_object, ssh, "SSH CPU")],
+    )
+    windows = _instance(monitor_object, "win-01", 1)
+    linux = _instance(monitor_object, "web-01", 1)
+    _collect(windows, wmi)
+    _collect(linux, ssh)
+    PolicyGroupService.join(instance=windows, group=group)
+    PolicyGroupService.join(instance=linux, group=group)
+
+    rows = {item["name"]: item for item in PolicyGroupService.list_members(group)}
+
+    assert [item["name"] for item in rows["win-01"]["plugins"]] == ["WMI"]
+    assert [item["name"] for item in rows["win-01"]["templates"]] == ["WMI CPU"]
+    assert [item["name"] for item in rows["web-01"]["plugins"]] == ["SSH"]
+    assert [item["name"] for item in rows["web-01"]["templates"]] == ["SSH CPU"]
+
+
+def test_set_templates_covers_matching_plugin_and_is_idempotent():
+    monitor_object = _object()
+    wmi = _plugin(monitor_object, "WMI")
+    ssh = _plugin(monitor_object, "SSH")
+    cpu = _template(monitor_object, wmi, "WMI CPU")
+    group = PolicyGroupService.create_from_templates(
+        organization=1,
+        monitor_object=monitor_object,
+        name="主机默认告警",
+        templates=[cpu],
+    )
+    sibling = group.rules.get().policy
+    sibling.notice = True
+    sibling.notice_type = "email"
+    sibling.notice_type_ids = [3]
+    sibling.notice_users = ["alice"]
+    sibling.handlers = [8]
+    sibling.schedule = {"type": "min", "value": 7}
+    sibling.enable = True
+    sibling.save()
+    host = _instance(monitor_object, "web-01", 1)
+    _collect(host, wmi)
+    PolicyGroupService.join(instance=host, group=group)
+    ssh_template = _template(monitor_object, ssh, "SSH CPU")
+    disk = _template(monitor_object, wmi, "WMI 磁盘")
+
+    first = PolicyGroupService.set_templates(group, [ssh_template, disk, cpu])
+    second = PolicyGroupService.set_templates(group, [ssh_template, disk, cpu])
+
+    assert first["added"] == 2
+    assert first["removed"] == 0
+    assert second["added"] == 0
+    assert second["removed"] == 0
+    assert group.rules.count() == 3
+    cpu_policy = group.rules.select_related("policy").get(name="WMI CPU").policy
+    disk_policy = group.rules.select_related("policy").get(name="WMI 磁盘").policy
+    ssh_policy = group.rules.select_related("policy").get(plugin=ssh).policy
+    assert cpu_policy.source["values"] == [host.id]
+    assert disk_policy.source["values"] == [host.id]
+    assert ssh_policy.source["values"] == []
+    assert ssh_policy.notice_users == ["alice"]
+    assert ssh_policy.handlers == [8]
+    assert ssh_policy.schedule == {"type": "min", "value": 7}
+    assert PeriodicTask.objects.get(name=f"scan_policy_task_{cpu_policy.id}").enabled is True
+    assert PeriodicTask.objects.get(name=f"scan_policy_task_{disk_policy.id}").enabled is True
+    assert PeriodicTask.objects.get(name=f"scan_policy_task_{ssh_policy.id}").enabled is False
+
+
+def test_set_templates_removes_unchecked_and_keeps_orphan():
+    monitor_object = _object()
+    wmi = _plugin(monitor_object, "WMI")
+    cpu = _template(monitor_object, wmi, "WMI CPU")
+    disk = _template(monitor_object, wmi, "WMI 磁盘")
+    group = PolicyGroupService.create_from_templates(
+        organization=1,
+        monitor_object=monitor_object,
+        name="主机默认告警",
+        templates=[cpu, disk],
+    )
+    host = _instance(monitor_object, "web-01", 1)
+    _collect(host, wmi)
+    PolicyGroupService.join(instance=host, group=group)
+    cpu_rule = group.rules.select_related("policy").get(name="WMI CPU")
+    cpu_policy_id = cpu_rule.policy_id
+    alert = MonitorAlert.objects.create(
+        policy_id=cpu_policy_id,
+        monitor_instance_id=host.id,
+        status="new",
+        alert_type="alert",
+    )
+    orphan_policy = MonitorPolicy.objects.create(
+        monitor_object=monitor_object,
+        name="手工规则",
+        organizations=[1],
+        source={"type": "instance", "values": [host.id]},
+        enable=True,
+    )
+    PolicyGroupRule.objects.create(
+        group=group,
+        plugin=wmi,
+        source_template=None,
+        policy=orphan_policy,
+        name="手工规则",
+    )
+
+    result = PolicyGroupService.set_templates(group, [disk])
+
+    assert result["added"] == 0
+    assert result["removed"] == 1
+    assert set(group.rules.values_list("name", flat=True)) == {"WMI 磁盘", "手工规则"}
+    assert not MonitorPolicy.objects.filter(id=cpu_policy_id).exists()
+    assert not PeriodicTask.objects.filter(name=f"scan_policy_task_{cpu_policy_id}").exists()
+    alert.refresh_from_db()
+    assert alert.status == "closed"
+    disk_policy = group.rules.select_related("policy").get(name="WMI 磁盘").policy
+    assert disk_policy.source["values"] == [host.id]
+    assert PeriodicTask.objects.get(name=f"scan_policy_task_{disk_policy.id}").enabled is True
+    orphan_policy.refresh_from_db()
+    assert orphan_policy.source["values"] == [host.id]
+
+    emptied = PolicyGroupService.set_templates(group, [])
+    assert emptied["removed"] == 1
+    assert list(group.rules.values_list("name", flat=True)) == ["手工规则"]
+
+
 def test_leave_closes_open_alerts_and_blocks_auto_rejoin_state():
     monitor_object = _object()
     wmi = _plugin(monitor_object, "WMI")
@@ -570,6 +703,87 @@ def test_changing_collect_plugin_keeps_membership_and_closes_old_alerts():
     assert PolicyInstanceBaseline.objects.filter(policy=ssh_policy, monitor_instance_id=host.id).exists()
 
 
+def _compound_objects():
+    parent_object = MonitorObject.objects.create(name="OCPParent", level="base", instance_id_keys=["instance_id"])
+    child_object = MonitorObject.objects.create(
+        name="OCPTenant",
+        level="derivative",
+        parent=parent_object,
+        instance_id_keys=["instance_id", "resource_id"],
+    )
+    return parent_object, child_object
+
+
+def test_derivative_member_is_covered_by_parent_collect_config():
+    parent_object, child_object = _compound_objects()
+    plugin = _plugin(child_object, "OceanBaseOCP")
+    group = PolicyGroupService.create_from_templates(
+        organization=1,
+        monitor_object=child_object,
+        name="租户默认告警",
+        templates=[_template(child_object, plugin, "租户日志流已降级")],
+    )
+    parent = _instance(parent_object, "ocp-1", 1)
+    _collect(parent, plugin)
+    tenant = MonitorInstance.objects.create(
+        id="('ocp-1', 'ob-cluster-1:biz')",
+        name="ocp-1__ob-cluster-1:biz",
+        monitor_object=child_object,
+    )
+    MonitorInstanceOrganization.objects.create(monitor_instance=tenant, organization=1)
+
+    PolicyGroupService.join(instance=tenant, group=group)
+    policy = group.rules.get().policy
+    policy.refresh_from_db()
+
+    assert policy.source["values"] == [tenant.id]
+    assert PeriodicTask.objects.get(name=f"scan_policy_task_{policy.id}").enabled is True
+
+
+def test_derivative_member_stays_uncovered_without_parent_collect_config():
+    parent_object, child_object = _compound_objects()
+    plugin = _plugin(child_object, "OceanBaseOCP")
+    group = PolicyGroupService.create_from_templates(
+        organization=1,
+        monitor_object=child_object,
+        name="租户默认告警",
+        templates=[_template(child_object, plugin, "租户日志流已降级")],
+    )
+    _instance(parent_object, "ocp-1", 1)
+    tenant = MonitorInstance.objects.create(
+        id="('ocp-1', 'ob-cluster-1:biz')",
+        name="ocp-1__ob-cluster-1:biz",
+        monitor_object=child_object,
+    )
+    MonitorInstanceOrganization.objects.create(monitor_instance=tenant, organization=1)
+
+    PolicyGroupService.join(instance=tenant, group=group)
+    policy = group.rules.get().policy
+    policy.refresh_from_db()
+
+    assert policy.source["values"] == []
+    assert PeriodicTask.objects.get(name=f"scan_policy_task_{policy.id}").enabled is False
+
+
+def test_base_member_still_requires_own_collect_config():
+    monitor_object = _object()
+    wmi = _plugin(monitor_object, "WMI")
+    group = PolicyGroupService.create_from_templates(
+        organization=1,
+        monitor_object=monitor_object,
+        name="主机默认告警",
+        templates=[_template(monitor_object, wmi, "WMI CPU")],
+    )
+    host = _instance(monitor_object, "web-01", 1)
+
+    PolicyGroupService.join(instance=host, group=group)
+    policy = group.rules.get().policy
+    policy.refresh_from_db()
+
+    assert policy.source["values"] == []
+    assert PeriodicTask.objects.get(name=f"scan_policy_task_{policy.id}").enabled is False
+
+
 def test_access_choice_applies_only_to_instances_without_a_decision():
     monitor_object = _object()
     wmi = _plugin(monitor_object, "WMI")
@@ -615,6 +829,37 @@ def test_join_rejects_instance_outside_group_organization():
 
     with pytest.raises(BaseAppException, match="不属于该策略组的组织"):
         PolicyGroupService.join(instance=host, group=group)
+
+
+def test_policy_group_alert_payload_uses_only_group_organization():
+    monitor_object = _object()
+    plugin = _plugin(monitor_object, "Mem")
+    group = PolicyGroupService.create_from_templates(
+        organization=7,
+        monitor_object=monitor_object,
+        name="主机内存",
+        templates=[_template(monitor_object, plugin, "内存使用率")],
+    )
+    host = _instance(monitor_object, "web-01", 7)
+    MonitorInstanceOrganization.objects.create(monitor_instance=host, organization=8)
+    policy = group.rules.select_related("policy").get().policy
+    alert = MonitorAlert(
+        policy_id=policy.id,
+        monitor_instance_id=host.id,
+        content="内存高",
+        level="warning",
+        value=81,
+        status="new",
+        alert_type="alert",
+    )
+    payload = AlertLifecycleNotifier(policy)._build_alert_center_payload(
+        alert,
+        "created",
+        "",
+        "",
+        {host.id: [7, 8]},
+    )
+    assert payload["organizations"] == [7]
 
 
 def test_delete_group_removes_rule_policies_scan_tasks_and_keeps_declined_members():
@@ -677,6 +922,38 @@ def test_group_rule_and_standalone_rule_get_a_scan_task():
     assert standalone.enable_alerts == ["threshold"]
     assert PeriodicTask.objects.filter(name=f"scan_policy_task_{standalone.id}", enabled=True).exists()
     assert list(standalone.policyorganization_set.values_list("organization", flat=True)) == [1]
+
+
+def test_serialize_rule_reads_metric_catalog_unit_when_policy_units_empty():
+    monitor_object = _object()
+    plugin = _plugin(monitor_object, "Host")
+    group = PolicyGroupService.create_from_templates(
+        organization=1,
+        monitor_object=monitor_object,
+        name="主机默认告警",
+        templates=[_template(monitor_object, plugin, "CPU")],
+    )
+    rule = group.rules.select_related("policy", "plugin").get()
+    policy = rule.policy
+    metric = Metric.objects.get(id=PolicyGroupService.metric_id_for_policy(policy))
+    metric.unit = "percent"
+    metric.save(update_fields=["unit"])
+    policy.metric_unit = ""
+    policy.calculation_unit = ""
+    policy.threshold_unit = ""
+    policy.save(update_fields=["metric_unit", "calculation_unit", "threshold_unit"])
+
+    names, units = PolicyGroupService.metric_catalog_for_policies([policy])
+    payload = _serialize_rule(rule, metric_names=names, metric_units=units)
+    assert names[metric.id] == "cpu_usage_total"
+    assert units[metric.id] == "percent"
+    assert payload["unit"] == "percent"
+    assert "threshold_unit" not in payload
+
+    policy.threshold_unit = "kibibytes"
+    policy.save(update_fields=["threshold_unit"])
+    payload = _serialize_rule(rule, metric_units=units)
+    assert payload["unit"] == "kibibytes"
 
 
 def test_copy_keeps_the_current_rule_after_the_template_is_gone():
@@ -1559,6 +1836,139 @@ def test_group_schedule_rejects_illegal_values(schedule):
     policy = group.rules.get().policy
     policy.refresh_from_db()
     assert policy.schedule == {"type": "min", "value": 5}
+
+
+def test_group_schedule_saves_seconds_and_reads_existing_minutes_back():
+    monitor_object = _object()
+    wmi = _plugin(monitor_object, "WMI")
+    group = PolicyGroupService.create_from_templates(
+        organization=1,
+        monitor_object=monitor_object,
+        name="主机默认告警",
+        templates=[_template(monitor_object, wmi, "WMI CPU")],
+    )
+    policy = group.rules.get().policy
+    assert policy.schedule == {"type": "min", "value": 5}
+
+    PolicyGroupService.update_detection(group, schedule={"type": "sec", "value": 15})
+
+    policy.refresh_from_db()
+    task = PeriodicTask.objects.select_related("interval", "crontab").get(name=f"scan_policy_task_{policy.id}")
+    assert policy.schedule == {"type": "sec", "value": 15}
+    assert task.interval.every == 15
+    assert task.interval.period == IntervalSchedule.SECONDS
+    assert task.crontab_id is None
+    assert task.enabled is False
+
+    PolicyGroupService.update_detection(group, schedule={"type": "min", "value": 5})
+    policy.refresh_from_db()
+    task = PeriodicTask.objects.select_related("interval", "crontab").get(name=f"scan_policy_task_{policy.id}")
+    assert policy.schedule == {"type": "min", "value": 5}
+    assert task.interval_id is None
+    assert task.crontab.minute == "*/5"
+
+
+@pytest.mark.parametrize("schedule", [{"type": "sec", "value": 9}, {"type": "sec", "value": 1}, {"type": "sec", "value": 60}])
+def test_group_schedule_rejects_seconds_outside_10_59(schedule):
+    monitor_object = _object()
+    wmi = _plugin(monitor_object, "WMI")
+    group = PolicyGroupService.create_from_templates(
+        organization=1,
+        monitor_object=monitor_object,
+        name="主机默认告警",
+        templates=[_template(monitor_object, wmi, "WMI CPU")],
+    )
+    with pytest.raises(ValidationAppException):
+        PolicyGroupService.update_detection(group, schedule=schedule)
+    policy = group.rules.get().policy
+    policy.refresh_from_db()
+    assert policy.schedule == {"type": "min", "value": 5}
+
+
+def test_group_no_data_keeps_minutes_over_59_and_accepts_seconds():
+    monitor_object = _object()
+    wmi = _plugin(monitor_object, "WMI")
+    group = PolicyGroupService.create_from_templates(
+        organization=1,
+        monitor_object=monitor_object,
+        name="主机默认告警",
+        templates=[_template(monitor_object, wmi, "WMI CPU")],
+    )
+    with _existence_query("web-01"):
+        PolicyGroupService.update_detection(
+            group,
+            no_data=_no_data_payload(period={"type": "min", "value": 120}, recovery_period={"type": "min", "value": 5}),
+        )
+    policy = group.rules.get().policy
+    policy.refresh_from_db()
+    assert policy.no_data_period == {"type": "min", "value": 120}
+
+    with _existence_query("web-01"):
+        PolicyGroupService.update_detection(
+            group,
+            no_data=_no_data_payload(period={"type": "sec", "value": 30}, recovery_period={"type": "sec", "value": 10}),
+        )
+    policy.refresh_from_db()
+    assert policy.no_data_period == {"type": "sec", "value": 30}
+    assert policy.no_data_recovery_period == {"type": "sec", "value": 10}
+
+
+def test_group_no_data_rejects_seconds_outside_range_and_shorter_recovery():
+    monitor_object = _object()
+    wmi = _plugin(monitor_object, "WMI")
+    group = PolicyGroupService.create_from_templates(
+        organization=1,
+        monitor_object=monitor_object,
+        name="主机默认告警",
+        templates=[_template(monitor_object, wmi, "WMI CPU")],
+    )
+    with pytest.raises(ValidationAppException):
+        PolicyGroupService.update_detection(
+            group,
+            no_data=_no_data_payload(period={"type": "sec", "value": 9}, recovery_period={"type": "sec", "value": 10}),
+        )
+    with pytest.raises(ValidationAppException, match="不能小于"):
+        PolicyGroupService.update_detection(
+            group,
+            no_data=_no_data_payload(period={"type": "sec", "value": 20}, recovery_period={"type": "min", "value": 1}),
+        )
+    policy = group.rules.get().policy
+    policy.refresh_from_db()
+    assert "no_data" not in (policy.enable_alerts or [])
+
+
+def test_create_scan_tasks_uses_interval_only_for_seconds():
+    monitor_object = _object()
+    covered = MonitorPolicy.objects.create(
+        monitor_object=monitor_object,
+        name="有目标",
+        algorithm="max",
+        query_condition={},
+        source={"type": "instance", "values": ["h1"]},
+        group_by=[],
+        enable=True,
+        schedule={"type": "sec", "value": 12},
+    )
+    idle = MonitorPolicy.objects.create(
+        monitor_object=monitor_object,
+        name="停用",
+        algorithm="max",
+        query_condition={},
+        source={"type": "instance", "values": ["h1"]},
+        group_by=[],
+        enable=False,
+        schedule={"type": "sec", "value": 12},
+    )
+    PolicyGroupService._create_scan_tasks([covered, idle])
+    covered_task = PeriodicTask.objects.select_related("interval", "crontab").get(name=f"scan_policy_task_{covered.id}")
+    idle_task = PeriodicTask.objects.select_related("interval", "crontab").get(name=f"scan_policy_task_{idle.id}")
+    assert covered_task.interval.every == 12
+    assert covered_task.interval.period == IntervalSchedule.SECONDS
+    assert covered_task.crontab_id is None
+    assert covered_task.enabled is True
+    assert idle_task.interval_id == covered_task.interval_id
+    assert idle_task.crontab_id is None
+    assert idle_task.enabled is False
 
 
 def test_group_detection_requires_schedule_or_no_data():

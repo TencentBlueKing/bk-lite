@@ -277,15 +277,30 @@ var (
 	taskNodeID        = flag.Int64("task-node-id", 0, "Controller task node ID used for remote execution fencing")
 	executionAttempt  = flag.Int("attempt", 0, "Controller task attempt used for remote execution fencing")
 	executionDeadline = flag.Int64("deadline-unix", 0, "Non-extendable remote execution deadline")
+	bulkServer        = flag.String("server", "", "Node service address for bulk installation")
+	bulkToken         = flag.String("bulk-token", "", "Bulk installation batch token")
+	bulkNodeIP        = flag.String("node_ip", "", "IPv4 address of this host for bulk installation")
 )
 
 func main() {
+	// uninstall.exe 只进入卸载。必须在 flag.Parse 之前判断，/S 不是 Go flag。
+	if len(os.Args) > 0 && isUninstallExecutable(os.Args[0]) {
+		os.Exit(runWindowsUninstallMode(os.Args))
+	}
 	flag.Parse()
 	reporter, err := NewInstallerEventReporter(os.Stdout, *progressSubject, *executionID)
 	if err != nil {
 		fatal("Invalid progress configuration: %v", err)
 	}
 	installerEventReporter = reporter
+
+	if strings.TrimSpace(*bulkToken) != "" {
+		if err := validateBulkModeSelection(*configURL, *configURLFile, *bulkToken); err != nil {
+			fatal("%s", err.Error())
+		}
+		runBulkInstall()
+		return
+	}
 
 	resolvedConfigURL, err := resolveConfigURL(*configURL, *configURLFile)
 	if err != nil {
@@ -472,9 +487,13 @@ func run(client *http.Client) {
 			if installErr != nil {
 				fatalStepWithOptions(windowsInstallErrorStep(installErr), "Transactional Windows installation failed: %v", installErr, eventOptionsForExecError(installErr, &EventOptions{InstallDir: cfg.InstallDir, CPUArchitecture: cfg.Package.CPUArchitecture}))
 			}
+			// 登记在安装事务提交之后：失败只警告，不回滚已经运行的服务，也不改退出码。
+			completeMessage := windowsRemoteInstallCompleteMessage(cfg, nil, func(warning string) {
+				log("WARN: %s", warning)
+			})
 			log("")
 			log("Installation complete!")
-			emitEvent("complete", "success", "Installation complete", intPtr(100), 0, 0, "")
+			emitEvent("complete", "success", completeMessage, intPtr(100), 0, 0, "")
 			return
 		}
 
@@ -594,6 +613,7 @@ func emitEventWithOptions(step, status, message string, progress *int, downloade
 		event.ClockSkewSeconds = options.ClockSkewSeconds
 		event.MaxClockSkewSeconds = options.MaxClockSkewSeconds
 	}
+	redactBulkEvent(&event)
 	if installerEventReporter.subject == "" {
 		// Keep the historical stdout seam replaceable by tests and embedders.
 		installerEventReporter.output = os.Stdout
@@ -607,7 +627,12 @@ func intPtr(v int) *int {
 }
 
 func fatal(format string, args ...interface{}) {
-	fmt.Fprintf(os.Stderr, "ERROR: "+format+"\n", args...)
+	emitBulkFailure("", 1, "")
+	message := fmt.Sprintf(format, args...)
+	if bulkStderrRedactor != nil {
+		message = bulkStderrRedactor(message)
+	}
+	fmt.Fprintf(os.Stderr, "ERROR: %s\n", message)
 	os.Exit(1)
 }
 
@@ -618,7 +643,24 @@ func fatalStep(step, format string, err error) {
 func fatalStepWithOptions(step, format string, err error, options *EventOptions) {
 	msg := fmt.Sprintf(format, err)
 	emitEventWithOptions(step, "failed", msg, nil, 0, 0, msg, options)
+	errorType := ""
+	if options != nil {
+		errorType = options.ErrorType
+	}
+	writeBulkDiag(step, errorType)
+	emitBulkFailure(step, exitCodeOf(err), errorType)
 	fatal("%s", msg)
+}
+
+func exitCodeOf(err error) int {
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		code := exitErr.ExitCode()
+		if code >= 0 && code <= 255 {
+			return code
+		}
+	}
+	return 1
 }
 
 func intValuePtr(v int) *int {
@@ -1466,6 +1508,7 @@ var windowsRuntimeDirectories = []string{"cache", "logs", "generated"}
 // 文件。GUI 安装时 NSIS 会在 worker 结束后重新写入，但服务端远程安装直接执行
 // bootstrap worker，不经过 NSIS；事务式激活把旧目录整体改名后，若不迁回这两个文件，
 // 卸载注册表项 UninstallString / DisplayIcon 指向的文件就不复存在，控制面板卸载入口失效。
+// 远程安装成功后会再用当前程序覆盖 uninstall.exe；覆盖失败时仍留下迁回的 NSIS 卸载器。
 var windowsPreservedInstallerFiles = []string{"uninstall.exe", "installer.ico"}
 
 const (

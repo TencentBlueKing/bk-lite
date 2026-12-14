@@ -275,6 +275,17 @@ func boolInt(value bool) int {
 	return 0
 }
 
+func TestAdmissionRedisWaitsOnceInsteadOfTheThreeSecondDefault(t *testing.T) {
+	client, err := NewRedisClient(Config{RedisURL: "redis://:" + testRedisPassword + "@127.0.0.1:6379"})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = client.Close() })
+	options := client.Options()
+	require.Equal(t, 8*time.Second, options.DialTimeout)
+	require.Equal(t, 8*time.Second, options.ReadTimeout)
+	require.Equal(t, 8*time.Second, options.WriteTimeout)
+	require.Equal(t, 0, options.MaxRetries)
+}
+
 func TestAdmissionRedisAcceptsPasswordWithoutUsername(t *testing.T) {
 	options, err := redisOptions(Config{
 		RedisURL: "redis://:" + testRedisPassword + "@rum-redis:6379",

@@ -1,13 +1,12 @@
-from typing import Any
-
-from apps.operation_analysis.services.user_messages import oa_message
+import re
 
 DEFAULT_MAX_SERIES = 20
-HARD_MAX_SERIES = 50
+HARD_MAX_SERIES = 500
+_LEGEND_TOKEN = re.compile(r"\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}")
 
 
 def clamp_max_series(value) -> int:
-    """Default 20 if missing/invalid; clamp to [1, 50]."""
+    """Default 20 if missing/invalid; clamp to [1, 500]."""
     if value is None:
         return DEFAULT_MAX_SERIES
     try:
@@ -34,54 +33,26 @@ def format_series_legend(metric: dict) -> str:
     return f"{{{label_parts}}}"
 
 
-def _truncate_results(result: list, max_series: int) -> tuple[list, list[str] | None]:
-    clamped = clamp_max_series(max_series)
-    total = len(result)
-    if total <= clamped:
-        return result, None
-    return result[:clamped], [
-        oa_message(
-            "messages.prometheus_series_truncated",
-            "结果共 {total} 条序列，已截断为 {clamped} 条",
-            total=total,
-            clamped=clamped,
-        )
-    ]
+def apply_legend(template: str, metric: dict, series_count: int) -> str:
+    """图例按这条序列的标签替换。没填图例时用指标名。
 
+    ``{{device}}`` 取该序列的标签。没有这种记号时，一条序列用整句图例；
+    多条序列在图例后接上标签，避免同名叠成一条线。
+    """
+    text = (template or "").strip()
+    labels = metric if isinstance(metric, dict) else {}
+    if not text:
+        return format_series_legend(labels)
+    if not _LEGEND_TOKEN.search(text):
+        if series_count <= 1:
+            return text
+        return f"{text} {format_series_legend(labels)}"
 
-def _transform_values(values: list) -> list[dict]:
-    return [{"name": ts, "value": v} for ts, v in values]
+    def replace(match: re.Match) -> str:
+        key = match.group(1)
+        if key == "__name__":
+            return str(labels.get("__name__") or "")
+        return str(labels.get(key) or "")
 
-
-def transform_range_result(data: dict, max_series: int = DEFAULT_MAX_SERIES) -> tuple[Any, list[str] | None]:
-    result = data.get("result", [])
-    if not result:
-        return [], None
-
-    truncated, warnings = _truncate_results(result, max_series)
-
-    if len(truncated) == 1:
-        series = truncated[0]
-        return _transform_values(series.get("values", [])), warnings
-
-    output = {}
-    for series in truncated:
-        legend = format_series_legend(series.get("metric", {}))
-        output[legend] = _transform_values(series.get("values", []))
-    return output, warnings
-
-
-def transform_instant_result(data: dict, max_series: int = DEFAULT_MAX_SERIES) -> tuple[Any, list[str] | None]:
-    result = data.get("result", [])
-    if not result:
-        return [], None
-
-    truncated, warnings = _truncate_results(result, max_series)
-
-    rows = []
-    for series in truncated:
-        legend = format_series_legend(series.get("metric", {}))
-        value_pair = series.get("value", [])
-        v = value_pair[1] if len(value_pair) >= 2 else None
-        rows.append({"name": legend, "value": v})
-    return rows, warnings
+    rendered = _LEGEND_TOKEN.sub(replace, text).strip()
+    return rendered or format_series_legend(labels)

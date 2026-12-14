@@ -3,13 +3,13 @@
 import React, { useState, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import { Input, InputNumber, Button, ConfigProvider } from 'antd';
 import { SearchOutlined, ReloadOutlined } from '@ant-design/icons';
-import dayjs from 'dayjs';
 import TimeSelector from '@/components/time-selector';
 import DateRangeSelector from '@/app/ops-analysis/components/dateRangeSelector';
 import GroupTreeSelect from '@/components/group-tree-select';
 import { convertGroupTreeToTreeSelectData } from '@/utils/index';
 import { normalizeUnifiedFilterInputMode } from '@/app/ops-analysis/utils/widgetDataTransform';
 import { ParamInputControl } from '@/app/ops-analysis/components/paramInputControl';
+import ConditionFilterControl from '@/app/ops-analysis/components/conditionFilterControl';
 import { useFilterOptionLabelStore } from '@/app/ops-analysis/context/filterTemplate';
 import { createFilterOptionLabelStore } from '@/app/ops-analysis/context/filterOptionLabelStore';
 import { mapOptionLabels } from '@/app/ops-analysis/utils/filterTemplate';
@@ -18,9 +18,13 @@ import { isMultipleSelectInputConfig } from '@/app/ops-analysis/utils/stringPara
 import type {
   UnifiedFilterDefinition,
   FilterValue,
-  TimeRangeValue,
 } from '@/app/ops-analysis/types/dashBoard';
-import type { InputControlConfig, InputOption } from '@/app/ops-analysis/types/dataSource';
+import type {
+  ConditionFieldSource,
+  ConditionFilterValue,
+  InputControlConfig,
+  InputOption,
+} from '@/app/ops-analysis/types/dataSource';
 import {
   areFilterValuesEqual,
   isDynamicOptionFilter,
@@ -35,8 +39,6 @@ import {
   valueOfFoundOptionsQueryUpstream,
 } from '@/app/ops-analysis/utils/optionsQueryParamRefs';
 import { isFreeTextOptionsFilter } from '@/app/ops-analysis/utils/optionsQueryTextDebounce';
-import { ROOM_FILTER_PASSTHROUGH } from '@/app/ops-analysis/utils/room3DScreenFilter';
-import { resolveBuiltinCanvasFilterAppliedValue } from '@/app/ops-analysis/utils/applicationTopologyCanvasFilter';
 import type { DateRangeValue } from '@/app/ops-analysis/types/dateRange';
 import { useTranslation } from '@/utils/i18n';
 import { useShareMode } from '@/app/ops-analysis/context/shareMode';
@@ -44,7 +46,21 @@ import {
   useShareOrganization,
   useShareOrganizationSeed,
 } from '@/app/ops-analysis/context/shareOrganization';
-import { getUnifiedFilterTimeSelectorDefaultValue } from '@/app/ops-analysis/utils/filterValue';
+import { getUnifiedFilterTimeSelectorDefaultValue, timeRangeValueFromSelector } from '@/app/ops-analysis/utils/filterValue';
+
+function CanvasConditionFieldFilter({ source }: { source: ConditionFieldSource }) {
+  const [value, setValue] = useState<ConditionFilterValue | undefined>(undefined);
+  return (
+    <div className="min-w-80">
+      <ConditionFilterControl
+        source={source}
+        value={value}
+        onChange={setValue}
+        canRepairOptionSource={false}
+      />
+    </div>
+  );
+}
 import {
   buildResetFilterValues,
   fillMissingOrganizationFilterValues,
@@ -63,6 +79,8 @@ interface UnifiedFilterBarProps {
   containerClassName?: string;
   appearance?: 'default' | 'embedded';
   popupZIndex?: number;
+  /** 当前用户能否编辑画布并重选选项来源。缺省时，非分享页视为可以。 */
+  canEditCanvas?: boolean;
 }
 
 const EMPTY_LABEL_STORE = createFilterOptionLabelStore();
@@ -78,12 +96,6 @@ const toNumberFilterValue = (value: number | string | null): FilterValue => {
   return Number.isFinite(numeric) ? numeric : null;
 };
 
-/** 机房自动搜索回写后，已提交字段都在，多出来的键（例如补上的组织）也算同一次回声。 */
-const coversPublishedValues = (
-  published: Record<string, FilterValue>,
-  incoming: Record<string, FilterValue>,
-) => Object.keys(published).every((key) => areFilterValuesEqual(published[key], incoming[key]));
-
 const UnifiedFilterBar: React.FC<UnifiedFilterBarProps> = ({
   definitions,
   values,
@@ -95,6 +107,7 @@ const UnifiedFilterBar: React.FC<UnifiedFilterBarProps> = ({
   containerClassName,
   appearance = 'default',
   popupZIndex,
+  canEditCanvas,
 }) => {
   const { t } = useTranslation();
   const labelStore = useFilterOptionLabelStore();
@@ -112,9 +125,6 @@ const UnifiedFilterBar: React.FC<UnifiedFilterBarProps> = ({
   const definitionsRef = useRef(definitions);
   const valuesRef = useRef(values);
   const onApplyInitialRef = useRef(onApplyInitial);
-  const onSearchRef = useRef(onSearch);
-  const onChangeRef = useRef(onChange);
-  const roomPublishEchoRef = useRef<Record<string, FilterValue> | null>(null);
   const optionsByFilterRef = useRef<Map<string, InputOption[]>>(new Map());
   const initialReconciledRef = useRef(new Set<string>());
   const initialAppliedRef = useRef<Record<string, FilterValue> | null>(null);
@@ -122,8 +132,6 @@ const UnifiedFilterBar: React.FC<UnifiedFilterBarProps> = ({
   definitionsRef.current = definitions;
   valuesRef.current = values;
   onApplyInitialRef.current = onApplyInitial;
-  onSearchRef.current = onSearch;
-  onChangeRef.current = onChange;
   const organizationTreeData = useMemo(
     () => (shareMode
       ? convertGroupTreeToTreeSelectData(shareOrganization?.groupTree ?? [])
@@ -155,24 +163,22 @@ const UnifiedFilterBar: React.FC<UnifiedFilterBarProps> = ({
   }
 
   useEffect(() => {
-    const published = roomPublishEchoRef.current;
-    if (published && coversPublishedValues(published, values)) {
-      roomPublishEchoRef.current = null;
-      setLocalValues((prev) => {
-        let changed = false;
-        const next = { ...prev };
-        Object.entries(values).forEach(([key, value]) => {
-          if (Object.prototype.hasOwnProperty.call(published, key)) return;
-          if (areFilterValuesEqual(next[key], value)) return;
-          next[key] = value;
-          changed = true;
-        });
-        return changed ? next : prev;
+    // 子控件的同步选项（静态列表）会先校正草稿，随后这次同步才跑。
+    // 已经成功拿到的候选要重新套上，避免把校正结果盖回已存的无效值。
+    setLocalValues(() => {
+      const next = { ...values };
+      optionsByFilterRef.current.forEach((options, filterId) => {
+        const definition = definitionsRef.current.find((item) => item.id === filterId);
+        if (!definition) return;
+        const corrected = reconcileOptionBackedFilterValue(
+          definition,
+          values[filterId],
+          options,
+        );
+        if (corrected !== undefined) next[filterId] = corrected;
       });
-      return;
-    }
-    roomPublishEchoRef.current = null;
-    setLocalValues(values);
+      return next;
+    });
   }, [values]);
 
   useLayoutEffect(() => {
@@ -205,17 +211,7 @@ const UnifiedFilterBar: React.FC<UnifiedFilterBarProps> = ({
     range: number[],
     originValue: number | null,
   ) => {
-    if (range.length === 2) {
-      const timeRangeValue: TimeRangeValue = {
-        start: dayjs(range[0]).toISOString(),
-        end: dayjs(range[1]).toISOString(),
-        selectValue: originValue ?? 0,
-      };
-      handleLocalValueChange(filterId, timeRangeValue);
-      return;
-    }
-
-    handleLocalValueChange(filterId, null);
+    handleLocalValueChange(filterId, timeRangeValueFromSelector(range, originValue));
   };
 
   const publishValues = (
@@ -245,24 +241,6 @@ const UnifiedFilterBar: React.FC<UnifiedFilterBarProps> = ({
     const definition = definitionsRef.current.find((item) => item.id === filterId);
     if (!definition) return;
     const current = localValuesRef.current[filterId];
-    const roomValue = resolveBuiltinCanvasFilterAppliedValue(definition, current, options);
-    if (roomValue !== ROOM_FILTER_PASSTHROUGH) {
-      if (roomValue === undefined) return;
-      writeDraftValues({
-        ...localValuesRef.current,
-        [filterId]: roomValue,
-      });
-      const committed = {
-        ...valuesRef.current,
-        [filterId]: roomValue,
-      };
-      if (areFilterValuesEqual(valuesRef.current[filterId], roomValue)) return;
-      const notify = onSearchRef.current || onChangeRef.current;
-      if (!notify) return;
-      roomPublishEchoRef.current = committed;
-      notify(committed);
-      return;
-    }
     const nextValue = reconcileOptionBackedFilterValue(definition, current, options);
     const firstResolve = !initialReconciledRef.current.has(filterId);
     if (firstResolve) initialReconciledRef.current.add(filterId);
@@ -291,19 +269,9 @@ const UnifiedFilterBar: React.FC<UnifiedFilterBarProps> = ({
     );
     enabledDefinitions.forEach((definition) => {
       const options = optionsByFilterRef.current.get(definition.id);
-      if (!options) {
-        if (isDynamicOptionFilter(definition)) {
-          resetValues[definition.id] = null;
-        }
-        return;
-      }
-      const roomValue = resolveBuiltinCanvasFilterAppliedValue(definition, null, options);
-      if (roomValue !== ROOM_FILTER_PASSTHROUGH) {
-        resetValues[definition.id] = roomValue === undefined ? null : roomValue;
-        return;
-      }
-      const retained = reconcileOptionBackedFilterValue(definition, null, options);
-      resetValues[definition.id] = retained === undefined ? null : retained;
+      if (!options) return;
+      const retained = reconcileOptionBackedFilterValue(definition, null, options, 'reset');
+      if (retained !== undefined) resetValues[definition.id] = retained;
     });
     publishValues(resetValues, 'reset');
   };
@@ -360,6 +328,7 @@ const UnifiedFilterBar: React.FC<UnifiedFilterBarProps> = ({
           <TimeSelector
             key={`${definition.id}-${JSON.stringify(defaultValue)}`}
             onlyTimeSelect
+            clearable
             defaultValue={defaultValue}
             onChange={(range, originValue) =>
               handleTimeRangeChange(definition.id, range, originValue)
@@ -407,6 +376,9 @@ const UnifiedFilterBar: React.FC<UnifiedFilterBarProps> = ({
         }
 
         const inputConfig = getFilterInputConfig(definition);
+        if (inputConfig?.control === 'conditionFilter') {
+          return <CanvasConditionFieldFilter source={inputConfig.fields} />;
+        }
         const isMultiple = isMultipleSelectInputConfig(inputConfig);
         const queryResolution = resolveOptionsQueryParams(
           dynamicQueryParamsOf(inputConfig),
@@ -458,6 +430,7 @@ const UnifiedFilterBar: React.FC<UnifiedFilterBarProps> = ({
                 ? String(labelSnapshot.revisions[definition.id] ?? 0)
                 : undefined
             }
+            canRepairOptionSource={canEditCanvas ?? !shareMode}
             onOptionsFailed={() => {
               if (isDynamicOptionFilter(definition)) {
                 labelStore?.publish(definition.id, {});

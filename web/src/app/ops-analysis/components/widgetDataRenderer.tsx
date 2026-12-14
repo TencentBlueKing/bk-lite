@@ -14,18 +14,18 @@ import {
   UnifiedFilterDefinition,
   ValueConfig,
 } from "@/app/ops-analysis/types/dashBoard";
-import { DatasourceItem } from "@/app/ops-analysis/types/dataSource";
+import { DatasourceItem, type ResponseFieldDefinition } from "@/app/ops-analysis/types/dataSource";
 import type { InteractionSampleTicket } from "@/app/ops-analysis/utils/interactionSample";
 import {
   buildWidgetExtraParams,
   buildWidgetRequestParams,
   buildWidgetRequestSignatureParams,
+  widgetDataVariableBlockReason,
   createWidgetRequestHistory,
   decideWidgetRequest,
   hasActiveWidgetRuntimeParams,
   shouldShowInitialWidgetLoading,
 } from "@/app/ops-analysis/utils/widgetDataTransform";
-import { genericStructureMismatch } from "@/app/ops-analysis/utils/genericStructure";
 import {
   beginOwnerRequest,
   finishOwnerRequest,
@@ -38,18 +38,30 @@ import {
 } from "@/app/ops-analysis/utils/canvasRefreshTimer";
 import {
   findComponentSwitchParams,
-  getTypedValueKey,
-  reconcileComponentSwitchValue,
+  readSourceSwitchParam,
+  reconcileComponentSwitchSelection,
   resolveComponentSwitchRequestGate,
   resolveComponentSwitchRuntime,
+  sameParamValue,
   supportsComponentSwitch,
 } from "@/app/ops-analysis/utils/componentParamSwitch";
+import ComposedSlotSwitch, {
+  type ComposedSlotSwitchReport,
+} from "@/app/ops-analysis/components/composedSlotSwitch";
+import { isMultipleSelectInputConfig } from "@/app/ops-analysis/utils/stringParamMultipleMigrate";
 import { useParamInputOptions } from "@/app/ops-analysis/hooks/useParamInputOptions";
-import { fetchCompareData, validateGaugeData } from "@/app/ops-analysis/utils/compareQuery";
+import { fetchCompareData, validateSingleOrGaugeData } from "@/app/ops-analysis/utils/compareQuery";
 import { useDataSourceApi, withRuntimeSourceDataErrorSuppression } from "@/app/ops-analysis/api/dataSource";
 import { ChartDataTransformer } from "@/app/ops-analysis/utils/chartDataTransform";
 import { toLineBarFieldMapping } from "@/app/ops-analysis/utils/lineBarFieldMapping";
+import { COMPOSED_LINE_BAR_CHART_TYPE } from "@/app/ops-analysis/composedLineBar/config";
+import {
+  composedRenderStatus,
+  loadGroupedQuerySources,
+  readWidgetQuerySources,
+} from "@/app/ops-analysis/composedLineBar/querySources";
 import { getRequestErrorMessage, classifyWidgetQueryError } from "@/app/ops-analysis/utils/requestError";
+import { isTransportCanceled } from "@/utils/requestCancellation";
 import { buildWidgetRequestCacheKey } from "@/app/ops-analysis/utils/widgetRequestCache";
 import { useDashboardRuntimeScheduler } from "@/app/ops-analysis/context/dashboardRuntimeScheduler";
 import {
@@ -58,6 +70,7 @@ import {
 } from "@/app/ops-analysis/utils/dashboardRuntimeScheduler";
 import {
   buildWidgetRequestVersionKey,
+  isCanvasDataSourceLookupDecided,
   resolveWidgetDataSourceState,
   shouldWaitForInitialWidgetData,
 } from "@/app/ops-analysis/utils/widgetRequestVersion";
@@ -67,10 +80,14 @@ import WidgetState from "@/app/ops-analysis/components/widget-state";
 import { useWidgetHeaderRuntimeSlot } from "@/app/ops-analysis/components/widgetHeaderRuntimeSlot";
 import { useRegisterWidgetCsvExport, useWidgetCsvExportRegistry } from "@/app/ops-analysis/context/widgetCsvExportRegistry";
 import ComponentParamSwitchControl from "@/app/ops-analysis/components/componentParamSwitchControl";
+import { getScreenWidgetScale } from "@/app/ops-analysis/components/widgets/shared/screenMetrics";
 import ScreenWidgetThemeProvider from "@/app/ops-analysis/components/screenWidgetThemeProvider";
 import { getDateRangeTimezone } from "@/app/ops-analysis/utils/dateRange";
+import { useDataVariableRuntime } from "@/app/ops-analysis/context/dataVariableRuntime";
+import { collectVariableIds, columnBlockReasonKey, substituteDataVariableUpstream } from "@/app/ops-analysis/utils/dataVariable";
 import {
   areTableQueryParamsEquivalent,
+  readExplicitPagePair,
   serializeTableQueryKey,
 } from "@/app/ops-analysis/utils/tablePagination";
 import { validateMultiValueData } from "@/app/ops-analysis/utils/multiValueData";
@@ -95,7 +112,10 @@ import {
   dynamicQueryParamsOf,
   resolveOptionsQueryParams,
 } from "@/app/ops-analysis/utils/optionsQueryParamRefs";
-import { readComponentOptionsQueryUpstream } from "@/app/ops-analysis/utils/optionsQueryCandidates";
+import {
+  preferComponentSwitchLiveValue,
+  readComponentOptionsQueryUpstream,
+} from "@/app/ops-analysis/utils/optionsQueryCandidates";
 import { localizeOptionLoadError } from "@/app/ops-analysis/utils/paramInputOptionsLoader";
 
 const validateTopNData = (
@@ -230,6 +250,13 @@ export interface WidgetWrapperProps {
   suppliedRawDataVersion?: number;
 }
 
+function forgetOwnedConsumer(ids: string[], consumerId: string) {
+  const index = ids.indexOf(consumerId);
+  if (index >= 0) {
+    ids.splice(index, 1);
+  }
+}
+
 const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
   dashboardId,
   chartType,
@@ -270,14 +297,39 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
     errorCode?: string;
   } | null>(null);
   const [tableQueryParams, setTableQueryParams] = useState<Record<string, any>>(
-    {},
+    () => readExplicitPagePair(config?.dataSourceParams),
   );
+  const savedPagePair = useMemo(
+    () => readExplicitPagePair(config?.dataSourceParams),
+    [config?.dataSourceParams],
+  );
+  const savedPageKey = `${savedPagePair.page ?? ""}:${savedPagePair.page_size ?? ""}`;
+  const savedPagePairRef = useRef(savedPagePair);
+  savedPagePairRef.current = savedPagePair;
+  const sourceParamsRef = useRef(dataSource?.params);
+  sourceParamsRef.current = dataSource?.params;
+  useEffect(() => {
+    const pair = savedPagePairRef.current;
+    const sourceParams = sourceParamsRef.current;
+    setTableQueryParams((prev) => {
+      const next = { ...prev };
+      delete next.page;
+      delete next.page_size;
+      Object.assign(next, pair);
+      return areTableQueryParamsEquivalent(prev, next, sourceParams) ? prev : next;
+    });
+  }, [savedPageKey]);
   const { canvasDataSourceLookupStatus, dataSources } = useOpsAnalysis();
   const dashboardViewAuth = useDashboardViewAuth();
   const scenePermissionDenied = Boolean(
     dashboardViewAuth?.isScenePermissionDenied(widgetId),
   );
   const runtimeScheduler = useDashboardRuntimeScheduler();
+  const runtimeSchedulerRef = useRef(runtimeScheduler);
+  runtimeSchedulerRef.current = runtimeScheduler;
+  const ownedConsumerIdsRef = useRef<string[]>([]);
+  const localAbortControllersRef = useRef<Set<AbortController>>(new Set());
+  const seenDashboardIdRef = useRef(dashboardId);
   const { getSourceDataByApiId } = useDataSourceApi();
   const optionConsumerSequenceRef = useRef(0);
   const getRuntimeSourceDataByApiId = useMemo(
@@ -311,13 +363,9 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
     return dataSource.params.map((param) => {
       const override = overrides.find((item) => item.name === param.name);
       if (!override) return param;
-      if (param.name === 'analysis_mode') {
-        return { ...param, value: override.value ?? param.value };
-      }
       return {
         ...param,
         ...override,
-        visible_modes: param.visible_modes,
       };
     });
   }, [config?.dataSourceParams, dataSource?.params]);
@@ -334,17 +382,27 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
     [dataSources, t],
   );
   const scheduleOptionsPhysical = useCallback(
-    <T,>(physicalKey: string, start: () => Promise<T>) => {
+    <T,>(physicalKey: string, start: (signal?: AbortSignal) => Promise<T>) => {
       if (!runtimeActiveRef.current) {
         return Promise.reject(new RuntimeRequestCancelledError());
       }
-      if (!runtimeScheduler) return start();
+      if (!runtimeScheduler) {
+        const controller = new AbortController();
+        localAbortControllersRef.current.add(controller);
+        return start(controller.signal).finally(() => {
+          localAbortControllersRef.current.delete(controller);
+        });
+      }
+      const consumerId = `${widgetId}:options:${++optionConsumerSequenceRef.current}`;
+      ownedConsumerIdsRef.current.push(consumerId);
       return runtimeScheduler.schedule({
-        consumerId: `${widgetId}:options:${++optionConsumerSequenceRef.current}`,
+        consumerId,
         ownerId: widgetId,
         physicalKey,
         priority: { ...runtimePriority, cause: 1 },
-        start,
+        start: (signal) => start(signal),
+      }).finally(() => {
+        forgetOwnedConsumer(ownedConsumerIdsRef.current, consumerId);
       });
     },
     [runtimePriority, runtimeScheduler, widgetId],
@@ -353,7 +411,7 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
     (id: number, params?: unknown, options?: { suppressErrorNotification?: boolean }) => {
       return scheduleOptionsPhysical(
         `options:source:${JSON.stringify(componentSwitchParam?.inputConfig)}:${id}:${JSON.stringify(params ?? {})}`,
-        () => getSourceDataByApiId(id, params, options),
+        (signal) => getSourceDataByApiId(id, params, { ...options, signal }),
       );
     },
     [
@@ -362,45 +420,35 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
       scheduleOptionsPhysical,
     ],
   );
-  const componentSwitchQuery = useMemo(() => {
-    return resolveOptionsQueryParams(dynamicQueryParamsOf(componentSwitchParam?.inputConfig), (ref) => (
-      readComponentOptionsQueryUpstream({
-        ref,
-        componentParams: effectiveComponentParams,
-        definitions: filterDefinitions || [],
-        filterBindings: config?.filterBindings,
-        readFilterValue: (id) => (
-          unifiedFilterValues && Object.prototype.hasOwnProperty.call(unifiedFilterValues, id)
-            ? unifiedFilterValues[id]
-            : undefined
-        ),
-      })
-    ));
-  }, [
-    componentSwitchParam,
-    config?.filterBindings,
-    effectiveComponentParams,
-    filterDefinitions,
-    unifiedFilterValues,
-  ]);
-  const optionState = useParamInputOptions(
-    componentSwitchParam?.inputConfig,
-    componentSwitchOptionsLoaderOptions,
-    {
-      enabled: runtimeActive,
-      getSourceDataByApiId: scheduledOptionsSourceData,
-      resolvedQueryParams: componentSwitchQuery.params,
-      optionsBlocked: componentSwitchQuery.blocked,
-      optionsBlockReason: componentSwitchQuery.blockReason,
-    },
-  );
+  const variableRuntime = useDataVariableRuntime();
+  const switchMultiple = isMultipleSelectInputConfig(componentSwitchParam?.inputConfig);
   const rawSavedComponentSwitchValue = componentSwitchParam
     ? config?.params?.[componentSwitchParam.name] ?? componentSwitchParam.value
     : undefined;
-  const savedComponentSwitchValue =
-    typeof rawSavedComponentSwitchValue === "string" || typeof rawSavedComponentSwitchValue === "number"
+  const savedComponentSwitchValue = useMemo(() => {
+    if (!componentSwitchParam) return undefined;
+    if (switchMultiple) {
+      if (Array.isArray(rawSavedComponentSwitchValue)) {
+        const items = rawSavedComponentSwitchValue.filter(
+          (item): item is string | number => typeof item === "string" || typeof item === "number",
+        );
+        return items.length > 0 && items.length === rawSavedComponentSwitchValue.length
+          ? items
+          : undefined;
+      }
+      if (
+        typeof rawSavedComponentSwitchValue === "string"
+        || typeof rawSavedComponentSwitchValue === "number"
+      ) {
+        return [rawSavedComponentSwitchValue];
+      }
+      return undefined;
+    }
+    return typeof rawSavedComponentSwitchValue === "string"
+      || typeof rawSavedComponentSwitchValue === "number"
       ? rawSavedComponentSwitchValue
       : undefined;
+  }, [componentSwitchParam, rawSavedComponentSwitchValue, switchMultiple]);
   const runtimeParamScopeKey = useMemo(
     () =>
       JSON.stringify({
@@ -408,10 +456,7 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
         dataSource: config?.dataSource,
         param: componentSwitchParam?.name,
         inputConfig: componentSwitchParam?.inputConfig,
-        savedValue:
-          typeof savedComponentSwitchValue === "string" || typeof savedComponentSwitchValue === "number"
-            ? getTypedValueKey(savedComponentSwitchValue)
-            : null,
+        savedValue: savedComponentSwitchValue ?? null,
       }),
     [
       chartType,
@@ -421,28 +466,58 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
       savedComponentSwitchValue,
     ],
   );
-  const runtimeParamInitialValue = useMemo(
-    () => {
-      const reconciled = optionState.status === "success"
-        ? reconcileComponentSwitchValue(savedComponentSwitchValue, optionState.options)
-        : savedComponentSwitchValue;
-      return typeof reconciled === "string" || typeof reconciled === "number"
-        ? reconciled
-        : undefined;
-    },
-    [optionState.status, optionState.options, savedComponentSwitchValue],
-  );
   const [runtimeParamState, setRuntimeParamState] = useState<{
     scopeKey: string;
-    value?: string | number;
+    value?: string | number | Array<string | number>;
   }>(() => ({
     scopeKey: runtimeParamScopeKey,
-    value: runtimeParamInitialValue,
+    value: savedComponentSwitchValue,
   }));
   const runtimeParamValue =
     runtimeParamState.scopeKey === runtimeParamScopeKey
       ? runtimeParamState.value
-      : runtimeParamInitialValue;
+      : savedComponentSwitchValue;
+  const componentSwitchQuery = useMemo(() => {
+    return resolveOptionsQueryParams(dynamicQueryParamsOf(componentSwitchParam?.inputConfig), (ref) => (
+      preferComponentSwitchLiveValue(
+        ref,
+        substituteDataVariableUpstream(readComponentOptionsQueryUpstream({
+          ref,
+          componentParams: effectiveComponentParams,
+          definitions: filterDefinitions || [],
+          filterBindings: config?.filterBindings,
+          readFilterValue: (id) => (
+            unifiedFilterValues && Object.prototype.hasOwnProperty.call(unifiedFilterValues, id)
+              ? unifiedFilterValues[id]
+              : undefined
+          ),
+        }), variableRuntime?.columns),
+        componentSwitchParam
+          ? { name: componentSwitchParam.name, value: runtimeParamValue }
+          : undefined,
+      )
+    ));
+  }, [
+    componentSwitchParam,
+    config?.filterBindings,
+    effectiveComponentParams,
+    filterDefinitions,
+    runtimeParamValue,
+    unifiedFilterValues,
+    variableRuntime?.columns,
+  ]);
+  const optionState = useParamInputOptions(
+    componentSwitchParam?.inputConfig,
+    componentSwitchOptionsLoaderOptions,
+    {
+      enabled: runtimeActive,
+      reloadKey: String(dashboardId ?? ""),
+      getSourceDataByApiId: scheduledOptionsSourceData,
+      resolvedQueryParams: componentSwitchQuery.params,
+      optionsBlocked: componentSwitchQuery.blocked,
+      optionsBlockReason: componentSwitchQuery.blockReason,
+    },
+  );
 
   useEffect(() => {
     setRuntimeParamState((previous) =>
@@ -450,31 +525,45 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
         ? previous
         : {
           scopeKey: runtimeParamScopeKey,
-          value: runtimeParamInitialValue,
+          value: savedComponentSwitchValue,
         },
     );
-  }, [runtimeParamInitialValue, runtimeParamScopeKey]);
+  }, [runtimeParamScopeKey, savedComponentSwitchValue]);
 
   useEffect(() => {
-    if (optionState.status !== "success" && optionState.status !== "blocked") return;
+    if (
+      optionState.status !== "success"
+      && optionState.status !== "blocked"
+      && optionState.status !== "error"
+    ) return;
     setRuntimeParamState((previous) => {
       if (previous.scopeKey !== runtimeParamScopeKey) {
-        return { scopeKey: runtimeParamScopeKey, value: runtimeParamInitialValue };
+        return {
+          scopeKey: runtimeParamScopeKey,
+          value: savedComponentSwitchValue,
+        };
+      }
+      if (optionState.status === "error") {
+        return previous;
       }
       const reconciled = optionState.status === "blocked"
         ? null
-        : reconcileComponentSwitchValue(previous.value, optionState.options);
-      const nextValue = typeof reconciled === "string" || typeof reconciled === "number"
-        ? reconciled
-        : undefined;
-      return nextValue === previous.value
+        : reconcileComponentSwitchSelection(previous.value, optionState.options, switchMultiple);
+      const nextValue = reconciled == null ? undefined : reconciled;
+      return sameParamValue(nextValue, previous.value)
         ? previous
-        : { ...previous, value: nextValue };
+        : { ...previous, value: nextValue as typeof previous.value };
     });
-  }, [optionState.status, optionState.options, runtimeParamInitialValue, runtimeParamScopeKey]);
+  }, [
+    optionState.options,
+    optionState.status,
+    runtimeParamScopeKey,
+    savedComponentSwitchValue,
+    switchMultiple,
+  ]);
 
   const handleRuntimeParamChange = useCallback(
-    (value: string | number) => {
+    (value: string | number | Array<string | number>) => {
       setRuntimeParamState({ scopeKey: runtimeParamScopeKey, value });
     },
     [runtimeParamScopeKey],
@@ -483,20 +572,24 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
     <ComponentParamSwitchControl
       inputConfig={componentSwitchParam?.inputConfig}
       options={optionState.options}
-      value={runtimeParamValue as string | number | undefined}
+      value={runtimeParamValue}
       onChange={handleRuntimeParamChange}
-      block={!headerRuntimeSlot}
+      block={false}
       chartThemeMode={config?.chartThemeMode}
+      scale={getScreenWidgetScale(screenRenderContext)}
+      screenDensity={screenRenderContext?.enabled ? screenRenderContext.screenDensity : undefined}
+      layoutMode={screenRenderContext?.enabled ? screenRenderContext.layoutMode : undefined}
+      fitScale={screenRenderContext?.enabled ? screenRenderContext.fitScale : undefined}
     />
   ) : null;
   const runtimeHeaderControl =
-    chartType === "topN" && headerRuntimeSlot && componentSwitchControl
+    headerRuntimeSlot && componentSwitchControl
       ? createPortal(
         componentSwitchControl,
         headerRuntimeSlot,
       )
       : null;
-  const inlineComponentSwitchControl = headerRuntimeSlot
+  const componentSwitchShell = headerRuntimeSlot
     ? null
     : componentSwitchControl;
 
@@ -513,22 +606,87 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
     () => serializeTableQueryKey(tableQueryParams, dataSource?.params),
     [dataSource?.params, tableQueryParams],
   );
+  const querySources = useMemo(() => readWidgetQuerySources(config), [config]);
+  const composedChart = chartType === COMPOSED_LINE_BAR_CHART_TYPE;
+  const [slotSwitches, setSlotSwitches] = useState<
+    [ComposedSlotSwitchReport, ComposedSlotSwitchReport]
+  >([
+    { gate: "pending", runtimeParams: {} },
+    { gate: "pending", runtimeParams: {} },
+  ]);
+  const reportComposedSwitch = useCallback((
+    slot: 0 | 1,
+    report: ComposedSlotSwitchReport,
+  ) => {
+    setSlotSwitches((current) => {
+      const previous = current[slot];
+      if (
+        previous.gate === report.gate
+        && JSON.stringify(previous.runtimeParams) === JSON.stringify(report.runtimeParams)
+      ) {
+        return current;
+      }
+      const next: [ComposedSlotSwitchReport, ComposedSlotSwitchReport] = [
+        current[0],
+        current[1],
+      ];
+      next[slot] = report;
+      return next;
+    });
+  }, []);
   const normalizedDataSourceId = useMemo(() => {
     if (typeof config?.dataSource === "string") {
       return parseInt(config.dataSource, 10);
     }
     return config?.dataSource;
   }, [config?.dataSource]);
+  const composedSourcesReady = composedChart
+    && querySources.length === 2
+    && querySources.every((source) => {
+      const id = typeof source.dataSource === "string"
+        ? parseInt(source.dataSource, 10)
+        : source.dataSource;
+      return typeof id === "number" && Number.isFinite(id);
+    });
   const widgetDataSourceState = resolveWidgetDataSourceState({
     hasDataSourceId: Boolean(normalizedDataSourceId),
     hasResolvedDataSource: Boolean(dataSource),
     lookupStatus: canvasDataSourceLookupStatus,
   });
   const isTableLikeChart = chartType === "table" || chartType === "eventTable";
+  const composedFetchReady = composedChart && composedSourcesReady;
+  const sourceRecord = (source: { dataSource?: string | number }) => {
+    const id = typeof source.dataSource === "string"
+      ? parseInt(source.dataSource, 10)
+      : source.dataSource;
+    if (typeof id !== "number" || !Number.isFinite(id)) return undefined;
+    return dataSources.find((item) => item.id === id);
+  };
+  const composedAllDenied = composedChart
+    && querySources.length === 2
+    && querySources.every((source) => sourceRecord(source)?.hasAuth === false);
+  const composedFieldSchemas = useMemo((): [
+    ResponseFieldDefinition[] | undefined,
+    ResponseFieldDefinition[] | undefined,
+  ] | undefined => {
+    if (!composedChart || querySources.length !== 2) return undefined;
+    return [
+      sourceRecord(querySources[0])?.field_schema,
+      sourceRecord(querySources[1])?.field_schema,
+    ];
+  }, [composedChart, dataSources, querySources]);
+  const namespaceForSource = (source: { dataSource?: string | number }) => {
+    const record = sourceRecord(source);
+    const usesNamespace = Array.isArray(record?.namespaces) && record.namespaces.length > 0;
+    if (!usesNamespace) return undefined;
+    if (builtinNamespaceId !== undefined) return builtinNamespaceId;
+    return record?.namespaces?.[0];
+  };
   const widgetUsesNamespace = useMemo(
-    () =>
-      Array.isArray(dataSource?.namespaces) && dataSource.namespaces.length > 0,
-    [dataSource?.namespaces],
+    () => composedChart
+      ? querySources.some((source) => namespaceForSource(source) !== undefined)
+      : Array.isArray(dataSource?.namespaces) && dataSource.namespaces.length > 0,
+    [composedChart, dataSource?.namespaces, querySources, dataSources, builtinNamespaceId],
   );
   const effectiveNamespaceId = useMemo(() => {
     if (builtinNamespaceId !== undefined) {
@@ -567,12 +725,15 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
     optionState.status === "error" ? optionState.errorMessage : undefined;
   const isEmptyComponentSwitch =
     componentSwitchRequestGate === "blocked" && !switchOptionsLoadError;
-  const requestEnabled =
-    Boolean(normalizedDataSourceId) &&
-    Boolean(dataSource) &&
-    dataSource?.hasAuth !== false &&
-    (!widgetUsesNamespace || effectiveNamespaceId !== undefined) &&
-    componentSwitchRequestGate === "ready";
+  const requestEnabled = composedChart
+    ? composedSourcesReady && !composedAllDenied
+    : (
+      Boolean(normalizedDataSourceId) &&
+      Boolean(dataSource) &&
+      dataSource?.hasAuth !== false &&
+      (!widgetUsesNamespace || effectiveNamespaceId !== undefined) &&
+      componentSwitchRequestGate === "ready"
+    );
   const requestExtraParams = useMemo(
     () =>
       buildWidgetExtraParams({
@@ -626,8 +787,43 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
     ],
   );
 
+  const usesDataVariables = useMemo(() => collectVariableIds(config).length > 0, [config]);
+  const variableColumns = usesDataVariables && variableRuntime?.ready
+    ? variableRuntime.columns
+    : undefined;
+  const variableBlockReason = useMemo(
+    () => widgetDataVariableBlockReason({
+      config,
+      dataSource,
+      extraParams: requestExtraParams,
+      dataVariableColumns: variableColumns,
+      unifiedFilterValues,
+      filterBindings: config?.filterBindings,
+      filterDefinitions,
+      resolutionContext: dateRangeResolutionContext,
+      chartType,
+      t,
+    }),
+    [
+      config,
+      dataSource,
+      requestExtraParams,
+      variableColumns,
+      unifiedFilterValues,
+      filterDefinitions,
+      dateRangeResolutionContext,
+      chartType,
+      t,
+    ],
+  );
+  const variableBlockMessage = variableBlockReason
+    ? t(columnBlockReasonKey(variableBlockReason))
+    : t("dashboard.noData");
   const requestParams = useMemo(() => {
     if (!requestEnabled) {
+      return null;
+    }
+    if (usesDataVariables && !variableRuntime?.ready) {
       return null;
     }
 
@@ -640,6 +836,7 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
       filterDefinitions,
       resolutionContext: dateRangeResolutionContext,
       chartType,
+      dataVariableColumns: usesDataVariables ? variableColumns : undefined,
       t,
     });
   }, [
@@ -652,10 +849,17 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
     dateRangeResolutionContext,
     chartType,
     t,
+    usesDataVariables,
+    variableRuntime,
+    variableColumns,
   ]);
 
   const requestSignatureParams = useMemo(() => {
     if (!requestEnabled) {
+      return null;
+    }
+
+    if (usesDataVariables && !variableRuntime?.ready) {
       return null;
     }
 
@@ -668,6 +872,7 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
       filterDefinitions,
       resolutionContext: dateRangeResolutionContext,
       chartType,
+      dataVariableColumns: usesDataVariables ? variableColumns : undefined,
       t,
     });
   }, [
@@ -680,9 +885,12 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
     dateRangeResolutionContext,
     chartType,
     t,
+    usesDataVariables,
+    variableRuntime,
+    variableColumns,
   ]);
 
-  const requestSignature = useMemo(() => {
+  const singleRequestSignature = useMemo(() => {
     if (isSceneWidget || !normalizedDataSourceId || !requestSignatureParams) {
       return null;
     }
@@ -698,13 +906,88 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
     normalizedDataSourceId,
     requestSignatureParams,
   ]);
+  const composedSlotPlan = useMemo(() => {
+    if (!composedChart || querySources.length !== 2) return null;
+    return ([0, 1] as const).map((slot) => {
+      const source = querySources[slot];
+      const record = sourceRecord(source);
+      const expectsSwitch = Boolean(readSourceSwitchParam(
+        source.chartType,
+        record?.params,
+        source.dataSourceParams,
+      ));
+      const report = slotSwitches[slot];
+      const gate = expectsSwitch ? report.gate : "ready" as const;
+      return {
+        source,
+        denied: record?.hasAuth === false,
+        gate,
+        runtimeParams: expectsSwitch && gate === "ready" ? report.runtimeParams : {},
+      };
+    });
+  }, [composedChart, dataSources, querySources, slotSwitches]);
+  const composedRequestSignature = useMemo(() => {
+    if (!composedChart || !composedSourcesReady || !composedSlotPlan) return null;
+    if (!isCanvasDataSourceLookupDecided(canvasDataSourceLookupStatus)) return null;
+    if (composedSlotPlan.every((slot) => slot.denied)) return null;
+    if (composedSlotPlan.every((slot) => slot.denied || slot.gate === "pending")) return null;
+    const parts = composedSlotPlan.map((slot) => {
+      if (slot.denied) return { skip: "denied" as const };
+      if (slot.gate !== "ready") return { skip: slot.gate };
+      const dataSourceId = typeof slot.source.dataSource === "string"
+        ? parseInt(slot.source.dataSource, 10)
+        : slot.source.dataSource;
+      const requestParams = buildWidgetRequestSignatureParams({
+        config: {
+          chartType: slot.source.chartType,
+          dataSource: slot.source.dataSource,
+          dataSourceParams: slot.source.dataSourceParams,
+          filterBindings: slot.source.filterBindings,
+        },
+        extraParams: buildWidgetExtraParams({
+          namespaceId: namespaceForSource(slot.source),
+          isTableLikeChart: false,
+          tableQueryParams: {},
+          runtimeParams: slot.runtimeParams,
+          dataSourceParams: slot.source.dataSourceParams,
+        }),
+        unifiedFilterValues,
+        filterBindings: slot.source.filterBindings,
+        filterDefinitions,
+        resolutionContext: dateRangeResolutionContext,
+        chartType: slot.source.chartType,
+        dataVariableColumns: usesDataVariables ? variableColumns : undefined,
+        t,
+      });
+      if (requestParams == null) return null;
+      return { dataSourceId, requestParams };
+    });
+    if (parts.some((part) => part == null)) return null;
+    return JSON.stringify(parts);
+  }, [
+    canvasDataSourceLookupStatus,
+    composedChart,
+    composedSlotPlan,
+    composedSourcesReady,
+    dateRangeResolutionContext,
+    filterDefinitions,
+    dataSources,
+    builtinNamespaceId,
+    t,
+    unifiedFilterValues,
+    usesDataVariables,
+    variableColumns,
+  ]);
+  const requestSignature = composedChart ? composedRequestSignature : singleRequestSignature;
 
   const hasEnabledFilterBindings = useMemo(() => {
-    const bindings = config?.filterBindings;
-    return Boolean(
-      bindings && Object.values(bindings).some((enabled) => enabled),
-    );
-  }, [config?.filterBindings]);
+    const groups = composedChart
+      ? querySources.map((source) => source.filterBindings)
+      : [config?.filterBindings];
+    return groups.some((bindings) => (
+      Boolean(bindings && Object.values(bindings).some((enabled) => enabled))
+    ));
+  }, [composedChart, config?.filterBindings, querySources]);
 
   const requestVersionKey = useMemo(
     () =>
@@ -776,21 +1059,6 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
         }));
       }
 
-      const mismatch = genericStructureMismatch(data, type);
-      if (mismatch) {
-        return {
-          isValid: false,
-          message: t(
-            "dashboard.structureMismatch",
-            "当前结果结构是 {current}，这个图表需要 {required}。请修改分析方式或更换图表。",
-            {
-              current: t(`dashboard.structureName.${mismatch.current}`, mismatch.current),
-              required: t(`dashboard.structureName.${mismatch.required}`, mismatch.required),
-            },
-          ),
-        };
-      }
-
       const isDataEmpty = () =>
         !data || (Array.isArray(data) && data.length === 0);
 
@@ -817,20 +1085,8 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
         case "topN":
           return localizeStructureMessage(validateTopNData(data, config, errorMessage));
         case "single":
-        case "gauge": {
-          const selected = config?.selectedFields?.[0];
-          const missing = missingConfiguredField(data, [selected]);
-          if (missing) {
-            return localizeStructureMessage({
-              isValid: false,
-              message: chartFieldMissingMessage(missing),
-            });
-          }
-          if (type === "gauge") {
-            return localizeStructureMessage(validateGaugeData(data, config));
-          }
-          return { isValid: true };
-        }
+        case "gauge":
+          return localizeStructureMessage(validateSingleOrGaugeData(data, type, config));
         case "eventTable":
           return localizeStructureMessage(validateEventTableData(data));
         case "eventTimeline":
@@ -879,7 +1135,7 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
     (key: string, cause: CanvasRuntimeRefreshCause) => Promise<void>
       >(undefined!);
   fetchDataRef.current = async (requestKey: string, cause: CanvasRuntimeRefreshCause) => {
-    if (!normalizedDataSourceId) {
+    if (!normalizedDataSourceId && !composedFetchReady) {
       return;
     }
 
@@ -897,6 +1153,10 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
     const fetchTicket = sampleTicketRef.current;
     inflightCountRef.current += 1;
     runtimeScheduler?.cancelQueuedForOwner(widgetId);
+    const directController = runtimeScheduler ? null : new AbortController();
+    if (directController) {
+      localAbortControllersRef.current.add(directController);
+    }
     const hasSuccessfulPayload =
       rawDataRef.current !== null && rawDataRef.current !== undefined;
     const causePriority = isSilentCanvasRuntimeRefresh(cause)
@@ -913,15 +1173,18 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
         return Promise.reject(new RuntimeRequestCancelledError());
       }
       if (!runtimeScheduler) {
-        return getRuntimeSourceDataByApiId(id, params);
+        return getRuntimeSourceDataByApiId(id, params, directController?.signal);
       }
       const consumerId = `${widgetId}:${currentFetchId}:${++physicalConsumerSequenceRef.current}`;
+      ownedConsumerIdsRef.current.push(consumerId);
       return runtimeScheduler.schedule({
         consumerId,
         ownerId: widgetId,
         physicalKey: `${requestKey}:source:${id}:${JSON.stringify(params ?? {})}`,
         priority: { ...runtimePriority, cause: causePriority },
-        start: () => getRuntimeSourceDataByApiId(id, params),
+        start: (signal) => getRuntimeSourceDataByApiId(id, params, signal),
+      }).finally(() => {
+        forgetOwnedConsumer(ownedConsumerIdsRef.current, consumerId);
       });
     };
 
@@ -935,6 +1198,104 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
         setDataValidation(null);
       }
 
+      if (composedChart && composedSlotPlan) {
+        const runnable = composedSlotPlan.filter((slot) => !slot.denied && slot.gate === "ready");
+        const signed = runnable.map((slot) => {
+          const dataSourceId = typeof slot.source.dataSource === "string"
+            ? parseInt(slot.source.dataSource, 10)
+            : slot.source.dataSource;
+          const requestParams = buildWidgetRequestSignatureParams({
+            config: {
+              chartType: slot.source.chartType,
+              dataSource: slot.source.dataSource,
+              dataSourceParams: slot.source.dataSourceParams,
+              filterBindings: slot.source.filterBindings,
+            },
+            extraParams: buildWidgetExtraParams({
+              namespaceId: namespaceForSource(slot.source),
+              isTableLikeChart: false,
+              tableQueryParams: {},
+              runtimeParams: slot.runtimeParams,
+              dataSourceParams: slot.source.dataSourceParams,
+            }),
+            unifiedFilterValues,
+            filterBindings: slot.source.filterBindings,
+            filterDefinitions,
+            resolutionContext: dateRangeResolutionContext,
+            chartType: slot.source.chartType,
+            dataVariableColumns: usesDataVariables ? variableColumns : undefined,
+            t,
+          });
+          return {
+            source: slot.source,
+            requestSignature: JSON.stringify({ dataSourceId, requestParams }),
+          };
+        });
+        const loaded = await loadGroupedQuerySources(signed, async (source) => {
+          const plan = composedSlotPlan.find((slot) => slot.source.slot === source.slot);
+          const dataSourceId = typeof source.dataSource === "string"
+            ? parseInt(source.dataSource, 10)
+            : source.dataSource;
+          if (typeof dataSourceId !== "number" || !Number.isFinite(dataSourceId)) {
+            throw new Error("missing data source");
+          }
+          const sourceConfig = {
+            chartType: source.chartType,
+            dataSource: source.dataSource,
+            dataSourceParams: source.dataSourceParams,
+            filterBindings: source.filterBindings,
+          };
+          const result = await fetchCompareData({
+            dataSourceId,
+            getSourceDataByApiId: scheduledSourceData,
+            config: sourceConfig,
+            extraParams: buildWidgetExtraParams({
+              namespaceId: namespaceForSource(source),
+              isTableLikeChart: false,
+              tableQueryParams: {},
+              runtimeParams: plan?.runtimeParams ?? {},
+              dataSourceParams: source.dataSourceParams,
+            }),
+            unifiedFilterValues,
+            filterBindings: source.filterBindings,
+            filterDefinitions,
+            resolutionContext: dateRangeResolutionContext,
+            chartType: source.chartType,
+            dataVariableColumns: usesDataVariables ? variableColumns : undefined,
+          });
+          return result.currentData;
+        }, (error) => (
+          error instanceof RuntimeRequestCancelledError || isTransportCanceled(error)
+        ));
+        if (!mountedRef.current || currentFetchId !== fetchIdRef.current) return;
+        const payloads = composedSlotPlan.map((slot) => {
+          if (slot.denied) return { failed: true as const };
+          if (slot.gate !== "ready") return { rows: [], failed: false as const };
+          const result = loaded.bySlot.get(slot.source.slot);
+          if (!result || result.failed) return { failed: true as const };
+          return { rows: result.data, failed: false as const };
+        });
+        setRawData({ payloads });
+        setBaselineData(null);
+        const status = composedRenderStatus(widgetId, [
+          ...loaded.groups,
+          ...composedSlotPlan.filter((slot) => slot.denied).map(() => ({
+            settled: true,
+            failed: true,
+            hasData: false,
+          })),
+          ...composedSlotPlan.filter((slot) => !slot.denied && slot.gate === "blocked").map(() => ({
+            settled: true,
+            failed: false,
+            hasData: false,
+          })),
+        ]);
+        setDataValidation(status.status === "failed"
+          ? { isValid: false, message: t("dashboard.dataFetchFailed") }
+          : { isValid: true });
+        return;
+      }
+
       const data = await fetchCompareData({
         dataSourceId: normalizedDataSourceId,
         getSourceDataByApiId: scheduledSourceData,
@@ -946,6 +1307,7 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
         filterDefinitions,
         resolutionContext: dateRangeResolutionContext,
         chartType,
+        dataVariableColumns: usesDataVariables ? variableColumns : undefined,
       });
 
       // Discard stale response if a newer fetch has started
@@ -961,7 +1323,7 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
       const validation = validateChartData(data.currentData, chartType);
       setDataValidation(validation);
     } catch (err) {
-      if (err instanceof RuntimeRequestCancelledError) {
+      if (err instanceof RuntimeRequestCancelledError || isTransportCanceled(err)) {
         if (currentFetchId === fetchIdRef.current) {
           previousRequestRef.current = {
             ...previousRequestRef.current,
@@ -992,6 +1354,9 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
         });
       }
     } finally {
+      if (directController) {
+        localAbortControllersRef.current.delete(directController);
+      }
       inflightCountRef.current = finishOwnerRequest({
         inflightCount: inflightCountRef.current,
       }).inflightCount;
@@ -1018,17 +1383,48 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
   }, [runtimeActive, runtimePriority, runtimeScheduler, widgetId]);
 
   useEffect(() => {
+    if (seenDashboardIdRef.current === dashboardId) return;
+    seenDashboardIdRef.current = dashboardId;
+    fetchIdRef.current += 1;
+    const consumerIds = ownedConsumerIdsRef.current.splice(0);
+    consumerIds.forEach((consumerId) => {
+      runtimeSchedulerRef.current?.releaseConsumer(consumerId);
+    });
+    localAbortControllersRef.current.forEach((controller) => controller.abort());
+    localAbortControllersRef.current.clear();
+  }, [dashboardId]);
+
+  useEffect(() => {
     const lifecycle = ++lifecycleRef.current;
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      const consumerIds = ownedConsumerIdsRef.current.splice(0);
+      const controllers = Array.from(localAbortControllersRef.current);
+      localAbortControllersRef.current.clear();
       queueMicrotask(() => {
-        if (lifecycleRef.current === lifecycle) {
-          runtimeScheduler?.cancelQueuedForOwner(widgetId);
+        // StrictMode 会先卸载再挂上同一实例。这次取数不会重发，controller 必须放回，
+        // 真正卸载才能 abort。调度器上的消费者同样放回，重放期间不 release。
+        if (lifecycleRef.current !== lifecycle) {
+          consumerIds.forEach((consumerId) => {
+            if (!ownedConsumerIdsRef.current.includes(consumerId)) {
+              ownedConsumerIdsRef.current.push(consumerId);
+            }
+          });
+          controllers.forEach((controller) => {
+            if (!controller.signal.aborted) {
+              localAbortControllersRef.current.add(controller);
+            }
+          });
+          return;
         }
+        const scheduler = runtimeSchedulerRef.current;
+        consumerIds.forEach((consumerId) => scheduler?.releaseConsumer(consumerId));
+        scheduler?.cancelQueuedForOwner(widgetId);
+        controllers.forEach((controller) => controller.abort());
       });
     };
-  }, [runtimeScheduler, widgetId]);
+  }, [widgetId]);
 
   useEffect(() => {
     if (isSceneWidget) {
@@ -1040,7 +1436,27 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
       return;
     }
 
-    if (!normalizedDataSourceId) {
+    if (composedAllDenied) {
+      setRawData(null);
+      setBaselineData(null);
+      setLoading(false);
+      setTableLoading(false);
+      setDataValidation((previous) => {
+        const next = {
+          isValid: false as const,
+          message: t("common.noAuth"),
+          errorCode: "widget_data_forbidden" as const,
+        };
+        return previous?.isValid === next.isValid
+          && previous.message === next.message
+          && previous.errorCode === next.errorCode
+          ? previous
+          : next;
+      });
+      return;
+    }
+
+    if (!normalizedDataSourceId && !composedFetchReady) {
       setRawData(null);
       setLoading(false);
       setTableLoading(false);
@@ -1048,7 +1464,7 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
       return;
     }
 
-    if (!dataSource) {
+    if (!dataSource && !composedFetchReady) {
       setRawData(null);
       setLoading(widgetDataSourceState === "loading");
       setTableLoading(false);
@@ -1124,6 +1540,8 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
   }, [
     isSceneWidget,
     normalizedDataSourceId,
+    composedFetchReady,
+    composedAllDenied,
     dataSource,
     dataSource?.hasAuth,
     widgetDataSourceState,
@@ -1254,17 +1672,24 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
   const hasRawPayload = rawData !== null && rawData !== undefined;
   const hasActiveRuntimeControl =
     hasActiveWidgetRuntimeParams(chartType, runtimeParams);
-  const isWaitingForInitialData = shouldWaitForInitialWidgetData({
+  const variablePending = usesDataVariables && Boolean(variableRuntime) && !variableRuntime?.ready;
+  const variableBlocked = usesDataVariables && requestEnabled && !variablePending && requestParams === null;
+  useEffect(() => {
+    if (variablePending || !variableBlocked) return;
+    setLoading(false);
+    setTableLoading(false);
+  }, [variableBlocked, variablePending]);
+  const isWaitingForInitialData = variablePending || (!variableBlocked && shouldWaitForInitialWidgetData({
     isSceneWidget,
     isTableLikeChart,
-    hasDataSourceId: Boolean(normalizedDataSourceId),
-    hasResolvedDataSource: Boolean(dataSource),
+    hasDataSourceId: Boolean(normalizedDataSourceId) || composedFetchReady,
+    hasResolvedDataSource: Boolean(dataSource) || composedFetchReady,
     dataSourceLookupLoading: widgetDataSourceState === "loading",
     hasRawPayload,
     hasDataValidation: Boolean(dataValidation),
     requestEnabled,
     hasRequested: previousRequestRef.current.hasRequested,
-  });
+  }));
   const isWaitingForSwitchOptions = componentSwitchRequestGate === "pending";
   const isInitialNonTableLoading =
     shouldShowInitialWidgetLoading({
@@ -1275,6 +1700,12 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
     });
 
   useEffect(() => {
+    if (variableBlocked) {
+      onRenderStatus?.(variableBlockReason === "request"
+        ? { widgetId, status: "failed", error: variableBlockMessage }
+        : { widgetId, status: "empty", error: variableBlockMessage });
+      return;
+    }
     if (
       isInitialNonTableLoading
       || isWaitingForInitialData
@@ -1309,6 +1740,9 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
     isTableLikeChart,
     isWaitingForInitialData,
     isWaitingForSwitchOptions,
+    variableBlocked,
+    variableBlockMessage,
+    variableBlockReason,
     onRenderStatus,
     t,
     tableLoading,
@@ -1334,6 +1768,7 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
     dataSourceId: typeof normalizedDataSourceId === "number" && Number.isFinite(normalizedDataSourceId)
       ? normalizedDataSourceId
       : undefined,
+    sourceSchemas: composedFieldSchemas,
     fetchSourceData: async (params) => {
       if (typeof normalizedDataSourceId !== "number" || !Number.isFinite(normalizedDataSourceId)) {
         return null;
@@ -1380,6 +1815,13 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
         />
       </div>
     );
+  } else if (variableBlocked) {
+    body = (
+      <WidgetState
+        kind={variableBlockReason === "request" ? "error" : "empty"}
+        description={variableBlockMessage}
+      />
+    );
   } else if (isInitialNonTableLoading || isWaitingForInitialData || isWaitingForSwitchOptions) {
     body = (
       <div className="h-full flex items-center justify-center">
@@ -1417,11 +1859,12 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
           refreshKey={reloadVersion}
           refreshCause={refreshCause}
           dataSource={dataSource}
+          sourceSchemas={composedFieldSchemas}
           screenRenderContext={screenRenderContext}
           onReady={handleRendererReady}
           onError={handleRendererError}
           onQueryChange={isTableLikeChart ? handleTableQueryChange : undefined}
-          componentSwitchControl={inlineComponentSwitchControl}
+          paginationResetKey={chartType === "table" ? JSON.stringify(runtimeParams) : undefined}
           errorMessage={
             hasActiveRuntimeControl && dataValidation && !dataValidation.isValid
               ? dataValidation.message || t("dashboard.dataCannotRenderAsChart")
@@ -1439,10 +1882,35 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
     );
   }
 
+  const framedBody = componentSwitchShell ? (
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="shrink-0 overflow-x-auto overflow-y-hidden px-3 py-px pt-2">
+        {componentSwitchShell}
+      </div>
+      <div className="min-h-0 flex-1">{body}</div>
+    </div>
+  ) : body;
+
   return (
     <ScreenWidgetThemeProvider mode={config?.chartThemeMode}>
       {runtimeHeaderControl}
-      {body}
+      {composedChart && querySources.length === 2 && ([0, 1] as const).map((slot) => (
+        <ComposedSlotSwitch
+          key={slot}
+          source={querySources[slot]}
+          dataSource={sourceRecord(querySources[slot])}
+          enabled={runtimeActive}
+          reloadKey={String(dashboardId ?? "")}
+          filterDefinitions={filterDefinitions}
+          unifiedFilterValues={unifiedFilterValues}
+          knownDataSources={dataSources}
+          portalTarget={headerRuntimeSlot}
+          screenRenderContext={screenRenderContext}
+          chartThemeMode={config?.chartThemeMode}
+          onReport={(report) => reportComposedSwitch(slot, report)}
+        />
+      ))}
+      {framedBody}
     </ScreenWidgetThemeProvider>
   );
 };

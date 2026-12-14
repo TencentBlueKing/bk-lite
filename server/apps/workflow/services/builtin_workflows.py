@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-import logging
 from typing import Any
 
 from django.db import transaction
 
+from apps.core.logger import workflow_logger as logger
 from apps.workflow.models import Workflow, WorkflowExecution, WorkflowVersion
 from apps.workflow.services.atom_registry import ensure_platform_atom
 from apps.workflow.services.atoms import TASK_DEFINITIONS, atom_catalog_payload
@@ -17,8 +17,6 @@ from apps.workflow.services.demo_templates import seed_builtin_health_template_s
 from apps.workflow.services.health_inspection_scripts import LINUX_HEALTH_SCRIPT, WINDOWS_HEALTH_SCRIPT
 from apps.workflow.services.orchestration_contract import validate_orchestration_metadata
 from apps.workflow.services.triggers import sync_published_triggers
-
-logger = logging.getLogger(__name__)
 
 BUILTIN_WINDOWS_KEY = "windows_health_docx"
 BUILTIN_LINUX_KEY = "linux_health_xlsx"

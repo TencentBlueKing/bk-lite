@@ -108,7 +108,14 @@ class InMemoryGraph:
 
     def delete_entity_if_unchanged(self, label, instance):
         current = self.store.get(instance["inst_name"])
-        if current is None or any(current.get(k) != instance.get(k) for k in ("_id", "model_id", "collect_task", "collect_time", "inst_uuid")):
+        identity = ("_id", "model_id", "collect_task", "collect_time", "inst_uuid")
+        if current is None or any(current.get(key) != instance.get(key) for key in identity):
+            return False
+        actual_sources = current.get("_collect_sources")
+        expected_sources = instance.get("_collect_sources")
+        if expected_sources in (None, "") and actual_sources not in (None, ""):
+            return False
+        if expected_sources not in (None, "") and actual_sources != expected_sources:
             return False
         self.detach_delete_entity(label, instance["_id"])
         return True
@@ -242,7 +249,11 @@ def test_ip_or_hostname_change_does_not_create_new_pc(graph):
 
 
 @pytest.mark.django_db
-def test_create_writes_organization_and_runtime_fields(graph):
+def test_create_writes_organization_and_runtime_fields(graph, monkeypatch):
+    monkeypatch.setattr(
+        "apps.cmdb.display_field.handler.DisplayFieldConverter.convert_organization",
+        lambda org_ids: "平台组",
+    )
     task = _task()
 
     result = PCSnapshotReconciler(task).apply(
@@ -255,7 +266,9 @@ def test_create_writes_organization_and_runtime_fields(graph):
     assert result["pc_status"] == "added"
     created = graph.store["WIN-ABC"]
     assert created["organization"] == [7]
+    assert created["organization_display"] == "平台组"
     assert graph.store["SW-AAA"]["organization"] == [7]
+    assert graph.store["SW-AAA"]["organization_display"] == "平台组"
     assert created["model_id"] == "pc"
     assert created["auto_collect"] is True
     assert created["collect_task"] == task.id

@@ -920,7 +920,9 @@ def list_instances(params):
         *(params.get("params") or []),
         {"field": "organization", "type": "list[]", "value": allowed_org_ids},
     ]
-    order = params.get("order") or ""
+    from apps.cmdb.graph.attr_sort import list_order_args
+
+    order, order_clause = list_order_args(model_id, params.get("order") or "")
     need_format = params.get("format", True)
 
     instances, count = InstanceManage.instance_list(
@@ -929,6 +931,7 @@ def list_instances(params):
         page=page,
         page_size=page_size,
         order=order,
+        order_clause=order_clause,
         creator="",
         permission_map={},
     )
@@ -1115,11 +1118,46 @@ def delete_instance_association(params):
     return {"result": True, "deleted": deleted}
 
 
+def _record_config_file_sync(payload: dict, result: dict) -> None:
+    from apps.cmdb.models.collect_model import CollectModels
+    from apps.cmdb.services.immediate_collection import ImmediateCollectionService
+
+    task_id = payload.get("collect_task_id") or payload.get("task_id")
+    task = CollectModels.objects.filter(id=task_id, is_system=False).first()
+    if task is None:
+        return
+    callback_status = str(payload.get("status") or "error").lower()
+    written = callback_status == "success" and not str((result or {}).get("error") or "")
+    ImmediateCollectionService.apply_direct_sync(task, written=written)
+
+
+@nats_client.register
+def receive_collection_progress(data: dict):
+    """接收手动采集的阶段进度。周期采集不写运行记录。"""
+    from apps.cmdb.models.collect_model import CollectModels
+    from apps.cmdb.services.immediate_collection import ImmediateCollectionService
+
+    payload = data or {}
+    task_id = payload.get("collect_task_id")
+    task = CollectModels.objects.filter(id=task_id, is_system=False).first()
+    if task is None:
+        return {"result": True, "applied": False}
+    ImmediateCollectionService.apply_progress(task, payload)
+    logger.info(
+        "event=collection_progress_applied task_id=%s stage=%s result=%s",
+        task_id,
+        str(payload.get("stage") or "-")[:32],
+        str(payload.get("result") or "-")[:32],
+    )
+    return {"result": True, "applied": True}
+
+
 @nats_client.register
 def receive_config_file_result(data: dict):
     """接收 Stargazer 回传的配置文件采集结果并落库。"""
     result = ConfigFileService.process_collect_result(data)
     payload = ConfigFileService._normalize_collect_payload(data)
+    _record_config_file_sync(payload, result)
     error_lines = str(result.get("error") or "").splitlines()
     error = (error_lines[0] if error_lines else "")[:500]
     response = {
@@ -1268,6 +1306,26 @@ def create_manual_config_files(params):
         "failed": failed,
         "errors": errors[:20],
     }
+
+
+@nats_client.register
+def receive_access_check_result(data: dict):
+    """接收连通性测试终态，入队后立刻回复。落库在 Celery worker。"""
+    from apps.cmdb.services.collect_access_check_service import public_access_check_payload
+    from apps.cmdb.tasks.celery_tasks import apply_access_check_result
+
+    if not isinstance(data, dict):
+        raise ValueError("invalid_request")
+    payload = public_access_check_payload(data)
+    if not payload["check_id"] or not payload["collect_task_id"]:
+        raise ValueError("invalid_request")
+    apply_access_check_result.delay(payload)
+    logger.info(
+        "event=access_check_result_queued check_id=%s task_id=%s",
+        payload["check_id"],
+        payload["collect_task_id"],
+    )
+    return {"accepted": True, "check_id": payload["check_id"]}
 
 
 @nats_client.register
@@ -2056,7 +2114,7 @@ def network_topology_among_uuids(inst_uuids=None, user_info=None, **kwargs):
 
 @nats_client.register
 def incident_impact_topology(inst_uuids=None, user_info=None, **kwargs):
-    """事故影响拓扑。只查种子上的 run / connect，失败时不把图库异常正文带回调用方。"""
+    """事故影响拓扑。基础图沿 run / connect，一层候选沿种子模型的全部关系。失败时不把图库异常正文带回调用方。"""
     from apps.cmdb.services.incident_impact_topology import query_incident_impact_topology
     from apps.core.logger import safe_exception_info
 
@@ -2238,6 +2296,7 @@ def application_resource_topology_by_uuid(inst_uuid=None, depth=None, user_info=
             depth=resolved_depth,
             permission_map=permission_map,
             user=user,
+            language=_resolve_nats_cmdb_language(user_info),
         )
     except BaseAppException:
         return _topo_search_lite_failure("not_found", "实例不存在")
@@ -3267,12 +3326,16 @@ def list_instances_for_llm(params):
         *(params.get("params") or []),
         {"field": "organization", "type": "list[]", "value": allowed_org_ids},
     ]
+    from apps.cmdb.graph.attr_sort import list_order_args
+
+    order, order_clause = list_order_args(model_id, params.get("order") or "")
     instances, count = InstanceManage.instance_list(
         model_id=model_id,
         params=list(query_params),
         page=page,
         page_size=page_size,
-        order=params.get("order") or "",
+        order=order,
+        order_clause=order_clause,
         creator=getattr(user, "username", "") or "",
         permission_map=permission_map,
     )

@@ -9,7 +9,7 @@
 ## 运行契约
 
 - 每次 DeepAgent 节点运行一个工作区，首次访问才建立 `opspilot-run-*` 临时目录；没有启动期依赖。
-- 工具返回超过 4,000 字符的字符串时直接落盘，以路径和 500 字符预览代替完整上下文；落盘失败保留原结果。
+- 工具大结果通过 Deep Agents 原生文件系统落盘到本轮 `large_tool_results/`，用文件引用和头尾预览代替正文，支持原生 `read_file` / `grep`。分步路径的原生阈值随现有单消息额度配置；详见 `../opspilot-native-result-files/spec.md`。
 - Python 使用 Server 的 Python 解释器；Shell 使用 Server PATH 中的 `sh`。技能文件由本地文件后端准备，`execute` 与两个工具共享目录及依赖。
 - 不创建全局 `/workspace` 或 `/skills` 链接。模型收到本轮真实路径，执行可使用相对路径或 `OPSPILOT_WORKSPACE`。
   技能工具的 `/skills`、`/ppt-workspace` 别名映射到本轮目录；技能脚本内部应使用相对路径或该环境变量。
@@ -20,6 +20,12 @@
 - Server 环境变量不整包透传。技能参数仍按包注入和脱敏；HOME/TMPDIR、Python 包与 npm CLI/cache 路径指向本轮目录。
 - Python 增量依赖使用 `python -m pip install`，由 `PIP_TARGET` 指向 `.packages`；Server 无 pip 时使用
   `uv pip install --target "$PIP_TARGET"`。不使用 `--user`，不自动安装到 Server 全局 Python 环境。
+
+## 目标节点与工作区
+
+- 在授权主机或容器节点内读写文件、运行命令或操作服务时，规划与实际调用均限定为已配置的作业管理工具，沿用目标选择和执行前确认。工具缺失、授权查询失败或缺少可用目标时说明阻碍。
+- 目标操作的选目标、确认与重规划保持作业工具范围，模型误选的本地脚本、SSH 或技能执行不会被调用。原生文件工具仍可查阅本轮作业输出。
+- 数据处理任务中的 Shell 和 Python 用相对路径 `large_tool_results/<文件名>` 读完整工具结果，并在本轮目录生成附件。这一调度边界不改变本地子进程的系统权限或部署方式。
 
 ## 明确不再提供的保证
 

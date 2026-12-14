@@ -72,6 +72,7 @@ def test_unknown_task_id_raises():
 # ============================================================================
 
 
+@pytest.mark.django_db
 def test_nats_handler_returns_standard_envelope(monkeypatch, load_fixture):
     """nats handler 收到 payload 后返回传输 ack + 业务处理状态信封。"""
     from apps.cmdb.nats import nats as cmdb_nats
@@ -93,6 +94,7 @@ def test_nats_handler_returns_standard_envelope(monkeypatch, load_fixture):
     }
 
 
+@pytest.mark.django_db
 def test_nats_handler_marks_business_failure_when_service_returns_error(monkeypatch, load_fixture):
     """服务层已错误闭环时，handler 仍 ack 传输但不能表示业务成功。"""
     from apps.cmdb.nats import nats as cmdb_nats

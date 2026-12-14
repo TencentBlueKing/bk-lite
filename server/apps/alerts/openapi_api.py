@@ -64,6 +64,8 @@ def openapi_list_alerts(
     rule_id="",
     resource_type="",
     resource_id="",
+    resource_name="",
+    resource_names="",
     *,
     team=None,
     user_info=None,
@@ -88,6 +90,8 @@ def openapi_list_alerts(
             "rule_id": rule_id,
             "resource_type": resource_type,
             "resource_id": resource_id,
+            "resource_name": resource_name,
+            "resource_names": resource_names,
         }
     )
     return _run_alerts_openapi(lambda: _service(team, user_info).list_alerts(query, max_page_size=GATEWAY_MAX_PAGE_SIZE))

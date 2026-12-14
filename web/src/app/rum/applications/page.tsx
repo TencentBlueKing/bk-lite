@@ -40,9 +40,8 @@ import {
   appExperienceTone,
   CWV_THRESHOLDS,
   cwvTone,
-  errorRateTone,
   formatMs,
-  formatPct,
+  presentErrorRate,
   toneColor,
   toneDotClass,
   toneSemanticPalette,
@@ -163,10 +162,17 @@ export default function RumApplicationsPage() {
   }
 
   function healthLabel(a: RumApplicationHealthItem): string {
-    if (a.enabled && a.sessions > 0 && a.sessions < 5) {
-      return t('rum.applications.healthObserving', '观察中');
+    const tone = healthTone(a);
+    if (!a.enabled || tone === 'neutral') {
+      return tone === 'neutral' && a.enabled
+        ? t('rum.applications.healthObserving', '观察中')
+        : t(`rum.analytics.health.${tone}`);
     }
-    return t(`rum.analytics.health.${healthTone(a)}`);
+    const conclusion = t(`rum.analytics.health.${tone}`);
+    if (a.sessions > 0 && a.sessions < 5) {
+      return `${conclusion} · ${t('rum.applications.healthSamples', '样本 {n}', { n: a.sessions })}`;
+    }
+    return conclusion;
   }
 
   function overviewHref(a: RumApplicationHealthItem): string {
@@ -221,7 +227,9 @@ export default function RumApplicationsPage() {
         if (!app.sdkVersion && !app.environment && !app.release) {
           return (
             <span className="text-[var(--color-text-3)]">
-              {t('rum.applications.waitingForTelemetry', '未接入')}
+              {page?.controlUnavailable
+                ? t('rum.verdict.unconfirmed', '无法确认接入')
+                : t('rum.applications.waitingForTelemetry', '等待数据')}
             </span>
           );
         }
@@ -283,11 +291,11 @@ export default function RumApplicationsPage() {
       key: 'errorRate',
       width: 96,
       render: (_, app) => {
-        const eTone = errorRateTone(app.errorRate);
+        const presented = presentErrorRate(app.sessions, app.errorRate);
         return (
           <Tooltip title={t('rum.applications.errorRateHint', '错误率 = 出错会话 / 总会话')}>
-            <span className={`font-mono tabular-nums ${toneTextClass(eTone)}`}>
-              {formatPct(app.errorRate)}
+            <span className={`font-mono tabular-nums ${toneTextClass(presented.tone)}`}>
+              {presented.text}
             </span>
           </Tooltip>
         );

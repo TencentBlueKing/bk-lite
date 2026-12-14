@@ -7,6 +7,7 @@ from rest_framework.response import Response
 
 from apps.core.decorators.api_permission import HasPermission
 from apps.core.logger import job_logger as logger
+from apps.core.utils.module_scope import effective_module_privilege
 from apps.core.utils.viewset_utils import AuthViewSet
 from apps.job_mgmt.constants import ExecutionStatus
 from apps.job_mgmt.filters.execution import JobExecutionFilter
@@ -31,6 +32,7 @@ from apps.job_mgmt.services.execution_stream_service import (
     snapshot_sse_from_results,
     stream_execution_events,
 )
+from apps.job_mgmt.services.target_vault import request_credential_actor
 from apps.job_mgmt.utils.team_authz import normalize_authorized_team_ids
 from apps.system_mgmt.utils.operation_log_utils import log_operation
 from config.drf.renderers import CustomRenderer, EventStreamRenderer
@@ -64,7 +66,7 @@ class JobExecutionViewSet(AuthViewSet):
         Target / DistributionFile 后校验对象归属，防止跨团队越权引用（BL-NEW-002）。
         """
         user = getattr(request, "user", None)
-        if getattr(user, "is_superuser", False):
+        if getattr(user, "is_superuser", False) or effective_module_privilege(user, "job") == "admin":
             return None
         return normalize_authorized_team_ids(getattr(user, "group_list", []))
 
@@ -116,10 +118,11 @@ class JobExecutionViewSet(AuthViewSet):
                 team=team,
                 authorized_team_ids=authorized_team_ids,
                 username=username,
+                credential_actor=request_credential_actor(request),
                 timeout_explicit="timeout" in request.data,
             )
         except (ExecutionAuthorizationError, ExecutionDispatchError) as e:
-            return Response({"error": e.message}, status=e.status_code)
+            return Response({"error": e.message, "message": e.message}, status=e.status_code)
 
         playbook_name = execution.playbook.name if execution.playbook_id else execution.name
         log_operation(request, "execute", "job", f"快速执行作业: {playbook_name}")
@@ -164,9 +167,10 @@ class JobExecutionViewSet(AuthViewSet):
                 team=team,
                 authorized_team_ids=authorized_team_ids,
                 username=username,
+                credential_actor=request_credential_actor(request),
             )
         except (ExecutionAuthorizationError, ExecutionDispatchError) as e:
-            return Response({"error": e.message}, status=e.status_code)
+            return Response({"error": e.message, "message": e.message}, status=e.status_code)
 
         log_operation(request, "execute", "job", "文件分发")
 
@@ -219,6 +223,7 @@ class JobExecutionViewSet(AuthViewSet):
         response = StreamingHttpResponse(generator, content_type="text/event-stream")
         response["Cache-Control"] = "no-cache"
         response["X-Accel-Buffering"] = "no"
+        response.stop_on_client_disconnect = True
         return response
 
     @action(detail=True, methods=["post"])
@@ -262,9 +267,11 @@ class JobExecutionViewSet(AuthViewSet):
         authorized_team_ids = self._get_authorized_team_ids(request)
 
         try:
-            execution = ExecutionService.create_re_execution(original=original, username=username, authorized_team_ids=authorized_team_ids)
+            execution = ExecutionService.create_re_execution(
+                original=original, username=username, authorized_team_ids=authorized_team_ids, credential_actor=request_credential_actor(request)
+            )
         except (ExecutionAuthorizationError, ExecutionDispatchError) as e:
-            return Response({"error": e.message}, status=e.status_code)
+            return Response({"error": e.message, "message": e.message}, status=e.status_code)
 
         return Response(
             JobExecutionDetailSerializer(execution, context={"request": request}).data,

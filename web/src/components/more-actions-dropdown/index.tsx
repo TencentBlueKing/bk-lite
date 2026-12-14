@@ -67,6 +67,48 @@ const MoreActionsDropdown: React.FC<MoreActionsDropdownProps> = ({
     Promise.resolve(item.onClick?.()).catch(() => undefined);
   };
 
+  const toMenuItem = (item: MoreActionsDropdownItem): {
+    key: string;
+    label: React.ReactNode;
+    disabled?: boolean;
+    danger?: boolean;
+    onClick?: (info: { domEvent: React.MouseEvent | React.KeyboardEvent }) => void;
+  } => {
+    const requiredPermissions = item.permission
+      ? Array.isArray(item.permission)
+        ? item.permission
+        : [item.permission]
+      : null;
+    const itemNode = (
+      <span
+        className={
+          labelAlign === 'start'
+            ? 'flex items-center justify-start gap-2 whitespace-nowrap text-left'
+            : 'flex w-full items-center justify-center gap-2 text-center'
+        }
+      >
+        {item.icon}
+        {item.label}
+      </span>
+    );
+    return {
+      key: item.key,
+      label: requiredPermissions ? (
+        <PermissionWrapper requiredPermissions={requiredPermissions}>
+          {itemNode}
+        </PermissionWrapper>
+      ) : (
+        itemNode
+      ),
+      disabled: item.disabled,
+      danger: item.danger,
+      onClick: ({ domEvent }) => {
+        if (stopPropagation) domEvent.stopPropagation();
+        runItem(item);
+      },
+    };
+  };
+
   const menuOverlayClassName = [
     overlayClassName,
     labelAlign === 'start'
@@ -79,41 +121,7 @@ const MoreActionsDropdown: React.FC<MoreActionsDropdownProps> = ({
   return (
     <Dropdown
       menu={{
-        items: items.map((item) => {
-          const requiredPermissions = item.permission
-            ? Array.isArray(item.permission)
-              ? item.permission
-              : [item.permission]
-            : null;
-          const itemNode = (
-            <span
-              className={
-                labelAlign === 'start'
-                  ? 'flex items-center justify-start gap-2 whitespace-nowrap text-left'
-                  : 'flex w-full items-center justify-center gap-2 text-center'
-              }
-            >
-              {item.icon}
-              {item.label}
-            </span>
-          );
-          return {
-            key: item.key,
-            label: requiredPermissions ? (
-              <PermissionWrapper requiredPermissions={requiredPermissions}>
-                {itemNode}
-              </PermissionWrapper>
-            ) : (
-              itemNode
-            ),
-            disabled: item.disabled,
-            danger: item.danger,
-            onClick: ({ domEvent }) => {
-              if (stopPropagation) domEvent.stopPropagation();
-              runItem(item);
-            },
-          };
-        }),
+        items: items.map(toMenuItem),
       }}
       trigger={trigger}
       placement={placement}

@@ -7,6 +7,7 @@ import { useLocalizedTime } from '@/hooks/useLocalizedTime';
 import { useDashboardText } from '../../../shared/utils/content-i18n';
 import { alertEventInsideWindow } from '../../../shared/utils/pro-chart-window';
 import { hostCategoryText } from './category-copy';
+import { alertFirstSeenClock } from './host-alert-list';
 import { useProTimeWindow } from './pro-time-window';
 import ProDashLoading from './pro-dash-loading';
 import styles from './layered.module.scss';
@@ -147,18 +148,33 @@ const EventBody = ({
 export default function EventsRail({
   events,
   onFocusAlert,
-  loading = false
+  loading = false,
+  clipToWindow = true,
+  className,
+  firstSeenClock = false
 }: {
   events: HostAlertRailEvent[];
   onFocusAlert?: (alertId: string) => void;
   loading?: boolean;
+  /** 缺省仍按图表窗口裁剪。传 false 时展示调用方给出的全部事件。 */
+  clipToWindow?: boolean;
+  /** 调用方只加高度等外观。不传时主机盘轨道保持原样。 */
+  className?: string;
+  /**
+   * 条上的时间与告警抽屉「首次」同一口径。
+   * 缺省仍只写 HH:mm，其它专业盘不改。
+   */
+  firstSeenClock?: boolean;
 }) {
   const proTime = useProTimeWindow();
   const chartWindow = proTime?.window ?? null;
   const shownEvents = useMemo(
-    () => events.filter((event) => alertEventInsideWindow(event.at, chartWindow)),
-    [chartWindow, events]
+    () => (clipToWindow
+      ? events.filter((event) => alertEventInsideWindow(event.at, chartWindow))
+      : events),
+    [chartWindow, clipToWindow, events]
   );
+  const railClass = [styles.eventsRail, className].filter(Boolean).join(' ');
   const { convertToLocalizedTime } = useLocalizedTime();
   const { t } = useDashboardText();
   const rowRef = useRef<HTMLDivElement>(null);
@@ -173,10 +189,14 @@ export default function EventsRail({
       }
     };
     return {
-      short: (iso: string) => format(iso, 'HH:mm'),
+      short: (iso: string) => (
+        firstSeenClock
+          ? alertFirstSeenClock(iso, new Date(), format)
+          : format(iso, 'HH:mm')
+      ),
       full: (iso: string) => format(iso, 'YYYY-MM-DD HH:mm:ss')
     };
-  }, [convertToLocalizedTime]);
+  }, [convertToLocalizedTime, firstSeenClock]);
 
   useLayoutEffect(() => {
     const row = rowRef.current;
@@ -201,7 +221,7 @@ export default function EventsRail({
 
   if (loading || proTime?.suspend) {
     return (
-      <div className={styles.eventsRail} data-events-rail="" data-events-empty="" aria-busy="true">
+      <div className={railClass} data-events-rail="" data-events-empty="" aria-busy="true">
         <div className={`${styles.eventsRow} w-full justify-center`}>
           <ProDashLoading layout="inline" />
         </div>
@@ -211,7 +231,7 @@ export default function EventsRail({
 
   if (!shownEvents.length) {
     return (
-      <div className={styles.eventsRail} data-events-rail="" data-events-empty="">
+      <div className={railClass} data-events-rail="" data-events-empty="">
         <div className={styles.eventsRow}>
           <span className={styles.eventsEmpty}>{hostCategoryText(t, 'noEvents')}</span>
         </div>
@@ -235,7 +255,7 @@ export default function EventsRail({
   );
 
   return (
-    <div className={styles.eventsRail} data-events-rail="">
+    <div className={railClass} data-events-rail="">
       <div ref={measureRef} className={styles.eventsMeasure} aria-hidden="true">
         {shownEvents.map((event) => (
           <span key={event.id} data-event-chip="" className={styles.eventsChip}>

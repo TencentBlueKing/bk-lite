@@ -16,13 +16,13 @@ from apps.operation_analysis.models.datasource_models import DataSourceAPIModel
 from apps.operation_analysis.models.excel_materialization_models import ExcelMaterializationSlot
 from apps.operation_analysis.services.datasource_preview.base import ConnectorError
 from apps.operation_analysis.services.excel_materialize import (
-    ExcelMaterializer,
     MAX_MATERIALIZE_ROWS,
+    ExcelMaterializer,
     load_excel_runtime,
     resolve_excel_runtime_status,
-    submit_excel_candidate,
 )
 from apps.operation_analysis.services.excel_materialize import row_probe as row_probe_mod
+from apps.operation_analysis.services.excel_materialize import submit_excel_candidate
 
 
 @pytest.fixture(autouse=True)
@@ -231,11 +231,7 @@ def test_needs_upload_when_no_legacy_and_no_slots():
 
 @pytest.mark.django_db
 def test_excel_can_retry_only_with_saved_source_and_failed():
-    from apps.operation_analysis.services.excel_materialize import (
-        build_excel_materialization_payload,
-        excel_can_retry,
-        excel_has_saved_source,
-    )
+    from apps.operation_analysis.services.excel_materialize import build_excel_materialization_payload, excel_can_retry, excel_has_saved_source
 
     empty = _excel_datasource()
     assert excel_has_saved_source(empty) is False
@@ -337,9 +333,7 @@ def test_inline_materialize_after_submit_reaches_ready():
 def test_materialize_candidate_claim_prevents_duplicate_worker(monkeypatch):
     ds = _excel_datasource()
     slot = submit_excel_candidate(ds, uploaded_file=_uploaded([["x", 9]]), schedule=False)
-    ExcelMaterializationSlot.objects.filter(pk=slot.id).update(
-        status=ExcelMaterializationSlot.STATUS_PROCESSING
-    )
+    ExcelMaterializationSlot.objects.filter(pk=slot.id).update(status=ExcelMaterializationSlot.STATUS_PROCESSING)
     parser = MagicMock()
     monkeypatch.setattr(
         "apps.operation_analysis.services.excel_materialize.materializer.read_excel_rows_for_materialize",
@@ -366,9 +360,7 @@ def test_late_failure_does_not_overwrite_successful_slot():
 
 
 def test_safe_materialize_error_summary_is_actionable():
-    from apps.operation_analysis.services.excel_materialize.materializer import (
-        safe_materialize_error_summary,
-    )
+    from apps.operation_analysis.services.excel_materialize.materializer import safe_materialize_error_summary
 
     assert "存储服务无权限" in safe_materialize_error_summary(Exception("S3Error AccessDenied"))
     assert "存储空间未就绪" in safe_materialize_error_summary(Exception("NoSuchBucket"))
@@ -380,9 +372,7 @@ def test_safe_materialize_error_summary_is_actionable():
 
 @pytest.mark.django_db
 def test_schedule_resubmit_enqueues_celery_task(monkeypatch):
-    from apps.operation_analysis.services.excel_materialize.submit import (
-        schedule_resubmit_excel_from_saved_source,
-    )
+    from apps.operation_analysis.services.excel_materialize.submit import schedule_resubmit_excel_from_saved_source
 
     captured = {}
 
@@ -409,9 +399,7 @@ def test_schedule_resubmit_enqueues_celery_task(monkeypatch):
 def test_resubmit_task_loads_script_from_database(monkeypatch):
     from apps.operation_analysis.tasks.tasks import resubmit_excel_from_saved_source_task
 
-    ds = _excel_datasource(
-        transform_config={"enabled": True, "language": "python", "script": "def transform(rows, params): return rows"}
-    )
+    ds = _excel_datasource(transform_config={"enabled": True, "language": "python", "script": "def transform(rows, params): return rows"})
     captured = {}
 
     def fake_submit(datasource, *, transform_config, schedule):
@@ -656,9 +644,7 @@ def test_expired_processing_becomes_retryable_failure_and_keeps_previous_success
     slot = _claim_processing_slot(monkeypatch, ds)
     assert slot.status == ExcelMaterializationSlot.STATUS_PROCESSING
     assert slot.processing_started_at is not None
-    ExcelMaterializationSlot.objects.filter(pk=slot.id).update(
-        processing_started_at=timezone.now() - timedelta(seconds=120)
-    )
+    ExcelMaterializationSlot.objects.filter(pk=slot.id).update(processing_started_at=timezone.now() - timedelta(seconds=120))
 
     rescan_pending_excel_materializations_task(processing_deadline_seconds=60)
 
@@ -711,9 +697,7 @@ def test_expired_processing_without_previous_success_is_failed(monkeypatch):
     _block_materialize_enqueue(monkeypatch)
     ds = _excel_datasource()
     slot = _claim_processing_slot(monkeypatch, ds)
-    ExcelMaterializationSlot.objects.filter(pk=slot.id).update(
-        processing_started_at=timezone.now() - timedelta(seconds=120)
-    )
+    ExcelMaterializationSlot.objects.filter(pk=slot.id).update(processing_started_at=timezone.now() - timedelta(seconds=120))
 
     rescan_pending_excel_materializations_task(processing_deadline_seconds=60)
 
@@ -740,9 +724,7 @@ def test_processing_within_deadline_is_not_recycled_and_redelivery_stays_in_prog
     success_id = ds.excel_success_slot_id
 
     slot = _claim_processing_slot(monkeypatch, ds)
-    ExcelMaterializationSlot.objects.filter(pk=slot.id).update(
-        processing_started_at=timezone.now() - timedelta(seconds=30)
-    )
+    ExcelMaterializationSlot.objects.filter(pk=slot.id).update(processing_started_at=timezone.now() - timedelta(seconds=30))
     parser = MagicMock()
     monkeypatch.setattr(
         "apps.operation_analysis.services.excel_materialize.materializer.read_excel_rows_for_materialize",
@@ -772,9 +754,7 @@ def test_default_processing_deadline_keeps_claim_younger_than_900_seconds(monkey
     _block_materialize_enqueue(monkeypatch)
     ds = _excel_datasource()
     slot = _claim_processing_slot(monkeypatch, ds)
-    ExcelMaterializationSlot.objects.filter(pk=slot.id).update(
-        processing_started_at=timezone.now() - timedelta(seconds=120)
-    )
+    ExcelMaterializationSlot.objects.filter(pk=slot.id).update(processing_started_at=timezone.now() - timedelta(seconds=120))
 
     rescan_pending_excel_materializations_task()
 
@@ -790,9 +770,7 @@ def test_processing_deadline_below_60_seconds_uses_60_second_floor(monkeypatch):
     _block_materialize_enqueue(monkeypatch)
     ds = _excel_datasource()
     slot = _claim_processing_slot(monkeypatch, ds)
-    ExcelMaterializationSlot.objects.filter(pk=slot.id).update(
-        processing_started_at=timezone.now() - timedelta(seconds=30)
-    )
+    ExcelMaterializationSlot.objects.filter(pk=slot.id).update(processing_started_at=timezone.now() - timedelta(seconds=30))
 
     rescan_pending_excel_materializations_task(processing_deadline_seconds=1)
 
@@ -873,9 +851,7 @@ def test_saved_transform_enqueue_failure_stays_recoverable(monkeypatch, django_c
     from django.utils import timezone
 
     from apps.operation_analysis.services.excel_materialize import build_excel_materialization_payload
-    from apps.operation_analysis.services.excel_materialize.submit import (
-        schedule_resubmit_excel_from_saved_source,
-    )
+    from apps.operation_analysis.services.excel_materialize.submit import schedule_resubmit_excel_from_saved_source
     from apps.operation_analysis.tasks.tasks import rescan_pending_excel_materializations_task
 
     ds = _excel_datasource()
@@ -884,8 +860,7 @@ def test_saved_transform_enqueue_failure_stays_recoverable(monkeypatch, django_c
     ds.refresh_from_db()
     ds.transform_config = {
         "enabled": True,
-        "language": "python",
-        "script": "def transform(rows, params):\n    return rows[:1]\n",
+        "query": 'SELECT "name", "value" FROM rows',
     }
     ds.save(update_fields=["transform_config", "updated_at"])
 
@@ -991,9 +966,7 @@ def test_resubmit_task_clears_pending_flag_when_source_type_leaves_excel():
 
 
 @pytest.mark.django_db
-def test_unchanged_transform_does_not_mark_resubmit_pending(
-    authenticated_user, monkeypatch, django_capture_on_commit_callbacks
-):
+def test_unchanged_transform_does_not_mark_resubmit_pending(authenticated_user, monkeypatch, django_capture_on_commit_callbacks):
     from rest_framework.test import APIRequestFactory, force_authenticate
 
     from apps.operation_analysis.serializers.datasource_serializers import DataSourceAPIModelSerializer
@@ -1050,12 +1023,67 @@ def test_unchanged_transform_does_not_mark_resubmit_pending(
         "language": "python",
         "script": "def transform(rows, params):\n    return rows\n",
     }
+    rejected = DataSourceAPIModelSerializer(ds, context={"request": request}, data=payload)
+    assert rejected.is_valid() is False
+
+    payload["transform_config"] = {
+        "enabled": True,
+        "query": 'SELECT "name", "value" FROM rows',
+    }
     changed = DataSourceAPIModelSerializer(ds, context={"request": request}, data=payload)
     assert changed.is_valid(), changed.errors
     with django_capture_on_commit_callbacks(execute=True):
         changed.save()
 
     ds.refresh_from_db()
+    assert ds.transform_config == {"enabled": True, "query": 'SELECT "name", "value" FROM rows'}
     assert ds.excel_resubmit_pending is True
     assert calls == [ds.id]
     assert resolve_excel_runtime_status(ds) == "processing"
+
+
+@pytest.mark.django_db
+def test_legacy_python_retry_does_not_replace_last_excel_success():
+    from apps.operation_analysis.services.excel_materialize.submit import submit_excel_candidate_from_saved_source
+
+    ds = _excel_datasource()
+    slot = submit_excel_candidate(ds, uploaded_file=_uploaded([["a", 1]]), schedule=False)
+    assert ExcelMaterializer().materialize_candidate(slot.id)["ok"] is True
+    ds.refresh_from_db()
+    ds.transform_config = {
+        "enabled": True,
+        "language": "python",
+        "script": "def transform(rows, params):\n    return rows\n",
+    }
+    ds.save(update_fields=["transform_config", "updated_at"])
+
+    with pytest.raises(ValueError):
+        submit_excel_candidate_from_saved_source(ds, transform_config=ds.transform_config, schedule=False)
+
+    ds.refresh_from_db()
+    assert ds.excel_success_slot_id == slot.id
+    with pytest.raises(ConnectorError) as exc:
+        load_excel_runtime(ds, limit=10)
+    assert exc.value.code == "transform_legacy_python"
+    assert exc.value.message == "请改用查询语句。已保存的 Python 转换不再执行。"
+
+
+@pytest.mark.django_db
+def test_failed_query_materialize_keeps_last_success():
+    ds = _excel_datasource()
+    slot = submit_excel_candidate(ds, uploaded_file=_uploaded([["a", 1]]), schedule=False)
+    assert ExcelMaterializer().materialize_candidate(slot.id)["ok"] is True
+    ds.refresh_from_db()
+    success_id = ds.excel_success_slot_id
+
+    failed = submit_excel_candidate(
+        ds,
+        uploaded_file=_uploaded([["a", 2]]),
+        transform_config={"enabled": True, "query": "SELECT missing FROM rows"},
+        schedule=False,
+    )
+    result = ExcelMaterializer().materialize_candidate(failed.id)
+    ds.refresh_from_db()
+    assert result["ok"] is False
+    assert ds.excel_success_slot_id == success_id
+    assert load_excel_runtime(ds, limit=10)["items"] == [{"name": "a", "value": 1}]

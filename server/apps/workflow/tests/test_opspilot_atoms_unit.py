@@ -97,7 +97,7 @@ def test_clean_text_enforces_type_and_size_limits():
         atoms._clean_text("", label="message", maximum=10)
     with pytest.raises(ValueError, match="超出限额"):
         atoms._clean_text("x" * 11, label="message", maximum=10)
-    assert atoms._clean_text("", label="prompt", maximum=10, required=False) == ""
+    assert atoms._clean_text("", label="title", maximum=10, required=False) == ""
 
 
 def test_execute_agent_happy_path_and_failure_modes(mocker, monkeypatch):
@@ -111,12 +111,11 @@ def test_execute_agent_happy_path_and_failure_modes(mocker, monkeypatch):
         {
             "agent_id": 11,
             "message": "inspect host",
-            "prompt": "summarize",
             "memory_context": "known " + ("c" * atoms.MAX_MEMORY_CONTEXT_CHARS),
             "__bklite_context": _context(),
         }
     )
-    assert result == {"message": "inspection complete"}
+    assert result == {"message": "inspection complete", "artifacts": []}
 
     _install_agent_node(monkeypatch, lambda *a, **k: {"success": False, "error_type": "Timeout"})
     with pytest.raises(ValueError, match="智能体执行失败: Timeout"):
@@ -129,6 +128,27 @@ def test_execute_agent_happy_path_and_failure_modes(mocker, monkeypatch):
     _install_agent_node(monkeypatch, lambda *a, **k: None)
     with pytest.raises(ValueError, match="智能体执行失败"):
         atoms.execute_agent({"agent_id": 11, "message": "x", "__bklite_context": _context()})
+
+
+def test_wecom_report_requires_a_registered_file_before_notification(mocker, monkeypatch):
+    mocker.patch.object(atoms, "_scoped_skill", return_value=SimpleNamespace(id=11))
+    mocker.patch.object(atoms, "resolve_uploaded_agent_knowledge", return_value=[])
+    mocker.patch.object(atoms.AtomExecution.objects, "select_related")
+    register = mocker.patch.object(atoms, "register_agent_artifacts", return_value=[])
+    _install_variable_manager(monkeypatch)
+    _install_agent_node(monkeypatch, lambda *a, **k: {"message": "可进入报告生成环节。"})
+    inputs = {
+        "agent_id": 11,
+        "message": "汇总当前告警。制作HTML报告。",
+        "__atom_execution_id": 12,
+        "__bklite_context": _context(reply_channel="WECOM_BOT", task_reference="agent"),
+    }
+    with pytest.raises(ValueError, match="未生成.*附件"):
+        atoms.execute_agent(inputs)
+    register.return_value = [{"filename": "告警汇总.html", "size": 7289}]
+    assert atoms.execute_agent(inputs)["artifacts"] == register.return_value
+    register.return_value = []
+    assert atoms.execute_agent({**inputs, "message": "汇总当前告警。"})["artifacts"] == []
 
 
 def test_execute_intent_classification_validates_intents_and_result(mocker, monkeypatch):
@@ -238,6 +258,13 @@ def test_memory_atoms_validate_limits_and_bind_entity_scope(mocker, monkeypatch)
                 "__bklite_context": _context(),
             }
         )
+
+    machine = _context(trigger_type="NATS", actor={"username": "managed-nats-channel", "domain": "domain.com"})
+    with pytest.raises(ValueError, match="个人记忆需要"):
+        atoms.execute_memory_read({"memory_space_id": 1, "query": "cpu", "__bklite_context": machine})
+    with pytest.raises(ValueError, match="个人记忆需要"):
+        atoms.execute_memory_write({"memory_space_id": 1, "content": "event", "__bklite_context": machine})
+    assert atoms.execute_memory_read({"memory_space_id": 2, "query": "cpu", "__bklite_context": machine})["count"] == 2
 
     engine.write.return_value = SimpleNamespace(success=False, memory_id=None, event_id=None)
     with pytest.raises(ValueError, match="记忆写入失败"):

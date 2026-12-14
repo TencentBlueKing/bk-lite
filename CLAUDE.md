@@ -17,11 +17,44 @@
 | Server 启动顺序与依赖边界 | `docs/operations/server-startup-dependencies.md` |
 | Server 模块架构、数据流与使用指引 | `docs/design-docs/agent-architecture-evidence.md` |
 | 长期架构决定 | `docs/adr/` |
+| Agent 工作流与技能清单 | `docs/agents/` |
 | 发布记录 | `docs/changelog/` |
 
 按任务读取相关入口，并以当前代码、配置和测试为最终证据。修改 `server/` 或
 `agents/` 前，按影响范围阅读后端工程、安全、可靠性和质量 capability；只读取
 本次任务相关章节。
+
+## 工作风格：pstack / poteto mode
+
+仓库已 vendored pstack 到 `.agents/skills/`（清单见 `docs/agents/skills.md`）。
+默认按本节执行；需要完整风格或 playbook 细节时显式 `/poteto-mode`。只认这一个入口，
+不再另立流程。
+
+- **任务路由**：先按 `poteto-mode` 的 playbook 归类（Investigation / Bug fix /
+  Perf issue / Feature / Refactoring / Prototype / Babysit / Shipping /
+  Multi-phase），把该 playbook 的步骤作为最初 todo；不做的步骤留一行
+  `skip: <原因>`。
+- **回复**：短句、结论先行；每条判断同句带证据，或标注「实测 / 推断 / 猜测」；
+  不编造链接、文件、提交或未跑过的验证。
+- **先定形状再写代码**：先写清数据形状和承载它的结构（状态机、表、注册表、
+  reducer、边界），再动实现。
+- **最小改动**：先删后加，不为假想未来预留抽象、兼容层或重复防线。
+- **验证到真实产物**：不以「能编译」当验收；多步工作拆成可独立验证的单元，
+  逐个验证后再进入下一个。
+- **子代理**：默认后台运行，给文件路径而不是粘贴全文；子代理结论由主线程复核后
+  再对外表述。
+- **自主性**：可逆工作直接推进；force-push 共享分支、部署、删数据、对外发消息
+  先确认。
+
+## 变更与规格
+
+- 跨会话、跨模块或难回滚的变更，一份主 spec 放 `specs/changes/<feature>/spec.md`；
+  长期能力契约更新到 `specs/capabilities/`。
+- 完成后只更新实际变化的 capability、必要 ADR 和 change 状态，不做
+  sync/archive 仪式（见 `docs/adr/0001`）。
+- `openspec/` 只是历史 change 的存放位置，整体只读。仍在维护的条目
+  （如 `isolate-celery-workload-runtime`）继续以其中 `design.md`、`tasks.md` 为
+  真相源，并保持 `openspec validate` 通过。新变更不再新建 `openspec/changes/`。
 
 ## Web UI 硬约束
 
@@ -85,3 +118,20 @@
 ## 交付
 
 修改前核对相关事实，修改后运行与影响范围匹配的新鲜验证。无法运行或遇到基线失败时，保留原始证据并明确说明。
+
+## PR 提交规范
+
+- **禁止直推 `master`**：不要直接向 `master` 推送提交，`master` 只通过 PR 合入。
+- **从 fork 提 PR**：在 fork 仓库的分支上开发，向主仓库（上游）的 `master` 提交 PR。
+- **先同步最新 `master`**：提交 PR 前，建议先把上游最新 `master` 合入自己的分支，解决相关冲突。仍有冲突时，先解决再提交。
+- **关联 Issue**：合入主仓库 `master` 的 PR 须关联对应的 Issue。不限定写法，只要 PR 能正常关联到对应 Issue 即可。没有关联时，先补上关联再提交。
+- **没有 Issue 时补充并分类**：提 PR 时如果没有对应 Issue，先补充一张 Issue，再把 PR 关联到这张 Issue。补充的 Issue 要分类，只打一个 `type:*` 标签：
+  - `type:bug`：已承诺行为坏了，例如回归、崩溃、算错、权限问题。
+  - `type:feature`：新产品承诺，例如新模块、新对外 API、新采集。
+  - `type:enhance`：旧能力还在，体验、性能或可观测性变好。
+  - `type:chore`：用户不可见的工程维护，例如测试、文档、重构。
+- **标题和描述**：标题简要说明改动；描述写清改了什么、为什么改，以及如何验证。一个 PR 只做一件事，不混入无关改动。
+- **合并前确认评审状态**：合并 PR 前，确认该 PR 已进入 review 环节。PR 上没有 `review:agent`、`review:reconfirm`、`review:human` 中的任何一个时，不可手动合入。
+  - `review:agent`：常规评审，按常规评审结论处理。
+  - `review:reconfirm`：二次复核。做合入验证；修改已有单测后验证；小影响面改动后重验。仍不通过转 `review:human`。
+  - `review:human`：回到开发，结合评审内容修正，修正后合入。涉及定档红线也进入 `review:human`，即使实现本身正确。定档红线包括数据（迁移、回填、删数据、租户隔离）、身份与权限、生产与发布、对主机的动作、架构、合同失效、治理自身。xlsx 和模型种子默认不算数据红线；涉及租户回填、删数据或不可逆种子时再转人工。质量红线被违反是退回开发修，不决定档位。

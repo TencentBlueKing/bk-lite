@@ -1,11 +1,17 @@
 import dayjs from 'dayjs';
 import type { ValueConfig, FilterBindings, UnifiedFilterDefinition, FilterValue } from '@/app/ops-analysis/types/dashBoard';
 import type { DatasourceItem, ParamItem } from '@/app/ops-analysis/types/dataSource';
+import type { ColumnResult } from '@/app/ops-analysis/utils/dataVariable';
 import { buildWidgetRequestParams } from '@/app/ops-analysis/utils/widgetDataTransform';
 import { getValueByPath } from '@/app/ops-analysis/utils/objectPath';
-import { measureKeyFromFields } from '@/app/ops-analysis/utils/chartFieldContract';
-import { coerceTopNNumericValue } from '@/app/ops-analysis/utils/topNData';
+import {
+  chartFieldMissingMessage,
+  missingConfiguredField,
+} from '@/app/ops-analysis/utils/chartFieldContract';
+import { readScalarCalc } from '@/app/ops-analysis/utils/scalarReduction';
+import { coerceTopNNumericValue, unwrapTopNData } from '@/app/ops-analysis/utils/topNData';
 import type { DateRangeResolutionContext } from '@/app/ops-analysis/utils/dateRange';
+import { formatOpsRequestTime } from '@/app/ops-analysis/utils/dateTime';
 import type { SourceDataResult } from '@/app/ops-analysis/utils/sourceDataResponse';
 
 type RequestParams = Record<string, any>;
@@ -28,7 +34,12 @@ interface BuildRequestParamsInput {
   filterDefinitions?: UnifiedFilterDefinition[];
   resolutionContext?: DateRangeResolutionContext;
   chartType?: string;
-  t?: (id: string, defaultMessage?: string) => string;
+  dataVariableColumns?: Record<string, ColumnResult>;
+  t?: (
+    id: string,
+    defaultMessage?: string,
+    values?: Record<string, string | number>,
+  ) => string;
 }
 
 interface FetchCompareDataInput extends BuildRequestParamsInput {
@@ -41,8 +52,44 @@ const mergeWarnings = (...groups: Array<string[] | undefined>): string[] | undef
   return merged.length > 0 ? merged : undefined;
 };
 
-const isTimeRangeTuple = (value: unknown): value is [string, string] =>
-  Array.isArray(value) && value.length === 2 && value.every((item) => typeof item === 'string' && item.trim().length > 0);
+const referenceNowMs = (context?: DateRangeResolutionContext): number => {
+  const parsed = dayjs(context?.referenceNow ?? Date.now());
+  return parsed.isValid() ? parsed.valueOf() : Date.now();
+};
+
+const relativeMinutes = (value: unknown): number | null => {
+  if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+    return value;
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return null;
+  }
+  const selectValue = (value as { selectValue?: unknown }).selectValue;
+  if (typeof selectValue === 'number' && Number.isFinite(selectValue) && selectValue > 0) {
+    return selectValue;
+  }
+  return null;
+};
+
+const absoluteTimeEndpoints = (value: unknown): [string, string] | null => {
+  if (relativeMinutes(value) !== null) {
+    return null;
+  }
+  const pair = Array.isArray(value) && value.length === 2
+    ? value
+    : value && typeof value === 'object'
+      ? [(value as { start?: unknown }).start, (value as { end?: unknown }).end]
+      : null;
+  if (!pair || pair[0] == null || pair[1] == null || pair[0] === '' || pair[1] === '') {
+    return null;
+  }
+  const startAt = dayjs(formatOpsRequestTime(pair[0]));
+  const endAt = dayjs(formatOpsRequestTime(pair[1]));
+  if (!startAt.isValid() || !endAt.isValid() || endAt.valueOf() <= startAt.valueOf()) {
+    return null;
+  }
+  return [startAt.toISOString(), endAt.toISOString()];
+};
 
 const deriveBaselineTimeRange = (timeRange: [string, string]): [string, string] | null => {
   const [start, end] = timeRange;
@@ -115,8 +162,12 @@ export const buildCompareRequestParams = ({
   filterDefinitions,
   resolutionContext,
   chartType,
+  dataVariableColumns,
   t,
-}: BuildRequestParamsInput): { currentParams: RequestParams; baselineParams: RequestParams | null } => {
+}: BuildRequestParamsInput): {
+  currentParams: RequestParams | null;
+  baselineParams: RequestParams | null;
+} => {
   const currentParams = buildWidgetRequestParams({
     config,
     dataSource,
@@ -126,10 +177,11 @@ export const buildCompareRequestParams = ({
     filterDefinitions,
     resolutionContext,
     chartType: chartType || config?.chartType,
+    dataVariableColumns,
     t,
   });
 
-  if (!config?.compare) {
+  if (!currentParams || !config?.compare) {
     return { currentParams, baselineParams: null };
   }
 
@@ -142,9 +194,23 @@ export const buildCompareRequestParams = ({
   }
 
   const rawRange = currentParams[comparableRangeParam.name];
-  const baselineRange = comparableRangeParam.type === 'dateRange'
-    ? isDateRangeTuple(rawRange) ? deriveBaselineDateRange(rawRange) : null
-    : isTimeRangeTuple(rawRange) ? deriveBaselineTimeRange(rawRange) : null;
+  if (comparableRangeParam.type === 'timeRange') {
+    const minutes = relativeMinutes(rawRange);
+    const nowMs = referenceNowMs(resolutionContext);
+    const currentWindow = minutes === null
+      ? absoluteTimeEndpoints(rawRange)
+      : absoluteTimeEndpoints([nowMs - minutes * 60_000, nowMs]);
+    const baselineWindow = currentWindow ? deriveBaselineTimeRange(currentWindow) : null;
+    if (!currentWindow || !baselineWindow) {
+      return { currentParams, baselineParams: null };
+    }
+    return {
+      currentParams: { ...currentParams, [comparableRangeParam.name]: currentWindow },
+      baselineParams: { ...currentParams, [comparableRangeParam.name]: baselineWindow },
+    };
+  }
+
+  const baselineRange = isDateRangeTuple(rawRange) ? deriveBaselineDateRange(rawRange) : null;
   if (!baselineRange) {
     return { currentParams, baselineParams: null };
   }
@@ -164,6 +230,9 @@ export const fetchCompareData = async ({
   ...rest
 }: FetchCompareDataInput): Promise<CompareQueryResult> => {
   const { currentParams, baselineParams } = buildCompareRequestParams(rest);
+  if (!currentParams) {
+    return { currentData: null, baselineData: null };
+  }
   const currentResult = await getSourceDataByApiId(dataSourceId, currentParams);
 
   if (!baselineParams) {
@@ -206,21 +275,19 @@ export const extractComparableValue = (
     if (present !== undefined) {
       return present;
     }
+    const rows = unwrapTopNData(data);
+    if (rows !== data) {
+      const fromRow = presentScalar(getValueByPath(rows, selectedField));
+      if (fromRow !== undefined) {
+        return fromRow;
+      }
+    }
     // 明确指定了字段但当前结果没有可用值时返回 null，不改读其它字段。
     return null;
   }
 
   if (typeof data === 'number' || typeof data === 'string' || typeof data === 'boolean') {
     return data;
-  }
-
-  const measureKey = measureKeyFromFields(data);
-  if (measureKey && data && typeof data === 'object' && !Array.isArray(data)) {
-    const present = presentScalar((data as Record<string, unknown>)[measureKey]);
-    if (present !== undefined) {
-      return present;
-    }
-    return null;
   }
 
   if (Array.isArray(data) && data.length > 0) {
@@ -248,6 +315,25 @@ export const extractComparableValue = (
 
 export const toComparableNumber = (value: number | string | boolean | null): number | null =>
   coerceTopNNumericValue(value);
+
+export const validateSingleOrGaugeData = (
+  data: unknown,
+  chartType: string | undefined,
+  config?: ValueConfig,
+): { isValid: boolean; message?: string } => {
+  if (readScalarCalc(config?.scalarCalc)) {
+    return { isValid: true };
+  }
+
+  const missing = missingConfiguredField(data, [config?.selectedFields?.[0]]);
+  if (missing) {
+    return { isValid: false, message: chartFieldMissingMessage(missing) };
+  }
+  if (chartType === 'gauge') {
+    return validateGaugeData(data, config);
+  }
+  return { isValid: true };
+};
 
 export const validateGaugeData = (
   data: unknown,

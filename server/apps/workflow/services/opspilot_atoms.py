@@ -6,10 +6,15 @@ from typing import Any
 from django.apps import apps as django_apps
 
 from apps.core.utils.viewset_utils import build_json_membership_query
+from apps.workflow.models import AtomExecution
+from apps.workflow.services.agent_artifacts import register_agent_artifacts
 from apps.workflow.services.agent_knowledge_inputs import resolve_uploaded_agent_knowledge
+from apps.workflow.services.tool_caller_identity import accepted_tool_caller_identity
 
+AGENT_EXECUTION_TIMEOUT_SECONDS = 10 * 60
 MAX_AGENT_OUTPUT_CHARS = 100_000
 MAX_MEMORY_CONTEXT_CHARS = 100_000
+AUTOMATIC_TRIGGERS = {"SCHEDULE", "NATS", "WEBHOOK"}
 
 
 def _trusted_context(inputs: dict[str, Any]) -> dict[str, Any]:
@@ -45,7 +50,7 @@ def _opspilot_models():
 
 def _scoped_model(model_id: Any, organization_id: int):
     LLMModel, _, _ = _opspilot_models()
-    queryset = LLMModel.objects.filter(enabled=True)
+    queryset = LLMModel.objects.filter(enabled=True, vendor__enabled=True)
     model = queryset.filter(
         build_json_membership_query(queryset, "team", [organization_id]),
         pk=model_id,
@@ -57,7 +62,12 @@ def _scoped_model(model_id: Any, organization_id: int):
 
 def _scoped_skill(skill_id: Any, organization_id: int):
     _, LLMSkill, _ = _opspilot_models()
-    queryset = LLMSkill.objects.filter(is_template=False, llm_model__isnull=False, llm_model__enabled=True)
+    queryset = LLMSkill.objects.filter(
+        is_template=False,
+        llm_model__isnull=False,
+        llm_model__enabled=True,
+        llm_model__vendor__enabled=True,
+    )
     skill = queryset.filter(
         build_json_membership_query(queryset, "usage_team", [organization_id]),
         pk=skill_id,
@@ -89,8 +99,16 @@ def _variable_manager(context: dict[str, Any], inputs: dict[str, Any]):
         "execution_id": str(context.get("execution_id") or ""),
         "entry_type": "workflow",
         "trigger_type": str(context.get("trigger_type") or ""),
-        "unattended": context.get("trigger_type") in {"SCHEDULE", "NATS", "WEBHOOK"},
+        "unattended": context.get("trigger_type") in AUTOMATIC_TRIGGERS,
     }
+    if context.get("reply_channel") == "WECOM_BOT":
+        flow_input["reply_channel"] = "WECOM_BOT"
+    identity = accepted_tool_caller_identity(context.get("caller_identity"))
+    if identity is not None:
+        flow_input["caller_identity"] = identity
+    locale = context.get("locale")
+    if isinstance(locale, str) and locale.strip():
+        flow_input["locale"] = locale.strip()
     manager.set_variable("flow_input", flow_input)
     manager.set_variable("flow_id", str(context.get("workflow_id") or ""))
     manager.set_variable("execution_id", str(context.get("execution_id") or ""))
@@ -109,26 +127,50 @@ def _clean_text(value: Any, *, label: str, maximum: int, required: bool = True) 
     return result
 
 
+def _wecom_agent_body(message: str) -> str:
+    """企微不渲染 Markdown 表格。只替换正文表格，原样保留其余段落和代码。"""
+    if "|" not in message:
+        return message
+    from markdown_it import MarkdownIt
+    from markdown_it.tree import SyntaxTreeNode
+
+    document = SyntaxTreeNode(MarkdownIt("commonmark").enable("table").parse(message))
+    lines = message.splitlines(keepends=True)
+    for block in reversed(document.children):
+        if block.type != "table" or len(block.children) != 2:
+            continue
+        head, body = block.children
+        labels = [cell.children[0].content for cell in head.children[0].children]
+        rows = []
+        for row in body.children:
+            values = [cell.children[0].content for cell in row.children]
+            rows.append("- " + "，".join(f"{label}：{value}" if label else value for label, value in zip(labels, values)))
+        start, end = block.map
+        newline = "\n" if lines[end - 1].endswith("\n") else ""
+        lines[start:end] = ["\n".join(rows) + newline]
+    return "".join(lines)
+
+
 def execute_agent(inputs: dict[str, Any]) -> dict[str, Any]:
     from apps.opspilot.utils.chat_flow_utils.nodes.agent.agent import AgentNode
+    from apps.opspilot.utils.pending_question import is_numbered_question
 
     context = _trusted_context(inputs)
     skill = _scoped_skill(inputs.get("agent_id"), context["organization_id"])
     message = _clean_text(inputs.get("message"), label="message", maximum=50_000)
-    prompt = _clean_text(inputs.get("prompt", ""), label="prompt", maximum=10_000, required=False)
     uploaded_files = resolve_uploaded_agent_knowledge(
         inputs.get("knowledge_files"),
         workflow_id=context.get("workflow_id"),
-        team=context["organization_id"],
+        team=context.get("workflow_organization_id", context["organization_id"]),
     )
     manager = _variable_manager(context, inputs)
+    manager.flow_name = context.get("workflow_name", "")
     result = AgentNode(manager).execute(
         str(context.get("task_reference") or "workflow_agent"),
         {
             "data": {
                 "config": {
                     "agent": skill.id,
-                    "prompt": prompt,
                     "uploadedFiles": uploaded_files,
                     "inputParams": "message",
                     "outputParams": "message",
@@ -136,6 +178,7 @@ def execute_agent(inputs: dict[str, Any]) -> dict[str, Any]:
             }
         },
         {"message": message},
+        execution_timeout_seconds=AGENT_EXECUTION_TIMEOUT_SECONDS,
     )
     if not isinstance(result, dict) or result.get("success") is False:
         error_type = str((result or {}).get("error_type") or "AgentExecutionError") if isinstance(result, dict) else "AgentExecutionError"
@@ -143,7 +186,27 @@ def execute_agent(inputs: dict[str, Any]) -> dict[str, Any]:
     output = result.get("message")
     if not isinstance(output, str):
         raise ValueError("智能体返回结果非法")
-    return {"message": output[:MAX_AGENT_OUTPUT_CHARS]}
+    if context.get("reply_channel") == "WECOM_BOT":
+        if is_numbered_question(output):
+            raise ValueError("智能体执行失败: 群通知无法等待用户选择")
+        output = _wecom_agent_body(output)
+    artifacts = []
+    if inputs.get("__atom_execution_id") is not None:
+        atom_execution = AtomExecution.objects.select_related("execution").get(
+            pk=inputs["__atom_execution_id"],
+            execution_id=context["execution_id"],
+            execution__workflow_id=context["workflow_id"],
+            task_reference=context["task_reference"],
+            atom_key="bklite_agent",
+        )
+        artifacts = register_agent_artifacts(atom_execution)
+        if context.get("reply_channel") == "WECOM_BOT" and not artifacts:
+            # 附件意图会带上文件类型表，只在群机器人要核对产物时导入。
+            from apps.opspilot.metis.llm.tools.resident_builtins import looks_like_attachment_file_task
+
+            if looks_like_attachment_file_task(message):
+                raise ValueError("智能体未生成本次请求的执行附件")
+    return {"message": output[:MAX_AGENT_OUTPUT_CHARS], "artifacts": artifacts}
 
 
 def execute_intent_classification(inputs: dict[str, Any]) -> dict[str, Any]:
@@ -196,6 +259,8 @@ def _memory_entity(space, context: dict[str, Any]):
     from apps.opspilot.memory.engines.base import MemoryEntity
 
     if space.scope == space.SCOPE_PERSONAL:
+        if context.get("trigger_type") in AUTOMATIC_TRIGGERS and not context.get("caller_identity"):
+            raise ValueError("自动流程访问个人记忆需要已验证的执行账号")
         return MemoryEntity(user_id=context["user_id"])
     return MemoryEntity(organization_id=context["organization_id"])
 
@@ -285,9 +350,14 @@ def materialize_opspilot_options(catalog: dict[str, dict[str, Any]], organizatio
     if not django_apps.is_installed("apps.opspilot"):
         return
     LLMModel, LLMSkill, MemorySpace = _opspilot_models()
-    models = LLMModel.objects.filter(enabled=True)
+    models = LLMModel.objects.filter(enabled=True, vendor__enabled=True)
     models = models.filter(build_json_membership_query(models, "team", [organization_id])).order_by("name", "id")
-    skills = LLMSkill.objects.filter(is_template=False, llm_model__isnull=False, llm_model__enabled=True)
+    skills = LLMSkill.objects.filter(
+        is_template=False,
+        llm_model__isnull=False,
+        llm_model__enabled=True,
+        llm_model__vendor__enabled=True,
+    )
     skills = skills.filter(build_json_membership_query(skills, "usage_team", [organization_id])).order_by("name", "id")
     spaces = MemorySpace.objects.all()
     spaces = spaces.filter(build_json_membership_query(spaces, "team", [organization_id])).order_by("name", "id")

@@ -208,6 +208,7 @@ def test_set_serverarch_type(runner):
 
 def test_get_host_proc_key():
     assert HostCollectMetrics.get_host_proc_key({"ip_addr": "1.1.1.1"}) == "1.1.1.1"
+    assert HostCollectMetrics.get_host_proc_key({"ip": "1.1.1.1"}) == "1.1.1.1"
     assert HostCollectMetrics.get_host_proc_key({"host": "h"}) == "h"
     assert HostCollectMetrics.get_host_proc_key({"instance_id": "id"}) == "id"
     assert HostCollectMetrics.get_host_proc_key({}) == ""
@@ -227,6 +228,15 @@ def test_add_host_proc_no_key_noop(runner):
     runner.add_host_proc({"pid": "1"})  # 无 ip/host/instance_id → 不入库
     assert runner.host_proc_map == {}
     assert json.loads(runner.get_host_proc({})) == []
+
+
+def test_redis_process_labeled_with_ip_joins_host(runner):
+    runner.add_host_proc({"ip": "10.0.0.9", "pid": "6379", "name": "redis-server", "arg": "*:6379", "ports": "6379"})
+    by_ip_addr = json.loads(runner.get_host_proc({"ip_addr": "10.0.0.9"}))
+    by_host = json.loads(runner.get_host_proc({"host": "10.0.0.9"}))
+    assert by_ip_addr == by_host
+    assert by_ip_addr[0]["name"] == "redis-server"
+    assert by_ip_addr[0]["ports"] == "6379"
 
 
 def test_mounts_and_nics_aggregate_like_proc(runner):

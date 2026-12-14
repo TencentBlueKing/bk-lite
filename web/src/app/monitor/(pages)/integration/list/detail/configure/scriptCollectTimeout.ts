@@ -1,4 +1,6 @@
-export const SCRIPT_MIN_INTERVAL_SECONDS = 60;
+export const SCRIPT_MIN_INTERVAL_SECONDS = 10;
+/** 没填间隔时超时仍按 60 秒回落。不要改成最小间隔，否则空表单会从 59 秒变成 9 秒。 */
+export const SCRIPT_MISSING_INTERVAL_SECONDS = 60;
 export const SCRIPT_DETECT_TIMEOUT_MARGIN_SECONDS = 10;
 
 export const parseScriptDurationSeconds = (value: unknown): number | null => {
@@ -34,5 +36,5 @@ export const defaultScriptTimeoutSeconds = (intervalSeconds: number): number =>
 
 export const scriptTimeoutFromInterval = (interval: unknown): number =>
   defaultScriptTimeoutSeconds(
-    parseScriptDurationSeconds(interval) ?? SCRIPT_MIN_INTERVAL_SECONDS
+    parseScriptDurationSeconds(interval) ?? SCRIPT_MISSING_INTERVAL_SECONDS
   );

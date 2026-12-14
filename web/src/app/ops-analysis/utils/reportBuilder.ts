@@ -1,4 +1,4 @@
-import type { DatasourceItem } from '@/app/ops-analysis/types/dataSource';
+import type { DatasourceItem, ParamItem } from '@/app/ops-analysis/types/dataSource';
 import type {
   FilterBindings,
   FilterValue,
@@ -11,7 +11,6 @@ import type {
   ReportViewSets,
 } from '@/app/ops-analysis/types/report';
 import { validateDateRangeValue } from './dateRange';
-import { buildRelativeTimeRangeFilterValue } from './filterValue';
 import { isChartTypeSupportedOnSurface } from './chartTypeSurface';
 import { normalizeStoredFilterDefinitions } from './unifiedFilterState';
 import { findReusableFilterDefinition } from './scanUnifiedFilterParams';
@@ -21,6 +20,8 @@ import {
   discoverFollowedFilterParams,
 } from './widgetDataTransform';
 import { rewriteParamQueryRefs } from './optionsQueryParamRefs';
+import { sanitizeComponentSwitchParams } from './componentParamSwitch';
+import { logStringParamMigrationWarnings } from './stringParamMultipleMigrate';
 
 export const EMPTY_REPORT_VIEW_SETS: ReportViewSets = {
   schema_version: 1,
@@ -113,11 +114,19 @@ const normalizeSection = (
       ),
     );
   }
+  const rawParams = value.valueConfig.dataSourceParams;
+  const sanitized = Array.isArray(rawParams)
+    ? sanitizeComponentSwitchParams(chartType, rawParams as ParamItem[])
+    : null;
+  if (sanitized && sanitized.warnings.length > 0) {
+    logStringParamMigrationWarnings(sanitized.warnings);
+  }
   return {
     id,
     valueConfig: {
       ...value.valueConfig,
       chartType,
+      ...(sanitized?.changed ? { dataSourceParams: sanitized.params } : {}),
       name:
         typeof value.valueConfig.name === 'string'
           ? value.valueConfig.name
@@ -267,7 +276,7 @@ export const buildFiltersFromReportSections = (
       if (defaultValue === undefined && param.value !== undefined && param.value !== null) {
         defaultValue =
           param.type === 'timeRange' && typeof param.value === 'number'
-            ? buildRelativeTimeRangeFilterValue(param.value)
+            ? { selectValue: param.value }
             : (param.value as FilterValue);
       }
       if (defaultValue === undefined) {
@@ -345,4 +354,17 @@ export const syncReportFiltersFromSections = (
     filters,
     sections,
   };
+};
+
+/** 取消或已经切到别的报表时保持当前草稿，只有这次查找仍属于当前报表才重写过滤和绑定。 */
+export const nextReportViewSetsAfterLookup = (
+  current: ReportViewSets,
+  loaded: DatasourceItem[] | null,
+  requestCanvasId: string | number | undefined,
+  currentCanvasId: string | number | undefined,
+): ReportViewSets => {
+  if (loaded == null || String(requestCanvasId ?? '') !== String(currentCanvasId ?? '')) {
+    return current;
+  }
+  return syncReportFiltersFromSections(current, loaded);
 };

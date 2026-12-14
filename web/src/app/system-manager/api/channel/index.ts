@@ -1,4 +1,26 @@
 import useApiClient from '@/utils/request';
+
+export interface NotificationChannelPackField {
+  key: string;
+  label: string;
+  field_type: string;
+  required: boolean;
+  secret: boolean;
+  default?: unknown;
+  placeholder?: string;
+  help_text?: string;
+  options?: Array<{ value: string; label: string }>;
+}
+
+export interface NotificationChannelPack {
+  key: string;
+  name: string;
+  description: string;
+  delivery: 'template' | 'body';
+  parameter_mode: 'ordered' | 'named' | null;
+  instance_template: NotificationChannelPackField[];
+}
+
 export const useChannelApi = () => {
   const { get, post, put, del } = useApiClient();
 
@@ -50,6 +72,17 @@ export const useChannelApi = () => {
     return await post('/system_mgmt/channel/test_send/', params);
   }
 
+  async function getGroupAccountAssociationOptions(channelType: string) {
+    return await get('/system_mgmt/channel/account_association_options/', {
+      params: { channel_type: channelType },
+    });
+  }
+
+  async function getNotificationChannelPacks(): Promise<NotificationChannelPack[]> {
+    const rows = await get<NotificationChannelPack[]>('/system_mgmt/channel/notification_channel_packs/');
+    return Array.isArray(rows) ? rows : [];
+  }
+
   return {
     getChannelData,
     getNotificationTagCatalog,
@@ -59,5 +92,7 @@ export const useChannelApi = () => {
     deleteChannel,
     getChannelTemp,
     testChannel,
+    getGroupAccountAssociationOptions,
+    getNotificationChannelPacks,
   }
 }

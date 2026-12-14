@@ -8,10 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from apps.core.exceptions.base_app_exception import (
-    BaseAppException,
-    ValidationAppException,
-)
+from apps.core.exceptions.base_app_exception import BaseAppException, ValidationAppException
 from apps.monitor.models.monitor_metrics import Metric, MetricGroup
 from apps.monitor.models.monitor_object import MonitorObject
 from apps.monitor.models.plugin import MonitorPlugin
@@ -39,12 +36,19 @@ class TestRequireHelpers:
 class TestFormatPeriod:
     def test_units(self):
         svc = PolicyPreviewService({})
+        assert svc._format_period({"type": "sec", "value": 15}) == "15s"
         assert svc._format_period({"type": "min", "value": 5}) == "5m"
         assert svc._format_period({"type": "hour", "value": 1}) == "1h"
         assert svc._format_period({"type": "day", "value": 2}) == "2d"
 
+    def test_seconds_outside_range_rejected(self):
+        with pytest.raises(BaseAppException, match="invalid period value"):
+            PolicyPreviewService({})._format_period({"type": "sec", "value": 9})
+        with pytest.raises(BaseAppException, match="invalid period value"):
+            PolicyPreviewService({})._format_period({"type": "sec", "value": 60})
+
     def test_missing_value(self):
-        with pytest.raises(BaseAppException):
+        with pytest.raises(BaseAppException, match="period.value is required"):
             PolicyPreviewService({})._format_period({"type": "min"})
 
     def test_invalid_type(self):
@@ -112,8 +116,12 @@ class TestBuildMetricQuery:
         plugin = MonitorPlugin.objects.create(name="PPPlugin")
         group = MetricGroup.objects.create(monitor_object=obj, monitor_plugin=plugin, name="g")
         metric = Metric.objects.create(
-            monitor_object=obj, monitor_plugin=plugin, metric_group=group,
-            name="cpu", query="cpu{__$labels__}", instance_id_keys=["instance_id"],
+            monitor_object=obj,
+            monitor_plugin=plugin,
+            metric_group=group,
+            name="cpu",
+            query="cpu{__$labels__}",
+            instance_id_keys=["instance_id"],
         )
         svc = PolicyPreviewService({"preview": {"instance_id_values": ["h1"]}})
         q = svc._build_metric_query({"type": "metric", "metric_id": metric.id, "filter": []})
@@ -149,15 +157,18 @@ class TestPreviewThreshold:
 
 class TestPreviewEndToEnd:
     def test_preview_pmq(self, mocker):
-        svc = PolicyPreviewService({
-            "query_condition": {"type": "pmq", "query": "up"},
-            "period": {"type": "min", "value": 5},
-            "algorithm": "max",
-            "group_by": ["instance_id"],
-        })
-        mocker.patch(
-            "apps.monitor.services.policy_preview.VictoriaMetricsAPI"
-        ).return_value.query_range.return_value = {"status": "success", "data": {"result": []}}
+        svc = PolicyPreviewService(
+            {
+                "query_condition": {"type": "pmq", "query": "up"},
+                "period": {"type": "min", "value": 5},
+                "algorithm": "max",
+                "group_by": ["instance_id"],
+            }
+        )
+        mocker.patch("apps.monitor.services.policy_preview.VictoriaMetricsAPI").return_value.query_range.return_value = {
+            "status": "success",
+            "data": {"result": []},
+        }
         out = svc.preview()
         assert "by (instance_id)" in out["query"]
         assert out["data"]["data"]["result"] == []
@@ -182,9 +193,7 @@ class TestPreviewEndToEnd:
                 "threshold": threshold,
             }
         )
-        mocker.patch(
-            "apps.monitor.services.policy_preview.VictoriaMetricsAPI"
-        ).return_value.query_range.return_value = vm_response
+        mocker.patch("apps.monitor.services.policy_preview.VictoriaMetricsAPI").return_value.query_range.return_value = vm_response
 
         out = svc.preview()
 
@@ -195,9 +204,7 @@ class TestPreviewEndToEnd:
         assert out["threshold"] is not threshold
         assert vm_response == original_response
 
-    def test_preview_formula_converts_calculation_values_to_threshold_unit(
-        self, mocker
-    ):
+    def test_preview_formula_converts_calculation_values_to_threshold_unit(self, mocker):
         vm_response = {
             "status": "success",
             "data": {"result": [{"values": [[1, "2048"]]}]},
@@ -212,18 +219,12 @@ class TestPreviewEndToEnd:
                 "preview": {"instance_id_values": ["host-1"]},
             }
         )
-        mocker.patch.object(
-            svc, "_build_formula_instance_filters", return_value={}
-        )
+        mocker.patch.object(svc, "_build_formula_instance_filters", return_value={})
         mocker.patch(
             "apps.monitor.services.policy_preview.build_formula_query",
-            return_value=SimpleNamespace(
-                query="formula_query", group_by=["instance_id"], warnings=[]
-            ),
+            return_value=SimpleNamespace(query="formula_query", group_by=["instance_id"], warnings=[]),
         )
-        mocker.patch(
-            "apps.monitor.services.policy_preview.VictoriaMetricsAPI"
-        ).return_value.query_range.return_value = vm_response
+        mocker.patch("apps.monitor.services.policy_preview.VictoriaMetricsAPI").return_value.query_range.return_value = vm_response
 
         out = svc.preview()
 
@@ -231,30 +232,31 @@ class TestPreviewEndToEnd:
         assert out["data"]["data"]["result"][0]["values"] == [[1, "2.0"]]
 
     def test_preview_invalid_algorithm(self):
-        svc = PolicyPreviewService({
-            "query_condition": {"type": "pmq", "query": "up"},
-            "period": {"type": "min", "value": 5},
-            "algorithm": "bogus",
-            "group_by": ["instance_id"],
-        })
+        svc = PolicyPreviewService(
+            {
+                "query_condition": {"type": "pmq", "query": "up"},
+                "period": {"type": "min", "value": 5},
+                "algorithm": "bogus",
+                "group_by": ["instance_id"],
+            }
+        )
         with pytest.raises(BaseAppException):
             svc.preview()
 
-
     def test_preview_rejects_baseline_weeks_below_minimum_without_query(self, mocker):
-        api = mocker.patch(
-            "apps.monitor.services.policy_preview.VictoriaMetricsAPI"
+        api = mocker.patch("apps.monitor.services.policy_preview.VictoriaMetricsAPI")
+        svc = PolicyPreviewService(
+            {
+                "query_condition": {"type": "pmq", "query": "up"},
+                "period": {"type": "min", "value": 5},
+                "algorithm": "avg_over_time",
+                "group_algorithm": "avg",
+                "group_by": ["instance_id"],
+                "compare_mode": "baseline_weeks",
+                "compare_value_kind": "delta",
+                "compare_baseline_weeks": 1,
+            }
         )
-        svc = PolicyPreviewService({
-            "query_condition": {"type": "pmq", "query": "up"},
-            "period": {"type": "min", "value": 5},
-            "algorithm": "avg_over_time",
-            "group_algorithm": "avg",
-            "group_by": ["instance_id"],
-            "compare_mode": "baseline_weeks",
-            "compare_value_kind": "delta",
-            "compare_baseline_weeks": 1,
-        })
         with pytest.raises(ValidationAppException, match="对照周数至少为 2"):
             svc.preview()
         api.assert_not_called()
@@ -264,19 +266,19 @@ class TestPreviewEndToEnd:
             "status": "success",
             "data": {"result": [{"metric": {"instance_id": "h1"}, "values": [[1, "50"]]}]},
         }
-        api = mocker.patch(
-            "apps.monitor.services.policy_preview.VictoriaMetricsAPI"
-        ).return_value
+        api = mocker.patch("apps.monitor.services.policy_preview.VictoriaMetricsAPI").return_value
         api.query_range.return_value = compared
-        svc = PolicyPreviewService({
-            "query_condition": {"type": "pmq", "query": "up"},
-            "period": {"type": "min", "value": 5},
-            "algorithm": "avg_over_time",
-            "group_algorithm": "avg",
-            "group_by": ["instance_id"],
-            "compare_mode": "offset_1h",
-            "compare_value_kind": "percent",
-        })
+        svc = PolicyPreviewService(
+            {
+                "query_condition": {"type": "pmq", "query": "up"},
+                "period": {"type": "min", "value": 5},
+                "algorithm": "avg_over_time",
+                "group_algorithm": "avg",
+                "group_by": ["instance_id"],
+                "compare_mode": "offset_1h",
+                "compare_value_kind": "percent",
+            }
+        )
         out = svc.preview()
         assert out["overlay"] is False
         assert "compare_role" not in out["data"]["data"]["result"][0]["metric"]
@@ -292,15 +294,9 @@ class TestPreviewEndToEnd:
     def test_preview_compare_percent_does_not_convert_result_as_metric_unit(self, mocker):
         compared = {
             "status": "success",
-            "data": {
-                "result": [
-                    {"metric": {"instance_id": "h1"}, "values": [[1, "25"]]}
-                ]
-            },
+            "data": {"result": [{"metric": {"instance_id": "h1"}, "values": [[1, "25"]]}]},
         }
-        api = mocker.patch(
-            "apps.monitor.services.policy_preview.VictoriaMetricsAPI"
-        ).return_value
+        api = mocker.patch("apps.monitor.services.policy_preview.VictoriaMetricsAPI").return_value
         api.query_range.return_value = compared
         svc = PolicyPreviewService(
             {
@@ -329,22 +325,22 @@ class TestPreviewEndToEnd:
             "status": "success",
             "data": {"result": [{"metric": {"instance_id": "h1"}, "values": [[1, "2048"]]}]},
         }
-        api = mocker.patch(
-            "apps.monitor.services.policy_preview.VictoriaMetricsAPI"
-        ).return_value
+        api = mocker.patch("apps.monitor.services.policy_preview.VictoriaMetricsAPI").return_value
         api.query_range.return_value = compared
-        svc = PolicyPreviewService({
-            "query_condition": {"type": "pmq", "query": "disk_used"},
-            "period": {"type": "min", "value": 5},
-            "algorithm": "avg_over_time",
-            "group_algorithm": "avg",
-            "group_by": ["instance_id"],
-            "metric_unit": "bytes",
-            "calculation_unit": "bytes",
-            "threshold_unit": "kibibytes",
-            "compare_mode": "previous_window",
-            "compare_value_kind": "delta",
-        })
+        svc = PolicyPreviewService(
+            {
+                "query_condition": {"type": "pmq", "query": "disk_used"},
+                "period": {"type": "min", "value": 5},
+                "algorithm": "avg_over_time",
+                "group_algorithm": "avg",
+                "group_by": ["instance_id"],
+                "metric_unit": "bytes",
+                "calculation_unit": "bytes",
+                "threshold_unit": "kibibytes",
+                "compare_mode": "previous_window",
+                "compare_value_kind": "delta",
+            }
+        )
         out = svc.preview()
         window = "avg_over_time((avg(disk_used) by (instance_id))[5m:10s])"
         assert out["query"] == f"{window} - {window} offset 5m"

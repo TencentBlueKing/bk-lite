@@ -1,13 +1,15 @@
 'use client';
 
-import { ArrowLeftOutlined, CloseOutlined, CopyOutlined, FileSearchOutlined, HistoryOutlined, PlayCircleOutlined, PlusOutlined, SaveOutlined, SendOutlined, UploadOutlined } from '@ant-design/icons';
+import { ArrowLeftOutlined, CloseOutlined, CopyOutlined, FileSearchOutlined, HistoryOutlined, PlayCircleOutlined, SaveOutlined, SendOutlined, TeamOutlined, UploadOutlined, UserOutlined } from '@ant-design/icons';
 import { applyEdgeChanges, Background, BackgroundVariant, ReactFlow, type Connection, type Edge, type EdgeChange, type Node, useEdgesState, useNodesState } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { Alert, App, Button, Descriptions, Drawer, Empty, Form, Input, InputNumber, Popconfirm, Select, Space, Spin, Tag, Timeline, Typography, Upload } from 'antd';
+import { Alert, App, Button, Descriptions, Drawer, Empty, Form, Input, Popconfirm, Select, Space, Spin, Tag, Timeline, Typography, Upload } from 'antd';
 import { useRouter } from 'next/navigation';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 
+import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
 import OperateModal from '@/components/operate-modal';
+import { useUserInfoContext } from '@/context/userInfo';
 import { useLocalizedTime } from '@/hooks/useLocalizedTime';
 import useApiClient, { HandledRequestError } from '@/utils/request';
 import { useTranslation } from '@/utils/i18n';
@@ -22,6 +24,7 @@ import { FileSampleLinks } from './file-sample-links';
 import { FileDistributeForm } from './file-distribute-form';
 import { JobExecuteForm } from './job-execute-form';
 import { JobTargetSelectionDialog } from './job-target-selection-dialog';
+import type { JsonValueInputHandle } from './json-value-input';
 import { WORKFLOW_OVERLAY_MODAL_Z_INDEX } from './workflow-launch-dialog';
 import { normalizeScheduleConfig, ScheduleTriggerEditor, type SchedulePreview } from './schedule-trigger-editor';
 import { WebhookTriggerPanel, type WebhookTestSession } from './webhook-trigger-panel';
@@ -33,9 +36,13 @@ import { approvalDecisionReference, configureApprovalTask } from '../lib/approva
 import { localizeAtom } from '../lib/atom-localization';
 import { BUILTIN_SAMPLE_TEMPLATE_URLS } from '../lib/sample-templates';
 import { buildWorkflowFlow, commonTriggerInputSchema, expandApprovalCanvasEdges, flattenTasks, implicitCanvasEdges, positionBesideSource, projectApprovalCanvasEdges, workflowTriggerNodes, type WorkflowCanvasMetadata, type WorkflowReturnNode, type WorkflowTriggerNode } from '../lib/canvas-dsl';
-import { configureConditionTask, type ConditionConfiguration, type ConditionOperator } from '../lib/condition-dsl';
+import { configureConditionTask, createInitialCondition, MISMATCH_EXIT_ID, normalizeConditionConfiguration, type ConditionConfiguration } from '../lib/condition-dsl';
+import { collectCanvasControlIssues, configureJoinTask, DEFAULT_JOIN_TIMEOUT_SECONDS, isExplicitJoinTask, joinLaneStatus, mutexJoinIssues, syncExplicitJoinTasks } from '../lib/join-dsl';
+import { ConditionEditor } from './condition-editor';
+import { JoinEditor } from './join-editor';
 import { layoutWorkflowCanvas } from '../lib/canvas-layout';
-import { buildDataReferenceOptions, buildWorkflowOutputReferenceOptions, dataReferencePreview, resolveNodeTestInputs, resolveTriggerGroupLabel, type DataReferenceOption } from '../lib/data-references';
+import { buildDataReferenceOptions, buildWorkflowOutputReferenceOptions, dataReferencePreview, resolveNodeTestInputs, resolveTriggerGroupLabel } from '../lib/data-references';
+import { executionOrganizationText } from '../lib/organization-display';
 import { jobTargetOperatingSystems } from '../lib/job-target-operating-systems';
 import { buildNodeTestInputContract, materializeNodeTestInputs } from '../lib/node-test-input-contract';
 import type { AtomCatalogItem, ConductorDefinition, ConductorTask, ExecutionNodeDetail, ExecutionNodeState, ExecutionNodesResponse, ExecutionRecord, JsonSchema, PaginatedResponse, WorkflowRecord, WorkflowTriggerType, WorkflowVersionRecord } from '../lib/types';
@@ -65,10 +72,6 @@ function canvasTestStateFromExecutionNode(state: ExecutionNodeState): WorkflowCa
 function isUserVisibleDebugNode(node: { task_type: string; task_name: string }): boolean {
   return node.task_type !== 'END' && !(node.task_type === 'SWITCH' && node.task_name === 'approval_decision');
 }
-const CONDITION_OPERATOR_DEFAULTS: Record<ConditionOperator, string> = {
-  EQ: '等于', NEQ: '不等于', GT: '大于', GTE: '大于等于', LT: '小于', LTE: '小于等于', CONTAINS: '包含',
-  NOT_CONTAINS: '不包含', STARTS_WITH: '开头是', ENDS_WITH: '结尾是',
-};
 function buildScheduleOutputSchema(t: (key: string, defaultMessage?: string) => string): JsonSchema {
   return {
     type: 'object',
@@ -91,6 +94,33 @@ function buildWebhookInputSchema(t: (key: string, defaultMessage?: string) => st
         type: 'object',
         title: t('workflowOrchestration.editor.webhookRequestBody', '请求正文'),
         properties: {},
+        additionalProperties: true,
+      },
+    },
+    required: ['body'],
+    additionalProperties: false,
+  };
+}
+
+function webhookBodyFields(schema: JsonSchema | undefined): JsonSchema {
+  const body = schema?.properties?.body;
+  return {
+    type: 'object',
+    properties: body?.properties || {},
+    required: Array.isArray(body?.required) ? body.required.filter((key): key is string => typeof key === 'string') : [],
+    additionalProperties: false,
+  };
+}
+
+function withWebhookBodyFields(schema: JsonSchema | undefined, bodyFields: JsonSchema): JsonSchema {
+  return {
+    type: 'object',
+    properties: {
+      body: {
+        type: 'object',
+        title: schema?.properties?.body?.title || '请求正文',
+        properties: bodyFields.properties || {},
+        required: bodyFields.required || [],
         additionalProperties: true,
       },
     },
@@ -185,14 +215,6 @@ function asDocumentTestDataObject(value: unknown): Record<string, unknown> | und
   return value as Record<string, unknown>;
 }
 
-function conditionOperators(type: string | undefined, t: (id: string, defaultMessage?: string) => string) {
-  const operators = Object.entries(CONDITION_OPERATOR_DEFAULTS).map(([value, label]) => ({ value: value as ConditionOperator, label: t(`workflowOrchestration.editor.operator.${value}`, label) }));
-  if (type === 'integer' || type === 'number') return operators.filter((item) => ['EQ', 'NEQ', 'GT', 'GTE', 'LT', 'LTE'].includes(item.value));
-  if (type === 'string') return operators.filter((item) => ['EQ', 'NEQ', 'CONTAINS', 'NOT_CONTAINS', 'STARTS_WITH', 'ENDS_WITH'].includes(item.value));
-  if (type === 'array') return operators.filter((item) => ['EQ', 'NEQ', 'CONTAINS', 'NOT_CONTAINS'].includes(item.value));
-  return operators.filter((item) => ['EQ', 'NEQ'].includes(item.value));
-}
-
 function notificationRecipientLabels(value: unknown, schema?: JsonSchema): string[] | null {
   if (!Array.isArray(value)) return null;
   const items = schema?.properties?.recipients?.items;
@@ -222,68 +244,14 @@ function updateTask(tasks: ConductorTask[], reference: string, patch: (task: Con
   }));
 }
 
-function ConditionEditor({
-  value,
-  references,
-  readOnly,
-  nodeTitle,
-  onChange,
-  onNodeTitleChange,
-}: {
-  value: ConditionConfiguration;
-  references: DataReferenceOption[];
-  readOnly: boolean;
-  nodeTitle: string;
-  onChange: (value: ConditionConfiguration) => void;
-  onNodeTitleChange: (value: string) => void;
-}) {
-  const { t } = useTranslation();
-  const patchRule = (index: number, patch: Partial<ConditionConfiguration['rules'][number]>) => onChange({
-    ...value,
-    rules: value.rules.map((rule, ruleIndex) => ruleIndex === index ? { ...rule, ...patch } : rule),
-  });
-  return <Form className="flex flex-col gap-5" layout="vertical">
-    <WorkflowNodeTitleField value={nodeTitle} disabled={readOnly} onChange={onNodeTitleChange} />
-    <Alert
-      type="info"
-      showIcon
-      message={t('workflowOrchestration.editor.structuredConditionHint', '条件由结构化规则生成 Conductor SWITCH，不接受自由表达式')}
-      description={t('workflowOrchestration.editor.conditionBooleanBranchHint', '多条规则按「满足全部 / 满足任意」合成一个判断结果，画布只提供「满足」和「不满足」两条出口，不会按条件条数拆成多路分支。')}
-    />
-    <Form.Item className="mb-0" label={t('workflowOrchestration.editor.ruleRelation', '规则关系')}><Select disabled={readOnly} value={value.logic} options={[{ value: 'ALL', label: t('workflowOrchestration.editor.matchAll', '满足全部') }, { value: 'ANY', label: t('workflowOrchestration.editor.matchAny', '满足任意一条') }]} onChange={(logic) => onChange({ ...value, logic })} /></Form.Item>
-    <div className="flex flex-col gap-3">{value.rules.map((rule, index) => {
-      const leftReference = references.find((item) => item.value === rule.left);
-      const operators = conditionOperators(leftReference?.type, t);
-      const compatibleRightReferences = references.filter((item) => item.type === leftReference?.type || (leftReference?.type === 'number' && item.type === 'integer'));
-      return <section key={index} className="rounded-lg border border-[var(--color-border-1)] p-3">
-      <Select showSearch optionFilterProp="label" disabled={readOnly} className="w-full" placeholder={t('workflowOrchestration.editor.selectLeftField', '选择左值字段')} value={rule.left || undefined} options={references.map((item) => ({ value: item.value, label: item.label }))} onChange={(left) => {
-        const nextType = references.find((item) => item.value === left)?.type;
-        const nextOperator = conditionOperators(nextType, t).some((item) => item.value === rule.operator) ? rule.operator : 'EQ';
-        patchRule(index, { left, operator: nextOperator, right: '' });
-      }} />
-      <div className="mt-2 grid grid-cols-2 gap-2">
-        <Select disabled={readOnly} value={rule.operator} options={operators} onChange={(operator) => patchRule(index, { operator })} />
-        <Select disabled={readOnly} value={rule.rightKind} options={[{ value: 'literal', label: t('workflowOrchestration.editor.literal', '固定值') }, { value: 'reference', label: t('workflowOrchestration.editor.fieldReference', '字段引用') }]} onChange={(rightKind) => patchRule(index, { rightKind, right: '' })} />
-      </div>
-      <div className="mt-2">{rule.rightKind === 'reference'
-        ? <Select showSearch optionFilterProp="label" disabled={readOnly} className="w-full" placeholder={t('workflowOrchestration.editor.selectRightField', '选择同类型右值字段')} value={String(rule.right || '') || undefined} options={compatibleRightReferences.map((item) => ({ value: item.value, label: item.label }))} onChange={(right) => patchRule(index, { right })} />
-        : leftReference?.type === 'number' || leftReference?.type === 'integer'
-          ? <InputNumber disabled={readOnly} className="w-full" placeholder={t('workflowOrchestration.editor.enterNumber', '输入数值')} value={typeof rule.right === 'number' ? rule.right : null} onChange={(right) => patchRule(index, { right })} />
-          : leftReference?.type === 'boolean'
-            ? <Select disabled={readOnly} className="w-full" value={typeof rule.right === 'boolean' ? rule.right : undefined} options={[{ value: true, label: t('common.yes', '是') }, { value: false, label: t('common.no', '否') }]} onChange={(right) => patchRule(index, { right })} />
-            : <Input disabled={readOnly} placeholder={t('workflowOrchestration.editor.enterLiteral', '输入固定值')} value={String(rule.right ?? '')} onChange={(event) => patchRule(index, { right: event.target.value })} />}</div>
-      {!readOnly && value.rules.length > 1 ? <WorkflowPermission operation="Edit"><Button className="mt-2 px-0!" type="link" danger size="small" onClick={() => onChange({ ...value, rules: value.rules.filter((_, ruleIndex) => ruleIndex !== index) })}>{t('workflowOrchestration.editor.deleteCondition', '删除条件')}</Button></WorkflowPermission> : null}
-    </section>;
-    })}</div>
-    {!readOnly && value.rules.length < 10 ? <WorkflowPermission operation="Edit" className="block"><Button block icon={<PlusOutlined />} onClick={() => onChange({ ...value, rules: [...value.rules, { left: '${system.execution_id}', operator: 'EQ', rightKind: 'literal', right: '' }] })}>{t('workflowOrchestration.editor.addCondition', '添加条件')}</Button></WorkflowPermission> : null}
-  </Form>;
-}
-
 export function WorkflowOrchestrationConsole({ workflowId, initialName, mode = 'edit', listHref = '/workflow/workflows', permissionArea = 'workflows' }: { workflowId: number | null; initialName?: string; mode?: 'view' | 'edit'; listHref?: string; permissionArea?: WorkflowPermissionArea }) {
   const router = useRouter();
   const { message, modal } = App.useApp();
   const { get, patch, post } = useApiClient();
   const { t } = useTranslation();
+  const { username, selectedGroup, flatGroups } = useUserInfoContext();
+  const debugIdentityId = useId();
+  const defaultTeamId = selectedGroup?.id ? Number(selectedGroup.id) : undefined;
   const scheduleOutputSchema = useMemo(() => buildScheduleOutputSchema(t), [t]);
   const webhookInputSchema = useMemo(() => buildWebhookInputSchema(t), [t]);
   const { convertToLocalizedTime } = useLocalizedTime();
@@ -305,11 +273,15 @@ export function WorkflowOrchestrationConsole({ workflowId, initialName, mode = '
   const [versionsOpen, setVersionsOpen] = useState(false);
   const [versionsLoading, setVersionsLoading] = useState(false);
   const [debugOpen, setDebugOpen] = useState(false);
+  const [debugStarting, setDebugStarting] = useState(false);
+  const debugStartInFlight = useRef(false);
+  const draftConfirmationOpen = useRef(false);
   const [debugTriggerId, setDebugTriggerId] = useState('');
   const [debugInputs, setDebugInputs] = useState<Record<string, unknown>>({});
   const [debugExecution, setDebugExecution] = useState<ExecutionRecord>();
   const [debugDrawerOpen, setDebugDrawerOpen] = useState(false);
   const [debugNodeStates, setDebugNodeStates] = useState<Record<string, WorkflowCanvasNodeTestState>>({});
+  const [debugNodeSummaries, setDebugNodeSummaries] = useState<ExecutionNodesResponse['nodes']>([]);
   const [nodeTestOpen, setNodeTestOpen] = useState(false);
   const [nodeTestBusy, setNodeTestBusy] = useState(false);
   const [nodeTestError, setNodeTestError] = useState('');
@@ -435,7 +407,15 @@ export function WorkflowOrchestrationConsole({ workflowId, initialName, mode = '
   const references = useMemo(() => selectedTask && definition ? buildDataReferenceOptions(definition, selectedTask.taskReferenceName, localizedAtoms, commonTriggerInputSchema(metadata), referenceLabels, visibleEdges, metadata.node_titles, triggerGroupLabel) : [], [definition, localizedAtoms, metadata, referenceLabels, selectedTask, triggerGroupLabel, visibleEdges]);
   const inspectorTriggers = useMemo(() => workflowTriggerNodes(metadata), [metadata]);
   const inspectorTestTrigger = inspectorTriggers.find((item) => item.id === nodeTestTriggerId) || inspectorTriggers.find((item) => item.trigger_type === 'FORM') || inspectorTriggers[0];
-  const nodeTestInputContract = useMemo(() => buildNodeTestInputContract(selectedTask, selectedAtom?.input_schema, inspectorTestTrigger?.input_schema), [inspectorTestTrigger, selectedAtom?.input_schema, selectedTask]);
+  const nodeTestInputContract = useMemo(() => buildNodeTestInputContract(
+    selectedTask, selectedAtom?.input_schema, inspectorTestTrigger?.input_schema, references,
+  ), [inspectorTestTrigger, references, selectedAtom?.input_schema, selectedTask]);
+  const jobParameterFields = nodeTestInputContract.jobParameters?.triggerFields;
+  const jobParameterJsonEditors = useRef(new Map<string, JsonValueInputHandle>());
+  const registerJobParameterJsonEditor = (key: string, editor: JsonValueInputHandle | null) => {
+    if (editor) jobParameterJsonEditors.current.set(key, editor);
+    else jobParameterJsonEditors.current.delete(key);
+  };
   const jobHostOperatingSystems = useMemo(() => jobTargetOperatingSystems({
     targets: selectedTask?.inputParameters?.targets,
     triggers: workflowTriggerNodes(metadata),
@@ -501,10 +481,19 @@ export function WorkflowOrchestrationConsole({ workflowId, initialName, mode = '
     const visibleEdges = edges.map(({ id, source, target, sourceHandle, targetHandle }) => ({ id, source, target, sourceHandle, targetHandle }));
     return {
       ...metadata,
+      ...(metadata.trigger_nodes && {
+        trigger_nodes: metadata.trigger_nodes.map((trigger) => {
+          if (trigger.trigger_type !== 'SCHEDULE') return trigger;
+          const config = { ...trigger.config };
+          delete config.execution_username;
+          config.execution_team_id ??= defaultTeamId;
+          return { ...trigger, config };
+        }),
+      }),
       positions: Object.fromEntries(nodes.map((node) => [node.id, node.position])),
       edges: definition ? expandApprovalCanvasEdges(definition, visibleEdges) : visibleEdges,
     };
-  }, [definition, edges, metadata, nodes]);
+  }, [defaultTeamId, definition, edges, metadata, nodes]);
 
   const closeInspector = () => {
     natsTestAbort.current?.abort();
@@ -521,7 +510,8 @@ export function WorkflowOrchestrationConsole({ workflowId, initialName, mode = '
   };
 
   const commit = (nextDefinition: ConductorDefinition, nextMetadata = metadata) => {
-    setDefinition(nextDefinition); setMetadata(nextMetadata); setDirty(true); rebuild(nextDefinition, nextMetadata, atoms);
+    const synced = syncExplicitJoinTasks(nextDefinition, nextMetadata.edges || []);
+    setDefinition(synced); setMetadata(nextMetadata); setDirty(true); rebuild(synced, nextMetadata, atoms);
   };
 
   const changeMetadata = (next: WorkflowCanvasMetadata) => {
@@ -540,7 +530,7 @@ export function WorkflowOrchestrationConsole({ workflowId, initialName, mode = '
     const stagedMetadata = {
       ...nextMetadata,
       edges: expandApprovalCanvasEdges(nextDefinition, stagedVisibleEdges),
-      ...(sourcePosition ? { positions: { ...(nextMetadata.positions || {}), [target]: positionBesideSource(sourcePosition) } } : {}),
+      ...(sourcePosition ? { positions: { ...(nextMetadata.positions || {}), [target]: positionBesideSource(sourcePosition, nodes.map((node) => node.position)) } } : {}),
     };
     commit(nextDefinition, stagedMetadata);
     setPendingSource(undefined);
@@ -560,7 +550,7 @@ export function WorkflowOrchestrationConsole({ workflowId, initialName, mode = '
     });
   };
 
-  const addControl = (type: 'SWITCH' | 'HUMAN') => {
+  const addControl = (type: 'SWITCH' | 'HUMAN' | 'JOIN') => {
     if (!definition) return;
     const used = new Set(tasks.map((item) => item.taskReferenceName));
     let created: ConductorTask[] = [];
@@ -576,7 +566,18 @@ export function WorkflowOrchestrationConsole({ workflowId, initialName, mode = '
         },
       ];
     }
-    if (type === 'SWITCH') created = [{ name: 'condition', taskReferenceName: uniqueId('condition', used), type: 'SWITCH', decisionCases: { true: [], false: [] }, defaultCase: [] }];
+    if (type === 'SWITCH') created = [{ name: 'condition', taskReferenceName: uniqueId('condition', used), type: 'SWITCH', decisionCases: {}, defaultCase: [] }];
+    if (type === 'JOIN') {
+      created = [{
+        name: 'join',
+        taskReferenceName: uniqueId('join', used),
+        type: 'JOIN',
+        joinOn: [],
+        timeoutSeconds: DEFAULT_JOIN_TIMEOUT_SECONDS,
+        timeoutPolicy: 'TIME_OUT_WF',
+        inputParameters: { timeoutSeconds: DEFAULT_JOIN_TIMEOUT_SECONDS },
+      }];
+    }
     let next: ConductorDefinition = { ...definition, tasks: [...definition.tasks, ...created] };
     let nextMetadata = snapshotMetadata();
     if (type === 'HUMAN') {
@@ -592,8 +593,18 @@ export function WorkflowOrchestrationConsole({ workflowId, initialName, mode = '
         ],
       };
     }
+    if (type === 'JOIN') {
+      nextMetadata = {
+        ...nextMetadata,
+        node_titles: {
+          ...(nextMetadata.node_titles || {}),
+          [created[0].taskReferenceName]: t('workflowOrchestration.editor.joinNode', '汇聚'),
+        },
+      };
+    }
     if (type === 'SWITCH') {
-      const config: ConditionConfiguration = { logic: 'ALL', rules: [{ left: '${system.execution_id}', operator: 'EQ', rightKind: 'literal', right: '' }] };
+      const config: ConditionConfiguration = createInitialCondition();
+      if (config.exits?.[0]) config.exits[0] = { ...config.exits[0], name: t('workflowOrchestration.editor.conditionExitDefaultName', '出口 {index}', { index: 1 }) };
       next = configureConditionTask(next, created[0].taskReferenceName, config);
       nextMetadata = {
         ...nextMetadata,
@@ -622,7 +633,7 @@ export function WorkflowOrchestrationConsole({ workflowId, initialName, mode = '
           : type === 'WEBHOOK'
             ? webhookInputSchema
             : { type: 'object', properties: {}, required: [], additionalProperties: false },
-      config: type === 'SCHEDULE' ? { frequency: 'daily', time: ['02:00'] } : type === 'WEBHOOK' ? { response_mode: 'IMMEDIATE' } : {},
+      config: type === 'SCHEDULE' ? { frequency: 'daily', time: ['02:00'], execution_team_id: defaultTeamId } : type === 'WEBHOOK' ? { response_mode: 'IMMEDIATE' } : {},
     };
     addNodeToCanvas(id, definition, { ...snapshotMetadata(), trigger_nodes: [...existing, item] });
   };
@@ -661,8 +672,11 @@ export function WorkflowOrchestrationConsole({ workflowId, initialName, mode = '
       const removedReferences = new Set([id, ...(decisionReference ? [decisionReference] : [])]);
       const next = { ...definition, tasks: definition.tasks.filter((item) => !removedReferences.has(item.taskReferenceName)) };
       const current = snapshotMetadata();
+      const conditionNodes = { ...(current.condition_nodes || {}) };
+      for (const reference of removedReferences) delete conditionNodes[reference];
       commit(next, {
         ...current,
+        condition_nodes: conditionNodes,
         edges: (current.edges || []).filter((edge) => !removedReferences.has(edge.source) && !removedReferences.has(edge.target)),
       });
     } else message.warning(t('workflowOrchestration.editor.adjustNestedNode', '嵌套节点请在所属控制节点中调整'));
@@ -822,7 +836,10 @@ export function WorkflowOrchestrationConsole({ workflowId, initialName, mode = '
     }
     setNodeTestBusy(true);
     setNodeTestError('');
-    cacheInspectorTestData(triggerId, inputs);
+    const cachedTrigger = metadata.node_test_data?.[triggerId];
+    cacheInspectorTestData(triggerId, task.name === 'bklite_job_execute' && cachedTrigger && typeof cachedTrigger === 'object' && !Array.isArray(cachedTrigger)
+      ? { ...cachedTrigger, ...inputs }
+      : inputs);
     try {
       // 单步 / 配置内「执行节点」只回填 Inspector 输出，不进入全流程调试会话（不改底钮、不锁编辑、不刷画布态）。
       let execution = await post<ExecutionRecord>(`${API}/workflows/${persistedWorkflowId}/debug/`, {
@@ -864,7 +881,7 @@ export function WorkflowOrchestrationConsole({ workflowId, initialName, mode = '
     setNodeTestTriggerId(trigger?.id || '');
     setNodeTestError('');
     const atom = localizedAtoms.find((item) => item.key === task?.name);
-    const testContract = buildNodeTestInputContract(task, atom?.input_schema, trigger?.input_schema);
+    const testContract = buildNodeTestInputContract(task, atom?.input_schema, trigger?.input_schema, references);
     const seededInputs = { ...defaultTriggerRuntimeInputs(testContract.schema), ...inspectorTestInputs };
     const targetsField = Object.entries(testContract.nodeOverrides).find(([, field]) => field === 'targets')?.[0] || '';
     setJobTestTargetsField(targetsField);
@@ -1014,7 +1031,15 @@ export function WorkflowOrchestrationConsole({ workflowId, initialName, mode = '
 
   const runConfiguredNodeTest = () => {
     if (!selectedTask || !inspectorTestTrigger) return;
-    const missing = missingRequiredFields(nodeTestInputContract.schema, nodeTestInputs);
+    const testInputs = { ...nodeTestInputs };
+    for (const [key, editor] of jobParameterJsonEditors.current) {
+      const result = editor.validate();
+      if (!result.valid) return;
+      testInputs[key] = result.value;
+    }
+    const missing = missingRequiredFields(nodeTestInputContract.schema, testInputs).filter(
+      (key) => !jobParameterFields?.has(key) || testInputs[key] == null,
+    );
     if (missing.length) {
       message.warning(t('workflowOrchestration.form.completeRequired', '请完成必填字段：{fields}', {
         fields: missing.map((key) => nodeTestInputContract.schema.properties?.[key]?.title || key).join('、'),
@@ -1024,7 +1049,7 @@ export function WorkflowOrchestrationConsole({ workflowId, initialName, mode = '
     const materialized = materializeNodeTestInputs(
       nodeTestInputContract,
       selectedTask.inputParameters || {},
-      nodeTestInputs,
+      testInputs,
       inspectorTestData,
       selectedAtom?.input_schema,
     );
@@ -1056,9 +1081,24 @@ export function WorkflowOrchestrationConsole({ workflowId, initialName, mode = '
 
   const changeCondition = (config: ConditionConfiguration) => {
     if (readOnly || !definition || !selectedTask || selectedTask.type !== 'SWITCH') return;
-    setDefinition(configureConditionTask(definition, selectedTask.taskReferenceName, config));
-    setMetadata((current) => ({ ...current, condition_nodes: { ...(current.condition_nodes || {}), [selectedTask.taskReferenceName]: config } }));
-    setDirty(true);
+    let nextDefinition = definition;
+    try {
+      nextDefinition = configureConditionTask(definition, selectedTask.taskReferenceName, config);
+    } catch {
+      nextDefinition = definition;
+    }
+    const handles = new Set([...normalizeConditionConfiguration(config).exits.map((exit) => exit.id), MISMATCH_EXIT_ID]);
+    const current = snapshotMetadata();
+    commit(nextDefinition, {
+      ...current,
+      condition_nodes: { ...(current.condition_nodes || {}), [selectedTask.taskReferenceName]: config },
+      edges: (current.edges || []).filter((edge) => edge.source !== selectedTask.taskReferenceName || !edge.sourceHandle || handles.has(String(edge.sourceHandle))),
+    });
+  };
+
+  const changeJoinConfig = (timeoutSeconds: number, timeoutPolicy: 'TIME_OUT_WF' | 'ALERT_ONLY' | 'CONTINUE') => {
+    if (readOnly || !definition || !selectedTask || !isExplicitJoinTask(selectedTask)) return;
+    commit(configureJoinTask(definition, selectedTask.taskReferenceName, timeoutSeconds, timeoutPolicy));
   };
 
   const changeApproval = (patch: Partial<{ title: string; description: string; candidates: string[]; publicContext: Record<string, string> }>) => {
@@ -1085,9 +1125,21 @@ export function WorkflowOrchestrationConsole({ workflowId, initialName, mode = '
     } catch (error) { setIssues([error instanceof Error ? error.message : t('workflowOrchestration.editor.validationFailed', '流程校验未通过')]); }
   };
 
+  const rejectInvalidCanvas = () => {
+    if (!definition) return false;
+    const issues = collectCanvasControlIssues(syncExplicitJoinTasks(definition, snapshotMetadata().edges || []), snapshotMetadata());
+    if (!issues.length) return false;
+    setIssues(issues);
+    message.error(issues[0]);
+    return true;
+  };
+
   const persistDraft = async ({ syncUrl = true }: { syncUrl?: boolean } = {}): Promise<WorkflowRecord | undefined> => {
     if (!workflow || !definition) return;
-    const payload = { name: workflow.name.trim(), description: workflow.description, definition, canvas_metadata: snapshotMetadata() };
+    if (rejectInvalidCanvas()) return;
+    const canvasMetadata = snapshotMetadata();
+    const synced = syncExplicitJoinTasks(definition, canvasMetadata.edges || []);
+    const payload = { name: workflow.name.trim(), description: workflow.description, definition: synced, canvas_metadata: canvasMetadata };
     const wasNew = !workflow.id;
     const saved = workflow.id
       ? await patch<WorkflowRecord>(`${API}/workflows/${workflow.id}/`, { ...payload, draft_revision: workflow.draft_revision })
@@ -1116,7 +1168,10 @@ export function WorkflowOrchestrationConsole({ workflowId, initialName, mode = '
       continueAction(workflow.id);
       return;
     }
+    if (draftConfirmationOpen.current) return;
+    draftConfirmationOpen.current = true;
     modal.confirm({
+      afterClose: () => { draftConfirmationOpen.current = false; },
       title: t('workflowOrchestration.editor.saveDraftBeforeTestTitle', '保存草稿后继续测试？'),
       content: t('workflowOrchestration.editor.saveDraftBeforeTestHint', '测试需要流程标识。确认后会先保存当前草稿，再继续本次操作。'),
       okText: t('workflowOrchestration.editor.saveAndContinueTest', '保存并继续'),
@@ -1137,15 +1192,17 @@ export function WorkflowOrchestrationConsole({ workflowId, initialName, mode = '
 
   const publish = async () => {
     if (!workflow || !definition) return;
+    if (rejectInvalidCanvas()) return;
     setPendingAction('publish');
     try {
       const canvasMetadata = snapshotMetadata();
+      const synced = syncExplicitJoinTasks(definition, canvasMetadata.edges || []);
       const persisted = workflow.id
         ? workflow
-        : await post<WorkflowRecord>(`${API}/workflows/`, { name: workflow.name.trim(), description: workflow.description, definition, canvas_metadata: canvasMetadata, starter: 'blank' });
+        : await post<WorkflowRecord>(`${API}/workflows/`, { name: workflow.name.trim(), description: workflow.description, definition: synced, canvas_metadata: canvasMetadata, starter: 'blank' });
       const published = await post<WorkflowRecord>(
         `${API}/workflows/${persisted.id}/publish/`,
-        { name: persisted.name, description: persisted.description, definition, canvas_metadata: canvasMetadata, draft_revision: persisted.draft_revision },
+        { name: persisted.name, description: persisted.description, definition: synced, canvas_metadata: canvasMetadata, draft_revision: persisted.draft_revision },
         { suppressErrorNotification: true },
       );
       setWorkflow(published); setDefinition(published.definition); setMetadata(published.canvas_metadata as WorkflowCanvasMetadata); setDirty(false);
@@ -1202,6 +1259,7 @@ export function WorkflowOrchestrationConsole({ workflowId, initialName, mode = '
       if (mapped !== 'idle') next[node.reference] = mapped;
     }
     setDebugNodeStates(next);
+    setDebugNodeSummaries(nodesSummary.nodes);
   }, []);
 
   const refreshDebugCanvas = useCallback(async (executionId: string) => {
@@ -1223,22 +1281,10 @@ export function WorkflowOrchestrationConsole({ workflowId, initialName, mode = '
     void refreshDebugCanvas(execution.id).catch(() => undefined);
   }, [refreshDebugCanvas]);
 
-  const debug = async (
-    persistedWorkflowId = workflow?.id,
-    options?: { trigger?: WorkflowTriggerNode; inputs?: Record<string, unknown> },
-  ) => {
-    const trigger = options?.trigger || debugTrigger;
-    if (!persistedWorkflowId || !definition || !trigger) return;
-    let inputs = options?.inputs;
-    if (trigger.trigger_type === 'SCHEDULE') {
-      try {
-        inputs = inputs ?? await buildScheduleDebugInputs(trigger);
-      } catch (error) {
-        message.error(error instanceof Error ? error.message : t('workflowOrchestration.editor.scheduleTestFailed', '定时触发测试失败'));
-        return;
-      }
-    } else {
-      inputs = inputs ?? debugInputs;
+  const debug = async (persistedWorkflowId = workflow?.id, trigger = debugTrigger) => {
+    if (!persistedWorkflowId || !definition || !trigger || debugStartInFlight.current) return;
+    let inputs = debugInputs;
+    if (trigger.trigger_type !== 'SCHEDULE') {
       const missing = missingRequiredFields(trigger.input_schema, inputs);
       if (missing.length) {
         message.warning(t('workflowOrchestration.form.completeRequired', '请完成必填字段：{fields}', {
@@ -1247,20 +1293,35 @@ export function WorkflowOrchestrationConsole({ workflowId, initialName, mode = '
         return;
       }
     }
-    const execution = await post<ExecutionRecord>(`${API}/workflows/${persistedWorkflowId}/debug/`, {
-      inputs,
-      trigger_id: trigger.id,
-      definition,
-      canvas_metadata: snapshotMetadata(),
-    });
-    setDebugOpen(false);
-    attachDebugSession(execution);
-    message.success(t('workflowOrchestration.editor.debugStartedFromSnapshot', '已使用当前未保存快照启动调试'));
+
+    debugStartInFlight.current = true;
+    setDebugStarting(true);
+    try {
+      if (trigger.trigger_type === 'SCHEDULE') {
+        inputs = await buildScheduleDebugInputs(trigger);
+      }
+      const execution = await post<ExecutionRecord>(`${API}/workflows/${persistedWorkflowId}/debug/`, {
+        inputs,
+        trigger_id: trigger.id,
+        definition,
+        canvas_metadata: snapshotMetadata(),
+      });
+      setDebugOpen(false);
+      attachDebugSession(execution);
+      message.success(t('workflowOrchestration.editor.debugStartedFromSnapshot', '已使用当前未保存快照启动调试'));
+    } catch (error) {
+      if (!(error instanceof HandledRequestError) || !error.status || error.status === 429) {
+        message.error(error instanceof Error ? error.message : t('common.failed', '操作失败'));
+      }
+    } finally {
+      debugStartInFlight.current = false;
+      setDebugStarting(false);
+    }
   };
 
   const openDebugDialog = () => {
-    const triggers = workflowTriggerNodes(metadata);
-    const preferred = triggers.find((item) => item.trigger_type === 'FORM') || triggers[0];
+    if (debugStartInFlight.current || debugOpen) return;
+    const preferred = defaultDebugTrigger;
     if (!preferred) {
       message.warning(t('workflowOrchestration.editor.noTriggerForDebug', '请先添加触发器再调试流程'));
       return;
@@ -1268,8 +1329,8 @@ export function WorkflowOrchestrationConsole({ workflowId, initialName, mode = '
     withPersistedDraft((savedWorkflowId) => {
       setDebugTriggerId(preferred.id);
       // 单一定时入口：与「执行节点」同手感，跳过调试表单直接开跑
-      if (triggers.length === 1 && preferred.trigger_type === 'SCHEDULE') {
-        void debug(savedWorkflowId, { trigger: preferred });
+      if (debugTriggers.length === 1 && preferred.trigger_type === 'SCHEDULE') {
+        void debug(savedWorkflowId, preferred);
         return;
       }
       const cached = metadata.node_test_data?.[preferred.id];
@@ -1390,11 +1451,29 @@ export function WorkflowOrchestrationConsole({ workflowId, initialName, mode = '
   if (loading || !workflow || !definition) return <div className="flex h-full min-h-0 max-h-full items-center justify-center overflow-hidden"><Spin aria-label={t('workflowOrchestration.editor.loadingWorkflow', '加载流程')} /></div>;
 
   const selectedNode = nodes.find((item) => item.id === selectedId);
+  const startDebugLabel = t('workflowOrchestration.editor.startDebug', '开始调试');
   const debugTriggers = workflowTriggerNodes(metadata);
-  const debugTrigger = debugTriggers.find((item) => item.id === debugTriggerId) || debugTriggers[0];
+  const defaultDebugTrigger = debugTriggers.find((item) => item.trigger_type === 'FORM') || debugTriggers[0];
+  const debugTrigger = debugTriggers.find((item) => item.id === debugTriggerId) || defaultDebugTrigger;
+  const identityTrigger = debugOpen ? debugTrigger : defaultDebugTrigger;
+  const workflowTeamId = defaultTeamId != null && workflow.team?.includes(defaultTeamId)
+    ? defaultTeamId : workflow.team?.[0] ?? defaultTeamId;
+  const debugTeamId = identityTrigger?.trigger_type === 'SCHEDULE'
+    ? normalizeScheduleConfig(identityTrigger.config).execution_team_id ?? defaultTeamId : workflowTeamId;
+  const debugOrganization = executionOrganizationText(debugTeamId, flatGroups);
+  const debugIdentity = identityTrigger && t('workflowOrchestration.editor.debugIdentity', '调试账号 {account} · 组织 {organization}', {
+    account: username || '--',
+    organization: debugOrganization,
+  });
   const debugLocked = Boolean(debugExecution && ACTIVE_DEBUG_STATUSES.has(debugExecution.status));
   const formReadOnly = readOnly || debugLocked;
   const canvasEditable = !formReadOnly;
+  const joinRunStarted = Boolean(debugExecution);
+  const resolveJoinLaneStatus = (laneId: string, joinId: string) => joinLaneStatus(
+    debugNodeSummaries.find((item) => item.reference === laneId)?.state,
+    debugNodeSummaries.find((item) => item.reference === joinId)?.state,
+    joinRunStarted,
+  );
   const interactive = nodes.map((node) => ({
     ...node,
     // 调试锁编辑与查看模板一样需要 nopan，否则双击会被画布平移吞掉，打不开只读配置。
@@ -1404,21 +1483,23 @@ export function WorkflowOrchestrationConsole({ workflowId, initialName, mode = '
       readOnly: formReadOnly,
       locked: debugLocked,
       testState: debugNodeStates[node.id] || node.data.testState,
+      joinLanes: node.data.joinLanes?.map((lane) => ({
+        ...lane,
+        status: resolveJoinLaneStatus(lane.id, node.id),
+      })),
       onAction: action,
     },
   }));
   const removeEdge = (edgeId: string) => {
     if (!canvasEditable || !definition) return;
     const nextEdges = edges.filter((edge) => edge.id !== edgeId);
-    setEdges(nextEdges);
-    setMetadata((current) => ({
-      ...current,
+    commit(definition, {
+      ...snapshotMetadata(),
       edges: expandApprovalCanvasEdges(
         definition,
         nextEdges.map(({ id, source, target, sourceHandle, targetHandle }) => ({ id, source, target, sourceHandle, targetHandle })),
       ),
-    }));
-    setDirty(true);
+    });
   };
   const interactiveEdges = edges.map((edge) => {
     const sourceNode = nodes.find((node) => node.id === edge.source);
@@ -1442,7 +1523,7 @@ export function WorkflowOrchestrationConsole({ workflowId, initialName, mode = '
               : branch.label === '满足' || (sourceNode?.data.taskType === 'SWITCH' && branch.id === 'true')
                 ? t('workflowOrchestration.editor.conditionBranchMatch', '满足')
                 : branch.label === '不满足' || (sourceNode?.data.taskType === 'SWITCH' && branch.id === 'false')
-                  ? t('workflowOrchestration.editor.conditionBranchMiss', '不满足')
+                  ? t('workflowOrchestration.editor.conditionBranchMiss', '不匹配')
                   : branch.label
       )
       : undefined;
@@ -1459,6 +1540,7 @@ export function WorkflowOrchestrationConsole({ workflowId, initialName, mode = '
   };
   const matchesPickerQuery = (value: string) => !query.trim() || value.toLowerCase().includes(query.trim().toLowerCase());
   const firstNodeOnly = nodes.length === 0;
+  const webhookTriggerExists = workflowTriggerNodes(metadata).some((item) => item.trigger_type === 'WEBHOOK');
   const waitingWebhookExists = workflowTriggerNodes(metadata).some((item) => item.trigger_type === 'WEBHOOK' && item.config.response_mode === 'WAIT');
   const webhookResponseExists = (metadata.return_nodes || []).some((item) => item.return_type === 'WEBHOOK');
   const triggerHints = {
@@ -1500,6 +1582,7 @@ export function WorkflowOrchestrationConsole({ workflowId, initialName, mode = '
       description: t('workflowOrchestration.editor.controlGroupHint', '分支、汇聚或暂停流程等待人工决定。'),
       items: [
         { key: 'condition', title: t('workflowOrchestration.editor.conditionBranch', '条件分支'), description: t('workflowOrchestration.editor.conditionBranchHint', '根据结构化条件选择执行路径'), icon: <AtomIcon nodeType="CONTROL" controlKind="condition" className="text-2xl" />, onClick: () => addControl('SWITCH') },
+        { key: 'join', title: t('workflowOrchestration.editor.joinNode', '汇聚'), description: t('workflowOrchestration.editor.joinHint', '等待全部入边就绪后才继续。超时后本节点失败，不做任一就绪，也不把未齐的数据往下送。'), icon: <AtomIcon nodeType="CONTROL" controlKind="join" className="text-2xl" />, onClick: () => addControl('JOIN') },
         { key: 'approval', title: t('workflowOrchestration.editor.humanApproval', '人工审批'), description: t('workflowOrchestration.editor.humanApprovalHint', '等待审批通过或驳回后继续'), icon: <AtomIcon nodeType="CONTROL" controlKind="approval" className="text-2xl" />, onClick: () => addControl('HUMAN') },
       ].filter((item) => matchesPickerQuery(`${item.title} ${item.description}`)),
     },
@@ -1507,8 +1590,17 @@ export function WorkflowOrchestrationConsole({ workflowId, initialName, mode = '
       key: 'return',
       title: t('workflowOrchestration.atom.nodeType.return', '响应'),
       description: t('workflowOrchestration.editor.responseGroupHint', '把流程结果返回给对应的触发入口。'),
-      items: (waitingWebhookExists && !webhookResponseExists ? ['WEBHOOK'] as const : [])
-        .map((type) => ({ key: type, title: returnLabels[type], description: t('workflowOrchestration.editor.returnHint', '结束当前路径并返回结果'), icon: <AtomIcon nodeType="RETURN" className="text-2xl" />, onClick: () => addReturn(type) }))
+      items: (webhookTriggerExists && !webhookResponseExists ? [{
+        key: 'WEBHOOK',
+        title: returnLabels.WEBHOOK,
+        description: waitingWebhookExists
+          ? t('workflowOrchestration.editor.returnHint', '结束当前路径，并把选定的节点输出返回给调用方')
+          : t('workflowOrchestration.editor.webhookReturnLockedHint', '先把响应模式改为「等待流程结果」，再添加这个节点。它会把选定的节点输出作为这次 HTTP 响应。'),
+        meta: waitingWebhookExists ? undefined : t('workflowOrchestration.editor.webhookReturnRequiresWait', '需改为等待'),
+        disabled: !waitingWebhookExists,
+        icon: <AtomIcon nodeType="RETURN" className="text-2xl" />,
+        onClick: () => addReturn('WEBHOOK'),
+      }] : [])
         .filter((item) => matchesPickerQuery(`${item.title} ${item.key} ${item.description}`)),
     },
   ];
@@ -1571,19 +1663,22 @@ export function WorkflowOrchestrationConsole({ workflowId, initialName, mode = '
               || (topLevel.has(connection.source) && topLevel.has(connection.target))
               || (topLevel.has(connection.source) && returnIds.has(connection.target));
             if (!supported) { message.warning(t('workflowOrchestration.editor.unsupportedConnection', '仅支持连接触发器、顶层节点和响应节点；嵌套路径由控制节点配置')); return; }
+            const sourceTask = definition.tasks.find((task) => task.taskReferenceName === connection.source);
+            if (sourceTask && isExplicitJoinTask(sourceTask) && edges.some((edge) => edge.source === connection.source)) {
+              message.warning(t('workflowOrchestration.editor.joinSingleOut', '汇聚节点只能有一条出边'));
+              return;
+            }
             const nextVisibleEdges = [
               ...edges.filter((edge) => !(connection.sourceHandle && edge.source === connection.source && edge.sourceHandle === connection.sourceHandle)),
               { id: `${connection.source}-${connection.target}-${Date.now()}`, source: connection.source!, target: connection.target!, sourceHandle: connection.sourceHandle, targetHandle: connection.targetHandle },
             ];
-            setEdges(nextVisibleEdges);
-            setMetadata((current) => ({
-              ...current,
-              edges: expandApprovalCanvasEdges(
-                definition,
-                nextVisibleEdges.map(({ id, source, target, sourceHandle, targetHandle }) => ({ id, source, target, sourceHandle, targetHandle })),
-              ),
-            }));
-            setDirty(true);
+            const expandedEdges = expandApprovalCanvasEdges(
+              definition,
+              nextVisibleEdges.map(({ id, source, target, sourceHandle, targetHandle }) => ({ id, source, target, sourceHandle, targetHandle })),
+            );
+            const mutexIssue = mutexJoinIssues(definition, expandedEdges, metadata.node_titles)[0];
+            if (mutexIssue) { message.warning(mutexIssue); return; }
+            commit(definition, { ...snapshotMetadata(), edges: expandedEdges });
           }}
           onPaneClick={() => setSelectedId(undefined)}
           onNodeClick={(_, node) => setSelectedId(node.id)}
@@ -1599,19 +1694,38 @@ export function WorkflowOrchestrationConsole({ workflowId, initialName, mode = '
           </WorkflowPermission>
         )}
         {!readOnly && !pickerOpen && (
-          debugExecution ? (
-            <div className="absolute bottom-6 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2">
-              {debugSessionTerminal ? (
-                <WorkflowPermission operation="Execute" instancePermissions={workflow.permission}>
+          <div className="absolute bottom-8 left-1/2 z-20 flex w-max max-w-[calc(100%-2rem)] -translate-x-1/2 items-center gap-2">
+            {(!debugExecution || debugSessionTerminal) && (
+              <WorkflowPermission operation="Execute" instancePermissions={workflow.permission}>
+                <span className="flex items-center">
                   <Button
                     className="h-9! rounded-md! border-[var(--theme-color-status-warning)]! bg-[var(--theme-color-status-warning)]! text-white! shadow-md"
+                    aria-describedby={debugIdentity ? debugIdentityId : undefined}
                     icon={<PlayCircleOutlined />}
+                    loading={debugStarting && !debugOpen}
+                    disabled={debugStarting || pendingAction !== null}
                     onClick={onDebugPrimaryClick}
                   >
-                    {t('workflowOrchestration.editor.debugAgain', '重新调试')}
+                    {debugExecution ? t('workflowOrchestration.editor.debugAgain', '重新调试') : t('workflowOrchestration.editor.debugWorkflow', '调试流程')}
                   </Button>
-                </WorkflowPermission>
-              ) : null}
+                  {debugIdentity && (
+                    <span
+                      role="group"
+                      aria-labelledby={debugIdentityId}
+                      className="absolute top-full left-1/2 mt-1.5 flex w-max max-w-[min(24rem,80vw)] -translate-x-1/2 items-center gap-1.5 bg-[var(--color-fill-1)] text-xs leading-4 text-[var(--color-text-2)]"
+                    >
+                      <span id={debugIdentityId} className="sr-only">{debugIdentity}</span>
+                      <UserOutlined aria-hidden="true" />
+                      <EllipsisWithTooltip text={username || '--'} disclosure="interactive" className="max-w-32 min-w-0 truncate" />
+                      <span aria-hidden="true" className="mx-0.5 h-2.5 w-px shrink-0 bg-[var(--color-border-3)]" />
+                      <TeamOutlined aria-hidden="true" />
+                      <EllipsisWithTooltip text={debugOrganization} disclosure="interactive" className="min-w-0 truncate" />
+                    </span>
+                  )}
+                </span>
+              </WorkflowPermission>
+            )}
+            {debugExecution && (
               <WorkflowPermission operation="View" area="executions" instancePermissions={debugExecution.permission}>
                 <Button
                   className="h-9! rounded-md! border-[var(--color-border-2)]! bg-[var(--color-bg)]! text-[var(--color-text-1)]! shadow-md"
@@ -1621,18 +1735,8 @@ export function WorkflowOrchestrationConsole({ workflowId, initialName, mode = '
                   {t('workflowOrchestration.editor.debugDetails', '调试详情')}
                 </Button>
               </WorkflowPermission>
-            </div>
-          ) : (
-            <WorkflowPermission operation="Execute" instancePermissions={workflow.permission}>
-              <Button
-                className="absolute bottom-6 left-1/2 z-20 h-9! -translate-x-1/2 rounded-md! border-[var(--theme-color-status-warning)]! bg-[var(--theme-color-status-warning)]! text-white! shadow-md"
-                icon={<PlayCircleOutlined />}
-                onClick={onDebugPrimaryClick}
-              >
-                {t('workflowOrchestration.editor.debugWorkflow', '调试流程')}
-              </Button>
-            </WorkflowPermission>
-          )
+            )}
+          </div>
         )}
         {issues.length > 0 && <Alert className="absolute bottom-20 left-1/2 z-10 w-[min(640px,calc(100%-32px))] -translate-x-1/2" type="error" showIcon closable message={t('workflowOrchestration.editor.pendingIssues', '流程存在待处理问题')} description={issues[0]} onClose={() => setIssues([])} />}
 
@@ -1651,7 +1755,7 @@ export function WorkflowOrchestrationConsole({ workflowId, initialName, mode = '
           onLoad={changeTaskInputs}
           onLoadNodeTitle={changeTaskTitle}
         /> : undefined}
-        outputSchema={selectedTrigger?.trigger_type === 'SCHEDULE' ? scheduleOutputSchema : selectedTrigger?.trigger_type === 'WEBHOOK' ? webhookInputSchema : selectedTrigger?.input_schema || selectedAtom?.output_schema}
+        outputSchema={selectedTrigger?.trigger_type === 'SCHEDULE' ? scheduleOutputSchema : selectedTrigger?.input_schema || selectedAtom?.output_schema}
         outputData={metadata.node_test_data?.[selectedNode.id]}
         outputBusy={selectedTrigger?.trigger_type === 'NATS' ? natsTestBusy : selectedTrigger?.trigger_type === 'WEBHOOK' ? webhookTestBusy : nodeTestBusy && nodeTestReference === selectedNode.id}
         outputError={selectedTrigger?.trigger_type === 'NATS' ? natsTestError : selectedTrigger?.trigger_type === 'WEBHOOK' ? webhookTestError : nodeTestReference === selectedNode.id ? nodeTestError : ''}
@@ -1665,6 +1769,8 @@ export function WorkflowOrchestrationConsole({ workflowId, initialName, mode = '
             {selectedTrigger.trigger_type === 'FORM' && <section className="flex flex-col gap-4"><Alert type="info" showIcon message={t('workflowOrchestration.editor.triggerInputHint', '{trigger} 定义本入口的运行输入', { trigger: triggerLabels[selectedTrigger.trigger_type] })} /><FormSchemaEditor context="form" readOnly={formReadOnly} value={selectedTrigger.input_schema} onChange={(inputSchema) => changeTrigger({ input_schema: inputSchema })} /></section>}
             {selectedTrigger.trigger_type === 'SCHEDULE' && <ScheduleTriggerEditor
               value={selectedTrigger.config}
+              account={readOnly ? String(selectedTrigger.config.execution_username || '--') : username}
+              defaultTeamId={readOnly ? undefined : defaultTeamId}
               readOnly={formReadOnly}
               preview={schedulePreview}
               previewBusy={schedulePreviewBusy}
@@ -1672,6 +1778,15 @@ export function WorkflowOrchestrationConsole({ workflowId, initialName, mode = '
               onChange={(config) => changeTrigger({ config })}
             />}
             {selectedTrigger.trigger_type === 'WEBHOOK' && <>
+              <section className="flex flex-col gap-4">
+                <Alert type="info" showIcon message={t('workflowOrchestration.editor.webhookInputHint', '定义外部请求可传入的业务参数，流程只接收通过契约校验的结构化输入。')} />
+                <FormSchemaEditor
+                  context="webhook"
+                  readOnly={formReadOnly}
+                  value={webhookBodyFields(selectedTrigger.input_schema)}
+                  onChange={(bodySchema) => changeTrigger({ input_schema: withWebhookBodyFields(selectedTrigger.input_schema, bodySchema) })}
+                />
+              </section>
               <WebhookTriggerPanel
                 workflowId={workflow.id || null}
                 nodeKey={selectedTrigger.id}
@@ -1681,7 +1796,7 @@ export function WorkflowOrchestrationConsole({ workflowId, initialName, mode = '
                 testError={webhookTestError}
                 onCancelTest={cancelWebhookTest}
               />
-              <Form.Item className="mb-0" label={t('workflowOrchestration.editor.responseMode', '响应模式')} tooltip={t('workflowOrchestration.editor.responseModeHint', '立即响应只确认已受理，流程继续异步执行；等待结果会保持请求，直到达 Webhook 响应节点。')}>
+              <Form.Item className="mb-0" label={t('workflowOrchestration.editor.responseMode', '响应模式')} tooltip={t('workflowOrchestration.editor.responseModeHint', '立即响应只确认已受理，流程继续异步执行；等待结果会保持请求，直到达 Webhook 响应节点。')} extra={t('workflowOrchestration.editor.webhookReturnDiscoverHint', '调用方要看到流程结果时，改为「等待流程结果」，再从节点列表添加「Webhook 响应」。')}>
                 <Select
                   disabled={formReadOnly}
                   value={String(selectedTrigger.config.response_mode || 'IMMEDIATE')}
@@ -1787,6 +1902,17 @@ export function WorkflowOrchestrationConsole({ workflowId, initialName, mode = '
               readOnly={formReadOnly}
               nodeTitle={resolveEditableNodeTitle(t('workflowOrchestration.editor.conditionBranch', '条件分支'))}
               onChange={changeCondition}
+              onNodeTitleChange={changeTaskTitle}
+            />}
+            {isExplicitJoinTask(selectedTask) && <JoinEditor
+              task={selectedTask}
+              lanes={(selectedNode?.data.joinLanes || []).map((lane) => ({
+                ...lane,
+                status: resolveJoinLaneStatus(lane.id, selectedTask.taskReferenceName),
+              }))}
+              readOnly={formReadOnly}
+              nodeTitle={resolveEditableNodeTitle(t('workflowOrchestration.editor.joinNode', '汇聚'))}
+              onConfigChange={changeJoinConfig}
               onNodeTitleChange={changeTaskTitle}
             />}
             {selectedTask.type === 'HUMAN' && <Form className="flex flex-col gap-5" layout="vertical">
@@ -1928,7 +2054,7 @@ export function WorkflowOrchestrationConsole({ workflowId, initialName, mode = '
               const trigger = inspectorTriggers.find((item) => item.id === id);
               setNodeTestTriggerId(id);
               const cached = inspectorTestData[id];
-              const contract = buildNodeTestInputContract(selectedTask, selectedAtom?.input_schema, trigger?.input_schema);
+              const contract = buildNodeTestInputContract(selectedTask, selectedAtom?.input_schema, trigger?.input_schema, references);
               setNodeTestInputs({
                 ...defaultTriggerRuntimeInputs(contract.schema),
                 ...(cached && typeof cached === 'object' && !Array.isArray(cached) ? cached as Record<string, unknown> : {}),
@@ -1940,7 +2066,7 @@ export function WorkflowOrchestrationConsole({ workflowId, initialName, mode = '
       {inspectorTestTrigger
         ? Object.keys(nodeTestInputContract.schema.properties || {}).length
           ? (selectedTask?.name === 'bklite_job_execute' || selectedTask?.name === 'bklite_file_distribute') && jobTestTargetsField
-            ? <Form layout="vertical" className="flex flex-col gap-4">
+            ? <Form component="div" layout="vertical" className="flex flex-col gap-4">
               <Form.Item className="mb-0" label={t('workflowOrchestration.editor.targetHosts', '目标主机')} required>
                 <WorkflowPermission operation="Execute" instancePermissions={workflow.permission} className="block w-full"><button
                   type="button"
@@ -1975,10 +2101,19 @@ export function WorkflowOrchestrationConsole({ workflowId, initialName, mode = '
                   }}
                   value={nodeTestInputs}
                   onChange={setNodeTestInputs}
+                  jobParameterFields={jobParameterFields}
+                  onJobParameterJsonEditor={registerJobParameterJsonEditor}
                 />
                 : null}
             </Form>
-            : workflow.id ? <WorkflowTriggerRuntimeForm workflowId={workflow.id} schema={nodeTestInputContract.schema} value={nodeTestInputs} onChange={setNodeTestInputs} /> : null
+            : workflow.id ? <WorkflowTriggerRuntimeForm
+              workflowId={workflow.id}
+              schema={nodeTestInputContract.schema}
+              value={nodeTestInputs}
+              onChange={setNodeTestInputs}
+              jobParameterFields={jobParameterFields}
+              onJobParameterJsonEditor={registerJobParameterJsonEditor}
+            /> : null
           : <Empty description={t('workflowOrchestration.editor.noAdditionalNodeTestInput', '当前节点无需额外测试输入')} />
         : <Empty description={t('workflowOrchestration.editor.noTriggers', '当前流程没有触发器')} />}
       </>}
@@ -2007,20 +2142,32 @@ export function WorkflowOrchestrationConsole({ workflowId, initialName, mode = '
     <OperateModal
       title={t('workflowOrchestration.editor.debugCurrentDraft', '调试当前草稿')}
       open={debugOpen}
+      closable={!debugStarting}
+      keyboard={!debugStarting}
       destroyOnHidden
       zIndex={WORKFLOW_OVERLAY_MODAL_Z_INDEX}
       footer={(
-        <div className="flex justify-end gap-2">
-          <Button onClick={() => setDebugOpen(false)}>{t('common.cancel', '取消')}</Button>
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          {debugIdentity && <span id={`${debugIdentityId}-dialog`} className="mr-auto text-start text-xs break-all text-[var(--color-text-2)]">{debugIdentity}</span>}
+          <Button disabled={debugStarting} onClick={() => setDebugOpen(false)}>{t('common.cancel', '取消')}</Button>
           <WorkflowPermission operation="Execute" instancePermissions={workflow.permission}>
-            <Button type="primary" disabled={!debugTrigger} onClick={() => void debug()}>{t('workflowOrchestration.editor.startDebug', '开始调试')}</Button>
+            <Button
+              type="primary"
+              aria-label={startDebugLabel}
+              aria-describedby={debugIdentity ? `${debugIdentityId}-dialog` : undefined}
+              loading={debugStarting}
+              disabled={debugStarting || !debugTrigger}
+              onClick={() => void debug()}
+            >
+              {startDebugLabel}
+            </Button>
           </WorkflowPermission>
         </div>
       )}
       onCancel={() => setDebugOpen(false)}
     >
       <Alert className="mb-4" type="info" showIcon message={t('workflowOrchestration.editor.debugSnapshotHint', '调试使用当前未保存快照，会生成 DEBUG 执行记录')} />
-      {debugTriggers.length > 1 ? <Form layout="vertical"><Form.Item label={t('workflowOrchestration.editor.debugEntry', '调试入口')} required><Select value={debugTrigger?.id} options={debugTriggers.map((item) => ({ value: item.id, label: `${item.name} · ${item.trigger_type}` }))} onChange={(id) => {
+      {debugTriggers.length > 1 ? <Form layout="vertical"><Form.Item label={t('workflowOrchestration.editor.debugEntry', '调试入口')} required><Select disabled={debugStarting} value={debugTrigger?.id} options={debugTriggers.map((item) => ({ value: item.id, label: `${item.name} · ${item.trigger_type}` }))} onChange={(id) => {
         const trigger = debugTriggers.find((item) => item.id === id);
         setDebugTriggerId(id);
         setDebugInputs(trigger ? defaultTriggerRuntimeInputs(trigger.input_schema) : {});

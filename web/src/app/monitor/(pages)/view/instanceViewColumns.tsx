@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { Progress } from 'antd';
+import { Progress, Radio } from 'antd';
 import {
   ColumnItem,
   MetricItem,
@@ -116,6 +116,92 @@ interface BuildReportTimeColumnOptions {
   /** 服务端排序受控态：当前排序列的 Ant Design sortOrder */
   sortOrder?: 'ascend' | 'descend' | null;
 }
+
+const CHAIN_BLOCKER_LABEL: Record<string, string> = {
+  access_node_removed: 'monitor.views.chainBlockerLabel.nodeRemoved',
+  access_config_missing: 'monitor.views.chainBlockerLabel.configMissing',
+  collector_node_lost: 'monitor.views.chainBlockerLabel.nodeLost',
+  collector_abnormal: 'monitor.views.chainBlockerLabel.collectorAbnormal',
+  collector_partial: 'monitor.views.chainBlockerLabel.partialReport',
+  no_data: 'monitor.views.chainBlockerLabel.noData',
+  not_in_group: 'monitor.views.chainBlockerLabel.notInGroup',
+  ok: 'monitor.views.chainBlockerLabel.ok'
+};
+
+const JOIN_FAILED_MARK = '加入失败';
+
+export const chainBlockerListLabel = (
+  blocker: { code?: string; label?: string } | null | undefined,
+  t: (key: string) => string
+) => {
+  const code = String(blocker?.code || '');
+  if (!code) return '';
+  if (code === 'not_in_group' && String(blocker?.label || '').includes(JOIN_FAILED_MARK)) {
+    return t('monitor.views.chainBlockerLabel.joinFailed');
+  }
+  const key = CHAIN_BLOCKER_LABEL[code];
+  return key ? t(key) : String(blocker?.label || '');
+};
+
+export const buildChainStatusColumns = ({
+  t,
+  onOpen,
+  problemOnly = false
+}: {
+  t: (key: string) => string;
+  onOpen: (record: TableDataItem) => void;
+  problemOnly?: boolean;
+}): ColumnItem[] => {
+  return [
+    {
+      title: t('monitor.views.chainBlocker'),
+      dataIndex: 'blocker',
+      key: 'chain_blocker',
+      width: 112,
+      filterMultiple: false,
+      filteredValue: problemOnly ? ['problem'] : null,
+      filterDropdown: ({
+        selectedKeys,
+        setSelectedKeys,
+        confirm
+      }: {
+        selectedKeys: React.Key[];
+        setSelectedKeys: (keys: React.Key[]) => void;
+        confirm: (param?: { closeDropdown?: boolean }) => void;
+      }) => (
+        <div className="p-3">
+          <Radio.Group
+            className="flex flex-col gap-2"
+            value={selectedKeys[0] ? String(selectedKeys[0]) : 'all'}
+            onChange={(event) => {
+              const value = String(event.target.value);
+              setSelectedKeys(value === 'all' ? [] : [value]);
+              confirm({ closeDropdown: true });
+            }}
+          >
+            <Radio value="all">{t('monitor.views.chainBlockerAll')}</Radio>
+            <Radio value="problem">{t('monitor.views.chainProblemsOnly')}</Radio>
+          </Radio.Group>
+        </div>
+      ),
+      render: (_, record) => {
+        const code = String(record.blocker?.code || '');
+        const label = chainBlockerListLabel(record.blocker, t);
+        if (!label) return <>{'—'}</>;
+        if (!code || code === 'ok') return <>{label}</>;
+        return (
+          <button
+            type="button"
+            className="cursor-pointer border-0 bg-transparent p-0 text-left text-[var(--color-primary)]"
+            onClick={() => onOpen(record)}
+          >
+            {label}
+          </button>
+        );
+      }
+    }
+  ];
+};
 
 export const buildReportTimeColumn = ({
   t,

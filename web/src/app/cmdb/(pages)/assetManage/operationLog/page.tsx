@@ -39,6 +39,7 @@ const DEFAULT_SCENARIOS = [
   'relation_change',
   'ordinary_attribute_change',
   'collect_automation_change',
+  'owner_handover',
 ];
 
 const OperationLog: React.FC = () => {
@@ -345,7 +346,7 @@ const OperationLog: React.FC = () => {
           dataSource={dataList}
           pagination={pagination}
           onChange={handleTableChange}
-          scroll={{ y: 'calc(100vh - 490px)' }}
+          scroll={{ y: 'calc(100vh - 471px)' }}
         />
       </div>
     </div>

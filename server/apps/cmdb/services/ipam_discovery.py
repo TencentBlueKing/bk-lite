@@ -332,11 +332,21 @@ def apply_discovery_result(subnet_id, alive: list, *, snapshot_complete: bool = 
     }
 
 
-def apply_ip_discovery_vm_rows(task, rows: list[dict], *, snapshot_complete=None) -> dict:
+def _allow_ip_scan_offline(snapshot_complete, scan_summary) -> bool:
+    """完整快照才允许把缺失地址标离线。没探活或探活调用失败时保留旧状态。"""
+    if snapshot_complete is not True:
+        return False
+    if not isinstance(scan_summary, dict):
+        return True
+    return scan_summary.get("outcome") not in {"no_targets", "probe_error"}
+
+
+def apply_ip_discovery_vm_rows(task, rows: list[dict], *, snapshot_complete=None, scan_summary=None) -> dict:
     """把 VM 中的 ip_info 指标行回写到 IPAM 台账。
 
     snapshot_complete 只有明确为 True 时才允许对缺失地址做离线。
     False 和未知都保留旧状态，本轮看到的地址仍按在线写入。
+    网段没有可扫描地址，或探活调用本身失败时，也不把缺失地址标离线。
     """
     selected_subnet_refs, _, _ = extract_subnet_discovery_params(task)
     selected_subnet_uuids = []
@@ -366,7 +376,7 @@ def apply_ip_discovery_vm_rows(task, rows: list[dict], *, snapshot_complete=None
         result = apply_discovery_result(
             subnet_uuid,
             alive_by_subnet.get(subnet_uuid, []),
-            snapshot_complete=snapshot_complete is True,
+            snapshot_complete=_allow_ip_scan_offline(snapshot_complete, scan_summary),
         )
         for key in ("created", "updated", "offline", "failed"):
             summary[key] += int(result.get(key, 0))

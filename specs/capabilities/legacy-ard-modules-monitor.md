@@ -33,7 +33,7 @@
 - Celery 任务与调度【已实现/已存在】：
   - `tasks/grouping_rule.py:sync_instance_and_group`（同步实例分组，查 VM）—— 由 beat 每 10 分钟触发（`config.py:8-11`）。
   - `tasks/monitor_policy.py:retry_alert_center_lifecycle_notify_task`（告警中心生命周期通知重试，`monitor_policy.py:100`）—— 由 beat 每 5 分钟触发（`config.py:12-15`）。
-  - `tasks/monitor_policy.py:scan_policy_task`（策略扫描评估）—— 不在静态 `config.py` 中，而是按每条策略的 `schedule`（min/hour/day）动态注册为 django-celery-beat 的 `PeriodicTask`（任务名 `scan_policy_task_{policy_id}`），在策略保存时由 `views/monitor_policy.py:380-395` 创建/更新（crontab 由 `format_crontab` 依策略调度生成，`views/monitor_policy.py:340-378`）；仍属周期调度，只是周期随策略而定，非 NATS 触发。
+  - `tasks/monitor_policy.py:scan_policy_task`（策略扫描评估）—— 不在静态 `config.py` 中，而是按每条策略的 `schedule`（sec/min/hour/day）动态注册为 django-celery-beat 的 `PeriodicTask`（任务名 `scan_policy_task_{policy_id}`）。`sec` 用 `IntervalSchedule`（10–59 秒），分钟、小时、天仍用 `format_crontab` 生成的 crontab；一条任务只填一种调度。仍属周期调度，只是周期随策略而定，非 NATS 触发。
 - 策略扫描服务层 `tasks/services/policy_scan/`：`scanner.py`、`metric_query.py`、`alert_detector.py`、`event_alert_manager.py`、`snapshot_recorder.py`（入口 `MonitorPolicyScan`）。
 - 多指标条件【已实现】：`query_condition.type=multi`，2–5 个条件、组合方式仅全部满足、级别取最低、前置条件只做门槛。判定在 `tasks/utils/policy_calculate_multi.py`，事件形状与 `calculate_alerts` 一致。策略组按 `condition_thresholds` 改各条件阈值。条件条目可不带 `source`（原生指标）；`source: formula` 时该条是条件内公式，操作数在 `operands[]`，结果名称是条目 `metric_name`。契约见 `specs/changes/monitor-policy-multi-metric/spec.md` 与 `specs/changes/monitor-policy-condition-source/spec.md`。
 - `retry_alert_center_lifecycle_notify_task` 关键约束【已实现/已存在】：每次最多取 200 条待重试告警（`monitor_policy.py:110`）；单条最大重试 10 次（`alert_center_retry_count__lt=10`，`monitor_policy.py:109`）；达上限的告警以 ERROR 汇总告警并不再补偿，需人工介入（`monitor_policy.py:149-154`）。
@@ -73,8 +73,8 @@
 
 - Monitor 依赖 CMDB 的实例稳定身份：`MonitorInstance.cmdb_id` 最终保存 CMDB 的规范 `inst_uuid`。迁移期接收 `cmdb_id_aliases`，以规范身份与旧数字 ID 共同查找存量关联；命中旧值后会在本次更新中触达式回填为规范身份。若节点关联与 CMDB 候选分别命中不同实例，或 ip+云区域已绑定其它节点，返回冲突结果而不合并。ID 未命中后，先用 `CMDB_MODEL_TO_MONITOR_OBJECT` 把 CMDB `model_id` 换成监控对象 `name`（仅一对一能对上现有插件对象的内置模型；对不上则跳过类型身份）。主机按 IP+云区域再按同对象唯一 IP 认领；网络设备及其它已映射对象只按同对象唯一 IP 认领（不看云区域；列 `ip`、摘要 `asset.ip` 或网络设备主键中的 IP）。同 IP 多条则回落到实例名精确且唯一匹配。Docker（`model_id=docker` → 对象 `Docker Container`）跳过同对象唯一 IP，只按同对象下唯一实例名认领（容器共享宿主机 IP）。CMDB 列表可批量无凭据同步；详情可按监控实例名手绑 / 解绑（仅清指针）；占用中的 `cmdb_id` 拒绝绑定。
 - 监控发起的创建与删除通知携带来源链路标识；接收自身发起的回写时仅返回既有实例，避免循环处理。主机监控实例新建后会尽力通知节点管理和 CMDB，任一对端失败不影响监控实例创建；用户也可将既有监控实例显式推送至 CMDB。
-- 节点管理退役通知会停用并软删除对应监控实例；CMDB 或其他来源的解绑通知只清除关联标识，不删除监控资产。节点来源的新实例会创建监控实例并套用 Host + Telegraf 主机采集模板；插件按名称 `Host` 查找，找不到模板或套用失败则整次同步失败。规范主键已被同对象占用（含软删）时回收该行并回写关联，不再 `uuid` 另建空壳；认领已有采集行后同样通知 CMDB，成对写入 `monitor_id`。接入套用复用 ingest 主键，并带上 IP / `node_id` / `cmdb_id`。CMDB 发起的自动创建路径当前处于关闭状态，未满足既有创建条件时只做关联处理。
-- 主机 Telegraf Agent 接入页的「已接入主机监控」只认还活着的 Host 对象 `CollectConfig`。进程监控等同样 `collect_type=host` 的子配置不占用主机 Agent 节点；再次接入只会清掉没有任何 `CollectConfig` 行的残留子配置。已软删实例仍保留的采集配置行不会被当成无主子配置删掉。
+- 节点管理来源的 lifecycle 直接跳过，不再停用或软删除监控实例；节点删除或远程卸载把联动主机停在停采待处理（只清 `node_id`，本次全部 `CollectConfig` 写 `executor_node_removed` 快照，关闭活动告警）。清除与更换经 `NodeMgmt(is_local_client=True)` 本进程调用已注册 NATS 方法读写节点采集配置。CMDB 或其他来源的解绑通知只清除关联标识，不删除监控资产。节点来源的新实例会创建监控实例并套用 Host + Telegraf 主机采集模板；插件按名称 `Host` 查找，找不到模板或套用失败则整次同步失败。规范主键已被同对象占用（含软删）时回收该行并回写关联，不再 `uuid` 另建空壳；认领已有采集行后同样通知 CMDB，成对写入 `monitor_id`。接入套用复用 ingest 主键，并带上 IP / `node_id` / `cmdb_id`。CMDB 发起的自动创建路径当前处于关闭状态，未满足既有创建条件时只做关联处理。
+- 主机 Telegraf Agent 接入页的「已接入主机监控」只认还活着的 Host 对象 `CollectConfig`。进程监控等同样 `collect_type=host` 的子配置不占用主机 Agent 节点；再次接入只会清掉没有任何 `CollectConfig` 行的残留子配置。停采待处理实例仍保留的采集配置行不会被当成无主子配置删掉。主机接入页再接同 IP 且主机配置全部带已删除标记时，挂回所选节点，不报已存在、不物理删除。
 
 相关架构：[[legacy-ard-modules-cmdb.md#4. 依赖与通信【已实现/已存在】]]、[[legacy-ard-modules-node-mgmt.md#4. 通信机制【已实现/已存在】]]；相关产品能力：[[legacy-prd-监控系统-集成.md#3.2.1 资产协同]]；相关功能清单：[[legacy-fuctionlist-02-监控系统-功能清单.md#7. Integration - 资产管理]]。
 > 证据来源：server/apps/cmdb/services/instance_identity.py:55-106；server/apps/monitor/models/monitor_object.py:122-136；server/apps/monitor/services/module_ingest.py:53-169,628-639,750-834；server/apps/monitor/services/module_push.py:62-178,181-239,291-406；server/apps/monitor/views/monitor_instance.py:397-410；server/apps/monitor/nats/monitor.py:1565-1578　|　同步基线：b98b782a7　|　【已实现】
@@ -107,7 +107,13 @@
 - `[monitor#20261019-001]` 主机 Telegraf Agent「已接入主机监控」只认活着的 Host 对象 `CollectConfig`。进程监控等同样 `collect_type=host` 的子配置不占用该节点；软删/删除后残留且已无活着采集配置的 host ChildConfig 会在再次接入前清理。
 
 ## 2026-11-05 Code-ARD 校准
-- `[monitor#20261105-001]` 节点删除或卸载软退役联动主机后，该主机的 `CollectConfig` 行仍保护对应子配置，再次接入不会把它当成无主子配置删除。「已接入主机监控」仍只认未软删的 Host 对象。
+- `[monitor#20261105-001]` 节点删除或卸载后联动主机不软删，该主机的 `CollectConfig` 标 `executor_node_removed` 后仍保护对应子配置，再次接入不会把它当成无主子配置删除。同 IP 再接挂回所选节点，不报已存在、不物理删除。「已接入主机监控」仍只认未软删的 Host 对象。
+
+## 2026-11-26 通用监控查询范围
+- `[monitor#20261126-001]` `query_monitor_collection`、`query_monitor_collection_counts`、`query_interface_current`、`query_interface_current_counts`、`get_network_device_resource_top` 仍是通用数据源。分页列表的 `count` 是过滤后的全集；计数接口不受 500 条列表上限。采集状态查询无法收窄到本次实例时不再原样下发。手动实例搭乘的插件只来自本次请求已授权并过滤的实例。调用方截止时间已过时，即使没有可发的状态查询也失败，不返回全未上报的成功结果。接口计数按合并后的接口身份做聚合，一台 VM 序列对应多台实例时仍按归属台数累加；计数响应不是成功时整次失败，不把该块当成 0。补展示列时接口名允许首尾空白。网络设备排行先按分类（CPU/内存再按既有五类对象）收窄，再做权限判断；调用方超时时停止后续分块，不返回半截榜。证据见 `specs/changes/monitor-generic-query-scope/spec.md`。
+
+## 2026-11-20 Code-ARD 校准
+- `[monitor#20261120-001]` 资产列表可对已有实例「重新下发」：`update_collect_template_configs` 带 `force_redispatch` 时按当前模板重渲并下发，不比较探针版本或内容指纹。手改和内容漂移都会覆盖，使节点配置回到当前模板。空指纹不再挡住这条路径；「升级探针」仍只在指纹变化时出现，且默认不覆盖手改。
 
 ## 2026-11-06 Code-ARD 校准
 - `[monitor#20261106-001]` `query_latest_active_alerts` 增加可选 `order`。缺省和 `latest` 仍按开始时间倒序取调用方 limit（数据源默认 10）。`order=severity` 在授权组织内对全部 `status=new` 告警按 critical、error、warning、info、no_data 排序，未知级别最低，同级按开始时间更早优先，再截断。`get_host_resource_top` 的组织范围仍由调用方 `user_info.team` 决定；数据源可声明可选 `organization`，不带该参数时行为不变，额外 organization 入参不扩大范围。

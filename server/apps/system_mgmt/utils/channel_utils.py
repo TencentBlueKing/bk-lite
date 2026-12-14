@@ -15,14 +15,21 @@ from email.mime.text import MIMEText
 from urllib.parse import urlparse
 
 import requests
+from django.conf import settings
+from urllib3.fields import RequestField
+from urllib3.filepost import encode_multipart_formdata
 from wechatpy import WeChatClientException
 from wechatpy.enterprise import WeChatClient
 
 import nats_client
 from apps.core.logger import system_mgmt_logger as logger
+from apps.core.utils.internal_event_auth import sign_internal_event
+from apps.core.utils.safe_requests import SafeRequestsError, safe_post
 from apps.core.utils.ssrf_validator import SSRFError, SSRFValidator
+from apps.rpc.workflow import MANAGED_NATS_ACTOR, MANAGED_NATS_TRIGGER_SCOPE
 from apps.system_mgmt.models import Channel
 from apps.system_mgmt.utils.network_whitelist_error import build_network_whitelist_error_payload
+from apps.workflow.services.nats_contracts import build_nats_trigger_subject
 
 try:
     from apps.system_mgmt.enterprise import nats_notifications
@@ -197,20 +204,71 @@ def send_email_to_user(channel_config, content, receivers, title, attachments=No
         }
 
 
+def _wecom_webhook_url(channel_obj):
+    config = channel_obj.config.copy()
+    channel_obj.decrypt_field("webhook_url", config)
+    if config.get("webhook_url"):
+        return config["webhook_url"]
+    channel_obj.decrypt_field("bot_key", config)
+    return "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?" + urllib.parse.urlencode({"key": config.get("bot_key") or ""})
+
+
+def send_wecom_workflow_file(channel_obj, filename, content):
+    parsed = urllib.parse.urlsplit(_wecom_webhook_url(channel_obj))
+    params = dict(urllib.parse.parse_qsl(parsed.query))
+    if parsed.path != "/cgi-bin/webhook/send" or not params.get("key"):
+        return "unsupported_webhook"
+    # 凭据独立传入，出站策略校验和 DNS 固定使用不含 query 的地址。
+    endpoint = parsed._replace(query="", fragment="")
+    upload_url = endpoint._replace(path="/cgi-bin/webhook/upload_media").geturl()
+    media = RequestField(name="media", data=content, filename=filename)
+    media.make_multipart(content_type="application/octet-stream")
+    media.headers["Content-Disposition"] += f"; filelength={len(content)}"
+    body, content_type = encode_multipart_formdata([media])
+    stage = "upload_failed"
+    try:
+        response = safe_post(
+            upload_url,
+            params={**params, "type": "file"},
+            data=body,
+            headers={"Content-Type": content_type},
+            timeout=30,
+            allow_redirects=False,
+            max_redirects=0,
+        )
+        response.raise_for_status()
+        uploaded = response.json()
+        if (
+            not isinstance(uploaded, dict)
+            or uploaded.get("errcode") != 0
+            or not isinstance(uploaded.get("media_id"), str)
+            or not uploaded["media_id"]
+        ):
+            return stage
+        stage = "file_send_failed"
+        response = safe_post(
+            endpoint.geturl(),
+            params=params,
+            json={"msgtype": "file", "file": {"media_id": uploaded["media_id"]}},
+            timeout=5,
+            allow_redirects=False,
+            max_redirects=0,
+        )
+        response.raise_for_status()
+        receipt = response.json()
+        return "" if isinstance(receipt, dict) and receipt.get("errcode") == 0 else stage
+    except (SSRFError, SafeRequestsError, requests.RequestException, ValueError):
+        return stage
+
+
 def send_by_wecom_bot(channel_obj: Channel, content, receivers):
     if receivers:
         to_user_mentions = " ".join(f"@{name} " for name in receivers)
         content = f"{content}\nTo: {to_user_mentions}"
-    channel_config = channel_obj.config
+    if isinstance(content, str) and len(content.encode("utf-8")) > 4096:
+        return {"result": False, "message": "企微机器人通知正文超过 4096 字节", "retryable": False}
     payload = {"msgtype": "markdown", "markdown": {"content": content}}
-
-    # 优先使用 webhook_url（通用 webhook）
-    channel_obj.decrypt_field("webhook_url", channel_config)
-    webhook_url = channel_config.get("webhook_url")
-    if not webhook_url:
-        channel_obj.decrypt_field("bot_key", channel_config)
-        bot_key = channel_config.get("bot_key")
-        webhook_url = f"https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key={bot_key}"
+    webhook_url = _wecom_webhook_url(channel_obj)
 
     # SSRF 防护：验证 webhook URL 域名
     if not is_valid_webhook_url(webhook_url):
@@ -268,9 +326,8 @@ def send_by_feishu_bot(channel_obj: Channel, title, content, receivers):
         return {"result": False, "message": "failed to send feishu bot message"}
 
 
-def send_by_dingtalk_bot(channel_obj: Channel, title, content, receivers):
+def send_by_dingtalk_bot(channel_obj: Channel, title, content, receivers, at_user_ids=None, at_mobiles=None):
     """发送钉钉机器人消息（markdown 格式，可选 HMAC-SHA256 签名）"""
-    # at_mobiles = []
     if receivers:
         to_user_mentions = " ".join(f"@{name} " for name in receivers)
         content = f"{content}<br>To: {to_user_mentions}"
@@ -298,8 +355,13 @@ def send_by_dingtalk_bot(channel_obj: Channel, title, content, receivers):
     payload = {
         "msgtype": "markdown",
         "markdown": {"title": title or "\u901a\u77e5", "text": content},
-        # "at": {"atMobiles": at_mobiles},
     }
+    if at_user_ids or at_mobiles:
+        payload["at"] = {
+            "atUserIds": list(at_user_ids or []),
+            "atMobiles": list(at_mobiles or []),
+            "isAtAll": False,
+        }
 
     try:
         res = requests.post(webhook_url, json=payload, timeout=5, allow_redirects=False)
@@ -356,6 +418,15 @@ def send_nats_message(channel_obj: Channel, content: dict, *, timeout_override=N
             return {"result": False, "message": "NATS content.team must be a single integer team id"}
         if team not in channel_teams:
             return {"result": False, "message": "NATS content.team is outside the channel organization scope"}
+        expected_namespace = settings.NATS_NAMESPACE or "bklite"
+        expected_subject = build_nats_trigger_subject(config.get("workflow_id"), config.get("node_key"))
+        if (
+            not getattr(channel_obj, "pk", None)
+            or config.get("source") != "workflow"
+            or namespace != expected_namespace
+            or subject != expected_subject
+        ):
+            return {"result": False, "message": "Invalid managed workflow channel"}
         event_id = str(payload.get("event_id") or f"notification-{uuid.uuid4().hex}").strip()
         occurred_at = str(payload.get("occurred_at") or datetime.now(timezone.utc).isoformat()).strip()
         producer = str(payload.get("producer") or "system-mgmt").strip()
@@ -382,11 +453,13 @@ def send_nats_message(channel_obj: Channel, content: dict, *, timeout_override=N
                 },
             },
             "actor_context": {
-                "authorized_team_ids": sorted(channel_teams),
-                "username": "managed-nats-channel",
+                "managed_channel_id": channel_obj.pk,
+                "authorized_team_ids": [team],
+                "username": MANAGED_NATS_ACTOR,
                 "domain": "domain.com",
             },
         }
+        payload["internal_auth"] = sign_internal_event(MANAGED_NATS_TRIGGER_SCOPE, payload, caller="workflow")
 
     try:
         result = nats_client.request_sync(namespace, method_name, _timeout=timeout, **payload)
@@ -394,6 +467,75 @@ def send_nats_message(channel_obj: Channel, content: dict, *, timeout_override=N
     except Exception as e:
         logger.exception(e)
         return {"result": False, "message": f"NATS request failed: {str(e)}"}
+
+
+def _teams_mention_entities(mention_targets):
+    entities = []
+    for item in mention_targets or []:
+        if not isinstance(item, dict):
+            continue
+        object_id = str(item.get("id") or "").strip()
+        name = str(item.get("name") or object_id).strip()
+        at_text = str(item.get("text") or "").strip() or (f"<at>{name}</at>" if name else "")
+        if not object_id or not name or not at_text:
+            continue
+        entities.append(
+            {
+                "type": "mention",
+                "text": at_text,
+                "mentioned": {"id": object_id, "name": name},
+            }
+        )
+    return entities
+
+
+def _teams_adaptive_card_payload(title, content, mention_targets=None):
+    body = []
+    title_text = str(title or "").strip()
+    if title_text:
+        body.append({"type": "TextBlock", "text": title_text, "weight": "Bolder", "wrap": True})
+    body.append({"type": "TextBlock", "text": str(content or ""), "wrap": True})
+    msteams = {"width": "Full"}
+    entities = _teams_mention_entities(mention_targets)
+    if entities:
+        msteams["entities"] = entities
+    return {
+        "type": "message",
+        "attachments": [
+            {
+                "contentType": "application/vnd.microsoft.card.adaptive",
+                "content": {
+                    "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+                    "type": "AdaptiveCard",
+                    "version": "1.2",
+                    "msteams": msteams,
+                    "body": body,
+                },
+            }
+        ],
+    }
+
+
+def send_by_teams_bot(channel_obj: Channel, title, content, mention_targets=None):
+    channel_config = channel_obj.config
+    channel_obj.decrypt_field("webhook_url", channel_config)
+    webhook_url = channel_config.get("webhook_url")
+    if not webhook_url:
+        return {"result": False, "message": "Teams bot webhook_url is not configured"}
+    if not is_valid_webhook_url(webhook_url):
+        logger.warning(f"[SSRF] 阻断非法 webhook hostname: {_webhook_hostname(webhook_url)}")
+        return build_network_whitelist_error_payload()
+    try:
+        res = requests.post(
+            webhook_url,
+            json=_teams_adaptive_card_payload(title, content, mention_targets),
+            timeout=10,
+            allow_redirects=False,
+        )
+        return _custom_webhook_delivery_result(res)
+    except Exception as e:
+        logger.exception(e)
+        return {"result": False, "message": "failed to send teams bot message"}
 
 
 def send_by_custom_webhook(channel_obj: Channel, content, receivers):

@@ -15,6 +15,7 @@ import {
 } from '@/app/rum/api';
 import AlertHandlerActions from '@/app/rum/alert-events/alert-handler-actions';
 import AlertMetricTrend from '@/app/rum/alert-events/alert-metric-trend';
+import { RumDegradedEmpty } from '@/app/rum/components/pipeline-degraded';
 import CustomTable from '@/components/custom-table';
 import RumIconAction from '@/app/rum/components/rum-icon-action';
 import RumListToolbar from '@/app/rum/components/rum-list-toolbar';
@@ -69,6 +70,7 @@ export default function RumAlertEventsPage() {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(15);
   const [pending, setPending] = useState(true);
+  const [listFailed, setListFailed] = useState(false);
   const [detail, setDetail] = useState<RumAlertEventDetail | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
 
@@ -85,9 +87,11 @@ export default function RumAlertEventsPage() {
       });
       setItems(events.items);
       setTotal(events.total);
+      setListFailed(false);
     } catch {
       setItems([]);
       setTotal(0);
+      setListFailed(true);
     } finally {
       setPending(false);
     }
@@ -109,11 +113,13 @@ export default function RumAlertEventsPage() {
           if (isCancelled()) return;
           setItems(events.items);
           setTotal(events.total);
+          setListFailed(false);
         })
         .catch(() => {
           if (!isCancelled()) {
             setItems([]);
             setTotal(0);
+            setListFailed(true);
           }
         })
         .finally(() => {
@@ -342,7 +348,9 @@ export default function RumAlertEventsPage() {
               dataSource={items}
               columns={columns}
               locale={{
-                emptyText: (
+                emptyText: listFailed ? (
+                  <RumDegradedEmpty reason="analytics" />
+                ) : (
                   <Empty
                     description={
                       <div className="flex flex-col gap-1">

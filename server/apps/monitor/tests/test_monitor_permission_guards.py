@@ -5,22 +5,21 @@ from django_celery_beat.models import CrontabSchedule, PeriodicTask
 
 from apps.core.exceptions.base_app_exception import BaseAppException
 from apps.monitor.models import MonitorAlert, MonitorObjectOrganizationRule
-from apps.monitor.models.monitor_object import (
-    MonitorInstance,
-    MonitorInstanceOrganization,
-    MonitorObject,
-)
-from apps.monitor.models.monitor_condition import (
-    MonitorCondition,
-    MonitorConditionOrganization,
-)
+from apps.monitor.models.monitor_condition import MonitorCondition, MonitorConditionOrganization
+from apps.monitor.models.monitor_object import MonitorInstance, MonitorInstanceOrganization, MonitorObject
 from apps.monitor.models.monitor_policy import MonitorPolicy, PolicyOrganization
 from apps.monitor.views.monitor_condition import MonitorConditionViewSet
 from apps.monitor.views.monitor_instance import _ensure_operate_instances, _ensure_target_organizations
 from apps.monitor.views.monitor_policy import MonitorPolicyViewSet
 from apps.monitor.views.organization_rule import MonitorObjectOrganizationRuleViewSet
+from apps.system_mgmt.models import Group
 
 pytestmark = pytest.mark.django_db
+
+
+@pytest.fixture(autouse=True)
+def active_current_group(db):
+    Group.objects.get_or_create(id=1, defaults={"name": "Team 1", "parent_id": 0})
 
 
 def _user(username="alice", *, is_superuser=False, groups=None):

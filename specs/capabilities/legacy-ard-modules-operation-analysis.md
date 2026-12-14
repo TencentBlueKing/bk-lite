@@ -15,7 +15,7 @@
 | Screen / Report | `models/models.py` | 大屏/报表画布；均含 `directory`、`view_sets`、`is_build_in`/`build_in_key`、`refresh_interval` |
 | NetworkTopology | `models/models.py` | 第六类画布：网络拓扑；含 WeOps 连接、视图集与运行缓存 |
 | NameSpace | `models/datasource_models.py` | NATS 连接配置（域/账号/密码加密/TLS）；含 `namespace`（NATS 命名空间标识，消息主题前缀；缺省读取 `NATS_NAMESPACE`，未配置时为 `bklite`）；含 `is_active`（内部预留，前端不暴露、运行时不校验） |
-| DataSourceAPIModel | `models/datasource_models.py` | 数据源定义；含 `source_type`、`connection` FK（可空，引用公共数据连接）、`connection_config`/`connection_overrides`、`query_config`、`transform_config`（REST/Excel 可选 Python）、Excel 双槽 FK（`excel_success_slot`/`excel_candidate_slot`/`excel_materialization_generation`）、`chart_type`、`field_schema`、内置标记与稳定键 |
+| DataSourceAPIModel | `models/datasource_models.py` | 数据源定义；含 `source_type`、`connection` FK（可空，引用公共数据连接）、`connection_config`/`connection_overrides`、`query_config`、`transform_config`（REST/Excel 可选只读查询 `{enabled, query}`）、Excel 双槽 FK（`excel_success_slot`/`excel_candidate_slot`/`excel_materialization_generation`）、`chart_type`、`field_schema`、内置标记与稳定键 |
 | DataConnection | `models/datasource_models.py` | 组织内可复用 MySQL/PostgreSQL/REST 物理连接；凭据加密；被引用时删除受 PROTECT |
 | ExcelMaterializationSlot | `models/excel_materialization_models.py` | Excel 成功/候选物化槽；原文件与结果存对象存储，元数据在库内 |
 | DataSourceTag | `models/datasource_models.py` | 数据源标签；含 `build_in`（是否内置） |
@@ -36,8 +36,8 @@
 关键自定义动作【已实现/已存在】：
 - `data_connection` CRUD / `test_connection` / `references`【已实现】：组织内连接库；权限绑定 `data_source-*`；详情脱敏回显。
 - `data_source` 的 `extract_connection` / `submit_excel` / `retry_excel_materialization`【已实现】：内联连接提取；Excel 原文件提交后默认同步物化；界面新建可 `discard_on_fail` 清盘；失败重试仅在已保存原文件时允许。
-- `data_source` 的 `get_source_data/{pk}`（POST）：组件运行时取数对外入口；统一返回 `{data, warnings}`；Excel 优先读成功槽，存量 `imported_items` 兼容；REST 可选 Python（完整行集后、采样前）。
-- 非 NATS 预览【已实现】：`services/datasource_preview/` + `services/transform/`（独立 Runner）+ `services/excel_materialize/`（Celery 候选物化）。
+- `data_source` 的 `get_source_data/{pk}`（POST）：组件运行时取数对外入口；统一返回 `{data, warnings}`；Excel 优先读成功槽，存量 `imported_items` 兼容；REST 可选只读查询（完整行集后、采样前）。
+- 非 NATS 预览【已实现】：`services/datasource_preview/` + `services/transform/`（进程内临时 SQLite 只读查询）+ `services/excel_materialize/`（既有 Celery 候选物化）。
 - 内置数据源保护【已实现】：内置标记和稳定身份键仅由系统维护；普通更新、删除接口均拒绝内置项。
 - `directory` 的 `tree`（GET）：返回目录树（`views/view.py:148`）。
 - `scene_widgets/network_status_topology`（POST）：按设备闭集构建网络状态拓扑场景数据；取图经 CMDB NATS `network_topology_among_uuids`（带 `user_info`），运营分析只编排 RPC，不再进程内调用 `InstanceManage`。
@@ -73,7 +73,7 @@
 | radar | widgets/comRadar.tsx | 雷达图 |
 | room3D | widgets/room3D/index.tsx | 3D 机房 Screen-only 场景组件：经运营分析 `scene_widgets/room3d` 包装 CMDB NATS `get_room_list` / `get_room3d_layout`，渲染 row/col 网格、U 占用、可配机柜顶两行、设备摘要与类型图例；机房读画布筛选 `server_room_id__string`；设备告警摘要驱动侧栏/tooltip 与内部红光晕 |
 | networkStatusTopology | networkStatusTopology/index.tsx | 网络状态拓扑场景组件 |
-| applicationTopology | widgets/applicationTopology/index.tsx | 应用拓扑场景组件：经 `scene_widgets/application_topology` 取 CMDB 五带结构并叠监控活跃告警；点击节点在组件内查看 CMDB 信息、监控信息和告警信息 |
+| applicationTopology | widgets/applicationTopology/index.tsx | 应用拓扑场景组件：经 `scene_widgets/application_topology` 取 CMDB 五带结构并叠监控活跃告警；已接入主机可在节点底部看到该主机的监控进程圆点及进程告警色；点击节点在组件内查看 CMDB 信息、监控信息和告警信息 |
 | multiValue | widgets/comMultiValue.tsx | 多值 |
 | text | ops-analysis-widgets/text-panel | 文本面板 |
 | topologyMap | topologyMap/index.tsx | 普通 DataSource 驱动的通用关系拓扑；消费 `{nodes, edges}`，使用 Dagre + X6 渲染 |
@@ -215,6 +215,10 @@
 
 - `[operation_analysis#20260922-001]` 折线、柱状、饼图、多值、雷达数组、事件时间线按各自角色选列；排行榜、单值、仪表盘、通信关系、卡片列表共用字段名单、一次刷新和问号。未保存映射的旧组件仍按原形状认列。证据：`web/src/app/ops-analysis/utils/chartDataTransform.ts`、`web/src/app/ops-analysis/components/widgetConfig/utils/submitConfig.ts`、`specs/changes/ops-analysis-chart-field-roles/spec.md`。
 - `[operation_analysis#20260922-002]` 卡片列表字段名单改为字段定义并上样本列名，槽位和校验不变。证据：`web/src/app/ops-analysis/components/widgetConfig/utils/cardListSettingsModel.ts`。
+
+## 2026-11-18 主请求图表的组件内切换
+
+- `[operation_analysis#20261118-001]` 组件内切换对走主请求的图表开放。自己取数的场景组件和文本不提供。同一参数可以同时多选，选项查询也可以带引用。一张卡仍只有一个。有标题槽时控件在标题里，大屏无边框只在卡片内容区画一份。卡片上正在选的值只供给本卡选项查询，不写回配置，也不进入全局筛选。空选择或失效选择停住整张卡。打开画布或 AI 落盘时，去掉不支持图表上的切换标记和多余的第二个，保留多选与引用，并给出警告。换到不支持的图表时，该参数失去多选、最大数量和选择器样式。`20260921-001` 里 room3D 的组件内切换句子已被 `20261012-001` 取代，本条不恢复。证据：`specs/changes/ops-analysis-component-switch-main-request/spec.md`、`web/src/app/ops-analysis/utils/componentParamSwitch.ts`。
 
 ## 6. 证据来源
 `server/apps/operation_analysis/{urls.py,models/*,views/datasource_view.py,views/view.py,nats/nats.py,common/get_nats_source_data.py,constants/constants.py,tasks/tasks.py,management/commands/*,services/*}`、`apps/operation_analysis/migrations/0010_remove_namespace_groups.py`、`apps/rpc/base.py:OperationAnalysisRpc`、`web/src/app/ops-analysis/{utils/widgetRequestCache.ts,components/widgetDataRenderer.tsx,api/namespace.ts,(pages)/settings/namespace/operateModal.tsx}`。

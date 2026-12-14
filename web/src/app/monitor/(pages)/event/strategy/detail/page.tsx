@@ -78,6 +78,7 @@ import {
   resolveUnitOnMetricSelect,
   restoreCalculationUnitState,
   scaleThresholdValuesForUnitChange,
+  scheduleNumberForUnit,
   scheduleValueToMinutes,
   COMPARE_MODE_ABSOLUTE,
   COUNT_IF_ALGORITHM,
@@ -1409,18 +1410,22 @@ const StrategyOperation = () => {
   };
 
   const handleUnitChange = (val: string) => {
+    const current = form.getFieldValue('schedule');
+    const next = scheduleNumberForUnit(typeof current === 'number' ? current : null, val);
+    if (next !== current) {
+      form.setFieldsValue({ schedule: next });
+    }
     setUnit(val);
-    form.setFieldsValue({
-      schedule: null
-    });
   };
 
   const handlePeriodUnitChange = (val: string) => {
+    const current = form.getFieldValue('period');
+    const next = scheduleNumberForUnit(typeof current === 'number' ? current : null, val);
+    if (next !== current) {
+      form.setFieldsValue({ period: next });
+    }
+    setPeriod(next);
     setPeriodUnit(val);
-    setPeriod(null);
-    form.setFieldsValue({
-      period: null
-    });
   };
 
   const handlePeriodChange = (val: number | null) => {
@@ -1531,8 +1536,8 @@ const StrategyOperation = () => {
   };
 
   const handleNodataUnitChange = (val: string) => {
+    setNoDataAlert((current) => scheduleNumberForUnit(current, val));
     setNodataUnit(val);
-    setNoDataAlert(null);
   };
 
   const handleNoDataAlertChange = (e: number | null) => {
@@ -1540,8 +1545,8 @@ const StrategyOperation = () => {
   };
 
   const handleNodataRecoveryUnitChange = (val: string) => {
+    setNoDataRecovery((current) => scheduleNumberForUnit(current, val));
     setNoDataRecoveryUnit(val);
-    setNoDataRecovery(null);
   };
 
   const handleNoDataRecoveryChange = (e: number | null) => {

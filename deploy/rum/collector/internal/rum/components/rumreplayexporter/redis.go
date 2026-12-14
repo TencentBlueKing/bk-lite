@@ -125,6 +125,7 @@ func redisClientOptions(cfg *Config) (*redis.Options, error) {
 		return nil, fmt.Errorf("parse Replay Redis URL: %w", err)
 	}
 	passwordFile := strings.TrimSpace(cfg.RedisPasswordFile)
+	applyReplayRedisTimeouts(options)
 	if passwordFile == "" {
 		return options, nil
 	}
@@ -148,6 +149,13 @@ func redisClientOptions(cfg *Config) (*redis.Options, error) {
 	}
 	options.Password = password
 	return options, nil
+}
+
+func applyReplayRedisTimeouts(options *redis.Options) {
+	options.DialTimeout = 8 * time.Second
+	options.ReadTimeout = 8 * time.Second
+	options.WriteTimeout = 8 * time.Second
+	options.MaxRetries = -1
 }
 
 func (store *redisLeaseStore) Start(ctx context.Context) error {

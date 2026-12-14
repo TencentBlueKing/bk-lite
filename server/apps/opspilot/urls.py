@@ -153,6 +153,16 @@ urlpatterns += [
         views.execute_chat_flow_dingtalk,
         name="execute_chat_flow_dingtalk",
     ),
+    path(
+        r"chat_wiki_material/<int:material_id>/outcome/",
+        views.chat_wiki_material_outcome,
+        name="chat_wiki_material_outcome",
+    ),
+    path(
+        r"chat_wiki_material/<int:material_id>/decide/",
+        views.chat_wiki_material_decide,
+        name="chat_wiki_material_decide",
+    ),
     # 智能体渠道发布
     path(
         r"skill_channel/platform/width/",
@@ -188,6 +198,11 @@ urlpatterns += [
         r"skill_channel/conversations/messages/",
         views.list_skill_channel_session_messages,
         name="list_skill_channel_session_messages",
+    ),
+    path(
+        "skill_channel/conversations/messages/<int:message_id>/feedback/",
+        views.set_platform_answer_feedback,
+        name="set_platform_answer_feedback",
     ),
     path(
         r"skill_channel/conversations/delete/",

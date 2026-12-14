@@ -18,6 +18,7 @@ export interface LoginAuthBinding {
   platform_field: 'username' | 'phone' | 'email';
   unmatched_user_action: 'deny' | 'create';
   default_group_name: string;
+  default_group_id?: number | null;
   created_by?: string;
   created_at?: string;
   updated_by?: string;
@@ -42,6 +43,7 @@ export interface LoginAuthBindingPayload {
   platform_field: 'username' | 'phone' | 'email';
   unmatched_user_action: 'deny' | 'create';
   default_group_name?: string;
+  default_group_id?: number | null;
 }
 
 export const useLoginAuthApi = () => {

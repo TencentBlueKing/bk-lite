@@ -6,7 +6,7 @@ import {
   BarChartOutlined,
   EditOutlined,
 } from '@ant-design/icons';
-import { Button, Empty, Input, Popconfirm, Switch, Tooltip } from 'antd';
+import { Button, Empty, Input, InputNumber, Popconfirm, Switch, Tooltip } from 'antd';
 
 import {
   useRumQueries,
@@ -22,6 +22,7 @@ import {
 import KeyPanel from '@/app/rum/applications/ui/key-panel';
 import { OriginChips, OriginEditor } from '@/app/rum/applications/ui/origin-editor';
 import SelfCheck from '@/app/rum/applications/ui/self-check';
+import TraceLinkLive from '@/app/rum/applications/ui/trace-link-live';
 import SetupStep, { type SetupStepState } from '@/app/rum/applications/ui/setup-step';
 import SnippetTabs from '@/app/rum/applications/ui/snippet-tabs';
 import { RumDetailTitle } from '@/app/rum/components/rum-back-button';
@@ -64,12 +65,17 @@ export default function ApplicationSetupPage() {
 
   const [environment, setEnvironment] = useState('production');
   const [release, setRelease] = useState('');
+  const [sessionSamplingRate, setSessionSamplingRate] = useState(1);
   const [replayEnabled, setReplayEnabled] = useState(false);
+  const [tracingEnabled, setTracingEnabled] = useState(false);
+  const [traceOrigins, setTraceOrigins] = useState<string[]>([]);
   const [snippets, setSnippets] = useState<RumSnippetSet | null>(null);
   const [snippetError, setSnippetError] = useState('');
   const [collectUrl, setCollectUrl] = useState('');
   const [replayUrl, setReplayUrl] = useState('');
   const [sdkCdnUrl, setSdkCdnUrl] = useState('');
+  const [sdkPackageUrl, setSdkPackageUrl] = useState('');
+  const [liveReload, setLiveReload] = useState(0);
 
   const load = useCallback(async () => {
     if (!name) return;
@@ -127,6 +133,7 @@ export default function ApplicationSetupPage() {
           setCollectUrl(endpoints.collectUrl);
           setReplayUrl(endpoints.replayUrl);
           setSdkCdnUrl(endpoints.sdkCdnUrl);
+          setSdkPackageUrl(endpoints.sdkPackageUrl);
         })
         .catch(() => {
           if (isCancelled()) return;
@@ -134,6 +141,7 @@ export default function ApplicationSetupPage() {
           setCollectUrl(endpoints.collectUrl);
           setReplayUrl(endpoints.replayUrl);
           setSdkCdnUrl(endpoints.sdkCdnUrl);
+          setSdkPackageUrl(endpoints.sdkPackageUrl);
         });
     },
     [getMeta],
@@ -151,7 +159,13 @@ export default function ApplicationSetupPage() {
       collectUrl,
       replayUrl,
       sdkCdnUrl: sdkCdnUrl || undefined,
+      sdkPackageUrl: sdkPackageUrl || undefined,
       replay: replayEnabled ? { enabled: true } : { enabled: false, samplingRate: 0 },
+      sessionSamplingRate,
+      tracing: {
+        enabled: tracingEnabled,
+        propagateTraceHeaderCorsUrls: traceOrigins.map((origin) => origin.trim()).filter(Boolean),
+      },
     })
       .then((set) => {
         if (!cancelled) {
@@ -168,7 +182,7 @@ export default function ApplicationSetupPage() {
     return () => {
       cancelled = true;
     };
-  }, [app, environment, release, replayEnabled, collectUrl, replayUrl, sdkCdnUrl, buildSnippets, t]);
+  }, [app, environment, release, sessionSamplingRate, replayEnabled, tracingEnabled, traceOrigins, collectUrl, replayUrl, sdkCdnUrl, sdkPackageUrl, buildSnippets, t]);
 
   const saveOrigins = useCallback(async () => {
     if (!app) return;
@@ -264,9 +278,11 @@ export default function ApplicationSetupPage() {
       ? 'disabled'
       : connected
         ? 'connected'
-        : !hasKey
-          ? 'setup'
-          : 'waiting';
+        : app.controlUnavailable
+          ? 'unconfirmed'
+          : !hasKey
+            ? 'setup'
+            : 'waiting';
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-y-auto">
@@ -282,9 +298,11 @@ export default function ApplicationSetupPage() {
                   {...toneSemanticPalette(
                     headerVerdict === 'connected'
                       ? 'success'
-                      : headerVerdict === 'waiting'
-                        ? 'info'
-                        : 'neutral',
+                      : headerVerdict === 'unconfirmed'
+                        ? 'warning'
+                        : headerVerdict === 'waiting'
+                          ? 'info'
+                          : 'neutral',
                   )}
                 />
               ) : null
@@ -298,7 +316,12 @@ export default function ApplicationSetupPage() {
           >
             {t('rum.overview.title', '总览')}
           </Button>
-          <RumRefreshButton onClick={() => void load()} />
+          <RumRefreshButton
+            onClick={() => {
+              setLiveReload((value) => value + 1);
+              void load();
+            }}
+          />
           {app ? (
             <RumPermission resource="applications" action="Operate">
               <Popconfirm
@@ -493,10 +516,16 @@ export default function ApplicationSetupPage() {
               <p className="text-xs text-[var(--color-text-3)]">
                 {t(
                   'rum.detail.installHint',
-                  '普通遥测始终全量上报。选择技术栈，将片段放入站点入口后部署并访问一次。',
+                  '会话采样率写入 sessionTracking.samplingRate，默认为 1。选择技术栈，将片段放入站点入口后部署并访问一次。',
                 )}
               </p>
-              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              <p className="text-xs text-[var(--color-text-3)]">
+                {t(
+                  'rum.detail.snippetOptionsHint',
+                  '下面的选项只写入即将复制的片段。它们不是应用的当前状态，刷新后回到默认，也不会改变已经部署的页面。',
+                )}
+              </p>
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                 <div className="space-y-1">
                   <label className="text-[11px] font-medium tracking-wide text-[var(--color-text-3)]">
                     {t('rum.detail.environment', '环境')}
@@ -520,6 +549,24 @@ export default function ApplicationSetupPage() {
                   />
                 </div>
                 <div className="space-y-1">
+                  <label className="text-[11px] font-medium tracking-wide text-[var(--color-text-3)]">
+                    {t('rum.detail.sessionSamplingRate', '会话采样率')}
+                  </label>
+                  <InputNumber
+                    className="w-full"
+                    min={0}
+                    max={1}
+                    step={0.1}
+                    value={sessionSamplingRate}
+                    disabled={!hasKey}
+                    onChange={(value) => {
+                      if (typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 1) {
+                        setSessionSamplingRate(value);
+                      }
+                    }}
+                  />
+                </div>
+                <div className="space-y-1">
                   <span className="text-[11px] font-medium tracking-wide text-[var(--color-text-3)]">
                     {t('rum.detail.replay', '会话回放')}
                   </span>
@@ -532,6 +579,33 @@ export default function ApplicationSetupPage() {
                     />
                   </div>
                 </div>
+              </div>
+              <div className="space-y-3 rounded-md border border-[var(--color-border-2)] px-3 py-3">
+                <TraceLinkLive application={app.application} reloadKey={liveReload} />
+                <div className="flex items-start justify-between gap-3 border-t border-[var(--color-fill-2)] pt-3">
+                  <div className="min-w-0 space-y-1">
+                    <div className="text-[11px] font-medium tracking-wide text-[var(--color-text-3)]">
+                      {t('rum.detail.tracingSnippet', '写入即将复制的片段')}
+                    </div>
+                    <div className="text-sm font-medium">{t('rum.detail.tracing', '关联 APM 调用链')}</div>
+                    <p className="m-0 text-xs text-[var(--color-text-3)]">
+                      {t(
+                        'rum.detail.tracingSnippetHint',
+                        '打开后，片段才会给被抽中的会话注入 traceparent。同源请求自动带上。跨域接口要填在下面，并允许 traceparent 和 tracestate。部署这段代码并访问一次后，上面的线上状态才会变。',
+                      )}
+                    </p>
+                  </div>
+                  <Switch
+                    className="mt-0.5 shrink-0"
+                    checked={tracingEnabled}
+                    disabled={!hasKey}
+                    onChange={setTracingEnabled}
+                    aria-label={t('rum.detail.tracing', '关联 APM 调用链')}
+                  />
+                </div>
+                {tracingEnabled ? (
+                  <OriginEditor origins={traceOrigins} onChange={setTraceOrigins} disabled={!hasKey} />
+                ) : null}
               </div>
               {snippetError ? <p className="text-sm text-[var(--color-fail)]">{snippetError}</p> : null}
               {!hasKey ? (
@@ -546,10 +620,16 @@ export default function ApplicationSetupPage() {
                     cdn: snippets.cdn,
                     generic: snippets.generic,
                   }}
+                  advancedByTab={{
+                    npm: snippets.advanced.npm,
+                    react: snippets.advanced.react,
+                    cdn: snippets.advanced.cdn,
+                    generic: snippets.advanced.generic,
+                  }}
                   labels={{
-                    npm: t('rum.detail.tabNpm', 'NPM（推荐）'),
+                    npm: t('rum.detail.tabNpm', 'NPM'),
                     react: t('rum.detail.tabReact', 'React'),
-                    cdn: t('rum.detail.tabCdn', 'CDN'),
+                    cdn: t('rum.detail.tabCdn', 'CDN（推荐）'),
                     generic: t('rum.detail.tabGeneric', '通用框架'),
                   }}
                 />

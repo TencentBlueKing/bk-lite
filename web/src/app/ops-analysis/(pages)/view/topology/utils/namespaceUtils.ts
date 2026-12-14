@@ -1,7 +1,7 @@
 import type { Graph, Node } from '@antv/x6';
 import type { DatasourceItem } from '@/app/ops-analysis/types/dataSource';
 import type { DateRangeValue } from '@/app/ops-analysis/types/dateRange';
-import type { LayoutItem, UnifiedFilterDefinition, FilterValue } from '@/app/ops-analysis/types/dashBoard';
+import type { LayoutItem, UnifiedFilterDefinition, FilterValue, WidgetConfig } from '@/app/ops-analysis/types/dashBoard';
 import type { ViewConfigFormValues } from '@/app/ops-analysis/types/topology';
 import {
   bindDiscoveredQueryRefs,
@@ -10,11 +10,11 @@ import {
 import { findReusableFilterDefinition } from '@/app/ops-analysis/utils/scanUnifiedFilterParams';
 import { validateDateRangeValue } from '@/app/ops-analysis/utils/dateRange';
 import {
-  buildRelativeTimeRangeFilterValue,
-} from '@/app/ops-analysis/utils/filterValue';
-import {
   syncFilterValuesWithDefinitions,
 } from '@/app/ops-analysis/utils/unifiedFilterState';
+import { applyChartDisplay } from '@/app/ops-analysis/utils/chartDisplay';
+import { persistLineBarOverlay } from '@/app/ops-analysis/utils/lineBarFieldMapping';
+import { LINE_BAR_OVERLAY_KEYS } from '@/app/ops-analysis/utils/lineBarOverlay';
 import { isFiniteNumber } from '@/app/ops-analysis/utils/thresholdUtils';
 
 export { syncFilterValuesWithDefinitions };
@@ -164,7 +164,7 @@ export const buildFiltersFromNodes = (
       defaultValue = existing.defaultValue;
     } else if (param.value !== undefined && param.value !== null) {
       if (param.type === 'timeRange' && typeof param.value === 'number') {
-        defaultValue = buildRelativeTimeRangeFilterValue(param.value);
+        defaultValue = { selectValue: param.value };
       } else {
         defaultValue = param.value as FilterValue;
       }
@@ -205,7 +205,7 @@ const VALUE_FORMAT_CHART_TYPES = new Set([
 
 const applyValueFormatFields = (
   valueConfig: Record<string, unknown>,
-  values: ViewConfigFormValues,
+  values: Pick<WidgetConfig, 'unit' | 'unitId' | 'conversionFactor' | 'decimalPlaces'>,
 ) => {
   if (values.unit !== undefined) valueConfig.unit = values.unit;
   if (values.unitId !== undefined) valueConfig.unitId = values.unitId;
@@ -217,70 +217,78 @@ const applyValueFormatFields = (
   }
 };
 
-const trimOptionalField = (value?: string) => {
-  const trimmed = value?.trim();
-  return trimmed ? trimmed : undefined;
-};
-
 type TopNSaveValues = Pick<
   ViewConfigFormValues,
-  'topNLabelField' | 'topNValueField' | 'topNScalarFields' | 'barMode' | 'barMax'
+  'topNLabelField' | 'topNValueField'
 >;
 
 /**
- * 与仪表盘 submitConfig 对齐：有标量行时去掉排名字段；相对模式不保留 barMode/barMax。
- * 在已有 valueConfig 上删除旧键，避免 `??` 把上一份绝对条宽写回去。
+ * 与仪表盘 submitConfig 对齐：只保留标签和数值字段。
+ * 在已有 valueConfig 上删掉标量条目和条形比例，避免旧配置在再次保存时写回去。
  */
 export const applyTopNValueConfig = (
   valueConfig: Record<string, unknown>,
   values: TopNSaveValues,
 ): Record<string, unknown> => {
-  const scalarFields: Array<{ field: string; label?: string }> = [];
-  (values.topNScalarFields || []).forEach((item) => {
-    const field = trimOptionalField(item?.field);
-    if (!field) {
-      return;
-    }
-    const label = trimOptionalField(item?.label);
-    scalarFields.push(label ? { field, label } : { field });
-  });
-  if (scalarFields.length > 0) {
-    valueConfig.topNScalarFields = scalarFields;
+  delete valueConfig.topNScalarFields;
+  delete valueConfig.barMode;
+  delete valueConfig.barMax;
+  if (values.topNLabelField !== undefined) {
+    valueConfig.topNLabelField = values.topNLabelField;
+  } else {
     delete valueConfig.topNLabelField;
-    delete valueConfig.topNValueField;
-  } else {
-    delete valueConfig.topNScalarFields;
-    if (values.topNLabelField !== undefined) {
-      valueConfig.topNLabelField = values.topNLabelField;
-    } else {
-      delete valueConfig.topNLabelField;
-    }
-    if (values.topNValueField !== undefined) {
-      valueConfig.topNValueField = values.topNValueField;
-    } else {
-      delete valueConfig.topNValueField;
-    }
   }
-  if (values.barMode === 'absolute') {
-    valueConfig.barMode = 'absolute';
-    if (isFiniteNumber(values.barMax) && values.barMax > 0) {
-      valueConfig.barMax = values.barMax;
-    } else {
-      delete valueConfig.barMax;
-    }
+  if (values.topNValueField !== undefined) {
+    valueConfig.topNValueField = values.topNValueField;
   } else {
-    delete valueConfig.barMode;
-    delete valueConfig.barMax;
+    delete valueConfig.topNValueField;
   }
   return valueConfig;
 };
 
+const SAVED_CHART_FIELDS = [
+  'dimensionField',
+  'valueField',
+  'valueFields',
+  'seriesField',
+  'pieScalarFields',
+  'multiValueLabelField',
+  'multiValueValueField',
+  'descriptionField',
+  'eventTimeline',
+  'radar',
+  'cardList',
+  'sceneWidgetType',
+  'networkStatusTopology',
+  'relatedTopology',
+  'applicationTopology',
+  'application3DWall',
+  'room3D',
+  'appearance',
+  'compare',
+  'compareMode',
+  'valueMappings',
+] as const;
+
+const copySavedChartFields = (
+  valueConfig: Record<string, unknown>,
+  values: WidgetConfig,
+) => {
+  for (const key of SAVED_CHART_FIELDS) {
+    const value = values[key];
+    if (value == null) continue;
+    if (typeof value === 'string' && value.trim() === '') continue;
+    if (Array.isArray(value) && value.length === 0) continue;
+    valueConfig[key] = value;
+  }
+};
+
 /**
- * 从 ViewConfigFormValues 构建 valueConfig 对象，供图表/单值/表格节点使用。
+ * 从组件配置的提交结果构建 valueConfig。提交结果里已经有的字段映射要原样留下。
  * @param coerceDataSource 是否将 string 类型的 dataSource 转为 number（新增节点场景）
  */
 export const buildValueConfig = (
-  values: ViewConfigFormValues,
+  values: WidgetConfig,
   coerceDataSource = false,
 ): Record<string, unknown> => {
   const valueConfig: Record<string, unknown> = {
@@ -342,5 +350,14 @@ export const buildValueConfig = (
   if (values.interaction) {
     valueConfig.interaction = values.interaction;
   }
+  if (values.chartType === 'single' || values.chartType === 'gauge') {
+    if (values.scalarCalc) valueConfig.scalarCalc = values.scalarCalc;
+  }
+  copySavedChartFields(valueConfig, values);
+  if (values.chartType === 'line' || values.chartType === 'bar') {
+    for (const key of LINE_BAR_OVERLAY_KEYS) delete valueConfig[key];
+    Object.assign(valueConfig, persistLineBarOverlay(values));
+  }
+  applyChartDisplay(valueConfig, values);
   return valueConfig;
 };

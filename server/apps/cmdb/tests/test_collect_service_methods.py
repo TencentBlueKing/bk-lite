@@ -695,12 +695,15 @@ class TestScheduleAndMisc:
         on_commit.assert_called_once()
 
 
+@pytest.mark.django_db
 def test_exec_task_passes_execution_token_to_sync_collect_task(settings, mocker):
     settings.DEBUG = True
     called = {}
 
     class FakeTask:
         id = 7
+        pk = 7
+        sync_status = ""
         name = "manual"
         model_id = "host"
         exec_status = CollectRunStatusType.SUCCESS
@@ -738,10 +741,13 @@ def test_exec_task_passes_execution_token_to_sync_collect_task(settings, mocker)
     assert json.loads(response.content)["data"] == {"id": task.id, "execution_id": called["saved_task_id"]}
 
 
+@pytest.mark.django_db
 def test_exec_task_defers_celery_publish_until_transaction_commit(settings, mocker):
     settings.DEBUG = False
     task = fake_instance(
         id=7,
+        pk=7,
+        sync_status="",
         name="manual",
         model_id="host",
         exec_status=CollectRunStatusType.SUCCESS,

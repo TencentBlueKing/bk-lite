@@ -269,8 +269,22 @@ export class DataMapper {
         // 如果目标是数组(如 agents),包装成数组
         processedValue = to_api.array ? [templateResult] : templateResult;
       }
+      if (to_api.flag) {
+        processedValue = this.formatOptionalFlag(processedValue, to_api.flag);
+      }
     }
     return processedValue;
+  }
+
+  /**
+   * 可选命令行开关：有值才拼成 `--flag value`，留空写成空串，避免把空参数传给进程。
+   * 0 是有效值，不能当成未填写。
+   */
+  private static formatOptionalFlag(value: any, flag: string): string {
+    if (value === undefined || value === null) return '';
+    const text = String(value).trim();
+    if (!text) return '';
+    return `${flag} ${text}`;
   }
 
   /**
@@ -430,6 +444,12 @@ export class DataMapper {
         ) {
           fieldValue = String(fieldValue) + transform_on_create.suffix;
         }
+        if (transform_on_create?.flag) {
+          fieldValue = DataMapper.formatOptionalFlag(
+            fieldValue,
+            transform_on_create.flag
+          );
+        }
         if (fieldValue !== undefined && transform_on_create?.target_path) {
           // 如果字段有 transform_on_create.target_path 配置，设置到指定路径
           // 例如：username -> custom_headers.username
@@ -500,10 +520,14 @@ export class DataMapper {
           (n: any) => n?.value === firstNodeId || n?.id === firstNodeId
         )
         : undefined;
-      // 生成 instance_id：UUID 策略复用当前行稳定的 UUID key；
-      // 普通模板继续使用既有哈希编码。
+      // 脚本采集必须沿用已选实例的存储键，不能再按模板哈希出新实例。
+      const scriptCollect =
+        String(context.collect_type || '') === 'script' ||
+        String(row.collect_type || '') === 'script';
       let instance_id = row.instance_id;
-      if (!instance_id && context.instance_id) {
+      if (scriptCollect) {
+        instance_id = String(row.storage_instance_key || row.instance_id || '');
+      } else if (!instance_id && context.instance_id) {
         // form_fields（如 qcloud 的 username/region）在顶层表单，不在表格行；
         // 生成 instance_id 时需合并，否则 {{username}}/{{region}} 无法替换。
         const instanceValues = { ...processedFormData, ...row };
@@ -533,6 +557,8 @@ export class DataMapper {
         .filter(
           (fieldKey) =>
             fieldKey !== 'key' &&
+            fieldKey !== 'attach_instance_id' &&
+            fieldKey !== 'native_interval' &&
             !fieldKey.endsWith('_error') &&
             !fieldKey.endsWith('_warning')
         )
@@ -563,6 +589,9 @@ export class DataMapper {
           }
           : {}),
         instance_id,
+        ...(scriptCollect && instance_id
+          ? { storage_instance_key: instance_id }
+          : {}),
         node_ids: nodeIds,
         instance_type: context.instance_type,
         // NodeSerializer.Meta.fields 输出的是 ForeignKey 字段名 cloud_region
@@ -763,5 +792,35 @@ export class DataMapper {
     } else {
       current[lastPart] = value;
     }
+  }
+
+  /**
+   * 删除嵌套路径上的键。路径不存在时不创建中间对象。
+   */
+  static deleteNestedValue(obj: any, path: string): void {
+    if (!obj || !path) return;
+    const parts = path.split('.');
+    let current = obj;
+    for (let i = 0; i < parts.length - 1; i++) {
+      if (!current) return;
+      const part = parts[i];
+      const arrayMatch = part.match(/^(\w+)\[(\d+)\]$/);
+      if (arrayMatch) {
+        current = current[arrayMatch[1]]?.[parseInt(arrayMatch[2], 10)];
+      } else {
+        current = current[part];
+      }
+    }
+    if (!current) return;
+    const lastPart = parts[parts.length - 1];
+    const arrayMatch = lastPart.match(/^(\w+)\[(\d+)\]$/);
+    if (arrayMatch) {
+      const list = current[arrayMatch[1]];
+      if (Array.isArray(list)) {
+        delete list[parseInt(arrayMatch[2], 10)];
+      }
+      return;
+    }
+    delete current[lastPart];
   }
 }

@@ -1,4 +1,3 @@
-import json
 import os
 
 import numpy as np
@@ -11,6 +10,7 @@ from rest_framework.response import Response
 
 from apps.core.decorators.api_permission import HasPermission
 from apps.core.logger import mlops_logger as logger
+from apps.core.logger import safe_exception_info
 from apps.mlops.constants import DatasetReleaseStatus, MLflowRunStatus, TrainJobStatus
 from apps.mlops.filters.algorithm_config import AlgorithmConfigFilter
 from apps.mlops.filters.log_clustering import (
@@ -39,6 +39,7 @@ from apps.mlops.serializers.log_clustering import (
     LogClusteringTrainJobSerializer,
 )
 from apps.mlops.services import ConfigurationError, get_image_by_prefix, get_mlflow_tracking_uri, get_mlflow_train_config
+from apps.mlops.services.builtin_timeseries import builtin_predict_url, exclude_hidden_builtin
 from apps.mlops.utils import mlflow_service
 from apps.mlops.utils.group_scope import filter_queryset_by_parent_team
 from apps.mlops.utils.i18n import mlops_exception_message, mlops_message
@@ -47,6 +48,16 @@ from apps.mlops.utils.webhook_client import WebhookClient, WebhookConnectionErro
 from apps.mlops.views.base import BaseTrainJobViewSet, TeamModelViewSet
 from config.drf.pagination import CustomPageNumberPagination
 from config.drf.viewsets import ModelViewSet
+
+
+def reject_builtin_mutation(request, instance):
+    """内置记录不启停、不编辑、不删除，也不拿去查询 MLflow。"""
+    if getattr(instance, "is_builtin", False):
+        return Response(
+            {"error": mlops_message(request, "error.builtin_record_operation_rejected")},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    return None
 
 
 class LogClusteringDatasetViewSet(TeamModelViewSet):
@@ -88,6 +99,9 @@ class LogClusteringTrainJobViewSet(BaseTrainJobViewSet):
 
     MLFLOW_PREFIX = "LogClustering"  # MLflow 命名前缀
 
+    def get_queryset(self):
+        return exclude_hidden_builtin(super().get_queryset())
+
     @HasPermission("log_clustering-View")
     def list(self, request, *args, **kwargs):
         return super().list(request, *args, **kwargs)
@@ -98,6 +112,9 @@ class LogClusteringTrainJobViewSet(BaseTrainJobViewSet):
 
     @HasPermission("log_clustering-Delete")
     def destroy(self, request, *args, **kwargs):
+        denied = reject_builtin_mutation(request, self.get_object())
+        if denied is not None:
+            return denied
         return self.destroy_train_job_with_runtime_cleanup(request, *args, **kwargs)
 
     @HasPermission("log_clustering-Add")
@@ -106,6 +123,9 @@ class LogClusteringTrainJobViewSet(BaseTrainJobViewSet):
 
     @HasPermission("log_clustering-Edit")
     def update(self, request, *args, **kwargs):
+        denied = reject_builtin_mutation(request, self.get_object())
+        if denied is not None:
+            return denied
         return super().update(request, *args, **kwargs)
 
     @action(detail=True, methods=["post"], url_path="train")
@@ -118,6 +138,9 @@ class LogClusteringTrainJobViewSet(BaseTrainJobViewSet):
         previous_status = None
         try:
             train_job = self.get_object()
+            denied = reject_builtin_mutation(request, train_job)
+            if denied is not None:
+                return denied
 
             # 检查任务状态
             if train_job.status == TrainJobStatus.RUNNING:
@@ -239,6 +262,9 @@ class LogClusteringTrainJobViewSet(BaseTrainJobViewSet):
         """
         try:
             train_job = self.get_object()
+            denied = reject_builtin_mutation(request, train_job)
+            if denied is not None:
+                return denied
 
             # 检查任务状态
             if train_job.status != TrainJobStatus.RUNNING:
@@ -289,6 +315,9 @@ class LogClusteringTrainJobViewSet(BaseTrainJobViewSet):
             page, page_size, use_pagination = pagination
 
             train_job = self.get_object()
+            denied = reject_builtin_mutation(request, train_job)
+            if denied is not None:
+                return denied
 
             # 构造实验名称
             experiment_name = mlflow_service.build_experiment_name(
@@ -405,6 +434,9 @@ class LogClusteringTrainJobViewSet(BaseTrainJobViewSet):
     @action(detail=True, methods=["delete"], url_path="runs/(?P<run_id>[^/]+)")
     @HasPermission("log_clustering-Delete")
     def delete_run(self, request, pk=None, run_id=None):
+        denied = reject_builtin_mutation(request, self.get_object())
+        if denied is not None:
+            return denied
         return super().delete_run(request, pk=pk, run_id=run_id)
 
     @action(detail=True, methods=["get"], url_path="runs/(?P<run_id>[^/]+)/metrics_list")
@@ -417,6 +449,9 @@ class LogClusteringTrainJobViewSet(BaseTrainJobViewSet):
             train_job = self.get_authorized_object_or_none()
             if train_job is None:
                 return self.run_not_found_response(run_id)
+            denied = reject_builtin_mutation(request, train_job)
+            if denied is not None:
+                return denied
             if not self.train_job_has_run(train_job, run_id):
                 return self.run_not_found_response(run_id)
 
@@ -439,11 +474,17 @@ class LogClusteringTrainJobViewSet(BaseTrainJobViewSet):
     )
     @HasPermission("log_clustering-View")
     def get_metric_data(self, request, pk=None, run_id: str = "", metric_name: str = ""):
+        denied = reject_builtin_mutation(request, self.get_object())
+        if denied is not None:
+            return denied
         return super().get_metric_data(request, pk=pk, run_id=run_id, metric_name=metric_name)
 
     @action(detail=True, methods=["get"], url_path="runs/(?P<run_id>[^/]+)/run_params")
     @HasPermission("log_clustering-View")
     def get_run_params(self, request, pk=None, run_id: str = ""):
+        denied = reject_builtin_mutation(request, self.get_object())
+        if denied is not None:
+            return denied
         return super().get_run_params(request, pk=pk, run_id=run_id)
 
     @action(detail=True, methods=["get"], url_path="model_versions")
@@ -454,6 +495,9 @@ class LogClusteringTrainJobViewSet(BaseTrainJobViewSet):
         """
         try:
             train_job = self.get_object()
+            denied = reject_builtin_mutation(request, train_job)
+            if denied is not None:
+                return denied
 
             # 构造模型名称
             model_name = mlflow_service.build_model_name(
@@ -496,6 +540,9 @@ class LogClusteringTrainJobViewSet(BaseTrainJobViewSet):
             train_job = self.get_authorized_object_or_none()
             if train_job is None:
                 return self.run_not_found_response(run_id)
+            denied = reject_builtin_mutation(request, train_job)
+            if denied is not None:
+                return denied
             if not self.train_job_has_run(train_job, run_id):
                 return self.run_not_found_response(run_id)
 
@@ -674,6 +721,142 @@ class LogClusteringTrainDataViewSet(ModelViewSet):
         return super().update(request, *args, **kwargs)
 
 
+def execute_log_clustering_predict(serving, data, config, message):
+    """把日志行交给聚类容器。HTTP 动作和 NATS 都走这里，容器体只在这里组装。"""
+    predict_url = ""
+    try:
+        if not data:
+            return {"error": message("error.predict_input_required", field="data")}, status.HTTP_400_BAD_REQUEST
+
+        if not isinstance(data, list):
+            return (
+                {"error": message("error.predict_input_must_be_array", field="data")},
+                status.HTTP_400_BAD_REQUEST,
+            )
+
+        max_batch_size = int(os.getenv("MLOPS_PREDICT_MAX_BATCH_SIZE", "10000"))
+        if len(data) > max_batch_size:
+            return (
+                {"error": message("error.predict_batch_limit_exceeded", limit=max_batch_size, count=len(data))},
+                status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            )
+
+        try:
+            if serving.is_builtin:
+                predict_url = builtin_predict_url(serving.train_job.algorithm)
+            else:
+                predict_url = build_predict_url(
+                    serving_id=f"LogClustering_Serving_{serving.id}",
+                    container_info=serving.container_info,
+                )
+        except ValueError as error:
+            return {"error": message(str(error))}, status.HTTP_400_BAD_REQUEST
+
+        request_body = {"data": data}
+        if config is not None:
+            request_body["config"] = config
+        # BentoML 1.4 把 pydantic 参数包进同名字段。服务签名是
+        # predict(request: LogClusterRequest)，上游体必须是 {"request": {...}}。
+        payload = {"request": request_body}
+
+        response = requests.post(
+            predict_url,
+            json=payload,
+            timeout=60,
+            headers={"Content-Type": "application/json"},
+        )
+
+        if response.status_code == 200:
+            result = response.json()
+
+            if result.get("success") is False:
+                error_info = result.get("error") or {}
+                error_code = error_info.get("code", "UNKNOWN")
+                error_message = error_info.get("message") or message("error.prediction_failed")
+                logged_code = (
+                    error_code
+                    if isinstance(error_code, str) and len(error_code) <= 64 and "\n" not in error_code and "\r" not in error_code
+                    else "unrecognized"
+                )
+
+                logger.error(
+                    "event=log_clustering_predict_upstream_rejected serving_id=%s failed_stage=%s error_type=%s error_code=%s",
+                    serving.id,
+                    "upstream",
+                    "rejected",
+                    logged_code,
+                )
+                return (
+                    {
+                        "error": error_message,
+                        "error_code": error_code,
+                        "details": error_info.get("details"),
+                    },
+                    status.HTTP_400_BAD_REQUEST,
+                )
+            return result, status.HTTP_200_OK
+
+        error_msg = message("error.serving_prediction_service_error", status_code=response.status_code)
+        logger.error(
+            "event=log_clustering_predict_upstream_http_error serving_id=%s failed_stage=%s error_type=%s status_code=%s",
+            serving.id,
+            "upstream",
+            "http_error",
+            response.status_code,
+        )
+        return (
+            {"error": error_msg, "detail": response.text},
+            map_predict_upstream_status(response.status_code),
+        )
+
+    except requests.exceptions.Timeout:
+        logger.error(
+            "event=log_clustering_predict_timeout serving_id=%s failed_stage=%s error_type=%s",
+            serving.id,
+            "upstream",
+            "timeout",
+        )
+        return (
+            {"error": message("error.serving_prediction_timeout_exceeded", seconds=60)},
+            status.HTTP_504_GATEWAY_TIMEOUT,
+        )
+    except requests.exceptions.ConnectionError as error:
+        logger.error(
+            "event=log_clustering_predict_connection_failed serving_id=%s failed_stage=%s error_type=%s",
+            serving.id,
+            "upstream",
+            type(error).__name__,
+        )
+        return (
+            {"error": message("error.serving_prediction_connection_failed", detail=str(error))},
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+        )
+    except requests.exceptions.RequestException as error:
+        logger.error(
+            "event=log_clustering_predict_request_failed serving_id=%s failed_stage=%s error_type=%s",
+            serving.id,
+            "upstream",
+            type(error).__name__,
+            exc_info=safe_exception_info(error),
+        )
+        return (
+            {"error": message("error.serving_prediction_request_failed", detail=str(error))},
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
+        )
+    except Exception as error:
+        logger.error(
+            "event=log_clustering_predict_failed serving_id=%s failed_stage=%s error_type=%s",
+            serving.id,
+            "upstream",
+            type(error).__name__,
+            exc_info=safe_exception_info(error),
+        )
+        return (
+            {"error": message("error.serving_prediction_failed", detail=str(error))},
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
+        )
+
+
 class LogClusteringServingViewSet(TeamModelViewSet):
     queryset = LogClusteringServing.objects.select_related("train_job", "train_job__dataset_version", "train_job__dataset_version__dataset").all()
     serializer_class = LogClusteringServingSerializer
@@ -683,6 +866,9 @@ class LogClusteringServingViewSet(TeamModelViewSet):
     permission_key = "serving.log_clustering_serving"
 
     MLFLOW_PREFIX = "LogClustering"  # MLflow 命名前缀
+
+    def get_queryset(self):
+        return exclude_hidden_builtin(super().get_queryset())
 
     @HasPermission("log_clustering-View")
     def list(self, request, *args, **kwargs):
@@ -694,6 +880,10 @@ class LogClusteringServingViewSet(TeamModelViewSet):
         else:
             servings = response.data
 
+        if not servings:
+            return response
+
+        servings = [serving_data for serving_data in servings if not serving_data.get("is_builtin")]
         if not servings:
             return response
 
@@ -752,6 +942,8 @@ class LogClusteringServingViewSet(TeamModelViewSet):
     def retrieve(self, request, *args, **kwargs):
         """详情查询，实时同步容器状态"""
         response = super().retrieve(request, *args, **kwargs)
+        if response.data.get("is_builtin"):
+            return response
 
         serving_id = f"LogClustering_Serving_{response.data['id']}"
 
@@ -788,6 +980,9 @@ class LogClusteringServingViewSet(TeamModelViewSet):
 
     @HasPermission("log_clustering-Delete")
     def destroy(self, request, *args, **kwargs):
+        denied = reject_builtin_mutation(request, self.get_object())
+        if denied is not None:
+            return denied
         return self.destroy_serving_with_runtime_cleanup(request, *args, **kwargs)
 
     @HasPermission("log_clustering-Add")
@@ -823,9 +1018,7 @@ class LogClusteringServingViewSet(TeamModelViewSet):
                 }
                 serving.save(update_fields=["container_info"])
                 response.data["container_info"] = serving.container_info
-                response.data["message"] = mlops_message(
-                        request, "message.serving_created_start_failed", detail=mlops_exception_message(request, e)
-                    )
+                response.data["message"] = mlops_message(request, "message.serving_created_start_failed", detail=mlops_exception_message(request, e))
                 return response
 
             # 构建 serving ID
@@ -906,6 +1099,10 @@ class LogClusteringServingViewSet(TeamModelViewSet):
         更新 serving 配置，自动检测并重启容器
         """
         instance = self.get_object()
+        if not (instance.is_builtin and set(request.data.keys()) == {"team"}):
+            denied = reject_builtin_mutation(request, instance)
+            if denied is not None:
+                return denied
 
         # 保存旧值用于判断变更
         old_port = instance.port
@@ -1006,6 +1203,9 @@ class LogClusteringServingViewSet(TeamModelViewSet):
         """
         try:
             serving = self.get_object()
+            denied = reject_builtin_mutation(request, serving)
+            if denied is not None:
+                return denied
 
             mlflow_tracking_uri = get_mlflow_tracking_uri()
             if not mlflow_tracking_uri:
@@ -1107,6 +1307,9 @@ class LogClusteringServingViewSet(TeamModelViewSet):
         """
         try:
             serving = self.get_object()
+            denied = reject_builtin_mutation(request, serving)
+            if denied is not None:
+                return denied
 
             serving_id = f"LogClustering_Serving_{serving.id}"
 
@@ -1138,6 +1341,9 @@ class LogClusteringServingViewSet(TeamModelViewSet):
         """
         try:
             serving = self.get_object()
+            denied = reject_builtin_mutation(request, serving)
+            if denied is not None:
+                return denied
 
             serving_id = f"LogClustering_Serving_{serving.id}"
 
@@ -1179,99 +1385,14 @@ class LogClusteringServingViewSet(TeamModelViewSet):
             data: 日志原始文本列表，list[str]，例如 ["log line 1", "log line 2"]
             config: 可选推理配置参数（dict）
         """
-        try:
-            serving = self.get_object()
-
-            data = request.data.get("data")
-            config = request.data.get("config")
-
-            if not data:
-                return Response({"error": mlops_message(request, "error.predict_input_required", field="data")}, status=status.HTTP_400_BAD_REQUEST)
-
-            if not isinstance(data, list):
-                return Response(
-                    {"error": mlops_message(request, "error.predict_input_must_be_array", field="data")}, status=status.HTTP_400_BAD_REQUEST
-                )
-
-            max_batch_size = int(os.getenv("MLOPS_PREDICT_MAX_BATCH_SIZE", "10000"))
-            if len(data) > max_batch_size:
-                return Response(
-                    {"error": mlops_message(request, "error.predict_batch_limit_exceeded", limit=max_batch_size, count=len(data))},
-                    status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-                )
-
-            try:
-                predict_url = build_predict_url(
-                    serving_id=f"LogClustering_Serving_{serving.id}",
-                    container_info=serving.container_info,
-                )
-            except ValueError as e:
-                return Response(
-                    {"error": mlops_message(request, str(e))},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-
-            payload = {"data": data}
-            if config is not None:
-                payload["config"] = config
-
-            response = requests.post(
-                predict_url,
-                json=payload,
-                timeout=60,
-                headers={"Content-Type": "application/json"},
-            )
-
-            if response.status_code == 200:
-                result = response.json()
-
-                if result.get("success") is False:
-                    error_info = result.get("error") or {}
-                    error_code = error_info.get("code", "UNKNOWN")
-                    error_message = error_info.get("message") or mlops_message(request, "error.prediction_failed")
-
-                    logger.error(f"预测服务返回失败: serving_id={serving.id}, code={error_code}, message={error_message}")
-                    return Response(
-                        {
-                            "error": error_message,
-                            "error_code": error_code,
-                            "details": error_info.get("details"),
-                        },
-                        status=status.HTTP_400_BAD_REQUEST,
-                    )
-                return Response(result)
-            else:
-                error_msg = mlops_message(request, "error.serving_prediction_service_error", status_code=response.status_code)
-                logger.error(f"{error_msg}, serving_id={serving.id}")
-                return Response(
-                    {"error": error_msg, "detail": response.text},
-                    status=map_predict_upstream_status(response.status_code),
-                )
-
-        except requests.exceptions.Timeout:
-            logger.error(f"预测超时: serving_id={serving.id}, url={predict_url}")
-            return Response(
-                {"error": mlops_message(request, "error.serving_prediction_timeout_exceeded", seconds=60)},
-                status=status.HTTP_504_GATEWAY_TIMEOUT,
-            )
-        except requests.exceptions.ConnectionError as e:
-            logger.error(f"预测连接失败: serving_id={serving.id}, url={predict_url}, error={e}")
-            return Response(
-                {"error": mlops_message(request, "error.serving_prediction_connection_failed", detail=str(e))},
-                status=status.HTTP_503_SERVICE_UNAVAILABLE,
-            )
-        except requests.exceptions.RequestException as e:
-            logger.error(f"预测请求异常: serving_id={serving.id}, error={e}", exc_info=True)
-            return Response(
-                {"error": mlops_message(request, "error.serving_prediction_request_failed", detail=str(e))},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            )
-        except Exception as e:
-            logger.error(f"预测失败: serving_id={serving.id}, error={str(e)}", exc_info=True)
-            return Response(
-                {"error": mlops_message(request, "error.serving_prediction_failed", detail=str(e))},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            )
+        serving = self.get_object()
+        body, http_status = execute_log_clustering_predict(
+            serving,
+            request.data.get("data"),
+            request.data.get("config"),
+            lambda key, **values: mlops_message(request, key, **values),
+        )
+        return Response(body, status=http_status)
 
     def _resolve_model_uri(self, serving):
         """

@@ -35,8 +35,8 @@ class TestProtectedDeleteResponse:
 
     def test_loader提供信息时优先(self):
         err = SimpleNamespace(protected_objects=[1])
-        loader = SimpleNamespace(get=lambda key: "占用中 {count} 个" if key == "error.vendor_in_use" else None)
-        resp = protected_delete_response(loader, err, message_key="error.vendor_in_use")
+        loader = SimpleNamespace(get=lambda key: "占用中 {count} 个" if key == "error.custom_in_use" else None)
+        resp = protected_delete_response(loader, err, message_key="error.custom_in_use")
         assert _body(resp)["message"] == "占用中 1 个"
 
     def test_protected_objects缺失按0(self):

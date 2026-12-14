@@ -5,6 +5,7 @@ import {
   SegmentedItem,
   UnitListItem
 } from '@/app/monitor/types';
+import { SCHEDULE_UNIT_MAP } from '@/app/monitor/constants/event';
 import { isStringArray } from '@/app/monitor/utils/common';
 import { getMonitorUnitSelectLabel } from '@/app/monitor/components/monitor-shared/unit-label';
 import { MetricExpressionMode } from './formulaExpressionUtils';
@@ -747,10 +748,27 @@ export const policyPeriodToSeconds = (
   if (value == null || !Number.isFinite(value) || value <= 0) {
     return null;
   }
+  if (type === 'sec') return value;
   if (type === 'min') return value * 60;
   if (type === 'hour') return value * 3600;
   if (type === 'day') return value * 86400;
   return null;
+};
+
+/** 换单位后数字超出该单位范围就清空，不自动改成下限。 */
+export const scheduleNumberForUnit = (
+  value: number | null | undefined,
+  unit: string
+): number | null => {
+  if (typeof value !== 'number' || !Number.isInteger(value)) {
+    return null;
+  }
+  const min = SCHEDULE_UNIT_MAP[`${unit}Min`];
+  const max = SCHEDULE_UNIT_MAP[`${unit}Max`];
+  if (typeof min !== 'number' || typeof max !== 'number' || value < min || value > max) {
+    return null;
+  }
+  return value;
 };
 
 export const compareSpanSpec = (
@@ -1712,16 +1730,57 @@ export const shouldDrawPreviewThreshold = ({
   );
 };
 
+export interface MetricSelectOption {
+  displayLabel: string;
+  name: string;
+  value: string;
+}
+
+/** 策略指标下拉叶子：选中框用展示名，value 与 name 都保持 metric.name。 */
 export const buildMetricSelectOption = (
   metric: MetricItem,
   unitList: UnitListItem[]
-): { label: string; value: string } => {
+): MetricSelectOption => {
   const displayName = metric.display_name || metric.name;
   const displayUnit = resolveMetricDisplayUnit(metric.unit, unitList);
+  const displayLabel = displayUnit
+    ? `${displayName}（${displayUnit}）`
+    : displayName;
   return {
-    label: displayUnit ? `${displayName}（${displayUnit}）` : displayName,
+    displayLabel,
+    name: metric.name,
     value: metric.name
   };
+};
+
+const metricSelectSearchText = (value: unknown): string =>
+  typeof value === 'string' ? value.toLowerCase() : '';
+
+/**
+ * 叶子按展示名或 metric.name 做忽略大小写的子串匹配。
+ * 带 options 的分组返回 false，避免分组名命中后 Ant Design 留下全部子项。
+ */
+export const metricSelectOptionMatches = (
+  option:
+    | {
+        displayLabel?: unknown;
+        name?: unknown;
+        options?: unknown;
+      }
+    | undefined,
+  input: string
+): boolean => {
+  if (!option || Array.isArray(option.options)) {
+    return false;
+  }
+  const query = input.trim().toLowerCase();
+  if (!query) {
+    return true;
+  }
+  return (
+    metricSelectSearchText(option.displayLabel).includes(query) ||
+    metricSelectSearchText(option.name).includes(query)
+  );
 };
 
 // 现有 page.tsx 的 filterInvalidUnit 逻辑上提到 utils(行为完全一致,签名兼容)

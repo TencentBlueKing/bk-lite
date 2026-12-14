@@ -1,6 +1,8 @@
 from django.shortcuts import get_object_or_404
 from rest_framework.exceptions import PermissionDenied
 
+from apps.base.models import User as AuthUser
+from apps.core.utils.platform_scope import bypasses_write_guard, has_unrestricted_org_scope
 from apps.opspilot.models import WikiKnowledgeBase
 
 
@@ -20,13 +22,35 @@ def _normalized_team_ids(values):
     return normalized
 
 
+def user_can_operate_knowledge_base(user, knowledge_base) -> bool:
+    """超级管理员，或 group_list 与这个库的管理组织有交集。只看这一个库。"""
+    if _is_superuser(user) or bypasses_write_guard(user, "opspilot"):
+        return True
+    return bool(_normalized_team_ids(getattr(user, "group_list", None)) & _normalized_team_ids(getattr(knowledge_base, "team", None)))
+
+
+def _is_superuser(user) -> bool:
+    if getattr(user, "is_superuser", False):
+        return True
+    # 系统用户表没有 is_superuser。同一个用户名和域的登录账号才有。
+    meta = getattr(user, "_meta", None)
+    fields = getattr(meta, "concrete_fields", None)
+    if fields is None or any(field.name == "is_superuser" for field in fields):
+        return False
+    username = str(getattr(user, "username", "") or "").strip()
+    domain = str(getattr(user, "domain", "") or "").strip()
+    if not username or not domain:
+        return False
+    return AuthUser.objects.filter(username=username, domain=domain, is_superuser=True).exists()
+
+
 def accessible_wiki_knowledge_base_ids(user):
     """Return accessible KB ids without backend-specific JSON lookups.
 
     ``None`` means unrestricted (superuser). A normal user with no valid groups
     receives an empty set, so permission data always fails closed.
     """
-    if getattr(user, "is_superuser", False):
+    if getattr(user, "is_superuser", False) or has_unrestricted_org_scope(user, "opspilot"):
         return None
     user_group_ids = _normalized_team_ids(getattr(user, "group_list", []) or [])
     if not user_group_ids:
@@ -126,7 +150,7 @@ class WikiTeamScopeMixin:
         )
 
     def validate_team_assignment(self, team):
-        if getattr(self.request.user, "is_superuser", False):
+        if getattr(self.request.user, "is_superuser", False) or bypasses_write_guard(self.request.user, "opspilot"):
             return
         requested_team_ids = _normalized_team_ids(team)
         user_group_ids = _normalized_team_ids(getattr(self.request.user, "group_list", []) or [])

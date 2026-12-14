@@ -101,7 +101,7 @@ vi.mock('@ant-design/icons', () => {
     FullscreenExitOutlined: Icon,
     FullscreenOutlined: Icon,
     LoadingOutlined: Icon,
-    PictureOutlined: Icon,
+    PaperClipOutlined: Icon,
     RightOutlined: Icon,
     SendOutlined: Icon,
   };

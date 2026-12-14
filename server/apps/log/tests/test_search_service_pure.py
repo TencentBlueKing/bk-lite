@@ -1,14 +1,12 @@
-import pydantic.root_model  # noqa
-
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
+import pydantic.root_model  # noqa
 import pytest
 
 from apps.core.utils.time_util import format_rfc3339_utc
 from apps.log.services.search import SearchService
 from apps.log.utils.log_group import LogGroupQueryBuilder
-
 
 pytestmark = pytest.mark.unit
 
@@ -303,9 +301,7 @@ def test_all_field_names_hides_victoria_logs_message_field(mocker):
 def test_all_field_names_hides_beat_timestamp_field(mocker):
     mocker.patch("apps.log.services.search.LogGroupQueryBuilder.build_query_with_groups", return_value=("FQ", []))
     vm = mocker.patch("apps.log.services.search.VictoriaMetricsAPI").return_value
-    vm.all_field_names.return_value = {
-        "values": [{"value": "@timestamp"}, {"value": "_stream_id"}, {"value": "timestamp"}, {"value": "host"}]
-    }
+    vm.all_field_names.return_value = {"values": [{"value": "@timestamp"}, {"value": "_stream_id"}, {"value": "timestamp"}, {"value": "host"}]}
 
     assert SearchService.all_field_names("q", WINDOW_START, WINDOW_END) == ["host", "timestamp"]
 
@@ -367,6 +363,16 @@ def test_search_hits_maps_logical_message_field(mocker):
     SearchService.search_hits("q", WINDOW_START, WINDOW_END, "message")
 
     vm.hits.assert_called_once_with("FQ", WINDOW_START, WINDOW_END, "_msg", 5, "5m")
+
+
+def test_search_hits_without_field_requests_totals_only(mocker):
+    mocker.patch("apps.log.services.search.LogGroupQueryBuilder.build_query_with_groups", return_value=("FQ", []))
+    vm = mocker.patch("apps.log.services.search.VictoriaMetricsAPI").return_value
+    vm.hits.return_value = {"hits": []}
+
+    SearchService.search_hits("q", WINDOW_START, WINDOW_END, "")
+
+    vm.hits.assert_called_once_with("FQ", WINDOW_START, WINDOW_END, "", 5, "5m")
 
 
 # ----------------------- top_stats -----------------------

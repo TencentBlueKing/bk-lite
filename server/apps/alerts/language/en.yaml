@@ -1,5 +1,6 @@
 error:
   source_names_must_be_json_array: "Integration sources must be a JSON array of names"
+  resource_names_must_be_json_array: "Alert objects must be a JSON array of at most 50 strings, each at most 128 characters"
   push_source_ids_must_be_json_array: "Monitor sources must be a JSON array of strings"
   team_outside_authorized_scope: "team must be within the currently authorized teams"
   action_config_must_be_object: "action_config must be an object"
@@ -80,6 +81,10 @@ error:
   impact_topology_not_purchased: "CMDB is not purchased, so impact relationships cannot be shown."
   impact_topology_unavailable: "Configuration relationships are temporarily unavailable."
   impact_topology_inst_uuids_invalid: "inst_uuids must be a list."
+  impact_topology_context_unavailable: "Application ownership is temporarily unavailable. Object relationships can still be viewed."
+  impact_topology_alerts_unavailable: "Alert status is temporarily unavailable."
+  impact_topology_page_invalid: "The page number is invalid."
+  impact_topology_node_missing: "This object is not on the current impact topology."
   incident_update_author_or_collaborator: "Only the owner or a collaborator can post an update"
   incident_update_target_missing: "The update you are replying to does not exist"
   incident_update_author_edit: "Only the author can edit this update"

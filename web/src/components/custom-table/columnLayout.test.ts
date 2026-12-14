@@ -68,6 +68,23 @@ describe('resolveColumnLayout fill width', () => {
     expect((layout.widths as number[]).reduce((sum, width) => sum + width, 0)).toBe(800);
   });
 
+  it('keeps lockWidth columns at their declared width and gives the spare space to the flexible column', () => {
+    const layout = resolveColumnLayout({
+      autoScrollX: true,
+      columns: [
+        { key: 'name', width: 180 },
+        { key: 'template', width: 220, lockWidth: true },
+        { key: 'node', width: 148, lockWidth: true },
+        { key: 'action', width: 280, fixed: 'right' },
+      ],
+      columnWidths: {},
+      containerWidth: 1200,
+    });
+
+    expect(layout.scrollX).toBeUndefined();
+    expect(layout.widths).toEqual([552, 220, 148, 280]);
+  });
+
   it('leaves room for a selection column when reserved width is set', () => {
     const layout = resolveColumnLayout({
       autoScrollX: true,

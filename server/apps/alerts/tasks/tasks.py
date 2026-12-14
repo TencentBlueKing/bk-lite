@@ -152,6 +152,17 @@ def event_aggregation_alert():
         cache.delete(AGGREGATION_LOCK_KEY)
 
 
+@shared_task(max_retries=0)
+def close_source_alerts_from_alert_center(alert_id, operator=""):
+    """告警中心人工关闭后回写关闭监控 / 日志领域告警。
+
+    不重试：源侧 handler 对已关闭 ID 幂等，重试不会改变结果，只会放大抖动。
+    """
+    from apps.alerts.service.source_close_hook import close_source_alerts
+
+    return close_source_alerts(alert_id, operator)
+
+
 @shared_task
 def beat_close_alert():
     """
@@ -172,6 +183,24 @@ def beat_close_alert():
         logger.error("[AlertTask] 告警自动关闭定时任务执行失败: %s", e, exc_info=True)
         raise
     logger.info("[AlertTask] == beat close alert task end ==")
+
+
+SHIELD_REPLAY_LOCK_KEY = "alerts:shield_replay:beat:lock"
+SHIELD_REPLAY_LOCK_TIMEOUT = 60 * 10
+
+
+@shared_task
+def beat_replay_monitor_shield_events():
+    """屏蔽窗口结束后，重放仍未恢复的监控源事件。"""
+    if not cache.add(SHIELD_REPLAY_LOCK_KEY, "1", SHIELD_REPLAY_LOCK_TIMEOUT):
+        logger.warning("[AlertTask] shield_replay_lock_skip key=%s", SHIELD_REPLAY_LOCK_KEY)
+        return
+    try:
+        from apps.alerts.common.shield_replay import replay_settled_monitor_shields
+
+        return replay_settled_monitor_shields()
+    finally:
+        cache.delete(SHIELD_REPLAY_LOCK_KEY)
 
 
 @shared_task

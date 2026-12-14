@@ -93,13 +93,19 @@ func NewTracerProvider(ctx context.Context) (*sdktrace.TracerProvider, error) {
 }
 GO
 cat <<'GO'
-审阅 telemetry/otel.go.example 后将其改名为 telemetry/otel.go，并在 main 中加入：
+审阅 telemetry/otel.go.example 后将其改名为 telemetry/otel.go。在 main 所在文件的 import 里加入：
+
+import "go.opentelemetry.io/otel"
+import "go.opentelemetry.io/otel/propagation"
+
+在 main 中加入：
 
 tracerProvider, err := telemetry.NewTracerProvider(context.Background())
 if err != nil {
     log.Fatal(err)
 }
 otel.SetTracerProvider(tracerProvider)
+otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator(propagation.TraceContext{}, propagation.Baggage{}))
 defer tracerProvider.Shutdown(context.Background())
 
 net/http 入口要包一层 otelhttp，否则没有入口 Span：
@@ -200,6 +206,7 @@ cat <<'CPP'
 审阅 telemetry/otel.cpp.example 后复制为 telemetry/otel.cpp，再对着 .otel-cpp-sdk/prefix 编译。
 编译需要系统的 libcurl 头文件和库。不要直接编译 .example 文件。
 示例通过 OTELResourceDetector 读取 OTEL_RESOURCE_ATTRIBUTES。启动时保留上面的环境变量，并把 prefix/lib 放进 LD_LIBRARY_PATH。
+要接续浏览器的调用链，需要在 HTTP 入口用该 SDK 的标准接口从请求头提取上下文。
 CPP"""
 
 _ERLANG_SDK_GUIDE = """# Erlang/Elixir 无通用零代码探针；下面生成示例，不会覆盖应用源码。
@@ -306,6 +313,7 @@ application:ensure_all_started(opentelemetry),
 otel_entry:start(),
 otel_tracer_provider:force_flush().
 force_flush 返回后，批处理器仍在异步导出。短命进程要再留一段运行时间，等导出完成再退出。
+要接续浏览器的调用链，需要在 HTTP 入口用该 SDK 的标准接口从请求头提取上下文。
 ERL"""
 
 _SWIFT_SDK_GUIDE = """# Swift 无通用零代码探针；下面生成 Swift Package Manager 示例，不会覆盖应用源码。
@@ -367,6 +375,7 @@ cat <<'SWIFT'
 把 main.swift 放进可执行 target 后，对着本地 path 编译。
 启动进程时保留上面的 OTEL_* 环境变量。没有 main.swift 里的入口 Span，进程不会上报调用链。
 依赖只使用本地 path，不要改成远端包地址。
+要接续浏览器的调用链，需要在 HTTP 入口用该 SDK 的标准接口从请求头提取上下文。
 SWIFT"""
 
 

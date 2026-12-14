@@ -7,7 +7,7 @@ from unittest.mock import patch
 import pytest
 from rest_framework.test import APIClient, APIRequestFactory, force_authenticate
 
-from apps.system_mgmt.models import Channel, UserLoginLog
+from apps.system_mgmt.models import Channel, OperationLog, UserLoginLog
 from apps.system_mgmt.models.channel import ChannelChoices
 from apps.system_mgmt.viewset.user_login_log_viewset import UserLoginLogViewSet
 
@@ -19,6 +19,9 @@ V = "/api/v1/system_mgmt"
 @pytest.fixture
 def super_client(db):
     from apps.base.models import User as BaseUser
+    from apps.system_mgmt.models import Group
+
+    Group.objects.get_or_create(id=1, defaults={"name": "Default", "parent_id": 0, "is_builtin": True})
 
     admin = BaseUser.objects.create_user(
         username="chadmin",
@@ -28,6 +31,7 @@ def super_client(db):
         email="chadmin@x.com",
     )
     admin.is_superuser = True
+    admin.permission = {"system-manager": {"audit_log-View"}}
     admin.save()
     # test_send 读取 request.user.display_name；base.User 无该字段，补内存属性
     admin.display_name = "Admin"
@@ -59,6 +63,19 @@ def test_channel_create_and_retrieve(super_client):
     assert retr.status_code == 200
     # CustomRenderer 包裹为 {result, code, message, data}
     assert retr.json()["data"]["name"] == "newchan"
+
+
+def test_channel_create_writes_operation_log_as_system_manager(super_client):
+    create = super_client.post(
+        f"{V}/channel/",
+        {"name": "audit-chan", "channel_type": ChannelChoices.EMAIL, "config": {}, "description": "d", "team": [1]},
+        format="json",
+    )
+    assert create.status_code in (200, 201)
+    log = OperationLog.objects.get(target_name="audit-chan")
+    assert log.app == "system-manager"
+    assert log.action_type == "create"
+    assert log.target_type == "channel"
 
 
 def test_channel_update_settings(super_client):
@@ -149,6 +166,7 @@ def test_channel_test_send_wecom_bot(super_client):
     assert resp.status_code == 200
     assert resp.json()["result"] is True
     m_send.assert_called_once()
+    assert m_send.call_args.args[2] == ["Admin"]
 
 
 def test_channel_test_send_wecom_bot_failure(super_client):
@@ -184,8 +202,9 @@ def test_channel_test_send_whitelist_failure_has_action_contract(super_client):
     assert body["data"]["action_label"] == "Open Network Allowlist"
 
 
-def test_channel_update_opspilot_managed_readonly(super_client):
-    ch = Channel.objects.create(name="nats", channel_type=ChannelChoices.NATS, config={"source": "opspilot"}, description="d", team=[1])
+@pytest.mark.parametrize("source", ["opspilot", "workflow"])
+def test_channel_update_managed_readonly(super_client, source):
+    ch = Channel.objects.create(name="nats", channel_type=ChannelChoices.NATS, config={"source": source}, description="d", team=[1])
     resp = super_client.put(
         f"{V}/channel/{ch.id}/",
         {"name": "nats", "channel_type": ChannelChoices.NATS, "config": {"source": "opspilot"}, "description": "d", "team": [1]},
@@ -199,7 +218,7 @@ def test_channel_update_opspilot_managed_readonly(super_client):
 # ---------------------------------------------------------------------------
 def test_user_login_log_list(super_client):
     resp = super_client.get(f"{V}/user_login_log/")
-    assert resp.status_code == 200
+    assert resp.status_code == 200, resp.json()
 
 
 def test_user_login_log_statistics(super_client):
@@ -248,3 +267,48 @@ def test_user_login_log_export_excel_rejects_invalid_filters(super_client):
     assert response.data["message"] == "Invalid filter parameters"
     assert list(response.data["errors"]) == ["login_time_start"]
     assert [str(error) for error in response.data["errors"]["login_time_start"]] == ["Enter a valid date/time."]
+
+
+def test_cloud_test_send_uses_the_saved_channel_and_current_user_phone(super_client):
+    from apps.system_mgmt.models import User as SysUser
+
+    SysUser.objects.create(
+        username="chadmin",
+        display_name="管理员",
+        email="chadmin@example.com",
+        phone="13800138000",
+        password="x",
+        domain="domain.com",
+    )
+    channel = Channel.objects.create(
+        name="短信",
+        channel_type=ChannelChoices.SMS,
+        description="告警短信",
+        team=[1],
+        config={"provider": "tencent", "secret_key": "stored-secret"},
+    )
+
+    with patch(
+        "apps.system_mgmt.viewset.channel_viewset.send_cloud_notification", return_value={"result": True, "message": "success", "recipients": []}
+    ) as send:
+        response = super_client.post(
+            f"{V}/channel/test_send/",
+            {
+                "channel_id": channel.id,
+                "channel_type": ChannelChoices.SMS,
+                "title": "请求里的标题不会被使用",
+                "content": "请求里的正文不会被使用",
+                "config": {"secret_key": "******mask"},
+            },
+            format="json",
+        )
+
+    assert response.status_code == 200
+    assert response.data["result"] is True
+    saved, title, content, receivers = send.call_args.args
+    assert saved.id == channel.id
+    assert saved.config["secret_key"] == "stored-secret"
+    assert title == "[短信] Test Message"
+    assert content == "This is a test message from channel '短信'. Receiver: 管理员"
+    assert receivers == [SysUser.objects.get(username="chadmin").id]
+    assert send.call_args.kwargs["template_params"] is None

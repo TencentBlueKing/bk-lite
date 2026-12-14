@@ -12,8 +12,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from django.db import DataError
-from django.db import connection
+from django.db import DataError, connection
 from django.db.migrations.executor import MigrationExecutor
 
 from apps.core.exceptions.base_app_exception import BaseAppException
@@ -224,12 +223,10 @@ def test_controller_task_password_storage_round_trips_supported_passwords(operat
 
 
 @pytest.mark.django_db(transaction=True)
-def test_password_migration_preserves_legacy_and_oversized_data_across_state_rollback():
+def test_password_migration_preserves_legacy_and_oversized_data_across_state_rollback(restore_node_migrations):
     executor = MigrationExecutor(connection)
     executor.migrate([("node_mgmt", "0042_controllertasknode_connectivity_observation")])
-    legacy_apps = executor.loader.project_state(
-        [("node_mgmt", "0042_controllertasknode_connectivity_observation")]
-    ).apps
+    legacy_apps = executor.loader.project_state([("node_mgmt", "0042_controllertasknode_connectivity_observation")]).apps
     legacy_region = legacy_apps.get_model("node_mgmt", "CloudRegion").objects.create(name="cr-migration")
     legacy_task = legacy_apps.get_model("node_mgmt", "ControllerTask").objects.create(
         cloud_region=legacy_region,
@@ -258,9 +255,7 @@ def test_password_migration_preserves_legacy_and_oversized_data_across_state_rol
 
     executor = MigrationExecutor(connection)
     executor.migrate([("node_mgmt", "0042_controllertasknode_connectivity_observation")])
-    rolled_back_apps = executor.loader.project_state(
-        [("node_mgmt", "0042_controllertasknode_connectivity_observation")]
-    ).apps
+    rolled_back_apps = executor.loader.project_state([("node_mgmt", "0042_controllertasknode_connectivity_observation")]).apps
     rolled_back_node = rolled_back_apps.get_model("node_mgmt", "ControllerTaskNode").objects.get(ip="10.0.0.52")
     assert rolled_back_node.password == "x" * 101
 
@@ -978,8 +973,7 @@ printf '%s\n' '#!/bin/sh' 'printf ran > "$BOOTSTRAP_LOG"' 'exit 7' > "$output"
         [
             "/bin/sh",
             "-c",
-            f'{cmd}; install_status=$?; printf "%s" "$install_status" > "$INSTALL_STATUS_LOG"; '
-            'printf alive > "$SHELL_ALIVE_LOG"',
+            f'{cmd}; install_status=$?; printf "%s" "$install_status" > "$INSTALL_STATUS_LOG"; ' 'printf alive > "$SHELL_ALIVE_LOG"',
         ],
         env=env,
         text=True,
@@ -1089,6 +1083,8 @@ def test_download_linux_installer_calls_s3():
     with patch("apps.node_mgmt.services.installer.download_file_by_s3", download):
         result = InstallerService.download_linux_installer("arm64")
     assert result == b"linux-bytes"
+
+
 # Windows 远程安装使用独立的无交互 bootstrap，避免把 GUI 安装器当作远程命令执行。
 def test_windows_bootstrap_artifact_uses_architecture_specific_path():
     artifact = InstallerSessionService.windows_bootstrap_artifact("amd64")

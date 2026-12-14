@@ -2,6 +2,7 @@ import json
 from types import SimpleNamespace
 
 import pytest
+from django.core.files.uploadedfile import SimpleUploadedFile
 from rest_framework import status
 from rest_framework.test import APIRequestFactory, force_authenticate
 
@@ -117,6 +118,64 @@ def test_service_tree_transfer_rejects_invisible_target(superuser, monkeypatch):
     assert response.status_code == status.HTTP_403_FORBIDDEN
     assert "不可见" in _body(response)["message"]
     assert captured == {}
+
+
+def test_service_tree_mutations_pass_request_into_allowed_org_ids(superuser, monkeypatch):
+    """创建、重命名、导入必须把 request 传给实例方法，不能绑到 self。"""
+    monkeypatch.setattr(
+        f"{VIEWS}.InstanceManage.query_entity_by_uuid",
+        lambda uuid: {"inst_uuid": uuid, "model_id": "system", "inst_name": "门户"},
+    )
+    captured = []
+
+    def fake_get_allowed(self, request):
+        captured.append(type(self).__name__)
+        assert request.user.username == "admin"
+        return [11]
+
+    monkeypatch.setattr(
+        "apps.cmdb.views.instance.InstanceViewSet._get_allowed_org_ids",
+        fake_get_allowed,
+    )
+    seen = {}
+
+    def _create(cls, **kwargs):
+        seen["create"] = kwargs["allowed_org_ids"]
+        return {"inst_uuid": "child"}
+
+    def _rename(cls, **kwargs):
+        seen["rename"] = kwargs["allowed_org_ids"]
+        return {"inst_uuid": "node"}
+
+    def _import(cls, **kwargs):
+        seen["import"] = kwargs["allowed_org_ids"]
+        return {"created": 0}
+
+    monkeypatch.setattr(f"{VIEWS}.ServiceTreeService.create_child", classmethod(_create))
+    monkeypatch.setattr(f"{VIEWS}.ServiceTreeService.rename_node", classmethod(_rename))
+    monkeypatch.setattr(f"{VIEWS}.ServiceTreeService.import_rows", classmethod(_import))
+    monkeypatch.setattr(f"{VIEWS}._read_import_rows", lambda upload: [])
+
+    create_resp = ServiceTreeViewSet.as_view({"post": "create_child"})(
+        _post(superuser, {"parent_uuid": SYS_UUID, "kind": "application", "inst_name": "应用"}),
+        system_uuid=SYS_UUID,
+    )
+    rename_resp = ServiceTreeViewSet.as_view({"post": "rename"})(
+        _post(superuser, {"node_uuid": "n1", "inst_name": "新名"}),
+        system_uuid=SYS_UUID,
+    )
+    factory = APIRequestFactory()
+    upload = SimpleUploadedFile("tree.csv", b"app,host\nportal,h1\n", content_type="text/csv")
+    request = factory.post("/x/", {"file": upload}, format="multipart")
+    request.COOKIES["current_team"] = "1"
+    force_authenticate(request, user=superuser)
+    import_resp = ServiceTreeViewSet.as_view({"post": "import_tree"})(request, system_uuid=SYS_UUID)
+
+    assert create_resp.status_code == status.HTTP_200_OK
+    assert rename_resp.status_code == status.HTTP_200_OK
+    assert import_resp.status_code == status.HTTP_200_OK
+    assert seen == {"create": [11], "rename": [11], "import": [11]}
+    assert captured == ["InstanceViewSet", "InstanceViewSet", "InstanceViewSet"]
 
 
 def test_service_tree_unbind_passes_selected_hosts(superuser, monkeypatch):

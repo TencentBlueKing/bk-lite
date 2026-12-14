@@ -8,7 +8,7 @@ from time import perf_counter
 from types import SimpleNamespace
 from typing import Optional
 
-from django.db import transaction
+from django.db import close_old_connections, transaction
 from django.db.models import Count, F, Q
 from django.db.models.fields.json import KeyTextTransform
 from django.utils import timezone
@@ -129,7 +129,7 @@ from apps.monitor.services.nats_query_contract import normalize_positive_int as 
 from apps.monitor.services.nats_query_contract import normalize_step as _normalize_step
 from apps.monitor.services.nats_query_contract import normalize_time_value as _normalize_time_value
 from apps.monitor.services.nats_query_contract import paginate_items as _paginate_items
-from apps.monitor.services.network_device_resource_top import NetworkDeviceResourceTopService
+from apps.monitor.services.network_device_resource_top import CPU_MEMORY_OBJECT_NAMES, NETWORK_DEVICE_TYPE_ID, NetworkDeviceResourceTopService
 from apps.monitor.services.network_device_resource_top import validate_metric_type as validate_network_metric_type
 from apps.monitor.services.range_step import explicit_range_step as _explicit_range_step
 from apps.monitor.services.range_step import resolve_range_step as _resolve_range_step
@@ -663,6 +663,9 @@ def _get_authorized_monitor_instances(
     scope_ids,
     monitor_obj_id: Optional[str] = None,
     requested_ids: list[str] | None = None,
+    *,
+    monitor_object_type_id: str | None = None,
+    monitor_object_names=None,
 ):
     instance_permissions, cur_team, error = _get_global_monitor_instance_permissions(
         user_info,
@@ -680,6 +683,10 @@ def _get_authorized_monitor_instances(
         instance_queryset = instance_queryset.filter(monitor_object_id=monitor_obj_id)
     if requested_ids:
         instance_queryset = _limit_queryset_to_requested_instances(instance_queryset, requested_ids)
+    if monitor_object_type_id:
+        instance_queryset = instance_queryset.filter(monitor_object__type_id=monitor_object_type_id)
+    if monitor_object_names:
+        instance_queryset = instance_queryset.filter(monitor_object__name__in=list(monitor_object_names))
     instance_queryset = instance_queryset.select_related("monitor_object").prefetch_related("monitorinstanceorganization_set").distinct()
 
     authorized_instances = {}
@@ -854,6 +861,85 @@ def list_monitor_object_options(*args, **kwargs):
     results = serializer.data
     _apply_monitor_object_display_names(results, kwargs.get("user_info"))
     return {"result": True, "data": results, "message": ""}
+
+
+def _option_type_ids(value):
+    if value in (None, "", []):
+        return []
+    if isinstance(value, str):
+        raw = [item.strip() for item in value.split(",") if item.strip()]
+    elif isinstance(value, (list, tuple)):
+        raw = [str(item).strip() for item in value if str(item).strip()]
+    else:
+        return []
+    type_ids = []
+    for item in raw:
+        if item not in type_ids:
+            type_ids.append(item)
+    return type_ids
+
+
+def _monitor_object_type_option_rows(user_info):
+    locale = (user_info or {}).get("locale") or "en"
+    loader = LanguageLoader(app=LanguageConstants.APP, default_lang=locale)
+    rows = []
+    for item in MonitorObjectType.objects.all().order_by("order", "id"):
+        translated = loader.get(f"{LanguageConstants.MONITOR_OBJECT_TYPE}.{item.id}")
+        if isinstance(translated, str) and translated.strip():
+            label = translated.strip()
+        else:
+            label = (item.name or "").strip() or item.id
+        rows.append({"id": item.id, "display_name": label})
+    return rows
+
+
+@nats_client.register
+def list_monitor_object_type_options(**kwargs):
+    """监控对象分类下拉。本身不出图。"""
+    return {"result": True, "data": _monitor_object_type_option_rows(kwargs.get("user_info")), "message": ""}
+
+
+@nats_client.register
+def list_monitor_objects_by_type(monitor_object_type_ids=None, **kwargs):
+    """返回所选分类下的监控对象。不传分类则返回空。本身不出图。"""
+    type_ids = _option_type_ids(monitor_object_type_ids)
+    if not type_ids:
+        return {"result": True, "data": [], "message": ""}
+    queryset = MonitorObject.objects.filter(type_id__in=type_ids).order_by("type__order", "order", "id")
+    results = [{"id": item.id, "name": item.name, "display_name": item.display_name} for item in queryset]
+    _apply_monitor_object_display_names(results, kwargs.get("user_info"))
+    return {"result": True, "data": results, "message": ""}
+
+
+@nats_client.register
+def list_host_monitor_processes(host_monitor_ids=None, **kwargs):
+    """拓扑圆点：按主机监控实例 ID 返回监控视图可见的 Process 身份。"""
+    from apps.monitor.services.host_process_index import list_processes_for_hosts, parse_host_monitor_ids
+
+    user_info = kwargs.get("user_info")
+    _, _, _, scope_ids, _, error = _get_nats_actor_scope(user_info)
+    if error:
+        return error
+    try:
+        host_ids = parse_host_monitor_ids(host_monitor_ids)
+    except ValueError as exc:
+        return {"result": False, "data": {"items": []}, "message": str(exc)}
+    if not host_ids:
+        return {"result": True, "data": {"items": []}, "message": ""}
+    authorized, error = _get_authorized_monitor_instances(
+        user_info,
+        scope_ids,
+        requested_ids=host_ids,
+        monitor_object_names=[HOST_OBJECT_NAME],
+    )
+    if error:
+        return error
+    allowed = [host_id for host_id in host_ids if host_id in authorized]
+    return {
+        "result": True,
+        "data": {"items": list_processes_for_hosts(allowed)},
+        "message": "",
+    }
 
 
 @nats_client.register
@@ -1149,11 +1235,16 @@ def query_monitor_data_by_metric(query_data: dict, *args, **kwargs):
         end_sec = int(end_time) / 1000
         step_seconds = Metrics.parse_step_to_seconds(step)
         for metric, dimensions, instance_id_keys in metric_queries:
-            query = _build_metric_label_query(
-                metric.query,
-                instance_ids=instance_ids,
-                dimensions=dimensions,
-                instance_id_keys=instance_id_keys,
+            from apps.monitor.utils.script_series_isolation import isolate_metric_query
+
+            query = isolate_metric_query(
+                _build_metric_label_query(
+                    metric.query,
+                    instance_ids=instance_ids,
+                    dimensions=dimensions,
+                    instance_id_keys=instance_id_keys,
+                ),
+                metric,
             )
             result = Metrics.get_metrics_range(
                 query,
@@ -1407,7 +1498,11 @@ def monitor_instance_metrics(query_data: dict, *args, **kwargs):
     if not instance:
         return {"result": False, "data": [], "message": unresolved_monitor_instance_message([instance_id])}
 
-    metrics = Metric.objects.filter(monitor_object=monitor_obj).select_related("metric_group").order_by("metric_group__sort_order", "sort_order")
+    metrics = (
+        Metric.objects.filter(monitor_object=monitor_obj)
+        .select_related("metric_group", "monitor_plugin")
+        .order_by("metric_group__sort_order", "sort_order")
+    )
     if only_with_data:
         total_count = metrics.count()
         start = (page - 1) * page_size
@@ -1425,9 +1520,14 @@ def monitor_instance_metrics(query_data: dict, *args, **kwargs):
         step_seconds = max(1, min(max(lookback_seconds // 12, 1), 300))
         for metric in metrics:
             if metric.query:
-                query_by_metric_id[metric.id] = _build_metric_label_query(
-                    metric.query,
-                    instance_ids=[instance.id],
+                from apps.monitor.utils.script_series_isolation import isolate_metric_query
+
+                query_by_metric_id[metric.id] = isolate_metric_query(
+                    _build_metric_label_query(
+                        metric.query,
+                        instance_ids=[instance.id],
+                    ),
+                    metric,
                 )
         vm_api = VictoriaMetricsAPI()
 
@@ -2901,10 +3001,15 @@ def _query_zombie_vm_metrics(matcher, window, end_ts, authorized_id_set):
 
 
 def _query_zombie_logins(hosts, rfc_range, user_info):
-    login_result = count_successful_logins(hosts, rfc_range, user_info)
-    if isinstance(login_result, dict) and isinstance(login_result.get("result"), bool) and not login_result["result"]:
-        raise ZombieHostQueryError(str(login_result.get("message") or "成功登录计数失败"))
-    return login_result
+    # 本地日志接口在旁路线程访问 ORM，外层 NATS 清理无法覆盖该线程。
+    close_old_connections()
+    try:
+        login_result = count_successful_logins(hosts, rfc_range, user_info)
+        if isinstance(login_result, dict) and isinstance(login_result.get("result"), bool) and not login_result["result"]:
+            raise ZombieHostQueryError(str(login_result.get("message") or "成功登录计数失败"))
+        return login_result
+    finally:
+        close_old_connections()
 
 
 @nats_client.register
@@ -3049,9 +3154,15 @@ def get_zombie_host_report(  # noqa: C901
     return {"result": True, "data": _zombie_page_data(display_rows, page, page_size), "message": ""}
 
 
+def _network_device_rank_deadline():
+    from apps.monitor.utils.query_deadline import resolve_nats_deadline
+
+    return resolve_nats_deadline(None)
+
+
 @nats_client.register
 def get_network_device_resource_top(metric_type: str, *args, **kwargs):
-    """Return the latest authorized network-device CPU, memory, or traffic Top10."""
+    """Return the latest authorized network-device CPU, memory, or traffic Top N."""
     try:
         metric_type = validate_network_metric_type(metric_type)
     except ValueError as exc:
@@ -3067,7 +3178,13 @@ def get_network_device_resource_top(metric_type: str, *args, **kwargs):
     _, _, _, scope_ids, _, error = _get_nats_actor_scope(user_info)
     if error:
         return error
-    authorized_instances, error = _get_authorized_monitor_instances(user_info, scope_ids)
+    object_names = CPU_MEMORY_OBJECT_NAMES if metric_type in {"cpu", "memory"} else None
+    authorized_instances, error = _get_authorized_monitor_instances(
+        user_info,
+        scope_ids,
+        monitor_object_type_id=NETWORK_DEVICE_TYPE_ID,
+        monitor_object_names=object_names,
+    )
     if error:
         return error
     if not authorized_instances:
@@ -3078,6 +3195,7 @@ def get_network_device_resource_top(metric_type: str, *args, **kwargs):
             metric_type,
             list(authorized_instances.values()),
             limit=limit,
+            deadline=_network_device_rank_deadline(),
         )
     except Exception:
         logger.exception("network device resource top query failed metric_type=%s", metric_type)
@@ -3263,6 +3381,7 @@ def _get_nats_actor_scope(user_info):
         "username": username,
         "domain": domain,
         "current_team": current_team,
+        "app": "monitor",
     }
     try:
         scope_result = SystemMgmt().get_authorized_groups_scoped(
@@ -3846,6 +3965,7 @@ def get_monitor_effective_plugins(monitor_object_id=None, instance_id=None, user
         "is_superuser": scope.is_superuser,
         "group_list": [],
         "data_scope": scope,
+        "app": "monitor",
     }
     try:
         data = load_authorized_effective_plugins(
@@ -3858,6 +3978,26 @@ def get_monitor_effective_plugins(monitor_object_id=None, instance_id=None, user
     except UnauthorizedException:
         return {"result": True, "data": None, "message": ""}
     return {"result": True, "data": data, "message": ""}
+
+
+@nats_client.register
+def monitor_query_active_alerts_from_alert_center(params):
+    params = dict(params or {})
+    from apps.monitor.services.alert_center_writeback import query_active_alert_ids
+
+    return query_active_alert_ids(params.get("alert_ids"))
+
+
+@nats_client.register
+def monitor_close_alerts_from_alert_center(params):
+    params = dict(params or {})
+    from apps.monitor.services.alert_center_writeback import close_alerts_from_alert_center
+
+    return close_alerts_from_alert_center(
+        params.get("alert_ids"),
+        params.get("operator"),
+        params.get("reason"),
+    )
 
 
 from apps.monitor.nats import host_health as _host_health_nats  # noqa: E402,F401

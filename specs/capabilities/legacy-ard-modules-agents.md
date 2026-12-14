@@ -29,7 +29,7 @@
 ## nats-executor —— 命令执行 agent【已实现/已存在】
 - 运行时：Go（`main.go` v3.0.0）。
 - 通信：NATS JetStream（KV 状态 + pub/sub 任务）。
-- 订阅（instance 维度，主题模式为 `{action}.{location}.{id}`）：`local.execute.{id}`、`download.local.{id}`、`unzip.local.{id}`、`health.check.{id}`、`ssh.execute.{id}`、`download.remote.{id}`、`upload.remote.{id}`（证据：`agents/nats-executor/{local/executor.go:858,880,896,912,ssh/executor.go:1125,1142,1159}`，与 `apps/rpc/executor.py` 命名空间一致）。
+- 订阅（instance 维度，主题模式为 `{action}.{location}.{id}`）：`local.execute.{id}`、`download.local.{id}`、`unzip.local.{id}`、`health.check.{id}`、`ssh.execute.{id}`、`download.remote.{id}`、`upload.remote.{id}`（证据：`agents/nats-executor/{local/executor.go:858,880,896,912,ssh/executor.go:1125,1142,1159}`，与 `apps/rpc/executor.py` 命名空间一致）。另有 `local.read_probe_log.{id}`：用标准库读取本机 Telegraf stderr，在节点上过滤合并后回传，不接受调用方传入的路径（证据：`agents/nats-executor/local/probe_log.go`，`apps/rpc/executor.py` 的 `read_probe_log`）。
 - 能力：本地/SSH 执行、文件下载上传、解压、健康检查；YAML 配置 + TLS。
 
 ## ansible-executor —— playbook 执行【已实现/已存在】
@@ -59,12 +59,11 @@
 - 形态：配置模板（K8s 清单 `bk-lite-{log,metric,resource}-collector.yaml`）。
 - 能力：接收外部 webhook/告警的 HTTP 端点；`bk-lite-resource-collector.yaml` 部署 kube-state-metrics 相关资源采集能力。
 
-## ops-analysis-transform-runner —— 运营分析脚本变换【已实现/已存在】
-- 独立薄 Runner：接收 `{script,rows,params,org_id}`，执行 `transform(rows, params) -> list[dict]`；不持有数据库凭据或用户 Token。
-- 契约：`POST /v1/transform`，服务间 Token；单副本单 worker；行数上限 10000；默认超时 5s。
-- 不参与 `batch_init`；不可用时脚本 REST 失败，不拖垮 Server 启动。
+## ops-analysis-transform-runner —— 已移除
+- REST/Excel 转换不再有独立服务。查询在 Server 进程和既有 Excel Celery Worker 内执行，见 `server/apps/operation_analysis/services/transform/row_query.py`。
+- 不再部署 Runner，不再配置 URL、Token 或 8 秒 HTTP 超时。
 
-> 证据来源：agents/ops-analysis-transform-runner/README.md:1-36　|　同步基线：61bace9f　|　【已实现】
+> 证据来源：server/apps/operation_analysis/services/transform/row_query.py　|　【已移除】
 
 ## 2026-07-01 Code-ARD 校准
 - `[agents#20260701-031]` 移除 Stargazer `ip_scan` NATS handler 已落地结论：当前 `service/nats_server.py` 注册列表与 `plugins/inputs/ip_discovery/` 目录均不匹配（grep `ip_scan` 无命中），`plugins/inputs/ip/` 下的 IP 发现扫描文件是否经 NATS handler 暴露尚待确认。

@@ -96,8 +96,8 @@ class TestCollectAncestorGroupIds:
     def test_single_group_no_parent(self):
         """单个无父组：只返回自身 ID"""
         rows = [(10, 0, True)]
-        with patch("apps.core.backends.Group") as MockGroup:
-            MockGroup.objects.values_list.return_value = self._make_values_list(rows)
+        with patch("apps.core.backends.GroupUtils") as mock_utils:
+            mock_utils.active_queryset.return_value.values_list.return_value = self._make_values_list(rows)
             result = _collect_ancestor_group_ids([10])
         assert result == {10}
 
@@ -105,8 +105,8 @@ class TestCollectAncestorGroupIds:
         """沿 parent_id 链向上收集祖先 ID"""
         # 10 -> 20 -> 30 (根)，所有层都 allow_inherit_roles=True
         rows = [(10, 20, True), (20, 30, True), (30, 0, True)]
-        with patch("apps.core.backends.Group") as MockGroup:
-            MockGroup.objects.values_list.return_value = self._make_values_list(rows)
+        with patch("apps.core.backends.GroupUtils") as mock_utils:
+            mock_utils.active_queryset.return_value.values_list.return_value = self._make_values_list(rows)
             result = _collect_ancestor_group_ids([10])
         assert result == {10, 20, 30}
 
@@ -117,8 +117,8 @@ class TestCollectAncestorGroupIds:
         """
         # 10 -> 20 (allow=False) -> 30
         rows = [(10, 20, True), (20, 30, False), (30, 0, True)]
-        with patch("apps.core.backends.Group") as MockGroup:
-            MockGroup.objects.values_list.return_value = self._make_values_list(rows)
+        with patch("apps.core.backends.GroupUtils") as mock_utils:
+            mock_utils.active_queryset.return_value.values_list.return_value = self._make_values_list(rows)
             result = _collect_ancestor_group_ids([10])
         # 所有祖先均被收入，以确保有界加载包含完整父链供 collect_roles 判断
         assert result == {10, 20, 30}
@@ -126,13 +126,13 @@ class TestCollectAncestorGroupIds:
     def test_only_values_list_called_not_prefetch_all(self):
         """修复验证：_collect_ancestor_group_ids 只用 values_list，不调用 prefetch_related().all()"""
         rows = [(10, 0, True)]
-        with patch("apps.core.backends.Group") as MockGroup:
-            MockGroup.objects.values_list.return_value = self._make_values_list(rows)
+        with patch("apps.core.backends.GroupUtils") as mock_utils:
+            mock_utils.active_queryset.return_value.values_list.return_value = self._make_values_list(rows)
             _collect_ancestor_group_ids([10])
         # 必须调用过 values_list
-        MockGroup.objects.values_list.assert_called_once_with("id", "parent_id", "allow_inherit_roles")
+        mock_utils.active_queryset.return_value.values_list.assert_called_once_with("id", "parent_id", "allow_inherit_roles")
         # 不能调用 prefetch_related（那是全表扫描的旧路径）
-        MockGroup.objects.prefetch_related.assert_not_called()
+        mock_utils.active_queryset.return_value.prefetch_related.assert_not_called()
 
 
 # ============================================================================
@@ -148,29 +148,16 @@ def _make_group_qs(groups):
 
 
 def _patch_two_step_query(groups, ancestor_ids=None):
-    """
-    同时 patch values_list（轻量查询）和 prefetch_related+filter（有界加载）。
-
-    groups: MockGroupWithRoles 列表（这些就是要被加载的 Group 对象）
-    ancestor_ids: 若为 None 则自动从 groups 推断
-    """
-    if ancestor_ids is None:
-        ancestor_ids = {g.id for g in groups}
-
-    # 构造 values_list 返回值：(id, parent_id, allow_inherit_roles)
-    vl_rows = [(g.id, g.parent_id or 0, g.allow_inherit_roles) for g in groups]
-    vl_mock = MagicMock()
-    vl_mock.__iter__ = lambda s: iter(vl_rows)
-
-    # 构造 prefetch_related().filter() 返回值
-    pf_mock = MagicMock()
-    pf_mock.filter.return_value = _make_group_qs(groups)
-
-    group_mock = MagicMock()
-    group_mock.objects.values_list.return_value = vl_mock
-    group_mock.objects.prefetch_related.return_value = pf_mock
-
-    return group_mock
+    """模拟活动组织元数据查询与按祖先 ID 限定的角色预取。"""
+    rows = [(g.id, g.parent_id or 0, g.allow_inherit_roles) for g in groups]
+    metadata_qs = MagicMock()
+    metadata_qs.values_list.return_value = _make_group_qs(rows)
+    selected_qs = MagicMock()
+    selected_qs.prefetch_related.return_value = _make_group_qs(groups)
+    group_utils = MagicMock()
+    group_utils.active_queryset.side_effect = lambda **kwargs: selected_qs if kwargs else metadata_qs
+    group_utils.selected_qs = selected_qs
+    return group_utils
 
 
 @pytest.mark.django_db
@@ -189,11 +176,10 @@ class TestGetUserAllRoles:
         backend = APISecretAuthBackend()
         user = MockUser(username="directuser", group_list=[])
 
-        with patch("apps.core.backends.Group") as MockGroupModel:
+        with patch("apps.core.backends.GroupUtils") as mock_utils:
             result = backend._get_user_all_roles(user)
             # group_list 为空，不应查询 Group 表
-            MockGroupModel.objects.values_list.assert_not_called()
-            MockGroupModel.objects.prefetch_related.assert_not_called()
+            mock_utils.active_queryset.assert_not_called()
 
         assert result == {1, 2, 3}
 
@@ -204,7 +190,7 @@ class TestGetUserAllRoles:
 
         group = MockGroupWithRoles(id=10, roles=[MockRole(100), MockRole(101)])
 
-        with patch("apps.core.backends.Group", _patch_two_step_query([group])):
+        with patch("apps.core.backends.GroupUtils", _patch_two_step_query([group])):
             result = backend._get_user_all_roles(user)
 
         assert result == {100, 101}
@@ -219,7 +205,7 @@ class TestGetUserAllRoles:
 
         group = MockGroupWithRoles(id=10, roles=[MockRole(100)])
 
-        with patch("apps.core.backends.Group", _patch_two_step_query([group])):
+        with patch("apps.core.backends.GroupUtils", _patch_two_step_query([group])):
             result = backend._get_user_all_roles(user)
 
         assert result == {1, 2, 100}
@@ -234,7 +220,7 @@ class TestGetUserAllRoles:
         group20 = MockGroupWithRoles(id=20, parent_id=30, allow_inherit_roles=True, roles=[MockRole(200)])
         group30 = MockGroupWithRoles(id=30, parent_id=None, allow_inherit_roles=True, roles=[MockRole(300)])
 
-        with patch("apps.core.backends.Group", _patch_two_step_query([group10, group20, group30])):
+        with patch("apps.core.backends.GroupUtils", _patch_two_step_query([group10, group20, group30])):
             result = backend._get_user_all_roles(user)
 
         assert result == {100, 200, 300}
@@ -250,7 +236,7 @@ class TestGetUserAllRoles:
         group20 = MockGroupWithRoles(id=20, parent_id=30, allow_inherit_roles=False, roles=[MockRole(200)])
         group30 = MockGroupWithRoles(id=30, parent_id=None, allow_inherit_roles=True, roles=[MockRole(300)])
 
-        with patch("apps.core.backends.Group", _patch_two_step_query([group10, group20, group30])):
+        with patch("apps.core.backends.GroupUtils", _patch_two_step_query([group10, group20, group30])):
             result = backend._get_user_all_roles(user)
 
         # collect_roles 检查父级的 allow_inherit_roles：group20.allow_inherit=False → 停止
@@ -264,7 +250,7 @@ class TestGetUserAllRoles:
 
         group = MockGroupWithRoles(id=10, roles=[MockRole(100)])
 
-        with patch("apps.core.backends.Group", _patch_two_step_query([group])):
+        with patch("apps.core.backends.GroupUtils", _patch_two_step_query([group])):
             result = backend._get_user_all_roles(user)
 
         assert result == {100}
@@ -280,18 +266,13 @@ class TestGetUserAllRoles:
         group = MockGroupWithRoles(id=10, roles=[MockRole(100)])
         mock_group_cls = _patch_two_step_query([group])
 
-        with patch("apps.core.backends.Group", mock_group_cls):
+        with patch("apps.core.backends.GroupUtils", mock_group_cls):
             backend._get_user_all_roles(user)
 
-        # 必须调用 prefetch_related("roles").filter(id__in=...)
-        mock_group_cls.objects.prefetch_related.assert_called_once_with("roles")
-        pf_mock = mock_group_cls.objects.prefetch_related.return_value
-        # filter 被调用且参数包含 id__in（有界查询）
-        pf_mock.filter.assert_called_once()
-        call_kwargs = pf_mock.filter.call_args[1]
-        assert "id__in" in call_kwargs, "必须使用 filter(id__in=...) 有界查询，而非 .all() 全表扫描"
-        # .all() 不应被直接调用（全表扫描的旧路径）
-        pf_mock.all.assert_not_called()
+        # 角色预取必须限定到祖先组织 ID，不能对所有组织预取。
+        mock_group_cls.active_queryset.assert_any_call(id__in={10})
+        mock_group_cls.selected_qs.prefetch_related.assert_called_once_with("roles")
+        mock_group_cls.selected_qs.all.assert_not_called()
 
 
 # ============================================================================

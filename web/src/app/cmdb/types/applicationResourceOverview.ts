@@ -8,6 +8,7 @@ export interface ApplicationResourceNode {
   id: string;
   name: string;
   model_id: string;
+  model_name?: string;
   hop: number;
   category: string;
   app_topo_layer?: string;

@@ -22,6 +22,32 @@ class SandboxUnavailable(RuntimeError):
     """The task workspace or local execution process is unavailable."""
 
 
+_WINDOWS_SH_CANDIDATES = (
+    r"C:\Program Files\Git\bin\sh.exe",
+    r"C:\Program Files\Git\usr\bin\sh.exe",
+    r"C:\Program Files (x86)\Git\bin\sh.exe",
+    r"%LOCALAPPDATA%\Programs\Git\bin\sh.exe",
+)
+
+
+def resolve_posix_shell() -> str | None:
+    """Locate a POSIX sh for execute_command.
+
+    Windows Server starts often inherit a stale PATH without Git's sh.exe.
+    Fall back to the common Git for Windows locations before failing.
+    """
+    found = shutil.which("sh")
+    if found:
+        return found
+    if os.name != "nt":
+        return None
+    for candidate in _WINDOWS_SH_CANDIDATES:
+        path = Path(os.path.expandvars(candidate))
+        if path.is_file():
+            return str(path)
+    return None
+
+
 _PYTHON_RUNNER = """import ast, pathlib, sys
 code = pathlib.Path(sys.argv[1]).read_text(encoding='utf-8')
 tree = ast.parse(code, mode='exec')
@@ -44,7 +70,6 @@ class PythonSandbox:
         self._execution_lock = threading.Lock()
         self._root = None
         self._process = None
-        self._files = []
         self._closed = False
         self._attachments = list(attachments or [])
 
@@ -71,49 +96,15 @@ class PythonSandbox:
             return str(self._root)
 
     def _file_path(self, path: str) -> Path:
-        root = Path(self.workspace)
-        if not isinstance(path, str):
-            raise ValueError("文件路径必须位于当前任务工作目录")
-        target = Path(path)
-        if not target.is_absolute() or ".." in target.parts or target == root or not target.is_relative_to(root):
+        from apps.opspilot.services.python_sandbox.virtual_paths import resolve_workspace_path
+
+        root = Path(self.workspace).resolve()
+        target = resolve_workspace_path(path, root)
+        if target == root or not target.is_relative_to(root):
             raise ValueError("文件路径必须位于当前任务工作目录")
         if not target.resolve().is_relative_to(root) or target.is_symlink():
             raise ValueError("文件路径不能通过链接离开当前任务工作目录")
         return target
-
-    def store_result(self, text: str) -> str:
-        with self._lock:
-            path = Path(self.workspace) / f"tool-result-{uuid.uuid4().hex}.txt"
-            try:
-                path.write_text(text, encoding="utf-8")
-            except OSError as exc:
-                raise SandboxUnavailable("工具结果写入任务工作区失败") from exc
-            self._files.append(str(path))
-            return str(path)
-
-    def read_tool_result(self, path: str, offset: int = 0) -> str:
-        """只读本轮落盘的工具结果，每页 1000 字符，保持在模型压缩预算内。"""
-        if not isinstance(offset, int) or offset < 0:
-            raise ValueError("offset 必须是非负字符偏移")
-        with self._lock:
-            if path not in self._files:
-                raise ValueError("只能读取本轮工具返回的结果文件路径")
-            target = self._file_path(path)
-            try:
-                flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
-                with os.fdopen(os.open(target, flags), encoding="utf-8") as stream:
-                    if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
-                        raise ValueError("工具结果必须是普通文件")
-                    remaining = offset
-                    while remaining:
-                        chunk = stream.read(min(remaining, 64 * 1024))
-                        if not chunk:
-                            break
-                        remaining -= len(chunk)
-                    text = stream.read(1001)
-            except (OSError, UnicodeError) as exc:
-                raise SandboxUnavailable("无法读取工具结果文件，请重新查询原工具") from exc
-            return f"offset={offset}, next_offset={offset + len(text[:1000])}, eof={len(text) <= 1000}\n{text[:1000]}"
 
     def write_workspace_file(self, path: str, data: bytes) -> None:
         if not isinstance(data, bytes) or len(data) > _MAX_FILE_BYTES:
@@ -146,7 +137,7 @@ class PythonSandbox:
 
     def files(self) -> list[str]:
         with self._lock:
-            return list(self._files)
+            return [str(path) for path in (Path(self.workspace) / "large_tool_results").glob("*") if path.is_file()]
 
     def _environment(self, extra):
         root = self.workspace
@@ -172,6 +163,9 @@ class PythonSandbox:
             UV_CACHE_DIR=f"{root}/.cache/uv",
             OPSPILOT_WORKSPACE=root,
         )
+        if os.name == "nt":
+            # pathlib.Path.home() reads USERPROFILE. Point it at this run so imports do not look up the real profile.
+            env["USERPROFILE"] = root
         env["PATH"] = os.pathsep.join([f"{root}/.local/bin", f"{root}/.packages/bin", str(Path(sys.executable).parent), env.get("PATH", os.defpath)])
         env.update(extra or {})
         return env
@@ -281,7 +275,7 @@ class PythonSandbox:
 
         if not isinstance(command, str) or not command.strip():
             return ExecuteResponse(output="命令不能为空", exit_code=1, truncated=False)
-        shell = shutil.which("sh")
+        shell = resolve_posix_shell()
         if shell is None:
             raise SandboxUnavailable("Server 环境未安装 sh，请安装兼容的 Shell")
         return self._run([shell, "-c", command], timeout=timeout, env=env)

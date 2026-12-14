@@ -120,7 +120,7 @@ const AddDevicePanel: React.FC<AddDevicePanelProps> = ({
         rowKey={(r) => String(r.inst_uuid)}
         dataSource={rows}
         pagination={false}
-        scroll={{ y: 'calc(100vh - 260px)' }}
+        scroll={{ y: 'calc(100vh - 241px)' }}
         rowSelection={{
           selectedRowKeys: selected,
           onChange: (keys) => setSelected(keys as string[]),

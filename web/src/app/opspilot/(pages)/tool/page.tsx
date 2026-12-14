@@ -26,6 +26,7 @@ import UnifiedOpsCard from '@/app/opspilot/components/unified-ops-card';
 import ListPageHeader from '@/components/list-page-header';
 import CardGridSkeleton from '@/components/card-grid-skeleton';
 import { collectTagChips, filterTaggedAssets, normalizeUserTags } from '@/app/opspilot/utils/assetTagFilter';
+import { McpAuthTokenField } from '@/app/opspilot/components/skill/toolCredentialPicker';
 
 const ToolListPage: React.FC = () => {
   const { useForm } = Form;
@@ -94,7 +95,19 @@ const ToolListPage: React.FC = () => {
       const enable_auth = form.getFieldValue('enable_auth') || false;
       const auth_token = form.getFieldValue('auth_token') || '';
       const transport = form.getFieldValue('transport') || 'streamable_http';
-      const tools = await fetchAvailableTools(url, enable_auth, auth_token, transport);
+      const credentialSource = form.getFieldValue('credential_source');
+      const credentialId = String(form.getFieldValue('credential_id') || '').trim();
+      if (enable_auth && credentialSource === 'vault' && !credentialId) {
+        message.warning(t('tool.credential.required', '请选择凭据'));
+        return;
+      }
+      const tools = await fetchAvailableTools(
+        url,
+        enable_auth,
+        credentialSource === 'vault' ? '' : auth_token,
+        transport,
+        credentialSource === 'vault' ? { credential_id: credentialId } : undefined,
+      );
       setAvailableTools(tools || []);
       if (!tools || tools.length === 0) {
         message.info(t('tool.noToolsAvailable'));
@@ -213,7 +226,12 @@ const ToolListPage: React.FC = () => {
                 setEnableAuth(checked);
                 form.setFieldsValue({ enable_auth: checked });
                 if (!checked) {
-                  form.setFieldsValue({ auth_token: '' });
+                  form.setFieldsValue({
+                    auth_token: '',
+                    credential_source: 'manual',
+                    credential_id: undefined,
+                    credential_name: undefined,
+                  });
                 }
               }}
             />
@@ -223,10 +241,9 @@ const ToolListPage: React.FC = () => {
       },
       ...(enableAuth ? [{
         name: 'auth_token',
-        type: 'inputPwd',
-        label: 'Token',
-        placeholder: `${t('common.inputMsg')}Token`,
-        rules: [{ required: true, message: `${t('common.inputMsg')}Token` }],
+        type: 'custom',
+        label: '',
+        component: <McpAuthTokenField />,
       }] : []),
     ] : []),
     {
@@ -243,7 +260,7 @@ const ToolListPage: React.FC = () => {
         />
       ),
     },
-    {
+    ...(!isBuiltIn ? [{
       name: 'team',
       type: 'custom',
       label: t('common.group'),
@@ -258,7 +275,7 @@ const ToolListPage: React.FC = () => {
         />
       ),
       rules: [{ required: true, message: `${t('common.selectMsg')}${t('common.group')}` }],
-    },
+    }] : []),
     {
       name: 'description',
       type: 'textarea',
@@ -319,7 +336,15 @@ const ToolListPage: React.FC = () => {
       .validateFields()
       .then(async (values: Store) => {
         // 如果启用认证但未填写 token，手动提示错误
-        if (enableAuth && !values.auth_token) {
+        const credentialSource = form.getFieldValue('credential_source');
+        const credentialId = String(form.getFieldValue('credential_id') || '').trim();
+        const credentialName = form.getFieldValue('credential_name');
+        const vaultAuth = enableAuth && credentialSource === 'vault';
+        if (vaultAuth && !credentialId) {
+          message.error(t('tool.credential.required', '请选择凭据'));
+          return;
+        }
+        if (enableAuth && !vaultAuth && !values.auth_token) {
           message.error(`${t('common.inputMsg')}Token`);
           return;
         }
@@ -330,13 +355,20 @@ const ToolListPage: React.FC = () => {
             ...variable,
             value: '',
           }));
-          const { enable_auth, auth_token, transport, user_tags, ...restValues } = values;
+          const {
+            enable_auth, auth_token, transport, user_tags,
+            ...restValues
+          } = values;
+          delete restValues.credential_source;
+          delete restValues.credential_id;
+          delete restValues.credential_name;
+          delete restValues.credential_actor;
           const normalizedUserTags = normalizeUserTags(user_tags || []);
           if (selectedTool?.is_build_in) {
             await updateTool(selectedTool.id, {
               name: selectedTool.name,
               description: selectedTool.description,
-              team: values.team,
+              team: selectedTool.team,
               user_tags: normalizedUserTags,
               system_tags: selectedTool.system_tags || [],
             });
@@ -352,7 +384,12 @@ const ToolListPage: React.FC = () => {
                 transport: transport || 'streamable_http',
                 kwargs,
                 enable_auth: enable_auth || false,
-                auth_token: auth_token || '',
+                auth_token: vaultAuth ? '' : (auth_token || ''),
+                credential_source: vaultAuth ? 'vault' : 'manual',
+                ...(vaultAuth ? {
+                  credential_id: credentialId,
+                  credential_name: credentialName || '',
+                } : {}),
               },
               tools: availableTools,
             };
@@ -438,6 +475,9 @@ const ToolListPage: React.FC = () => {
         variables: tool?.params?.kwargs,
         enable_auth: enableAuthValue,
         auth_token: tool?.params?.auth_token || '',
+        credential_source: tool?.params?.credential_source === 'vault' ? 'vault' : 'manual',
+        credential_id: tool?.params?.credential_source === 'vault' ? tool?.params?.credential_id || '' : undefined,
+        credential_name: tool?.params?.credential_source === 'vault' ? tool?.params?.credential_name || '' : undefined,
       });
     });
   };
@@ -621,7 +661,6 @@ const ToolListPage: React.FC = () => {
                         setEditingSkillAsset(asset);
                         Promise.resolve().then(() => {
                           skillForm.setFieldsValue({
-                            team: asset.team || [],
                             user_tags: asset.user_tags || [],
                           });
                         });
@@ -845,7 +884,6 @@ const ToolListPage: React.FC = () => {
             name: editingSkillAsset.name,
             version: editingSkillAsset.version,
             description: editingSkillAsset.description,
-            team: values.team,
             user_tags: normalizeUserTags(values.user_tags || []),
             system_tags: editingSkillAsset.system_tags || [],
           });
@@ -876,9 +914,6 @@ const ToolListPage: React.FC = () => {
                 label: labelForTag(tag, 'user'),
               }))}
             />
-          </Form.Item>
-          <Form.Item name="team" label={t('common.group')} rules={[{ required: true, message: `${t('common.selectMsg')}${t('common.group')}` }]}>
-            <GroupTreeSelect multiple placeholder={`${t('common.selectMsg')}${t('common.group')}`} />
           </Form.Item>
         </Form>
       </Modal>

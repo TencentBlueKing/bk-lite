@@ -168,28 +168,27 @@ class TestPortalBrandingAndCookie:
         assert result["watermark_text"] == "secret"
         assert "unrelated_key" not in result
 
-    def test_set_auth_cookie_uses_login_expired_time_setting(self):
+    def test_set_auth_cookie_uses_seven_day_ceiling(self):
         from django.http import JsonResponse
 
         from apps.system_mgmt.models.system_settings import SystemSettings
 
-        SystemSettings.objects.update_or_create(key="login_expired_time", defaults={"value": "2"})  # 2 hours
+        SystemSettings.objects.update_or_create(key="login_expired_time", defaults={"value": "2"})
         response = JsonResponse({"ok": True})
         index_view._set_auth_cookie_on_response(response, "tok123")
 
         cookie = response.cookies["bklite_token"]
         assert cookie.value == "tok123"
-        assert int(cookie["max-age"]) == 2 * 3600
+        assert int(cookie["max-age"]) == 7 * 24 * 3600
         assert cookie["httponly"] is True
         assert cookie["samesite"] == "Lax"
 
-    def test_set_auth_cookie_defaults_when_no_setting(self):
+    def test_set_auth_cookie_ignores_missing_idle_setting(self):
         from django.http import JsonResponse
 
         response = JsonResponse({"ok": True})
         index_view._set_auth_cookie_on_response(response, "tok")
-        # 默认 24h
-        assert int(response.cookies["bklite_token"]["max-age"]) == 24 * 3600
+        assert int(response.cookies["bklite_token"]["max-age"]) == 7 * 24 * 3600
 
 
 # ---------------------------------------------------------------------------
@@ -322,6 +321,9 @@ class TestLoginInfoView:
             group_list=[{"name": "T"}],
             roles=["r1"],
             group_tree=[],
+            module_group_tree=[],
+            module_admin_apps=[],
+            module_auditor_apps=[],
             locale="en",
             timezone="UTC",
         )
@@ -333,6 +335,29 @@ class TestLoginInfoView:
         assert data["data"]["user_id"] == 42
         assert data["data"]["username"] == "alice"
         assert data["data"]["is_superuser"] is True
+
+    def test_returns_auditor_flag_without_superuser(self):
+        user = MagicMock(
+            username="auditor",
+            display_name="Auditor",
+            is_superuser=False,
+            is_auditor=True,
+            group_list=[],
+            roles=["auditor"],
+            group_tree=[],
+            module_group_tree=[],
+            module_admin_apps=[],
+            module_auditor_apps=[],
+            locale="en",
+            timezone="UTC",
+        )
+        req = self._get(user)
+        with patch.object(index_view, "_safe_get_user_id_by_username", return_value=7):
+            resp = index_view.login_info(req)
+        data = json.loads(resp.content)
+        assert data["result"] is True
+        assert data["data"]["is_superuser"] is False
+        assert data["data"]["is_auditor"] is True
 
     def test_user_not_found_returns_error(self):
         user = MagicMock(username="ghost", group_list=[])
@@ -460,6 +485,17 @@ class TestClientViews:
         # is_superuser 应被推断为 True（monitor--admin 在 roles 中）
         _, kwargs = mock_client.return_value.get_user_menus.call_args
         assert kwargs["is_superuser"] is True
+
+    def test_get_user_menus_auditor_is_not_superuser(self):
+        factory = RequestFactory()
+        req = factory.get("/api/user_menus/?name=cmdb")
+        req.user = MagicMock(is_superuser=False, is_auditor=True, roles=["auditor"], role_ids=[1], username="aud")
+        with patch.object(index_view, "_create_system_mgmt_client") as mock_client:
+            mock_client.return_value.get_user_menus.return_value = {"result": True, "data": []}
+            index_view.get_user_menus(req)
+        _, kwargs = mock_client.return_value.get_user_menus.call_args
+        assert kwargs["is_superuser"] is False
+        assert kwargs["is_auditor"] is True
 
     def test_get_all_groups_non_superuser_denied(self):
         req = _post({}, user=MagicMock(is_superuser=False))

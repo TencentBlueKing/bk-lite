@@ -19,10 +19,8 @@ from django.utils import timezone
 
 from apps.cmdb.constants.constants import CollectRunStatusType
 from apps.cmdb.models.node_mgmt_sync import NodeMgmtSyncConfig, NodeMgmtSyncRun
-from apps.cmdb.services.node_mgmt_sync_service import (
-    NodeMgmtSyncService as S,
-    _get_bounded_positive_int_env,
-)
+from apps.cmdb.services.node_mgmt_sync_service import NodeMgmtSyncService as S
+from apps.cmdb.services.node_mgmt_sync_service import _get_bounded_positive_int_env
 
 
 class TestPureHelpers:
@@ -204,10 +202,8 @@ class TestRpcWrappers:
             {
                 "count": 3,
                 "nodes": [
-                    {"id": "n1", "name": "host1", "ip": "1.1.1.1", "cloud_region_id": 1,
-                     "operating_system": "linux", "organization": [10]},
-                    {"id": "n2", "name": "host2", "ip": "2.2.2.2", "cloud_region_id": 1,
-                     "operating_system": "linux", "organization": [10]},
+                    {"id": "n1", "name": "host1", "ip": "1.1.1.1", "cloud_region_id": 1, "operating_system": "linux", "organization": [10]},
+                    {"id": "n2", "name": "host2", "ip": "2.2.2.2", "cloud_region_id": 1, "operating_system": "linux", "organization": [10]},
                 ],
             },
             {
@@ -330,9 +326,7 @@ class TestRpcWrappers:
             ("raw-sensitive-value", "invalid_response"),
         ],
     )
-    def test_fetch_node_mgmt_pages_异常响应只暴露稳定摘要(
-        self, mocker, caplog, response, error_code
-    ):
+    def test_fetch_node_mgmt_pages_异常响应只暴露稳定摘要(self, mocker, caplog, response, error_code):
         rpc = mocker.MagicMock()
         rpc.node_list.return_value = response
         mocker.patch.object(S, "_node_mgmt_client", return_value=rpc)
@@ -379,6 +373,28 @@ class TestRpcWrappers:
 
         assert S._fetch_node_mgmt_pages({}) == []
 
+    def test_fetch_node_mgmt_pages_多页凑齐远端总数后停止(self, mocker):
+        rpc = mocker.MagicMock()
+
+        def node_list(payload):
+            page = payload["page"]
+            assert payload["page_size"] == 2
+            if page == 1:
+                return {"count": 5, "nodes": [{"id": "n-1"}, {"id": "n-2"}]}
+            if page == 2:
+                return {"count": 5, "nodes": [{"id": "n-3"}, {"id": "n-4"}]}
+            if page == 3:
+                return {"count": 5, "nodes": [{"id": "n-5"}]}
+            raise AssertionError(f"unexpected page {page}")
+
+        rpc.node_list.side_effect = node_list
+        mocker.patch.object(S, "_node_mgmt_client", return_value=rpc)
+
+        nodes = S._fetch_node_mgmt_pages({"page_size": 2})
+
+        assert [node["id"] for node in nodes] == ["n-1", "n-2", "n-3", "n-4", "n-5"]
+        assert [call.args[0]["page"] for call in rpc.node_list.call_args_list] == [1, 2, 3]
+
     def test_fetch_node_mgmt_pages_达到分页预算抛稳定错误码(self, mocker):
         rpc = mocker.MagicMock()
         rpc.node_list.return_value = {
@@ -387,10 +403,12 @@ class TestRpcWrappers:
         }
         mocker.patch.object(S, "_node_mgmt_client", return_value=rpc)
 
-        with pytest.raises(RuntimeError, match="^NODE_PAGE_LIMIT_EXCEEDED$"):
+        with pytest.raises(RuntimeError, match="^NODE_PAGE_LIMIT_EXCEEDED$") as raised:
             S._fetch_node_mgmt_pages({}, max_pages=2)
 
         assert rpc.node_list.call_count == 2
+        assert raised.value.source_pulled == 1000
+        assert raised.value.source_reported == 999999
 
     def test_fetch_node_mgmt_pages_单页节点数超预算时拒绝结果(self, mocker):
         rpc = mocker.MagicMock()
@@ -401,8 +419,11 @@ class TestRpcWrappers:
         mocker.patch.object(S, "MAX_NODE_COUNT", 2)
         mocker.patch.object(S, "_node_mgmt_client", return_value=rpc)
 
-        with pytest.raises(RuntimeError, match="^NODE_COUNT_LIMIT_EXCEEDED$"):
+        with pytest.raises(RuntimeError, match="^NODE_COUNT_LIMIT_EXCEEDED$") as raised:
             S._fetch_node_mgmt_pages({"page_size": 3})
+
+        assert raised.value.source_pulled == 3
+        assert raised.value.source_reported == 3
 
     def test_fetch_node_mgmt_pages_节点数等于预算时允许(self, mocker):
         rpc = mocker.MagicMock()
@@ -424,10 +445,13 @@ class TestRpcWrappers:
         mocker.patch.object(S, "MAX_NODE_COUNT", 3)
         mocker.patch.object(S, "_node_mgmt_client", return_value=rpc)
 
-        with pytest.raises(RuntimeError, match="^NODE_COUNT_LIMIT_EXCEEDED$"):
+        with pytest.raises(RuntimeError, match="^NODE_COUNT_LIMIT_EXCEEDED$") as raised:
             S._fetch_node_mgmt_pages({"page_size": 2})
 
         assert rpc.node_list.call_count == 2
+        assert [call.args[0]["page"] for call in rpc.node_list.call_args_list] == [1, 2]
+        assert raised.value.source_pulled == 4
+        assert raised.value.source_reported == 4
 
     def test_fetch_node_mgmt_pages_单节点字节超预算时拒绝结果(self, mocker):
         rpc = mocker.MagicMock()
@@ -443,9 +467,7 @@ class TestRpcWrappers:
 
     def test_fetch_node_mgmt_pages_字节数等于预算时允许(self, mocker):
         node = {"id": "n-1", "name": "节点"}
-        exact_bytes = len(
-            json.dumps([node], ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-        )
+        exact_bytes = len(json.dumps([node], ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
         rpc = mocker.MagicMock()
         rpc.node_list.return_value = {"count": 1, "nodes": [node]}
         mocker.patch.object(S, "MAX_NODE_BYTES", exact_bytes)
@@ -455,9 +477,7 @@ class TestRpcWrappers:
 
     def test_fetch_node_mgmt_pages_跨页累计字节超预算(self, mocker):
         nodes = [{"id": "n-1", "name": "甲"}, {"id": "n-2", "name": "乙"}]
-        exact_bytes = len(
-            json.dumps(nodes, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-        )
+        exact_bytes = len(json.dumps(nodes, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
         rpc = mocker.MagicMock()
         rpc.node_list.side_effect = [
             {"count": 2, "nodes": [nodes[0]]},
@@ -466,10 +486,13 @@ class TestRpcWrappers:
         mocker.patch.object(S, "MAX_NODE_BYTES", exact_bytes - 1)
         mocker.patch.object(S, "_node_mgmt_client", return_value=rpc)
 
-        with pytest.raises(RuntimeError, match="^NODE_BYTES_LIMIT_EXCEEDED$"):
+        with pytest.raises(RuntimeError, match="^NODE_BYTES_LIMIT_EXCEEDED$") as raised:
             S._fetch_node_mgmt_pages({"page_size": 1})
 
         assert rpc.node_list.call_count == 2
+        assert [call.args[0]["page"] for call in rpc.node_list.call_args_list] == [1, 2]
+        assert raised.value.source_pulled == 2
+        assert raised.value.source_reported == 2
 
     def test_fetch_node_mgmt_pages_截止时间到期不发起RPC(self, mocker):
         rpc = mocker.MagicMock()
@@ -544,7 +567,9 @@ class TestDbSerialization:
         from django.db import IntegrityError
 
         winner = NodeMgmtSyncConfig.objects.create(
-            singleton_key="default", name="节点管理同步", is_builtin=True,
+            singleton_key="default",
+            name="节点管理同步",
+            is_builtin=True,
         )
         get_or_create = mocker.patch.object(
             NodeMgmtSyncConfig.objects,
@@ -564,7 +589,9 @@ class TestDbSerialization:
 
         original = IntegrityError("another unique constraint failed")
         mocker.patch.object(
-            NodeMgmtSyncConfig.objects, "get_or_create", side_effect=original,
+            NodeMgmtSyncConfig.objects,
+            "get_or_create",
+            side_effect=original,
         )
         mocker.patch.object(
             NodeMgmtSyncConfig.objects,
@@ -579,8 +606,11 @@ class TestDbSerialization:
 
     def test_serialize_task_字段完整(self):
         task = NodeMgmtSyncConfig.objects.create(
-            name="同步", is_builtin=True, auto_sync_enabled=True,
-            auto_collect_enabled=False, sync_interval_minutes=5,
+            name="同步",
+            is_builtin=True,
+            auto_sync_enabled=True,
+            auto_collect_enabled=False,
+            sync_interval_minutes=5,
             collect_interval_minutes=30,
         )
         out = S.serialize_task(task)

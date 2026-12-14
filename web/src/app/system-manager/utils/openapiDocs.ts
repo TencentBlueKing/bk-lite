@@ -234,7 +234,21 @@ export const flattenSchemaFields = (
 const hasOwn = (value: object, key: string): boolean =>
   Object.prototype.hasOwnProperty.call(value, key);
 
+export const documentedExamples = (schema: OpenAPIJsonSchema): Record<string, unknown>[] => {
+  if (!Array.isArray(schema.examples)) {
+    return [];
+  }
+  return schema.examples.filter(
+    (item): item is Record<string, unknown> =>
+      Boolean(item) && typeof item === 'object' && !Array.isArray(item),
+  );
+};
+
 export const generateSchemaExample = (schema: OpenAPIJsonSchema): unknown => {
+  const examples = documentedExamples(schema);
+  if (examples.length) {
+    return examples[0];
+  }
   if (hasOwn(schema, 'default')) {
     return schema.default;
   }
@@ -291,6 +305,7 @@ export const generateCurlCommand = (
   row: OpenAPIDocRow,
   tokenKind: OpenApiDocsTokenKind = 'personal',
   origin = '',
+  payloadOverride: Record<string, unknown> | null = null,
 ): string => {
   if (row.kind === 'external' || !row.method) {
     return '';
@@ -298,7 +313,9 @@ export const generateCurlCommand = (
   const method = row.method.toUpperCase();
   const url = absoluteGatewayUrl(row.path, origin);
   const isBodyMethod = method !== 'GET';
-  const sample = isBodyMethod ? generateSamplePayload(row.requestSchema) : null;
+  const sample = isBodyMethod
+    ? payloadOverride ?? generateSamplePayload(row.requestSchema)
+    : null;
 
   const lines = [
     `curl -X ${method} "${url}"`,

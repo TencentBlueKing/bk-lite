@@ -204,7 +204,7 @@ class TestSkillBackendSources:
             backend, sources, directory = node._build_skill_backend_and_sources(_request(), packages=packages, sandbox=sandbox)
         assert isinstance(backend, LocalSkillBackend)
         assert backend.sandbox is sandbox
-        assert sources == [sandbox.workspace + "/skills/"] and directory is None
+        assert sources == ["/skills/"] and directory is None
         assert materialize.call_count == 2
         host_backend.assert_not_called()
         sandbox.execute_command.assert_not_called()
@@ -224,6 +224,29 @@ class TestSkillBackendSources:
         assert len([command for command in commands if "pip install" in command]) == 1
         assert "npm install" in commands[0]
         assert "pandas" in commands[0]
+
+    def test_ppt_master_execute_does_not_pip_install(self):
+        from deepagents.backends.protocol import ExecuteResponse
+
+        from apps.opspilot.services.python_sandbox.skill_backend import LocalSkillBackend
+
+        sandbox = MagicMock(workspace="/tmp/opspilot-test")
+        sandbox.execute_command.side_effect = lambda *args, **kwargs: ExecuteResponse(output="ok", exit_code=0)
+        backend = LocalSkillBackend(sandbox)
+        backend.set_packages(
+            [
+                {
+                    "package_id": "ppt-master",
+                    "name": "ppt-master",
+                    "required_python_packages": ["PyMuPDF", "edge-tts"],
+                }
+            ]
+        )
+        result = backend.execute("python /skills/ppt-master/scripts/svg_to_pptx.py projects/a")
+        commands = [call.args[0] for call in sandbox.execute_command.call_args_list]
+        assert result.exit_code == 0
+        assert not any("pip install" in command or "npm install" in command for command in commands)
+        assert any("svg_to_pptx.py" in command for command in commands)
 
     def test_materialize_failure_is_explicit_without_host_fallback(self):
         node = ToolsNodes()
@@ -309,6 +332,7 @@ class _FakeGraphBuilder:
 
 def test_should_use_lightweight_direct_reply():
     from apps.opspilot.metis.llm.chain.node import ToolsNodes
+    from apps.opspilot.metis.llm.tools.resident_builtins import forced_resident_steps
 
     assert ToolsNodes._should_use_lightweight_direct_reply([], []) is True
     assert ToolsNodes._should_use_lightweight_direct_reply([], None) is True
@@ -316,9 +340,10 @@ def test_should_use_lightweight_direct_reply():
     assert ToolsNodes._should_use_lightweight_direct_reply([_tool("shell")], []) is False
     assert ToolsNodes._should_use_lightweight_direct_reply([_tool("shell"), _tool("request_user_choice")], []) is False
     assert ToolsNodes._should_use_lightweight_direct_reply([], ["/skills/"]) is False
-    assert ToolsNodes._attachment_request_needs_planner([_tool("generate_attachment_file")], "生成一个excel文件") is True
-    assert ToolsNodes._attachment_request_needs_planner([_tool("generate_attachment_file")], "你好") is False
+    assert bool(forced_resident_steps("生成一个excel文件", {"generate_attachment_file"})) is True
+    assert bool(forced_resident_steps("你好", {"generate_attachment_file"})) is False
     assert ToolsNodes._should_use_lightweight_direct_reply([_tool("generate_attachment_file")], []) is True
+    assert ToolsNodes._should_use_lightweight_direct_reply([_tool("get_current_time")], []) is True
 
 
 def test_should_use_lightweight_after_empty_plan():
@@ -339,6 +364,10 @@ def test_build_lightweight_system_prompt_is_short():
 
     prompt = ToolsNodes._build_lightweight_system_prompt("你是运维助手")
     assert "你是运维助手" in prompt
+    assert "直接用中文简洁回答用户" not in prompt
+    english = ToolsNodes._build_lightweight_system_prompt("Reply in English")
+    assert "Reply in English" in english
+    assert "直接用中文简洁回答用户" not in english
     assert "DeepAgent" not in prompt
     assert "write_todos" not in prompt
     assert "read_file" not in prompt
@@ -363,6 +392,7 @@ class TestBuildDeepagentNodes:
         agent_reply=None,
         agent_replies=None,
         agent_step_tool_results=None,
+        input_messages=None,
     ):
         gb = _FakeGraphBuilder()
 
@@ -376,7 +406,8 @@ class TestBuildDeepagentNodes:
 
         from langchain_core.messages import AIMessage, HumanMessage
 
-        input_messages = [HumanMessage(content="排查 pod 崩溃")]
+        if input_messages is None:
+            input_messages = [HumanMessage(content="排查 pod 崩溃")]
 
         fake_agent = MagicMock()
 
@@ -411,12 +442,12 @@ class TestBuildDeepagentNodes:
                 reply_text = agent_replies[call_index]
             else:
                 reply_text = agent_reply or f"执行结果 {call_index}"
-            appended_messages = [AIMessage(content=reply_text)]
+            appended_messages = [reply_text if isinstance(reply_text, AIMessage) else AIMessage(content=reply_text)]
             tool_result = (agent_step_tool_results or {}).get(call_index)
             if tool_result is not None:
                 from langchain_core.messages import ToolMessage
 
-                tool_name, tool_content = tool_result
+                tool_name, tool_content = tool_result[:2]
                 tool_call_id = f"step-tool-{call_index}"
                 appended_messages = [
                     AIMessage(
@@ -427,6 +458,7 @@ class TestBuildDeepagentNodes:
                         content=tool_content,
                         tool_call_id=tool_call_id,
                         name=tool_name,
+                        artifact=tool_result[2] if len(tool_result) > 2 else None,
                     ),
                     *appended_messages,
                 ]
@@ -494,6 +526,7 @@ class TestBuildDeepagentNodes:
                 )
 
         with (
+            patch("apps.opspilot.metis.llm.chain.node.create_planned_agent", side_effect=_create),
             patch("apps.opspilot.metis.llm.chain.node.create_deep_agent", side_effect=_create),
             patch.object(ToolsNodes, "get_llm_client", return_value=_FakeLLM()),
         ):
@@ -606,10 +639,35 @@ class TestBuildDeepagentNodes:
         assert "不需要调用工具或读取技能文件" in str(captured["direct_reply_calls"][0][0].content)
         assert result["messages"][0].content == "你好！"
 
-    def test_empty_plan_with_registered_tools_lists_them(self):
-        """寒暄式空计划仍要带上已配置工具名，不能对用户说没有工具。"""
+    def test_empty_plan_named_skill_mounts_runtime(self):
+        """点名技能包做事时，规划器交回的空步骤不能再走无工具直答。"""
         node = ToolsNodes()
-        node.all_tools = [_tool("get_current_time")]
+        node.all_tools = []
+        req = _request(user_message="请用 Slack GIF 技能做一张 128×128 的表情动画，保存成 gif。")
+        captured = {}
+        pkgs = [{"name": "slack-gif-creator", "description": "做 Slack 表情动图", "triggers": ["slack-gif-creator"]}]
+        fake_backend = MagicMock()
+
+        with (
+            patch.object(ToolsNodes, "_build_knowledge_retrieve_tool", return_value=None),
+            patch.object(ToolsNodes, "_resolve_skill_packages", return_value=pkgs),
+            patch.object(ToolsNodes, "_build_skill_backend_and_sources", return_value=(fake_backend, ["/skills/"], None)) as build_skills,
+        ):
+            self._run_wrapper(
+                node,
+                req,
+                captured,
+                plan_payload={"goal": "制作表情", "steps": []},
+            )
+
+        build_skills.assert_called_once()
+        assert captured.get("direct_reply_calls") in (None, [])
+        assert captured["create_kwargs"]["skills"] == ["/skills/"]
+
+    def test_empty_plan_with_registered_tools_lists_them(self):
+        """寒暄式空计划仍要带上已配置的业务工具名，不能对用户说没有工具。"""
+        node = ToolsNodes()
+        node.all_tools = [_tool("shell")]
         req = _request(user_message="你当前有哪些可以调用的工具")
         captured = {}
 
@@ -619,13 +677,13 @@ class TestBuildDeepagentNodes:
                 req,
                 captured,
                 plan_payload={"goal": "说明可用工具", "steps": []},
-                direct_reply_content="可以调用 get_current_time。",
+                direct_reply_content="可以调用 shell。",
             )
 
         system_text = str(captured["direct_reply_calls"][0][0].content)
         assert "当前没有可用工具与技能" not in system_text
         assert "当前可用工具:" in system_text
-        assert "get_current_time" in system_text
+        assert "shell" in system_text
 
     def test_empty_plan_does_not_list_resident_attachment_tool(self):
         node = ToolsNodes()
@@ -645,6 +703,25 @@ class TestBuildDeepagentNodes:
         system_text = str(captured["direct_reply_calls"][0][0].content)
         assert "当前可用工具:" not in system_text
         assert "generate_attachment_file" not in system_text
+
+    def test_empty_plan_does_not_list_resident_clock_tool(self):
+        node = ToolsNodes()
+        node.all_tools = [_tool("get_current_time")]
+        req = _request(user_message="你好")
+        captured = {}
+
+        with patch.object(ToolsNodes, "_build_knowledge_retrieve_tool", return_value=None):
+            self._run_wrapper(
+                node,
+                req,
+                captured,
+                plan_payload={"goal": "问候", "steps": []},
+                direct_reply_content="你好！",
+            )
+
+        system_text = str(captured["direct_reply_calls"][0][0].content)
+        assert "当前可用工具:" not in system_text
+        assert "get_current_time" not in system_text
 
     def test_use_skills_step_materializes_sandbox_and_enables_fs(self):
         node = ToolsNodes()
@@ -671,25 +748,22 @@ class TestBuildDeepagentNodes:
 
         build_skills.assert_called_once()
         kwargs = captured["create_kwargs"]
-        assert kwargs["backend"] is fake_backend
+        assert kwargs["backend"].default is fake_backend
         assert kwargs["skills"] == ["/skills/"]
         visibility = next(m for m in kwargs["middleware"] if isinstance(m, ToolVisibilityMiddleware))
         # 纯技能步不再常驻整套 FS（避免每轮 ~7k schema），但必须把 execute
         # 放进 always_visible（仅 discard hidden 不够，allow_unregistered=False）。
-        assert "read_file" not in visibility._always_visible_tools
+        assert {"read_file", "grep"} <= visibility._always_visible_tools
         assert "execute" not in visibility._hidden_tools
         assert "execute" in visibility._always_visible_tools
         skill_guard = next(m for m in kwargs["middleware"] if isinstance(m, SkillExecutionGuardMiddleware))
         assert skill_guard.enabled is True
 
     def test_ppt_master_skill_step_keeps_filesystem_and_disables_probe_guard(self):
-        from apps.opspilot.metis.llm.middleware.planned_execution_limits import PlannedExecutionLimitMiddleware
-        from apps.opspilot.services.ppt_master_runtime import PPT_AUTHORING_MIN_MODEL_CALLS
-
         node = ToolsNodes()
         node.all_tools = []
         node._extra_config = SimpleNamespace(matched_skill_packages=[{"package_id": "ppt-master"}])
-        req = _request(user_message="帮我写个广州美食介绍的ppt", run_model_call_limit=10)
+        req = _request(user_message="帮我写个广州美食介绍的ppt")
         captured = {}
         pkgs = [{"package_id": "ppt-master", "name": "PPT Master Skill", "description": "演示文稿"}]
         fake_backend = MagicMock()
@@ -712,13 +786,81 @@ class TestBuildDeepagentNodes:
         kwargs = captured["create_kwargs"]
         visibility = next(m for m in kwargs["middleware"] if isinstance(m, ToolVisibilityMiddleware))
         skill_guard = next(m for m in kwargs["middleware"] if isinstance(m, SkillExecutionGuardMiddleware))
-        limit = next(m for m in kwargs["middleware"] if isinstance(m, PlannedExecutionLimitMiddleware))
         assert skill_guard.enabled is False
         assert "read_file" in visibility._always_visible_tools
         assert "write_file" in visibility._always_visible_tools
         assert "execute" in visibility._always_visible_tools
         assert "execute" not in visibility._hidden_tools
-        assert limit.run_limit >= PPT_AUTHORING_MIN_MODEL_CALLS
+
+    def test_ppt_page_inventory_is_not_the_user_answer(self):
+        """模型列完页面就停时，用户看到的是导出结果，不是那份页面清单。"""
+        node = ToolsNodes()
+        node.all_tools = []
+        package = {"package_id": "ppt-master", "name": "ppt-master"}
+        node._extra_config = SimpleNamespace(
+            matched_skill_packages=[package],
+            enabled_skill_packages=[package],
+        )
+        inventory = "已完成全部 7 页 SVG 的编写，文件位于 /ppt-workspace/projects/alert-overview/svg_output/，接下来由平台执行 svg_to_pptx.py 导出 pptx。"
+        req = _request(
+            user_message="汇总总结下，生成一个PPT文件",
+            extra_config={
+                "execution_id": "exec-ppt-finish",
+                "matched_skill_packages": [package],
+                "enabled_skill_packages": [package],
+            },
+        )
+        captured = {}
+        with (
+            patch.object(ToolsNodes, "_build_knowledge_retrieve_tool", return_value=None),
+            patch.object(ToolsNodes, "_resolve_skill_packages", return_value=[package]),
+            patch.object(ToolsNodes, "_build_skill_backend_and_sources", return_value=(MagicMock(), ["/skills/"], "ppt-run")),
+        ):
+            result = self._run_wrapper(
+                node,
+                req,
+                captured,
+                plan_payload={
+                    "goal": "生成演示文稿",
+                    "steps": [{"objective": "按 ppt-master 写每一页 SVG，并导出可下载的 pptx", "tools": ["__use_skills__"]}],
+                },
+                agent_reply=inventory,
+            )
+        visible = [str(getattr(message, "content", "") or "") for message in result["messages"]]
+        assert inventory not in visible
+        assert "svg_output" not in visible[-1]
+        assert visible[-1] == req.extra_config["opspilot_planned_final_text"]
+        assert req.extra_config["opspilot_hide_planned_step_text"] is True
+
+    def test_alert_query_does_not_run_ppt_when_package_is_only_enabled(self):
+        """只启用 ppt-master、这句话没有命中它时，查告警不能改成写 PPT。"""
+        node = ToolsNodes()
+        node.all_tools = [_tool("alerts_list_alerts")]
+        package = {"package_id": "ppt-master", "name": "ppt-master"}
+        node._extra_config = SimpleNamespace(matched_skill_packages=[], enabled_skill_packages=[package])
+        req = _request(
+            user_message="查询所有的活动告警信息",
+            extra_config={"enabled_skill_packages": [package], "matched_skill_packages": []},
+        )
+        captured = {}
+        with (
+            patch.object(ToolsNodes, "_build_knowledge_retrieve_tool", return_value=None),
+            patch.object(ToolsNodes, "_resolve_skill_packages", return_value=[package]),
+            patch.object(ToolsNodes, "_build_skill_backend_and_sources", return_value=(MagicMock(), ["/skills/"], "ppt-run")),
+        ):
+            self._run_wrapper(
+                node,
+                req,
+                captured,
+                plan_payload={
+                    "goal": "查询活动告警",
+                    "steps": [{"objective": "列出活动告警", "tools": ["alerts_list_alerts"]}],
+                },
+                agent_reply="当前没有活动告警。",
+            )
+        joined = "\n".join(str(getattr(message, "content", "") or "") for messages in captured["ainvoke_messages"] for message in messages)
+        assert "按 ppt-master 写每一页 SVG" not in joined
+        assert "列出活动告警" in joined
 
     def test_context_overflow_skips_current_step_and_continues_remaining(self):
         node = ToolsNodes()
@@ -777,6 +919,7 @@ class TestBuildDeepagentNodes:
             emitted.append((name, payload))
 
         with (
+            patch("apps.opspilot.metis.llm.chain.node.create_planned_agent", return_value=fake_agent),
             patch("apps.opspilot.metis.llm.chain.node.create_deep_agent", return_value=fake_agent),
             patch.object(ToolsNodes, "get_llm_client", return_value=_OverflowLLM()),
             patch.object(ToolsNodes, "_build_knowledge_retrieve_tool", return_value=None),
@@ -861,6 +1004,7 @@ class TestBuildDeepagentNodes:
         opspilot_logger.addHandler(handler)
         try:
             with (
+                patch("apps.opspilot.metis.llm.chain.node.create_planned_agent", return_value=fake_agent),
                 patch("apps.opspilot.metis.llm.chain.node.create_deep_agent", return_value=fake_agent),
                 patch.object(ToolsNodes, "get_llm_client", return_value=_PlannerLLM()),
                 patch.object(ToolsNodes, "_build_knowledge_retrieve_tool", return_value=None),
@@ -876,7 +1020,7 @@ class TestBuildDeepagentNodes:
             opspilot_logger.removeHandler(handler)
 
         content = result["messages"][-1].content
-        assert "上游请求失败" in content
+        assert content == ("upstream error: do request failed (request id: 202609051131219225871028268d9d61rWfvQV9)")
         assert "202609051131219225871028268d9d61rWfvQV9" in content
         assert "uvx" not in content
         assert "python -m" not in content
@@ -908,6 +1052,143 @@ class TestBuildDeepagentNodes:
         assert "do_request_failed" not in rendered
         traceback_errors = [r for r in caplog.records if r.name == "opspilot" and r.levelno >= logging.ERROR and r.exc_info]
         assert traceback_errors == owned
+
+    def test_planner_upstream_502_surfaces_failure_instead_of_lightweight_progress(self, caplog):
+        """规划器上游 502 不得落入零工具轻量直答，否则页面先空等再留下「正在获取…」假进度。"""
+        node = ToolsNodes()
+        node.all_tools = [_tool("alerts_list_alerts")]
+        req = _request(user_message="汇总下告警中心的活动告警，整理总结成一个PPT")
+        captured = {}
+
+        gb = _FakeGraphBuilder()
+        name = asyncio.run(node.build_deepagent_nodes(gb, composite_node_name="deep_agent"))
+        wrapper = gb.nodes[name]
+
+        from langchain_core.messages import AIMessage, HumanMessage
+
+        class InternalServerError(Exception):
+            pass
+
+        class _PlannerLLM:
+            async def ainvoke(self, messages, config=None):
+                captured.setdefault("planner_calls", []).append(messages)
+                raise InternalServerError("Error code: 502")
+
+            async def astream(self, messages, config=None):
+                captured["lightweight_astream"] = True
+                yield AIMessage(content="我先查询当前活动告警的数据，再整理成 PPT。\n正在获取告警数据。")
+
+        caplog.set_level(logging.ERROR, logger="opspilot")
+        with (
+            patch("apps.opspilot.metis.llm.chain.node.create_planned_agent", return_value=MagicMock()),
+            patch("apps.opspilot.metis.llm.chain.node.create_deep_agent", return_value=MagicMock()),
+            patch.object(ToolsNodes, "get_llm_client", return_value=_PlannerLLM()),
+            patch.object(ToolsNodes, "_build_knowledge_retrieve_tool", return_value=None),
+            patch.object(ToolsNodes, "_resolve_skill_packages", return_value=[{"name": "PPT Master Skill"}]),
+            patch.object(ToolsNodes, "_build_skill_backend_and_sources", return_value=(None, [], None)),
+        ):
+            result = asyncio.run(
+                wrapper(
+                    {"messages": [HumanMessage(content=req.user_message)]},
+                    {"configurable": {"graph_request": req}},
+                )
+            )
+
+        content = str(result["messages"][-1].content)
+        assert "上游请求失败" in content or "模型服务暂时不可用" in content or "无法连接大模型服务" in content
+        assert "正在获取告警数据" not in content
+        assert "lightweight_astream" not in captured
+        owned = [
+            rec
+            for rec in caplog.records
+            if rec.name == "opspilot"
+            and rec.levelno == logging.ERROR
+            and rec.exc_info
+            and rec.msg == "event=deepagent_llm_upstream_failed failed_stage=%s error_type=%s request_id=%s"
+        ]
+        assert len(owned) == 1
+        assert owned[0].args[0] == "tool_execution_planning"
+        assert owned[0].args[1] == "InternalServerError"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("thinking", [True, False])
+    async def test_qwen_planner_receives_complete_plan_with_and_without_thinking(self, monkeypatch, thinking):
+        import httpx
+        from langchain_core.messages import AIMessage, ToolMessage
+        from langchain_openai import ChatOpenAI
+
+        from apps.opspilot.metis.llm.agent.deep_agent import DeepAgentRequest
+        from apps.opspilot.metis.llm.common import llm_client_factory
+        from apps.opspilot.metis.llm.common.token_usage import TokenUsageAccumulator
+
+        plan = '{"goal":"检查节点","steps":[{"objective":"读取节点状态","tools":["read_node_status"]}]}'
+        usage = {"prompt_tokens": 10, "completion_tokens": 20, "total_tokens": 30}
+        accumulator = TokenUsageAccumulator()
+        request_bodies = []
+
+        def respond(request):
+            body = json.loads(request.content)
+            request_bodies.append(body)
+            if body.get("enable_thinking") and not body.get("stream"):
+                return httpx.Response(504, json={"error": {"code": "upstream_timeout", "message": "upstream timeout"}})
+            if body.get("stream"):
+                deltas = [
+                    {"role": "assistant", "reasoning_content": "private-planner-thought"},
+                    {"content": plan[:42]},
+                    {"content": plan[42:]},
+                ]
+                chunks = [{"choices": [{"index": 0, "delta": delta, "finish_reason": None}]} for delta in deltas]
+                chunks.append({"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]})
+                chunks.append({"choices": [], "usage": usage})
+                frames = "".join(f"data: {json.dumps(chunk)}\n\n" for chunk in chunks)
+                return httpx.Response(200, headers={"content-type": "text/event-stream"}, text=frames + "data: [DONE]\n\n")
+            choice = {"index": 0, "message": {"role": "assistant", "content": plan}, "finish_reason": "stop"}
+            return httpx.Response(200, json={"choices": [choice], "usage": usage})
+
+        transport = httpx.MockTransport(respond)
+        with httpx.Client(transport=transport) as sync_client:
+            async with httpx.AsyncClient(transport=transport) as async_client:
+
+                def create_chat_client(**kwargs):
+                    return ChatOpenAI(**{**kwargs, "http_client": sync_client, "http_async_client": async_client})
+
+                monkeypatch.setattr(llm_client_factory, "ChatOpenAI", create_chat_client)
+                monkeypatch.setattr(llm_client_factory.SSRFValidator, "validate_llm_endpoint", lambda url: None)
+                node = ToolsNodes()
+                node.all_tools = [_tool("read_node_status")]
+                graph = _FakeGraphBuilder()
+                name = await node.build_deepagent_nodes(graph, composite_node_name="deep_agent")
+                request = DeepAgentRequest(
+                    model="qwen3.8-flash-next",
+                    openai_api_base="https://llm.example.test/v1",
+                    openai_api_key="test",
+                    user_message="检查节点",
+                    extra_config={"show_think": thinking},
+                )
+                messages = [
+                    ToolMessage(content="ready", name="read_node_status", tool_call_id="read-status"),
+                    AIMessage(content="节点已就绪。"),
+                ]
+
+                async def run_planned_step(payload, config):
+                    return {"messages": [*payload["messages"], *messages]}
+
+                with patch("apps.opspilot.metis.llm.chain.node.create_planned_agent", return_value=SimpleNamespace(ainvoke=run_planned_step)):
+                    result = await graph.nodes[name](
+                        {"messages": [HumanMessage(content=request.user_message)]},
+                        {"configurable": {"graph_request": request, "token_usage_accumulator": accumulator}},
+                    )
+
+        assert len(request_bodies) == 1
+        assert request_bodies[0]["enable_thinking"] is thinking
+        assert request_bodies[0].get("stream", False) is thinking
+        if thinking:
+            assert request_bodies[0]["stream_options"] == {"include_usage": True}
+        assert accumulator.call_count == 1
+        assert accumulator.as_openai_usage() == usage
+        assert any(isinstance(message, ToolMessage) and message.name == "read_node_status" for message in result["messages"])
+        assert any(message.content == "节点已就绪。" for message in result["messages"])
+        assert all("private-planner-thought" not in str(message.content) for message in result["messages"])
 
     def test_successful_step_compacts_history_before_next_step(self):
         node = ToolsNodes()
@@ -964,6 +1245,7 @@ class TestBuildDeepagentNodes:
         fake_agent.ainvoke = _ainvoke
 
         with (
+            patch("apps.opspilot.metis.llm.chain.node.create_planned_agent", return_value=fake_agent),
             patch("apps.opspilot.metis.llm.chain.node.create_deep_agent", return_value=fake_agent),
             patch.object(ToolsNodes, "get_llm_client", return_value=_PlanLLM()),
             patch.object(ToolsNodes, "_build_knowledge_retrieve_tool", return_value=None),
@@ -1076,8 +1358,8 @@ class TestBuildDeepagentNodes:
         assert kwargs["model"].__class__.__name__ == "_FakeLLM"
         _assert_registered_tool_names(kwargs["tools"], ["shell"])
         assert "system_prompt" in kwargs
-        # 无技能/审批时不传 backend/skills/interrupt_on
-        assert "backend" not in kwargs
+        # 无技能也保留结果 Backend；不传技能源或审批配置。
+        assert "backend" in kwargs
         assert "skills" not in kwargs
         assert "interrupt_on" not in kwargs
         # 执行步正文不对外；只返回总结轮一份答案
@@ -1165,8 +1447,8 @@ class TestBuildDeepagentNodes:
         assert visibility._hidden_tools == PLANNED_EXECUTION_HIDDEN_DEEPAGENT_TOOLS
         assert "write_todos" in visibility._hidden_tools
         assert "task" in visibility._hidden_tools
-        # 无技能包时不常驻 FS 工具，避免 8K 模型被 read_file/ls schema 撑爆。
-        assert "read_file" not in visibility._always_visible_tools
+        # 无技能包也必须能检索已落盘结果；不开放写入或执行工具。
+        assert {"read_file", "grep"} <= visibility._always_visible_tools
         _assert_visible_tool_steps(
             captured["visible_tool_calls"],
             [
@@ -1174,78 +1456,101 @@ class TestBuildDeepagentNodes:
                 [],
             ],
         )
-        call_limit = next(middleware for middleware in kwargs["middleware"] if isinstance(middleware, PlannedExecutionLimitMiddleware))
-        assert call_limit.run_limit == 10
-        assert call_limit.token_budget == 0
-        assert call_limit.enforce_limits is False  # 总结轮关闭硬限制
+        token_limit = next(middleware for middleware in kwargs["middleware"] if isinstance(middleware, PlannedExecutionLimitMiddleware))
+        assert token_limit.token_budget == 0
+        assert token_limit.enforce_limits is False  # 总结轮关闭硬限制
 
-    def test_model_call_limit_asks_to_continue_instead_of_summarizing(self):
-        import json
+    @pytest.mark.asyncio
+    async def test_token_budget_asks_to_continue_instead_of_summarizing(self, settings):
+        from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
+        from langchain_core.messages import AIMessage
+        from langchain_core.tools import tool
 
-        from apps.opspilot.metis.llm.middleware.planned_execution_limits import LIMIT_MARKER_MODEL_CALLS, build_limit_exceeded_message
+        from apps.opspilot.metis.llm.common.token_usage import TokenUsageAccumulator
+        from apps.opspilot.metis.llm.middleware.planned_execution_limits import LIMIT_MARKER_TOKEN_BUDGET
         from apps.opspilot.utils.pending_question import consume_pending_question, deserialize_evidence
 
-        node = ToolsNodes()
-        node._dynamic_mode = True
-        node.all_tools = [_tool("current_time"), _tool("monitor_list_object_instances")]
-        node.active_tools = []
-        req = _request(user_message="确认当前时间")
-        captured = {}
-        limit_text = build_limit_exceeded_message("model_calls", used=10, limit=10)
         instance_id = "3f0e6d2a-1c2b-4a5d-9e8f-7a6b5c4d3e2f"
-        tool_payload = json.dumps(
-            {
-                "success": True,
-                "data": [{"instance_id": instance_id, "name": "bj-web-server-01"}],
-            },
-            ensure_ascii=False,
-        )
 
-        from django.test import override_settings
+        @tool
+        def inspect_runtime_instance() -> dict:
+            """读取本轮环境的主机实例。"""
+            return {"success": True, "data": [{"instance_id": instance_id, "name": "bj-web-server-01"}]}
 
-        _locmem = {
+        class Model(FakeMessagesListChatModel):
+            def bind_tools(self, tools, **kwargs):
+                return self
+
+        settings.CACHES = {
             "default": {
                 "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
                 "LOCATION": "deepagent-limit-continue-test",
             }
         }
+        node = ToolsNodes()
+        node.all_tools = [inspect_runtime_instance]
+        graph = _FakeGraphBuilder()
+        name = await node.build_deepagent_nodes(graph, composite_node_name="deep_agent")
+        goal = "查看主机实例运行状态"
+        request = _request(user_message=goal, max_tokens_budget=200)
+        accumulator = TokenUsageAccumulator()
+        config = {"configurable": {"graph_request": request, "token_usage_accumulator": accumulator}}
+        plan = AIMessage(content=json.dumps({"goal": goal, "steps": [{"objective": goal, "tools": [inspect_runtime_instance.name]}]}))
+        model = Model(
+            responses=[
+                AIMessage(
+                    content="",
+                    tool_calls=[{"name": inspect_runtime_instance.name, "id": "read-instance", "args": {}}],
+                    usage_metadata={"input_tokens": 140, "output_tokens": 80, "total_tokens": 220},
+                ),
+                AIMessage(content="超出预算时不应调用模型总结。"),
+            ]
+        )
 
         with (
-            override_settings(CACHES=_locmem),
-            patch.object(ToolsNodes, "_build_knowledge_retrieve_tool", return_value=None),
+            patch.object(node, "get_llm_client", return_value=model),
+            patch.object(node, "_build_knowledge_retrieve_tool", return_value=None),
+            patch("apps.opspilot.metis.llm.agent.tool_execution_planner.ToolExecutionPlanner._ainvoke_plan", return_value=plan),
         ):
-            result = self._run_wrapper(
+            result = await graph.nodes[name]({"messages": [HumanMessage(content=goal)]}, config)
+
+        assert len(accumulator.calls) == 1 and accumulator.total_tokens == 220
+        text = "\n".join(str(message.content) for message in result["messages"])
+        assert "已达 token 预算上限，是否继续执行" in text
+        assert "已有结论：" in text and instance_id in text
+        assert LIMIT_MARKER_TOKEN_BUDGET not in text
+        assert "1. 继续" in text and "2. 结束本步骤" in text
+
+        pending = consume_pending_question("thread:thread-ut-1")
+        assert pending is not None and pending["kind"] == "limit_continue"
+        evidence = deserialize_evidence(pending.get("evidence_messages"))
+        assert any(getattr(message, "name", None) == inspect_runtime_instance.name and instance_id in message.content for message in evidence)
+
+    def test_published_html_step_does_not_replan_after_earlier_file_read_failure(self):
+        node = ToolsNodes()
+        node.all_tools = [_tool("alerts_list_alerts"), _tool("generate_attachment_file")]
+        req = _request(user_message="查询活动告警，制作 HTML 报告")
+        captured = {}
+        with patch.object(ToolsNodes, "_build_knowledge_retrieve_tool", return_value=None):
+            self._run_wrapper(
                 node,
                 req,
                 captured,
                 plan_payload={
-                    "goal": "确认当前时间",
-                    "steps": [{"objective": "确认当前时间", "tools": ["current_time"]}],
+                    "goal": "生成告警 HTML 报告",
+                    "steps": [
+                        {"objective": "查询告警", "tools": ["alerts_list_alerts"]},
+                        {"objective": "生成 HTML 附件", "tools": ["generate_attachment_file"]},
+                    ],
                 },
-                agent_replies={1: limit_text},
+                failing_agent_calls={2: {"name": "read_file", "content": "Error: File '/out/agg.json' not found"}},
                 agent_step_tool_results={
-                    1: ("monitor_list_object_instances", tool_payload),
+                    1: ("alerts_list_alerts", '{"success":true,"count":4}'),
+                    2: ("generate_attachment_file", '{"filename":"report.html","file_url":"/report.html"}'),
                 },
             )
-
-            assert len(captured["ainvoke_messages"]) == 1
-            assert captured.get("direct_reply_calls") in (None, [])
-            text = "\n".join(str(getattr(message, "content", "") or "") for message in result["messages"])
-            assert "已达模型调用次数上限，是否继续执行" in text
-            assert "已有结论：" in text
-            assert instance_id in text
-            assert LIMIT_MARKER_MODEL_CALLS not in text
-            assert "1. 继续" in text
-            assert "2. 结束本步骤" in text
-            assert "暂时停止" not in text
-
-            pending = consume_pending_question("thread:thread-ut-1")
-            assert pending is not None
-            assert pending["kind"] == "limit_continue"
-            evidence = deserialize_evidence(pending.get("evidence_messages"))
-            tool_names = {str(getattr(message, "name", "") or "") for message in evidence}
-            assert "monitor_list_object_instances" in tool_names
-            assert any(instance_id in str(getattr(message, "content", "") or "") for message in evidence)
+        assert len(captured["planner_calls"]) == 1
+        _assert_visible_tool_steps(captured["visible_tool_calls"], [["alerts_list_alerts"], ["generate_attachment_file"], []])
 
     def test_pdf_report_continues_after_successful_alert_with_auth_words(self):
         node = ToolsNodes()
@@ -1283,6 +1588,606 @@ class TestBuildDeepagentNodes:
             )
         _assert_visible_tool_steps(captured["visible_tool_calls"], [["alerts_list_alerts"], ["generate_attachment_file"], []])
         assert len(captured["planner_calls"]) == 1
+
+    @pytest.mark.parametrize("outcome", ["receipt", "prose", "exception"])
+    def test_script_confirmation_draft_requires_real_card(self, outcome):
+        from langchain_core.messages import AIMessage
+
+        from apps.opspilot.utils.pending_question import TERMINAL_CHOICE_METADATA
+
+        run = "job_mgmt_run_custom"
+        nodes = ToolsNodes()
+        nodes.all_tools = [_tool(run), _tool("request_user_choice"), _tool("job_mgmt_list_targets")]
+        draft = "已拟定检查脚本。\n请确认在选定目标上执行以下 shell 脚本：\n```shell\nuptime\n```\n1. 确认执行\n2. 取消"
+        final = AIMessage(content="平台生成的执行确认", response_metadata={TERMINAL_CHOICE_METADATA: "choice-01"})
+        captured = {}
+        result = self._run_wrapper(
+            nodes,
+            _request(user_message="在目标上检查运行时长。"),
+            captured,
+            plan_payload={"goal": "查询运行时长", "steps": [{"objective": "生成只读检查脚本", "tools": [run]}]},
+            agent_replies={1: draft, 2: final if outcome == "receipt" else draft},
+            agent_step_tool_results={2: (run, "待确认", {"job_confirmation": {"id": "P01"}})} if outcome == "receipt" else None,
+            raising_agent_calls={2: RuntimeError("step unavailable")} if outcome == "exception" else None,
+        )
+        assert len(captured["visible_tool_calls"]) == 2
+        assert captured["visible_tool_calls"][1] == [run]
+        assert "uptime" in captured["ainvoke_messages"][1][-2].content
+        assert draft not in [message.content for message in result["messages"]]
+        if outcome == "receipt":
+            assert result["messages"][-1].response_metadata[TERMINAL_CHOICE_METADATA] == "choice-01"
+        else:
+            assert "未收到脚本确认卡回执" in result["messages"][-1].content
+
+    @pytest.mark.parametrize(
+        ("user_request", "tool", "reply"),
+        [
+            ("只生成脚本，不要执行。", "job_mgmt_run_custom", "请确认执行以下脚本\n```sh\nuptime\n```"),
+            ("请解释下面的脚本。", "job_mgmt_run_custom", "请确认执行以下脚本\n```sh\nuptime\n```"),
+            ("在目标上读取状态。", "job_mgmt_run_custom", "脚本询问操作员：\n```sh\n请确认执行\n```"),
+            ("查询脚本库。", "job_mgmt_list_scripts", "请确认执行以下脚本\n```sh\nuptime\n```"),
+            ("列出可用脚本。", "job_mgmt_run_custom", "已取回可用脚本列表。"),
+        ],
+    )
+    def test_script_confirmation_draft_does_not_retry_queries_or_code_only(self, user_request, tool, reply):
+        run = "job_mgmt_run_custom"
+        nodes = ToolsNodes()
+        nodes.all_tools = [_tool(name) for name in dict.fromkeys([tool, run])]
+        captured = {}
+        self._run_wrapper(
+            nodes,
+            _request(user_message=user_request),
+            captured,
+            plan_payload={"goal": user_request, "steps": [{"objective": user_request, "tools": [tool]}]},
+            agent_replies={1: reply},
+        )
+        assert sum(run in names for names in captured["visible_tool_calls"]) == int(tool == run)
+
+    @pytest.mark.parametrize("outcome", ["card", "prose", "unbound"])
+    def test_target_selection_cannot_turn_inventory_or_an_old_ask_into_probe_results(self, outcome):
+        from langchain_core.messages import AIMessage, ToolMessage
+
+        from apps.opspilot.utils.pending_question import TERMINAL_CHOICE_METADATA
+
+        run = "job_mgmt_run_custom"
+        nodes = ToolsNodes()
+        nodes.all_tools = [_tool(run), _tool("request_user_choice")]
+        target = {"source": "node_mgmt", "id": "runner-A", "name": "构建节点", "ip": "192.0.2.88"}
+        selected = {"selected_job_target": target} if outcome != "unbound" else {}
+        req = _request(user_message="检查该节点上的软件包版本。", extra_config={"pending_question": selected})
+        old_call = AIMessage(content="", tool_calls=[{"id": "old", "name": run, "args": {"target_ids": "runner-A"}}])
+        history = [
+            HumanMessage(content=req.user_message),
+            old_call,
+            ToolMessage(content='{"ask":true}', tool_call_id="old", name=run),
+            HumanMessage(content="使用构建节点"),
+        ]
+        fake_report = "软件包状态报告：构建节点已安装版本 9.8.7。"
+        receipt = AIMessage(content="平台实际发卡", response_metadata={TERMINAL_CHOICE_METADATA: "probe-1"})
+        captured = {}
+        result = self._run_wrapper(
+            nodes,
+            req,
+            captured,
+            input_messages=history,
+            plan_payload={"goal": "读取目标上的版本", "steps": [{"objective": "运行只读检查", "tools": [run]}]},
+            agent_replies={1: fake_report, 2: receipt if outcome == "card" else fake_report},
+            agent_step_tool_results={2: (run, "待确认", {"job_confirmation": {"id": "P01"}})} if outcome == "card" else None,
+        )
+        text = result["messages"][-1].content
+        assert "9.8.7" not in text
+        if outcome == "card":
+            assert text == "平台实际发卡"
+        else:
+            assert "未" in text and "作业" in text
+        assert len(captured["visible_tool_calls"]) == (1 if outcome == "unbound" else 2)
+
+    @pytest.mark.parametrize(("planned_tools", "call_budget"), [([], 1), ([], 8), (["job_mgmt_list_targets"], 8)])
+    def test_selected_target_without_any_tool_result_can_only_acknowledge_selection(self, planned_tools, call_budget):
+        nodes = ToolsNodes()
+        nodes.all_tools = [_tool("job_mgmt_run_custom"), _tool("job_mgmt_list_targets")]
+        target = {"id": "runner-A", "source": "node_mgmt", "name": "计算节点", "ip": "192.0.2.7"}
+        req = _request(
+            user_message="使用计算节点",
+            max_model_calls=call_budget,
+            extra_config={
+                "selected_choice": True,
+                "pending_question": {"selected_job_target": target, "job_target_choice": {"options": {"使用计算节点": target}}},
+            },
+        )
+        result = self._run_wrapper(
+            nodes,
+            req,
+            {},
+            plan_payload={"goal": "确认目标", "steps": [{"objective": "查看目标", "tools": planned_tools}] if planned_tools else []},
+            agent_reply="检查成功，版本 9.8.7。",
+        )
+        assert target["ip"] in result["messages"][-1].content
+        assert "没有新的执行回执" in result["messages"][-1].content
+        assert "9.8.7" not in result["messages"][-1].content
+
+    def test_script_attempt_without_job_receipt_never_redispatches_or_trusts_model_status(self):
+        run = "job_mgmt_run_library"
+        nodes = ToolsNodes()
+        nodes.all_tools = [_tool(run)]
+        captured = {}
+        result = self._run_wrapper(
+            nodes,
+            _request(user_message="执行资产检查"),
+            captured,
+            plan_payload={"goal": "执行检查", "steps": [{"objective": "读取真实状态", "tools": [run]}]},
+            agent_step_tool_results={1: (run, '{"ask":true}')},
+            agent_reply="资产检查成功，结果为 42。",
+        )
+        assert len(captured["visible_tool_calls"]) == 1
+        assert "未取得脚本作业回执" in result["messages"][-1].content
+        assert "42" not in result["messages"][-1].content
+
+    def test_script_confirmation_draft_after_submission_preserves_original_job(self):
+        run = "job_mgmt_run_custom"
+        nodes = ToolsNodes()
+        nodes.all_tools = [_tool(run)]
+        captured = {}
+        result = self._run_wrapper(
+            nodes,
+            _request(user_message="执行检查并展示结果。"),
+            captured,
+            plan_payload={
+                "goal": "确认运行时长",
+                "steps": [
+                    {"objective": "提交检查", "tools": [run]},
+                    {"objective": "汇总结果", "tools": [run]},
+                ],
+            },
+            agent_step_tool_results={1: (run, "已提交", {"task_id": 56})},
+            agent_replies={2: "请确认执行检查脚本\n```sh\nuptime\n```"},
+        )
+        assert len(captured["visible_tool_calls"]) == 2
+        assert result["messages"][-1].content == "已有作业号 #56。本轮未生成新的脚本确认卡。"
+
+    def test_wecom_pdf_workflow_continues_after_numbered_step_with_approval_enabled(self):
+        node = ToolsNodes()
+        node.all_tools = [_tool("alerts_list_alerts"), _tool("generate_attachment_file"), _tool("request_user_choice")]
+        req = _request(
+            user_message="查询告警并生成 PDF",
+            extra_config={"reply_channel": "WECOM_BOT"},
+            approval_config=SimpleNamespace(enabled=True, tools=["generate_attachment_file"], unattended_strategy="allow"),
+        )
+        captured = {}
+        with patch.object(ToolsNodes, "_build_knowledge_retrieve_tool", return_value=None):
+            result = self._run_wrapper(
+                node,
+                req,
+                captured,
+                plan_payload={"goal": "告警报告", "steps": [{"objective": "查询告警", "tools": ["alerts_list_alerts"]}]},
+                agent_step_tool_results={
+                    1: ("alerts_list_alerts", '{"success":true,"count":4}'),
+                    3: ("generate_attachment_file", '{"filename":"report.pdf","file_url":"/report.pdf"}'),
+                },
+                agent_replies={
+                    1: "按对象统计：\n1. 数据库 4 条",
+                    2: "PDF 报告已生成，是否将其保存为附件？\n1. 是\n2. 否",
+                    4: "当前有 4 条活动告警，详见附件。",
+                },
+            )
+        assert [m.content for m in result["messages"]][-1] == "当前有 4 条活动告警，详见附件。"
+        assert all("request_user_choice" not in names for names in captured["visible_tool_calls"])
+        assert "generate_attachment_file" in captured["create_kwargs"]["interrupt_on"]
+
+    def test_wecom_html_request_finishes_file_and_writes_a_separate_group_message(self):
+        node = ToolsNodes()
+        node.all_tools = [_tool("alerts_list_alerts"), _tool("generate_attachment_file")]
+        req = _request(user_message="收集告警中心当前活跃告警情况，按对象、指标进行汇总分析。制作HTML报告。", extra_config={"reply_channel": "WECOM_BOT"})
+        captured = {}
+        table = "| 对象 | 数量 |\n| --- | --- |\n| 数据库 | 4 |\n可进入报告生成环节。"
+        body = "当前有 4 条活跃告警。\n- 数据库 4 条，均为连接数告警。"
+        result = self._run_wrapper(
+            node,
+            req,
+            captured,
+            plan_payload={"goal": "查询告警", "steps": [{"objective": "查告警", "tools": ["alerts_list_alerts"]}]},
+            agent_replies={1: table, 2: "文件已生成。", 3: body},
+            agent_step_tool_results={
+                1: ("alerts_list_alerts", '{"success":true,"count":4}'),
+                2: ("generate_attachment_file", '{"filename":"report.html","file_url":"/report.html"}'),
+            },
+        )
+        _assert_visible_tool_steps(captured["visible_tool_calls"], [["alerts_list_alerts"], ["generate_attachment_file"], []])
+        assert "企业微信群" in captured["ainvoke_messages"][-1][-1].content
+        assert result["messages"][-1].content == body
+
+    def test_wecom_planned_file_requires_successful_tool_result(self):
+        node = ToolsNodes()
+        node.all_tools = [_tool("generate_attachment_file")]
+        req = _request(user_message="生成 PDF 报告", extra_config={"reply_channel": "WECOM_BOT"})
+        with patch.object(ToolsNodes, "_build_knowledge_retrieve_tool", return_value=None), pytest.raises(ValueError, match="未能生成计划中的附件"):
+            self._run_wrapper(
+                node,
+                req,
+                {},
+                plan_payload={"goal": "PDF", "steps": [{"objective": "生成报告", "tools": ["generate_attachment_file"]}]},
+                agent_reply="报告已生成。",
+            )
+
+    @pytest.mark.parametrize(
+        ("prior", "last", "prior_result", "reused"),
+        [
+            (None, "publish_record", None, False),
+            ("lookup_record", "lookup_record", None, False),
+            ("lookup_record", "publish_record", '{"id":"R8"}', False),
+            ("publish_record", "publish_record", '{"id":"R8"}', False),
+            ("lookup_record", "read_policy", '{"id":"R8"}', False),
+            ("lookup_record", "lookup_record", '{"id":"R8"}', True),
+        ],
+    )
+    def test_empty_step_reports_reuse_only_for_an_observed_prior_read(self, prior, last, prior_result, reused):
+        node = ToolsNodes()
+        read, policy, publish = (_tool(name) for name in ("lookup_record", "read_policy", "publish_record"))
+        read.metadata = policy.metadata = {"readOnlyHint": True}
+        publish.metadata = {"readOnlyHint": False}
+        node.all_tools = [read, policy, publish]
+        steps = [{"objective": "使用记录", "tools": [last]}]
+        if prior:
+            steps.insert(0, {"objective": "处理记录", "tools": [prior]})
+        with patch("apps.opspilot.metis.llm.chain.node.adispatch_custom_event", new_callable=AsyncMock) as events:
+            self._run_wrapper(
+                node,
+                _request(user_message="处理指定记录。"),
+                {},
+                plan_payload={"goal": "处理记录", "steps": steps},
+                agent_step_tool_results={1: (prior, prior_result)} if prior_result else {},
+            )
+        finished = [call.args[1] for call in events.await_args_list if call.args[0] == "planned_execution_step" and call.args[1]["phase"] == "end"]
+        assert len(finished) == len(steps)
+        assert finished[-1]["tools_invoked"] == []
+        if reused:
+            assert finished[-1]["outcome"] == "reused_prior_result"
+        else:
+            assert "outcome" not in finished[-1]
+
+    @pytest.mark.parametrize("outcome", ["list", "still-text", "already-read", "card"])
+    def test_planned_discovery_requires_a_receipt_and_only_retries_with_authorized_peers(self, outcome):
+        from langchain_core.messages import AIMessage
+
+        from apps.opspilot.utils.pending_question import TERMINAL_CHOICE_METADATA
+
+        nodes = ToolsNodes()
+        search, inventory, other_source, write = (_tool(name) for name in ("search_servers", "list_servers", "search_accounts", "replace_server"))
+        search.metadata = inventory.metadata = {"readOnlyHint": True, "produces_resource": "server"}
+        other_source.metadata = {"readOnlyHint": True, "produces_resource": "account"}
+        write.metadata = {"readOnlyHint": False, "produces_resource": "server"}
+        nodes.all_tools = [search, inventory, other_source, write]
+        query = "检查 Linux 系统的软件更新状态。"
+        ask = "请问在哪台主机上检查更新状态？"
+        replies = {1: ask, 2: ask}
+        results = {}
+        if outcome == "list":
+            results[2] = (inventory.name, '{"items":[{"id":"machine-A"}]}', {"produced_resource": True})
+            replies[2] = "查到一台 Linux 主机 machine-A。"
+        elif outcome == "already-read":
+            results[1] = (search.name, '{"items":[]}')
+            replies[1] = "未查到符合条件的目标。"
+        elif outcome == "card":
+            replies[1] = AIMessage(content=ask, response_metadata={TERMINAL_CHOICE_METADATA: "actually-persisted"})
+        captured = {}
+        result = self._run_wrapper(
+            nodes,
+            _request(user_message=query),
+            captured,
+            plan_payload={"goal": query, "steps": [{"objective": "发现可用主机", "tools": [search.name]}]},
+            agent_replies=replies,
+            agent_step_tool_results=results,
+        )
+        calls = captured["visible_tool_calls"]
+        if outcome in ("list", "still-text"):
+            assert set(calls[1]) == {search.name, inventory.name}
+            assert sum(inventory.name in call for call in calls) == 1
+            if outcome == "list":
+                assert any(getattr(msg, "name", "") == inventory.name and "machine-A" in msg.content for msg in result["messages"])
+            else:
+                assert "未取得资源查询结果" in result["messages"][-1].content
+                assert ask not in [msg.content for msg in result["messages"]]
+        else:
+            assert all(inventory.name not in names for names in calls)
+            if outcome == "card":
+                assert result["messages"][-1].response_metadata[TERMINAL_CHOICE_METADATA] == "actually-persisted"
+
+    @pytest.mark.asyncio
+    async def test_target_search_without_host_can_run_registered_inventory_for_original_caller(self):
+        from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
+        from langchain_core.messages import AIMessage
+
+        from apps.opspilot.metis.llm.agent.tool_execution_planner import ToolExecutionPlan, ToolExecutionStep
+        from apps.opspilot.metis.llm.tools.job_mgmt.tools import job_mgmt_list_targets, job_mgmt_run_custom, job_mgmt_search_targets
+        from apps.opspilot.services.job_tool_service import ACTION_LIST_TARGETS
+
+        class Model(FakeMessagesListChatModel):
+            def bind_tools(self, tools, **kwargs):
+                return self
+
+        nodes = ToolsNodes()
+        nodes.all_tools = [job_mgmt_search_targets, job_mgmt_list_targets, job_mgmt_run_custom]
+        graph = _FakeGraphBuilder()
+        name = await nodes.build_deepagent_nodes(graph, composite_node_name="deep_agent")
+        text = "在 Linux 系统上检查磁盘挂载情况。"
+        request = _request(user_message=text)
+        caller = {"username": "operator", "domain": "test", "team_id": 7, "include_children": False}
+        config = {
+            "configurable": {
+                "graph_request": request,
+                "caller_identity": caller,
+                "skill_session_id": "peer-inventory-test",
+                "user_message": text,
+            }
+        }
+        plan = ToolExecutionPlan(goal=text, steps=[ToolExecutionStep(objective="查找可用主机", tools=[job_mgmt_search_targets.name])])
+        model = Model(
+            responses=[
+                AIMessage(content="请问在哪台主机上执行？"),
+                AIMessage(content="", tool_calls=[{"id": "list", "name": job_mgmt_list_targets.name, "args": {"source": "node_mgmt"}}]),
+                AIMessage(content="该来源没有匹配的 Linux 主机。"),
+            ]
+        )
+        with (
+            patch.object(nodes, "get_llm_client", return_value=model),
+            patch.object(nodes, "_build_knowledge_retrieve_tool", return_value=None),
+            patch("apps.opspilot.metis.llm.agent.tool_execution_planner.ToolExecutionPlanner.plan", new=AsyncMock(return_value=plan)),
+            patch("apps.opspilot.services.job_tool_service._call", return_value={"result": True, "data": {"items": []}}) as gateway,
+        ):
+            result = await graph.nodes[name]({"messages": [HumanMessage(content=text)]}, config)
+        action, identity, query = gateway.call_args.args
+        assert gateway.call_count == 1 and action == ACTION_LIST_TARGETS
+        assert identity == {"user": "operator", "team": 7, "domain": "test", "include_children": False}
+        assert query == {"source": "node_mgmt", "cursor": "", "os_type": "linux"}
+        assert any(getattr(message, "name", "") == job_mgmt_list_targets.name for message in result["messages"])
+
+    @pytest.mark.parametrize("other_kind", [None, "account", "write"])
+    def test_mixed_plan_does_not_open_additional_discovery(self, other_kind):
+        nodes = ToolsNodes()
+        search, inventory, other = (_tool(name) for name in ("find_record", "browse_records", "additional_action"))
+        search.metadata = inventory.metadata = {"readOnlyHint": True, "produces_resource": "record"}
+        other.metadata = {"readOnlyHint": other_kind != "write", "produces_resource": other_kind}
+        nodes.all_tools = [search, inventory, other]
+        captured = {}
+        self._run_wrapper(
+            nodes,
+            _request(user_message="检查记录。"),
+            captured,
+            plan_payload={"goal": "检查", "steps": [{"objective": "处理记录", "tools": [search.name, other.name]}]},
+            agent_replies={1: "请提供目标。"},
+        )
+        assert all(inventory.name not in names for names in captured["visible_tool_calls"])
+
+    def test_completed_lookup_plans_followup_from_result(self):
+        node = ToolsNodes()
+        lookup = _tool("find_record")
+        lookup.metadata = {"produces_resource": "inventory.record"}
+        status = _tool("read_status")
+        status.metadata = {"consumes_resource": "inventory.record"}
+        node.all_tools = [lookup, status, _tool("other_lookup")]
+        captured = {}
+        self._run_wrapper(
+            node,
+            _request(user_message="检查这个对象的当前状态"),
+            captured,
+            plan_payloads=[
+                {"goal": "检查状态", "steps": [{"objective": "匹配记录", "tools": ["find_record"], "needs_lookup_result": True}]},
+                {"goal": "检查状态", "steps": [{"objective": "查看匹配记录的状态", "tools": ["read_status"]}]},
+            ],
+            agent_step_tool_results={1: ("find_record", '{"id": "r-42"}')},
+            agent_replies={1: "找到了唯一匹配项。"},
+        )
+        calls = captured["planner_calls"]
+        assert len(calls) == 2
+        assert "r-42" in calls[1][1].content
+        catalog = calls[1][1].content.split("紧凑工具目录:")[-1]
+        assert "- find_record" not in catalog and "- other_lookup" not in catalog
+        assert "- read_status" in catalog
+        assert "read_status" in captured["visible_tool_calls"][1]
+
+    @pytest.mark.parametrize("already_processed", [False, True], ids=["empty-result", "consumed-resource"])
+    def test_terminal_lookup_without_outstanding_resource_does_not_offer_actions(self, already_processed):
+        node = ToolsNodes()
+        find_record, store_record, remove_record = (_tool(name) for name in ("find_record", "store_record", "remove_record"))
+        find_record.metadata = {"readOnlyHint": True, "produces_resource": "inventory.record"}
+        for action in (store_record, remove_record):
+            action.metadata = {"readOnlyHint": False, "consumes_resource": "inventory.record"}
+        node.all_tools = [find_record, store_record, remove_record]
+        steps = [{"objective": "检查记录", "tools": ["find_record"]}]
+        results = {1: ("find_record", '{"items": []}')}
+        if already_processed:
+            steps.insert(0, {"objective": "保存记录", "tools": ["store_record"]})
+            results = {
+                1: ("store_record", '{"result": true}'),
+                2: ("find_record", '{"id": "R42"}', {"produced_resource": True}),
+            }
+        captured = {}
+        self._run_wrapper(
+            node,
+            _request(user_message="保存指定记录并检查。" if already_processed else "列出记录。"),
+            captured,
+            plan_payload={"goal": "处理记录", "steps": steps},
+            agent_step_tool_results=results,
+        )
+        assert len(captured["planner_calls"]) == 1
+        assert sum("store_record" in names for names in captured["visible_tool_calls"]) == int(already_processed)
+        assert all("remove_record" not in names for names in captured["visible_tool_calls"])
+
+    def test_implicit_resource_review_does_not_repeat_after_requested_evidence(self):
+        nodes = ToolsNodes()
+        find_record, read_policy, archive = (_tool(name) for name in ("find_record", "read_policy", "archive_record"))
+        find_record.metadata = {"readOnlyHint": True, "produces_resource": "inventory.record"}
+        read_policy.metadata = {"readOnlyHint": True}
+        archive.metadata = {"readOnlyHint": False, "consumes_resource": "inventory.record"}
+        nodes.all_tools = [find_record, read_policy, archive]
+        captured = {}
+        self._run_wrapper(
+            nodes,
+            _request(user_message="查找记录并展示保留规则。"),
+            captured,
+            plan_payloads=[
+                {"goal": "查看记录和规则", "steps": [{"objective": "查记录", "tools": ["find_record"]}]},
+                {"steps": [], "need_more_tools": True},
+                {"steps": [{"objective": "查保留规则", "tools": ["read_policy"]}]},
+            ],
+            agent_step_tool_results={
+                1: ("find_record", '{"id":"R42"}', {"produced_resource": True}),
+                2: ("read_policy", '{"retention_days":47}'),
+            },
+        )
+        assert len(captured["planner_calls"]) == 3
+        _assert_visible_tool_steps(captured["visible_tool_calls"], [["find_record"], ["read_policy"], []])
+
+    @pytest.mark.parametrize("terminal", ["no-tool-output", "write", "consumed-then-read"])
+    def test_prior_resource_needs_outstanding_work_and_executed_terminal_read(self, terminal):
+        nodes = ToolsNodes()
+        find, details, save, other_action = (_tool(name) for name in ("find_record", "read_policy", "save_record", "publish_record"))
+        find.metadata = {"readOnlyHint": True, "produces_resource": "inventory.record"}
+        details.metadata = {"readOnlyHint": True}
+        save.metadata = {"readOnlyHint": False}
+        other_action.metadata = {"readOnlyHint": False, "consumes_resource": "inventory.record"}
+        nodes.all_tools = [find, details, save, other_action]
+        steps = [{"objective": "定位记录", "tools": [find.name]}]
+        results = {1: (find.name, '{"id":"A9"}', {"produced_resource": True})}
+        if terminal != "no-tool-output":
+            steps.append({"objective": "保存", "tools": [save.name]})
+            results[2] = (save.name, '{"result":true}')
+        if terminal != "write":
+            steps.append({"objective": "查询记录保留规则", "tools": [details.name]})
+        if terminal == "consumed-then-read":
+            save.metadata["consumes_resource"] = "inventory.record"
+            results[3] = (details.name, '{"days":48}')
+        captured = {}
+        self._run_wrapper(
+            nodes,
+            _request(user_message="按步骤检查记录。"),
+            captured,
+            plan_payload={"goal": "检查记录", "steps": steps},
+            agent_step_tool_results=results,
+        )
+        assert len(captured["planner_calls"]) == 1
+        assert all(other_action.name not in names for names in captured["visible_tool_calls"])
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("archive", [False, True], ids=["list-only", "archive-after-confirmation"])
+    @pytest.mark.parametrize("read_details", [False, True], ids=["terminal-record", "terminal-details"])
+    async def test_numbered_inventory_report_preserves_original_task(self, archive, read_details, settings):
+        from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
+        from langchain_core.messages import AIMessage
+        from langchain_core.tools import tool
+
+        from apps.opspilot.metis.llm.agent.tool_execution_planner import render_planning_conversation
+        from apps.opspilot.metis.llm.chain.nested_stream import OWNED_EVENT_QUEUE_KEY
+        from apps.opspilot.services.chat_service import _attach_pending_question
+        from apps.opspilot.utils.pending_question import messages_include_terminal_choice, peek_pending_question
+
+        settings.CACHES = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "LOCATION": "inventory-card-test"}}
+        thread = f"inventory-{archive}-{read_details}"
+        question = "是否归档匹配的记录？"
+        report = "匹配结果\n1. 可归档记录 R42。\n2. 归档后可在历史记录中查看。"
+        request = _request(thread_id=thread, user_message="归档匹配的记录，归档前请确认。" if archive else "列出匹配的记录。")
+
+        @tool(response_format="content_and_artifact")
+        def find_record() -> tuple:
+            """查找当前组织内匹配的记录。"""
+            return {"use": {"source": "inventory", "id": "R42"}}, {"produced_resource": True}
+
+        @tool
+        def archive_record(record_id: str):
+            """归档指定记录，需要用户确认。"""
+            pytest.fail(f"未获得确认时归档了 {record_id}")
+
+        @tool
+        def read_retention_policy() -> dict:
+            """读取归档的保留期限。"""
+            return {"retention_days": 47}
+
+        find_record.metadata = {"readOnlyHint": True, "produces_resource": "inventory.record"}
+        read_retention_policy.metadata = {"readOnlyHint": True}
+        archive_record.metadata = {"consumes_resource": "inventory.record"}
+        nodes = ToolsNodes()
+        nodes.all_tools = [find_record, read_retention_policy, archive_record]
+        graph = _FakeGraphBuilder()
+        name = await nodes.build_deepagent_nodes(graph, composite_node_name="deep_agent")
+
+        class Model(FakeMessagesListChatModel):
+            def bind_tools(self, tools, **kwargs):
+                return self
+
+        lookup_prose = "匹配结果\n1. 已找到记录。\n2. 可以查看保留规则。" if read_details else report
+        responses = [AIMessage(content="", tool_calls=[{"id": "lookup", "name": "find_record", "args": {}}]), AIMessage(content=lookup_prose)]
+        plans = [{"goal": request.user_message, "steps": [{"objective": "匹配记录", "tools": ["find_record"]}]}]
+        if read_details:
+            plans[0]["steps"].append({"objective": "查看保留期限", "tools": ["read_retention_policy"]})
+            responses.extend(
+                [
+                    AIMessage(content="", tool_calls=[{"id": "policy", "name": "read_retention_policy", "args": {}}]),
+                    AIMessage(content="已取得保留期限。"),
+                ]
+            )
+        if archive:
+            plans.append({"goal": request.user_message, "steps": [{"objective": "请用户确认归档", "tools": ["archive_record", "request_user_choice"]}]})
+            responses.append(
+                AIMessage(
+                    content="",
+                    tool_calls=[
+                        {
+                            "name": "request_user_choice",
+                            "id": "confirm",
+                            "args": {"question": question, "question_type": "single_select", "options": ["归档", "取消"]},
+                        }
+                    ],
+                )
+            )
+        else:
+            plans.append({"goal": request.user_message, "steps": []})
+            responses.append(AIMessage(content=report))
+
+        queue = asyncio.Queue()
+        config = {"configurable": {"graph_request": request, "thread_id": thread, OWNED_EVENT_QUEUE_KEY: queue}}
+        with (
+            patch.object(nodes, "get_llm_client", return_value=Model(responses=responses)),
+            patch.object(nodes, "_build_knowledge_retrieve_tool", return_value=None),
+            patch(
+                "apps.opspilot.metis.llm.agent.tool_execution_planner.ToolExecutionPlanner._ainvoke_plan",
+                side_effect=[AIMessage(content=json.dumps(plan, ensure_ascii=False)) for plan in plans],
+            ) as planner,
+            patch("apps.opspilot.metis.llm.chain.node.adispatch_custom_event", new_callable=AsyncMock) as events,
+        ):
+            result = await graph.nodes[name]({"messages": [HumanMessage(content=request.user_message)]}, config)
+        finished = [call.args[1] for call in events.await_args_list if call.args[0] == "planned_execution_step" and call.args[1]["phase"] == "end"]
+        assert len(finished) == len(plans[0]["steps"]) + int(archive)
+        assert planner.await_count == 2
+        review = planner.await_args_list[1].args[0][-1].content
+        assert request.user_message in review
+        assert "R42" in review
+        if read_details:
+            assert "retention_days" in review and "47" in review
+            assert finished[1]["tools_invoked"] == ["read_retention_policy"]
+        assert finished[0].get("status") in (None, "completed")
+        assert finished[0]["tools_invoked"] == ["find_record"]
+        card = peek_pending_question(f"thread:{thread}")
+        emitted = [queue.get_nowait() for _ in range(queue.qsize())]
+        card_ids = [event["data"]["choice_id"] for event in emitted if event.get("name") == "user_choice_request"]
+        if archive:
+            assert finished[-1]["status"] == "awaiting_user_choice"
+            assert card["question"] == question
+            assert card_ids == [card["choice_id"]]
+            assert [opt["label"] for opt in card["options"]] == ["归档", "取消"]
+            assert result["messages"][-1].content == card["question_text"]
+            chat = {"user_message": "归档"}
+            _attach_pending_question(chat, {"thread_id": thread, "choice_id": card["choice_id"], "choice_option": "归档"})
+            assert "job_confirmation" not in chat["extra_config"]["pending_question"]
+            assert "job_confirmation_reply" not in chat["extra_config"]
+            resumed = _request(extra_config=chat["extra_config"], chat_history=[SimpleNamespace(event="assistant", message=card["question_text"])])
+            restored = nodes.add_chat_history_node({"messages": []}, {"configurable": {"graph_request": resumed}})["messages"]
+            history = render_planning_conversation(restored, current_user_message="归档", pending_question=card)
+            assert "inventory" in history and "R42" in history
+            assert not messages_include_terminal_choice(restored)
+        else:
+            assert card is None
+            assert not card_ids
+            assert result["messages"][-1].content == report
 
     def test_tool_failure_replans_only_unfinished_steps(self):
         # 不用 namespace 反查类工具，避免规划硬校验改写步骤顺序。
@@ -1337,6 +2242,110 @@ class TestBuildDeepagentNodes:
         replan_prompt = "\n".join(str(message.content) for message in captured["planner_calls"][1])
         assert "确认时间: 执行结果 1" in replan_prompt
         assert "connection refused" in replan_prompt
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("outcome", ["new-failures-then-success", "same-receipt-stalls", "same-failure-with-new-read", "recovery-deadline"])
+    async def test_snapshot_collection_replans_on_new_tool_receipts_and_stops_on_repetition(self, tmp_path, outcome, monkeypatch):
+        from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
+        from langchain_core.messages import AIMessage, ToolMessage
+        from langchain_core.tools import tool
+
+        goal = "从系统快照确认 CPU 核数和运行状态，给出明确结论。"
+        cpu_cores = os.cpu_count()
+        (tmp_path / "legacy.json").write_text('{"schema": 1}', encoding="utf-8")
+        (tmp_path / "summary.json").write_text('{"schema": 2, "state": "ready"}', encoding="utf-8")
+        (tmp_path / "details.json").write_text(json.dumps({"schema": 2, "cpu_cores": cpu_cores, "state": "ready"}), encoding="utf-8")
+        manifest_revision = "detail-index-v2"
+        (tmp_path / "manifest.json").write_text(
+            json.dumps({"schema": 2, "data_view": "details", "manifest_revision": manifest_revision}), encoding="utf-8"
+        )
+        stalled = outcome == "same-receipt-stalls"
+        with_new_read = outcome == "same-failure-with-new-read"
+        recovery_expired = outcome == "recovery-deadline"
+        views = ["legacy", "index", "summary"]
+        if stalled or with_new_read:
+            views.append("summary")
+        if not stalled:
+            views.append("details")
+        if recovery_expired:
+            views = views[:2]
+            monkeypatch.setattr("apps.opspilot.metis.llm.chain.node.elapsed_ms", lambda _started: 181_000)
+        failures = {"legacy": "快照版本过旧", "index": "索引文件尚未生成", "summary": "摘要缺少 CPU 核数字段"}
+        attempted, model_prompts = [], []
+
+        @tool
+        def read_system_snapshot(view: str) -> dict:
+            """只读检查系统快照里的 CPU 核数和状态。"""
+            assert view in {"legacy", "index", "summary", "details", "manifest"}
+            attempted.append(view)
+            try:
+                data = json.loads((tmp_path / f"{view}.json").read_text(encoding="utf-8"))
+            except FileNotFoundError:
+                return {"result": False, "error": failures[view]}
+            if data.get("schema") != 2 or ("cpu_cores" not in data and "data_view" not in data):
+                return {"result": False, "error": failures[view]}
+            return {"result": True, **data}
+
+        class Model(FakeMessagesListChatModel):
+            def bind_tools(self, tools, **kwargs):
+                return self
+
+            def _generate(self, messages, *args, **kwargs):
+                model_prompts.append(messages)
+                return super()._generate(messages, *args, **kwargs)
+
+        read_system_snapshot.metadata = {"readOnlyHint": True}
+        nodes = ToolsNodes()
+        nodes.all_tools = [read_system_snapshot]
+        graph = _FakeGraphBuilder()
+        name = await nodes.build_deepagent_nodes(graph, composite_node_name="deep_agent")
+        request = _request(user_message=goal, run_model_call_limit=1)
+        config = {"configurable": {"graph_request": request}}
+        plans, responses = [], []
+        answer = f"快照记录 CPU 为 {cpu_cores} 核，运行状态为 ready。"
+        for index, view in enumerate(views, start=1):
+            plans.append(
+                AIMessage(content=json.dumps({"goal": goal, "steps": [{"objective": f"读取快照 {view}", "tools": [read_system_snapshot.name]}]}))
+            )
+            calls = [{"id": f"snapshot-{index}", "name": read_system_snapshot.name, "args": {"view": view}}]
+            if with_new_read and index == 4:
+                calls.append({"id": "snapshot-manifest", "name": read_system_snapshot.name, "args": {"view": "manifest"}})
+            responses.extend([AIMessage(content="", tool_calls=calls), AIMessage(content=failures.get(view, answer))])
+        responses.append(AIMessage(content="仍无法确定 CPU 核数。" if stalled else answer))
+
+        with (
+            patch.object(nodes, "get_llm_client", return_value=Model(responses=responses)),
+            patch.object(nodes, "_build_knowledge_retrieve_tool", return_value=None),
+            patch("apps.opspilot.metis.llm.agent.tool_execution_planner.ToolExecutionPlanner._ainvoke_plan", side_effect=plans) as planner,
+        ):
+            result = await graph.nodes[name]({"messages": [HumanMessage(content=goal)]}, config)
+
+        assert [view for view in attempted if view != "manifest"] == views, (result["messages"], planner.await_count)
+        assert planner.await_count == len(views)
+        assert attempted.count("manifest") == int(with_new_read)
+        for attempt, (view, call) in enumerate(zip(views, planner.await_args_list[1:]), start=1):
+            prompt = "\n".join(str(message.content) for message in call.args[0])
+            assert goal in prompt and failures[view] in prompt
+            assert any(
+                any(tool_call["id"] == f"snapshot-{attempt}" and tool_call["args"] == {"view": view} for tool_call in message.tool_calls)
+                and any(
+                    isinstance(other, ToolMessage) and other.tool_call_id == f"snapshot-{attempt}" and failures[view] in other.content
+                    for other in messages
+                )
+                for messages in model_prompts
+                for message in messages
+                if isinstance(message, AIMessage)
+            )
+        if with_new_read:
+            replan_prompt = "\n".join(str(message.content) for message in planner.await_args_list[4].args[0])
+            assert manifest_revision in replan_prompt and '"data_view": "details"' in replan_prompt
+        conclusion = result["messages"][-1].content
+        if stalled:
+            assert "相同的失败回执" in conclusion and failures["summary"] in conclusion and "ready" not in conclusion
+        elif recovery_expired:
+            assert "本轮恢复时限" in conclusion and failures["index"] in conclusion and "ready" not in conclusion
+        else:
+            assert conclusion == answer
 
     def test_replan_keeps_unfinished_followup_steps(self):
         node = ToolsNodes()
@@ -1446,6 +2455,52 @@ class TestBuildDeepagentNodes:
         assert len(captured["planner_calls"]) == 2
         replan_prompt = "\n".join(str(message.content) for message in captured["planner_calls"][1])
         assert "不存在" in replan_prompt
+
+    def test_invalid_library_target_proposal_allows_rechecking_authorized_targets(self):
+        node = ToolsNodes()
+        run = "job_mgmt_run_library"
+        lookup = "job_mgmt_list_targets"
+        node.all_tools = [_tool(run), _tool(lookup)]
+        req = _request(user_message="在所选目标执行脚本")
+        captured = {}
+        with patch.object(ToolsNodes, "_build_knowledge_retrieve_tool", return_value=None):
+            self._run_wrapper(
+                node,
+                req,
+                captured,
+                plan_payloads=[
+                    {"goal": "提交脚本", "steps": [{"objective": "准备脚本", "tools": [run]}]},
+                    {"goal": "核实原目标", "steps": [{"objective": "查询原来源的目标", "tools": [lookup]}]},
+                ],
+                failing_agent_calls={
+                    1: {"name": run, "status": "success", "content": '{"result":false,"error":"invalid_target_reference","message":"目标不存在或不属于当前组织"}'}
+                },
+            )
+        _assert_visible_tool_steps(captured["visible_tool_calls"], [[run], [lookup], []])
+        assert len(captured["planner_calls"]) == 2
+        assert any("invalid_target_reference" in str(message.content) for message in captured["planner_calls"][1])
+
+    def test_numbered_report_in_history_allows_requesting_a_new_parameter(self):
+        from langchain_core.messages import AIMessage, HumanMessage
+
+        node = ToolsNodes()
+        node.all_tools = [_tool("alerts_list_alerts"), _tool("request_user_choice")]
+        req = _request(user_message="继续查询对应告警")
+        captured = {}
+        history = [
+            HumanMessage(content="分析服务状态"),
+            AIMessage(content="检查结果\n1. 实例可达\n2. 服务正常"),
+            HumanMessage(content=req.user_message),
+        ]
+        with patch.object(ToolsNodes, "_build_knowledge_retrieve_tool", return_value=None):
+            self._run_wrapper(
+                node,
+                req,
+                captured,
+                input_messages=history,
+                plan_payload={"goal": "查询告警", "steps": [{"objective": "确认时间范围", "tools": ["request_user_choice"]}]},
+            )
+        assert "request_user_choice" in captured["visible_tool_calls"][0]
 
     def test_unattended_missing_params_retries_without_asking(self):
         node = ToolsNodes()
@@ -2073,7 +3128,7 @@ class TestBuildDeepagentNodes:
                 },
             )
         kwargs = captured["create_kwargs"]
-        assert kwargs["backend"] is fake_backend
+        assert kwargs["backend"].default is fake_backend
         assert kwargs["skills"] == ["/skills/"]
         assert kwargs["interrupt_on"] == {"shell": True}
 
@@ -2123,7 +3178,7 @@ class TestBuildDeepagentNodes:
         )
         # 同时确认 kwargs 透传正确(防御 setup 块改坏后端到端数据流)
         kwargs = captured["create_kwargs"]
-        assert kwargs["backend"] is fake_backend
+        assert kwargs["backend"].default is fake_backend
         assert kwargs["skills"] == ["/skills/"]
 
     def test_planned_execution_keeps_hitl_tools_always_on_until_summary(self):
@@ -2370,6 +3425,50 @@ def test_should_not_skip_planned_summary_for_transitional_last_step():
     assert ToolsNodes._should_skip_planned_summary([AIMessage(content=finished)], completed_step_count=1) is True
 
 
+def test_unapplied_dashboard_reply_replaces_a_false_success():
+    import json
+
+    from langchain_core.messages import AIMessage, ToolMessage
+
+    from apps.opspilot.metis.llm.chain.node import ToolsNodes
+
+    rejected = json.dumps(
+        {"success": False, "error": "方案未写入画布。编号对不上。", "data": {"ok": False, "reason": "canvas_target"}},
+        ensure_ascii=False,
+    )
+    applied = json.dumps(
+        {"success": True, "data": {"ok": True, "pageAction": {"name": "dashboard_config_apply", "value": {}}}},
+        ensure_ascii=False,
+    )
+    claim = "分组方案已提交到画布，仅新增了两个分组归属。"
+    missed = [
+        ToolMessage(content=rejected, tool_call_id="1", name="prepare_dashboard_proposal"),
+        AIMessage(content=claim),
+    ]
+    visible = ToolsNodes._select_visible_planned_messages(missed, summary_ran=False)
+    answer = [item for item in visible if getattr(item, "type", "") == "ai"][-1]
+    assert "没有写入画布" in str(answer.content)
+    assert "已提交" not in str(answer.content)
+    summary = ToolsNodes._summarize_planned_step_messages(missed)
+    assert "没有写入画布" in summary
+    assert "已提交" not in summary
+
+    honest = [
+        ToolMessage(content=rejected, tool_call_id="1", name="prepare_dashboard_proposal"),
+        AIMessage(content="方案没有写入画布，分组字段不完整。"),
+    ]
+    kept = ToolsNodes._select_visible_planned_messages(honest, summary_ran=False)
+    assert "分组字段不完整" in str([item for item in kept if getattr(item, "type", "") == "ai"][-1].content)
+
+    later = [
+        ToolMessage(content=rejected, tool_call_id="1", name="prepare_dashboard_proposal"),
+        ToolMessage(content=applied, tool_call_id="2", name="prepare_dashboard_proposal"),
+        AIMessage(content=claim),
+    ]
+    kept_claim = ToolsNodes._select_visible_planned_messages(later, summary_ran=False)
+    assert "已提交" in str([item for item in kept_claim if getattr(item, "type", "") == "ai"][-1].content)
+
+
 def test_select_visible_planned_messages_keeps_last_table_not_cumulative():
     from langchain_core.messages import AIMessage, ToolMessage
 
@@ -2509,6 +3608,88 @@ def test_summarize_planned_step_for_limit_continue_stitches_carry_over_on_tool_b
     assert _CARRY_OVER_MARKER in summary
     assert f"instance_id={instance_id}" in summary
     assert "[OPSPILOT_LIMIT:" not in summary
+
+
+def test_summarize_planned_step_carries_row_fields_not_only_counts():
+    """写文件的下一步只有摘要。列表结果按原字段留下短标量，长正文不进摘要。"""
+    import json
+
+    from langchain_core.messages import AIMessage, ToolMessage
+
+    def summary_for(tool_name, payload, prose):
+        messages = [
+            AIMessage(content="", tool_calls=[{"id": "1", "name": tool_name, "args": {}}]),
+            ToolMessage(content=json.dumps(payload, ensure_ascii=False), tool_call_id="1", name=tool_name),
+            AIMessage(content=prose),
+        ]
+        return ToolsNodes._summarize_planned_step_messages(messages)
+
+    logs = summary_for(
+        "logs_search",
+        {"success": True, "data": {"items": [{"message": "连接超时", "host": "web-01", "level": "error", "body": "正文" * 800}]}},
+        "日志共 5 条。",
+    )
+    assert "message=连接超时" in logs
+    assert "host=web-01" in logs
+    assert "level=error" in logs
+    assert "正文" * 100 not in logs
+
+    alerts = summary_for(
+        "alerts_list_alerts",
+        {
+            "success": True,
+            "data": {
+                "count": 5,
+                "items": [
+                    {
+                        "alert_id": "SEED-AC-01",
+                        "title": "CPU过高",
+                        "content": "正文" * 800,
+                        "resource_name": "web-01",
+                        "created_at": "2026-11-18 10:00:00",
+                        "owners": ["张三"],
+                    }
+                ],
+            },
+        },
+        "活动告警共 5 条。",
+    )
+    assert "alert_id=SEED-AC-01" in alerts
+    assert "resource_name=web-01" in alerts
+    assert "created_at=2026-11-18 10:00:00" in alerts
+    assert "owners=张三" in alerts
+    assert "正文" * 100 not in alerts
+    assert "rows_truncated=true" in alerts
+    assert "shown=1" in alerts
+    assert "total=5" in alerts
+
+    long_title = "标" * 80 + "尾"
+    titled = summary_for(
+        "alerts_list_alerts",
+        {
+            "success": True,
+            "data": {
+                "count": 1,
+                "items": [{"title": long_title, "owners": [{"name": "张三"}]}],
+            },
+        },
+        "活动告警共 1 条。",
+    )
+    assert "title=" + ("标" * 80) in titled
+    assert "title=" + long_title not in titled
+    assert "owners=张三" in titled
+    assert "rows_truncated" not in titled
+
+    page = [{"alert_id": f"A-{index}", "title": "cpu"} for index in range(20)]
+    truncated = summary_for(
+        "alerts_list_alerts",
+        {"success": True, "data": {"count": 100, "items": page}},
+        "活动告警共 100 条。",
+    )
+    assert "rows_truncated=true" in truncated
+    assert "shown=20" in truncated
+    assert "total=100" in truncated
+    assert "total=20" not in truncated
 
 
 def test_summarize_planned_step_carries_instance_id_into_next_step():
@@ -2693,7 +3874,7 @@ def test_plan_is_skills_only_and_step_guidance():
 def test_planned_tool_step_guidance_is_policy_not_skill_scan():
     guidance = ToolsNodes._planned_tool_step_guidance()
     assert "【工具执行】" in guidance
-    assert "未计划工具" in guidance
+    assert "当前不可见的工具" in guidance
     assert "空列表" in guidance
     assert "monitor_list_object_instances" in guidance
     assert "禁止猜测" in guidance
@@ -2755,6 +3936,8 @@ def test_planned_tool_step_guidance_alert_rca_keeps_report_template():
         agent_system_prompt="你是 Kubernetes 集群 RCA 助手。\n## 告警怎么读\n## 输出格式\n# RCA 报告\n",
     )
     assert "必须以「# RCA 报告」" in last
+    assert "写完整 Markdown" in last
+    assert "写完整中文 Markdown" not in last
     assert "事件概述" in last
     assert "对象在当前集群不可见" in last
     assert "异常对象清单" in last
@@ -2803,3 +3986,11 @@ def test_skill_only_step_guidance_lists_real_scripts(tmp_path):
     assert "python3 /skills/ad-domain-ops/scripts/ad_search.py" in guidance
     assert "_lib.py" not in guidance
     assert "query_users.py" not in guidance
+
+
+def test_authored_package_without_scripts_does_not_invent_a_path(tmp_path):
+    guidance = ToolsNodes._skill_only_step_guidance(
+        [{"package_id": "disk", "source_type": "conversation", "extracted_root": tmp_path}],
+    )
+    assert "这份没有脚本" in guidance
+    assert "<脚本>" not in guidance

@@ -100,9 +100,7 @@ def build_legacy_redirect_url(callback_url: str, third_login_code: str, bk_lite_
     except (TypeError, ValueError):
         return None
     query_items = [
-        (key, value)
-        for key, value in parse_qsl(parsed.query, keep_blank_values=True)
-        if key not in ("token", "bk_lite_code", "third_login_code")
+        (key, value) for key, value in parse_qsl(parsed.query, keep_blank_values=True) if key not in ("token", "bk_lite_code", "third_login_code")
     ]
     query_items.append(("third_login_code", third_login_code))
     query_items.append(("bk_lite_code", bk_lite_code))
@@ -124,6 +122,19 @@ def authorize_legacy_redirect(*, token: str, callback_url: str, third_login_code
         return None
     logger.info("event=legacy_third_login_authorized result=success callback_host=%s", hostname)
     return redirect_url
+
+
+def peek_legacy_third_login_code(code: str, request_origin: str | None) -> dict | None:
+    if not code:
+        return None
+    payload = cache.get(_cache_key(code))
+    if not isinstance(payload, dict) or not payload.get("token"):
+        return None
+    request_host = origin_hostname(request_origin)
+    callback_host = payload.get("callback_host")
+    if not request_host or request_host != callback_host:
+        return None
+    return payload
 
 
 def consume_legacy_third_login_code(code: str, request_origin: str | None) -> dict | None:

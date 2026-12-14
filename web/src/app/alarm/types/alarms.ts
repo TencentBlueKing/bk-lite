@@ -198,6 +198,7 @@ export interface FiltersConfig {
   state: string[];
   alarm_source: string[];
   push_source_ids: string[];
+  resource_names: string[];
 }
 export interface ThresholdField {
   level: string;

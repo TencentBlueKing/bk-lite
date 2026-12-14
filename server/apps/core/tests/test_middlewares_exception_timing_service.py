@@ -8,11 +8,7 @@ import json
 
 import pytest
 
-from apps.core.exceptions.base_app_exception import (
-    BaseAppException,
-    UnauthorizedException,
-    ValidationAppException,
-)
+from apps.core.exceptions.base_app_exception import BaseAppException, UnauthorizedException, ValidationAppException
 from apps.core.middlewares.app_exception_middleware import AppExceptionMiddleware
 from apps.core.middlewares.request_timing_middleware import RequestTimingMiddleware
 
@@ -206,3 +202,64 @@ class TestRequestTimingMiddleware:
         info = mocker.patch.object(mod.logger, "info")
         self.mw._log_request(_Req(path="/api/v1/core/ok"), _Resp(200), elapsed_time_ms=10)
         info.assert_called_once()
+
+    def test_stage_header_off_by_default(self, mocker, monkeypatch):
+        monkeypatch.delenv("REQUEST_STAGE_TIMING", raising=False)
+        wrappers = []
+        mocker.patch("apps.core.middlewares.request_timing_middleware.connection.execute_wrappers", wrappers)
+        req = _Req(path="/api/v1/core/x")
+        self.mw.process_request(req)
+        resp = _Resp(200)
+        out = self.mw.process_response(req, resp)
+        assert out is resp
+        assert resp.status_code == 200
+        assert "Server-Timing" not in resp
+        assert wrappers == []
+
+    def test_stage_header_and_slow_log_when_enabled(self, mocker, monkeypatch):
+        import logging
+
+        from apps.core.middlewares import request_timing_middleware as mod
+
+        monkeypatch.setenv("REQUEST_STAGE_TIMING", "1")
+        mocker.patch.object(RequestTimingMiddleware, "ADD_TIMING_HEADER", True)
+        sentinel = "sql-secret-9f3c2a"
+        wrappers = []
+        mocker.patch("apps.core.middlewares.request_timing_middleware.connection.execute_wrappers", wrappers)
+        handler = logging.Handler()
+        handler.setLevel(logging.WARNING)
+        records = []
+        handler.emit = records.append
+        previous_level = mod.logger.level
+        mod.logger.addHandler(handler)
+        mod.logger.setLevel(logging.WARNING)
+        req = _Req(path="/api/v1/core/x")
+        resp = _Resp(200)
+        try:
+            self.mw.process_request(req)
+
+            def execute(sql, params, many, context):
+                assert sentinel in sql
+                return []
+
+            wrappers[0](execute, f"select {sentinel}", {"password": sentinel}, False, None)
+            self.mw._log_request(req, resp, elapsed_time_ms=99999)
+            out = self.mw.process_response(req, resp)
+        finally:
+            mod.logger.removeHandler(handler)
+            mod.logger.setLevel(previous_level)
+
+        assert out is resp
+        assert resp.status_code == 200
+        assert resp["X-Request-Time"].endswith("ms")
+        header = resp["Server-Timing"]
+        assert "db;dur=" in header
+        assert 'desc="q=1"' in header
+        assert sentinel not in header
+        assert len(records) == 1
+        rendered = records[0].getMessage()
+        assert rendered.startswith("Slow Request: GET /api/v1/core/x - 200 - 99999.00ms (threshold: ")
+        assert "stages=db=" in rendered
+        assert "q=1" in rendered
+        assert sentinel not in rendered
+        assert wrappers == []

@@ -1,4 +1,9 @@
 import {
+  ECHARTS_AXIS_TOOLTIP_BODY_ATTR,
+  ECHARTS_AXIS_TOOLTIP_FOOTER_ATTR,
+  ECHARTS_AXIS_TOOLTIP_HEADER_ATTR,
+} from '@/components/echarts-tooltip-card';
+import {
   shouldNavigateInteraction,
   type InteractionSurface,
 } from '@/app/ops-analysis/utils/interactionLink';
@@ -62,6 +67,12 @@ export const appendDataLinkTooltipFooter = (
   if (typeof html !== 'string' || !html.trim() || !footerText.trim()) return html;
   const footer = dataLinkTooltipFooterHtml(footerText, theme);
   const trimmed = html.trimEnd();
+  if (
+    trimmed.includes(ECHARTS_AXIS_TOOLTIP_HEADER_ATTR)
+    && trimmed.includes(ECHARTS_AXIS_TOOLTIP_BODY_ATTR)
+  ) {
+    return `${trimmed}<div ${ECHARTS_AXIS_TOOLTIP_FOOTER_ATTR}>${footer}</div>`;
+  }
   if (trimmed.endsWith('</div>')) {
     return `${trimmed.slice(0, -'</div>'.length)}${footer}</div>`;
   }

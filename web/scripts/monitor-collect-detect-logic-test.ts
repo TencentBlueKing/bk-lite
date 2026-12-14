@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 
 import {
   buildCollectDetectFingerprint,
+  collectDetectMaxRetries,
+  defaultCollectDetectTimeoutSeconds,
+  getCollectDetectOutputBlocks,
   getCollectDetectResultPresentation,
   getRowsForBatchCollectDetect,
   shouldAcceptCollectDetectResult,
@@ -48,6 +51,25 @@ assert.deepEqual(getCollectDetectResultPresentation({ status: 'failed' }), {
   tone: 'error',
   titleKey: 'monitor.integrations.collectDetectFailed',
 });
+assert.deepEqual(
+  getCollectDetectResultPresentation({
+    status: 'success',
+    result: { warning_code: 'empty_metrics' },
+  }),
+  {
+    tone: 'warning',
+    titleKey: 'monitor.integrations.collectDetectEmptyMetrics',
+  }
+);
+assert.equal(defaultCollectDetectTimeoutSeconds('http'), 120);
+assert.equal(defaultCollectDetectTimeoutSeconds('cpu'), 60);
+assert.ok(collectDetectMaxRetries(120) * 2000 > 120000);
+assert.deepEqual(
+  getCollectDetectOutputBlocks({
+    result: { stdout: 'cpu value=1', stderr: '' },
+  }),
+  [{ label: 'stdout', value: 'cpu value=1' }]
+);
 
 // 产品决策：测试完成不主动弹窗，由用户点击状态查看
 assert.equal(

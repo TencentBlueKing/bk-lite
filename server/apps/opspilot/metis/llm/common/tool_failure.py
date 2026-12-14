@@ -103,6 +103,27 @@ TOOL_FAILURE_CONFIG = "config"
 TOOL_FAILURE_INTERNAL = "internal"
 TOOL_FAILURE_OTHER = "other"
 
+# 与 chat.plannedStep.abortedByCredentials 同一句。配置正则认不出它。
+CHAT_VAULT_STOP_ZH = "步骤因凭据、权限或配置失败已中止"
+CHAT_VAULT_STOP_EN = "Step aborted due to credentials, permissions or configuration"
+_CHAT_VAULT_STOPS = (CHAT_VAULT_STOP_ZH, CHAT_VAULT_STOP_EN)
+
+
+def chat_vault_stop_sentence(locale: str | None = None) -> str:
+    if str(locale or "").lower().startswith("zh"):
+        return CHAT_VAULT_STOP_ZH
+    return CHAT_VAULT_STOP_EN
+
+
+def chat_vault_stop_in(text: str) -> str:
+    if not text:
+        return ""
+    for sentence in _CHAT_VAULT_STOPS:
+        if sentence in text:
+            return sentence
+    return ""
+
+
 _AUTHN_FAILURE_RE = re.compile(
     r"\b401\b|unauthorized|invalid[_\s-]token|\binvalid token\b|"
     r"expired[_\s-]token|\bexpired token\b|"
@@ -140,6 +161,9 @@ def classify_tool_failure_kind(content: Any, status: str = "") -> str:
     """把工具/技能脚本失败分成凭据/权限/配置/其它，供外层决定是否重规划。"""
     if is_control_guidance(content):
         return TOOL_FAILURE_OTHER
+    # 这句现有中止文案不匹配配置正则。先认它，避免落成其它类型后继续重规划。
+    if chat_vault_stop_in(_tool_failure_text(content)):
+        return TOOL_FAILURE_CONFIG
     payload = content
     if isinstance(content, str):
         try:
@@ -159,6 +183,22 @@ def classify_tool_failure_kind(content: Any, status: str = "") -> str:
     if _CONFIG_FAILURE_RE.search(text):
         return TOOL_FAILURE_CONFIG
     return TOOL_FAILURE_OTHER
+
+
+def planned_step_abort(failure_text: str) -> tuple[str, str]:
+    """规划步收口时的状态和给用户看的错误。仓库解析失败只留现有那一句。"""
+    kind = classify_tool_failure_kind(failure_text)
+    if kind == TOOL_FAILURE_AUTHZ:
+        status = "failed_permission"
+    elif kind == TOOL_FAILURE_CONFIG:
+        status = "failed_config"
+    elif kind == TOOL_FAILURE_INTERNAL:
+        status = "failed_internal"
+    else:
+        status = "failed_auth"
+    sentence = chat_vault_stop_in(failure_text)
+    error = sentence if sentence else str(failure_text or "")[:800]
+    return status, error
 
 
 def is_non_replanable_tool_failure(content: Any, status: str = "") -> bool:
@@ -219,48 +259,44 @@ def wrap_tool_error_payload(message: str) -> dict[str, Any]:
     return payload
 
 
-def _message_is_user_choice(message: Any) -> bool:
-    name = str(getattr(message, "name", "") or "")
-    if name == "request_user_choice":
-        return True
-    for call in getattr(message, "tool_calls", None) or []:
-        call_name = call.get("name") if isinstance(call, dict) else getattr(call, "name", "")
-        if str(call_name or "") == "request_user_choice":
-            return True
-    return False
-
-
 def _message_is_tool_result(message: Any) -> bool:
     if getattr(message, "type", "") == "tool":
         return True
     return type(message).__name__ == "ToolMessage"
 
 
-def step_has_unasked_missing_params(
-    messages: list[Any] | tuple[Any, ...] | None,
-    *,
-    conversation_messages: list[Any] | tuple[Any, ...] | None = None,
-) -> bool:
-    """步骤里出现查询缺参，且尚未调用 request_user_choice。
+_JOB_SCRIPT_FENCE = re.compile(r"^[ \t]*```(?:shell|bash|sh|python3?|powershell|pwsh|bat|cmd)[ \t]*\n.+?^[ \t]*```[ \t]*$", re.I | re.M | re.S)
+_ASK_TO_RUN = re.compile(r"^[ \t]*(?:请确认|是否(?:确认)?|please confirm)[^\n]*(?:执行|运行|execute|run)", re.I | re.M)
+_SCRIPT_TEXT_ONLY = re.compile(
+    r"(?:只|仅)(?:需(?:要)?|要)?(?:给我|生成|提供|输出|展示)?(?:脚本|代码)(?:文本|内容)?"
+    r"|(?:只|仅)(?:需(?:要)?)?(?:解释|分析)(?:脚本|代码|这段)|(?:不要|无需|不用)(?:实际)?(?:执行|运行)(?:[。，,；;！!\s]|$)"
+    r"|^(?:请|帮我)?(?:解释|解读|分析)(?:一下)?(?:这段|这个|以下|下面的)?(?:代码|脚本)"
+    r"|\b(?:code|script) only\b|\bdo not (?:execute|run)\b|^(?:please )?explain (?:this|the) (?:code|script)\b",
+    re.I,
+)
 
-    上一条助手已是提问文本、本条是用户回答时，不再要求再次提问。
-    """
-    # pending_question 依赖 LangChain；本模块被无 LangChain 的技能执行器导入，故延迟到调用时。
-    from apps.opspilot.utils.pending_question import is_answer_after_choice_prompt
 
-    if is_answer_after_choice_prompt(conversation_messages):
+def is_script_text_only_request(user_request: str) -> bool:
+    return bool(_SCRIPT_TEXT_ONLY.search(user_request))
+
+
+def is_unissued_job_confirmation(text: str, user_request: str) -> bool:
+    """识别执行步骤在正文里写出的确认请求，只看脚本代码块之外的提问。"""
+    if is_script_text_only_request(user_request):
         return False
-    saw_missing = False
-    saw_choice = False
-    for message in messages or ():
-        if _message_is_user_choice(message):
-            saw_choice = True
-        if not _message_is_tool_result(message):
-            continue
-        status = str(getattr(message, "status", "") or "")
-        if is_missing_tool_params_failure(getattr(message, "content", None), status):
-            saw_missing = True
-    return saw_missing and not saw_choice
+    prose, script_count = _JOB_SCRIPT_FENCE.subn("\n", text)
+    return bool(script_count and _ASK_TO_RUN.search(prose))
+
+
+def step_has_unasked_missing_params(messages: list[Any] | tuple[Any, ...] | None) -> bool:
+    """步骤报告缺参且本步尚未发出提问，执行器应继续询问。"""
+    # pending_question 依赖 LangChain；本模块被无 LangChain 的技能执行器导入，故延迟到调用时。
+    from apps.opspilot.utils.pending_question import messages_include_terminal_choice
+
+    return not messages_include_terminal_choice(messages) and any(
+        _message_is_tool_result(message) and is_missing_tool_params_failure(getattr(message, "content", None), getattr(message, "status", "") or "")
+        for message in messages or ()
+    )
 
 
 def is_substitute_plan_message(message: Any) -> bool:

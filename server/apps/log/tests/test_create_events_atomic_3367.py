@@ -14,14 +14,14 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import MagicMock, call, patch
+from unittest.mock import MagicMock
 
 import pytest
-
 
 # ---------------------------------------------------------------------------
 # 覆盖 conftest.py 的 autouse 夹具（Django-free 测试无需 settings 注入）
 # ---------------------------------------------------------------------------
+
 
 @pytest.fixture(autouse=True)
 def use_dummy_cache_backend():
@@ -36,6 +36,7 @@ def disable_auth_middleware():
 # ---------------------------------------------------------------------------
 # 依赖注入工具
 # ---------------------------------------------------------------------------
+
 
 def _install_module(monkeypatch, name, **attrs):
     module = types.ModuleType(name)
@@ -78,15 +79,18 @@ def _load_policy_scan_module(monkeypatch, transaction_mock):
         LogGroupQueryBuilder=types.SimpleNamespace(build_query_with_groups=lambda query, groups: (query, [])),
     )
     _install_module(monkeypatch, "apps.monitor.utils.system_mgmt_api", SystemMgmtUtils=object)
+    fake_logger = types.SimpleNamespace(
+        warning=lambda *a, **kw: None,
+        error=lambda *a, **kw: None,
+        info=lambda *a, **kw: None,
+        debug=lambda *a, **kw: None,
+    )
     _install_module(
         monkeypatch,
         "apps.core.logger",
-        celery_logger=types.SimpleNamespace(
-            warning=lambda *a, **kw: None,
-            error=lambda *a, **kw: None,
-            info=lambda *a, **kw: None,
-            debug=lambda *a, **kw: None,
-        ),
+        celery_logger=fake_logger,
+        log_logger=fake_logger,
+        safe_exception_info=lambda *a, **kw: None,
     )
 
     module_path = Path(__file__).resolve().parents[1] / "tasks" / "services" / "policy_scan.py"
@@ -100,9 +104,12 @@ def _load_policy_scan_module(monkeypatch, transaction_mock):
 # 辅助：构造最小 policy / scan 对象
 # ---------------------------------------------------------------------------
 
+
 def _make_scan(module, policy, transaction_mock):
+    policy.handlers = []
     scan = object.__new__(module.LogPolicyScan)
     scan.policy = policy
+    scan.organizations = []
     scan.scan_time = datetime(2026, 6, 1, 0, 0, tzinfo=timezone.utc)
     # 让 _create_snapshots_for_alerts 空转，不影响本次验证焦点
     scan._create_snapshots_for_alerts = lambda *a, **kw: None
@@ -112,6 +119,7 @@ def _make_scan(module, policy, transaction_mock):
 # ---------------------------------------------------------------------------
 # 测试 1：正常路径——所有写操作在同一个 atomic() 内执行
 # ---------------------------------------------------------------------------
+
 
 def test_create_events_db_writes_inside_atomic(monkeypatch):
     """正常路径：Alert / Event / EventRawData 的 DB 写在 transaction.atomic() 上下文内。"""
@@ -186,6 +194,7 @@ def test_create_events_db_writes_inside_atomic(monkeypatch):
 #         （即异常会传播给 atomic.__exit__，事务回滚）
 # ---------------------------------------------------------------------------
 
+
 def test_create_events_raw_data_failure_propagates_through_atomic(monkeypatch):
     """
     EventRawData.save() 抛出异常时，异常应通过 atomic().__exit__ 传播出去
@@ -243,6 +252,7 @@ def test_create_events_raw_data_failure_propagates_through_atomic(monkeypatch):
     ]
 
     import pytest
+
     with pytest.raises(IOError, match="MinIO timeout simulated"):
         scan.create_events(events)
 
@@ -256,6 +266,7 @@ def test_create_events_raw_data_failure_propagates_through_atomic(monkeypatch):
 # ---------------------------------------------------------------------------
 # 测试 3：空 events → 直接返回 []，不进入 atomic
 # ---------------------------------------------------------------------------
+
 
 def test_create_events_empty_returns_empty_no_atomic(monkeypatch):
     """空 events 列表应立即返回 []，无需进入事务。"""
@@ -272,8 +283,7 @@ def test_create_events_empty_returns_empty_no_atomic(monkeypatch):
     transaction_mock = SimpleNamespace(atomic=lambda: FakeAtomic())
     module = _load_policy_scan_module(monkeypatch, transaction_mock)
 
-    policy = SimpleNamespace(id=1, collect_type="kw", period={"type": "min", "value": 1},
-                             last_run_time=datetime(2026, 1, 1, tzinfo=timezone.utc))
+    policy = SimpleNamespace(id=1, collect_type="kw", period={"type": "min", "value": 1}, last_run_time=datetime(2026, 1, 1, tzinfo=timezone.utc))
     scan = _make_scan(module, policy, transaction_mock)
 
     result = scan.create_events([])

@@ -111,12 +111,42 @@
 .metricCard {
   display: flex;
   min-width: 0;
-  flex-direction: column;
-  gap: 2px;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
   padding: 8px 12px;
   border: 1px solid color-mix(in srgb, var(--color-primary) 18%, var(--color-border));
   border-radius: 8px;
   background: color-mix(in srgb, var(--color-primary-bg-active) 72%, var(--color-bg));
+}
+
+.metricCopy {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.metricMark {
+  display: grid;
+  width: 56px;
+  height: 56px;
+  flex: 0 0 56px;
+  place-items: center;
+  align-self: center;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--color-primary) 6%, transparent);
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--color-primary) 55%, transparent);
+  color: color-mix(in srgb, var(--color-primary) 58%, transparent);
+  font-size: 28px;
+  line-height: 1;
+  pointer-events: none;
+
+  :global(.anticon) {
+    font-size: 28px;
+    line-height: 1;
+  }
 }
 
 .metricLabel {

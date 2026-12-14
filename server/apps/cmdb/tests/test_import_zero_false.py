@@ -42,6 +42,7 @@ def _workbook():
 
 def test_sync_import_keeps_zero_and_false_for_update(monkeypatch):
     monkeypatch.setattr("apps.cmdb.services.model.ModelManage.model_association_search", lambda *args, **kwargs: [])
+    monkeypatch.setattr(Import, "get_check_attr_map", lambda self: {})
     parsed = {}
     original = Import.format_excel_data
 

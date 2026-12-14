@@ -1,6 +1,6 @@
 import React from 'react';
 import type { OpsAnalysisWidgetSurface } from '@/app/ops-analysis/utils/chartTypeSurface';
-import type { DatasourceItem } from '@/app/ops-analysis/types/dataSource';
+import type { DatasourceItem, ResponseFieldDefinition } from '@/app/ops-analysis/types/dataSource';
 import type {
   FilterValue,
   ScreenRenderContext,
@@ -9,7 +9,6 @@ import type {
 } from '@/app/ops-analysis/types/dashBoard';
 import type { CanvasRuntimeRefreshCause } from '@/app/ops-analysis/utils/canvasRefreshTimer';
 import type { RuntimeRequestPriority } from '@/app/ops-analysis/utils/dashboardRuntimeScheduler';
-import { supportsComponentSwitch } from '@/app/ops-analysis/utils/componentParamSwitch';
 import { getWidgetComponent } from './widgetRegistry';
 
 interface WidgetRendererProps {
@@ -21,6 +20,7 @@ interface WidgetRendererProps {
   refreshKey?: string | number;
   refreshCause?: CanvasRuntimeRefreshCause;
   dataSource?: DatasourceItem;
+  sourceSchemas?: [ResponseFieldDefinition[] | undefined, ResponseFieldDefinition[] | undefined];
   screenRenderContext?: ScreenRenderContext;
   onReady?: (ready?: boolean) => void;
   onError?: (message: string) => void;
@@ -29,7 +29,7 @@ interface WidgetRendererProps {
   onTopologyLayoutChange?: (
     next: NonNullable<ValueConfig['networkStatusTopology']>,
   ) => void;
-  componentSwitchControl?: React.ReactNode;
+  paginationResetKey?: string;
   errorMessage?: string;
   runtimeOwnerId?: string;
   runtimeActive?: boolean;
@@ -51,13 +51,14 @@ const WidgetRenderer: React.FC<WidgetRendererProps> = ({
   refreshKey,
   refreshCause,
   dataSource,
+  sourceSchemas,
   screenRenderContext,
   onReady,
   onError,
   onQueryChange,
   layoutEditable,
   onTopologyLayoutChange,
-  componentSwitchControl,
+  paginationResetKey,
   errorMessage,
   runtimeOwnerId,
   runtimeActive,
@@ -83,6 +84,7 @@ const WidgetRenderer: React.FC<WidgetRendererProps> = ({
       refreshKey={refreshKey}
       refreshCause={refreshCause}
       dataSource={dataSource}
+      {...(chartType === 'composedLineBar' ? { sourceSchemas } : {})}
       screenRenderContext={screenRenderContext}
       surface={surface}
       onReady={onReady}
@@ -99,7 +101,8 @@ const WidgetRenderer: React.FC<WidgetRendererProps> = ({
         ? { unifiedFilterValues, filterDefinitions }
         : {})}
       {...(scenePermissionDenied ? { scenePermissionDenied } : {})}
-      {...(supportsComponentSwitch(chartType) ? { componentSwitchControl, errorMessage } : {})}
+      {...(chartType === 'topN' || chartType === 'nodeGraph' ? { errorMessage } : {})}
+      {...(chartType === 'table' ? { paginationResetKey } : {})}
     />
   );
 };

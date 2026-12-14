@@ -219,7 +219,7 @@ const SkillRules: React.FC = () => {
             dataSource={data}
             columns={columns}
             pagination={false}
-            scroll={{ y: 'calc(100vh - 370px)' }}
+            scroll={{ y: 'calc(100vh - 351px)' }}
           />
         )}
       </div>

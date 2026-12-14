@@ -23,12 +23,19 @@ from apps.cmdb.constants.constants import (
     UPDATE_MODEL_CHECK_ATTR_MAP,
     USER,
 )
-from apps.cmdb.constants.field_constraints import TAG_ATTR_ID, TAG_MODE_FREE
+from apps.cmdb.constants.field_constraints import (
+    DEFAULT_NUMBER_CONSTRAINT,
+    DEFAULT_STRING_CONSTRAINT,
+    DEFAULT_TIME_CONSTRAINT,
+    TAG_ATTR_ID,
+    TAG_MODE_FREE,
+)
 from apps.cmdb.custom_reporting.extensions import get_custom_reporting_extension
 from apps.cmdb.display_field.constants import DISPLAY_FIELD_TYPES, DISPLAY_SUFFIX
 from apps.cmdb.graph.drivers.graph_client import GraphClient
 from apps.cmdb.graph.validators import MAX_BATCH_UPDATE_PROPERTY_VALUES
 from apps.cmdb.language.service import catalog_display_name, mark_catalog_name_customized
+from apps.cmdb.model_migrate.quick_filter import parse_quick_filter_cell
 from apps.cmdb.model_ops.extensions import get_model_enterprise_extension, is_file_attr_type
 from apps.cmdb.models import CREATE_INST, DELETE_INST, UPDATE_INST, FieldGroup
 from apps.cmdb.models.change_record import MODEL_MANAGEMENT_CHANGE
@@ -186,6 +193,34 @@ class ModelManage(object):
         return ModelAttributePolicy._resolve_runtime_enum_options(attr, logger)
 
     @staticmethod
+    def ensure_attr_constraint_defaults(attr_info: dict) -> dict:
+        """调用方没给的约束补默认值。已经传入的键保持原值。"""
+        attr = dict(attr_info)
+        if "user_prompt" not in attr or attr.get("user_prompt") is None:
+            attr["user_prompt"] = ""
+        attr_type = attr.get("attr_type")
+        option = attr.get("option")
+        if attr_type == "str":
+            current = dict(option) if isinstance(option, dict) else {}
+            if "validation_type" not in current:
+                merged = dict(DEFAULT_STRING_CONSTRAINT)
+                merged.update(current)
+                attr["option"] = merged
+        elif attr_type in ("int", "float"):
+            current = dict(option) if isinstance(option, dict) else {}
+            if "min_value" not in current and "max_value" not in current:
+                merged = dict(DEFAULT_NUMBER_CONSTRAINT)
+                merged.update(current)
+                attr["option"] = merged
+        elif attr_type == "time":
+            current = dict(option) if isinstance(option, dict) else {}
+            if "display_format" not in current:
+                merged = dict(DEFAULT_TIME_CONSTRAINT)
+                merged.update(current)
+                attr["option"] = merged
+        return attr
+
+    @staticmethod
     def _normalize_attr_constraints(attrs: list[dict]) -> list[dict]:
         normalized: list[dict] = []
         for attr in attrs:
@@ -324,6 +359,13 @@ class ModelManage(object):
 
         attrs.append(display_field)
         return True
+
+    @staticmethod
+    def _request_display_instance_backfill(model_id: str | None = None) -> None:
+        """新的展示字段定义出现后，只打开该模型的存量回填并投递一次。"""
+        from apps.cmdb.tasks.display_field_backfill import request_display_instance_backfill
+
+        request_display_instance_backfill(model_id)
 
     @staticmethod
     def _remove_display_field_from_attrs(attrs: list, attr_id: str):
@@ -680,6 +722,7 @@ class ModelManage(object):
                             mapping=assoc.get("mapping", "1:n"),
                             on_delete=assoc.get("on_delete", "none"),
                             is_pre=assoc.get("is_pre", False),
+                            quick_filter=parse_quick_filter_cell(assoc.get("quick_filter")),
                             model_asst_id=new_model_asst_id,
                         )
                     except BaseAppException:
@@ -872,6 +915,7 @@ class ModelManage(object):
                 ModelManage.ensure_enum_select_mode(attr_info)
 
             attr_info = ModelManage.sanitize_attr_default_value(attr_info, log_context="create_model_attr")
+            attr_info = ModelManage.ensure_attr_constraint_defaults(attr_info)
 
             # 企业版字段类型规则（附件/图片：强制可选、非唯一、无约束旋钮）
             enterprise_ext = get_model_enterprise_extension()
@@ -890,9 +934,12 @@ class ModelManage(object):
                 raise BaseAppException("model attr repetition")
             attrs.append(attr_info)
 
-            ModelManage._add_display_field_to_attrs(attrs, attr_info, model_id)
+            added_display = ModelManage._add_display_field_to_attrs(attrs, attr_info, model_id)
 
             result = ag.set_entity_properties(MODEL, [model_info["_id"]], dict(attrs=json.dumps(attrs)), {}, [], False)
+
+        if added_display:
+            ModelManage._request_display_instance_backfill(model_id)
 
         # 新字段可能影响全文检索排除项，失效模型与全局字段缓存
         from apps.cmdb.display_field import ExcludeFieldsCache
@@ -1563,6 +1610,19 @@ class ModelManage(object):
         return {"model_asst_id": model_asst_id, "context_link": link}
 
     @staticmethod
+    def set_association_quick_filter(model_asst_id, enabled):
+        """资产列表顶部是否按这条关联的对端实例筛选。"""
+        from apps.cmdb.model_migrate.quick_filter import parse_quick_filter_cell
+
+        asso = ModelManage.model_association_info_search(model_asst_id)
+        if not asso:
+            raise BaseAppException("association not found!")
+        flag = enabled if isinstance(enabled, bool) else parse_quick_filter_cell(enabled)
+        with GraphClient() as ag:
+            ag.set_edge_properties(asso["_id"], {"quick_filter": flag})
+        return {"model_asst_id": model_asst_id, "quick_filter": flag}
+
+    @staticmethod
     def model_association_search(
         model_id: str,
         *,
@@ -2022,8 +2082,8 @@ class ModelManage(object):
         ATTR_HEADERS_CN.extend(extra_attr_headers_cn)
         ATTR_HEADERS_EN.extend(extra_attr_headers_en)
 
-        ASSO_HEADERS_CN = ["源模型", "目标模型", "关联关系", "源-目标约束", "自动关联规则"]
-        ASSO_HEADERS_EN = ["src_model_id", "dst_model_id", "asst_id", "mapping", "auto_relation_rule"]
+        ASSO_HEADERS_CN = ["源模型", "目标模型", "关联关系", "源-目标约束", "自动关联规则", "快捷筛选"]
+        ASSO_HEADERS_EN = ["src_model_id", "dst_model_id", "asst_id", "mapping", "auto_relation_rule", "quick_filter"]
         PUBLIC_ENUM_LIBRARY_HEADERS_CN = [
             "公共选项库ID",
             "公共选项库名称",
@@ -2178,6 +2238,7 @@ class ModelManage(object):
                                 asso.get("asst_id", ""),
                                 asso.get("mapping", ""),
                                 rule_set_value,
+                                parse_quick_filter_cell(asso.get("quick_filter")),
                             ]
                         )
 

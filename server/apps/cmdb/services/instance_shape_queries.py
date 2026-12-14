@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 
+from apps.cmdb.constants.constants import INSTANCE
 from apps.cmdb.graph.validators import CQLValidator
 
 _LIST_TYPEOF = "['List', 'list', 'array', 'Array']"
@@ -41,8 +42,9 @@ def organization_repair_statement(*, driver: str, after_id: int | None, limit: i
             "OR (n.organization IS :: LIST AND size(n.organization) = 0)"
             ")"
         )
+    label = CQLValidator.validate_label(INSTANCE)
     statement = (
-        "MATCH (n:INSTANCE) "
+        f"MATCH (n:{label}) "
         f"WHERE {predicate} {after_clause} "
         "RETURN ID(n) AS id, n.organization AS organization "
         "ORDER BY ID(n) "
@@ -75,8 +77,9 @@ def scalar_repair_statement(
         else:
             predicates.append(f"(n.{field} IS NOT NULL AND NOT n.{field} IS :: LIST)")
         returns.append(f"n.{field} AS {field}")
+    label = CQLValidator.validate_label(INSTANCE)
     statement = (
-        "MATCH (n:INSTANCE) "
+        f"MATCH (n:{label}) "
         f"WHERE n.model_id = $model_id AND ({' OR '.join(predicates)}) {after_clause} "
         f"RETURN {', '.join(returns)} "
         "ORDER BY ID(n) "

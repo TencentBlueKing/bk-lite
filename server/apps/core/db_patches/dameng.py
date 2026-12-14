@@ -94,6 +94,7 @@ def apply_early_patches():
     1. _patch_cursor_execute_with_lock: 串行化 cursor.execute，解决 ASGI 并发死锁
     2. _patch_database_cache_set: 禁用 DatabaseCache 写入
     3. _patch_cursor_wrapper_suppress_cache_error: 抑制缓存错误日志
+    4. _patch_select_for_update_with_limit: 仅 migrate / batch_init 进程去掉 LIMIT + FOR UPDATE
     """
     global _early_patches_applied
     if _early_patches_applied:
@@ -108,6 +109,14 @@ def apply_early_patches():
 
     # 3. 抑制缓存错误日志
     _patch_cursor_wrapper_suppress_cache_error()
+
+    # 4. 常驻进程按主键重写带 LIMIT 的 select_for_update。编译器去掉 FOR UPDATE 只在
+    #    migrate / batch_init，避免 .first() 把行锁静默拿掉。
+    _patch_select_for_update_with_limit()
+    _patch_select_for_update_window()
+
+    # 5. 显式主键写入时 SET IDENTITY_INSERT 的表名要用后端 quote_name（大写）。
+    _patch_dameng_identity_insert()
 
     logger.info("DamengDB early patches applied (cursor lock, DatabaseCache, CursorWrapper)")
 
@@ -248,6 +257,33 @@ def _patch_cursor_execute_with_lock():
     logger.info("[DAMENG_LOCK] cursor.execute patched with global lock for ASGI concurrency safety")
 
 
+def _patch_select_for_update_with_limit():
+    """Install the LIMIT + FOR UPDATE workaround for migrate and batch_init only."""
+    from apps.core.utils.queryset_lock import install_select_for_update_limit_compat_for_schema_init
+
+    if install_select_for_update_limit_compat_for_schema_init():
+        logger.info("SQLCompiler.as_sql patched to skip FOR UPDATE when combined with LIMIT during schema init")
+
+
+def _patch_select_for_update_window():
+    """Page select_for_update() by primary key on every Dameng process."""
+    from apps.core.utils.queryset_lock import install_select_for_update_window_compat
+
+    install_select_for_update_window_compat()
+
+
+def _patch_dameng_identity_insert():
+    """Use the backend quoted table name for SET IDENTITY_INSERT.
+
+    The frozen insert compiler hardcodes the lowercase ``meta.db_table``. Dameng
+    folds no case for object names, so the statement fails with -2104 and the
+    whole INSERT is lost.
+    """
+    from apps.core.utils.queryset_lock import install_dameng_identity_insert_compat
+
+    install_dameng_identity_insert_compat()
+
+
 def patch():
     """
     应用常规的达梦数据库补丁。
@@ -265,6 +301,9 @@ def patch():
     _patch_jsonfield_for_bulk_update()
     _patch_bulk_create_ignore_conflicts()
     _patch_jsonfield_contains_lookup()
+    from migrate_patch.patches.compat_ops import install_idempotent_schema_editor
+
+    install_idempotent_schema_editor()
     logger.info("DamengDB ORM patches applied (JSONField, bulk_create, JSON contains)")
 
 

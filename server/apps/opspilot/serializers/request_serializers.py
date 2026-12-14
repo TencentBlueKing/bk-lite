@@ -12,6 +12,19 @@
 from rest_framework import serializers
 
 
+def read_chat_choice_options(data) -> list[str] | None:
+    if "choice_options" not in data:
+        return None
+
+    options = data["choice_options"]
+    if not isinstance(options, list) or not options or any(not isinstance(key, str) or not key.strip() for key in options):
+        raise ValueError("choice_options 必须是非空字符串列表。")
+    choice_id = data.get("choice_id")
+    if not isinstance(choice_id, str) or not choice_id.strip():
+        raise ValueError("提交 choice_options 时需要 choice_id。")
+    return options
+
+
 class SubmitApprovalRequestSerializer(serializers.Serializer):
     """bot_mgmt submit_approval 请求体。
 

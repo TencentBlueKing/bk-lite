@@ -12,17 +12,18 @@ import {
 import PermissionWrapper from '@/components/permission';
 import { useTranslation } from '@/utils/i18n';
 
-export type SelectionActionBarProps = {
+export interface SelectionActionBarProps {
   count: number;
   canBatchEdit: boolean;
   showMonitorLink: boolean;
+  canExport: boolean;
   onBatchEdit: () => void;
   onExport: () => void;
   onSubscribe: () => void;
   onMonitorLink: () => void;
   onDelete: () => void;
   onClear: () => void;
-};
+}
 
 const actionButtonClassName =
   'flex shrink-0 flex-col items-center gap-1 rounded-md px-3 py-1 hover:bg-[color-mix(in_srgb,var(--color-bg)_14%,transparent)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-primary)] disabled:cursor-not-allowed disabled:opacity-40';
@@ -59,6 +60,7 @@ const SelectionActionBar = ({
   count,
   canBatchEdit,
   showMonitorLink,
+  canExport,
   onBatchEdit,
   onExport,
   onSubscribe,
@@ -87,7 +89,7 @@ const SelectionActionBar = ({
           onClick={onBatchEdit}
         />
       </PermissionWrapper>
-      <ActionButton label={t('export')} icon={<ExportOutlined />} onClick={onExport} />
+      {canExport ? <ActionButton label={t('export')} icon={<ExportOutlined />} onClick={onExport} /> : null}
       <ActionButton label={t('subscription.subscribe')} icon={<BellOutlined />} onClick={onSubscribe} />
       {showMonitorLink ? (
         <PermissionWrapper requiredPermissions={['Edit']}>

@@ -147,6 +147,7 @@ const Alert: React.FC = () => {
         : stateFilters || ['pending', 'processing'],
       alarm_source: [],
       push_source_ids: [],
+      resource_names: [],
     };
   });
 
@@ -190,6 +191,7 @@ const Alert: React.FC = () => {
     filters.state,
     filters.alarm_source,
     filters.push_source_ids,
+    filters.resource_names,
     pagination.current,
     pagination.pageSize,
     myAlarms,
@@ -208,6 +210,7 @@ const Alert: React.FC = () => {
     filters.state,
     filters.alarm_source,
     filters.push_source_ids,
+    filters.resource_names,
     pagination.current,
     pagination.pageSize,
     myAlarms,
@@ -225,6 +228,7 @@ const Alert: React.FC = () => {
     filters.level,
     filters.alarm_source,
     filters.push_source_ids,
+    filters.resource_names,
     myAlarms,
     searchCondition,
     locatingAlert,
@@ -252,6 +256,7 @@ const Alert: React.FC = () => {
       level: filters.level.join(','),
       source_names: filters.alarm_source.length ? JSON.stringify(filters.alarm_source) : undefined,
       push_source_ids: filters.push_source_ids.length ? JSON.stringify(filters.push_source_ids) : undefined,
+      resource_names: filters.resource_names.length ? JSON.stringify(filters.resource_names) : undefined,
       page: pagination.current,
       page_size: pagination.pageSize,
       created_at_after: queryTimeRange[0]
@@ -419,6 +424,12 @@ const Alert: React.FC = () => {
       option: [],
     },
     {
+      attr_id: 'resource_name',
+      attr_name: t('alarms.alertObject'),
+      attr_type: 'str',
+      option: [],
+    },
+    {
       attr_id: 'owner',
       attr_name: t('alarms.owners'),
       attr_type: 'str',
@@ -499,6 +510,7 @@ const Alert: React.FC = () => {
           <div className={alertStyle.table}>
             <Tabs className="shrink-0" activeKey={activeTab} items={tabList} onChange={changeTab} />
             <ToolbarSplitShell
+              className="!mb-3"
               trailing={(
                 <>
                   {isActiveAlarms && (

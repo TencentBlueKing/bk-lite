@@ -1,5 +1,9 @@
 # CMDB 采集清理策略统一修复
 
+## 2026-11-13 后续决定
+
+过期删除恢复每天 02:00 巡检，不再只等完整采集成功。巡检删除本任务拥有、且上次 `collect_time` 严格早于当前时间减去 N×24 小时的实例。采集连续失败满 N 天后，该任务超过 N 天没有写入的实例会被删除，包括数据源中仍存在的实例。天数限定 1–365；无时区时间跳过；预选采集目标不删；PC 只删过期软件。及时清理和不清理仍按下面的快照规则。条件删除必须带上 `_collect_sources`，对不上记失败。
+
 ## 问题与范围
 
 VC 的过期删除原每日按 `task.model_id` 和整数 `collect_task` 查图，漏掉虚拟机及其他子模型、字符串归属的资产。相同缺陷影响云平台、存储等多模型任务。即时清理另存在 `_MODEL_ID` 门禁、空快照不删、非空部分结果误删，以及删除成功未进入详情的问题。
@@ -18,7 +22,7 @@ VC 的过期删除原每日按 `task.model_id` 和整数 `collect_task` 查图�
 
 `agents/webhookd/bk-lite-resource-collector.yaml` 的 Telegraf exec 输入先完整下载 KSM 响应，再输出原有 23 种资源指标、每种的计数（包括 0），及 `cmdb_k8s_snapshot_timestamp{snapshot_contract_version="1"}`。资源和标记采用同一原始样本时间；不在标签上增加轮次时间，避免无限序列增长。脚本仅请求原固定 KSM 地址，30 秒 HTTP 超时、64 MiB 响应限制、45 秒执行超时，退出清理临时文件；依赖镜像中的 sh、curl、awk、date、mktemp。
 
-服务端在最近 10 分钟寻找新协议标记，再按该样本时间取资源与计数并核对每个指标。计数缺失、不符、错误指标时不清理；只有完整验证才能把空 Pod/节点/命名空间/工作负载集合解释为删除差集。副本数使用同一份抓取数据。Telegraf 使用 `prometheus_metric_version=2` 并保留来源时间，维持现有 `prometheus_` VM 指标命名。
+服务端在最近 10 分钟寻找新协议标记，再按该样本时间取资源与计数并核对每个指标。计数缺失、不符、错误指标时不清理；只有完整验证才能把空 Pod/节点/命名空间/工作负载集合解释为删除差集。副本数使用同一份抓取数据。Telegraf 1.29.5 的 prometheus 解析器固定把 measurement 写成 `prometheus`、把指标名写成 field，并保留来源时间，因此 VM 指标名仍是 `prometheus_` 前缀。模板不写 `prometheus_metric_version`。1.29.5 没有这个配置项，写上之后进程在加载配置时退出。
 
 ## 发布与回滚
 
@@ -41,4 +45,4 @@ VC 的过期删除原每日按 `task.model_id` 和整数 `collect_task` 查图�
 - `test_falkordb_client.py::test_create_edge_persists_uuid_endpoints_and_strips_numeric_ids` 在完整回归中失败，已使用 HEAD 原始驱动独立复现（UUID 大小写），本次最终通过集仅排除该已确认基线失败，未修改其断言或生产行为。
 - SQLite 测试使用 `--nomigrations`：原迁移基线存在 `NewSessionEventRelation has no field named event`，因此本次没有证明迁移链通过，也没有进行真实图数据库或采集集群联调。
 
-Telegraf 解析器参数依据：[官方 Prometheus input data format 文档](https://docs.influxdata.com/telegraf/v1/data_formats/input/prometheus/)。
+Telegraf 1.29.5 的解析器字段以该版本 `plugins/parsers/prometheus/parser.go` 为准。当前官网文档里的 `prometheus_metric_version` 属于更新版本，不能写进 1.29.5 的配置。

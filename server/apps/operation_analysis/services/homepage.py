@@ -326,15 +326,19 @@ def _upsert_global(*, mode: str, dashboard_id: int | None):
 
 
 def _log_global(request, summary: str, dashboard_id: int | None):
-    log_operation(
-        request,
-        "update",
-        _GLOBAL_LOG_APP,
-        summary,
-        target_type="ops_homepage",
-        target_id="" if dashboard_id is None else str(dashboard_id),
-        detail={},
-    )
+    # 操作日志的 username 只有 100。超长用户名写入失败时 log_operation 会吞掉异常，
+    # 但 PostgreSQL 已把当前事务标成失败。独立保存点让这次失败只丢掉日志，
+    # 已经写入的全局首页仍能提交，随后的回读也能继续。
+    with transaction.atomic():
+        log_operation(
+            request,
+            "update",
+            _GLOBAL_LOG_APP,
+            summary,
+            target_type="ops_homepage",
+            target_id="" if dashboard_id is None else str(dashboard_id),
+            detail={},
+        )
 
 
 @transaction.atomic

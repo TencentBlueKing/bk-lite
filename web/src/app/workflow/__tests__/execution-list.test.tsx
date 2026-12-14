@@ -80,6 +80,47 @@ describe('执行记录统一详情入口', () => {
     });
   });
 
+  it('流程和选中节点独立计时，流程结束后显示最终耗时', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    vi.setSystemTime(new Date('2026-09-02T01:00:10Z'));
+    let finished = false;
+    const node = { ...approvalNode, reference: 'agent', name: '智能体', state: 'RUNNING' };
+    const pending = { ...node, reference: 'notify', name: '对外通知', state: 'PENDING', instance_count: 0 };
+    mocks.get.mockImplementation(async (url: string) => {
+      const record = { ...execution, status: finished ? 'SUCCEEDED' : 'RUNNING',
+        finished_at: finished ? '2026-09-02T01:00:14Z' : null, duration_ms: finished ? 14000 : null };
+      if (url.endsWith('/executions/execution-1/')) return record;
+      if (url.endsWith('/nodes/')) return { nodes: [node, pending], default_node_reference: 'agent' };
+      if (url.endsWith('/nodes/notify/')) return { node: pending, instances: [], selected_instance_id: null,
+        execution_info: { status: 'PENDING' }, inputs: {}, outputs: {}, artifacts: [] };
+      if (url.endsWith('/nodes/agent/')) return { node, instances: [{ id: 'task', state: finished ? 'SUCCESS' : 'RUNNING' }],
+        selected_instance_id: 'task', inputs: {}, outputs: {}, artifacts: [], execution_info: {
+          started_at: '2026-09-02T01:00:06Z', finished_at: record.finished_at, duration_ms: finished ? 8000 : null,
+        } };
+      return { count: 1, items: [record] };
+    });
+    try {
+      renderPage('execution-1');
+      await screen.findByText('4.0 s');
+      expect(screen.getByText('10.0 s')).toBeTruthy();
+      await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+      expect(screen.getByText('5.0 s')).toBeTruthy();
+      expect(screen.getByText('11.0 s')).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: '查看节点 对外通知' }));
+      const detail = await screen.findByTestId('node-detail-content');
+      expect(await within(detail).findByText('--')).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: '查看节点 智能体' }));
+      await screen.findByText('5.0 s');
+      finished = true;
+      await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+      expect(screen.getByText('14.0 s')).toBeTruthy();
+      expect(screen.getByText('8.0 s')).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('全部执行与待我审批使用页签，全部列表的审批入口直接打开详情抽屉', async () => {
     const { container } = renderPage();
     const viewButton = await screen.findByRole('button', { name: '审批' });
@@ -139,6 +180,22 @@ describe('执行记录统一详情入口', () => {
     expect(await screen.findByText('执行详情')).not.toBeNull();
     expect(await screen.findByText(/生产变更前置检查 · 调试/)).not.toBeNull();
     expect(screen.queryByText(/· v0/)).toBeNull();
+  });
+
+  it('定时执行的记录和详情均显示实际执行账号和组织', async () => {
+    const record = { ...execution, trigger_type: 'SCHEDULE', started_by: 'scheduler-user', execution_team_id: 7, actionable_approval_ids: [] };
+    mocks.get.mockImplementation(async (url: string) => {
+      if (url.endsWith('/executions/execution-1/')) return record;
+      if (url.endsWith('/executions/execution-1/nodes/')) return { nodes: [], default_node_reference: '' };
+      return { count: 1, items: [record] };
+    });
+    renderPage();
+    const row = await screen.findByRole('row', { name: /scheduler-user/ });
+    expect(within(row).getByText('当前组织')).not.toBeNull();
+    fireEvent.click(within(row).getByRole('button', { name: '查看' }));
+    const summary = await screen.findByRole('region', { name: '执行概要' });
+    expect(within(summary).getByText('scheduler-user')).not.toBeNull();
+    expect(within(summary).getByText('当前组织')).not.toBeNull();
   });
 
   it('系统发起人显示为双语映射文案', async () => {
@@ -405,6 +462,40 @@ describe('执行记录统一详情入口', () => {
     expect(finishNodeButton.getAttribute('aria-current')).toBe('step');
     expect(screen.queryByText(/internal-execution-id/)).toBeNull();
     expect(screen.queryByText('finish_release')).toBeNull();
+  });
+
+  it('调试执行概要可下载上游智能体生成的多个文件，即使当前显示其他节点', async () => {
+    const files = ['告警报告.pdf', '明细.csv', '过期.txt', '已删除.txt'].map((filename, index) => ({
+      id: String(index), filename, format: filename.split('.').pop(), size: 42,
+      expires_at: new Date(Date.now() + (index === 2 ? -60_000 : 60_000)).toISOString(),
+      deleted_at: index === 3 ? new Date().toISOString() : null,
+      download_url: `/workflow/api/artifacts/${index}/download/`,
+    }));
+    mocks.get.mockImplementation((url: string) => {
+      if (url.endsWith('/executions/execution-1/')) return Promise.resolve({ ...execution, mode: 'DEBUG', artifacts: files });
+      if (url.endsWith('/nodes/')) return Promise.resolve({ nodes: [approvalNode], default_node_reference: approvalNode.reference });
+      if (url.includes('/nodes/approve_release/')) return Promise.resolve({
+        node: approvalNode, instances: [], selected_instance_id: null, execution_info: {}, inputs: {}, outputs: {},
+        system_context: {}, error: null, audit_events: [], artifacts: [], control: {}, interaction: null, technical: {},
+      });
+      if (url.includes('/artifacts/')) return Promise.resolve(new Blob(['report']));
+      return Promise.resolve({ count: 0, items: [] });
+    });
+    const originalURL = URL;
+    class TestURL extends originalURL {
+      static createObjectURL = vi.fn(() => 'blob:report');
+      static revokeObjectURL = vi.fn();
+    }
+    vi.stubGlobal('URL', TestURL);
+    try {
+      renderPage('execution-1');
+      expect(await screen.findByRole('button', { name: '下载 告警报告.pdf' })).not.toBeNull();
+      expect(screen.queryByRole('button', { name: /下载 (过期|已删除)/ })).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: '下载 明细.csv' }));
+      await waitFor(() => expect(mocks.get).toHaveBeenCalledWith(files[1].download_url, { responseType: 'blob' }));
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('执行详情隐藏引擎结束节点，且默认选中最后一个用户节点', async () => {
@@ -682,7 +773,7 @@ describe('执行记录统一详情入口', () => {
 
   it('执行列表用产物抽屉列出可下载文件，一份和多份都先打开抽屉再下载', async () => {
     const file = (id: string, filename: string) => ({
-      id, format: filename.endsWith('.xlsx') ? 'xlsx' : 'docx', filename, size: 1024,
+      id, format: filename.split('.').pop(), filename, size: 1024,
       created_at: '2026-10-09T02:00:00Z', expires_at: '2026-11-08T02:00:00Z',
       download_url: `/workflow/api/artifacts/${id}/download/`,
     });
@@ -692,7 +783,7 @@ describe('执行记录统一详情入口', () => {
     };
     const withMany = {
       ...execution, id: 'execution-many', workflow_name: '多报告巡检', status: 'SUCCEEDED', actionable_approval_ids: [],
-      downloadable_artifacts: [file('artifact-a', 'health-a.xlsx'), file('artifact-b', 'health-b.docx')],
+      downloadable_artifacts: [file('artifact-a', 'health-a.xlsx'), file('artifact-b', 'health-b.pdf')],
     };
     const withoutFile = {
       ...execution, id: 'execution-none', workflow_name: '无报告流程', status: 'FAILED', actionable_approval_ids: [],
@@ -743,7 +834,7 @@ describe('执行记录统一详情入口', () => {
       const manyDrawer = await waitFor(() => {
         const element = document.querySelector<HTMLElement>('.ant-drawer-open');
         expect(within(element as HTMLElement).getByText(/多报告巡检/)).not.toBeNull();
-        expect(within(element as HTMLElement).getByText('health-b.docx')).not.toBeNull();
+        expect(within(element as HTMLElement).getByText('health-b.pdf')).not.toBeNull();
         return element!;
       });
       const manyGrid = manyDrawer.querySelector('.grid-cols-2');
@@ -751,11 +842,11 @@ describe('执行记录统一详情入口', () => {
       fireEvent.change(within(manyDrawer).getByPlaceholderText('搜索文件'), { target: { value: 'missing' } });
       expect(within(manyDrawer).getByText('无结果')).not.toBeNull();
       expect(within(manyDrawer).queryByText('health-a.xlsx')).toBeNull();
-      fireEvent.change(within(manyDrawer).getByPlaceholderText('搜索文件'), { target: { value: 'docx' } });
+      fireEvent.change(within(manyDrawer).getByPlaceholderText('搜索文件'), { target: { value: 'pdf' } });
       expect(within(manyDrawer).queryByText('health-a.xlsx')).toBeNull();
       expect(manyDrawer.querySelector('.grid-cols-2')?.children).toHaveLength(1);
       expect(manyDrawer.querySelector('.grid-cols-2')?.children[0]?.className).not.toContain('col-span');
-      fireEvent.click(within(manyDrawer).getByRole('button', { name: '下载 health-b.docx' }));
+      fireEvent.click(within(manyDrawer).getByRole('button', { name: '下载 health-b.pdf' }));
       await waitFor(() => expect(mocks.get).toHaveBeenCalledWith(
         '/workflow/api/artifacts/artifact-b/download/',
         { responseType: 'blob' },

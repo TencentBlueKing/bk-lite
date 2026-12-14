@@ -32,6 +32,7 @@ def _dashboard():
     )
 
 
+@pytest.mark.django_db
 def test_share_query_rejects_undeclared_and_fixed_params(monkeypatch):
     from apps.operation_analysis.services import share_service
 

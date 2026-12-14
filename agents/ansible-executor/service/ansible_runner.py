@@ -1,5 +1,6 @@
 import asyncio
 import contextlib
+import functools
 import importlib
 import json
 import os
@@ -9,6 +10,7 @@ import shutil
 import signal
 import ssl
 import stat
+import subprocess
 import uuid
 import zipfile
 from codecs import decode as codecs_decode
@@ -20,6 +22,8 @@ from typing import Any
 
 import yaml
 from core.config import ServiceConfig, logger
+from cryptography.exceptions import UnsupportedAlgorithm
+from cryptography.hazmat.primitives import serialization
 from service.runtime import current_entrypoint_command
 
 BASE_TASK_DIR = Path(os.getenv("ANSIBLE_WORK_DIR", "/tmp/ansible-executor"))
@@ -43,7 +47,21 @@ _SENSITIVE_INVENTORY_PATTERNS = (
 )
 
 _SSH_KNOWN_HOSTS_FILE_ENV = "SSH_KNOWN_HOSTS_FILE"
-_LEGACY_PASSWORD_SSH_COMMON_ARGS = "-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null"
+# 未配置 known_hosts 时的主机密钥策略。旧算法另附在后面，不改变这项策略。
+_LEGACY_HOST_KEY_POLICY_ARGS = "-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null"
+# 现场 Solaris 10 已验证。前缀 "+" 追加到客户端默认列表末尾，不替换更强的默认算法。
+# 不写入未验证的 diffie-hellman-group1-sha1、ssh-dss 或 CBC。
+_LEGACY_KEX_AND_HOSTKEY_ARGS = "-o KexAlgorithms=+diffie-hellman-group14-sha1 -o HostKeyAlgorithms=+ssh-rsa"
+_SSH_EXTRA_ARGS_MAX_CHARS = 1024
+_SSH_EXTRA_OPTION_CANONICAL = {
+    "kexalgorithms": "KexAlgorithms",
+    "hostkeyalgorithms": "HostKeyAlgorithms",
+    "pubkeyacceptedalgorithms": "PubkeyAcceptedAlgorithms",
+    "pubkeyacceptedkeytypes": "PubkeyAcceptedKeyTypes",
+    "ciphers": "Ciphers",
+    "macs": "MACs",
+}
+_SSH_EXTRA_OPTION_VALUE_RE = re.compile(r"^\+?[A-Za-z0-9][A-Za-z0-9@._+-]*(?:,\+?[A-Za-z0-9][A-Za-z0-9@._+-]*)*$")
 _RAW_ADHOC_MODULES = {"raw"}
 
 
@@ -426,10 +444,21 @@ def _build_windows_file_distribution_playbook(downloaded_files: list[dict[str, A
     return yaml.safe_dump(playbook, allow_unicode=True, sort_keys=False)
 
 
-def _materialize_private_key(workspace: Path, key_content: str) -> str:
-    key_file = workspace / "id_rsa"
-    key_file.write_text(key_content, encoding="utf-8")
-    os.chmod(key_file, stat.S_IRUSR | stat.S_IWUSR)
+def _materialize_private_key(workspace: Path, key_content: str, passphrase: str | None = None, *, filename: str = "id_rsa") -> str:
+    data = key_content.encode("utf-8")
+    if passphrase:
+        load_key = (
+            serialization.load_ssh_private_key
+            if data.lstrip().startswith(b"-----BEGIN OPENSSH PRIVATE KEY-----")
+            else serialization.load_pem_private_key
+        )
+        try:
+            key = load_key(data, passphrase.encode("utf-8"))
+            data = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.OpenSSH, serialization.NoEncryption())
+        except (ValueError, TypeError, UnsupportedAlgorithm):
+            raise ValueError("SSH private key or passphrase is invalid or unsupported") from None
+    key_file = workspace / filename
+    _write_restricted_bytes(key_file, data)
     return str(key_file)
 
 
@@ -474,6 +503,51 @@ def _mask_sensitive_inventory_content(content: str) -> str:
     return masked
 
 
+def _ssh_accepts_option(option: str) -> bool:
+    """本机 ssh 是否接受该选项。探测失败时视为不接受，避免把未知选项写进连接参数。"""
+    ssh_bin = shutil.which("ssh")
+    if not ssh_bin:
+        return False
+    try:
+        completed = subprocess.run(
+            [ssh_bin, "-G", "-o", f"{option}=+ssh-rsa", "-o", "BatchMode=yes", "option-probe"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=5,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    if completed.returncode != 0:
+        return False
+    stdout = completed.stdout.decode("utf-8", errors="replace").lower()
+    prefix = option.lower() + " "
+    return any(line.startswith(prefix) for line in stdout.splitlines())
+
+
+@functools.lru_cache(maxsize=1)
+def _legacy_pubkey_accepted_option() -> str:
+    """OpenSSH 8.5 起的正式名称是 PubkeyAcceptedAlgorithms。更旧的客户端只有 PubkeyAcceptedKeyTypes。"""
+    if _ssh_accepts_option("PubkeyAcceptedAlgorithms"):
+        return "PubkeyAcceptedAlgorithms"
+    return "PubkeyAcceptedKeyTypes"
+
+
+def _legacy_ssh_algorithm_args() -> str:
+    return f"{_LEGACY_KEX_AND_HOSTKEY_ARGS} -o {_legacy_pubkey_accepted_option()}=+ssh-rsa"
+
+
+def _legacy_password_ssh_common_args() -> str:
+    return f"{_LEGACY_HOST_KEY_POLICY_ARGS} {_legacy_ssh_algorithm_args()}"
+
+
+def _canonicalize_pubkey_option(option: str) -> str:
+    if option in {"PubkeyAcceptedAlgorithms", "PubkeyAcceptedKeyTypes"}:
+        return _legacy_pubkey_accepted_option()
+    return option
+
+
 def _get_explicit_ssh_common_args(item: dict[str, Any]) -> str | None:
     explicit_args = item.get("ansible_ssh_common_args") or item.get("ssh_common_args")
     if explicit_args:
@@ -492,16 +566,53 @@ def _validate_known_hosts_file(known_hosts_file: str) -> None:
         raise ValueError(f"{_SSH_KNOWN_HOSTS_FILE_ENV} must reference a readable regular file ({type(exc).__name__})") from exc
 
 
+def _normalize_ssh_extra_args(raw: Any) -> str | None:
+    """只允许把遗留 SSH 算法写进 ansible_ssh_extra_args。
+
+    允许的 -o 仅限密钥交换、主机密钥、公钥、加密和 MAC。PubkeyAcceptedKeyTypes
+    与 PubkeyAcceptedAlgorithms 都会改写成当前 ssh 接受的那个名称。ProxyCommand
+    以及其它选项拒绝。未提供该字段时返回 None，inventory 保持原样。
+    """
+    if raw is None:
+        return None
+    if not isinstance(raw, str):
+        raise ValueError("ssh_extra_args must be a string")
+    text = raw.strip()
+    if not text:
+        return None
+    if len(text) > _SSH_EXTRA_ARGS_MAX_CHARS:
+        raise ValueError("ssh_extra_args is too long")
+    try:
+        tokens = shlex.split(text)
+    except ValueError as exc:
+        raise ValueError("ssh_extra_args is not a valid option list") from exc
+    if not tokens or len(tokens) % 2 != 0:
+        raise ValueError("ssh_extra_args only allows -o Option=value pairs")
+    normalized: list[str] = []
+    for flag, spec in zip(tokens[0::2], tokens[1::2]):
+        if flag != "-o":
+            raise ValueError("ssh_extra_args only allows -o Option=value pairs")
+        key, sep, value = spec.partition("=")
+        canonical = _SSH_EXTRA_OPTION_CANONICAL.get(key.lower())
+        if sep != "=" or canonical is None or not value:
+            raise ValueError("ssh_extra_args contains an option that is not allowed")
+        if _SSH_EXTRA_OPTION_VALUE_RE.fullmatch(value) is None:
+            raise ValueError("ssh_extra_args contains an option value that is not allowed")
+        normalized.append(f"-o {_canonicalize_pubkey_option(canonical)}={value}")
+    return " ".join(normalized)
+
+
 def _get_password_auth_ssh_common_args(item: dict[str, Any]) -> str:
     explicit_args = _get_explicit_ssh_common_args(item)
     if explicit_args:
         return explicit_args
 
     known_hosts_file = os.getenv(_SSH_KNOWN_HOSTS_FILE_ENV, "").strip()
+    algorithm_args = _legacy_ssh_algorithm_args()
     if known_hosts_file:
-        return f"-o StrictHostKeyChecking=yes -o UserKnownHostsFile={shlex.quote(known_hosts_file)}"
+        return f"-o StrictHostKeyChecking=yes -o UserKnownHostsFile={shlex.quote(known_hosts_file)} {algorithm_args}"
 
-    return _LEGACY_PASSWORD_SSH_COMMON_ARGS
+    return _legacy_password_ssh_common_args()
 
 
 def _normalize_ansible_host_status(raw_status: str) -> str:
@@ -726,6 +837,7 @@ def _build_host_credentials_inventory(workspace: Path, host_credentials: list[di
         _validate_known_hosts_file(known_hosts_file)
 
     for idx, item in enumerate(host_credentials):
+        ssh_extra_args = _normalize_ssh_extra_args(item.get("ssh_extra_args"))
         host = str(item.get("host", "")).strip()
         parts = [host]
 
@@ -766,22 +878,20 @@ def _build_host_credentials_inventory(workspace: Path, host_credentials: list[di
                 ssh_common_args = _get_password_auth_ssh_common_args(item)
                 parts.append(f"ansible_ssh_common_args={_quote_inventory_value(ssh_common_args)}")
                 explicit_args = _get_explicit_ssh_common_args(item)
-                if not explicit_args and ssh_common_args == _LEGACY_PASSWORD_SSH_COMMON_ARGS:
+                if not explicit_args and ssh_common_args == _legacy_password_ssh_common_args():
                     legacy_password_ssh_host_count += 1
 
         private_key_file = item.get("private_key_file")
         private_key_content = item.get("private_key_content")
+        passphrase = item.get("private_key_passphrase")
         if private_key_content:
-            key_file = workspace / f"id_rsa_{idx}"
-            key_file.write_text(str(private_key_content), encoding="utf-8")
-            os.chmod(key_file, stat.S_IRUSR | stat.S_IWUSR)
-            private_key_file = str(key_file)
+            private_key_file = _materialize_private_key(workspace, private_key_content, passphrase, filename=f"id_rsa_{idx}")
+        elif passphrase:
+            raise ValueError("SSH key passphrase requires inline private key content")
         if private_key_file:
             parts.append(f"ansible_ssh_private_key_file={_quote_inventory_value(private_key_file)}")
-
-        passphrase = item.get("private_key_passphrase")
-        if passphrase:
-            parts.append(f"ansible_ssh_passphrase={_quote_inventory_value(passphrase)}")
+        if ssh_extra_args:
+            parts.append(f"ansible_ssh_extra_args={_quote_inventory_value(ssh_extra_args)}")
 
         lines.append(" ".join(parts))
 
@@ -810,7 +920,7 @@ def create_task_workspace(task_id: str | None = None) -> Path:
     workspace = BASE_TASK_DIR / task_name
     if workspace.exists():
         workspace = BASE_TASK_DIR / f"{task_name}-{uuid.uuid4().hex[:8]}"
-    workspace.mkdir(parents=True, exist_ok=False)
+    workspace.mkdir(mode=0o700, parents=True, exist_ok=False)
     return workspace
 
 
@@ -828,16 +938,28 @@ def cleanup_workspace(workspace: Path | None) -> None:
     shutil.rmtree(target, ignore_errors=True)
 
 
+@contextlib.contextmanager
+def _workspace_for_preparation(task_id):
+    with contextlib.ExitStack() as pending:
+        workspace = create_task_workspace(task_id)
+        pending.callback(cleanup_workspace, workspace)
+        yield workspace
+        # Successful preparation hands cleanup to the executing worker.
+        pending.pop_all()
+
+
 def prepare_adhoc_execution(payload: AdhocRequest) -> tuple[list[str], Path]:
-    workspace = create_task_workspace(payload.task_id)
+    with _workspace_for_preparation(payload.task_id) as workspace:
+        return _prepare_adhoc_in_workspace(payload, workspace)
+
+
+def _prepare_adhoc_in_workspace(payload: AdhocRequest, workspace: Path) -> tuple[list[str], Path]:
     inventory_value = payload.inventory
     extra_vars = dict(payload.extra_vars or {})
 
     if payload.private_key_content and not payload.host_credentials:
-        private_key_path = _materialize_private_key(workspace, payload.private_key_content)
+        private_key_path = _materialize_private_key(workspace, payload.private_key_content, payload.private_key_passphrase)
         extra_vars.setdefault("ansible_ssh_private_key_file", private_key_path)
-        if payload.private_key_passphrase:
-            extra_vars.setdefault("ansible_ssh_passphrase", payload.private_key_passphrase)
 
     if payload.inventory_content or payload.host_credentials:
         inventory_file = workspace / "inventory.ini"
@@ -982,10 +1104,8 @@ def _finalize_script_playbook_command(
 
     extra_vars = dict(payload.extra_vars or {})
     if payload.private_key_content and not payload.host_credentials:
-        private_key_path = _materialize_private_key(workspace, payload.private_key_content)
+        private_key_path = _materialize_private_key(workspace, payload.private_key_content, payload.private_key_passphrase)
         extra_vars.setdefault("ansible_ssh_private_key_file", private_key_path)
-        if payload.private_key_passphrase:
-            extra_vars.setdefault("ansible_ssh_passphrase", payload.private_key_passphrase)
 
     return build_playbook_command(
         PlaybookRequest(
@@ -1161,7 +1281,11 @@ async def prepare_playbook_execution(
     config: ServiceConfig,
     payload: PlaybookRequest,
 ) -> tuple[list[str], Path, PlaybookRequest]:
-    workspace = create_task_workspace(payload.task_id)
+    with _workspace_for_preparation(payload.task_id) as workspace:
+        return await _prepare_playbook_in_workspace(config, payload, workspace)
+
+
+async def _prepare_playbook_in_workspace(config: ServiceConfig, payload: PlaybookRequest, workspace: Path):
     extra_vars = dict(payload.extra_vars or {})
 
     logger.info(
@@ -1179,12 +1303,6 @@ async def prepare_playbook_execution(
         list((payload.extra_vars or {}).keys()),
         payload.execute_timeout,
     )
-
-    if payload.private_key_content and not payload.host_credentials:
-        private_key_path = _materialize_private_key(workspace, payload.private_key_content)
-        extra_vars.setdefault("ansible_ssh_private_key_file", private_key_path)
-        if payload.private_key_passphrase:
-            extra_vars.setdefault("ansible_ssh_passphrase", payload.private_key_passphrase)
 
     playbook_path = payload.playbook_path
     playbook_content = payload.playbook_content
@@ -1257,6 +1375,10 @@ async def prepare_playbook_execution(
         _write_restricted_text(inventory_file, "\n".join([p for p in parts if p]) + "\n")
         inventory_value = str(inventory_file)
         logger.info("[prepare_playbook] inventory 已写入: %s", inventory_file)
+
+    if payload.private_key_content and not payload.host_credentials:
+        private_key_path = _materialize_private_key(workspace, payload.private_key_content, payload.private_key_passphrase)
+        extra_vars.setdefault("ansible_ssh_private_key_file", private_key_path)
 
     prepared_payload = PlaybookRequest(
         playbook_path=playbook_path,

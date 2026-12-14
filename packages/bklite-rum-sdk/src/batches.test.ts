@@ -3,19 +3,19 @@ import { eventItem, replayItem, traceItem } from './test-fixtures';
 import { describe, expect, it } from 'vitest';
 
 describe('Faro collect batches', () => {
-  it('serializes ordinary items and traces into one Faro collect batch', () => {
-    const { ordinary, traces, replay } = classifyItems([
+  it('drops browser trace items and keeps ordinary events', () => {
+    const { ordinary, replay } = classifyItems([
       eventItem('view_changed'),
       traceItem(),
     ]);
 
     expect(ordinary).toHaveLength(1);
-    expect(traces).toHaveLength(1);
     expect(replay).toHaveLength(0);
-    expect(createCollectBatch([...ordinary, ...traces]).body).toMatchObject({
+    expect(createCollectBatch(ordinary).body).toMatchObject({
       events: [{ name: 'view_changed' }],
-      traces: { resourceSpans: expect.any(Array) },
     });
+    expect(createCollectBatch(ordinary).body.traces).toBeUndefined();
+    expect(() => createCollectBatch([traceItem()])).toThrow(/cannot be empty/);
   });
 
   it('removes identifiable user fields and URL query/fragment before egress', () => {
@@ -36,7 +36,7 @@ describe('Faro collect batches', () => {
       'https://shop.example.test/checkout',
     );
     expect(batch.events).toHaveLength(1);
-    expect(batch.traces?.resourceSpans).toHaveLength(1);
+    expect(batch.traces).toBeUndefined();
   });
 
   it('routes every reserved Replay name away from an otherwise valid ordinary batch', () => {

@@ -5,7 +5,9 @@ from apps.alerts.action.handlers.base import ActionHandler
 from apps.alerts.action.payload import build_match_payload, resolve_field, resolve_trigger_event_param
 from apps.alerts.action.resolver import resolve_params
 from apps.alerts.action.target_resolver import resolve_effective_team, resolve_node_target
+from apps.alerts.nats.job_result import job_result_subject
 from apps.core.logger import alert_logger as logger
+from apps.job_mgmt.constants import CallbackType
 from apps.rpc.job_mgmt import JobMgmt
 
 
@@ -70,7 +72,8 @@ class JobActionHandler(ActionHandler):
                 "params": params,
                 "timeout": cfg.get("timeout") or script.get("timeout", 600),
                 "team": effective_team,
-                "callback_url": self._callback_url(),
+                "callback_type": CallbackType.NATS,
+                "callback_subject": job_result_subject(),
             }
             resp = JobMgmt().job_script_execute(data) or {}
             if not resp.get("result"):
@@ -103,22 +106,6 @@ class JobActionHandler(ActionHandler):
         execution.status = "config_error"
         execution.result = {"message": msg}
         execution.save()
-
-    def _callback_url(self):
-        """构造作业平台完成后的回调 URL；空时返回 None，不传 callback 字段。
-
-        SELF_BASE_URL 必须是对 job_mgmt 网络可达的入口；不允许默认到 localhost，
-        因为 job_mgmt 的 SSRFValidator 会拦截 loopback。
-        """
-        base = (getattr(settings, "SELF_BASE_URL", "") or "").rstrip("/")
-        if not base:
-            logger.warning(
-                "[ActionEngine] SELF_BASE_URL 未设置 — 告警触发作业后将无法回调，"
-                "ActionExecution.status 会停在 running 而不会自动变为 success/failed。"
-                "请在 .env 里显式配置，比如 SELF_BASE_URL=http://10.0.0.1:8011"
-            )
-            return None
-        return f"{base}/api/v1/alerts/api/action_callback/"
 
     def _job_url(self, task_id):
         """前端"查看作业"链接：task_id 走 query 参数（前端路由 /job/execution/job-record）。"""

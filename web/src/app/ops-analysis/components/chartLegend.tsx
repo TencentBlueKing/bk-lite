@@ -4,12 +4,15 @@ import { resolveOpsChartThemeName } from '@/app/ops-analysis/utils/chartTheme';
 import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
 import { shouldEmitLegendReset } from '@/components/chart-legend/selection';
 
-const VERTICAL_LEGEND_WIDTH_PX = 120;
+const VERTICAL_LEGEND_MIN_WIDTH_PX = 120;
+const VERTICAL_LEGEND_MAX_WIDTH_PX = 180;
 
 interface LegendItem {
   name: string;
   label?: string;
   value?: number;
+  /** Absent keeps the square used by pie, line, and bar. */
+  mark?: 'line' | 'bar';
 }
 
 interface ChartLegendProps {
@@ -43,6 +46,32 @@ const ChartLegend: React.FC<ChartLegendProps> = ({
   onSelectionChangeRef.current = onSelectionChange;
 
   const legendText = (item: LegendItem) => item.label || item.name;
+
+  const legendMark = (item: LegendItem, index: number) => {
+    const backgroundColor = chartColors[index % chartColors.length];
+    if (item.mark === 'line') {
+      return (
+        <span
+          className="inline-block shrink-0 rounded-full"
+          style={{ backgroundColor, height: 2 * scale, width: 14 * scale }}
+        />
+      );
+    }
+    if (item.mark === 'bar') {
+      return (
+        <span
+          className="inline-block shrink-0 rounded-sm"
+          style={{ backgroundColor, height: 10 * scale, width: 6 * scale }}
+        />
+      );
+    }
+    return (
+      <span
+        className="inline-block shrink-0 rounded-sm"
+        style={{ backgroundColor, height: 10 * scale, width: 10 * scale }}
+      />
+    );
+  };
 
   const legendData = useMemo(
     () => data.filter((item) => (item.label || item.name) != null && (item.label || item.name) !== ''),
@@ -109,14 +138,7 @@ const ChartLegend: React.FC<ChartLegendProps> = ({
             onClick={() => handleClick(item.name)}
             style={{ gap: 6 * scale, opacity: isActive(item.name) ? 1 : 0.4 }}
           >
-            <span
-              className="inline-block shrink-0 rounded-sm"
-              style={{
-                backgroundColor: chartColors[index % chartColors.length],
-                height: 10 * scale,
-                width: 10 * scale,
-              }}
-            />
+            {legendMark(item, index)}
             <span
               className="min-w-0 max-w-40"
               style={{ color: textColor, fontSize: 12 * scale }}
@@ -132,14 +154,18 @@ const ChartLegend: React.FC<ChartLegendProps> = ({
     );
   }
 
-  // vertical layout (right side)
+  // 竖排图例：按最长文案加宽，超过上限仍省略
   return (
     <div
-      className="flex h-full min-h-0 shrink-0 min-w-0"
-      style={{ width: VERTICAL_LEGEND_WIDTH_PX * scale }}
+      className="inline-grid h-full min-h-0 shrink-0"
+      style={{
+        width: 'max-content',
+        minWidth: VERTICAL_LEGEND_MIN_WIDTH_PX * scale,
+        maxWidth: VERTICAL_LEGEND_MAX_WIDTH_PX * scale,
+      }}
     >
       <div
-        className="h-full min-h-0 w-full min-w-0 overflow-y-auto"
+        className="h-full min-h-0 max-w-full min-w-0 overflow-y-auto"
         data-testid="chart-legend-scroll"
         style={{
           paddingBottom: 4 * scale,
@@ -163,14 +189,7 @@ const ChartLegend: React.FC<ChartLegendProps> = ({
                 padding: `${4 * scale}px ${8 * scale}px`,
               }}
             >
-              <span
-                className="inline-block shrink-0 rounded-sm"
-                style={{
-                  backgroundColor: chartColors[index % chartColors.length],
-                  height: 10 * scale,
-                  width: 10 * scale,
-                }}
-              />
+              {legendMark(item, index)}
               <span
                 className="min-w-0 flex-1"
                 style={{ color: textColor, fontSize: 12 * scale }}

@@ -1,6 +1,5 @@
-import React, { useEffect, useMemo } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import { useWidgetDataLink } from '@/app/ops-analysis/components/interactionTitleIcon';
-import DataLinkHintTooltip from '@/app/ops-analysis/components/dataLinkHintTooltip';
 import { topNLinkPoints } from '@/app/ops-analysis/utils/interactionPoints';
 import { Spin } from 'antd';
 import WidgetState from '@/app/ops-analysis/components/widget-state';
@@ -25,10 +24,15 @@ import {
 import { isTopNContentReady, resolveTopNContentState } from '@/app/ops-analysis/utils/topNContentState';
 import { formatVisibleChartValue } from '@/app/ops-analysis/utils/chartValueFormat';
 import {
+  presentRanking,
+  readChartDisplay,
+} from '@/app/ops-analysis/utils/chartDisplay';
+import { rowScrollRead, startRowAutoScroll } from '@/app/ops-analysis/utils/rowAutoScroll';
+import {
   buildTopNItems,
   resolveConfiguredTopNBarPercent,
 } from '@/app/ops-analysis/utils/topNData';
-import { readDeclaredFields, resolveChartBinding } from '@/app/ops-analysis/utils/chartFieldContract';
+import { resolveChartBinding } from '@/app/ops-analysis/utils/chartFieldContract';
 
 interface TopNProps {
   rawData: any;
@@ -37,7 +41,6 @@ interface TopNProps {
   dataSource?: DatasourceItem;
   screenRenderContext?: ScreenRenderContext;
   onReady?: (ready: boolean) => void;
-  componentSwitchControl?: React.ReactNode;
   errorMessage?: string;
 }
 
@@ -72,26 +75,7 @@ export const resolveTopNHeaderParts = (
 
 const mergeResultFieldTitles = (
   schema: ResponseFieldDefinition[] | undefined,
-  rawData: unknown,
-): ResponseFieldDefinition[] => {
-  const merged = new Map<string, ResponseFieldDefinition>();
-  (schema || []).forEach((field) => {
-    if (field.key) merged.set(field.key, field);
-  });
-  (readDeclaredFields(rawData) || []).forEach((field) => {
-    const existing = merged.get(field.key);
-    merged.set(field.key, {
-      key: field.key,
-      title: field.title || existing?.title || field.key,
-      value_type: (field.value_type as ResponseFieldDefinition['value_type']) || existing?.value_type || 'string',
-      description: existing?.description,
-      table: existing?.table,
-      modes: existing?.modes,
-      role: field.role || existing?.role,
-    });
-  });
-  return Array.from(merged.values());
-};
+): ResponseFieldDefinition[] => schema || [];
 
 export const resolveTopNHeaderLabel = (
   fieldKey?: string,
@@ -106,7 +90,6 @@ const TopN: React.FC<TopNProps> = ({
   dataSource,
   screenRenderContext,
   onReady,
-  componentSwitchControl,
   errorMessage,
 }) => {
   const themeName = resolveOpsChartThemeName();
@@ -121,7 +104,7 @@ const TopN: React.FC<TopNProps> = ({
   });
   const labelField = config?.topNLabelField?.trim() || binding.dimensionField;
   const valueField = config?.topNValueField?.trim() || binding.measureField;
-  const headerFields = mergeResultFieldTitles(dataSource?.field_schema, rawData);
+  const headerFields = mergeResultFieldTitles(dataSource?.field_schema);
   // 表头：中文 title 在前、字段 id 在括号；整段同色同重，不再分两套样式。
   const labelHeaderParts = resolveTopNHeaderParts(
     labelField,
@@ -140,10 +123,15 @@ const TopN: React.FC<TopNProps> = ({
   const cellPadding = scaleScreenMetric(8, screenRenderContext);
   const minBarWidth = scaleScreenMetric(56, screenRenderContext);
   const gridTemplateColumns = `minmax(0, max-content) minmax(${minBarWidth}px, 1fr) max-content`;
-  const items = buildTopNItems(rawData, labelField, valueField, {
-    scalarFields: config?.topNScalarFields,
-  });
-  const { active: dataLinkActive, openPoint, hoverHint } = useWidgetDataLink(config);
+  const frameRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const items = presentRanking(
+    buildTopNItems(rawData, labelField, valueField, {
+      scalarFields: config?.topNScalarFields,
+    }),
+    readChartDisplay(config),
+  );
+  const { active: dataLinkActive, openPoint } = useWidgetDataLink(config);
   const points = useMemo(
     () => topNLinkPoints(items, valueField),
     [items, valueField],
@@ -159,6 +147,17 @@ const TopN: React.FC<TopNProps> = ({
     onReady?.(isTopNContentReady(contentState));
   }, [contentState, onReady]);
 
+  useEffect(() => {
+    const viewport = listRef.current;
+    if (!viewport) return undefined;
+    return startRowAutoScroll(
+      viewport,
+      () => rowScrollRead(config, screenRenderContext?.enabled === true),
+      '[data-auto-scroll-row]',
+      frameRef.current ?? viewport,
+    );
+  }, [config, items, screenRenderContext?.enabled]);
+
   let content: React.ReactNode;
   if (contentState === 'loading') {
     content = (
@@ -173,6 +172,7 @@ const TopN: React.FC<TopNProps> = ({
   } else {
     content = (
       <div
+        ref={frameRef}
         className="flex h-full min-h-0 flex-col overflow-hidden"
         style={{
           paddingBottom: scaleScreenMetric(4, screenRenderContext),
@@ -223,7 +223,7 @@ const TopN: React.FC<TopNProps> = ({
             </span>
           </div>
         )}
-        <div className="min-h-0 flex-1 overflow-y-auto">
+        <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto">
           <div
             className="grid items-center"
             style={{
@@ -237,8 +237,8 @@ const TopN: React.FC<TopNProps> = ({
 
               return (
                 <React.Fragment key={`${item.name}-${index}`}>
-                  <DataLinkHintTooltip hint={hoverHint && <>{item.name}<br />{hoverHint}</>}>
                   <span
+                    data-auto-scroll-row
                     className={`flex h-7 min-w-0 items-center truncate whitespace-nowrap rounded-l-md text-[13px] ${dataLinkActive ? 'cursor-pointer' : ''}`}
                     onClick={dataLinkActive ? () => openPoint(points[index]) : undefined}
                     style={{
@@ -251,12 +251,10 @@ const TopN: React.FC<TopNProps> = ({
                       paddingLeft: cellPadding,
                       paddingRight: cellPadding,
                     }}
-                    title={hoverHint ? undefined : item.name}
+                    title={item.name}
                   >
                     {item.name}
                   </span>
-                  </DataLinkHintTooltip>
-                  <DataLinkHintTooltip hint={hoverHint}>
                   <div
                     className={`flex min-w-0 items-center ${dataLinkActive ? 'cursor-pointer' : ''}`}
                     style={{
@@ -289,8 +287,6 @@ const TopN: React.FC<TopNProps> = ({
                       />
                     </div>
                   </div>
-                  </DataLinkHintTooltip>
-                  <DataLinkHintTooltip hint={hoverHint}>
                   <span
                     className={`flex items-center justify-end whitespace-nowrap text-right text-[13px] font-semibold tabular-nums ${dataLinkActive ? 'cursor-pointer' : ''}`}
                     onClick={dataLinkActive ? () => openPoint(points[index]) : undefined}
@@ -306,7 +302,6 @@ const TopN: React.FC<TopNProps> = ({
                   >
                     {formatVisibleChartValue(item.value, config)}
                   </span>
-                  </DataLinkHintTooltip>
                 </React.Fragment>
               );
             })}
@@ -318,11 +313,6 @@ const TopN: React.FC<TopNProps> = ({
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      {componentSwitchControl ? (
-        <div className="shrink-0 overflow-x-auto px-3 pt-2">
-          {componentSwitchControl}
-        </div>
-      ) : null}
       <div className="min-h-0 flex-1">{content}</div>
     </div>
   );

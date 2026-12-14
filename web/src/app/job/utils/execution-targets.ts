@@ -107,6 +107,10 @@ export const normalizeExecutionTargets = (detail: JobRecordDetail): JobRecordDet
   }
 
   if (detail.target_list?.length) {
+    if (detail.status === 'failed' && detail.files?.some(f => f.pull_error)) {
+      // 拉取阶段已终止，没有任何接收端写入结果。
+      return { ...detail, execution_targets: [] };
+    }
     return {
       ...detail,
       execution_targets: mapTargetListToExecutionTargets(detail.target_list, detail),

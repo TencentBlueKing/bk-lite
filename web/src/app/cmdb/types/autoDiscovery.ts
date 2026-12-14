@@ -104,6 +104,7 @@ export interface CollectTask {
   driver_type: string;
   model_id: string;
   exec_status: number;
+  enabled?: boolean;
   data_cleanup_strategy?: string;
   expire_days?: number;
   updated_at: string;
@@ -352,6 +353,8 @@ export interface NodeMgmtSyncDetailData {
     collect_success?: number;
     collect_failed?: number;
   }>;
+  source_pulled?: number;
+  source_reported?: number;
 }
 
 export interface NodeMgmtSyncRun {

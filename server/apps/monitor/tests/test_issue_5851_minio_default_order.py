@@ -3,11 +3,7 @@
 import pytest
 
 import apps.node_mgmt.models  # noqa: F401
-from apps.monitor.constants.monitor_object import (
-    MonitorObjConstants,
-    default_order_name_matches,
-    resolve_default_object_order,
-)
+from apps.monitor.constants.monitor_object import MonitorObjConstants, default_order_name_matches, resolve_default_object_order
 from apps.monitor.management.services.default_order_migrate import migrate_default_order
 from apps.monitor.models.monitor_object import MonitorObject, MonitorObjectType
 
@@ -31,14 +27,14 @@ def _exact_name_idx(obj_name, type_id):
 
 def test_catalog_places_minio_after_activemq_before_jetty():
     names = _middleware_name_list()
-    assert names.index("MinIO") == 12
-    assert names[11] == "ActiveMQ"
-    assert names[13] == "Jetty"
+    assert names.index("MinIO") == 13
+    assert names[12] == "ActiveMQ"
+    assert names[14] == "Jetty"
     assert "Minio" not in names
 
 
 def test_exact_compare_misses_builtin_minio_name():
-    assert _exact_name_idx("MinIO", "Middleware") == 12
+    assert _exact_name_idx("MinIO", "Middleware") == 13
     assert _exact_name_idx("Minio", "Middleware") is None
 
 
@@ -50,8 +46,8 @@ def test_name_match_is_casefold():
 
 
 def test_resolve_maps_minio_spellings_to_middleware_index():
-    assert resolve_default_object_order("Minio", "Middleware") == 12
-    assert resolve_default_object_order("MinIO", "Middleware") == 12
+    assert resolve_default_object_order("Minio", "Middleware") == 13
+    assert resolve_default_object_order("MinIO", "Middleware") == 13
 
 
 def test_resolve_keeps_mysql_in_database():
@@ -76,7 +72,7 @@ def test_migrate_assigns_builtin_minio_middleware_order():
 
     obj.refresh_from_db()
     assert obj.name == "Minio"
-    assert obj.order == 12
+    assert obj.order == 13
 
 
 @pytest.mark.django_db
@@ -88,7 +84,7 @@ def test_migrate_assigns_catalog_minio_spelling():
 
     obj.refresh_from_db()
     assert obj.name == "MinIO"
-    assert obj.order == 12
+    assert obj.order == 13
 
 
 @pytest.mark.django_db

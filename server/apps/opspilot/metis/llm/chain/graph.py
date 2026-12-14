@@ -33,6 +33,7 @@ from apps.opspilot.metis.llm.agent.stage_timing import elapsed_ms, log_stage_tim
 from apps.opspilot.metis.llm.chain.entity import (
     HIDDEN_STEP_TEXT_EVENT_NAME,
     HIDE_PLANNED_STEP_TEXT_KEY,
+    PLANNED_FINAL_TEXT_KEY,
     STREAM_KEEPALIVE_EVENT_NAME,
     BasicLLMRequest,
     BasicLLMResponse,
@@ -51,6 +52,7 @@ from apps.opspilot.metis.llm.chain.nested_stream import (
 )
 from apps.opspilot.metis.llm.chain.report_renderers import find_unclosed_phantom_tool_call_start, strip_phantom_tool_calls
 from apps.opspilot.metis.llm.common.llm_error_diagnostics import (
+    append_exception_content,
     classify_llm_error,
     format_llm_empty_response_log,
     format_llm_failure_log,
@@ -58,6 +60,7 @@ from apps.opspilot.metis.llm.common.llm_error_diagnostics import (
     summarize_llm_endpoint,
 )
 from apps.opspilot.metis.llm.common.token_usage import TokenUsageAccumulator
+from apps.opspilot.services.skill_channel_tool_organization import OrganizationChoiceRequired
 from apps.opspilot.utils.execution_interrupt import InterruptWatch, is_interrupt_requested_async
 
 # deepagents 引擎内置工具（规划/虚拟文件系统/子代理）。这些是 agent 的内部
@@ -81,6 +84,46 @@ _DEEPAGENT_BUILTIN_TOOL_NAMES = frozenset(
 def _hide_planned_step_text(request: BasicLLMRequest) -> bool:
     extra = getattr(request, "extra_config", None) or {}
     return bool(extra.get(HIDE_PLANNED_STEP_TEXT_KEY))
+
+
+def _planned_final_text(request: BasicLLMRequest) -> str:
+    extra = getattr(request, "extra_config", None) or {}
+    if not isinstance(extra, dict):
+        return ""
+    return str(extra.get(PLANNED_FINAL_TEXT_KEY) or "").strip()
+
+
+def _assistant_text_hidden(request: BasicLLMRequest, text: str = "") -> bool:
+    """终稿句已经定下时只放行这一句。否则分步执行期间藏起步内正文。"""
+    final = _planned_final_text(request)
+    if final:
+        return str(text or "").strip() != final
+    return _hide_planned_step_text(request)
+
+
+def _chain_end_messages(output) -> list:
+    messages = []
+    if isinstance(output, dict):
+        messages = output.get("messages") or []
+    elif hasattr(output, "messages"):
+        messages = getattr(output, "messages") or []
+    if messages.__class__.__name__ == "Overwrite" and hasattr(messages, "value"):
+        messages = messages.value or []
+    return list(messages or [])
+
+
+def _chain_end_assistant_text(event_data: Dict[str, Any]) -> str:
+    output = event_data.get("output") if isinstance(event_data, dict) else None
+    text = ""
+    for message in _chain_end_messages(output):
+        if getattr(message, "tool_calls", None):
+            continue
+        if getattr(message, "type", "") not in {"ai", "assistant"} and message.__class__.__name__ != "AIMessage":
+            continue
+        content = str(getattr(message, "content", "") or "").strip()
+        if content:
+            text = content
+    return text
 
 
 def _is_replayed_choice_marker(tool_message: Any) -> bool:
@@ -136,7 +179,7 @@ def encode_stream_keepalive(encoder: EventEncoder, phase: str) -> str:
     )
 
 
-def encode_job_script_output(encoder: EventEncoder, tool_name: str, content: Any):
+def encode_job_script_output(encoder: EventEncoder, tool_name: str, content: Any, *, tool_call_id: str = ""):
     """脚本工具结束后，把展示块推给界面；模型从工具返回值读取状态和输出。"""
 
     if not str(tool_name or "").startswith("job_mgmt_"):
@@ -157,6 +200,8 @@ def encode_job_script_output(encoder: EventEncoder, tool_name: str, content: Any
     value = latest_display_payload(payload["task_id"])
     if not value:
         return None
+    if tool_call_id:
+        value = {**value, "tool_call_id": tool_call_id}
     return encoder.encode(
         CustomEvent(
             type=EventType.CUSTOM,
@@ -1266,7 +1311,7 @@ class BasicGraph(ABC):
             )
             # 标记已回填，避免后续 on_chain_end 用同一 ToolMessage 再发一遍 RESULT
             current_tool_calls[tool_call_id]["result_sent"] = True
-            output_event = encode_job_script_output(encoder, tool_name, tool_output)
+            output_event = encode_job_script_output(encoder, tool_name, tool_output, tool_call_id=tool_call_id)
             if output_event:
                 events.append(output_event)
         return events
@@ -1434,6 +1479,7 @@ class BasicGraph(ABC):
                 encoder,
                 str(getattr(message, "name", "") or ""),
                 message,
+                tool_call_id=display_id,
             )
             if output_event:
                 events.append(output_event)
@@ -1910,7 +1956,7 @@ class BasicGraph(ABC):
                     elif text_piece:
                         pending_turn_text += text_piece
                         turn_plain_text_chunks += 1
-                        hide_step_text = _hide_planned_step_text(request)
+                        hide_step_text = _assistant_text_hidden(request, pending_turn_text)
                         if hide_step_text:
                             # 不进气泡，但必须有 data 帧，否则工具结束后模型仍在吐字时 HTTP 空闲断连。
                             yield encode_hidden_step_text(encoder, text_piece)
@@ -1967,7 +2013,7 @@ class BasicGraph(ABC):
                     output = event_data.get("output")
                     end_tool_calls = getattr(output, "tool_calls", None) or []
                     turn_has_tools = bool(end_tool_calls) or turn_saw_tool_call_chunks
-                    hide_step_text = _hide_planned_step_text(request)
+                    hide_step_text = _assistant_text_hidden(request, pending_turn_text)
                     if hide_step_text and leftover_text and not turn_has_tools:
                         yield encode_hidden_step_text(encoder, leftover_text)
                     # 有工具：丢弃本轮旁白缓冲，只补工具事件。
@@ -2084,7 +2130,9 @@ class BasicGraph(ABC):
                 elif event_type == "on_chain_end":
                     # add_chat_history_node 结束时 last=上一轮助手，不得当成本轮直答。
                     # 仍回填 ToolMessage（若有），但不 emit 文本。
-                    if str(event.get("name") or "") == "add_chat_history_node" or _hide_planned_step_text(request):
+                    if str(event.get("name") or "") == "add_chat_history_node" or _assistant_text_hidden(
+                        request, _chain_end_assistant_text(event_data)
+                    ):
                         chain_events = self._handle_chain_end_tool_results_only(
                             event_data,
                             encoder,
@@ -2189,6 +2237,8 @@ class BasicGraph(ABC):
                 )
             )
 
+        except OrganizationChoiceRequired:
+            raise
         except Exception as e:
             classification = classify_llm_error(e)
             logger.exception(
@@ -2201,9 +2251,10 @@ class BasicGraph(ABC):
             yield encoder.encode(
                 RunErrorEvent(
                     type=EventType.RUN_ERROR,
-                    message=(f"{localized_llm_user_message(classification, getattr(request, 'locale', None))}: " f"{classification['detail']}")[
-                        :1000
-                    ],
+                    message=append_exception_content(
+                        localized_llm_user_message(classification, getattr(request, "locale", None)),
+                        e,
+                    )[:1000],
                     code=str(classification["code"]),
                     timestamp=int(time.time() * 1000),
                 )
@@ -2340,6 +2391,8 @@ class BasicGraph(ABC):
                 output_truncated=output_truncated,
                 browser_steps=browser_steps_collector,
             )
+        except OrganizationChoiceRequired:
+            raise
         except Exception as e:
             # 处理常规异常，包括 TaskGroup 异常；
             # CancelledError / KeyboardInterrupt 不在此捕获，保持向上传播。

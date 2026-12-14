@@ -11,7 +11,12 @@ from apps.core.utils.internal_event_auth import (
     verify_internal_event,
 )
 from apps.system_mgmt.models.im_notification_channel import IMNotificationChannel
+from apps.system_mgmt.services.cloud_notify.config import masked_config
+from apps.system_mgmt.services.cloud_notify.delivery import send_cloud_notification
+from apps.system_mgmt.services.group_channel_mention import mentions_for_group_channel
 from apps.system_mgmt.services.im_notification_service import send_im_notification
+from apps.system_mgmt.services.notification_channel_pack import public_channel_config, send_loaded_notification_channel
+from apps.system_mgmt.utils.channel_utils import send_wecom_workflow_file
 from apps.system_mgmt.utils.group_utils import GroupUtils
 from apps.system_mgmt.utils.i18n import OPSPILOT_NATS_DESCRIPTION_MARKER, localized_channel_description, system_mgmt_message
 
@@ -32,7 +37,9 @@ def get_channel_detail(channel_id, locale=None):
     return_data = {
         "name": channel_obj.name,
         "description": localized_channel_description(channel_obj.description, locale),
-        "config": channel_obj.config,
+        "config": masked_config(channel_obj)
+        if channel_obj.channel_type in {ChannelChoices.SMS, ChannelChoices.VOICE}
+        else public_channel_config(channel_obj),
         "team": channel_obj.team,
         "channel_type": channel_obj.channel_type,
     }
@@ -199,6 +206,16 @@ ALERT_EVENT_COPY_METHOD = "receive_alert_events"
 SYSTEM_USER_CHANNEL_TYPES = {
     ChannelChoices.EMAIL,
     ChannelChoices.ENTERPRISE_WECHAT,
+    ChannelChoices.SMS,
+    ChannelChoices.VOICE,
+}
+# 这些渠道由 webhook 决定投递目标。接收人只用于在正文后追加 @，可以留空。
+OPTIONAL_RECIPIENT_CHANNEL_TYPES = {
+    ChannelChoices.ENTERPRISE_WECHAT_BOT,
+    ChannelChoices.FEISHU_BOT,
+    ChannelChoices.DINGTALK_BOT,
+    ChannelChoices.TEAMS_BOT,
+    ChannelChoices.CUSTOM_WEBHOOK,
 }
 RICH_TEXT_CHANNEL_TYPES = {
     ChannelChoices.ENTERPRISE_WECHAT_BOT,
@@ -407,7 +424,7 @@ def probe_notification_channel(channel_id, capability_only=False):
     )
 
 
-def _validate_notification_recipients(recipient_mode, recipients):
+def _validate_notification_recipients(recipient_mode, recipients, *, allow_empty=False):
     if not isinstance(recipients, list) or len(recipients) > MAX_NOTIFICATION_RECIPIENTS:
         return None
     normalized = []
@@ -419,7 +436,7 @@ def _validate_notification_recipients(recipient_mode, recipients):
     if recipient_mode == "none":
         return [] if not normalized else None
     if not normalized:
-        return None
+        return [] if allow_empty else None
     if recipient_mode == "system_user" and not all(value.isdigit() for value in normalized):
         return None
     return normalized
@@ -429,6 +446,56 @@ def _escape_notification_rich_text(value):
     """把外部命名字段作为纯文本嵌入 HTML/Markdown 渠道。"""
     escaped = html.escape(value, quote=True)
     return re.sub(r"([\\`*{}\[\]()#+\-.!|>~_])", r"\\\1", escaped)
+
+
+def _workflow_wecom_markdown(value):
+    """保留企微排版；正文中的标签、提及和命名链接只作文本，真实提及由渠道追加。"""
+    value = re.sub(r"&(?=#|[a-zA-Z][a-zA-Z0-9]*;)", "&amp;", value)
+    value = re.sub(r"<(?=[a-zA-Z/!?@])", "&lt;", value)
+    return re.sub(r"([\\\[\]])", r"\\\1", value)
+
+
+def _append_workflow_links(content, links, channel_type):
+    lines = ["附件下载（24 小时内有效）："]
+    for link in links:
+        filename = " ".join(link["filename"].splitlines())
+        url = link["url"]
+        if channel_type == ChannelChoices.EMAIL:
+            lines.append(f'<a href="{html.escape(url, quote=True)}">{html.escape(filename)}</a>')
+        elif channel_type in RICH_TEXT_CHANNEL_TYPES:
+            label = _workflow_wecom_markdown(filename)
+            lines.append(f"[{label}]({url})")
+        else:
+            lines.append(f"{filename}：{url}")
+    separator = "<br>\n" if channel_type == ChannelChoices.EMAIL else "\n"
+    return separator.join([content, *lines])
+
+
+def _deliver_wecom_workflow_files(channel, links, execution_id, team):
+    from apps.workflow.services.artifacts import NotificationFileSizeError, read_notification_artifact
+
+    results = []
+    deadline = time.monotonic() + 120
+    for link in links:
+        result = {"id": link["id"], "filename": link["filename"]}
+        reason = "time_budget_exhausted"
+        if time.monotonic() < deadline:
+            try:
+                filename, data = read_notification_artifact(
+                    artifact_id=link["id"], execution_id=execution_id, team=team, min_bytes=6, max_bytes=20 * 1024 * 1024
+                )
+                if time.monotonic() < deadline:
+                    reason = send_wecom_workflow_file(channel, filename, data)
+            except NotificationFileSizeError:
+                reason = "file_size_unsupported"
+            except Exception:
+                # 正文及下载链接已送达。记录逐文件结果，继续处理下一件附件。
+                reason = "file_unavailable"
+        result["status"] = "link_only" if reason else "sent"
+        if reason:
+            result["reason"] = reason
+        results.append(result)
+    return results
 
 
 @nats_client.register
@@ -471,7 +538,11 @@ def dispatch_notification(
             "retryable": False,
             "message": "channel delivery mode does not match",
         }
-    normalized_recipients = _validate_notification_recipients(capability["recipient_mode"], recipients)
+    normalized_recipients = _validate_notification_recipients(
+        capability["recipient_mode"],
+        recipients,
+        allow_empty=channel.channel_type in OPTIONAL_RECIPIENT_CHANNEL_TYPES,
+    )
     if normalized_recipients is None:
         return _notification_failure("invalid_recipients", "通知接收人不符合渠道能力。")
     if capability["recipient_mode"] == "system_user":
@@ -487,6 +558,16 @@ def dispatch_notification(
         or not isinstance(event_payload, dict)
     ):
         return _notification_failure("invalid_payload", "通知内容无效。")
+
+    workflow_signed = producer == "workflow" and verify_internal_event(
+        "system_mgmt.dispatch_notification", request_payload, internal_auth, caller="workflow"
+    )
+    links = event_payload.get("artifact_links", []) if producer == "workflow" else []
+    if links:
+        if not workflow_signed:
+            return _internal_auth_failure()
+        if channel.channel_type not in (RICH_TEXT_CHANNEL_TYPES | {ChannelChoices.EMAIL, ChannelChoices.CUSTOM_WEBHOOK, ChannelChoices.TEAMS_BOT}):
+            return _notification_failure("invalid_payload", "该渠道不支持附件下载链接。")
 
     if capability["delivery_mode"] == "alert_event_copy":
         producer = producer if producer in TRUSTED_INTERNAL_EVENT_CALLERS else "lite-apm"
@@ -521,14 +602,22 @@ def dispatch_notification(
             content = f'{content}<br>报告下载（24 小时内有效）：<a href="{href}">下载报告</a>'
         send_title = html.escape(title, quote=False)
         send_recipients = normalized_recipients
-    else:
-        if channel.channel_type in RICH_TEXT_CHANNEL_TYPES:
-            content = _escape_notification_rich_text(body.strip())
-            send_title = _escape_notification_rich_text(title)
+    elif channel.channel_type in RICH_TEXT_CHANNEL_TYPES:
+        if channel.channel_type == ChannelChoices.ENTERPRISE_WECHAT_BOT and workflow_signed:
+            content = _workflow_wecom_markdown(body.strip())
         else:
-            content = body.strip()
-            send_title = title
+            content = _escape_notification_rich_text(body.strip())
+        send_title = _escape_notification_rich_text(title)
         send_recipients = normalized_recipients
+    else:
+        content = body.strip()
+        send_title = title
+        send_recipients = normalized_recipients
+
+    if links:
+        content = _append_workflow_links(content, links, channel.channel_type)
+        if len(content) > MAX_NOTIFICATION_BODY_LENGTH:
+            return _notification_failure("invalid_payload", "通知标题或正文超出限额")
 
     try:
         send_kwargs = {}
@@ -568,6 +657,9 @@ def dispatch_notification(
             system_mgmt_message(None, "error.notification_invalid_provider_response"),
             retryable=True,
         )
+    if links and channel.channel_type == ChannelChoices.ENTERPRISE_WECHAT_BOT and response.get("result") is not False:
+        if response.get("errcode") != 0 and response.get("result") is not True:
+            return _notification_failure("delivery_failed", "企微机器人未接受通知正文。")
     if response.get("result") is False:
         if capability["delivery_mode"] == "alert_event_copy" and ack_mode == "per_event_v1":
             event_results = (response.get("data") or {}).get("event_results") or []
@@ -595,6 +687,12 @@ def dispatch_notification(
                 retryable=True,
             )
     result = {"result": True, "code": "delivered", "retryable": False, "message": "success"}
+    if links and channel.channel_type == ChannelChoices.ENTERPRISE_WECHAT_BOT:
+        files = _deliver_wecom_workflow_files(channel, links, event_payload["execution_id"], delivery_organization)
+        sent_count = sum(file["status"] == "sent" for file in files)
+        result["data"] = {"files": files, "files_sent": sent_count, "files_link_only": len(files) - sent_count}
+        if sent_count < len(files):
+            result.update(code="delivered_with_file_fallback", message="正文与下载链接已投递，部分附件仅可通过链接下载。")
     if capability["delivery_mode"] == "alert_event_copy":
         event_results = (response.get("data") or {}).get("event_results") or []
         if event_results:
@@ -602,8 +700,24 @@ def dispatch_notification(
     return result
 
 
+def _with_group_mention(content, mention_text, separator):
+    if not mention_text or not isinstance(content, str):
+        return content
+    return f"{content}{separator}{mention_text}"
+
+
 @nats_client.register
-def send_msg_with_channel(channel_id, title, content, receivers, attachments=None, internal_auth=None, append_receivers=True, channel_type=None):
+def send_msg_with_channel(
+    channel_id,
+    title,
+    content,
+    receivers,
+    attachments=None,
+    internal_auth=None,
+    append_receivers=True,
+    channel_type=None,
+    template_params=None,
+):
     """
     通过指定通道发送消息
     :param channel_id: 通道ID
@@ -617,7 +731,7 @@ def send_msg_with_channel(channel_id, title, content, receivers, attachments=Non
     """
     if channel_type == IMNotificationChannel.CHANNEL_TYPE:
         return send_im_notification(channel_id, title, content, receivers)
-    channel_obj = Channel.objects.filter(id=channel_id).first()
+    channel_obj = Channel.objects.select_related("account_association", "account_association__integration_instance").filter(id=channel_id).first()
     if not channel_obj:
         return {"result": False, "message": "Channel not found"}
     if channel_type and channel_obj.channel_type != channel_type:
@@ -650,23 +764,31 @@ def send_msg_with_channel(channel_id, title, content, receivers, attachments=Non
             return {"result": False, "message": "No valid recipients found"}
         return send_wechat(channel_obj, content, user_list)
     elif channel_obj.channel_type == ChannelChoices.ENTERPRISE_WECHAT_BOT:
-        if user_list is not None:
-            display_names = list(user_list.values_list("display_name", flat=True))
-        else:
-            display_names = receivers if isinstance(receivers, list) else [receivers]
-        return send_by_wecom_bot(channel_obj, content, display_names if append_receivers else [])
+        mention_text, _at_user_ids, _at_mobiles = mentions_for_group_channel(channel_obj, receivers if append_receivers else None)
+        return send_by_wecom_bot(channel_obj, _with_group_mention(content, mention_text, "\n"), [])
     elif channel_obj.channel_type == ChannelChoices.FEISHU_BOT:
-        if user_list is not None:
-            display_names = list(user_list.values_list("display_name", flat=True))
-        else:
-            display_names = receivers if isinstance(receivers, list) else [receivers]
-        return send_by_feishu_bot(channel_obj, title, content, display_names if append_receivers else [])
+        mention_text, _at_user_ids, _at_mobiles = mentions_for_group_channel(channel_obj, receivers if append_receivers else None)
+        return send_by_feishu_bot(channel_obj, title, _with_group_mention(content, mention_text, "\n"), [])
     elif channel_obj.channel_type == ChannelChoices.DINGTALK_BOT:
-        if user_list is not None:
-            display_names = list(user_list.values_list("display_name", flat=True))
-        else:
-            display_names = receivers if isinstance(receivers, list) else [receivers]
-        return send_by_dingtalk_bot(channel_obj, title, content, display_names if append_receivers else [])
+        mention_text, at_user_ids, at_mobiles = mentions_for_group_channel(channel_obj, receivers if append_receivers else None)
+        return send_by_dingtalk_bot(
+            channel_obj,
+            title,
+            _with_group_mention(content, mention_text, "<br>"),
+            [],
+            at_user_ids=at_user_ids,
+            at_mobiles=at_mobiles,
+        )
+    elif channel_obj.channel_type in {ChannelChoices.SMS, ChannelChoices.VOICE}:
+        return send_cloud_notification(channel_obj, title, content, receivers, template_params=template_params)
+    elif channel_obj.channel_type == ChannelChoices.TEAMS_BOT:
+        mention_text, mention_targets, _at_mobiles = mentions_for_group_channel(channel_obj, receivers if append_receivers else None)
+        return send_by_teams_bot(
+            channel_obj,
+            title,
+            _with_group_mention(content, mention_text, "\n"),
+            mention_targets=mention_targets,
+        )
     elif channel_obj.channel_type == ChannelChoices.CUSTOM_WEBHOOK:
         return send_by_custom_webhook(channel_obj, content, receivers if append_receivers else [])
     elif channel_obj.channel_type == ChannelChoices.NATS:
@@ -687,7 +809,7 @@ def send_msg_with_channel(channel_id, title, content, receivers, attachments=Non
         if error:
             return error
         return send_nats_message(channel_obj, normalized)
-    return {"result": False, "message": "Unsupported channel type"}
+    return send_loaded_notification_channel(channel_obj, title, content, receivers, template_params=template_params)
 
 
 OPSPILOT_CHANNEL_SOURCE = "opspilot"
@@ -832,7 +954,7 @@ def sync_workflow_nats_channels(workflow_id, workflow_name, team, nodes, active,
         incoming_node_keys.add(node_key)
         label = str((node or {}).get("name") or node_key).strip()
         config = {
-            "namespace": OPSPILOT_NATS_NAMESPACE,
+            "namespace": OPSPILOT_NATS_NAMESPACE or "bklite",
             "method_name": WORKFLOW_NATS_METHOD,
             "workflow_id": workflow_id,
             "trigger_id": trigger_id,

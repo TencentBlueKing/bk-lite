@@ -5,7 +5,6 @@ from typing import Any
 
 from apps.core.exceptions.base_app_exception import BaseAppException
 
-
 AUTO_RELATION_RULE_FIELD = "auto_relation_rule"
 AUTO_RELATION_MATCHING_RULE_EXACT = "exact"
 AUTO_RELATION_MATCHING_RULE_IEXACT = "iexact"
@@ -40,6 +39,7 @@ class AutoRelationMatchPair:
     src_field_id: str
     dst_field_id: str
     matching_rule: str = AUTO_RELATION_MATCHING_RULE_EXACT
+    dst_tag_key: str = ""
 
 
 @dataclass(slots=True, frozen=True)
@@ -59,6 +59,13 @@ class AutoRelationRuleSet:
 
 def _normalize_field_id(value: Any) -> str:
     return str(value or "").strip()
+
+
+def normalize_auto_relation_tag_key(value: Any) -> str:
+    key = str(value or "").strip()
+    for old, new in ((".", "_"), ("/", "_"), ("-", "_")):
+        key = key.replace(old, new)
+    return key
 
 
 def _normalize_matching_rule(value: Any, *, default: str = AUTO_RELATION_MATCHING_RULE_EXACT, raise_on_invalid: bool = False) -> str:
@@ -135,7 +142,7 @@ def canonicalize_auto_relation_rule_set_payload(payload: Any) -> dict[str, Any]:
 
 def _build_match_pairs(raw_pairs: list[Any], raise_on_invalid: bool = False) -> list[AutoRelationMatchPair]:
     match_pairs: list[AutoRelationMatchPair] = []
-    seen_pairs: set[tuple[str, str]] = set()
+    seen_pairs: set[tuple[str, str, str]] = set()
 
     for item in raw_pairs:
         if not isinstance(item, dict):
@@ -146,12 +153,13 @@ def _build_match_pairs(raw_pairs: list[Any], raise_on_invalid: bool = False) -> 
         src_field_id = _normalize_field_id(item.get("src_field_id"))
         dst_field_id = _normalize_field_id(item.get("dst_field_id"))
         matching_rule = _normalize_matching_rule(item.get("matching_rule"), raise_on_invalid=raise_on_invalid)
+        dst_tag_key = normalize_auto_relation_tag_key(item.get("dst_tag_key"))
         if not src_field_id or not dst_field_id:
             if raise_on_invalid:
                 raise BaseAppException("字段匹配对不能为空")
             continue
 
-        pair_key = (src_field_id, dst_field_id)
+        pair_key = (src_field_id, dst_field_id, dst_tag_key)
         if pair_key in seen_pairs:
             if raise_on_invalid:
                 raise BaseAppException("match_pairs 中存在重复字段匹配对")
@@ -163,6 +171,7 @@ def _build_match_pairs(raw_pairs: list[Any], raise_on_invalid: bool = False) -> 
                 src_field_id=src_field_id,
                 dst_field_id=dst_field_id,
                 matching_rule=matching_rule,
+                dst_tag_key=dst_tag_key,
             )
         )
 
@@ -224,18 +233,23 @@ def parse_auto_relation_rule(raw: str | dict[str, Any] | None) -> AutoRelationRu
     return rule_set.rules[0]
 
 
+def _serialize_match_pair(pair: AutoRelationMatchPair, *, include_matching_rule: bool = True) -> dict[str, Any]:
+    payload: dict[str, Any] = {
+        "src_field_id": pair.src_field_id,
+        "dst_field_id": pair.dst_field_id,
+    }
+    if include_matching_rule:
+        payload["matching_rule"] = pair.matching_rule
+    if pair.dst_tag_key:
+        payload["dst_tag_key"] = pair.dst_tag_key
+    return payload
+
+
 def _serialize_rule(rule: AutoRelationRule) -> dict[str, Any]:
     return {
         "rule_id": rule.rule_id,
         "enabled": bool(rule.enabled),
-        "match_pairs": [
-            {
-                "src_field_id": pair.src_field_id,
-                "dst_field_id": pair.dst_field_id,
-                "matching_rule": pair.matching_rule,
-            }
-            for pair in rule.match_pairs
-        ],
+        "match_pairs": [_serialize_match_pair(pair) for pair in rule.match_pairs],
         "updated_by": rule.updated_by,
         "updated_at": rule.updated_at,
     }
@@ -266,11 +280,10 @@ def dump_auto_relation_rule_set_compact(rule_set: AutoRelationRuleSet | None) ->
     compact_rules = []
     for rule in rule_set.rules:
         compact_match_pairs = [
-            {
-                "src_field_id": pair.src_field_id,
-                "dst_field_id": pair.dst_field_id,
-                **({"matching_rule": pair.matching_rule} if pair.matching_rule != AUTO_RELATION_MATCHING_RULE_EXACT else {}),
-            }
+            _serialize_match_pair(
+                pair,
+                include_matching_rule=pair.matching_rule != AUTO_RELATION_MATCHING_RULE_EXACT,
+            )
             for pair in rule.match_pairs
         ]
         if rule.enabled:
@@ -302,19 +315,16 @@ def validate_auto_relation_rule_payload(
     src_attr_map = {
         str(attr.get("attr_id") or ""): attr
         for attr in src_attrs
-        if isinstance(attr, dict)
-        and attr.get("attr_id")
-        and not attr.get("is_display_field")
+        if isinstance(attr, dict) and attr.get("attr_id") and not attr.get("is_display_field")
     }
     dst_attr_map = {
         str(attr.get("attr_id") or ""): attr
         for attr in dst_attrs
-        if isinstance(attr, dict)
-        and attr.get("attr_id")
-        and not attr.get("is_display_field")
+        if isinstance(attr, dict) and attr.get("attr_id") and not attr.get("is_display_field")
     }
 
     match_pairs = _build_match_pairs(raw_pairs, raise_on_invalid=True)
+    unsupported_types = auto_relation_rule_unsupported_attr_types()
 
     for pair in match_pairs:
         src_attr = src_attr_map.get(pair.src_field_id)
@@ -326,10 +336,22 @@ def validate_auto_relation_rule_payload(
 
         src_attr_type = str(src_attr.get("attr_type") or "")
         dst_attr_type = str(dst_attr.get("attr_type") or "")
+        if src_attr_type in unsupported_types:
+            raise BaseAppException(f"字段类型 {src_attr_type} 不支持自动关联")
+        if dst_attr_type == "tag":
+            if not pair.dst_tag_key:
+                raise BaseAppException("目标为 tag 时 dst_tag_key 不能为空")
+            if src_attr_type != "str":
+                raise BaseAppException("tag 目标仅支持字符串源字段")
+            if pair.matching_rule != AUTO_RELATION_MATCHING_RULE_EXACT:
+                raise BaseAppException("tag 目标仅支持精确匹配")
+            continue
+        if pair.dst_tag_key:
+            raise BaseAppException("非 tag 目标字段不能配置 dst_tag_key")
         if src_attr_type != dst_attr_type:
             raise BaseAppException("源字段和目标字段类型不一致")
-        if src_attr_type in auto_relation_rule_unsupported_attr_types():
-            raise BaseAppException(f"字段类型 {src_attr_type} 不支持自动关联")
+        if dst_attr_type in unsupported_types:
+            raise BaseAppException(f"字段类型 {dst_attr_type} 不支持自动关联")
         if pair.matching_rule in AUTO_RELATION_MATCHING_RULE_STRING_ONLY_VALUES and src_attr_type != "str":
             raise BaseAppException(f"匹配规则 {pair.matching_rule} 仅支持字符串字段")
 
@@ -386,18 +408,15 @@ def build_auto_relation_rule_response(
 ) -> dict[str, Any]:
     result = dict(association)
     result["rule_id"] = rule.rule_id if rule else ""
-    result[AUTO_RELATION_RULE_FIELD] = {
-        "rule_id": rule.rule_id,
-        "enabled": bool(rule.enabled),
-        "match_pairs": [
-            {
-                "src_field_id": pair.src_field_id,
-                "dst_field_id": pair.dst_field_id,
-                "matching_rule": pair.matching_rule,
-            }
-            for pair in rule.match_pairs
-        ],
-        "updated_by": rule.updated_by,
-        "updated_at": rule.updated_at,
-    } if rule else None
+    result[AUTO_RELATION_RULE_FIELD] = (
+        {
+            "rule_id": rule.rule_id,
+            "enabled": bool(rule.enabled),
+            "match_pairs": [_serialize_match_pair(pair) for pair in rule.match_pairs],
+            "updated_by": rule.updated_by,
+            "updated_at": rule.updated_at,
+        }
+        if rule
+        else None
+    )
     return result

@@ -262,6 +262,7 @@ const NOTIFICATION_CHANNEL_TYPE: Record<string, string> = {
   WECOM_BOT: 'enterprise_wechat_bot',
   FEISHU_BOT: 'feishu_bot',
   DINGTALK_BOT: 'dingtalk_bot',
+  TEAMS_BOT: 'teams_bot',
   CUSTOM_WEBHOOK: 'custom_webhook',
 };
 
@@ -270,6 +271,7 @@ const NOTIFICATION_TYPE_TEXT: Record<string, { id: string; defaultMessage: strin
   WECOM_BOT: { id: 'workflowOrchestration.editor.notificationTypeWecomBot', defaultMessage: '企业微信机器人' },
   FEISHU_BOT: { id: 'workflowOrchestration.editor.notificationTypeFeishuBot', defaultMessage: '飞书机器人' },
   DINGTALK_BOT: { id: 'workflowOrchestration.editor.notificationTypeDingtalkBot', defaultMessage: '钉钉机器人' },
+  TEAMS_BOT: { id: 'workflowOrchestration.editor.notificationTypeTeamsBot', defaultMessage: 'Teams 机器人' },
   CUSTOM_WEBHOOK: { id: 'workflowOrchestration.editor.notificationTypeCustomWebhook', defaultMessage: '自定义 Webhook' },
 };
 
@@ -290,9 +292,24 @@ function NotificationFields({ schema, value, references, readOnly, onChange }: P
   const typeSchema = field(schema, 'notification_type');
   const channelSchema = field(schema, 'channel_id');
   const recipientSchema = field(schema, 'recipients');
-  const reportArtifactSchema = field(schema, 'report_artifact');
+  const attachment = typeof value.artifacts === 'string' ? value.artifacts : value.report_artifact;
+  const attachmentReferences = references.filter((reference) => {
+    const collection = reference.type === 'array';
+    if (reference.sensitive || (reference.type !== 'object' && !collection)) return false;
+    if (!schema?.properties?.[collection ? 'artifacts' : 'report_artifact']) return false;
+    const fileSchema = collection ? reference.schema?.items : reference.schema;
+    return reference.value === attachment || Boolean(fileSchema?.properties?.id && fileSchema.properties.filename);
+  });
+  const setAttachment = (expression: unknown) => {
+    const inputs = { ...value };
+    delete inputs.artifacts;
+    delete inputs.report_artifact;
+    const reference = attachmentReferences.find((item) => item.value === expression);
+    if (reference) inputs[reference.type === 'array' ? 'artifacts' : 'report_artifact'] = reference.value;
+    onChange(inputs);
+  };
   const notificationType = String(value.notification_type || typeSchema.default || 'EMAIL');
-  const typeOptions = (typeSchema.enum || ['EMAIL', 'WECOM_BOT', 'FEISHU_BOT', 'DINGTALK_BOT', 'CUSTOM_WEBHOOK']).map((item) => {
+  const typeOptions = (typeSchema.enum || ['EMAIL', 'WECOM_BOT', 'FEISHU_BOT', 'DINGTALK_BOT', 'TEAMS_BOT', 'CUSTOM_WEBHOOK']).map((item) => {
     const code = String(item);
     const known = NOTIFICATION_TYPE_TEXT[code];
     return {
@@ -344,7 +361,7 @@ function NotificationFields({ schema, value, references, readOnly, onChange }: P
     setField('channel_id', first);
   }, [channelOptions, readOnly, value.channel_id]);
 
-  const emailRequired = notificationType === 'EMAIL';
+  const personalNotification = notificationType === 'EMAIL';
 
   return <>
     <Form.Item className="mb-0" label={t('workflowOrchestration.editor.notificationCategory', '通知类别')} required>
@@ -356,7 +373,7 @@ function NotificationFields({ schema, value, references, readOnly, onChange }: P
       </ReferenceDropGuard>
     </Form.Item>
     <div className="relative">
-      <Form.Item className="mb-0" label={t('workflowOrchestration.editor.notificationMethod', '通知方式')} required={emailRequired || schema.required?.includes('channel_id')}>
+      <Form.Item className="mb-0" label={t('workflowOrchestration.editor.notificationMethod', '通知方式')} required={personalNotification || schema.required?.includes('channel_id')}>
         <ReferenceDropGuard>
           <Select showSearch optionFilterProp="label" allowClear disabled={readOnly} value={channelValue} options={channelOptions} placeholder={channelOptions.length ? t('workflowOrchestration.editor.selectNotificationMethod', '请选择通知方式') : t('workflowOrchestration.editor.noNotificationChannels', '暂无可用通知渠道')} onChange={(next) => {
             channelClearedRef.current = next == null;
@@ -366,7 +383,7 @@ function NotificationFields({ schema, value, references, readOnly, onChange }: P
       </Form.Item>
       {!readOnly ? <Button className="absolute right-0 top-0 h-auto px-0 text-xs" type="link" size="small" icon={<PlusOutlined />} href="/system-manager/channel" target="_blank">{t('workflowOrchestration.editor.addNotificationChannel', '新增通知渠道')}</Button> : null}
     </div>
-    {notificationType === 'EMAIL' && schema?.properties?.recipients ? (
+    {personalNotification && schema?.properties?.recipients ? (
       <Form.Item className="mb-0" label={t('workflowOrchestration.editor.notificationPeople', '通知人')} required>
         <SchemaNodeField
           schema={{ ...recipientSchema, 'x-binding': 'literal-only' }}
@@ -377,24 +394,26 @@ function NotificationFields({ schema, value, references, readOnly, onChange }: P
         />
       </Form.Item>
     ) : null}
-    {notificationType === 'EMAIL' && schema?.properties?.title ? (
+    {personalNotification && schema?.properties?.title ? (
       <Form.Item className="mb-0" label={t('workflowOrchestration.editor.notificationTitle', '通知标题')} required>
         <SchemaNodeField schema={{ ...field(schema, 'title'), 'x-text-surface': 'coerce' }} value={value.title} references={references} disabled={readOnly} onChange={(next) => setField('title', next)} />
       </Form.Item>
     ) : null}
-    {notificationType === 'EMAIL' && schema?.properties?.report_artifact ? (
+    {schema?.properties?.artifacts || schema?.properties?.report_artifact ? (
       <Form.Item
         className="mb-0"
         label={t('workflowOrchestration.editor.notificationAttachment', '附件')}
-        tooltip={t('workflowOrchestration.editor.notificationAttachmentHint', '可选，拖入上游报告产物')}
+        tooltip={notificationType === 'WECOM_BOT'
+          ? t('workflowOrchestration.editor.wecomNotificationAttachmentHint', '选择或拖入上游生成的附件，企微群会收到下载链接和文件')
+          : t('workflowOrchestration.editor.notificationAttachmentHint', '选择或拖入上游生成的附件，通知中将附上下载链接')}
       >
         <SchemaNodeField
-          schema={reportArtifactSchema}
-          value={value.report_artifact}
-          references={references}
+          schema={{}}
+          value={attachment}
+          references={attachmentReferences}
           referenceOnly
           disabled={readOnly}
-          onChange={(next) => setField('report_artifact', next)}
+          onChange={setAttachment}
         />
       </Form.Item>
     ) : null}
@@ -406,43 +425,39 @@ function NotificationFields({ schema, value, references, readOnly, onChange }: P
   </>;
 }
 
-function RuntimeFields({
-  keys,
-  schema,
-  value,
-  references,
-  disabled = false,
-  onChange,
-  surface = 'string-only',
-  surfaceByKey,
-}: {
+interface InputFieldsProps {
   keys: string[];
   schema?: JsonSchema;
   value: Record<string, unknown>;
   references: DataReferenceOption[];
   disabled?: boolean;
   onChange: (value: Record<string, unknown>) => void;
-  surface?: 'coerce' | 'string-only';
   surfaceByKey?: Record<string, 'coerce' | 'string-only'>;
-}) {
+}
+
+function InputFields({ keys, schema, value, references, disabled, onChange, surfaceByKey }: InputFieldsProps) {
+  return <>{keys.map((key) => {
+    const item = field(schema, key);
+    return <Form.Item className="mb-0" key={key} label={item.title || key} required={schema?.required?.includes(key)}>
+      <SchemaNodeField
+        schema={{ ...item, 'x-text-surface': surfaceByKey?.[key] || 'string-only' }}
+        value={value[key]}
+        references={references}
+        disabled={disabled}
+        onChange={(next) => onChange({ ...value, [key]: next })}
+      />
+    </Form.Item>;
+  })}</>;
+}
+
+function RuntimeFields(props: InputFieldsProps) {
   const { t } = useTranslation();
   return <Collapse ghost items={[{
     key: 'runtime-data',
     label: t('workflowOrchestration.editor.runtimeData', '运行数据'),
     children: <div className="flex flex-col gap-5">
       <Alert type="info" showIcon message={t('workflowOrchestration.editor.runtimeDataHint', '这里配置节点实际处理的数据，可填写固定值，也可从左侧拖入触发输入或上游结果。')} />
-      {keys.map((key) => {
-        const item = field(schema, key);
-        return <Form.Item className="mb-0" key={key} label={item.title || key} required={schema?.required?.includes(key)}>
-          <SchemaNodeField
-            schema={{ ...item, 'x-text-surface': surfaceByKey?.[key] || surface }}
-            value={value[key]}
-            references={references}
-            disabled={disabled}
-            onChange={(next) => onChange({ ...value, [key]: next })}
-          />
-        </Form.Item>;
-      })}
+      <InputFields {...props} />
     </div>,
   }]} />;
 }
@@ -555,13 +570,10 @@ export function OpsPilotAtomForm({ atomKey, schema, value, references, workflowI
     <WorkflowNodeTitleField value={nodeTitle} disabled={readOnly} onChange={onNodeTitleChange} />
     {atomKey === 'bklite_agent' ? <>
       {resourceField('agent_id', t('workflowOrchestration.editor.selectAgent', '选择智能体'), t('workflowOrchestration.editor.pleaseSelectAgent', '请选择智能体'), t('workflowOrchestration.editor.addAgent', '新增智能体'), '/opspilot/skill')}
-      <Form.Item className="mb-0" label={field(schema, 'prompt').title || t('workflowOrchestration.editor.prompt', 'Prompt')} tooltip={t('workflowOrchestration.editor.promptAppendTooltip', '这段提示词会附加到本次输入之前。')}>
-        <SchemaNodeField schema={{ ...field(schema, 'prompt'), 'x-text-surface': 'string-only' }} value={value.prompt} references={references} disabled={readOnly} onChange={(next) => setField('prompt', next)} />
-      </Form.Item>
+      <InputFields keys={['message', 'memory_context']} schema={schema} value={value} references={references} disabled={readOnly} onChange={onChange} />
       <ReferenceDropGuard>
         <KnowledgeUpload workflowId={workflowId} value={value.knowledge_files} disabled={readOnly} onChange={(next) => setField('knowledge_files', next)} />
       </ReferenceDropGuard>
-      <RuntimeFields keys={['message', 'memory_context']} schema={schema} value={value} references={references} disabled={readOnly} onChange={onChange} surface="string-only" />
     </> : null}
 
     {atomKey === 'bklite_intent_classification' ? <>
@@ -570,7 +582,7 @@ export function OpsPilotAtomForm({ atomKey, schema, value, references, workflowI
         <SchemaNodeField schema={{ ...field(schema, 'classification_rules'), 'x-text-surface': 'string-only' }} value={value.classification_rules} references={references} disabled={readOnly} onChange={(next) => setField('classification_rules', next)} />
       </Form.Item>
       <IntentList value={value.intents} disabled={readOnly} onChange={(next) => setField('intents', next)} />
-      <RuntimeFields keys={['text']} schema={schema} value={value} references={references} disabled={readOnly} onChange={onChange} surface="string-only" />
+      <RuntimeFields keys={['text']} schema={schema} value={value} references={references} disabled={readOnly} onChange={onChange} />
     </> : null}
 
     {atomKey === 'bklite_memory_read' ? <>
@@ -593,7 +605,7 @@ export function OpsPilotAtomForm({ atomKey, schema, value, references, workflowI
           </Form.Item>
         ),
       }]} />
-      <RuntimeFields keys={['query']} schema={schema} value={value} references={references} disabled={readOnly} onChange={onChange} surface="string-only" />
+      <RuntimeFields keys={['query']} schema={schema} value={value} references={references} disabled={readOnly} onChange={onChange} />
     </> : null}
 
     {atomKey === 'bklite_memory_write' ? <>

@@ -1,5 +1,6 @@
 from typing import Any, Callable, Optional
 
+from django.utils import translation
 from django.views.decorators.csrf import csrf_exempt
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
@@ -7,6 +8,7 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.test import APIRequestFactory, force_authenticate
 
+from apps.cmdb.constants.constants import NETWORK_STATUS_TOPOLOGY_DEFAULT_NODES
 from apps.core.utils.open_base import login_exempt
 from apps.core.utils.user_group import normalize_user_group_ids
 from apps.operation_analysis.common.get_nats_source_data import is_organization_param_spec
@@ -21,9 +23,11 @@ from apps.operation_analysis.serializers.share_serializers import (
 from apps.operation_analysis.services.named_option_datasources import (
     collect_named_option_datasource_ids,
     collect_named_option_datasource_ids_from_filters,
+    collect_named_option_datasource_ids_from_tree,
 )
 from apps.operation_analysis.services.network_status_topology_overlay import (
     collect_network_status_topology_overlay_datasource_ids,
+    declared_network_status_topology_queries,
     view_sets_has_network_status_topology,
 )
 from apps.operation_analysis.services.network_topology.runtime import NetworkTopologyRuntimeService
@@ -86,7 +90,7 @@ _ROOM3D_ROOM_LIST_FILTER = [
             "control": "select",
             "optionsSource": {
                 "type": "dynamic",
-                "sourceRef": {"type": "rest_api", "value": "cmdb/get_room_list"},
+                "sourceRef": {"type": "rest_api", "value": "CMDB 机房列表::cmdb/get_room_list"},
                 "valueField": "inst_uuid",
                 "labelField": "inst_name",
             },
@@ -103,7 +107,7 @@ _APPLICATION_TOPOLOGY_SYSTEM_FILTER = [
             "control": "select",
             "optionsSource": {
                 "type": "dynamic",
-                "sourceRef": {"type": "rest_api", "value": "cmdb/list_application_systems"},
+                "sourceRef": {"type": "rest_api", "value": "应用系统::cmdb/list_application_systems"},
                 "valueField": "inst_uuid",
                 "labelField": "inst_name",
             },
@@ -119,6 +123,27 @@ def _resource_view_sets(resource):
     return getattr(resource, "view_sets", None)
 
 
+def _parse_option_source_body(body):
+    if not isinstance(body, dict):
+        body = {}
+    source_id = body.get("sourceId")
+    if source_id in ("", None):
+        source_id = None
+    else:
+        try:
+            source_id = int(source_id)
+        except (TypeError, ValueError):
+            return None
+    source_ref = body.get("sourceRef")
+    ref_value = source_ref.get("value") if isinstance(source_ref, dict) else source_ref
+    builtin_key = body.get("builtinKey")
+    return {
+        "source_id": source_id,
+        "builtin_key": builtin_key if isinstance(builtin_key, str) else None,
+        "source_ref": ref_value if isinstance(ref_value, str) else None,
+    }
+
+
 def _canvas_data_source_ids(resource):
     view_sets = _resource_view_sets(resource)
     found = _walk_data_source_ids(view_sets)
@@ -126,6 +151,7 @@ def _canvas_data_source_ids(resource):
         found.update(collect_network_status_topology_overlay_datasource_ids())
     found.update(collect_named_option_datasource_ids(found))
     found.update(collect_named_option_datasource_ids_from_filters(_resource_filter_definitions(resource)))
+    found.update(collect_named_option_datasource_ids_from_tree(view_sets))
     if _view_sets_has_scene_widget(view_sets, "room3D"):
         found.update(collect_named_option_datasource_ids_from_filters(_ROOM3D_ROOM_LIST_FILTER))
     if _view_sets_has_scene_widget(view_sets, "applicationTopology"):
@@ -211,6 +237,25 @@ def _share_identity_app_names(principal) -> list[str]:
     )
 
 
+def request_oa_language(request) -> str | None:
+    """投屏和分享页的界面语言在 X-BK-Locale。匿名投屏没有账号 locale。"""
+    from apps.operation_analysis.services.builtin_i18n import normalize_oa_language
+
+    header = request.headers.get("X-BK-Locale") if hasattr(request, "headers") else None
+    if isinstance(header, str) and header.strip():
+        return normalize_oa_language(header)
+    user_locale = getattr(getattr(request, "user", None), "locale", None)
+    if isinstance(user_locale, str) and user_locale.strip():
+        return normalize_oa_language(user_locale)
+    return None
+
+
+def activate_request_language(request) -> None:
+    language = request_oa_language(request)
+    if language:
+        translation.activate(language)
+
+
 def _serialize_shared_resource(principal, language=None):
     resource = principal.resource
     from apps.operation_analysis.services.builtin_i18n import overlay_canvas_payload
@@ -282,6 +327,10 @@ class DashboardShareAccessViewSet(viewsets.ViewSet):
         method = request.method.lower()
         self.action = self.action_map.get(method)
         return super().initialize_request(request, *args, **kwargs)
+
+    def initial(self, request, *args, **kwargs):
+        super().initial(request, *args, **kwargs)
+        activate_request_language(request)
 
     def get_throttles(self):
         action = getattr(self, "action", None)
@@ -368,10 +417,18 @@ class DashboardShareAccessViewSet(viewsets.ViewSet):
         response.delete_cookie(SHARE_PREPARE_COOKIE, path="/")
         return response
 
+    def _load_principal(self, request, session_id):
+        activate_request_language(request)
+        if getattr(request, "_screen_display", False):
+            from apps.operation_analysis.services.display_service import resolve_display_request
+
+            return resolve_display_request(request)
+        return resolve_session(session_id=session_id, visitor=request.user)
+
     @action(detail=False, methods=["get"], url_path=r"session/(?P<session_id>[^/.]+)")
     def session_detail(self, request, session_id=None):
         try:
-            principal = resolve_session(session_id=session_id, visitor=request.user)
+            principal = self._load_principal(request, session_id)
         except ShareRateLimited:
             log_share_access(request, action="open", result="reject", reason="rate_limited")
             return Response({"detail": oa_message("messages.rate_limited", "请求过于频繁")}, status=status.HTTP_429_TOO_MANY_REQUESTS)
@@ -380,7 +437,7 @@ class DashboardShareAccessViewSet(viewsets.ViewSet):
             return Response(invalid_share_response(), status=status.HTTP_404_NOT_FOUND)
 
         log_share_access(request, action="open", principal=principal, visitor=request.user, result="ok")
-        return Response(_serialize_shared_resource(principal, language=getattr(request.user, "locale", None)))
+        return Response(_serialize_shared_resource(principal, language=request_oa_language(request)))
 
     @action(
         detail=False,
@@ -389,7 +446,7 @@ class DashboardShareAccessViewSet(viewsets.ViewSet):
     )
     def query(self, request, session_id=None, data_source_id=None):
         try:
-            principal = resolve_session(session_id=session_id, visitor=request.user)
+            principal = self._load_principal(request, session_id)
         except ShareRateLimited:
             log_share_access(request, action="query", result="reject", reason="rate_limited")
             return Response({"detail": oa_message("messages.rate_limited", "请求过于频繁")}, status=status.HTTP_429_TOO_MANY_REQUESTS)
@@ -461,7 +518,7 @@ class DashboardShareAccessViewSet(viewsets.ViewSet):
     )
     def data_sources(self, request, session_id=None):
         try:
-            principal = resolve_session(session_id=session_id, visitor=request.user)
+            principal = self._load_principal(request, session_id)
         except ShareRateLimited:
             return Response({"detail": oa_message("messages.rate_limited", "请求过于频繁")}, status=status.HTTP_429_TOO_MANY_REQUESTS)
         except ShareLinkInvalid:
@@ -477,7 +534,7 @@ class DashboardShareAccessViewSet(viewsets.ViewSet):
         instances = list(DataSourceAPIModel.objects.filter(id__in=allowed_ids).prefetch_related("namespaces", "tag"))
 
         def serialize_allowed(item):
-            return {
+            payload = {
                 "id": item.id,
                 "name": item.name,
                 "desc": item.desc or "",
@@ -490,6 +547,10 @@ class DashboardShareAccessViewSet(viewsets.ViewSet):
                 "groups": [principal.space_id],
                 "required_app": item.required_app or None,
             }
+            # 投屏页要靠 rest_api 把「机房」这类选项对上数据源。同事分享仍不返回这个字段。
+            if getattr(request, "_screen_display", False):
+                payload["rest_api"] = item.rest_api or ""
+            return payload
 
         payloads = build_canvas_datasource_payloads(
             ordered_ids=allowed_ids,
@@ -506,6 +567,60 @@ class DashboardShareAccessViewSet(viewsets.ViewSet):
         )
         return Response(payloads)
 
+    @action(
+        detail=False,
+        methods=["post"],
+        url_path=r"session/(?P<session_id>[^/.]+)/resolve_option_source",
+    )
+    def resolve_option_source(self, request, session_id=None):
+        """用分享画布所在组织解析选项来源，并且只承认画布已经声明的数据源。"""
+        try:
+            principal = self._load_principal(request, session_id)
+        except ShareRateLimited:
+            log_share_access(request, action="resolve_option_source", result="reject", reason="rate_limited")
+            return Response({"detail": oa_message("messages.rate_limited", "请求过于频繁")}, status=status.HTTP_429_TOO_MANY_REQUESTS)
+        except ShareLinkInvalid:
+            log_share_access(request, action="resolve_option_source", result="reject", reason="invalid")
+            return Response(invalid_share_response(), status=status.HTTP_404_NOT_FOUND)
+
+        if principal.resource_type not in SHARE_DATASOURCE_RESOURCE_TYPES:
+            log_share_access(
+                request,
+                action="resolve_option_source",
+                principal=principal,
+                visitor=request.user,
+                result="reject",
+                reason="resource_type_not_queryable",
+            )
+            return Response({"detail": oa_message("messages.share_query_unsupported", "当前画布不支持数据源查询")}, status=status.HTTP_403_FORBIDDEN)
+
+        parsed = _parse_option_source_body(request.data)
+        if parsed is None:
+            return Response(
+                {"detail": oa_message("messages.datasource_missing_or_deleted", "数据源不存在或已删除")},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        from apps.operation_analysis.services.option_source_identity import FORBIDDEN, RESOLVED, resolve_option_source
+
+        result = resolve_option_source(
+            source_id=parsed["source_id"],
+            builtin_key=parsed["builtin_key"],
+            source_ref=parsed["source_ref"],
+            current_team=principal.space_id,
+            is_superuser=False,
+        )
+        allowed_ids = _canvas_data_source_ids(principal.resource)
+        if result.get("status") == RESOLVED and result.get("id") not in allowed_ids:
+            result = {"status": FORBIDDEN}
+        log_share_access(
+            request,
+            action="resolve_option_source",
+            principal=principal,
+            visitor=request.user,
+            result="ok" if result.get("status") == RESOLVED else "reject",
+        )
+        return Response(result)
+
     def _delegated_scene_widget_operation(
         self,
         request,
@@ -520,7 +635,7 @@ class DashboardShareAccessViewSet(viewsets.ViewSet):
         extra_reject: Callable | None = None,
     ):
         try:
-            principal = resolve_session(session_id=session_id, visitor=request.user)
+            principal = self._load_principal(request, session_id)
         except ShareRateLimited:
             log_share_access(request, action=action_name, result="reject", reason="rate_limited")
             return Response({"detail": oa_message("messages.rate_limited", "请求过于频繁")}, status=status.HTTP_429_TOO_MANY_REQUESTS)
@@ -564,6 +679,83 @@ class DashboardShareAccessViewSet(viewsets.ViewSet):
             result="ok" if getattr(response, "status_code", 500) < 400 else "reject",
         )
         return response
+
+    def display_network_status_topology(self, request, session_id=None):
+        """投屏专用。同事分享仍走登录接口，这里不注册分享 URL。"""
+        return self._delegated_scene_widget_operation(
+            request,
+            session_id,
+            action_name="network_status_topology",
+            view_action="network_status_topology",
+            widget_type="networkStatusTopology",
+            allowed_resource_types=frozenset({"screen"}),
+            undeclared_reason="network_status_topology_not_declared",
+            undeclared_detail=oa_message("messages.share_nst_undeclared", "投屏大屏未声明网络状态拓扑组件"),
+            extra_reject=self._reject_undeclared_network_status_topology,
+        )
+
+    def _reject_undeclared_network_status_topology(self, request, principal):
+        data = request.data if isinstance(request.data, dict) else {}
+        raw_ids = data.get("inst_uuids")
+        if not isinstance(raw_ids, list):
+            return Response(
+                {"detail": oa_message("messages.share_nst_devices_undeclared", "请求的设备不在投屏大屏配置中")},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        requested = {str(item).strip() for item in raw_ids if str(item).strip()}
+        declarations = declared_network_status_topology_queries(getattr(principal.resource, "view_sets", None))
+        matches = [item for item in declarations if requested and requested <= item["inst_uuids"]]
+        if not matches:
+            log_share_access(
+                request,
+                action="network_status_topology",
+                principal=principal,
+                visitor=request.user,
+                result="reject",
+                reason="network_status_topology_device_not_declared",
+            )
+            return Response(
+                {"detail": oa_message("messages.share_nst_devices_undeclared", "请求的设备不在投屏大屏配置中")},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        raw_limit = data.get("node_limit", NETWORK_STATUS_TOPOLOGY_DEFAULT_NODES)
+        try:
+            node_limit = int(raw_limit)
+        except (TypeError, ValueError):
+            return Response(
+                {"detail": oa_message("messages.nst_node_limit", "node_limit 无效")},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        matches = [item for item in matches if node_limit <= item["node_limit"]]
+        if not matches:
+            log_share_access(
+                request,
+                action="network_status_topology",
+                principal=principal,
+                visitor=request.user,
+                result="reject",
+                reason="network_status_topology_node_limit",
+            )
+            return Response(
+                {"detail": oa_message("messages.share_nst_node_limit", "节点上限超过投屏大屏配置")},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        if data.get("depth") is not None:
+            matches = [item for item in matches if item["one_hop"] and len(requested) == 1]
+            if not matches:
+                log_share_access(
+                    request,
+                    action="network_status_topology",
+                    principal=principal,
+                    visitor=request.user,
+                    result="reject",
+                    reason="network_status_topology_one_hop",
+                )
+                return Response(
+                    {"detail": oa_message("messages.share_nst_one_hop", "当前组件未允许一跳展开")},
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+        return None
 
     def _application3d_operation(self, request, session_id, *, action_name: str, view_action: str):
         return self._delegated_scene_widget_operation(
@@ -668,7 +860,7 @@ class DashboardShareAccessViewSet(viewsets.ViewSet):
     )
     def dashboard_scene_permissions(self, request, session_id=None):
         try:
-            principal = resolve_session(session_id=session_id, visitor=request.user)
+            principal = self._load_principal(request, session_id)
         except ShareRateLimited:
             return Response({"detail": oa_message("messages.rate_limited", "请求过于频繁")}, status=status.HTTP_429_TOO_MANY_REQUESTS)
         except ShareLinkInvalid:
@@ -789,7 +981,7 @@ class DashboardShareAccessViewSet(viewsets.ViewSet):
 
     def _resolve_network_topology_principal(self, request, session_id, *, action_name: str):
         try:
-            principal = resolve_session(session_id=session_id, visitor=request.user)
+            principal = self._load_principal(request, session_id)
         except ShareRateLimited:
             log_share_access(request, action=action_name, result="reject", reason="rate_limited")
             return None, Response({"detail": oa_message("messages.rate_limited", "请求过于频繁")}, status=status.HTTP_429_TOO_MANY_REQUESTS)

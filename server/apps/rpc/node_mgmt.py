@@ -170,12 +170,38 @@ class NodeMgmt(object):
             organization_ids,
         )
 
+    def delete_owned_child_configs(self, config_ids):
+        """删除调用方拥有的子配置；父配置没有剩余子配置时一并删除。"""
+        return self.client.run("delete_owned_child_configs", config_ids)
+
+    def move_child_configs_to_node(self, config_ids, node_id, owner_config_ids, organization_ids):
+        """把子配置挂到组织范围内的目标节点；目标不在范围内则拒绝。"""
+        return self.client.run(
+            "move_child_configs_to_node",
+            config_ids,
+            node_id,
+            owner_config_ids,
+            organization_ids,
+        )
+
     def get_configs_by_ids(self, ids):
         """
         :param ids: 配置ID列表
         """
         return_data = self.client.run("get_configs_by_ids", ids)
         return return_data
+
+    def get_config_updated_at_by_ids(self, ids):
+        """只读取指定配置的更新时间，不返回配置正文或环境变量。"""
+        return self.client.run("get_config_updated_at_by_ids", ids)
+
+    def get_collector_process_fact(self, node_id, collector_name):
+        """读取某个节点上指定采集器的展示状态，以及心跳是否超出在线窗口。"""
+        return self.client.run("get_collector_process_fact", node_id, collector_name)
+
+    def get_collector_process_facts(self, pairs):
+        """按节点一次读取本页采集器的展示状态，不返回配置正文。"""
+        return self.client.run("get_collector_process_facts", pairs)
 
     def get_authorized_nodes_by_ids(self, node_ids, permission_data=None):
         return_data = self.client.run(

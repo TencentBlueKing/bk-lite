@@ -9,6 +9,7 @@ import {
   Space,
   Tooltip,
   Modal,
+  Pagination as AntdPagination,
   Switch
 } from 'antd';
 import CatalogScopeSegmented from '@/components/catalog-scope-segmented';
@@ -19,6 +20,9 @@ import useMonitorApi from '@/app/monitor/api';
 import useIntegrationApi from '@/app/monitor/api/integration';
 import useViewApi from '@/app/monitor/api/view';
 import { findByMonitorId, sameMonitorId, toMonitorIdString } from '@/app/monitor/utils/monitorIds';
+import { buildChainStatusColumns } from '@/app/monitor/(pages)/view/instanceViewColumns';
+import ChainTroubleshoot from '@/app/monitor/(pages)/view/chainTroubleshoot';
+import OperateDrawer from '@/components/operate-drawer';
 import { useMonitorObjectQuery } from '@/app/monitor/hooks/useMonitorObjectQuery';
 import { resolveMonitorObjectQueryId } from '@/app/monitor/utils/monitorObjectQuery';
 import { comparePackVersions } from '@/app/monitor/utils/collectNeedUpdate';
@@ -72,7 +76,9 @@ import {
   instanceConfigSearchKeyword,
   sameMonitorInstance
 } from './instanceConfigLink';
+import { useAssetInstanceDeepLink } from './assetInstanceDeepLink';
 import PluginTooltipContent, { PluginTooltipTrigger } from './pluginTooltip';
+import { CollectorNodeColumn } from './collectorNodes';
 import ReassignCollectorModal from './reassignCollectorModal';
 import { getAssetSearchPlaceholderKey } from '@/app/monitor/utils/assetSearchPlaceholder';
 
@@ -81,6 +87,63 @@ type TableRowSelection<T extends object = object> =
 
 const ASSET_IP_FACT = 'asset.ip';
 const ASSET_IP_COLUMN_KEY = `summary_fact:${ASSET_IP_FACT}`;
+const REDISPATCH_CONFIRM_PAGE_SIZE = 5;
+
+const readAssetIp = (item: TableDataItem) => {
+  const facts = item?.summary_facts as Record<string, unknown> | undefined;
+  const value = facts?.[ASSET_IP_FACT] ?? item?.ip;
+  const text = value == null ? '' : String(value).trim();
+  return text;
+};
+
+const RedispatchConfirmContent = ({
+  rows,
+  tip,
+  countText
+}: {
+  rows: { id: string; name: string; ip: string }[];
+  tip: string;
+  countText: string;
+}) => {
+  const [page, setPage] = useState(1);
+  const start = (page - 1) * REDISPATCH_CONFIRM_PAGE_SIZE;
+  const pageRows = rows.slice(start, start + REDISPATCH_CONFIRM_PAGE_SIZE);
+  return (
+    <div className="space-y-3">
+      <div className="leading-6 text-[var(--color-text-2)]">{tip}</div>
+      <div className="text-sm font-medium text-[var(--color-text-1)]">{countText}</div>
+      <div className="overflow-hidden rounded border border-[var(--color-border-1)]">
+        {pageRows.map((row) => (
+          <div
+            key={row.id}
+            className="flex items-center justify-between gap-3 border-b border-[var(--color-border-1)] px-3 py-2 last:border-b-0"
+          >
+            <span className="min-w-0 truncate text-sm text-[var(--color-text-1)]">
+              {row.name}
+            </span>
+            {row.ip ? (
+              <span className="shrink-0 font-mono text-xs text-[var(--color-text-3)]">
+                {row.ip}
+              </span>
+            ) : null}
+          </div>
+        ))}
+      </div>
+      {rows.length > REDISPATCH_CONFIRM_PAGE_SIZE ? (
+        <div className="flex justify-end">
+          <AntdPagination
+            size="small"
+            current={page}
+            pageSize={REDISPATCH_CONFIRM_PAGE_SIZE}
+            total={rows.length}
+            showSizeChanger={false}
+            onChange={setPage}
+          />
+        </div>
+      ) : null}
+    </div>
+  );
+};
 
 const sameStringArray = (left: string[], right: string[]) =>
   left.length === right.length && left.every((item) => right.includes(item));
@@ -107,13 +170,14 @@ const Asset = () => {
     getInstanceListByPrimaryObject,
     updateCollectTemplateConfigs
   } = useIntegrationApi();
-  const { getInstanceQueryParams } = useViewApi();
+  const { getInstanceQueryParams, getInstanceChainStatus } = useViewApi();
   const { t } = useTranslation();
   const commonContext = useCommon();
   const { convertToLocalizedTime } = useLocalizedTime();
   const searchparams = useSearchParams();
   const deepInstanceId = (searchparams.get('instance_id') || '').trim();
   const deepInstanceName = (searchparams.get('instance_name') || '').trim();
+  const deepAction = (searchparams.get('action') || '').trim();
   const router = useRouter();
   const pathname = usePathname();
   const { syncObjectId } = useMonitorObjectQuery();
@@ -129,7 +193,8 @@ const Asset = () => {
   const assetRequestIdRef = useRef<number>(0);
   const instanceRef = useRef<ModalRef>(null);
   const templateDrawerRef = useRef<TemplateDrawerRef>(null);
-  const openedInstanceConfigRef = useRef('');
+  const [chainProblem, setChainProblem] = useState(false);
+  const [chainTarget, setChainTarget] = useState<{ id: string; name: string } | null>(null);
   const assetMenuItems = useAssetMenuItems();
   const [pagination, setPagination] = useState<Pagination>({
     current: 1,
@@ -200,6 +265,14 @@ const Asset = () => {
       batchUpdateCollectConfigs();
       return;
     }
+    if (e.key === 'batchRedispatchCollectConfig') {
+      if (!selectedRowKeys.length) {
+        message.warning(t('monitor.integrations.noRedispatchCollectConfig'));
+        return;
+      }
+      confirmRedispatchCollectConfigs(selectedRowKeys);
+      return;
+    }
     if (e.key === 'batchSyncCmdb') {
       batchSyncCmdbConfirm();
       return;
@@ -251,31 +324,24 @@ const Asset = () => {
     });
   };
 
-  useEffect(() => {
-    if (!deepInstanceId || !objectId || !objects.length) return undefined;
-    const stamp = `${String(objectId)}|${deepInstanceId}`;
-    if (openedInstanceConfigRef.current === stamp) return undefined;
-    let cancelled = false;
-    const keyword = instanceConfigSearchKeyword(deepInstanceId, deepInstanceName);
-    getInstanceListByPrimaryObject({
-      id: String(objectId),
-      page: 1,
-      page_size: 50,
-      name: keyword
-    }).then((data) => {
-      if (cancelled || openedInstanceConfigRef.current === stamp) return;
-      const rows = Array.isArray(data?.results) ? data.results : [];
-      const row = rows.find((item: { instance_id?: unknown }) => (
-        sameMonitorInstance(item.instance_id, deepInstanceId)
-      )) || (rows.length === 1 ? rows[0] : null);
-      if (!row) return;
-      openedInstanceConfigRef.current = stamp;
-      openTemplateDrawer(row);
-    }).catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
-  }, [deepInstanceId, deepInstanceName, getInstanceListByPrimaryObject, objectId, objects]);
+  useAssetInstanceDeepLink({
+    instanceId: deepInstanceId,
+    instanceName: deepInstanceName,
+    action: deepAction,
+    objectId: String(objectId || ''),
+    objectsReady: objects.length > 0,
+    loadRows: async (keyword) => {
+      const data = await getInstanceListByPrimaryObject({
+        id: String(objectId),
+        page: 1,
+        page_size: 50,
+        name: keyword
+      });
+      return Array.isArray(data?.results) ? data.results : [];
+    },
+    openConfig: openTemplateDrawer,
+    openReassign: (row) => setReassignInstanceId(String(row.instance_id || deepInstanceId))
+  });
 
   const getPluginLatestVersion = (plugin?: {
     pack_version?: string;
@@ -312,19 +378,6 @@ const Asset = () => {
     return t(hintKey, '', { version });
   };
 
-  const getNeedUpdateTagText = (
-    version: string,
-    direction: 'upgrade' | 'downgrade' | 'align'
-  ) => {
-    const tagKey =
-      direction === 'downgrade'
-        ? 'monitor.integrations.needUpdateToVersionDowngrade'
-        : direction === 'align'
-          ? 'monitor.integrations.needUpdateToVersionAlign'
-          : 'monitor.integrations.needUpdateToVersion';
-    return t(tagKey, '', { version });
-  };
-
   const getTargetVersionLabel = (direction: 'upgrade' | 'downgrade' | 'align') => {
     if (direction === 'downgrade') {
       return t('monitor.integrations.updateCollectConfigConfirmTargetVersionDowngrade');
@@ -334,6 +387,15 @@ const Asset = () => {
     }
     return t('monitor.integrations.updateCollectConfigConfirmTargetVersion');
   };
+
+  const openChainDrawer = useCallback((row: TableDataItem) => {
+    const code = String(row.blocker?.code || '');
+    if (!code || code === 'ok') return;
+    setChainTarget({
+      id: String(row.instance_id || ''),
+      name: String(row.instance_name || row.instance_id || '')
+    });
+  }, []);
 
   const columns = useMemo(() => {
     const columnItems: ColumnItem[] = [
@@ -416,7 +478,7 @@ const Asset = () => {
                         max-width: none;
                       }
                     `}</style>
-                    <span className="inline-flex max-w-full flex-wrap items-center gap-1">
+                    <span className="flex w-full min-w-0 flex-nowrap items-center gap-1">
                       <PluginTooltipTrigger
                         ariaLabel={`${plugin.display_name || '--'}，${statusText}`}
                         color={statusInfo.color}
@@ -438,12 +500,13 @@ const Asset = () => {
                       {plugin.need_update ? (
                         <Tooltip title={needUpdateHint}>
                           <StatusToneBadge
-                            className="m-0"
+                            className="m-0 shrink-0 whitespace-nowrap"
                             tone="warning"
-                            label={getNeedUpdateTagText(
-                              upgradeTargetVersion,
-                              updateDirection
-                            )}
+                            label={
+                              updateDirection === 'upgrade'
+                                ? t('monitor.integrations.needUpdate')
+                                : t('monitor.integrations.needUpdateAlignShort')
+                            }
                           />
                         </Tooltip>
                       ) : null}
@@ -451,46 +514,48 @@ const Asset = () => {
                   </React.Fragment>
                 );
               })}
-              {plugins.some((plugin: { collector_nodes?: { removed?: boolean }[] }) =>
-                (plugin.collector_nodes || []).some((node) => node.removed)
-              ) ? (
-                <span className="inline-flex items-center">
-                  <span>
-                    {t('monitor.integrations.collectorNodeRemoved')}
-                  </span>
-                  <Button
-                    type="link"
-                    size="small"
-                    onClick={() => {
-                      Modal.confirm({
-                        title: t('monitor.integrations.clearCollectorConfig'),
-                        content: t('monitor.integrations.clearCollectorConfigConfirm'),
-                        okText: t('common.confirm'),
-                        cancelText: t('common.cancel'),
-                        onOk: async () => {
-                          await clearRemovedCollector({
-                            instance_id: record.instance_id
-                          });
-                          message.success(t('common.updateSuccess'));
-                          setCollectorRefreshKey((key) => key + 1);
-                        }
-                      });
-                    }}
-                  >
-                    {t('monitor.integrations.clearCollectorConfig')}
-                  </Button>
-                  <Button
-                    type="link"
-                    size="small"
-                    onClick={() => setReassignInstanceId(String(record.instance_id))}
-                  >
-                    {t('monitor.integrations.reassignCollectorNode')}
-                  </Button>
-                </span>
-                ) : null}
             </div>
           );
         }
+      },
+      {
+        title: t('monitor.integrations.collectionNode'),
+        dataIndex: 'collector_nodes',
+        key: 'collector_nodes',
+        onCell: () => ({
+          style: {
+            overflow: 'hidden'
+          }
+        }),
+        render: (_, record) => (
+          <CollectorNodeColumn
+            plugins={record.plugins}
+            notAssociatedText={t('monitor.integrations.notAssociated')}
+            offlineText={t('monitor.integrations.collectorNodeOffline')}
+            removedText={t('monitor.integrations.collectorNodeRemovedShort')}
+            removedDetailText={t('monitor.integrations.collectorNodeRemoved')}
+            clearRemovedText={t('monitor.integrations.clearCollectorConfigShort')}
+            clearRemovedHint={t('monitor.integrations.clearCollectorConfig')}
+            reassignText={t('monitor.integrations.reassignCollectorNodeShort')}
+            reassignHint={t('monitor.integrations.reassignCollectorNode')}
+            onClearRemoved={() => {
+              Modal.confirm({
+                title: t('monitor.integrations.clearCollectorConfig'),
+                content: t('monitor.integrations.clearCollectorConfigConfirm'),
+                okText: t('common.confirm'),
+                cancelText: t('common.cancel'),
+                onOk: async () => {
+                  await clearRemovedCollector({
+                    instance_id: record.instance_id
+                  });
+                  message.success(t('common.updateSuccess'));
+                  setCollectorRefreshKey((key) => key + 1);
+                }
+              });
+            }}
+            onReassign={() => setReassignInstanceId(String(record.instance_id))}
+          />
+        )
       },
       {
         title: t('monitor.group'),
@@ -560,6 +625,11 @@ const Asset = () => {
           );
         },
       },
+      ...buildChainStatusColumns({
+        t,
+        problemOnly: chainProblem,
+        onOpen: openChainDrawer
+      }),
       {
         title: t('common.action'),
         key: 'action',
@@ -590,6 +660,14 @@ const Asset = () => {
                 content: t('common.deleteContent')
               },
               onClick: () => deleteInstConfirm(record)
+            });
+            moreItems.push({
+              key: 'redispatch',
+              label: t('monitor.integrations.redispatchCollectConfig'),
+              permission: 'Edit',
+              disabled: updatingKeys.includes(record.instance_id),
+              onClick: () =>
+                confirmRedispatchCollectConfigs([record.instance_id])
             });
           }
           return (
@@ -701,6 +779,14 @@ const Asset = () => {
       text: ip,
       value: ip
     }));
+    const lockedWidths: Record<string, number> = {
+      [ASSET_IP_COLUMN_KEY]: 148,
+      plugins: 220,
+      collector_nodes: 208,
+      chain_blocker: 112,
+      organization: 120,
+      external_id: 80
+    };
     return [
       ...getBaseInstanceColumn({
         objects,
@@ -711,14 +797,12 @@ const Asset = () => {
       }),
       ...columnItems
     ].map((column) => {
+      const key = String(column.key);
       let withWidth = column;
-      if (!column.width && column.key !== 'action') {
-        const key = String(column.key);
-        let width = 150;
-        if (key === ASSET_IP_COLUMN_KEY) width = 160;
-        else if (column.key === 'plugins') width = 380;
-        else if (column.key === 'organization') width = 140;
-        else if (column.key === 'instance_name') width = 180;
+      if (lockedWidths[key]) {
+        withWidth = { ...column, width: lockedWidths[key], lockWidth: true };
+      } else if (!column.width && column.key !== 'action') {
+        const width = column.key === 'instance_name' ? 168 : 150;
         withWidth = { ...column, width };
       }
       // 资产页未接归属对象的后端过滤，这里只借对照表显示名称，不展示列头筛选。
@@ -745,7 +829,9 @@ const Asset = () => {
     selectedAssetIps,
     tableData,
     organizationList,
-    updatingKeys
+    updatingKeys,
+    openChainDrawer,
+    chainProblem
   ]);
 
   const enableOperateAsset = useMemo(() => {
@@ -802,7 +888,7 @@ const Asset = () => {
     if (objectId) {
       getAssetInsts(objectId);
     }
-  }, [needUpdateOnly, stalePluginId]);
+  }, [needUpdateOnly, stalePluginId, chainProblem]);
 
   useEffect(() => {
     if (objectId) {
@@ -864,7 +950,8 @@ const Asset = () => {
     searchText,
     unassignedOnly,
     needUpdateOnly,
-    stalePluginId
+    stalePluginId,
+    chainProblem
   ]);
 
   const onRefresh = () => {
@@ -929,6 +1016,19 @@ const Asset = () => {
     paginationConfig: any,
     filters?: Record<string, FilterValue | null>
   ) => {
+    if (filters && 'chain_blocker' in filters) {
+      const selected = filters.chain_blocker;
+      const next =
+        Array.isArray(selected) && selected.map(String).includes('problem');
+      if (next !== chainProblem) {
+        setChainProblem(next);
+        setPagination((prev: Pagination) => ({
+          ...prev,
+          current: 1
+        }));
+        return;
+      }
+    }
     if (filters && ASSET_IP_COLUMN_KEY in filters) {
       const next = normalizeIpList(filters[ASSET_IP_COLUMN_KEY]);
       if (!sameStringArray(next, selectedAssetIps)) {
@@ -969,13 +1069,15 @@ const Asset = () => {
               ? { monitor_plugin_id: stalePluginId }
               : {})
           }
-          : {})
+          : {}),
+        ...(chainProblem ? { chain_problem: 1 as const } : {})
       };
       const data = await getInstanceListByPrimaryObject(params, {
         signal: abortController.signal
       });
       if (currentRequestId !== assetRequestIdRef.current) return;
-      setTableData(data?.results || []);
+      const results: TableDataItem[] = data?.results || [];
+      setTableData(results);
       const totalCount = data?.count || 0;
       setPagination((prev: Pagination) => ({
         ...prev,
@@ -984,6 +1086,42 @@ const Asset = () => {
       if (unassignedOnly) {
         setUnassignedCount(totalCount);
       }
+      const instanceIds = results
+        .map((item) => String(item.instance_id || ''))
+        .filter(Boolean);
+      if (!instanceIds.length) return;
+      // 卡点不挡住列表首屏，列表返回后再补。
+      getInstanceChainStatus(
+        objectId,
+        { instance_ids: instanceIds },
+        { signal: abortController.signal }
+      )
+        .then((payload: { results?: TableDataItem[] }) => {
+          if (
+            currentRequestId !== assetRequestIdRef.current ||
+            abortController.signal.aborted
+          ) {
+            return;
+          }
+          const chainRows = payload?.results || [];
+          if (!chainRows.length) return;
+          const byId = new Map<string, TableDataItem>(
+            chainRows.map((item) => [String(item.instance_id || ''), item])
+          );
+          setTableData((current) =>
+            current.map((row) => {
+              const extra = byId.get(String(row.instance_id || ''));
+              if (!extra) return row;
+              return {
+                ...row,
+                ...extra,
+                id: row.id,
+                instance_id: row.instance_id
+              };
+            })
+          );
+        })
+        .catch(() => undefined);
     } finally {
       if (currentRequestId === assetRequestIdRef.current) {
         setTableLoading(false);
@@ -1039,9 +1177,15 @@ const Asset = () => {
     const templateName = plugin?.display_name || plugin?.name || '--';
     modal.confirm({
       title: t('monitor.integrations.unbindTemplateTitle'),
-      content: t('monitor.integrations.unbindTemplateContent', '', {
-        name: templateName
-      }),
+      content:
+        plugin?.collect_type === 'script' || plugin?.template_type === 'script'
+          ? t(
+            'monitor.integrations.scriptUnbindContent',
+            '只移除这份脚本采集，不会删除该实例，也不影响其它采集。'
+          )
+          : t('monitor.integrations.unbindTemplateContent', '', {
+            name: templateName
+          }),
       centered: true,
       okText: t('common.delete'),
       cancelText: t('common.cancel'),
@@ -1166,13 +1310,16 @@ const Asset = () => {
     });
   };
 
-  const reportCollectUpdateResult = (result: {
-    updated?: string[];
-    skipped?: Array<{ reason?: string }>;
-    failed?: unknown[];
-    truncated?: boolean;
-    max_instances?: number;
-  }) => {
+  const reportCollectUpdateResult = (
+    result: {
+      updated?: string[];
+      skipped?: Array<{ reason?: string }>;
+      failed?: unknown[];
+      truncated?: boolean;
+      max_instances?: number;
+    },
+    mode: 'upgrade' | 'redispatch' = 'upgrade'
+  ) => {
     const updated = result?.updated?.length || 0;
     const skippedItems = result?.skipped || [];
     const skipped = skippedItems.length;
@@ -1183,16 +1330,28 @@ const Asset = () => {
       (item) => item?.reason === 'hand_edited'
     ).length;
     const failed = result?.failed?.length || 0;
+    const truncatedKey =
+      mode === 'redispatch'
+        ? 'monitor.integrations.redispatchCollectConfigTruncated'
+        : 'monitor.integrations.updateCollectConfigTruncated';
+    const partialKey =
+      mode === 'redispatch'
+        ? 'monitor.integrations.redispatchCollectConfigPartial'
+        : 'monitor.integrations.updateCollectConfigPartial';
+    const successKey =
+      mode === 'redispatch'
+        ? 'monitor.integrations.redispatchCollectConfigSuccess'
+        : 'monitor.integrations.updateCollectConfigSuccess';
     if (result?.truncated) {
       message.warning(
-        t('monitor.integrations.updateCollectConfigTruncated', '', {
+        t(truncatedKey, '', {
           max: result.max_instances || 200
         })
       );
     }
     if (failed || skipped) {
       message.warning(
-        t('monitor.integrations.updateCollectConfigPartial', '', {
+        t(partialKey, '', {
           updated,
           skipped: handEdited,
           unauthorized,
@@ -1201,28 +1360,66 @@ const Asset = () => {
       );
       return;
     }
-    message.success(t('monitor.integrations.updateCollectConfigSuccess'));
+    message.success(t(successKey));
   };
 
   const updateCollectConfigs = async (
     instanceIds: React.Key[],
-    options?: { discardHandEdited?: boolean; pluginId?: React.Key }
+    options?: {
+      discardHandEdited?: boolean;
+      pluginId?: React.Key;
+      forceRedispatch?: boolean;
+    }
   ) => {
-    // 过滤指定插件时只升该插件；否则不传 plugin_id，与确认框列出的全部可升级探针一致。
-    const pluginId = options?.pluginId || stalePluginId || undefined;
+    const forceRedispatch = Boolean(options?.forceRedispatch);
+    // 重新下发重渲该实例全部配置，包括页面上改过的。升级探针才按当前可升级插件过滤。
+    const pluginId = forceRedispatch
+      ? undefined
+      : options?.pluginId || stalePluginId || undefined;
     setUpdatingKeys(instanceIds);
     try {
       const result = await updateCollectTemplateConfigs({
         instance_ids: instanceIds,
         ...(pluginId ? { monitor_plugin_id: pluginId } : {}),
-        ...(options?.discardHandEdited ? { discard_hand_edited: true } : {})
+        ...(options?.discardHandEdited ? { discard_hand_edited: true } : {}),
+        ...(forceRedispatch ? { force_redispatch: true } : {})
       });
-      reportCollectUpdateResult(result || {});
+      reportCollectUpdateResult(
+        result || {},
+        forceRedispatch ? 'redispatch' : 'upgrade'
+      );
       // 保持「可升级」过滤，刷新后剩余 stale 仍可见。
       await getAssetInsts(objectId);
     } finally {
       setUpdatingKeys([]);
     }
+  };
+
+  const confirmRedispatchCollectConfigs = (instanceIds: React.Key[]) => {
+    const rows = tableData
+      .filter((item) => instanceIds.includes(item.instance_id as React.Key))
+      .map((item) => ({
+        id: String(item.instance_id || ''),
+        name: String(item.instance_name || item.instance_id || '--'),
+        ip: readAssetIp(item)
+      }));
+    modal.confirm({
+      title: t('monitor.integrations.redispatchCollectConfigConfirmTitle'),
+      width: 520,
+      content: (
+        <RedispatchConfirmContent
+          rows={rows}
+          tip={t('monitor.integrations.redispatchCollectConfigConfirmTip')}
+          countText={t('monitor.integrations.redispatchCollectConfigCount', '', {
+            count: rows.length
+          })}
+        />
+      ),
+      centered: true,
+      okText: t('common.confirm'),
+      cancelText: t('common.cancel'),
+      onOk: () => updateCollectConfigs(instanceIds, { forceRedispatch: true })
+    });
   };
 
   const confirmUpgradeCollectConfigs = (
@@ -1631,6 +1828,27 @@ const Asset = () => {
           await getAssetInsts(objectId);
         }}
       />
+      <OperateDrawer
+        width={560}
+        title={chainTarget?.name || ''}
+        subTitle={t('monitor.views.chainTroubleshoot')}
+        visible={Boolean(chainTarget)}
+        destroyOnHidden
+        classNames={{
+          body: 'flex min-h-0 flex-col overflow-hidden'
+        }}
+        styles={{
+          body: { overflow: 'hidden' }
+        }}
+        onClose={() => setChainTarget(null)}
+      >
+        {chainTarget ? (
+          <ChainTroubleshoot
+            monitorObject={objectId}
+            instanceId={chainTarget.id}
+          />
+        ) : null}
+      </OperateDrawer>
       <TemplateConfigDrawer
         ref={templateDrawerRef}
         onSuccess={() => getAssetInsts(objectId)}

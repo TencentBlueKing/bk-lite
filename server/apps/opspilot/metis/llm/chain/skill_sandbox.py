@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 
 from asgiref.sync import sync_to_async
 from langchain_core.callbacks import adispatch_custom_event
@@ -12,9 +13,12 @@ from apps.opspilot.services.ppt_master_runtime import (
     begin_ppt_run,
     discard_ppt_run,
     is_ppt_master_package,
-    packages_include_ppt_master,
+    message_continues_ppt,
     publish_latest_export,
+    request_message,
+    turn_uses_ppt,
 )
+from apps.opspilot.services.skill_package.runtime import hydrate_skill_packages, normalize_skill_packages, prefer_external_skill_packages
 
 
 class SkillSandboxMixin:
@@ -32,7 +36,7 @@ class SkillSandboxMixin:
         if sandbox is None:
             raise SandboxUnavailable("技能执行需要任务工作区")
         params, secrets = self._load_skill_package_runtime_params(graph_request, packages)
-        ppt_workspace = begin_ppt_run(graph_request) if packages_include_ppt_master(packages) else None
+        ppt_workspace = begin_ppt_run(graph_request) if turn_uses_ppt(packages) else None
         try:
             backend = LocalSkillBackend(sandbox, params_by_package=params, secret_values=secrets, ppt_workspace=ppt_workspace)
             for package in packages:
@@ -50,17 +54,22 @@ class SkillSandboxMixin:
             if ppt_workspace is not None:
                 discard_ppt_run(graph_request)
             raise
-        return backend, [sandbox.workspace + "/skills/"], str(ppt_workspace) if ppt_workspace else None
+        return backend, ["/skills/"], str(ppt_workspace) if ppt_workspace else None
 
     @staticmethod
     async def _publish_ppt_master_export(graph_request, prior_filenames, config=None, sandbox=None) -> None:
         if sandbox is not None:
-            from apps.opspilot.services.ppt_master_runtime import current_ppt_run
-            from apps.opspilot.services.python_sandbox.ppt import sync_ppt_workspace
+            from apps.opspilot.services.ppt_master_runtime import current_ppt_run, materialize_ppt_export
 
             workspace = current_ppt_run(graph_request)
             if workspace is not None:
-                await asyncio.to_thread(sync_ppt_workspace, sandbox, workspace)
+                status = await asyncio.to_thread(materialize_ppt_export, sandbox, workspace)
+                if status == "exported":
+                    setattr(graph_request, "_ppt_export_ready", True)
+                    setattr(graph_request, "_ppt_user_notice", "")
+                elif not str(getattr(graph_request, "_ppt_user_notice", "") or ""):
+                    notice = "页面已经写好，但导出没有生成 pptx。" if status == "compile_failed" else "页面 SVG 没有写出来，所以没有导出 pptx。"
+                    setattr(graph_request, "_ppt_user_notice", notice)
         # 登记附件会写数据库。ASGI 请求里直接调用会抛 SynchronousOnlyOperation，下载卡片就出不来。
         await sync_to_async(publish_latest_export, thread_sensitive=True)(graph_request, prior_filenames)
         event = getattr(graph_request, "_ppt_download_event", None)
@@ -454,36 +463,40 @@ class SkillSandboxMixin:
 
     @staticmethod
     def _resolve_skill_packages(graph_request) -> list:
-        """从 request.extra_config 解析本次启用的技能包（已 hydrate 的 dict 列表）。"""
+        """从 request.extra_config 解析本轮技能包。外部对得上时不装载内置包。"""
         try:
-            import asyncio
-
-            from apps.opspilot.services.skill_package.runtime import hydrate_skill_packages, normalize_skill_packages
-
             ec = ExtraConfig.from_raw(getattr(graph_request, "extra_config", None))
-            raw = list(getattr(ec, "matched_skill_packages", None) or [])
-            # 兜底:matched_skill_packages 是 trigger 匹配后 top-N,前端可能漏传。
-            # 退回到 enabled_skill_packages(用户显式选中的技能包全集,用于 backend 物化)。
-            if not raw:
-                raw = list(getattr(ec, "enabled_skill_packages", None) or [])
-            if not raw:
+            raw_matched = list(getattr(ec, "matched_skill_packages", None) or [])
+            raw_enabled = list(getattr(ec, "enabled_skill_packages", None) or [])
+            message = request_message(graph_request)
+            if message and message_continues_ppt(message):
+                pool = raw_enabled or raw_matched
+            elif raw_matched:
+                pool = raw_matched
+            else:
+                pool = raw_enabled
+            if not pool:
                 return []
-            # LangGraph node 跑在 async 上下文,ORM 查询会抛
-            # "You cannot call this from an async context"。
-            # 用 ThreadPoolExecutor 把 hydrate 跑在独立线程里,
-            # 线程不在 async 上下文,可以正常同步 ORM。
-            try:
-                asyncio.get_running_loop()
-                in_async = True
-            except RuntimeError:
-                in_async = False
-            if in_async:
-                import concurrent.futures
 
-                with concurrent.futures.ThreadPoolExecutor(max_workers=1) as ex:
-                    future = ex.submit(hydrate_skill_packages, normalize_skill_packages(raw))
-                    return future.result()
-            return hydrate_skill_packages(normalize_skill_packages(raw))
+            def _load(raw: list) -> list:
+                try:
+                    asyncio.get_running_loop()
+                    in_async = True
+                except RuntimeError:
+                    in_async = False
+                normalized = normalize_skill_packages(raw)
+                if in_async:
+                    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as ex:
+                        return ex.submit(hydrate_skill_packages, normalized).result()
+                return hydrate_skill_packages(normalized)
+
+            hydrated = _load(pool)
+            if message and message_continues_ppt(message):
+                ppt_only = [item for item in hydrated if is_ppt_master_package(item)]
+                return ppt_only or hydrated
+            if not message:
+                return hydrated
+            return prefer_external_skill_packages(hydrated, message)
         except Exception as e:  # pragma: no cover - defensive
             logger.debug("技能包解析失败: %r", e)
             return []

@@ -9,7 +9,11 @@ import zipfile
 from pathlib import Path
 
 from apps.monitor.management.utils import parse_template_filename
-from apps.node_mgmt.services.collector_release.allowlist import load_builtin_collectors, load_builtin_plugin_files
+from apps.node_mgmt.services.collector_release.allowlist import (
+    _iter_collector_plugin_dirs,
+    _load_plugin_json,
+    load_builtin_collectors,
+)
 from apps.node_mgmt.services.collector_release.constants import CollectorReleaseConstants as C
 from apps.node_mgmt.utils.architecture import normalize_cpu_architecture
 
@@ -25,14 +29,33 @@ def artifact_zip_name(os_name: str, arch: str) -> str:
     return name
 
 
+def load_builtin_plugin_files(collector: str, plugin: str = "", collect_type: str = "") -> dict:
+    plugin = (plugin or "").strip()
+    collect_type = (collect_type or "").strip()
+    matched = []
+    for plugin_dir in _iter_collector_plugin_dirs(collector):
+        metrics = _load_plugin_json(plugin_dir / "metrics.json")
+        if not metrics:
+            continue
+        ui = _load_plugin_json(plugin_dir / "UI.json")
+        name = str(metrics.get("plugin") or "").strip()
+        ctype = str(ui.get("collect_type") or metrics.get("collect_type") or plugin_dir.parent.name).strip()
+        if (plugin and name != plugin) or (collect_type and ctype != collect_type):
+            continue
+        matched.append({"dir": plugin_dir, "metrics": metrics, "ui": ui})
+    return matched[0] if len(matched) == 1 else {}
+
+
 def build_release_zip(
     *,
     collector: str,
     version: str,
     artifacts: dict[tuple[str, str], Path],
     execute_parameters: str | None = None,
+    plugin: str = "",
+    collect_type: str = "",
 ) -> bytes:
-    plugin_files = load_builtin_plugin_files(collector)
+    plugin_files = load_builtin_plugin_files(collector, plugin=plugin, collect_type=collect_type)
     if not plugin_files:
         raise ValueError(f"未找到内置插件 {collector}")
     plugin_dir: Path = plugin_files["dir"]

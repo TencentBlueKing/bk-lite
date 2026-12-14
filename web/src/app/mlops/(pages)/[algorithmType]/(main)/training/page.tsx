@@ -18,7 +18,7 @@ import type { Option } from '@/types';
 import { TrainJob } from '@/app/mlops/types/task';
 import { TRAIN_STATUS_MAP, TRAIN_TEXT, ALGORITHM_TYPE_I18N_KEYS } from '@/app/mlops/constants';
 import { DataSet } from '@/app/mlops/types/manage';
-import { useUserInfoContext } from '@/context/userInfo';
+import { useModuleGroupNameDirectory } from '@/hooks/useOperableGroupTree';
 import { formatGroupNames } from '@/app/mlops/utils/common';
 const { Search } = Input;
 
@@ -34,7 +34,7 @@ const TrainingPage = () => {
   const { t } = useTranslation();
   const params = useParams();
   const algorithmType = params.algorithmType as DatasetType;
-  const { flatGroups } = useUserInfoContext();
+  const groupNameDirectory = useModuleGroupNameDirectory();
 
   const { convertToLocalizedTime } = useLocalizedTime();
   const { getDatasetsList } = useMlopsManageApi();
@@ -103,7 +103,7 @@ const TrainingPage = () => {
       dataIndex: 'team',
       width: 180,
       render: (_, record: TrainJob) => {
-        const organizationText = formatGroupNames(record.team, flatGroups);
+        const organizationText = formatGroupNames(record.team, groupNameDirectory);
         return (
           <EllipsisWithTooltip
             className="w-full overflow-hidden text-ellipsis whitespace-nowrap"
@@ -131,6 +131,9 @@ const TrainingPage = () => {
       fixed: 'right',
       align: 'center',
       render: (_: unknown, record: TrainJob) => {
+        if (record.is_builtin) {
+          return null;
+        }
         return (
           <>
             {record.status === 'running' ? (
@@ -225,7 +228,8 @@ const TrainingPage = () => {
         status: item?.status,
         max_evals: item.max_evals,
         algorithm: item.algorithm,
-        hyperopt_config: item.hyperopt_config
+        hyperopt_config: item.hyperopt_config,
+        is_builtin: item.is_builtin,
       }
       if (algorithmType === DatasetType.CLASSIFICATION) {
         return Object.assign(job, { labels: item.labels || [] });
@@ -407,7 +411,7 @@ const TrainingPage = () => {
           <CustomTable
             rowKey="id"
             className="mt-3"
-            scroll={{ x: '100%', y: 'calc(100vh - 410px)' }}
+            scroll={{ x: '100%', y: 'calc(100vh - 391px)' }}
             dataSource={tableData}
             columns={columns}
             pagination={pagination}

@@ -154,6 +154,8 @@ Query 参数：
 | `rule_id` | string | 否 | 空 | 规则 ID，精确匹配 |
 | `resource_type` | string | 否 | 空 | 资源类型，精确匹配 |
 | `resource_id` | string | 否 | 空 | 资源 ID，精确匹配 |
+| `resource_name` | string | 否 | 空 | 告警对象名称，模糊匹配（不区分大小写） |
+| `resource_names` | string | 否 | 空 | 告警对象名称，JSON 字符串数组，与 `resource_name` 精确匹配且不区分大小写；多项为或关系，最多 50 项 |
 
 `data` 返回字段：
 

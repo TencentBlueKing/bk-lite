@@ -36,6 +36,8 @@ import CustomTable from '@/components/custom-table';
 import Permission from '@/components/permission';
 import MarkdownRenderer from '@/components/markdown';
 import ExecutionStatusBadge from '@/components/execution-status-badge';
+import { SourcePullResults, SourceWriteDetails } from '@/app/job/components/source-pull-results';
+import OrganizationTags, { getOrganizationColumnWidth } from '@/app/job/components/organization-tags';
 import VersionBadge from '@/components/version-badge';
 import { useTranslation } from '@/utils/i18n';
 import useApiClient from '@/utils/request';
@@ -56,6 +58,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import dayjs, { Dayjs } from 'dayjs';
 
 const { RangePicker } = DatePicker;
+type JobRecordTimeRange = 'today' | '7days' | '30days' | 'custom' | 'all';
 const QUICK_EXEC_REPLAY_STORAGE_KEY = 'job.quick-exec.replay';
 const FILE_DIST_REPLAY_STORAGE_KEY = 'job.file-dist.replay';
 
@@ -65,6 +68,9 @@ const JobRecordPage = () => {
   const router = useRouter();
   const searchParams = useSearchParams();
   const recordId = searchParams.get('id');
+  const scheduledTaskQuery = searchParams.get('scheduled_task');
+  const scopedTaskId = scheduledTaskQuery && /^\d+$/.test(scheduledTaskQuery) ? scheduledTaskQuery : '';
+  const taskName = scopedTaskId ? searchParams.get('task_name') || '' : '';
   const { isLoading: isApiReady } = useApiClient();
   const { getJobRecordList, getJobRecordDetail, getPlaybookDetail, previewPlaybookFile, cancelExecution } = useJobApi();
 
@@ -72,7 +78,7 @@ const JobRecordPage = () => {
   const [data, setData] = useState<JobRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchKey, setSearchKey] = useState('');
-  const [timeRange, setTimeRange] = useState<'today' | '7days' | '30days' | 'custom'>('today');
+  const [timeRange, setTimeRange] = useState<JobRecordTimeRange>(scopedTaskId ? 'all' : 'today');
   const [customRange, setCustomRange] = useState<[Dayjs, Dayjs] | null>(null);
   const [pagination, setPagination] = useState({
     current: 1,
@@ -127,6 +133,8 @@ const JobRecordPage = () => {
           created_at_after: formatFilterTime(customRange[0].startOf('day')),
           created_at_before: formatFilterTime(customRange[1].endOf('day')),
         };
+      case 'all':
+        return {};
       default:
         return {};
     }
@@ -151,6 +159,9 @@ const JobRecordPage = () => {
         if (keyword) {
           queryParams.name = keyword;
         }
+        if (scopedTaskId) {
+          queryParams.scheduled_task = Number(scopedTaskId);
+        }
         const res = await getJobRecordList(queryParams as any);
         setData(res.items || res.results || []);
         setPagination((prev) => ({
@@ -163,7 +174,7 @@ const JobRecordPage = () => {
         }
       }
     },
-    [searchKey, pagination.current, pagination.pageSize, getTimeFilter]
+    [searchKey, pagination.current, pagination.pageSize, getTimeFilter, scopedTaskId]
   );
 
   const fetchDetail = useCallback(async (id: number, silent = false) => {
@@ -213,11 +224,12 @@ const JobRecordPage = () => {
       !!detail.target_path ||
       !!detail.files?.length;
 
-    const mappedHosts = ((detail.target_list as Array<{ target_id?: number; node_id?: string; name?: string; ip?: string; os?: string }> | undefined) || []).map((target) => ({
+    const mappedHosts = ((detail.target_list as Array<{ target_id?: number; node_id?: string; name?: string; ip?: string; os?: string; cloud_region_id?: number }> | undefined) || []).map((target) => ({
       key: String(target.target_id || target.node_id || ''),
       hostName: target.name || '',
       ipAddress: target.ip || '',
       cloudRegion: '-',
+      cloudRegionId: target.cloud_region_id,
       osType: target.os || '-',
       currentDriver: '-',
     }));
@@ -297,7 +309,7 @@ const JobRecordPage = () => {
         fetchData();
       }
     }
-  }, [isApiReady, timeRange, customRange, recordId]);
+  }, [isApiReady, timeRange, customRange, recordId, scopedTaskId]);
 
   useEffect(() => {
     if (!isApiReady && !recordId) {
@@ -345,12 +357,27 @@ const JobRecordPage = () => {
     setPagination(pag);
   };
 
+  const buildRecordPath = (id?: number) => {
+    const params = new URLSearchParams();
+    if (id) {
+      params.set('id', String(id));
+    }
+    if (scopedTaskId) {
+      params.set('scheduled_task', scopedTaskId);
+      if (taskName) {
+        params.set('task_name', taskName);
+      }
+    }
+    const query = params.toString();
+    return query ? `/job/execution/job-record?${query}` : '/job/execution/job-record';
+  };
+
   const handleViewDetail = (record: JobRecord) => {
-    router.push(`/job/execution/job-record?id=${record.id}`);
+    router.push(buildRecordPath(record.id));
   };
 
   const handleBack = () => {
-    router.push('/job/execution/job-record');
+    router.push(buildRecordPath());
   };
 
   const formatDuration = (duration: number | null | undefined): string => {
@@ -425,6 +452,13 @@ const JobRecordPage = () => {
         const label = record.trigger_source_display || record.source_display || config.label;
         return <Tag color={config.color}>{label}</Tag>;
       },
+    },
+    {
+      title: t('job.organization'),
+      dataIndex: 'team_name',
+      key: 'team_name',
+      width: getOrganizationColumnWidth(data),
+      render: (_: unknown, record: JobRecord) => <OrganizationTags names={record.team_name} />,
     },
     {
       title: t('job.executionStatus'),
@@ -811,6 +845,9 @@ const JobRecordPage = () => {
 
     return (
       <div className="w-full h-full flex flex-col overflow-hidden">
+        <p className="mb-2 shrink-0 px-1 text-xs leading-snug text-[var(--color-text-3)]">
+          {t('job.includeSubgroupsPageNote')}
+        </p>
         {/* Header Card */}
         <div className="mb-4 shrink-0 rounded-lg border border-(--color-border-1) bg-(--color-bg-1) px-6 py-4">
           {/* Title Row */}
@@ -882,6 +919,12 @@ const JobRecordPage = () => {
                   {detail.trigger_source_display || detail.source_display || '-'}
                 </Tag>
               </div>
+              <div className="flex items-center">
+                <span className="text-[var(--color-text-3)]">{t('job.organization')}</span>
+                <span className="ml-2">
+                  <OrganizationTags names={detail.team_name} />
+                </span>
+              </div>
               <div>
                 <span className="text-[var(--color-text-3)]">{t('job.initiator')}</span>
                 <span className="ml-2 text-[var(--color-text-1)]">
@@ -940,6 +983,7 @@ const JobRecordPage = () => {
         </div>
 
         {/* Main Content: Host List + Log Panel */}
+        <SourcePullResults detail={detail} />
         <div className="flex gap-4 flex-1 min-h-0">
           {/* Left: Target Host List */}
           <div className="flex w-80 shrink-0 flex-col rounded-lg border border-(--color-border-1) bg-(--color-bg-1)">
@@ -1003,6 +1047,7 @@ const JobRecordPage = () => {
 
           {/* Right: Execution Log Panel */}
           <div className="flex min-w-0 flex-1 flex-col rounded-lg border border-(--color-border-1) bg-(--color-bg-1)">
+            <SourceWriteDetails detail={detail} targetKey={selectedTarget?.target_key} />
             {/* Log Header */}
             <div className="flex items-center justify-between border-b border-(--color-border-1) px-4 py-3">
               <div className="flex items-center gap-2">
@@ -1269,10 +1314,13 @@ const JobRecordPage = () => {
   return (
     <div className="w-full h-full flex flex-col overflow-hidden">
       <TopSection
-        title={t('job.jobRecord')}
-        content={t('job.jobRecordDesc')}
-        className="mb-4 shrink-0"
+        title={scopedTaskId ? (taskName || t('job.executionRecords')) : t('job.jobRecord')}
+        content={scopedTaskId ? t('job.scheduledTaskRecordsDesc') : t('job.jobRecordDesc')}
+        className="mb-2 shrink-0"
       />
+      <p className="mb-4 shrink-0 px-1 text-xs leading-snug text-[var(--color-text-3)]">
+        {t('job.includeSubgroupsPageNote')}
+      </p>
 
       {/* Table Section */}
       <div className="flex min-h-0 flex-1 flex-col rounded-lg border border-(--color-border-1) bg-(--color-bg-1) px-6 py-6">
@@ -1291,13 +1339,14 @@ const JobRecordPage = () => {
               <Segmented
                 className="w-fit"
                 options={[
+                  ...(scopedTaskId ? [{ label: t('job.allRecords'), value: 'all' }] : []),
                   { label: t('job.today'), value: 'today' },
                   { label: t('job.last7Days'), value: '7days' },
                   { label: t('job.last30Days'), value: '30days' },
                   { label: t('common.timeSelector.custom'), value: 'custom' },
                 ]}
                 value={timeRange}
-                onChange={(value) => setTimeRange(value as 'today' | '7days' | '30days' | 'custom')}
+                onChange={(value) => setTimeRange(value as JobRecordTimeRange)}
               />
             </>
           )}

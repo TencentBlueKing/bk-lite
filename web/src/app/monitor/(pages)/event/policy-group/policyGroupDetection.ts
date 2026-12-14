@@ -1,6 +1,7 @@
 import { SCHEDULE_UNIT_MAP } from '@/app/monitor/constants/event';
 
 export const DURATION_UNIT_OPTIONS = [
+  { value: 'sec', label: '秒' },
   { value: 'min', label: '分钟' },
   { value: 'hour', label: '小时' },
   { value: 'day', label: '天' },
@@ -17,6 +18,7 @@ export type NoDataLevel = (typeof NO_DATA_LEVEL_OPTIONS)[number]['value'];
 
 const ALERT_NAME_MAX = 200;
 const UNIT_SECONDS: Record<DurationUnit, number> = {
+  sec: 1,
   min: 60,
   hour: 3600,
   day: 86400,
@@ -74,7 +76,7 @@ export interface RuleEditDraft {
 }
 
 const isDurationUnit = (value: string | undefined): value is DurationUnit =>
-  value === 'min' || value === 'hour' || value === 'day';
+  value === 'sec' || value === 'min' || value === 'hour' || value === 'day';
 
 const isNoDataLevel = (value: string | undefined): value is NoDataLevel =>
   value === 'critical' || value === 'error' || value === 'warning';
@@ -85,6 +87,17 @@ export const durationBounds = (unit: string) => {
     min: SCHEDULE_UNIT_MAP[`${normalized}Min`],
     max: SCHEDULE_UNIT_MAP[`${normalized}Max`],
   };
+};
+
+/** 换单位后数字超出该单位范围就清空，不改成下限。 */
+export const durationValueAfterUnitChange = (
+  value: number | null,
+  unit: string
+): number | null => {
+  if (value == null || !Number.isInteger(value)) return null;
+  const bounds = durationBounds(unit);
+  if (value < bounds.min || value > bounds.max) return null;
+  return value;
 };
 
 const storedDuration = (
@@ -172,7 +185,13 @@ export const detectionSaveBlocker = (draft: DetectionDraft, scope: DetectionSave
   if (!name) return '请填写无数据告警名称';
   if (draft.noDataAlertName.length > ALERT_NAME_MAX) return '无数据告警名称过长';
   if (!positiveCount(draft.noDataPeriodValue)) return '请填写有效的无数据检测窗';
+  if (draft.noDataPeriodUnit === 'sec' && !integerInBounds(draft.noDataPeriodValue, 'sec')) {
+    return '请填写有效的无数据检测窗';
+  }
   if (!positiveCount(draft.noDataRecoveryValue)) return '请填写有效的无数据恢复窗';
+  if (draft.noDataRecoveryUnit === 'sec' && !integerInBounds(draft.noDataRecoveryValue, 'sec')) {
+    return '请填写有效的无数据恢复窗';
+  }
   const periodSeconds = draft.noDataPeriodValue * UNIT_SECONDS[draft.noDataPeriodUnit];
   const recoverySeconds = draft.noDataRecoveryValue * UNIT_SECONDS[draft.noDataRecoveryUnit];
   if (periodSeconds < recoverySeconds) return '无数据检测窗不能小于恢复窗';

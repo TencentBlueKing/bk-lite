@@ -64,8 +64,8 @@ export interface BulkAssetPaginationState {
 export interface BulkConfig {
   name_prefix?: string;
   enable?: boolean;
-  schedule?: { type: string; value: number };
-  period?: { type: string; value: number };
+  schedule?: { type: string; value: number | null };
+  period?: { type: string; value: number | null };
   trigger_count?: number;
   notice?: boolean;
   notice_type?: string;
@@ -74,7 +74,7 @@ export interface BulkConfig {
   handlers?: Array<string | number>;
   enable_alerts?: string[];
   no_data_enabled?: boolean;
-  no_data_period?: { type: string; value: number };
+  no_data_period?: { type: string; value: number | null };
   no_data_recovery_period?: { type: string; value: number };
   no_data_level?: string;
   no_data_alert_name?: string;
@@ -490,6 +490,26 @@ export const normalizeBulkConfig = (
 };
 
 export const TEMPLATE_DURATION_DEFAULT = { type: 'min', value: 5 } as const;
+
+const BULK_SEC_MIN = 10;
+const BULK_SEC_MAX = 59;
+
+/** 批量里分钟、小时仍只要求至少 1。换成秒后落到 10–59 以外就清空，不改成 10。 */
+export const bulkDurationValueAfterUnitChange = (
+  value: unknown,
+  unit: string
+): number | null => {
+  if (typeof value !== 'number' || !Number.isInteger(value)) {
+    return null;
+  }
+  if (unit === 'sec') {
+    return value >= BULK_SEC_MIN && value <= BULK_SEC_MAX ? value : null;
+  }
+  return value >= 1 ? value : null;
+};
+
+export const bulkDurationNumberBounds = (unit?: string) =>
+  unit === 'sec' ? { min: BULK_SEC_MIN, max: BULK_SEC_MAX } : { min: 1 };
 
 export const resolveTemplateDuration = (
   value: unknown

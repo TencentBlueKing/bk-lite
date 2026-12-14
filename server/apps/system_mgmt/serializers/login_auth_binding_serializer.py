@@ -1,12 +1,9 @@
 from rest_framework import serializers
 
 from apps.core.utils.serializers import UsernameSerializer
-from apps.system_mgmt.models import LoginAuthBinding, LoginAuthBindingUnmatchedActionChoices
+from apps.system_mgmt.models import BUILTIN_LOGIN_AUTH_PROVIDER_KEY, Group, LoginAuthBinding, LoginAuthBindingUnmatchedActionChoices
 from apps.system_mgmt.providers.pack_i18n import resolve_bound_instance_provider_name
 from apps.system_mgmt.services.capability_contract_service import get_integration_capability_availability
-
-# 这四家创建用户时允许不填默认组织，运行时进入 OpsPilotGuest。
-_EMPTY_DEFAULT_GROUP_PROVIDERS = {"wechat", "feishu", "wecom", "blueking"}
 
 
 class LoginAuthBindingSerializer(UsernameSerializer):
@@ -14,7 +11,7 @@ class LoginAuthBindingSerializer(UsernameSerializer):
     provider_key = serializers.SerializerMethodField()
     provider_name = serializers.SerializerMethodField()
     dependency_status = serializers.SerializerMethodField()
-    builtin_provider_key = "bk_lite_builtin"
+    builtin_provider_key = BUILTIN_LOGIN_AUTH_PROVIDER_KEY
 
     class Meta:
         model = LoginAuthBinding
@@ -49,6 +46,7 @@ class LoginAuthBindingSerializer(UsernameSerializer):
                 "platform_field",
                 "unmatched_user_action",
                 "default_group_name",
+                "default_group_id",
             )
             for field_name in protected_fields:
                 if field_name in attrs and attrs[field_name] != getattr(self.instance, field_name):
@@ -74,17 +72,16 @@ class LoginAuthBindingSerializer(UsernameSerializer):
             unmatched_action = attrs["unmatched_user_action"]
         else:
             unmatched_action = getattr(self.instance, "unmatched_user_action", LoginAuthBindingUnmatchedActionChoices.DENY)
-        if "default_group_name" in attrs:
-            default_group_name = attrs["default_group_name"]
+        if "default_group_id" in attrs:
+            default_group_id = attrs["default_group_id"]
         else:
-            default_group_name = getattr(self.instance, "default_group_name", "")
+            default_group_id = getattr(self.instance, "default_group_id", None)
 
-        if (
-            unmatched_action == LoginAuthBindingUnmatchedActionChoices.CREATE
-            and not default_group_name
-            and instance.provider_key not in _EMPTY_DEFAULT_GROUP_PROVIDERS
-        ):
-            raise serializers.ValidationError({"default_group_name": "Default group name is required when unmatched user action is create"})
+        if unmatched_action == LoginAuthBindingUnmatchedActionChoices.CREATE and instance.provider_key == self.builtin_provider_key:
+            raise serializers.ValidationError({"unmatched_user_action": "Built-in login auth cannot create unmatched users"})
+
+        if default_group_id and not Group.objects.filter(id=default_group_id, is_delete=False).exists():
+            raise serializers.ValidationError({"default_group_id": "Default organization does not exist"})
 
         if instance.provider_key == "wecom":
             # WeCom 登录只返回 userid。外部字段限制为 userid，避免填成姓名或邮箱后匹配静默失败。

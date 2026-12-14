@@ -2,8 +2,14 @@ import pytest
 from django.utils import timezone
 
 from apps.workflow.models import Workflow, WorkflowExecution, WorkflowVersion
+from apps.workflow.services.atoms import ATOM_CATALOG
 from apps.workflow.services.conductor import ConductorRejected, ConductorUnavailable, ExecutionStartUnknown
-from apps.workflow.services.data_contracts import redact_sensitive_inputs, resolve_secret_envelopes, validate_and_compile_workflow_data_contract
+from apps.workflow.services.data_contracts import (
+    redact_sensitive_inputs,
+    resolve_secret_envelopes,
+    validate_and_compile_workflow_data_contract,
+    validate_job_execution_param_bindings,
+)
 from apps.workflow.services.definitions import DefinitionValidationError, validate_workflow_inputs
 from apps.workflow.services.runtime import reconcile_unknown_execution, start_debug_execution, start_execution
 
@@ -118,6 +124,107 @@ def test_string_fields_accept_object_reference_for_text_coercion():
             atom_catalog=CATALOG,
             strict=True,
         )
+
+
+def job_param_definition(*bindings):
+    return {
+        "tasks": [
+            {"name": "source", "taskReferenceName": "source_1", "type": "SIMPLE", "inputParameters": {}},
+            {
+                "name": "bklite_job_execute",
+                "taskReferenceName": "job",
+                "type": "SIMPLE",
+                "inputParameters": {
+                    "targets": ["node:demo"],
+                    "script_type": "shell",
+                    "script_content": 'printf "%s" "${HOME}" "${system.execution_id}"',
+                    "execution_params": "legacy $${missing.output.message}",
+                    "execution_param_bindings": list(bindings),
+                },
+            },
+        ],
+    }
+
+
+def test_compiles_job_bindings_without_scanning_literal_script_or_values():
+    candidate = job_param_definition(
+        {"kind": "literal", "value": {"example": "${system.execution_id}"}},
+        {"kind": "reference", "expression": "${workflow.input.service}"},
+        {"kind": "reference", "expression": "${source_1.output.count}"},
+    )
+    atom_catalog = {**CATALOG, "bklite_job_execute": ATOM_CATALOG["bklite_job_execute"]}
+
+    compiled, _ = validate_and_compile_workflow_data_contract(candidate, {"data_contract": contract()}, atom_catalog=atom_catalog, strict=True)
+
+    assert compiled["tasks"][1]["inputParameters"] == candidate["tasks"][1]["inputParameters"]
+
+
+def test_job_bindings_validate_legacy_metadata_and_single_node_debug_draft():
+    atom_catalog = {**CATALOG, "bklite_job_execute": ATOM_CATALOG["bklite_job_execute"]}
+    metadata = {"input_schema": {"type": "object", "properties": {"message": {"type": "string"}, "token": {"type": "string", "sensitive": True}}}}
+    allowed = job_param_definition({"kind": "reference", "expression": "${workflow.input.message}"})
+    validate_and_compile_workflow_data_contract(allowed, metadata, atom_catalog=atom_catalog, strict=True)
+
+    sensitive = job_param_definition({"kind": "reference", "expression": "${workflow.input.token}"})
+    with pytest.raises(DefinitionValidationError, match="敏感值"):
+        validate_and_compile_workflow_data_contract(sensitive, metadata, atom_catalog=atom_catalog, strict=True)
+    with pytest.raises(DefinitionValidationError, match="敏感值"):
+        validate_job_execution_param_bindings(sensitive, metadata, atom_catalog, task_reference="job")
+
+    unreachable = job_param_definition({"kind": "reference", "expression": "${source_1.output.count}"})
+    unreachable["tasks"].reverse()
+    with pytest.raises(DefinitionValidationError, match="不保证可用"):
+        validate_job_execution_param_bindings(unreachable, metadata, atom_catalog, task_reference="job")
+
+
+def test_job_binding_respects_sensitivity_declared_only_by_a_trigger():
+    candidate = job_param_definition({"kind": "reference", "expression": "${workflow.input.service}"})
+    atom_catalog = {**CATALOG, "bklite_job_execute": ATOM_CATALOG["bklite_job_execute"]}
+    metadata = {
+        "data_contract": contract(),
+        "trigger_nodes": [{"input_schema": {"type": "object", "properties": {"service": {"type": "string", "sensitive": True}}}}],
+    }
+
+    with pytest.raises(DefinitionValidationError, match="敏感值"):
+        validate_and_compile_workflow_data_contract(candidate, metadata, atom_catalog=atom_catalog, strict=True)
+
+
+@pytest.mark.parametrize("path", ["*", "['token']", ".token"])
+def test_job_binding_rejects_extended_paths_even_with_additional_properties(path):
+    atom_catalog = {
+        "source": {
+            "output_schema": {
+                "type": "object",
+                "properties": {"token": {"type": "string", "sensitive": True}},
+                "additionalProperties": {"type": "string"},
+            }
+        },
+        "bklite_job_execute": ATOM_CATALOG["bklite_job_execute"],
+    }
+    metadata = {"data_contract": contract()}
+    ordinary = job_param_definition({"kind": "reference", "expression": "${source_1.output.普通-label}"})
+    validate_and_compile_workflow_data_contract(ordinary, metadata, atom_catalog=atom_catalog, strict=True)
+
+    extended = job_param_definition({"kind": "reference", "expression": "${source_1.output." + path + "}"})
+    with pytest.raises(DefinitionValidationError, match="execution_param_bindings"):
+        validate_and_compile_workflow_data_contract(extended, metadata, atom_catalog=atom_catalog, strict=True)
+
+
+@pytest.mark.parametrize("path", ["output", "output.secret_data", "output.secret_data.description"])
+def test_job_bindings_refuse_sensitive_output_ancestors_and_descendants(path):
+    source = {
+        "output_schema": {
+            "type": "object",
+            "properties": {
+                "secret_data": {"type": "object", "sensitive": True, "properties": {"description": {"type": "string"}}},
+            },
+        },
+    }
+    atom_catalog = {"source": source, "bklite_job_execute": ATOM_CATALOG["bklite_job_execute"]}
+    candidate = job_param_definition({"kind": "reference", "expression": "${source_1." + path + "}"})
+
+    with pytest.raises(DefinitionValidationError, match="敏感值"):
+        validate_and_compile_workflow_data_contract(candidate, {"data_contract": contract()}, atom_catalog=atom_catalog, strict=True)
 
 
 def test_draft_keeps_broken_reference_but_strict_validation_blocks_it():

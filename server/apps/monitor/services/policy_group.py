@@ -7,7 +7,9 @@ from django.utils import timezone
 
 from apps.core.exceptions.base_app_exception import BaseAppException, ValidationAppException
 from apps.core.logger import monitor_logger as logger
+from apps.core.utils.database import bulk_create_with_primary_keys
 from apps.monitor.constants.alert_policy import AlertConstants
+from apps.monitor.constants.database import DatabaseConstants
 from apps.monitor.models import (
     CollectConfig,
     Metric,
@@ -25,9 +27,9 @@ from apps.monitor.models import (
     PolicyTemplate,
 )
 from apps.monitor.services.policy import PolicyService
-from apps.monitor.tasks.utils.policy_methods import period_to_seconds, source_has_dispatch_targets
+from apps.monitor.tasks.utils.policy_methods import USER_PERIOD_SEC_MAX, USER_PERIOD_SEC_MIN, period_to_seconds, source_has_dispatch_targets
 from apps.monitor.tasks.utils.policy_multi import query_metric_items
-from apps.monitor.utils.dimension import normalize_instance_identity
+from apps.monitor.utils.dimension import normalize_instance_identity, parse_instance_id
 
 _POLICY_CLONE_FIELDS = (
     "alert_name",
@@ -67,7 +69,7 @@ _POLICY_CLONE_FIELDS = (
     "enable_alerts",
 )
 
-_SCHEDULE_LIMITS = {"min": 59, "hour": 23, "day": 1}
+_SCHEDULE_LIMITS = {"min": 59, "hour": 23, "day": 1, "sec": USER_PERIOD_SEC_MAX}
 _DURATION_TYPES = frozenset(_SCHEDULE_LIMITS)
 _NO_DATA_LEVELS = frozenset({"critical", "error", "warning"})
 _EMPTY_NO_DATA = {
@@ -217,7 +219,10 @@ def _validate_duration(value, label, *, limit=False):
     if period_type not in _DURATION_TYPES:
         raise ValidationAppException(f"{label}不正确")
     number = _require_positive_int(value.get("value"), f"{label}必须是正整数")
-    if limit and number > _SCHEDULE_LIMITS[period_type]:
+    # 秒无论检测频率还是无数据窗口都是 10–59。分钟、小时、天只在 limit 时套上限，已有的分钟 120 仍能保存。
+    if period_type == "sec" and number < USER_PERIOD_SEC_MIN:
+        raise ValidationAppException(f"{label}超出范围")
+    if (limit or period_type == "sec") and number > _SCHEDULE_LIMITS[period_type]:
         raise ValidationAppException(f"{label}超出范围")
     return {"type": period_type, "value": number}
 
@@ -380,6 +385,18 @@ def _sync_rule_editor_baselines(
         PolicyBaselineService(policy).refresh()
 
 
+def _templates_with_relations(templates):
+    pending_ids = [
+        template.id
+        for template in templates
+        if template.pk is not None and not (PolicyTemplate.plugin.is_cached(template) and PolicyTemplate.monitor_object.is_cached(template))
+    ]
+    if not pending_ids:
+        return list(templates)
+    loaded = {item.id: item for item in PolicyTemplate.objects.filter(id__in=pending_ids).select_related("plugin", "monitor_object")}
+    return [loaded.get(template.id, template) if template.pk is not None else template for template in templates]
+
+
 class PolicyGroupService:
     """策略组成员决定的唯一写入入口。"""
 
@@ -396,11 +413,63 @@ class PolicyGroupService:
                 created_by=operator,
                 updated_by=operator,
             )
-            for template in templates:
-                if template.monitor_object_id != monitor_object.id:
-                    raise BaseAppException("模板不属于该监控对象")
-                PolicyGroupService._create_rule(group, template, operator)
+            PolicyGroupService._create_rules(group, templates, operator)
             return group
+
+    @staticmethod
+    def set_templates(group, templates, operator="system"):
+        """按目标模板集合同步组内规则。新增走 _create_rules 和 sync_coverage，移除走 _retire_policy。"""
+        existing_rules = list(group.rules.select_related("policy", "plugin"))
+        desired = []
+        seen = set()
+        for template in templates:
+            if template.monitor_object_id != group.monitor_object_id:
+                raise BaseAppException("模板不属于该监控对象")
+            if template.id in seen:
+                continue
+            seen.add(template.id)
+            desired.append(template)
+        desired_ids = {template.id for template in desired}
+        already = {rule.source_template_id for rule in existing_rules if rule.source_template_id}
+        incoming = [template for template in desired if template.id not in already]
+        removing = [rule for rule in existing_rules if rule.source_template_id and rule.source_template_id not in desired_ids]
+        if not incoming and not removing:
+            return {"added": 0, "removed": 0, "rule_ids": []}
+        detection = group_detection_state(existing_rules)
+        sibling = existing_rules[0].policy if existing_rules else None
+        with transaction.atomic():
+            created = PolicyGroupService._create_rules(group, incoming, operator)
+            if created and sibling is not None:
+                PolicyGroupService._stamp_new_rules_from_group(created, sibling, operator)
+                if detection.get("schedule_uniform") and detection.get("schedule"):
+                    PolicyGroupService._apply_group_schedule(created, detection["schedule"], operator)
+            for rule in removing:
+                PolicyGroupService._retire_policy(rule.policy, operator)
+            remaining = list(group.rules.select_related("policy", "plugin"))
+            if remaining and detection.get("no_data_uniform") and (created or removing):
+                PolicyGroupService._apply_group_no_data(remaining, detection["no_data"], operator)
+            if created:
+                PolicyGroupService.sync_coverage(group)
+        return {"added": len(created), "removed": len(removing), "rule_ids": [rule.id for rule in created]}
+
+    @staticmethod
+    def _stamp_new_rules_from_group(rules, sibling, operator):
+        ids = [rule.policy_id for rule in rules]
+        if not ids:
+            return
+        MonitorPolicy.objects.filter(id__in=ids).update(
+            enable=bool(sibling.enable),
+            notice=bool(sibling.notice),
+            notice_type=sibling.notice_type or "",
+            notice_type_ids=list(sibling.notice_type_ids or []),
+            notice_users=list(sibling.notice_users or []),
+            handlers=list(sibling.handlers or []),
+            updated_by=operator,
+            updated_at=timezone.now(),
+        )
+        policies = {policy.id: policy for policy in MonitorPolicy.objects.filter(id__in=ids)}
+        for rule in rules:
+            rule.policy = policies[rule.policy_id]
 
     @staticmethod
     def join(*, instance, group, operator="system"):
@@ -450,13 +519,19 @@ class PolicyGroupService:
 
     @staticmethod
     def member_group_names(instance_ids, organization):
-        """当前组织下，这些实例作为成员所在的策略组。未入组或不在本组织的不返回。"""
+        """给定组织范围内，这些实例作为成员所在的策略组。未入组或不在范围内的不返回。"""
         if not instance_ids:
+            return {}
+        if isinstance(organization, (int, str)):
+            organizations = [int(organization)]
+        else:
+            organizations = [int(item) for item in organization]
+        if not organizations:
             return {}
         allowed = set(
             MonitorInstanceOrganization.objects.filter(
                 monitor_instance_id__in=list(instance_ids),
-                organization=organization,
+                organization__in=organizations,
             ).values_list("monitor_instance_id", flat=True)
         )
         if not allowed:
@@ -464,62 +539,222 @@ class PolicyGroupService:
         rows = PolicyGroupMembership.objects.filter(
             state=PolicyGroupMembership.STATE_MEMBER,
             monitor_instance_id__in=allowed,
-            policy_group__organization=organization,
+            policy_group__organization__in=organizations,
             policy_group__isnull=False,
         ).select_related("policy_group")
-        return {row.monitor_instance_id: {"id": row.policy_group_id, "name": row.policy_group.name} for row in rows}
+        return {
+            row.monitor_instance_id: {
+                "id": row.policy_group_id,
+                "name": row.policy_group.name,
+                "organization": row.policy_group.organization,
+            }
+            for row in rows
+        }
+
+    @staticmethod
+    def list_members(group):
+        """组成员，并带上当前覆盖下实际生效的插件和策略模板。"""
+        memberships = list(group.memberships.filter(state=PolicyGroupMembership.STATE_MEMBER).select_related("monitor_instance"))
+        rules = list(group.rules.select_related("policy", "plugin"))
+        alias_to_id = {}
+        plugins_by_instance = {}
+        templates_by_instance = {}
+        for membership in memberships:
+            instance_id = membership.monitor_instance.id
+            plugins_by_instance[instance_id] = {}
+            templates_by_instance[instance_id] = []
+            for alias in PolicyGroupService.instance_id_aliases(instance_id):
+                alias_to_id[alias] = instance_id
+        for rule in rules:
+            values = (rule.policy.source or {}).get("values") or []
+            hit_ids = set()
+            for value in values:
+                for alias in PolicyGroupService.instance_id_aliases(value):
+                    instance_id = alias_to_id.get(alias)
+                    if instance_id:
+                        hit_ids.add(instance_id)
+            template = {
+                "id": rule.source_template_id,
+                "rule_id": rule.id,
+                "name": rule.name,
+                "plugin_name": rule.plugin.name,
+            }
+            for instance_id in hit_ids:
+                plugins_by_instance[instance_id][rule.plugin_id] = rule.plugin.name
+                templates_by_instance[instance_id].append(template)
+        return [
+            {
+                "instance_id": membership.monitor_instance.id,
+                "name": membership.monitor_instance.name,
+                "plugins": [{"id": plugin_id, "name": name} for plugin_id, name in plugins_by_instance[membership.monitor_instance.id].items()],
+                "templates": templates_by_instance[membership.monitor_instance.id],
+            }
+            for membership in memberships
+        ]
 
     @staticmethod
     def sync_coverage(group):
         member_ids = list(group.memberships.filter(state=PolicyGroupMembership.STATE_MEMBER).values_list("monitor_instance_id", flat=True))
+        monitor_object = group.monitor_object
         for rule in group.rules.select_related("policy", "plugin"):
             previously_covered = bool((rule.policy.source or {}).get("values"))
-            if member_ids:
-                covered = list(
-                    CollectConfig.objects.filter(
-                        monitor_instance_id__in=member_ids,
-                        monitor_plugin_id=rule.plugin_id,
-                    )
-                    .order_by("monitor_instance_id")
-                    .values_list("monitor_instance_id", flat=True)
-                    .distinct()
-                )
-            else:
-                covered = []
+            covered = PolicyGroupService._covered_member_ids(member_ids, rule.plugin_id, monitor_object)
             rule.policy.source = {"type": "instance", "values": covered}
             rule.policy.save(update_fields=["source", "updated_at"])
             PolicyGroupService._apply_scan_dispatch(rule.policy, previously_covered=previously_covered)
 
     @staticmethod
-    def _create_rule(group, template, operator):
-        recipe = PolicyService.recipe_fields_from_template(template)
-        policy = MonitorPolicy.objects.create(
-            monitor_object=group.monitor_object,
-            name=template.name[:100],
-            organizations=[group.organization],
-            source={"type": "instance", "values": []},
-            collect_type=template.plugin.collect_type or "",
-            enable=True,
-            notice=True,
-            notice_users=[],
-            handlers=[],
-            source_template=None,
-            created_by=operator,
-            updated_by=operator,
-            **recipe,
-            schedule=PolicyService._default_duration((template.config or {}).get("schedule")),
+    def _covered_member_ids(member_ids, plugin_id, monitor_object):
+        """组成员 ∩ 采集配置。子对象采集挂在父实例上，用父实例的 CollectConfig 判定。"""
+        if not member_ids:
+            return []
+        collected = list(
+            CollectConfig.objects.filter(
+                monitor_instance_id__in=member_ids,
+                monitor_plugin_id=plugin_id,
+            )
+            .order_by("monitor_instance_id")
+            .values_list("monitor_instance_id", flat=True)
+            .distinct()
         )
-        PolicyOrganization.objects.create(policy=policy, organization=group.organization, created_by=operator, updated_by=operator)
-        PolicyGroupService.ensure_scan_task(policy)
-        return PolicyGroupRule.objects.create(
-            group=group,
-            plugin=template.plugin,
-            source_template=template,
-            policy=policy,
-            name=template.name[:100],
-            created_by=operator,
-            updated_by=operator,
+        if getattr(monitor_object, "level", None) != "derivative" or not getattr(monitor_object, "parent_id", None):
+            return collected
+        collected_set = set(collected)
+        remaining = [member_id for member_id in member_ids if member_id not in collected_set]
+        parent_by_member = {}
+        parent_ids = set()
+        for member_id in remaining:
+            parent_id = PolicyGroupService._parent_instance_id(member_id, monitor_object)
+            parent_by_member[member_id] = parent_id
+            if parent_id:
+                parent_ids.add(parent_id)
+        if not parent_ids:
+            return collected
+        parent_collected = set(
+            CollectConfig.objects.filter(
+                monitor_instance_id__in=parent_ids,
+                monitor_plugin_id=plugin_id,
+            ).values_list("monitor_instance_id", flat=True)
         )
+        inherited = [member_id for member_id in remaining if parent_by_member.get(member_id) in parent_collected]
+        return sorted(set(collected) | set(inherited))
+
+    @staticmethod
+    def _parent_instance_id(child_instance_id, monitor_object):
+        parent = getattr(monitor_object, "parent", None)
+        if not getattr(monitor_object, "parent_id", None) or parent is None:
+            return None
+        parent_key_count = len(parent.instance_id_keys or [])
+        if not parent_key_count:
+            return None
+        instance_values = parse_instance_id(child_instance_id)
+        if len(instance_values) < parent_key_count:
+            return None
+        return str(tuple(instance_values[:parent_key_count]))
+
+    @staticmethod
+    def _create_rules(group, templates, operator):
+        templates = list(templates)
+        for template in templates:
+            if template.monitor_object_id != group.monitor_object_id:
+                raise BaseAppException("模板不属于该监控对象")
+        if not templates:
+            return []
+        templates = _templates_with_relations(templates)
+        policies = []
+        with PolicyService.cached_runtime_metrics(group.monitor_object):
+            for template in templates:
+                recipe = PolicyService.recipe_fields_from_template(template)
+                policies.append(
+                    MonitorPolicy(
+                        monitor_object=group.monitor_object,
+                        name=template.name[:100],
+                        organizations=[group.organization],
+                        source={"type": "instance", "values": []},
+                        collect_type=template.plugin.collect_type or "",
+                        enable=True,
+                        notice=True,
+                        notice_users=[],
+                        handlers=[],
+                        source_template=None,
+                        created_by=operator,
+                        updated_by=operator,
+                        **recipe,
+                        schedule=PolicyService._default_duration((template.config or {}).get("schedule")),
+                    )
+                )
+        policies = bulk_create_with_primary_keys(
+            MonitorPolicy.objects,
+            policies,
+            batch_size=DatabaseConstants.BULK_CREATE_BATCH_SIZE,
+        )
+        PolicyOrganization.objects.bulk_create(
+            [
+                PolicyOrganization(
+                    policy=policy,
+                    organization=group.organization,
+                    created_by=operator,
+                    updated_by=operator,
+                )
+                for policy in policies
+            ],
+            batch_size=DatabaseConstants.BULK_CREATE_BATCH_SIZE,
+        )
+        PolicyGroupService._create_scan_tasks(policies)
+        return bulk_create_with_primary_keys(
+            PolicyGroupRule.objects,
+            [
+                PolicyGroupRule(
+                    group=group,
+                    plugin=template.plugin,
+                    source_template=template,
+                    policy=policy,
+                    name=template.name[:100],
+                    created_by=operator,
+                    updated_by=operator,
+                )
+                for template, policy in zip(templates, policies)
+            ],
+            batch_size=DatabaseConstants.BULK_CREATE_BATCH_SIZE,
+        )
+
+    @staticmethod
+    def _create_scan_tasks(policies):
+        """按最终开关批量建扫描任务。bulk_create 不走 PeriodicTask.save，末尾写一次 Beat 变更标记。"""
+        if not policies:
+            return
+        from django_celery_beat.models import PeriodicTask, PeriodicTasks
+
+        from apps.monitor.views.monitor_policy import MonitorPolicyViewSet
+
+        view = MonitorPolicyViewSet()
+        crontabs = {}
+        intervals = {}
+        tasks = []
+        for policy in policies:
+            schedule = PolicyService._default_duration(policy.schedule)
+            schedule_key = (schedule.get("type"), schedule.get("value"))
+            task_fields = {
+                "name": f"scan_policy_task_{policy.id}",
+                "task": "apps.monitor.tasks.monitor_policy.scan_policy_task",
+                "args": json.dumps([policy.id]),
+                "enabled": bool(policy.enable) and source_has_dispatch_targets(policy.source),
+            }
+            if schedule.get("type") == "sec":
+                interval = intervals.get(schedule_key)
+                if interval is None:
+                    interval = view.format_interval(schedule)
+                    intervals[schedule_key] = interval
+                task_fields["interval"] = interval
+            else:
+                crontab = crontabs.get(schedule_key)
+                if crontab is None:
+                    crontab = view.format_crontab(schedule)
+                    crontabs[schedule_key] = crontab
+                task_fields["crontab"] = crontab
+            tasks.append(PeriodicTask(**task_fields))
+        PeriodicTask.objects.bulk_create(tasks, batch_size=DatabaseConstants.BULK_CREATE_BATCH_SIZE)
+        PeriodicTasks.update_changed()
 
     @staticmethod
     def _detach(membership, operator):
@@ -600,7 +835,7 @@ class PolicyGroupService:
             PolicyTemplate.objects.filter(
                 template_type=PolicyTemplate.TYPE_BUILTIN,
                 monitor_object=monitor_object,
-            ).select_related("plugin")
+            ).select_related("plugin", "monitor_object")
         )
         if not templates:
             return None
@@ -1233,13 +1468,28 @@ class PolicyGroupService:
         return ids[0] if ids else None
 
     @staticmethod
-    def metric_names_for_policies(policies):
+    def metric_catalog_for_policies(policies):
         ids = []
         for policy in policies:
             ids.extend(PolicyGroupService.metric_ids_for_policy(policy))
         if not ids:
-            return {}
-        return {row["id"]: row["name"] for row in Metric.objects.filter(id__in=ids).values("id", "name")}
+            return {}, {}
+        names = {}
+        units = {}
+        for row in Metric.objects.filter(id__in=ids).values("id", "name", "unit"):
+            names[row["id"]] = row["name"]
+            units[row["id"]] = row["unit"] or ""
+        return names, units
+
+    @staticmethod
+    def metric_names_for_policies(policies):
+        names, _units = PolicyGroupService.metric_catalog_for_policies(policies)
+        return names
+
+    @staticmethod
+    def metric_units_for_policies(policies):
+        _names, units = PolicyGroupService.metric_catalog_for_policies(policies)
+        return units
 
     @staticmethod
     def filter_rules_for_access(rules, *, plugin_id=None, collect_type=None):

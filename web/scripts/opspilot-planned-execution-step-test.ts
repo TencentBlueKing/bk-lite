@@ -57,7 +57,7 @@ assert.equal(shouldExpandPlannedStep(state.steps[1], true), true);
 
 state = finalizePlannedExecutionSteps(state);
 assert.equal(state.currentStepIndex, null);
-assert.ok(state.steps.every((step) => step.status === 'done'));
+assert.deepEqual(state.steps.map(step => step.status), ['done', 'unconfirmed']);
 
 // 完全无步骤时工具不挂组
 const orphan = attachToolCallToCurrentStep(createPlannedExecutionState(), 'tool-x');
@@ -292,7 +292,7 @@ const ui = readFileSync(join(root, 'index.tsx'), 'utf8');
 assert.match(handler, /planned_execution_step/);
 assert.match(handler, /handlePlannedExecutionStep/);
 assert.match(handler, /applyPlannedExecutionText/);
-assert.match(ui, /PlannedExecutionSteps/);
+assert.match(ui, /ExecutionPlanPanel/);
 assert.match(ui, /stripPlannedExecutionDumps/);
 
 console.log('planned execution step state tests passed');

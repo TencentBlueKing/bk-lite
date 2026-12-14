@@ -17,7 +17,9 @@ from apps.cmdb.display_field.constants import (
     CACHE_KEY_MODEL_ATTRS_PREFIX,
     CACHE_TTL_SECONDS,
     DISPLAY_FIELD_TYPES,
+    FULLTEXT_EXCLUDE_SCOPE_SEPARATOR,
     LEGACY_CACHE_KEY_EXCLUDE_FIELDS,
+    LEGACY_CACHE_KEY_FIELD_METADATA_V2,
     LEGACY_CACHE_KEY_MODEL_ATTRS_INDEX,
     LEGACY_CACHE_KEY_MODEL_ATTRS_PREFIX,
     LEGACY_CACHE_KEY_MODEL_FIELDS_MAPPING,
@@ -41,8 +43,35 @@ class ExcludeFieldsCache:
 
     @classmethod
     def get_exclude_fields(cls) -> List[str]:
-        """返回全文检索应排除的原始字段名。"""
+        """返回全文检索应排除的「模型 ID|属性 ID」。"""
         return list(cls._get_or_load_global_metadata()["exclude_fields"])
+
+    @staticmethod
+    def fulltext_exclude_clause(tokens: list | None, *, parameterized: bool) -> tuple[str, dict]:
+        """生成按模型排除原值的 Cypher 条件。
+
+        同一个属性 ID 只在声明它的模型上跳过。用 ``NOT (expr IN list)``，
+        每个字段只拼接一次 ``model|attr``；不要用
+        ``none(token IN $list WHERE token = expr)``，那会按排除条数把每个
+        字段放大成嵌套扫描。
+        """
+        separator = FULLTEXT_EXCLUDE_SCOPE_SEPARATOR
+        safe_tokens = []
+        for token in tokens or []:
+            if not isinstance(token, str) or token.count(separator) != 1:
+                continue
+            model_id, attr_id = token.split(separator, 1)
+            if not model_id or not attr_id:
+                continue
+            safe_tokens.append(token)
+        scoped_key = f"(n.model_id + '{separator}' + key)"
+        if parameterized:
+            return (
+                f"NOT ({scoped_key} IN $fulltext_exclude_tokens)",
+                {"fulltext_exclude_tokens": safe_tokens},
+            )
+        literals = ", ".join("'" + token.replace("\\", "\\\\").replace("'", "\\'") + "'" for token in safe_tokens)
+        return (f"NOT ({scoped_key} IN [{literals}])", {})
 
     @classmethod
     def get_model_fields_mapping(cls) -> Dict[str, Dict[str, List[str]]]:
@@ -83,6 +112,7 @@ class ExcludeFieldsCache:
             keys.extend(
                 [
                     cls.FIELD_METADATA_KEY,
+                    LEGACY_CACHE_KEY_FIELD_METADATA_V2,
                     LEGACY_CACHE_KEY_EXCLUDE_FIELDS,
                     LEGACY_CACHE_KEY_MODEL_FIELDS_MAPPING,
                 ]
@@ -162,6 +192,7 @@ class ExcludeFieldsCache:
             cache.delete_many(
                 [
                     cls.FIELD_METADATA_KEY,
+                    LEGACY_CACHE_KEY_FIELD_METADATA_V2,
                     LEGACY_CACHE_KEY_EXCLUDE_FIELDS,
                     LEGACY_CACHE_KEY_MODEL_FIELDS_MAPPING,
                 ]
@@ -268,7 +299,7 @@ class ExcludeFieldsCache:
                     raise ValueError(f"模型 {model_id} 的字段缺少 attr_id")
                 attr_type = attr.get("attr_type")
                 if attr_type in cls.EXCLUDE_FIELD_TYPES or attr_type in SENSITIVE_FIELD_TYPES or is_file_attr_type(attr_type):
-                    exclude_fields.add(attr_id)
+                    exclude_fields.add(f"{model_id}{FULLTEXT_EXCLUDE_SCOPE_SEPARATOR}{attr_id}")
         return sorted(exclude_fields)
 
     @classmethod

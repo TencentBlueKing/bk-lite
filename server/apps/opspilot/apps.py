@@ -11,6 +11,9 @@ class OpspilotConfig(AppConfig):
 
         load_wiki_budget_config(force_reload=True)
         import apps.opspilot.nats_api  # noqa
+
+        # ready 里导入。模块顶层会在应用就绪前拉起模型，注册装饰器也只能执行一次。
+        import apps.opspilot.nats_credential_refs  # noqa: F401
         import apps.opspilot.signals  # noqa: F401  # 注册信号处理器
         from apps.opspilot.memory.engines.local_engine import LocalMemoryEngine
         from apps.opspilot.memory.engines.registry import MemoryEngineRegistry

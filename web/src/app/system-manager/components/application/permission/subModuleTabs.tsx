@@ -25,7 +25,8 @@ const SubModuleTabs: React.FC<SubModuleTabsProps> = ({
   handleAllPermissionChange,
   handleSpecificDataChange,
   handleTableChange,
-  moduleTree
+  moduleTree,
+  readOnly = false,
 }) => {
   const [activeFirstLevel, setActiveFirstLevel] = useState<string>('');
   const [currentLeafNode, setCurrentLeafNode] = useState<string>('');
@@ -94,6 +95,7 @@ const SubModuleTabs: React.FC<SubModuleTabsProps> = ({
           handleAllPermissionChange={handleAllPermissionChange}
           handleSpecificDataChange={handleSpecificDataChange}
           handleTableChange={handleTableChange}
+          readOnly={readOnly}
         />
       ) : <div />
     }));
@@ -143,6 +145,7 @@ const SubModuleTabs: React.FC<SubModuleTabsProps> = ({
         handleAllPermissionChange={handleAllPermissionChange}
         handleSpecificDataChange={handleSpecificDataChange}
         handleTableChange={handleTableChange}
+        readOnly={readOnly}
       />
     );
   };

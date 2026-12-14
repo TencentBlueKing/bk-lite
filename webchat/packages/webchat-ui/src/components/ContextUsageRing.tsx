@@ -159,11 +159,12 @@ function UsagePopoverBody({ usage }: { usage: LlmContextUsage | null }) {
   );
 }
 
-export default function ContextUsageRing({ usage }: { usage: LlmContextUsage | null }) {
+export default function ContextUsageRing({ usage, compact }: { usage: LlmContextUsage | null; compact?: boolean }) {
   const t = useTranslator();
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const percent = usage ? contextUsagePercent(usage) : 0;
+  const label = t('context.title', '上下文用量');
 
   useEffect(() => {
     if (!open) {
@@ -179,17 +180,18 @@ export default function ContextUsageRing({ usage }: { usage: LlmContextUsage | n
   }, [open]);
 
   return (
-    <div ref={rootRef} className="relative">
+    <div ref={rootRef} className="relative shrink-0">
       <button
         type="button"
         className="inline-flex h-8 items-center gap-1.5 rounded px-1.5 text-xs"
         style={{ color: WC.inkSoft }}
-        title={t('context.title', '上下文用量')}
-        aria-label={`${percent}% ${t('context.title', '上下文用量')}`}
+        title={label}
+        aria-label={label}
+        aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
       >
         <UsageRingGlyph percent={percent} />
-        <span>{percent}%</span>
+        {!compact && <span>{label}</span>}
       </button>
       {open ? (
         <div

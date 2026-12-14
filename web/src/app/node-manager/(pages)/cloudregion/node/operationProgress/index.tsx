@@ -50,15 +50,19 @@ import {
   mergeCollectorRetryRows,
   readCollectorRetryTaskId
 } from './collectorRetryTaskState';
+import { collectorOperationRequest } from '@/app/node-manager/utils/collectorConfig';
 
 // 操作类型
 export type OperationType =
   | 'installController'
   | 'uninstallController'
   | 'installCollector'
-  | 'startCollector'
-  | 'restartCollector'
-  | 'stopCollector';
+  | 'startProcess'
+  | 'pauseProcess'
+  | 'restartProcess'
+  | 'startComponent'
+  | 'stopComponent'
+  | 'uninstallCollector';
 
 // 文案配置
 export interface OperationTextConfig {
@@ -143,6 +147,7 @@ const OperationProgress: React.FC<OperationProgressProps> = ({
     getCollectorNodes,
     getCollectorOperationNodes,
     installCollector,
+    uninstallCollector,
     batchOperationCollector
   } = useNodeManagerApi();
   const { getManualInstallStatus, getInstallCommand } = useControllerApi();
@@ -276,23 +281,41 @@ const OperationProgress: React.FC<OperationProgressProps> = ({
         timeout: t('node-manager.cloudregion.node.installTimeout'),
         running: t('node-manager.cloudregion.node.remoteInstalling')
       },
-      startCollector: {
+      startProcess: {
         success: t('node-manager.cloudregion.node.startSuccess'),
         error: t('node-manager.cloudregion.node.startError'),
         timeout: t('node-manager.cloudregion.node.startTimeout'),
         running: t('node-manager.cloudregion.node.starting')
       },
-      stopCollector: {
+      startComponent: {
+        success: t('node-manager.cloudregion.node.startSuccess'),
+        error: t('node-manager.cloudregion.node.startError'),
+        timeout: t('node-manager.cloudregion.node.startTimeout'),
+        running: t('node-manager.cloudregion.node.starting')
+      },
+      pauseProcess: {
         success: t('node-manager.cloudregion.node.stopSuccess'),
         error: t('node-manager.cloudregion.node.stopError'),
         timeout: t('node-manager.cloudregion.node.stopTimeout'),
         running: t('node-manager.cloudregion.node.stopping')
       },
-      restartCollector: {
+      stopComponent: {
+        success: t('node-manager.cloudregion.node.stopSuccess'),
+        error: t('node-manager.cloudregion.node.stopError'),
+        timeout: t('node-manager.cloudregion.node.stopTimeout'),
+        running: t('node-manager.cloudregion.node.stopping')
+      },
+      restartProcess: {
         success: t('node-manager.cloudregion.node.restartSuccess'),
         error: t('node-manager.cloudregion.node.restartError'),
         timeout: t('node-manager.cloudregion.node.restartTimeout'),
         running: t('node-manager.cloudregion.node.restarting')
+      },
+      uninstallCollector: {
+        success: t('node-manager.cloudregion.node.successUninstall'),
+        error: t('node-manager.cloudregion.node.failUninstall'),
+        timeout: t('node-manager.cloudregion.node.uninstallTimeout'),
+        running: t('node-manager.cloudregion.node.uninstalling')
       }
     };
     return textMap[operationType];
@@ -792,18 +815,20 @@ const OperationProgress: React.FC<OperationProgressProps> = ({
           current: paginationRef.current.current,
           pageSize: paginationRef.current.pageSize
         });
-        const response =
-          operationType === 'installCollector'
-            ? await getCollectorNodes({
-              taskId: taskIds,
-              page: pageQuery.page,
-              page_size: pageQuery.page_size
-            })
-            : await getCollectorOperationNodes({
-              taskId: taskIds,
-              page: pageQuery.page,
-              page_size: pageQuery.page_size
-            });
+        const usesCollectorTaskProgress =
+          operationType === 'installCollector' ||
+          operationType === 'uninstallCollector';
+        const response = usesCollectorTaskProgress
+          ? await getCollectorNodes({
+            taskId: taskIds,
+            page: pageQuery.page,
+            page_size: pageQuery.page_size
+          })
+          : await getCollectorOperationNodes({
+            taskId: taskIds,
+            page: pageQuery.page,
+            page_size: pageQuery.page_size
+          });
         if (!requestGuardRef.current.shouldContinue(currentGeneration)) {
           return;
         }
@@ -825,7 +850,8 @@ const OperationProgress: React.FC<OperationProgressProps> = ({
         );
         if (retryTaskIds.length > 0) {
           const fetchRetryNodes =
-            operationType === 'installCollector'
+            operationType === 'installCollector' ||
+            operationType === 'uninstallCollector'
               ? getCollectorNodes
               : getCollectorOperationNodes;
           for (const retryTaskId of retryTaskIds) {
@@ -975,21 +1001,38 @@ const OperationProgress: React.FC<OperationProgressProps> = ({
           'node-manager.cloudregion.node.confirmFinishInstallContent2'
         )
       },
-      startCollector: {
+      startProcess: {
         title: t('node-manager.cloudregion.node.confirmFinishStartTitle'),
         content1: t('node-manager.cloudregion.node.confirmFinishContent1'),
         content2: t('node-manager.cloudregion.node.confirmFinishStartContent2')
       },
-      stopCollector: {
+      startComponent: {
+        title: t('node-manager.cloudregion.node.confirmFinishStartTitle'),
+        content1: t('node-manager.cloudregion.node.confirmFinishContent1'),
+        content2: t('node-manager.cloudregion.node.confirmFinishStartContent2')
+      },
+      pauseProcess: {
         title: t('node-manager.cloudregion.node.confirmFinishStopTitle'),
         content1: t('node-manager.cloudregion.node.confirmFinishContent1'),
         content2: t('node-manager.cloudregion.node.confirmFinishStopContent2')
       },
-      restartCollector: {
+      stopComponent: {
+        title: t('node-manager.cloudregion.node.confirmFinishStopTitle'),
+        content1: t('node-manager.cloudregion.node.confirmFinishContent1'),
+        content2: t('node-manager.cloudregion.node.confirmFinishStopContent2')
+      },
+      restartProcess: {
         title: t('node-manager.cloudregion.node.confirmFinishRestartTitle'),
         content1: t('node-manager.cloudregion.node.confirmFinishContent1'),
         content2: t(
           'node-manager.cloudregion.node.confirmFinishRestartContent2'
+        )
+      },
+      uninstallCollector: {
+        title: t('node-manager.cloudregion.node.confirmFinishUninstallTitle'),
+        content1: t('node-manager.cloudregion.node.confirmFinishContent1'),
+        content2: t(
+          'node-manager.cloudregion.node.confirmFinishUninstallContent2'
         )
       }
     };
@@ -1094,6 +1137,19 @@ const OperationProgress: React.FC<OperationProgressProps> = ({
           nodes: [String(nodeId)]
         });
         rememberCollectorRetryTask(retryPayload);
+      } else if (operationType === 'uninstallCollector') {
+        if (!collectorId) {
+          notification.error({
+            message: t('node-manager.cloudregion.node.retry'),
+            description: 'Missing collector info'
+          });
+          return;
+        }
+        const retryPayload = await uninstallCollector({
+          collector_id: collectorId,
+          node_ids: [String(nodeId)]
+        });
+        rememberCollectorRetryTask(retryPayload);
       } else {
         // 启动/停止/重启组件重试
         if (!collectorId) {
@@ -1103,15 +1159,18 @@ const OperationProgress: React.FC<OperationProgressProps> = ({
           });
           return;
         }
-        const operationMap: Record<string, string> = {
-          startCollector: 'start',
-          stopCollector: 'stop',
-          restartCollector: 'restart'
-        };
+        const operation = collectorOperationRequest(operationType);
+        if (!operation) {
+          notification.error({
+            message: t('node-manager.cloudregion.node.retry'),
+            description: 'Missing collector operation'
+          });
+          return;
+        }
         const retryPayload = await batchOperationCollector({
           node_ids: [String(nodeId)],
           collector_id: collectorId,
-          operation: operationMap[operationType]
+          operation
         });
         rememberCollectorRetryTask(retryPayload);
       }
@@ -1187,8 +1246,9 @@ const OperationProgress: React.FC<OperationProgressProps> = ({
             }
           />
         )}
+        {/* 父级按内容撑高。带分页又不给 scroll.y 时，表格会锁成父级高度，父级再被撑高，右侧滚动条一直往下长。 */}
         <CustomTable
-          scroll={{ x: 'max-content' }}
+          scroll={{ x: 'max-content', y: 'auto' }}
           rowKey="id"
           loading={pageLoading}
           columns={columns}

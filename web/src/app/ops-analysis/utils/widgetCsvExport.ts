@@ -1,31 +1,44 @@
 import type { DatasourceItem, ResponseFieldDefinition } from '@/app/ops-analysis/types/dataSource';
 import type { TableColumnConfigItem, ValueConfig } from '@/app/ops-analysis/types/dashBoard';
 import { ChartDataTransformer } from '@/app/ops-analysis/utils/chartDataTransform';
-import { readDeclaredFields, resolveChartBinding } from '@/app/ops-analysis/utils/chartFieldContract';
-import {
-  hasExplicitLineBarMapping,
-  toLineBarFieldMapping,
-} from '@/app/ops-analysis/utils/lineBarFieldMapping';
+import { resolveChartBinding } from '@/app/ops-analysis/utils/chartFieldContract';
+import { toLineBarFieldMapping } from '@/app/ops-analysis/utils/lineBarFieldMapping';
+import { lineBarPointFormat, presentConfiguredLineBar } from '@/app/ops-analysis/utils/lineBarOverlay';
 import {
   formatVisibleChartValue,
   getLineBarYAxisName,
   hasValueFormatConfigured,
   resolveMultiValueRowDisplay,
+  type ChartValueFormatConfig,
 } from '@/app/ops-analysis/utils/chartValueFormat';
 import { isScreenChartThemeMode } from '@/app/ops-analysis/utils/chartTheme';
 import { buildCsvDocument, buildCsvFilename } from '@/app/ops-analysis/utils/csvDocument';
 import { validateMultiValueData } from '@/app/ops-analysis/utils/multiValueData';
 import { resolveRadarSeriesData } from '@/app/ops-analysis/utils/radarData';
 import { resolveTableCellPresentation } from '@/app/ops-analysis/utils/tableCellStyle';
-import { parseTableLikeData, resolveTableLikeColumns } from '@/app/ops-analysis/utils/tableLikeData';
-import { modelCellDisplayText, readModelColumnPayload } from '@/app/ops-analysis/utils/modelTableColumns';
+import {
+  readExplicitPageNumber,
+  supportsServerPagination,
+} from '@/app/ops-analysis/utils/tablePagination';
 import {
   applyTableQueryList,
   type TableQueryCondition,
 } from '@/app/ops-analysis/utils/tableQueryList';
 import { resolveTopNHeaderLabel } from '@/app/ops-analysis/components/widgets/comTopN';
-import { supportsServerPagination } from '@/app/ops-analysis/utils/tablePagination';
-import { buildTopNItems, unwrapTopNData } from '@/app/ops-analysis/utils/topNData';
+import { parseTableLikeData, resolveTableLikeColumns, isSelfPagedTablePayload } from '@/app/ops-analysis/utils/tableLikeData';
+import { buildTopNItems } from '@/app/ops-analysis/utils/topNData';
+import {
+  CHART_DISPLAY_I18N,
+  collectRawDimensionValues,
+  presentPie,
+  presentRanking,
+  readChartDisplay,
+} from '@/app/ops-analysis/utils/chartDisplay';
+import {
+  buildComposedLineBarCsv,
+  isComposedLineBarRuntimeData,
+} from '@/app/ops-analysis/composedLineBar/option';
+import { parseComposedLineBarConfig } from '@/app/ops-analysis/composedLineBar/config';
 
 /**
  * 非 NATS 取数把 page_size 钳到 1000（`_normalize_preview_limit`）。
@@ -42,6 +55,7 @@ const CSV_EXPORT_CHART_TYPES = new Set([
   'topN',
   'radar',
   'multiValue',
+  'composedLineBar',
 ]);
 
 export const supportsWidgetCsvExport = (chartType?: string): boolean =>
@@ -62,6 +76,7 @@ export interface WidgetCsvLabels {
   indicator: string;
   name: string;
   seriesValue: string;
+  other: string;
 }
 
 type Translate = (id: string) => string;
@@ -73,6 +88,7 @@ export const buildWidgetCsvLabels = (t: Translate): WidgetCsvLabels => ({
   indicator: t('dashboard.csvIndicator'),
   name: t('dashboard.csvName'),
   seriesValue: t('topology.treeValueTitle'),
+  other: t(CHART_DISPLAY_I18N.other),
 });
 
 export interface CsvTable {
@@ -85,6 +101,8 @@ export interface WidgetCsvExportRuntime {
   rawData: unknown;
   config?: ValueConfig;
   dataSource?: DatasourceItem;
+  /** 合成图两路各自的字段标题。缺省时两路都用 dataSource.field_schema。 */
+  sourceSchemas?: [ResponseFieldDefinition[] | undefined, ResponseFieldDefinition[] | undefined];
   tableQueryParams?: Record<string, unknown>;
   requestParams?: Record<string, unknown> | null;
   loading?: boolean;
@@ -149,56 +167,18 @@ const fieldDisplayName = (
   return title || trimmed;
 };
 
-const appendUnit = (label: string, config?: ValueConfig): string => {
+const appendUnit = (label: string, config?: ChartValueFormatConfig): string => {
   const suffix = getLineBarYAxisName(config);
   if (!suffix || !label || label.includes(suffix)) return label;
   return `${label} (${suffix})`;
 };
 
-const formatChartCell = (value: unknown, config?: ValueConfig): string => {
+const formatChartCell = (value: unknown, config?: ChartValueFormatConfig): string => {
   if (value == null || value === '') return '';
   if (typeof value === 'number' || typeof value === 'string') {
     return formatVisibleChartValue(value, config);
   }
   return String(value);
-};
-
-const collectRawDimensionValues = (rawData: unknown, config?: ValueConfig): unknown[] => {
-  const dimensionField = config?.dimensionField?.trim() || '';
-  if (hasExplicitLineBarMapping(config)) {
-    return unwrapTopNData(rawData).map((row) => {
-      if (!row || typeof row !== 'object' || Array.isArray(row)) return undefined;
-      return (row as Record<string, unknown>)[dimensionField];
-    });
-  }
-
-  if (Array.isArray(rawData)) {
-    if (rawData.length === 0) return [];
-    const first = rawData[0];
-    if (Array.isArray(first)) {
-      return rawData.map((item) => (Array.isArray(item) ? item[0] : undefined));
-    }
-    if (first && typeof first === 'object' && 'name' in (first as Record<string, unknown>)) {
-      return rawData.map((item) => (item as { name?: unknown }).name);
-    }
-    return [];
-  }
-
-  if (rawData && typeof rawData === 'object') {
-    const values: unknown[] = [];
-    Object.values(rawData as Record<string, unknown>).forEach((series) => {
-      if (!Array.isArray(series)) return;
-      series.forEach((item) => {
-        if (Array.isArray(item)) values.push(item[0]);
-        else if (item && typeof item === 'object' && 'name' in (item as Record<string, unknown>)) {
-          values.push((item as { name?: unknown }).name);
-        }
-      });
-    });
-    return values;
-  }
-
-  return [];
 };
 
 const lineDimensionHeader = (
@@ -220,21 +200,42 @@ export const buildLineBarCsvTable = (
   config: ValueConfig | undefined,
   labels: WidgetCsvLabels,
   schema?: ResponseFieldDefinition[],
+  chartType?: string,
 ): CsvTable => {
-  const chart = ChartDataTransformer.transformToLineBarData(
+  const mapping = toLineBarFieldMapping(config, schema);
+  const transformed = ChartDataTransformer.transformToLineBarData(rawData, mapping);
+  const resolvedChartType = chartType ?? config?.chartType;
+  const chart = resolvedChartType === 'bar' || resolvedChartType === 'line'
+    ? presentConfiguredLineBar(transformed, { ...config, chartType: resolvedChartType }, {
+      rawData,
+      mapping,
+      otherName: labels.other,
+      chartType: resolvedChartType,
+    })
+    : transformed;
+  const dimensionLabel = lineDimensionHeader(
     rawData,
-    toLineBarFieldMapping(config, schema),
+    { ...config, dimensionField: mapping.dimensionField },
+    labels,
+    schema,
   );
-  const dimensionLabel = lineDimensionHeader(rawData, config, labels, schema);
+  const seriesFormat = (series: { overlay?: true }) => lineBarPointFormat(config, series);
   if (chart.series?.length) {
+    const seen = new Map<string, number>();
+    const headers = chart.series.map((series) => {
+      const header = appendUnit(series.name || labels.seriesValue, seriesFormat(series));
+      const count = (seen.get(header) ?? 0) + 1;
+      seen.set(header, count);
+      return count === 1 ? header : `${header} ${count}`;
+    });
     return {
       headers: [
         dimensionLabel,
-        ...chart.series.map((series) => appendUnit(series.name || labels.seriesValue, config)),
+        ...headers,
       ],
       rows: chart.categories.map((category, index) => [
         category,
-        ...chart.series!.map((series) => formatChartCell(series.data[index], config)),
+        ...chart.series!.map((series) => formatChartCell(series.data[index], seriesFormat(series))),
       ]),
     };
   }
@@ -254,24 +255,7 @@ export const buildLineBarCsvTable = (
 
 const schemaWithResultTitles = (
   schema: ResponseFieldDefinition[] | undefined,
-  rawData: unknown,
-): ResponseFieldDefinition[] => {
-  const merged = [...(schema || [])];
-  (readDeclaredFields(rawData) || []).forEach((field) => {
-    const index = merged.findIndex((item) => item.key === field.key);
-    const next = {
-      key: field.key,
-      title: field.title || field.key,
-      value_type: (field.value_type as ResponseFieldDefinition['value_type']) || 'string',
-    };
-    if (index >= 0) {
-      merged[index] = { ...merged[index], title: field.title || merged[index].title };
-      return;
-    }
-    merged.push(next);
-  });
-  return merged;
-};
+): ResponseFieldDefinition[] => schema || [];
 
 export const buildPieCsvTable = (
   rawData: unknown,
@@ -283,12 +267,16 @@ export const buildPieCsvTable = (
     dimensionField: config?.dimensionField,
     valueField: config?.valueField,
   });
-  const slices = ChartDataTransformer.transformToPieData(rawData, {
-    dimensionField: config?.dimensionField,
-    valueField: config?.valueField,
-    pieScalarFields: config?.pieScalarFields,
-  });
-  const titles = schemaWithResultTitles(schema, rawData);
+  const slices = presentPie(
+    ChartDataTransformer.transformToPieData(rawData, {
+      dimensionField: config?.dimensionField,
+      valueField: config?.valueField,
+      pieScalarFields: config?.pieScalarFields,
+    }),
+    readChartDisplay(config),
+    labels.other,
+  );
+  const titles = schemaWithResultTitles(schema);
   const dimensionKey = config?.dimensionField || binding.dimensionField;
   const valueKey = config?.valueField || binding.measureField;
   return {
@@ -314,9 +302,12 @@ export const buildTopNCsvTable = (
       || labels.value,
     config,
   );
-  const items = buildTopNItems(rawData, config?.topNLabelField, config?.topNValueField, {
-    scalarFields: config?.topNScalarFields,
-  });
+  const items = presentRanking(
+    buildTopNItems(rawData, config?.topNLabelField, config?.topNValueField, {
+      scalarFields: config?.topNScalarFields,
+    }),
+    readChartDisplay(config),
+  );
   return {
     headers: [labelHeader, valueHeader],
     rows: items.map((item) => [item.name, formatChartCell(item.value, config)]),
@@ -369,7 +360,6 @@ const exportColumns = (
   config: ValueConfig | undefined,
   dataSource: DatasourceItem | undefined,
   rows: Record<string, unknown>[],
-  rawData?: unknown,
 ): TableColumnConfigItem[] => {
   if (chartType === 'eventTable') {
     return (config?.tableConfig?.columns || [])
@@ -379,10 +369,7 @@ const exportColumns = (
 
   return resolveTableLikeColumns({
     configuredColumns: config?.tableConfig?.columns,
-    columnModelKey: config?.tableConfig?.columnModelKey,
-    modelColumns: readModelColumnPayload(rawData),
     schemaFields: dataSource?.field_schema,
-    queryObject: rawData && typeof rawData === 'object' ? (rawData as { query_object?: unknown }).query_object : undefined,
     rows,
   }).filter((column) => column.visible && column.columnType !== 'actions');
 };
@@ -392,15 +379,11 @@ const formatTableExportCell = (
   raw: unknown,
   column: TableColumnConfigItem,
   config?: ValueConfig,
-  row?: Record<string, unknown>,
 ): string => {
   if (chartType === 'eventTable') {
     if (raw == null) return '-';
     return String(raw);
   }
-
-  const modelText = modelCellDisplayText(raw, column, row);
-  if (modelText !== null) return modelText;
 
   const presentation = resolveTableCellPresentation(raw, column);
   if (
@@ -423,14 +406,13 @@ export const buildTableCsvTable = (
   rows: Record<string, unknown>[],
   config: ValueConfig | undefined,
   dataSource: DatasourceItem | undefined,
-  rawData?: unknown,
 ): CsvTable & { unconfigured: boolean } => {
-  const columns = exportColumns(chartType, config, dataSource, rows, rawData);
+  const columns = exportColumns(chartType, config, dataSource, rows);
   return {
     unconfigured: chartType === 'eventTable' && columns.length === 0,
     headers: columns.map((column) => column.title || column.key),
     rows: rows.map((row) => columns.map((column) => (
-      formatTableExportCell(chartType, row[column.key], column, config, row)
+      formatTableExportCell(chartType, row[column.key], column, config)
     ))),
   };
 };
@@ -585,9 +567,30 @@ const buildChartTable = (
 ): CsvTable => {
   const schema = runtime.dataSource?.field_schema;
   switch (runtime.chartType) {
+    case 'composedLineBar': {
+      const parsed = parseComposedLineBarConfig(runtime.config);
+      if (!parsed || !isComposedLineBarRuntimeData(runtime.rawData)) {
+        return { headers: [], rows: [] };
+      }
+      return buildComposedLineBarCsv({
+        config: parsed,
+        payloads: runtime.rawData.payloads,
+        palette: [],
+        singleSeriesName: labels.seriesValue,
+        otherName: labels.other,
+        labels: { dimension: labels.dimension, time: labels.time },
+        schemas: runtime.sourceSchemas ?? [schema, schema],
+      }) ?? { headers: [], rows: [] };
+    }
     case 'line':
     case 'bar':
-      return buildLineBarCsvTable(runtime.rawData, runtime.config, labels, schema);
+      return buildLineBarCsvTable(
+        runtime.rawData,
+        runtime.config,
+        labels,
+        schema,
+        runtime.chartType,
+      );
     case 'pie':
       return buildPieCsvTable(runtime.rawData, runtime.config, labels, schema);
     case 'topN':
@@ -666,12 +669,17 @@ export const createWidgetCsvExport = async (
         runtime.config,
         runtime.dataSource,
         [],
-        runtime.rawData,
       );
       if (runtime.chartType === 'eventTable' && previewColumns.length === 0) {
         return { kind: 'unconfigured' };
       }
-      const supportsPagination = supportsServerPagination(runtime.dataSource?.params);
+      const declaredPagination = supportsServerPagination(runtime.dataSource?.params);
+      const sentPage = readExplicitPageNumber(runtime.requestParams?.page);
+      const sentPageSize = readExplicitPageNumber(runtime.requestParams?.page_size);
+      const supportsPagination = declaredPagination && (
+        (sentPage !== undefined && sentPageSize !== undefined)
+        || isSelfPagedTablePayload(runtime.rawData)
+      );
       const loaded = await loadTableExportRows({
         rawData: runtime.rawData,
         supportsPagination,
@@ -697,7 +705,6 @@ export const createWidgetCsvExport = async (
         loaded.rows,
         runtime.config,
         runtime.dataSource,
-        runtime.rawData,
       );
       if (built.unconfigured) return { kind: 'unconfigured' };
       table = built;

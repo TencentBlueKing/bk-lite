@@ -15,6 +15,7 @@ from asgiref.sync import sync_to_async
 from apps.core.logger import opspilot_logger as logger
 from apps.opspilot.metis.llm.chain.entity import is_ephemeral_agui_custom_event
 from apps.opspilot.metis.llm.common.llm_error_diagnostics import (
+    append_exception_content,
     classify_llm_error,
     format_llm_failure_log,
     localized_llm_user_message,
@@ -24,6 +25,7 @@ from apps.opspilot.metis.llm.common.token_usage import TokenUsageAccumulator
 from apps.opspilot.models import LLMModel, SkillRequestLog
 from apps.opspilot.services.chat_service import chat_service
 from apps.opspilot.services.conversation_skill_package import try_commit_conversation_skill_package
+from apps.opspilot.services.skill_channel_tool_organization import OrganizationChoiceRequired
 from apps.opspilot.services.wiki.active_generation_query_service import ActiveGenerationReadError
 from apps.opspilot.services.wiki.wiki_budget_service import WikiBudgetExceeded
 from apps.opspilot.utils.agent_factory import create_agent_instance
@@ -442,15 +444,35 @@ async def _generate_agui_stream(params, skill_name, skill_type, show_think, fina
     try:
         logger.info(f"[AGUI Chat] 开始异步流处理 - skill_name: {skill_name}, skill_type: {skill_type}, show_think: {show_think}")
         direct_reply = await sync_to_async(try_commit_conversation_skill_package, thread_sensitive=True)(params)
+        choice_event = None
+        catalog_event = None
+        if isinstance(direct_reply, dict):
+            choice_event = direct_reply.get("choice")
+            catalog_event = direct_reply.get("catalog")
+            direct_reply = str(direct_reply.get("reply") or "")
         if direct_reply:
             message_id = uuid.uuid4().hex
+            run_id = uuid.uuid4().hex
+            thread_id = str(params.get("thread_id") or params.get("skill_session_id") or params.get("session_id") or message_id)
             now = int(time.time() * 1000)
-            for event_type, extra in (
-                ("TEXT_MESSAGE_START", {}),
-                ("TEXT_MESSAGE_CONTENT", {"delta": direct_reply}),
-                ("TEXT_MESSAGE_END", {}),
-            ):
-                yield _build_sse_line({"type": event_type, "message_id": message_id, "timestamp": now, **extra})
+            # 页面把没有 RUN_FINISHED 的流结束当成断线。确认和放弃都不进模型，也要按正常一轮收尾。
+            events = [
+                {"type": "RUN_STARTED", "threadId": thread_id, "runId": run_id, "timestamp": now},
+            ]
+            if isinstance(catalog_event, dict):
+                events.append({"type": "CUSTOM", "name": "skill_package_catalog_changed", "value": catalog_event, "timestamp": now})
+            events.extend(
+                (
+                    {"type": "TEXT_MESSAGE_START", "message_id": message_id, "timestamp": now},
+                    {"type": "TEXT_MESSAGE_CONTENT", "message_id": message_id, "delta": direct_reply, "timestamp": now},
+                    {"type": "TEXT_MESSAGE_END", "message_id": message_id, "timestamp": now},
+                )
+            )
+            if isinstance(choice_event, dict):
+                events.append({"type": "CUSTOM", "name": "user_choice_request", "value": choice_event, "timestamp": now})
+            events.append({"type": "RUN_FINISHED", "threadId": thread_id, "runId": run_id, "timestamp": now})
+            for event in events:
+                yield _build_sse_line(event)
             return
         # F044: 把取模型 / 格式化参数 / 创建 Agent 实例（构造 request/graph）的同步前置工作
         # 移入生成器内执行，经 sync_to_async 调用，避免在首个 flush 前阻塞请求线程，改善 TTFB。
@@ -534,6 +556,8 @@ async def _generate_agui_stream(params, skill_name, skill_type, show_think, fina
 
             threading.Thread(target=log_in_background, daemon=True).start()
 
+    except OrganizationChoiceRequired:
+        raise
     except (WikiBudgetExceeded, ActiveGenerationReadError) as e:
         logger.warning(
             "[AGUI Chat] Wiki request rejected: code=%s details=%s",
@@ -563,13 +587,16 @@ async def _generate_agui_stream(params, skill_name, skill_type, show_think, fina
             ),
             exc_info=True,
         )
-        shown = localized_llm_user_message(
-            classification,
-            (kwargs or {}).get("locale") or (params or {}).get("locale"),
+        shown = append_exception_content(
+            localized_llm_user_message(
+                classification,
+                (kwargs or {}).get("locale") or (params or {}).get("locale"),
+            ),
+            e,
         )
         error_data = {
             "type": "ERROR",
-            "error": f"{shown}: {classification['detail']}"[:1000],
+            "error": shown[:1000],
             "error_code": classification["code"],
             "timestamp": int(time.time() * 1000),
         }
@@ -680,6 +707,7 @@ def stream_agui_chat(params, skill_name, kwargs, current_ip, user_message, skill
     # 已下沉到生成器内（F044）。
     show_think = params.get("show_think", False)  # 使用 get 而不是 pop，保留值给 format_chat_server_kwargs
     skill_type = params.get("skill_type")
+    params["choice_reply_text"] = user_message
     params.pop("group", 0)
     # thread_id belongs to the conversation; a stop signal must target only this run.
     # Preserve caller-owned execution IDs (e.g. workflow runs), otherwise allocate a fresh one.

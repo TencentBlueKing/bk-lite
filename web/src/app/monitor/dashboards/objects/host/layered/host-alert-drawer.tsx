@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { Drawer } from 'antd';
 import { CheckOutlined } from '@ant-design/icons';
@@ -12,13 +12,18 @@ import { formatRelativeTime } from '@/utils/relativeTime';
 import {
   HOST_ALERT_PAGE_SIZE,
   activeHostAlertParams,
+  buildHostAlertCenterHref,
+  alertFirstSeenClock,
+  hostAlertRecoveryLabel,
   isCanceledRequest,
   mergeHostAlerts,
   normalizeHostAlerts,
   readAlertCount,
   sortHostAlerts,
+  type HostAlertQueryOptions,
   type HostAlertRecord
 } from './host-alert-list';
+import type { AlertCreatedWindow } from '@/app/monitor/utils/alertCreatedRange';
 
 const DRAWER_WIDTH = 440;
 const SKELETON_ROWS = 3;
@@ -40,6 +45,10 @@ interface HostAlertDrawerProps {
   footerHint?: string;
   emptyCopy?: string;
   emptyHint?: string;
+  /** 与概览同一创建时间窗。不传时查询不带时间。 */
+  timeRange?: AlertCreatedWindow | null;
+  /** 为 true 时状态不限，并为每条告警标未恢复 / 已恢复。 */
+  allStatuses?: boolean;
 }
 
 const levelColor = (level: string) => {
@@ -56,16 +65,6 @@ const tonePaint = (level: string) => {
   };
 };
 
-const clockOf = (
-  value: string | null | undefined,
-  format: (iso: string, pattern: string) => string
-) => {
-  if (!value || !Number.isFinite(Date.parse(value))) return '';
-  const formatted = format(value, 'HH:mm');
-  if (!formatted || formatted === 'Invalid Date') return '';
-  return formatted;
-};
-
 export default function HostAlertDrawer({
   open,
   refreshKey,
@@ -77,7 +76,9 @@ export default function HostAlertDrawer({
   title = '本机告警',
   footerHint = '仅显示本机活跃告警',
   emptyCopy = EMPTY_COPY,
-  emptyHint = EMPTY_HINT
+  emptyHint = EMPTY_HINT,
+  timeRange = null,
+  allStatuses = false
 }: HostAlertDrawerProps) {
   const { getMonitorAlert } = useMonitorApi();
   const levelList = useLevelList();
@@ -95,7 +96,16 @@ export default function HostAlertDrawer({
   const [exhausted, setExhausted] = useState(false);
   const [expandedId, setExpandedId] = useState<string>('');
   const [settledSession, setSettledSession] = useState('');
-  const session = `${refreshKey}:${attempt}:${instanceId || ''}`;
+  const rangeStart = timeRange?.startMs;
+  const rangeEnd = timeRange?.endMs;
+  const alertWindow = useMemo<AlertCreatedWindow | null>(() => (
+    rangeStart != null && rangeEnd != null ? { startMs: rangeStart, endMs: rangeEnd } : null
+  ), [rangeEnd, rangeStart]);
+  const listQuery = useMemo<HostAlertQueryOptions>(() => ({
+    window: alertWindow,
+    allStatuses
+  }), [alertWindow, allStatuses]);
+  const session = `${refreshKey}:${attempt}:${instanceId || ''}:${rangeStart ?? ''}:${rangeEnd ?? ''}:${allStatuses ? 1 : 0}`;
   const loading = open && settledSession !== session;
 
   onCountRef.current = onCount;
@@ -120,7 +130,7 @@ export default function HostAlertDrawer({
     setExpandedId('');
     setMorePhase('idle');
     setExhausted(false);
-    getMonitorAlert(activeHostAlertParams(instance, 1, HOST_ALERT_PAGE_SIZE), {
+    getMonitorAlert(activeHostAlertParams(instance, 1, HOST_ALERT_PAGE_SIZE, listQuery), {
       signal: controller.signal
     })
       .then((data) => {
@@ -143,7 +153,7 @@ export default function HostAlertDrawer({
       active = false;
       controller.abort();
     };
-  }, [getMonitorAlert, instanceId, open, session]);
+  }, [getMonitorAlert, instanceId, listQuery, open, session]);
 
   useEffect(() => {
     if (!open || !focusAlertId || loading) return;
@@ -164,7 +174,7 @@ export default function HostAlertDrawer({
     if (!instance || morePhase === 'loading') return;
     setMorePhase('loading');
     try {
-      const data = await getMonitorAlert(activeHostAlertParams(instance, page + 1, HOST_ALERT_PAGE_SIZE));
+      const data = await getMonitorAlert(activeHostAlertParams(instance, page + 1, HOST_ALERT_PAGE_SIZE, listQuery));
       const incoming = normalizeHostAlerts(data?.results);
       if (!incoming.length) {
         setExhausted(true);
@@ -191,13 +201,7 @@ export default function HostAlertDrawer({
     ? String(monitorObjectId)
     : '';
   const instanceFilter = String(instanceId || '').trim();
-  const alertCenterParams = new URLSearchParams();
-  if (objectId) alertCenterParams.set('objId', objectId);
-  if (instanceFilter) alertCenterParams.set('instanceId', instanceFilter);
-  const alertQuery = alertCenterParams.toString();
-  const alertCenterHref = alertQuery
-    ? `/monitor/event/alert?${alertQuery}`
-    : '/monitor/event/alert';
+  const alertCenterHref = buildHostAlertCenterHref(objectId, instanceFilter, alertWindow);
   const absolute = (value?: string | null) => {
     if (!value) return '—';
     return convertToLocalizedTime(value) || '—';
@@ -386,12 +390,14 @@ export default function HostAlertDrawer({
                 const title = row.content.trim() || '—';
                 const relative = formatRelativeTime(row.updated_at || row.created_at || row.start_event_time) || '—';
                 const strategy = row.policy?.name?.trim() || '';
-                const statusLabel = (stateMap as Record<string, string>)[row.status] || '';
+                const recoveryLabel = allStatuses ? hostAlertRecoveryLabel(row.status) : '';
+                const statusLabel = recoveryLabel || (stateMap as Record<string, string>)[row.status] || '';
                 const levelLabel = row.level
                   ? (levelList.some((item) => item.value === row.level) ? levelName(row.level) : '提示')
                   : '—';
-                const firstClock = clockOf(
+                const firstClock = alertFirstSeenClock(
                   row.start_event_time || row.created_at,
+                  new Date(),
                   convertToLocalizedTime
                 );
                 const meta = firstClock ? `首次 ${firstClock}` : strategy;
@@ -430,7 +436,14 @@ export default function HostAlertDrawer({
                             {levelLabel}
                           </span>
                           {statusLabel ? (
-                            <span className="inline-flex h-5 items-center rounded bg-[color-mix(in_srgb,var(--color-primary)_12%,var(--color-bg))] px-[7px] text-[11px] font-medium leading-none text-[var(--color-primary)]">
+                            <span
+                              data-host-alert-status={statusLabel}
+                              className={`inline-flex h-5 items-center rounded px-[7px] text-[11px] font-medium leading-none ${
+                                recoveryLabel === '已恢复'
+                                  ? 'bg-[color-mix(in_srgb,var(--color-success)_14%,var(--color-bg))] text-[var(--color-success)]'
+                                  : 'bg-[color-mix(in_srgb,var(--color-primary)_12%,var(--color-bg))] text-[var(--color-primary)]'
+                              }`}
+                            >
                               {statusLabel}
                             </span>
                           ) : null}

@@ -14,6 +14,7 @@ import {
 import { isSceneWidgetType } from '@/app/ops-analysis/types/sceneWidgetCapability';
 import { resolveApplication3DWallConfig } from '@/app/ops-analysis/utils/application3DWallConfig';
 import { hydrateRoom3DConfig } from '@/app/ops-analysis/utils/room3DConfig';
+import { parseComposedLineBarConfig } from '@/app/ops-analysis/composedLineBar/config';
 import type { OpsAnalysisWidgetSurface } from '@/app/ops-analysis/utils/chartTypeSurface';
 import { canEnableCompare } from '@/app/ops-analysis/utils/compareQuery';
 import {
@@ -27,8 +28,16 @@ import {
   getFilterDefinitionId,
 } from '@/app/ops-analysis/utils/widgetDataTransform';
 import { readWidgetInteraction } from '@/app/ops-analysis/utils/interactionLink';
-import { normalizeLineBarFieldList } from '@/app/ops-analysis/utils/lineBarFieldMapping';
+import {
+  defaultDisplayFields,
+  normalizeLineBarFieldList,
+} from '@/app/ops-analysis/utils/lineBarFieldMapping';
 import { readSingleValueStyle } from '@/app/ops-analysis/utils/singleValueStyle';
+import {
+  DEFAULT_SCROLL_SECONDS,
+  readChartDisplay,
+  referenceLineColor,
+} from '@/app/ops-analysis/utils/chartDisplay';
 import type { WidgetConfigFormValues } from './submitConfig';
 
 export const NETWORK_STATUS_TOPOLOGY = 'networkStatusTopology';
@@ -113,6 +122,7 @@ export const buildDataFetchSignature = (
   return JSON.stringify({
     dataSource: config.dataSource,
     chartType: config.chartType,
+    sources: config.chartType === 'composedLineBar' ? config.sources : undefined,
     sceneWidgetType: config.sceneWidgetType,
     compare: Boolean(config.compare),
     compareMode: config.compareMode,
@@ -132,6 +142,55 @@ export const buildDataFetchSignature = (
       : undefined,
   });
 };
+
+const isRecord = (value: unknown): value is Record<string, unknown> => (
+  Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+);
+
+/**
+ * validateFields 只交回注册过的表单项。合成图的位置尺寸和 chartType
+ * 在表单仓库里，确定和预览都要先并回来再组装。
+ */
+export function completeComposedDraft(
+  values: WidgetConfigFormValues,
+  activeChartType: string,
+  stored?: {
+    sources?: unknown;
+  },
+): WidgetConfigFormValues {
+  if (activeChartType !== 'composedLineBar' && values.chartType !== 'composedLineBar') {
+    return values;
+  }
+  const incoming = Array.isArray(values.sources) ? values.sources : [];
+  const storedSources = Array.isArray(stored?.sources) ? stored.sources : [];
+  const count = Math.max(incoming.length, storedSources.length, 2);
+  const sources = Array.from({ length: count }, (_, index) => ({
+    ...(isRecord(storedSources[index]) ? storedSources[index] : {}),
+    ...(isRecord(incoming[index]) ? incoming[index] : {}),
+  }));
+  return {
+    ...values,
+    chartType: 'composedLineBar',
+    sources,
+  };
+}
+
+/** 表单里的 params 对象写成提交用的 dataSourceParams 数组。 */
+export function rewriteComposedSourceParams(
+  source: Record<string, unknown>,
+  resolveParams: (dataSource: unknown, formParams: Record<string, unknown>) => unknown,
+): Record<string, unknown> {
+  const formParams = source.params && typeof source.params === 'object' && !Array.isArray(source.params)
+    ? source.params as Record<string, unknown>
+    : undefined;
+  const resolved = formParams ? resolveParams(source.dataSource, formParams) : undefined;
+  const processed = formParams
+    ? (resolved ?? Object.entries(formParams).map(([name, value]) => ({ name, value })))
+    : source.dataSourceParams;
+  const rest = { ...source };
+  delete rest.params;
+  return processed ? { ...rest, dataSourceParams: processed } : rest;
+}
 
 export const computePreviewDefinitions = (
   existingDefinitions: UnifiedFilterDefinition[],
@@ -196,13 +255,17 @@ function buildClearedChartDependentFormFields() {
     selectedFields: [] as string[],
     topNLabelField: undefined,
     topNValueField: undefined,
-    topNScalarFields: [] as Array<{ field?: string; label?: string }>,
-    barMode: undefined,
-    barMax: undefined,
     dimensionField: undefined,
     valueField: undefined,
     valueFields: [] as string[],
     seriesField: undefined,
+    overlayFields: [] as string[],
+    overlaySeriesField: undefined,
+    overlayRightAxis: false,
+    overlayUnit: undefined,
+    overlayUnitId: undefined,
+    overlayConversionFactor: undefined,
+    overlayDecimalPlaces: undefined,
     multiValueLabelField: undefined,
     multiValueValueField: undefined,
     nodeGraphIdentityMode: 'ip' as const,
@@ -232,6 +295,14 @@ function buildClearedChartDependentFormFields() {
     },
     compare: false,
     compareMode: 'percent' as const,
+    scalarCalcMethod: undefined,
+    scalarCalcTimeField: undefined,
+    displayLimit: undefined,
+    sortByValue: false,
+    stackBars: false,
+    autoScroll: false,
+    scrollSeconds: DEFAULT_SCROLL_SECONDS,
+    referenceLines: [] as Array<{ name?: string; value?: number | null; color?: string }>,
   };
 }
 
@@ -280,9 +351,14 @@ export function buildDatasourceSwitchResetValues(options: {
   chartType: string;
   params: Record<string, any>;
   surface?: OpsAnalysisWidgetSurface;
+  fieldSchema?: Array<{ key?: string; value_type?: string }>;
 }) {
+  const displayFields = options.chartType === 'single' || options.chartType === 'gauge'
+    ? defaultDisplayFields(options.fieldSchema)
+    : [];
   return {
     ...buildClearedChartDependentFormFields(),
+    ...(displayFields.length > 0 ? { selectedFields: displayFields } : {}),
     dataSource: options.dataSourceId,
     chartType: options.chartType,
     appearance:
@@ -341,6 +417,16 @@ export function applyOpenedValueConfigToFormValues(
   valueConfig: ValueConfig | undefined,
   targetDataSource: DatasourceItem | undefined,
 ): WidgetConfigFormValues {
+  const composed = parseComposedLineBarConfig(valueConfig);
+  if (composed) {
+    formValues.sources = composed.sources.map((source) => {
+      const params: Record<string, unknown> = {};
+      (source.dataSourceParams || []).forEach((param) => {
+        if (param?.name) params[param.name] = param.value;
+      });
+      return { ...source, params };
+    });
+  }
   if (valueConfig?.selectedFields) {
     formValues.selectedFields = valueConfig.selectedFields;
   } else {
@@ -352,19 +438,14 @@ export function applyOpenedValueConfigToFormValues(
   } else {
     formValues.descriptionField = undefined;
   }
+  formValues.scalarCalcMethod = valueConfig?.scalarCalc?.method;
+  formValues.scalarCalcTimeField = valueConfig?.scalarCalc?.timeField;
 
   if (valueConfig?.topNLabelField !== undefined) {
     formValues.topNLabelField = valueConfig.topNLabelField;
   }
   if (valueConfig?.topNValueField !== undefined) {
     formValues.topNValueField = valueConfig.topNValueField;
-  }
-  formValues.topNScalarFields = valueConfig?.topNScalarFields?.length
-    ? valueConfig.topNScalarFields
-    : [];
-  formValues.barMode = valueConfig?.barMode === 'absolute' ? 'absolute' : undefined;
-  if (valueConfig?.barMax !== undefined) {
-    formValues.barMax = valueConfig.barMax;
   }
   if (valueConfig?.dimensionField !== undefined) {
     formValues.dimensionField = valueConfig.dimensionField;
@@ -379,7 +460,28 @@ export function applyOpenedValueConfigToFormValues(
   } else if (!valueConfig?.valueField?.trim()) {
     formValues.valueFields = [];
   }
-  formValues.seriesField = valueConfig?.seriesField?.trim() || undefined;
+  const openedSeries = valueConfig?.seriesField?.trim() || '';
+  formValues.seriesField = openedSeries || undefined;
+  const dimensionField = valueConfig?.dimensionField?.trim() || '';
+  const openedOverlay = normalizeLineBarFieldList(valueConfig?.overlayFields)
+    .filter((field) => field !== dimensionField);
+  formValues.overlayFields = openedOverlay;
+  const openedOverlaySeries = valueConfig?.overlaySeriesField?.trim() || '';
+  formValues.overlaySeriesField = openedOverlay.length > 0
+    && openedOverlaySeries
+    && openedOverlaySeries !== dimensionField
+    && !openedOverlay.includes(openedOverlaySeries)
+    ? openedOverlaySeries
+    : undefined;
+  formValues.overlayRightAxis = openedOverlay.length > 0 && valueConfig?.overlayRightAxis === true;
+  formValues.overlayUnit = openedOverlay.length > 0 ? valueConfig?.overlayUnit : undefined;
+  formValues.overlayUnitId = openedOverlay.length > 0 ? valueConfig?.overlayUnitId : undefined;
+  formValues.overlayConversionFactor = openedOverlay.length > 0
+    ? valueConfig?.overlayConversionFactor
+    : undefined;
+  formValues.overlayDecimalPlaces = openedOverlay.length > 0
+    ? valueConfig?.overlayDecimalPlaces
+    : undefined;
   formValues.pieScalarFields = valueConfig?.pieScalarFields?.length
     ? valueConfig.pieScalarFields
     : [];
@@ -455,6 +557,26 @@ export function applyOpenedValueConfigToFormValues(
     });
   }
   formValues.compareMode = valueConfig?.compareMode || 'percent';
+  const openedChartDisplay = readChartDisplay(valueConfig);
+  formValues.displayLimit = openedChartDisplay.displayLimit;
+  formValues.sortByValue = openedChartDisplay.sortByValue === true;
+  formValues.stackBars = openedChartDisplay.stackBars === true;
+  formValues.autoScroll = openedChartDisplay.autoScroll === true;
+  formValues.scrollSeconds = openedChartDisplay.scrollSeconds ?? DEFAULT_SCROLL_SECONDS;
+  formValues.referenceLines = openedChartDisplay.referenceLines?.map((line) => ({
+    name: line.name,
+    value: line.value,
+    color: line.color ?? referenceLineColor(),
+  })) ?? [];
+  if (
+    normalizeLineBarFieldList(formValues.selectedFields).length === 0
+    && (formValues.chartType === 'single' || formValues.chartType === 'gauge')
+  ) {
+    const displayFields = defaultDisplayFields(targetDataSource?.field_schema);
+    if (displayFields.length > 0) {
+      formValues.selectedFields = displayFields;
+    }
+  }
   const singleStyle = readSingleValueStyle(valueConfig?.singleStyle);
   formValues.singleStyle = {
     showIcon: singleStyle.showIcon,

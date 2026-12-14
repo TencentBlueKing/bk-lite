@@ -38,16 +38,6 @@
           ]
         },
         {
-          "id": "user_fields",
-          "name": "User Fields",
-          "operation": [
-            "View",
-            "Add",
-            "Edit",
-            "Delete"
-          ]
-        },
-        {
           "id": "user_sync",
           "name": "User Sync",
           "operation": [
@@ -58,32 +48,8 @@
           ]
         },
         {
-          "id": "security_settings",
-          "name": "Security Settings",
-          "operation": [
-            "View",
-            "Edit",
-            "Add",
-            "Delete"
-          ]
-        },
-        {
-          "id": "super_admin",
-          "name": "Super Administrator",
-          "operation": [
-            "View",
-            "Add",
-            "Delete"
-          ]
-        }
-      ]
-    },
-    {
-      "name": "Credential",
-      "children": [
-        {
-          "id": "credential",
-          "name": "Credential",
+          "id": "user_fields",
+          "name": "User Fields",
           "operation": [
             "View",
             "Add",
@@ -194,6 +160,55 @@
       ]
     },
     {
+      "name": "Credential",
+      "children": [
+        {
+          "id": "credential",
+          "name": "Credential",
+          "operation": [
+            "View",
+            "Add",
+            "Edit",
+            "Delete"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Security",
+      "children": [
+        {
+          "id": "security_settings",
+          "name": "Security Settings",
+          "operation": [
+            "View",
+            "Edit",
+            "Add",
+            "Delete"
+          ]
+        },
+        {
+          "id": "super_admin",
+          "name": "Super Administrator",
+          "operation": [
+            "View",
+            "Add",
+            "Delete"
+          ]
+        },
+        {
+          "id": "network_white_list",
+          "name": "Network Whitelist",
+          "operation": [
+            "View",
+            "Add",
+            "Edit",
+            "Delete"
+          ]
+        }
+      ]
+    },
+    {
       "name": "Setting",
       "icon": "settings-fill",
       "children": [
@@ -209,16 +224,6 @@
           "name": "Error Logs",
           "operation": [
             "View"
-          ]
-        },
-        {
-          "id": "network_white_list",
-          "name": "Network Whitelist",
-          "operation": [
-            "View",
-            "Add",
-            "Edit",
-            "Delete"
           ]
         },
         {

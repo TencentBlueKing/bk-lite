@@ -28,10 +28,16 @@ import {
   ScriptWindowsRunAsBanner
 } from '@/app/monitor/(pages)/integration/list/detail/configure/scriptCollectForm';
 import Password from '@/components/password';
+import {
+  COLLECT_INTERVAL_MIN_SECONDS,
+  collectIntervalInputMin
+} from './collectInterval';
 import GroupTreeSelector from '@/components/group-tree-select';
 import { useTranslation } from '@/utils/i18n';
 import FieldGuideTip from '@/components/field-guide-tip';
 import MonitorNodeSelect from './MonitorNodeSelect';
+import { resolveCollectionFieldHint } from './collectionFieldHints';
+import { useCloudRegionFormState } from './cloudRegionFormContext';
 import { applyTableChangeHandler } from './tableChangeHandler';
 import { isDependencySatisfied } from './formFieldDependency';
 import {
@@ -129,6 +135,102 @@ const SelectWithRefresh = React.forwardRef<any, SelectWithRefreshProps>(
   }
 );
 
+interface CloudRegionOption {
+  label?: unknown;
+  value?: unknown;
+}
+
+interface LiveCloudRegionSelectProps {
+  fallbackOptions: CloudRegionOption[];
+  fallbackLoading: boolean;
+  fallbackOnRefresh: () => void;
+  fallbackMultiple?: boolean;
+  selectProps: React.ComponentProps<typeof Select>;
+  rawMaxTagCount?: React.ComponentProps<typeof Select>['maxTagCount'];
+  refreshLabel: string;
+  refreshTip: string;
+}
+
+// 缓存的 formItems 只保留控件骨架。options / loading / 多选 / 刷新回调从 Context 现读，
+// 这样地域下拉能更新，又不会把 CodeEditor 一起重挂载。
+const LiveCloudRegionSelect = React.forwardRef<any, LiveCloudRegionSelectProps>(
+  function LiveCloudRegionSelect(
+    {
+      fallbackOptions,
+      fallbackLoading,
+      fallbackOnRefresh,
+      fallbackMultiple,
+      selectProps,
+      rawMaxTagCount,
+      refreshLabel,
+      refreshTip,
+      ...formControlProps
+    },
+    ref
+  ) {
+    const { t } = useTranslation();
+    const live = useCloudRegionFormState();
+    const multiple = live ? live.multiple : fallbackMultiple;
+    const mode =
+      typeof multiple === 'boolean'
+        ? multiple
+          ? ('multiple' as const)
+          : undefined
+        : selectProps.mode;
+    const loading = live ? live.loadingRegions : fallbackLoading;
+    const onRefresh = live ? live.refreshRegions : fallbackOnRefresh;
+    const optionList = live ? live.regionOptions : fallbackOptions;
+    const maxTagCount =
+      mode === 'multiple' ? rawMaxTagCount || 'responsive' : rawMaxTagCount;
+
+    return (
+      <SelectWithRefresh
+        {...selectProps}
+        {...formControlProps}
+        ref={ref}
+        mode={mode}
+        loading={loading}
+        maxTagCount={maxTagCount}
+        placeholder={
+          selectProps.placeholder ||
+          t('monitor.integrations.selectCloudRegion', '请选择地域')
+        }
+        notFoundContent={
+          loading ? (
+            <div className="flex items-center justify-center gap-2 py-3 text-[var(--color-text-3)]">
+              <Spin size="small" />
+              <span>
+                {t('monitor.integrations.fetchingCloudRegions', '正在获取地域…')}
+              </span>
+            </div>
+          ) : (
+            t(
+              'monitor.integrations.cloudRegionNoOptions',
+              '暂无地域，请先填写密钥后点击刷新'
+            )
+          )
+        }
+        onRefresh={() => {
+          void onRefresh();
+        }}
+        refreshLabel={refreshLabel}
+        refreshTip={refreshTip}
+        regionLoading={loading}
+      >
+        {optionList.map((option) => (
+          <Select.Option
+            key={String(option.value)}
+            value={option.value as string | number}
+            label={option.label as string}
+          >
+            {String(option.label ?? option.value ?? '')}
+          </Select.Option>
+        ))}
+      </SelectWithRefresh>
+    );
+  }
+);
+
 const mutexValuesEqual = (left: any, right: any) => {
   if (left === right) return true;
   if (Array.isArray(left) || Array.isArray(right)) {
@@ -149,6 +251,19 @@ const mutexValuesEqual = (left: any, right: any) => {
 // 导出给同一表单里的自定义控件（如「凭据」下拉）复用，保持宽度一致。
 export const FORM_WIDGET_WIDTH = 300;
 
+/** 悬浮提示已经承载说明时，不再在控件右侧重复展示同一段 description。 */
+export const fieldShowsInlineDescription = (field: {
+  name?: string;
+  description?: unknown;
+  guide_short?: unknown;
+  tooltip?: unknown;
+}) => {
+  const guideTip = field.guide_short || field.tooltip || field.description;
+  return Boolean(
+    (field.description && field.description !== guideTip) || field.name === 'run_as'
+  );
+};
+
 export const useConfigRenderer = () => {
   const { t } = useTranslation();
   const formWidgetWidthStyle = (style?: React.CSSProperties) => ({
@@ -156,6 +271,24 @@ export const useConfigRenderer = () => {
     width: FORM_WIDGET_WIDTH,
   });
   const fieldGuideTitle = t('monitor.integrations.fieldGuideTip');
+  const collectionHintCopy = () => ({
+    intervalIntro: t(
+      'monitor.integrations.intervalEmptyIntro',
+      '监控数据的采集时间间隔，单位为秒。'
+    ),
+    intervalSupplement: t(
+      'monitor.integrations.intervalRelationSupplement',
+      '指标采集的时间间隔。建议不大于告警策略的汇聚周期，否则单个汇聚窗口内的样本可能不足。该参数与告警策略的检测频率相互独立。'
+    ),
+    timeoutSupplement: t(
+      'monitor.integrations.timeoutShorterThanInterval',
+      '超时时间须小于采集间隔。'
+    ),
+    nodeHint: t(
+      'monitor.integrations.nodeIdsColumnTip',
+      '执行采集任务的监控节点，并非被监控对象本身。'
+    )
+  });
 
   const renderFormField = (
     fieldConfig: any,
@@ -199,12 +332,27 @@ export const useConfigRenderer = () => {
     );
     // 帮助文案只使用当前插件字段自身的 description/tooltip/guide_short，
     // 禁止按 name === "username" 去套 monitor.integrations.usernameDes 或 WMI 文案。
-    const guideTip = guide_short || tooltip || description;
+    // interval / timeout / node_ids 是例外：在字段自己的说明后面补统一提示，没有说明时才用默认引言。
+    const rawGuideTip = guide_short || tooltip || description;
+    const collectionHint = resolveCollectionFieldHint(
+      name,
+      { guideShort: guide_short, tooltip, description },
+      collectionHintCopy()
+    );
+    const usesCollectionHint =
+      name === 'interval' || name === 'timeout' || name === 'node_ids';
+    const guideTip = usesCollectionHint ? collectionHint.guideTip : rawGuideTip;
+    const inlineHintText = usesCollectionHint ? collectionHint.inlineDescription : '';
     const hasGuideTip = Boolean(guideTip);
     // 悬浮提示已承载说明时，不再在控件旁重复展示同一段 description；run_as 保留内联灰字说明
-    const showInlineDescription = Boolean(
-      (description && description !== guideTip) || name === 'run_as'
-    );
+    const showInlineDescription = usesCollectionHint
+      ? Boolean(inlineHintText)
+      : fieldShowsInlineDescription({
+        name,
+        description,
+        guide_short,
+        tooltip
+      });
 
     if (type === 'hidden') {
       return (
@@ -348,11 +496,11 @@ export const useConfigRenderer = () => {
             validator: async (_: unknown, value: unknown) => {
               if (value !== undefined && value !== null && value !== '') {
                 const num = Number(value);
-                if (Number.isFinite(num) && num < 60) {
+                if (Number.isFinite(num) && num < COLLECT_INTERVAL_MIN_SECONDS) {
                   throw new Error(
                     t(
                       'monitor.integrations.intervalMin60',
-                      '采集间隔不能小于 60 秒'
+                      '采集间隔不能小于 10 秒'
                     )
                   );
                 }
@@ -513,7 +661,12 @@ export const useConfigRenderer = () => {
               placeholder={widget_props.placeholder || label}
               className="mr-[10px] align-middle"
               style={formWidgetWidthStyle(widgetStyle)}
-              min={widget_props.min || 1}
+              min={
+                name === 'interval'
+                  ? collectIntervalInputMin(widget_props.min)
+                  : // 显式 0 要保留。|| 会把 0 当成没写，空闲连接就无法填 0。
+                  (widget_props.min ?? 1)
+              }
               precision={
                 widget_props.precision !== undefined
                   ? widget_props.precision
@@ -575,39 +728,15 @@ export const useConfigRenderer = () => {
                 : widget_props.maxTagCount,
             style: formWidgetWidthStyle(widgetStyle),
           };
-          const optionNodes = options.map((option: any) => (
-            <Select.Option key={option.value} value={option.value} label={option.label}>
-              {option.label}
-            </Select.Option>
-          ));
           if (shouldShowRegionRefresh && optionControl?.onRefresh) {
-            const regionLoading = Boolean(optionControl.loading);
             return (
-              <SelectWithRefresh
-                {...selectProps}
-                placeholder={
-                  selectProps.placeholder ||
-                  t('monitor.integrations.selectCloudRegion', '请选择地域')
-                }
-                notFoundContent={
-                  regionLoading ? (
-                    <div className="flex items-center justify-center gap-2 py-3 text-[var(--color-text-3)]">
-                      <Spin size="small" />
-                      <span>
-                        {t(
-                          'monitor.integrations.fetchingCloudRegions',
-                          '正在获取地域…'
-                        )}
-                      </span>
-                    </div>
-                  ) : (
-                    t(
-                      'monitor.integrations.cloudRegionNoOptions',
-                      '暂无地域，请先填写密钥后点击刷新'
-                    )
-                  )
-                }
-                onRefresh={optionControl.onRefresh}
+              <LiveCloudRegionSelect
+                fallbackOptions={options}
+                fallbackLoading={Boolean(optionControl.loading)}
+                fallbackOnRefresh={optionControl.onRefresh}
+                fallbackMultiple={regionMultiple}
+                selectProps={selectProps}
+                rawMaxTagCount={widget_props.maxTagCount}
                 refreshLabel={t(
                   'monitor.integrations.fetchCloudRegions',
                   '获取地域'
@@ -619,12 +748,14 @@ export const useConfigRenderer = () => {
                     '根据已填密钥刷新可用地域'
                   )
                 }
-                regionLoading={regionLoading}
-              >
-                {optionNodes}
-              </SelectWithRefresh>
+              />
             );
           }
+          const optionNodes = options.map((option: any) => (
+            <Select.Option key={option.value} value={option.value} label={option.label}>
+              {option.label}
+            </Select.Option>
+          ));
           return (
             <Select {...selectProps} className="mr-[10px]">
               {optionNodes}
@@ -846,9 +977,15 @@ export const useConfigRenderer = () => {
                 ) : null}
                 {!showMutexConflict ? renderValueWarning(getFieldValue) : null}
                 {showInlineDescription && !showMutexConflict && (
-                  <span className="align-middle text-[12px] text-[var(--color-text-3)]">
-                    {description}
-                  </span>
+                  name === 'interval' || name === 'timeout' ? (
+                    <div className="mt-1 max-w-[640px] whitespace-pre-line text-[12px] leading-[18px] text-[var(--color-text-3)]">
+                      {inlineHintText}
+                    </div>
+                  ) : (
+                    <span className="align-middle text-[12px] text-[var(--color-text-3)]">
+                      {description}
+                    </span>
+                  )
                 )}
               </Form.Item>
             );
@@ -864,6 +1001,10 @@ export const useConfigRenderer = () => {
           name === 'run_as' ? (
             <div className="mt-2 text-[12px] text-[var(--color-text-3)] leading-[18px]">
               {description}
+            </div>
+          ) : name === 'interval' || name === 'timeout' ? (
+            <div className="mt-1 max-w-[640px] whitespace-pre-line text-[12px] leading-[18px] text-[var(--color-text-3)]">
+              {inlineHintText}
             </div>
           ) : (
             <span className="align-middle text-[12px] text-[var(--color-text-3)]">
@@ -933,7 +1074,16 @@ export const useConfigRenderer = () => {
       tooltip
     } = columnConfig;
     const { width: columnWidth, ...componentProps } = widget_props;
-    const guideTip = guide_short || tooltip || description;
+    const rawGuideTip = guide_short || tooltip || description;
+    const collectionHint = resolveCollectionFieldHint(
+      name,
+      { guideShort: guide_short, tooltip, description },
+      collectionHintCopy()
+    );
+    const guideTip =
+      name === 'node_ids' || name === 'interval' || name === 'timeout'
+        ? collectionHint.guideTip
+        : rawGuideTip;
     const showBatchApply =
       name === 'node_ids' &&
       !enable_row_filter &&
@@ -1127,6 +1277,16 @@ export const useConfigRenderer = () => {
                     loadNodes={columnExtras.loadMonitorNodes}
                     onNodesLoaded={columnExtras.onMonitorNodesLoaded}
                     excludeValues={excludedValues}
+                    pinnedNodes={
+                      record?.collector_node?.id &&
+                      String(record.collector_node.id) === String(Array.isArray(text) ? text[0] : text)
+                        ? [{
+                          id: String(record.collector_node.id),
+                          value: String(record.collector_node.id),
+                          label: String(record.collector_node.name || record.collector_node.id)
+                        }]
+                        : []
+                    }
                     componentProps={componentProps}
                   />
                 </div>
