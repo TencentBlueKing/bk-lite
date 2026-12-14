@@ -6571,6 +6571,39 @@
         }
       },
       {
+        "name": "title",
+        "type": "string",
+        "value": "",
+        "alias_name": "告警名称",
+        "filterType": "params",
+        "desc": "不填则不过滤。不区分大小写，包含匹配告警名称；事件查询匹配事件标题。",
+        "inputConfig": {
+          "control": "input"
+        }
+      },
+      {
+        "name": "resource_name",
+        "type": "string",
+        "value": "",
+        "alias_name": "告警对象",
+        "filterType": "params",
+        "desc": "不填则不过滤。不区分大小写，包含匹配告警对象。",
+        "inputConfig": {
+          "control": "input"
+        }
+      },
+      {
+        "name": "content",
+        "type": "string",
+        "value": "",
+        "alias_name": "告警内容",
+        "filterType": "params",
+        "desc": "不填则不过滤。不区分大小写，包含匹配告警内容；事件查询匹配事件描述。",
+        "inputConfig": {
+          "control": "input"
+        }
+      },
+      {
         "name": "time_field",
         "type": "string",
         "value": "",
@@ -6960,6 +6993,39 @@
         }
       },
       {
+        "name": "title",
+        "type": "string",
+        "value": "",
+        "alias_name": "告警名称",
+        "filterType": "params",
+        "desc": "不填则不过滤。不区分大小写，包含匹配告警名称；事件查询匹配事件标题。",
+        "inputConfig": {
+          "control": "input"
+        }
+      },
+      {
+        "name": "resource_name",
+        "type": "string",
+        "value": "",
+        "alias_name": "告警对象",
+        "filterType": "params",
+        "desc": "不填则不过滤。不区分大小写，包含匹配告警对象。",
+        "inputConfig": {
+          "control": "input"
+        }
+      },
+      {
+        "name": "content",
+        "type": "string",
+        "value": "",
+        "alias_name": "告警内容",
+        "filterType": "params",
+        "desc": "不填则不过滤。不区分大小写，包含匹配告警内容；事件查询匹配事件描述。",
+        "inputConfig": {
+          "control": "input"
+        }
+      },
+      {
         "name": "time_field",
         "type": "string",
         "value": "",
@@ -7172,6 +7238,39 @@
               }
             ]
           }
+        }
+      },
+      {
+        "name": "title",
+        "type": "string",
+        "value": "",
+        "alias_name": "告警名称",
+        "filterType": "params",
+        "desc": "不填则不过滤。不区分大小写，包含匹配告警名称；事件查询匹配事件标题。",
+        "inputConfig": {
+          "control": "input"
+        }
+      },
+      {
+        "name": "resource_name",
+        "type": "string",
+        "value": "",
+        "alias_name": "告警对象",
+        "filterType": "params",
+        "desc": "不填则不过滤。不区分大小写，包含匹配告警对象。",
+        "inputConfig": {
+          "control": "input"
+        }
+      },
+      {
+        "name": "content",
+        "type": "string",
+        "value": "",
+        "alias_name": "告警内容",
+        "filterType": "params",
+        "desc": "不填则不过滤。不区分大小写，包含匹配告警内容；事件查询匹配事件描述。",
+        "inputConfig": {
+          "control": "input"
         }
       },
       {
