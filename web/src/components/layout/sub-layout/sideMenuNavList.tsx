@@ -28,7 +28,7 @@ const SideMenuNavList: React.FC<SideMenuNavListProps> = ({
   listClassName = 'p-3',
   itemClassName = 'rounded-md mb-1',
   activeItemClassName = '',
-  linkClassName = 'group flex h-8 items-center rounded-md px-3 py-1.5 text-[13px] font-normal leading-5',
+  linkClassName = 'group flex h-8 items-center rounded-md px-3 py-1.5 text-sm font-normal leading-5',
 }) => {
   return (
     <ul className={listClassName}>

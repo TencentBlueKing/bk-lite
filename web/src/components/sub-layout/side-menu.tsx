@@ -80,7 +80,7 @@ const SideMenu: React.FC<SideMenuProps> = ({
           <li key={item.url} className={`rounded-md ${active ? sideMenuStyle.active : ''}`}>
             <Link
               href={buildUrlWithParams(item.url)}
-              className={`group flex h-8 items-center rounded-md px-3 py-1.5 text-[13px] leading-5 transition-colors ${
+              className={`group flex h-8 items-center rounded-md px-3 py-1.5 text-sm leading-5 transition-colors ${
                 active ? 'font-medium' : 'font-normal'
               }`}
             >
