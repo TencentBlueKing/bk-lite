@@ -4,6 +4,7 @@ import type { DataReferenceOption } from './data-references';
 import type { JsonSchema } from './types';
 
 export const MAX_JOB_EXECUTION_PARAMS = 50;
+export const MASKED_TEMPLATE_DEFAULT = '******';
 
 const parameterValueSchema = z.union([
   z.string(), z.number(), z.boolean(), z.array(z.json()), z.record(z.string(), z.json()),
@@ -11,9 +12,14 @@ const parameterValueSchema = z.union([
 
 type JobExecutionParamValue = z.infer<typeof parameterValueSchema>;
 
+const templateFields = {
+  name: z.string().min(1).max(128).optional(),
+  is_modified: z.boolean().optional(),
+};
+
 const bindingsSchema = z.array(z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('literal'), value: z.custom<JobExecutionParamValue>(isJobExecutionParamValue) }),
-  z.object({ kind: z.literal('reference'), expression: z.string() }),
+  z.object({ kind: z.literal('literal'), value: z.custom<JobExecutionParamValue>(isJobExecutionParamValue), ...templateFields }),
+  z.object({ kind: z.literal('reference'), expression: z.string(), ...templateFields }),
 ]));
 
 export type JobExecutionParamBinding = z.infer<typeof bindingsSchema>[number];
@@ -50,6 +56,15 @@ export function jobParameterSchemaHasSensitiveValue(schema: JsonSchema | undefin
     || jobParameterSchemaHasSensitiveValue(schema.items)
     || (typeof schema.additionalProperties === 'object' && jobParameterSchemaHasSensitiveValue(schema.additionalProperties))
   ));
+}
+
+export function templateBindingForParam(
+  name: string,
+  binding: JobExecutionParamBinding | null,
+): JobExecutionParamBinding | null {
+  if (!binding || !name) return null;
+  if (binding.kind === 'literal' && binding.value === MASKED_TEMPLATE_DEFAULT) return null;
+  return { ...binding, name, is_modified: true };
 }
 
 export function isJobExecutionParamReference(reference: DataReferenceOption): boolean {

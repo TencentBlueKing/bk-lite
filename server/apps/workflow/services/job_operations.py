@@ -6,7 +6,14 @@ from typing import Any, Callable
 from django.utils import timezone
 
 from apps.workflow.atom_packages.runtime import actor_snapshot, team_id
-from apps.workflow.services.job_execution_inputs import PARAM_BINDINGS_FIELD, job_bound_params, job_script_content
+from apps.workflow.services.job_execution_inputs import (
+    PARAM_BINDINGS_FIELD,
+    PLAYBOOK_NODE_TARGET_ERROR,
+    job_bound_params,
+    job_execution_source,
+    job_script_content,
+    job_template_params,
+)
 from apps.workflow.services.job_platform import JobPlatformExecutor
 
 CUSTOM_RESULT_MARKER = "result="
@@ -285,13 +292,27 @@ def execute_custom_script(inputs: dict[str, Any], *, executor=None) -> dict[str,
     targets = inputs.get("targets")
     if not isinstance(targets, list):
         raise ValueError("作业执行目标非法")
-    script_type = str(inputs.get("script_type") or "")
-    if script_type not in SCRIPT_OPERATING_SYSTEM:
-        raise ValueError("脚本类型非法")
-    script_content = job_script_content(inputs.get("script_content"))
+    mode, script_id, playbook_id = job_execution_source(inputs, require_temporary_script=True)
+    script_content = ""
+    script_type = ""
+    if mode == "temporary":
+        script_type = str(inputs.get("script_type") or "")
+        if script_type not in SCRIPT_OPERATING_SYSTEM:
+            raise ValueError("脚本类型非法")
+        script_content = job_script_content(inputs.get("script_content"))
+    elif mode == "playbook" and "node_mgmt" in {str(item.get("source") or "") for item in targets if isinstance(item, dict)}:
+        raise ValueError(PLAYBOOK_NODE_TARGET_ERROR)
     _assert_execution_allows_job_submit(inputs)
     groups = _target_groups(targets)
-    params = job_bound_params(inputs[PARAM_BINDINGS_FIELD]) if PARAM_BINDINGS_FIELD in inputs else _execution_params(inputs.get("execution_params"))
+    if mode == "playbook" and "node_mgmt" in groups:
+        raise ValueError(PLAYBOOK_NODE_TARGET_ERROR)
+    if mode == "temporary":
+        if PARAM_BINDINGS_FIELD in inputs:
+            params = job_bound_params(inputs[PARAM_BINDINGS_FIELD])
+        else:
+            params = _execution_params(inputs.get("execution_params"))
+    else:
+        params = job_template_params(inputs.get(PARAM_BINDINGS_FIELD) or [])
     team = team_id(inputs.get("team"))
     actor = actor_snapshot(inputs)
     timeout = int(inputs.get("timeout_seconds") or 600)
@@ -318,19 +339,34 @@ def execute_custom_script(inputs: dict[str, Any], *, executor=None) -> dict[str,
         if source in ledger:
             submissions.append((ledger[source], source_targets))
             continue
-        task_id = runner.submit(
-            name="编排中心-脚本执行",
-            nodes=source_targets,
-            team=team,
-            target_source=source,
-            script_type=script_type,
-            script_content=script_content,
-            timeout=timeout,
-            actor=actor,
-            params=params,
-            idempotency_key=_job_idempotency_key(inputs, source),
-            workflow_execution_id=workflow_execution_id,
-        )
+        if mode == "temporary":
+            task_id = runner.submit(
+                name="编排中心-脚本执行",
+                nodes=source_targets,
+                team=team,
+                target_source=source,
+                script_type=script_type,
+                script_content=script_content,
+                timeout=timeout,
+                actor=actor,
+                params=params,
+                idempotency_key=_job_idempotency_key(inputs, source),
+                workflow_execution_id=workflow_execution_id,
+            )
+        else:
+            # 模板重试只靠 job_submit_ledger。作业提交键不能用于脚本库或 Playbook。
+            task_id = runner.submit_template(
+                name="编排中心-作业模板",
+                nodes=source_targets,
+                team=team,
+                target_source=source,
+                script_id=script_id,
+                playbook_id=playbook_id,
+                timeout=timeout,
+                actor=actor,
+                params=params,
+                workflow_execution_id=workflow_execution_id,
+            )
         ledger[source] = int(task_id)
         submissions.append((int(task_id), source_targets))
         _checkpoint_job_submissions(inputs, ledger)
