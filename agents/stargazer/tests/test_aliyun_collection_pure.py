@@ -6,6 +6,7 @@ from unittest.mock import Mock
 import pytest
 from alibabacloud_alikafka20190916 import models as kafka
 from alibabacloud_oss20190517 import models as oss
+from alibabacloud_polardb20170801 import models as polardb
 from core.collection.contracts import StructuredMetricsPayload
 from plugins.base_utils import convert_to_prometheus_format
 from plugins.inputs.aliyun.aliyun_info import Aliyun
@@ -217,6 +218,118 @@ def test_kafka_v3_series_prepaid_uses_reserved_capacity():
     assert actual["io_max_read"] == 80
 
 
+def test_polardb_pg_cluster_maps_cluster_id_and_engine():
+    actual = Aliyun.format_aliyun_polardb(
+        [
+            {
+                "DBClusterId": "pc-testpg",
+                "DBClusterDescription": "order-pg",
+                "RegionId": "cn-hangzhou",
+                "ZoneId": "cn-hangzhou-i",
+                "VpcId": "vpc-test",
+                "DBType": "PostgreSQL",
+                "DBVersion": "14",
+                "DBClusterStatus": "Running",
+                "DBNodeClass": "polar.pg.x4.large",
+                "DBNodeNumber": 2,
+                "CpuCores": "4",
+                "MemorySize": "16384",
+                "StorageType": "HighPerformance",
+                "StorageSpace": 50,
+                "DBClusterNetworkType": "VPC",
+                "LockMode": "Unlock",
+                "PayType": "Prepaid",
+                "ServerlessType": None,
+                "CreateTime": "2020-08-14T05:58:42Z",
+                "ExpireTime": "2020-11-14T16:00:00Z",
+            }
+        ]
+    )[0]
+    assert actual["resource_id"] == "pc-testpg"
+    assert actual["resource_name"] == "order-pg"
+    assert actual["engine"] == "PostgreSQL"
+    assert actual["version"] == "14"
+    assert actual["status"] == "Running"
+    assert actual["class"] == "polar.pg.x4.large"
+    assert actual["node_count"] == 2
+    assert actual["cpu"] == 4
+    assert actual["memory_mb"] == 16384
+    assert actual["storage_gb"] == 50
+    assert actual["charge_type"] == "Prepaid"
+    assert actual["serverless_type"] == ""
+
+
+def test_polardb_serverless_missing_spec_still_formats():
+    actual = Aliyun.format_aliyun_polardb(
+        [
+            {
+                "DBClusterId": "pc-serverless",
+                "DBType": "PostgreSQL",
+                "DBClusterStatus": "Running",
+                "PayType": "Postpaid",
+                "ServerlessType": "AgileServerless",
+            }
+        ]
+    )[0]
+    assert actual["resource_id"] == "pc-serverless"
+    assert actual["resource_name"] == "pc-serverless"
+    assert actual["class"] == ""
+    assert actual["cpu"] == 0
+    assert actual["memory_mb"] == 0
+    assert actual["storage_gb"] == 0
+    assert actual["node_count"] == 0
+    assert actual["serverless_type"] == "AgileServerless"
+    assert actual["expire_time"] == ""
+
+
+def _polardb_list_body(clusters):
+    items = [
+        polardb.DescribeDBClustersResponseBodyItemsDBCluster(
+            dbcluster_id=row["DBClusterId"],
+            dbtype=row.get("DBType"),
+        )
+        for row in clusters
+    ]
+    return polardb.DescribeDBClustersResponseBody(
+        items=polardb.DescribeDBClustersResponseBodyItems(dbcluster=items),
+        total_record_count=2,
+    )
+
+
+def test_list_polardb_pages_until_empty_and_keeps_pg_and_mysql():
+    plugin = Aliyun.__new__(Aliyun)
+    plugin.RegionId, plugin.custom_endpoint, plugin.collection_task_id = "cn-hangzhou", None, "audit"
+    plugin._overlay_service_tags = Mock()
+    pages = [
+        [{"DBClusterId": "pc-mysql", "DBType": "MySQL"}],
+        [{"DBClusterId": "pc-pg", "DBType": "PostgreSQL"}],
+        [],
+    ]
+    seen = []
+
+    def list_page(request, *_args):
+        seen.append(request.page_number)
+        assert request.page_size == 100
+        assert not getattr(request, "dbtype", None) and not getattr(request, "db_type", None)
+        return SimpleNamespace(body=_polardb_list_body(pages[request.page_number - 1]))
+
+    plugin.polardb_client = SimpleNamespace(describe_dbclusters_with_options=list_page)
+    result = plugin.list_polardb()
+    assert result["result"] is True
+    ids = [row["DBClusterId"] for row in result["data"]]
+    assert ids == ["pc-mysql", "pc-pg"]
+    assert seen == [1, 2, 3]
+
+
+def test_list_polardb_failure_is_product_error():
+    plugin = Aliyun.__new__(Aliyun)
+    plugin.RegionId, plugin.custom_endpoint, plugin.collection_task_id = "cn-hangzhou", None, "audit"
+    plugin.polardb_client = SimpleNamespace(describe_dbclusters_with_options=Mock(side_effect=RuntimeError("NoPermission")))
+    result = plugin.list_polardb()
+    assert result["result"] is False
+    assert "NoPermission" in result["message"]
+
+
 def test_kafka_exclusive_spec_type_fills_class_when_io_max_spec_missing():
     actual = Aliyun.format_aliyun_kafka_inst(
         [
@@ -310,12 +423,25 @@ def test_zero_numeric_fields_survive_transport(path):
 def test_formatter_failure_preserves_other_successful_resources():
     plugin = Aliyun.__new__(Aliyun)
     plugin.RegionId, plugin.custom_endpoint, plugin.collection_task_id = "cn-shenzhen", None, "audit"
-    for method in ["list_vms", "list_rds", "list_redis", "list_mongodb", "list_kafka", "list_clb"]:
+    for method in ["list_vms", "list_rds", "list_redis", "list_mongodb", "list_kafka", "list_clb", "list_polardb"]:
         setattr(plugin, method, Mock(return_value={"result": True, "data": []}))
     plugin.list_rds = Mock(return_value={"result": True, "data": [{"DBInstanceId": "rds-test", "DBInstanceDescription": "test"}]})
     plugin.list_buckets = Mock(return_value={"result": True, "data": [{"Name": "bucket-test"}]})
     result = plugin._list_all_resources_sync()
     assert result["result"].get("aliyun_mysql"), "A malformed OSS row discarded successful RDS resources"
+
+
+def test_list_all_resources_keeps_rds_when_polardb_fails():
+    plugin = Aliyun.__new__(Aliyun)
+    plugin.RegionId, plugin.custom_endpoint, plugin.collection_task_id = "cn-shenzhen", None, "audit"
+    for method in ["list_vms", "list_redis", "list_mongodb", "list_kafka", "list_clb", "list_buckets"]:
+        setattr(plugin, method, Mock(return_value={"result": True, "data": []}))
+    plugin.list_rds = Mock(return_value={"result": True, "data": [{"DBInstanceId": "rds-test", "DBInstanceDescription": "test"}]})
+    plugin.list_polardb = Mock(return_value={"result": False, "message": "NoPermission"})
+    result = plugin._list_all_resources_sync()
+    assert result["result"].get("aliyun_mysql")
+    polardb = result["result"]["aliyun_polardb"]
+    assert polardb and "cmdb_collect_error" in polardb[0]
 
 
 def test_ecs_requests_only_required_pages():
@@ -424,7 +550,7 @@ def test_format_failure_owns_safe_traceback_and_preserves_other_resources(monkey
     original = ValueError(secret)
     plugin = Aliyun.__new__(Aliyun)
     plugin.RegionId, plugin.custom_endpoint, plugin.collection_task_id = "cn-shenzhen", None, "audit"
-    for method in ["list_vms", "list_redis", "list_mongodb", "list_kafka", "list_clb"]:
+    for method in ["list_vms", "list_redis", "list_mongodb", "list_kafka", "list_clb", "list_polardb"]:
         setattr(plugin, method, Mock(return_value={"result": True, "data": []}))
     plugin.list_rds = Mock(return_value={"result": True, "data": [{"DBInstanceId": "rds-test", "DBInstanceDescription": "test"}]})
     plugin.list_buckets = Mock(return_value={"result": True, "data": [{"Name": secret}]})
