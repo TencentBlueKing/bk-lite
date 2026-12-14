@@ -35,6 +35,7 @@ import {
   Pagination
 } from '@/app/monitor/types';
 import ImportModal from './importModal';
+import IntegrationDependencyHelp from './integrationDependencyHelp';
 import axios from 'axios';
 import { useAuth } from '@/context/auth';
 import TreeSelector from '@/app/monitor/components/treeSelector';
@@ -583,11 +584,14 @@ const Integration = () => {
           }}
           searchClassName="w-80"
           actions={(
-            <Permission requiredPermissions={['Setting']}>
-              <Button type="primary" icon={<PlusOutlined />} onClick={() => openCreateTemplateModal()}>
-                {t('common.new')}
-              </Button>
-            </Permission>
+            <>
+              <IntegrationDependencyHelp />
+              <Permission requiredPermissions={['Setting']}>
+                <Button type="primary" icon={<PlusOutlined />} onClick={() => openCreateTemplateModal()}>
+                  {t('common.new')}
+                </Button>
+              </Permission>
+            </>
           )}
         />
         <div className="hidden">
