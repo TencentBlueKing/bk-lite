@@ -1,0 +1,45 @@
+[[inputs.clickhouse]]
+    startup_error_behavior = "retry"
+    servers = ["http://{{ host }}:{{ port }}"]
+    username = "{{ username }}"
+    password = "${PASSWORD__{{ config_id }}}"
+    # 关闭自动发现。默认安装的集群列表示例指向本机，开启后会改去采集节点，而不是这里填写的服务器。
+    auto_discovery = false
+    # 按自建实例采集。
+    variant = "self-hosted"
+    timeout = "5s"
+    interval = "{{ interval }}s"
+
+    # 只保留默认监控使用的字段，避免把全部运行计数写入存储。
+    fieldinclude = [
+        "uptime",
+        "tcp_connection",
+        "http_connection",
+        "query",
+        "select_query",
+        "insert_query",
+        "failed_query",
+        "inserted_rows",
+        "inserted_bytes",
+        "memory_tracking",
+        "merge",
+        "delayed_inserts",
+        "readonly_replica",
+        "replicas_max_absolute_delay",
+        "max_part_count_for_partition",
+        "number_of_tables",
+        "bytes",
+        "parts",
+        "rows",
+        "free_space_percent",
+        "failed",
+        "running",
+        "detached_parts",
+        "longest_running"
+    ]
+
+    [inputs.clickhouse.tags]
+        instance_id = "{{ instance_id }}"
+        instance_type = "{{ instance_type }}"
+        collect_type = "database"
+        config_type = "clickhouse"
