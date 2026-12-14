@@ -187,7 +187,7 @@ monitor_object_metric:
   Wireless AP:
     wlan_ap_run_state:
       name: AP 运行状态
-      desc: 该接入点的运行状态（hwWlanApRunState）。normal(8) 为正常，fault(4) 为故障。热备 standby 行不进入本对象。
+      desc: 该接入点的运行状态（hwWlanApRunState）。normal(8) 为正常，fault(4) 表示 AP 离线或故障。热备 standby 行不进入本对象。
     wlan_ap_cpu_usage:
       name: AP CPU 使用率
       desc: 该接入点的 CPU 使用率（hwWlanApCpuUsage），0～100。

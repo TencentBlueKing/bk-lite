@@ -494,7 +494,7 @@
       "wirelessApList": "AP list",
       "wirelessApTotal": "Total",
       "wirelessApNormal": "Normal",
-      "wirelessApFault": "Fault",
+      "wirelessApFault": "Offline/Fault",
       "wirelessApOther": "Other",
       "wirelessApNoData": "No data",
       "wirelessApUnsupported": "This model does not collect per-AP data",

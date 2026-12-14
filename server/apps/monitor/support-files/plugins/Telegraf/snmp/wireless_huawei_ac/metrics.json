@@ -1046,7 +1046,7 @@
       ],
       "display_fields": [
         {
-          "name": "AP State",
+          "name": "AP 状态",
           "sort_order": 0,
           "metrics": [
             {
@@ -1060,7 +1060,7 @@
           ]
         },
         {
-          "name": "AP CPU",
+          "name": "CPU使用率",
           "sort_order": 1,
           "metrics": [
             {
@@ -1074,7 +1074,7 @@
           ]
         },
         {
-          "name": "AP Memory",
+          "name": "内存使用率",
           "sort_order": 2,
           "metrics": [
             {
@@ -1088,7 +1088,7 @@
           ]
         },
         {
-          "name": "AP Online Users",
+          "name": "在线用户数",
           "sort_order": 3,
           "metrics": [
             {
@@ -1105,7 +1105,7 @@
           "query": "wlan_ap_run_state{instance_type='wireless', collect_type='snmp_huawei_ac', resource_type='wireless_ap', __$labels__}",
           "display_name": "AP Run State",
           "data_type": "Enum",
-          "unit": "[{\"name\":\"idle\",\"id\":1,\"color\":\"#d9d9d9\"},{\"name\":\"autofind\",\"id\":2,\"color\":\"#1677ff\"},{\"name\":\"typeNotMatch\",\"id\":3,\"color\":\"#faad14\"},{\"name\":\"fault\",\"id\":4,\"color\":\"#ff4d4f\"},{\"name\":\"config\",\"id\":5,\"color\":\"#faad14\"},{\"name\":\"configFailed\",\"id\":6,\"color\":\"#ff4d4f\"},{\"name\":\"download\",\"id\":7,\"color\":\"#1677ff\"},{\"name\":\"normal\",\"id\":8,\"color\":\"#1ac44a\"},{\"name\":\"committing\",\"id\":9,\"color\":\"#faad14\"},{\"name\":\"commitFailed\",\"id\":10,\"color\":\"#ff4d4f\"},{\"name\":\"standby\",\"id\":11,\"color\":\"#1677ff\"},{\"name\":\"verMismatch\",\"id\":12,\"color\":\"#faad14\"},{\"name\":\"nameConflicted\",\"id\":13,\"color\":\"#faad14\"},{\"name\":\"invalid\",\"id\":14,\"color\":\"#d9d9d9\"},{\"name\":\"countryCodeMismatch\",\"id\":15,\"color\":\"#faad14\"}]",
+          "unit": "[{\"name\":\"空闲\",\"id\":1,\"color\":\"#d9d9d9\"},{\"name\":\"自动发现\",\"id\":2,\"color\":\"#1677ff\"},{\"name\":\"型号不匹配\",\"id\":3,\"color\":\"#faad14\"},{\"name\":\"离线或故障\",\"id\":4,\"color\":\"#ff4d4f\"},{\"name\":\"配置中\",\"id\":5,\"color\":\"#faad14\"},{\"name\":\"配置失败\",\"id\":6,\"color\":\"#ff4d4f\"},{\"name\":\"升级中\",\"id\":7,\"color\":\"#1677ff\"},{\"name\":\"正常\",\"id\":8,\"color\":\"#1ac44a\"},{\"name\":\"提交中\",\"id\":9,\"color\":\"#faad14\"},{\"name\":\"提交失败\",\"id\":10,\"color\":\"#ff4d4f\"},{\"name\":\"备用\",\"id\":11,\"color\":\"#1677ff\"},{\"name\":\"版本不匹配\",\"id\":12,\"color\":\"#faad14\"},{\"name\":\"名称冲突\",\"id\":13,\"color\":\"#faad14\"},{\"name\":\"无效\",\"id\":14,\"color\":\"#d9d9d9\"},{\"name\":\"国家码不匹配\",\"id\":15,\"color\":\"#faad14\"}]",
           "dimensions": [],
           "instance_id_keys": [
             "instance_id",

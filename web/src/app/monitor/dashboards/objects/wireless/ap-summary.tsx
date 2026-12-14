@@ -102,7 +102,7 @@ export default function WirelessApSummary({
             value={summary.states_available ? summary.normal : '--'}
           />
           <Count
-            label={t('monitor.views.wirelessApFault', '故障')}
+            label={t('monitor.views.wirelessApFault', '离线/故障')}
             value={summary.states_available ? summary.fault : '--'}
           />
           <Count

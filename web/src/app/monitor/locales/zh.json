@@ -494,7 +494,7 @@
       "wirelessApList": "AP 列表",
       "wirelessApTotal": "总数",
       "wirelessApNormal": "正常",
-      "wirelessApFault": "故障",
+      "wirelessApFault": "离线/故障",
       "wirelessApOther": "其他",
       "wirelessApNoData": "无数据",
       "wirelessApUnsupported": "该型号未采集逐 AP 数据",

@@ -185,9 +185,9 @@
     "plugin": "Wireless Huawei AC SNMP",
     "templates": [
       {
-        "name": "Huawei AP 运行状态故障",
-        "alert_name": "接入点${resource_name}（${parent_resource_name}）运行状态故障",
-        "description": "监控华为 AC 下单个 AP 的运行状态（hwWlanApRunState，normal=8，fault=4）。状态为故障时告警。热备 standby 行不进入 AP 对象。AP 掉线若表现为表行消失，则不会由此模板告警。",
+        "name": "Huawei AP 离线或故障",
+        "alert_name": "接入点${resource_name}（${parent_resource_name}）离线或故障",
+        "description": "监控华为 AC 下单个 AP 的运行状态（hwWlanApRunState）。AP 掉线或故障时 AC 上报 fault(4)，此时告警，恢复为 normal(8) 后告警恢复。热备 standby 行不进入 AP 对象。",
         "metric_name": "wlan_ap_run_state",
         "algorithm": "last_over_time",
         "threshold": [

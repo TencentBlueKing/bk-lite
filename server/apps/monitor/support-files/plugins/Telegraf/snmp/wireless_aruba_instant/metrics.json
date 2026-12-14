@@ -184,7 +184,7 @@
       ],
       "display_fields": [
         {
-          "name": "AP State",
+          "name": "AP 状态",
           "sort_order": 0,
           "metrics": [
             {
@@ -198,7 +198,7 @@
           ]
         },
         {
-          "name": "AP CPU",
+          "name": "CPU使用率",
           "sort_order": 1,
           "metrics": [
             {
@@ -212,7 +212,7 @@
           ]
         },
         {
-          "name": "AP Memory",
+          "name": "内存使用率",
           "sort_order": 2,
           "metrics": [
             {
@@ -226,7 +226,7 @@
           ]
         },
         {
-          "name": "AP Online Users",
+          "name": "在线用户数",
           "sort_order": 3,
           "metrics": [
             {

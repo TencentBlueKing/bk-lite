@@ -274,7 +274,7 @@ monitor_object_metric:
   Wireless AP:
     wlan_ap_run_state:
       name: AP Run State
-      desc: Run state of this access point (hwWlanApRunState). normal(8) is up and fault(4) is failed. Standby rows are not part of this object.
+      desc: Run state of this access point (hwWlanApRunState). normal(8) is up; fault(4) means the AP is offline or failed. Standby rows are not part of this object.
     wlan_ap_cpu_usage:
       name: AP CPU Usage
       desc: CPU utilization of this access point (hwWlanApCpuUsage), as a 0-100 percentage.
