@@ -12,6 +12,10 @@ export interface AlarmBreadcrumbMenus {
 export const defaultAlarmBreadcrumbMenus: AlarmBreadcrumbMenus = {
   zh: [
     {
+      title: '告警',
+      url: '/alarm/alarms',
+    },
+    {
       title: '事故',
       url: '/alarm/incidents',
       children: [
@@ -20,10 +24,6 @@ export const defaultAlarmBreadcrumbMenus: AlarmBreadcrumbMenus = {
           url: '/alarm/incidents/detail',
         },
       ],
-    },
-    {
-      title: '告警',
-      url: '/alarm/alarms',
     },
     {
       title: '集成',
@@ -68,6 +68,10 @@ export const defaultAlarmBreadcrumbMenus: AlarmBreadcrumbMenus = {
   ],
   en: [
     {
+      title: 'Alarms',
+      url: '/alarm/alarms',
+    },
+    {
       title: 'Incident',
       url: '/alarm/incidents',
       children: [
@@ -76,10 +80,6 @@ export const defaultAlarmBreadcrumbMenus: AlarmBreadcrumbMenus = {
           url: '/alarm/incidents/detail',
         },
       ],
-    },
-    {
-      title: 'Alarms',
-      url: '/alarm/alarms',
     },
     {
       title: 'Integration',

@@ -1,7 +1,7 @@
 {
   "client_id": "alarm",
   "name": "Alarm",
-  "url": "/alarm/incidents",
+  "url": "/alarm/alarms",
   "description": "app.alarm",
   "tags": [
     "tag.unified_alarm",
@@ -11,11 +11,11 @@
   ],
   "menus": [
     {
-      "name": "Incidents",
+      "name": "Alarms",
       "children": [
         {
-          "id": "Incidents",
-          "name": "Incidents",
+          "id": "Alarms",
+          "name": "Alarms",
           "operation": [
             "View",
             "Edit",
@@ -25,11 +25,11 @@
       ]
     },
     {
-      "name": "Alarms",
+      "name": "Incidents",
       "children": [
         {
-          "id": "Alarms",
-          "name": "Alarms",
+          "id": "Incidents",
+          "name": "Incidents",
           "operation": [
             "View",
             "Edit",
