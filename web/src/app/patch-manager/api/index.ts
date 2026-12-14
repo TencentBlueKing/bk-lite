@@ -190,6 +190,30 @@ const usePatchManagerApi = () => {
   }
 
   // 沿补丁真实执行链路同步探测；Windows Ansible win_ping 最长约 30s。
+  const downloadPatchTargetImportTemplate = async (): Promise<Blob> =>
+    get(`${BASE}/patch_target/import_template/`, { responseType: 'blob' });
+
+  const importPatchTargets = async (
+    file: File,
+  ): Promise<{
+    created: Array<{ row: number; id: number; name: string }>;
+    updated: Array<{ row: number; id: number; name: string }>;
+    failed: Array<{ row: number; reason: string; values?: string[] }>;
+  }> => {
+    const formData = new FormData();
+    formData.append('file', file);
+    return post(`${BASE}/patch_target/import/`, formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+  };
+
+  const batchCheckPatchTargetConnectivity = async (
+    targetIds: number[],
+  ): Promise<{
+    queued: Array<{ target_id: number }>;
+    failed: Array<{ target_id: number; reason: string }>;
+  }> => post(`${BASE}/patch_target/batch_check_connectivity/`, { target_ids: targetIds });
+
   const checkPatchTargetConnectivity = async (
     id: number,
     data?: FormData | Partial<PatchTarget>,
@@ -408,6 +432,9 @@ const usePatchManagerApi = () => {
     createPatchTargetBatch,
     updatePatchTarget,
     deletePatchTarget,
+    downloadPatchTargetImportTemplate,
+    importPatchTargets,
+    batchCheckPatchTargetConnectivity,
     checkPatchTargetConnectivity,
     testPatchTargetConnectivity,
     getImportedNodeIds,
