@@ -510,6 +510,7 @@ const Alert: React.FC = () => {
           <div className={alertStyle.table}>
             <Tabs className="shrink-0" activeKey={activeTab} items={tabList} onChange={changeTab} />
             <ToolbarSplitShell
+              className="!mb-3"
               trailing={(
                 <>
                   {isActiveAlarms && (

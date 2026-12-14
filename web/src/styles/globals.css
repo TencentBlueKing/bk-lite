@@ -75,9 +75,9 @@ html.dark {
   --table-text-placeholder: rgba(255, 255, 255, 0.38);
 }
 
-/* 行框锁 22px。middle、large 字号 14px，small 字号 13px。表头字重 500，颜色走主题 token。 */
+/* 行框 20px。small 字号 13px，middle、large 14px。行高按 24px 控件锁定，按钮不再把行撑高。 */
 .ant-table-wrapper .ant-table {
-  line-height: 22px;
+  line-height: 20px;
 }
 
 .ant-table-wrapper .ant-table-tbody > tr > td {
@@ -96,18 +96,50 @@ html.dark {
   font-weight: 400;
 }
 
-.ant-table-wrapper .ant-table-thead > tr > th {
+/* :where 把优先级压到 0，仍用 !important 压过 Ant Design 的单元格内边距。
+   页面上的 !py-* 特异性更高，嵌套表和弹窗表可以保持自己的行距。 */
+:where(.ant-table-wrapper .ant-table-thead > tr > th) {
   font-weight: 500 !important;
-  /* 只加表头。large 上下 10→11，small、middle 上下 6→7，行高不动。 */
-  padding-block: 11px !important;
+  /* large：上下 10 + 行框 20 + 底边 1 = 41。 */
+  height: 41px;
+  padding-block: 10px !important;
 }
 
-.ant-table-wrapper .ant-table-small .ant-table-thead > tr > th,
-.ant-table-wrapper .ant-table-middle .ant-table-thead > tr > th {
-  padding-block: 7px !important;
+:where(.ant-table-wrapper .ant-table-middle .ant-table-thead > tr > th) {
+  /* 上下 6 + 行框 20 + 底边 1 = 33。 */
+  height: 33px;
+  padding-block: 6px !important;
 }
 
-/* 排序箭头不继承 22px 行框，否则两个箭头各占一行，对不齐文字。 */
+:where(.ant-table-wrapper .ant-table-small .ant-table-thead > tr > th) {
+  /* 上下 5 + 行框 20 + 底边 1 = 31。 */
+  height: 31px;
+  padding-block: 5px !important;
+}
+
+:where(.ant-table-wrapper .ant-table-tbody > tr:not(.ant-table-measure-row):not(.ant-table-expanded-row):not(.ant-table-placeholder) > td) {
+  height: 43px;
+  padding-block: 9px !important;
+  vertical-align: middle;
+}
+
+:where(.ant-table-wrapper .ant-table-middle .ant-table-tbody > tr:not(.ant-table-measure-row):not(.ant-table-expanded-row):not(.ant-table-placeholder) > td) {
+  height: 35px;
+  padding-block: 5px !important;
+}
+
+:where(.ant-table-wrapper .ant-table-small .ant-table-tbody > tr:not(.ant-table-measure-row):not(.ant-table-expanded-row):not(.ant-table-placeholder) > td) {
+  height: 31px;
+  padding-block: 3px !important;
+}
+
+.ant-table-wrapper .ant-table-tbody .ant-btn {
+  height: 24px;
+  padding-block: 0;
+  line-height: 20px;
+}
+
+/* 排序箭头不继承 20px 行框，否则两个箭头各占一行，对不齐文字。 */
 .ant-table-wrapper .ant-table-column-sorter,
 .ant-table-wrapper .ant-table-column-sorter-up,
 .ant-table-wrapper .ant-table-column-sorter-down {

@@ -10,7 +10,7 @@
   .chartWrapper {
     flex-shrink: 0;
     background-color: var(--color-bg-1);
-    padding: 16px 20px 0 10px;
+    padding: 12px 20px 0 10px;
     margin-bottom: 10px;
 
     .chart {
@@ -33,6 +33,10 @@
       flex-direction: column;
       padding: 0 20px 12px;
       background-color: var(--color-bg-1);
+
+      :global(.ant-tabs-nav) {
+        margin-bottom: 12px !important;
+      }
     }
   }
 }
