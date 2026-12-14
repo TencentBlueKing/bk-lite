@@ -1137,15 +1137,12 @@ class Neo4jClient:
         )
         query_params.update(exclude_params)
         query_params["search_term"] = search
+        scalar = "CASE WHEN n[key] IS :: LIST OR n[key] IS :: MAP THEN NULL ELSE n[key] END"
         if case_sensitive:
-            search_condition = f"ANY(key IN keys(n) WHERE " f"{exclude_clause} AND " f"n[key] IS NOT NULL AND " f"toString(n[key]) = $search_term)"
+            value_predicate = f"toString({scalar}) = $search_term"
         else:
-            search_condition = (
-                f"ANY(key IN keys(n) WHERE "
-                f"{exclude_clause} AND "
-                f"n[key] IS NOT NULL AND "
-                f"toLower(toString(n[key])) CONTAINS toLower($search_term))"
-            )
+            value_predicate = f"toLower(toString({scalar})) CONTAINS toLower($search_term)"
+        search_condition = f"ANY(key IN keys(n) WHERE " f"{exclude_clause} AND " f"n[key] IS NOT NULL AND " f"{value_predicate})"
         conditions.append(search_condition)
         if extra_conditions:
             conditions.extend(extra_conditions)
@@ -1189,6 +1186,7 @@ class Neo4jClient:
         page_size: int = 10,
         case_sensitive: bool = False,
         permission_params_dict: dict = None,
+        include_count: bool = True,
     ) -> dict:
         if not model_id:
             raise BaseAppException("model_id is required")
@@ -1208,19 +1206,23 @@ class Neo4jClient:
             extra_params={"model_id": model_id},
             permission_params_dict=permission_params_dict,
         )
-        count_query = f"MATCH (n:{INSTANCE}) WHERE {where_clause} RETURN COUNT(n) AS total"
-        count_row = self.session.run(count_query, **query_params).single()
-        total = int(count_row["total"] or 0) if count_row else 0
+        total = None
+        if include_count:
+            count_query = f"MATCH (n:{INSTANCE}) WHERE {where_clause} RETURN COUNT(n) AS total"
+            count_row = self.session.run(count_query, **query_params).single()
+            total = int(count_row["total"] or 0) if count_row else 0
         skip = (page - 1) * page_size
         data_query = f"MATCH (n:{INSTANCE}) WHERE {where_clause} RETURN n ORDER BY ID(n) SKIP {skip} LIMIT {page_size}"
         data = self.entity_to_list(self.session.run(data_query, **query_params))
-        return {
+        result = {
             "model_id": model_id,
-            "total": total,
             "page": page,
             "page_size": page_size,
             "data": data,
         }
+        if include_count:
+            result["total"] = total
+        return result
 
     def full_text(
         self,
