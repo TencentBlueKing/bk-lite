@@ -88,32 +88,39 @@ const ViewModal = forwardRef<ModalRef, ViewModalProps>(
       ? viewConfig.instance_id_values[0]
       : '';
     const rightSlot = (
-      <>
+      <span className="inline-flex items-center">
         {monitorName === 'Wireless' &&
         apObject &&
         apParentLabel &&
         wirelessApModelKind(String(viewConfig.instance_id || '')) !== 'other' ? (
-          <Button
-            type="link"
-            onClick={() => {
-              const params = new URLSearchParams({
-                objId: String(apObject.id),
-                'vm_params.instance_id': String(apParentLabel),
-              });
-              router.push(`/monitor/view?${params.toString()}`);
-            }}
-          >
-            {t('monitor.views.wirelessApList', 'AP 列表')}
-          </Button>
+          <>
+            <Button
+              type="link"
+              className="h-auto px-0"
+              onClick={() => {
+                const params = new URLSearchParams({
+                  objId: String(apObject.id),
+                  'vm_params.instance_id': String(apParentLabel),
+                });
+                router.push(`/monitor/view?${params.toString()}`);
+              }}
+            >
+              {t('monitor.views.wirelessApList', 'AP 列表')}
+            </Button>
+            <span
+              className="mx-2 h-3 w-px shrink-0 bg-[var(--color-border-2)]"
+              aria-hidden
+            />
+          </>
           ) : null}
         <Button
           type="link"
-          className="relative bottom-0 right-0"
+          className="relative bottom-0 right-0 h-auto px-0"
           onClick={() => linkToDetial()}
         >
           {t('monitor.views.viewDashboard')}
         </Button>
-      </>
+      </span>
     );
 
     useEffect(() => {

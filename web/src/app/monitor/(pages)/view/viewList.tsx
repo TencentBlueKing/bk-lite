@@ -142,32 +142,47 @@ const ViewList: React.FC<ViewListProps> = ({
           Boolean(apObject && parentLabel) &&
           wirelessApModelKind(String(record.instance_id || '')) !== 'other';
         return (
-        <>
-          <Button
-            className="mr-[10px]"
-            type="link"
-            onClick={() => openViewModal(record)}
-          >
-            {t('common.detail')}
-          </Button>
-          <Button type="link" onClick={() => linkToDetial(record)}>
-            {t('monitor.views.dashboard')}
-          </Button>
-          {showApList && apObject ? (
+          <span className="inline-flex items-center">
             <Button
+              className="h-auto px-0"
               type="link"
-              onClick={() => {
-                const params = new URLSearchParams({
-                  objId: String(apObject.id),
-                  'vm_params.instance_id': String(parentLabel),
-                });
-                router.push(`/monitor/view?${params.toString()}`);
-              }}
+              onClick={() => openViewModal(record)}
             >
-              {t('monitor.views.wirelessApList', 'AP 列表')}
+              {t('common.detail')}
             </Button>
-          ) : null}
-        </>
+            <span
+              className="mx-2 h-3 w-px shrink-0 bg-[var(--color-border-2)]"
+              aria-hidden
+            />
+            <Button
+              className="h-auto px-0"
+              type="link"
+              onClick={() => linkToDetial(record)}
+            >
+              {t('monitor.views.dashboard')}
+            </Button>
+            {showApList && apObject ? (
+              <>
+                <span
+                  className="mx-2 h-3 w-px shrink-0 bg-[var(--color-border-2)]"
+                  aria-hidden
+                />
+                <Button
+                  className="h-auto px-0"
+                  type="link"
+                  onClick={() => {
+                    const params = new URLSearchParams({
+                      objId: String(apObject.id),
+                      'vm_params.instance_id': String(parentLabel),
+                    });
+                    router.push(`/monitor/view?${params.toString()}`);
+                  }}
+                >
+                  {t('monitor.views.wirelessApList', 'AP 列表')}
+                </Button>
+              </>
+            ) : null}
+          </span>
         );
       }
     }
