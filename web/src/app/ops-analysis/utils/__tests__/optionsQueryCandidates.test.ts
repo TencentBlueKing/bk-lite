@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { datasourceFilterId } from '@/app/ops-analysis/utils/filterSourceIdentity';
 import { OPTIONS_QUERY_INVALID } from '@/app/ops-analysis/utils/optionsQueryParamRefs';
 import {
   canonicalizeOptionsQueryRef,
@@ -174,6 +175,36 @@ describe('options query candidates', () => {
     expect(labelOf(resolveOptionsQueryChoice('object_id__string', choices, context)!, choices)).toBe('全局筛选 · 监控对象');
   });
 
+  it('shows the split monitor object for a stale legacy ref and saves that id', () => {
+    const handle = 'portable::b4168df5-6b54-469e-a753-94e919e5f866';
+    const other = 'portable::other-source';
+    const objectId = datasourceFilterId(handle, 'monitor_object_id', 'string');
+    const instanceId = datasourceFilterId(handle, 'instance_ids', 'string');
+    const otherObjectId = datasourceFilterId(other, 'monitor_object_id', 'string');
+    const context: OptionsQueryEditorContext = {
+      scope: 'globalFilter',
+      self: { id: instanceId, key: 'instance_ids', label: '实例范围' },
+      globalFilters: [
+        { id: objectId, key: 'monitor_object_id', label: '监控对象', type: 'string', enabled: true },
+        { id: otherObjectId, key: 'monitor_object_id', label: '监控对象', type: 'string', enabled: true, sourceHint: '另一数据源' },
+        { id: 'server_room_id__string', key: 'server_room_id', label: '机房', type: 'string', enabled: true },
+      ],
+    };
+    const choices = listOptionsQueryCandidates({ context, expectedType: 'string' });
+    const selected = resolveOptionsQueryChoice('monitor_object_id__string', choices, context);
+    expect(selected?.ref).toBe(objectId);
+    expect(labelOf(selected!, choices)).toContain('监控对象');
+    expect(labelOf(selected!, choices)).not.toContain('monitor_object_id__string');
+    expect(canonicalizeOptionsQueryRef('monitor_object_id__string', context)).toBe(objectId);
+    expect(canonicalizeOptionsQueryRef('server_room_id__string', context)).toBe('server_room_id__string');
+    expect(canonicalizeOptionsQueryRef('monitor_object_id', {
+      scope: 'component',
+      self: { key: 'instance_ids' },
+      componentParams: [{ name: 'monitor_object_id', label: '监控对象', type: 'string' }],
+      globalFilters: context.globalFilters,
+    })).toBe('monitor_object_id');
+  });
+
   it('reads a component param ref from the card and a filter id from the canvas', () => {
     const definitions = [
       { id: 'object_id__string', key: 'object_id', type: 'string', enabled: true },
@@ -332,5 +363,43 @@ describe('options query candidates', () => {
       },
       readFilterValue,
     })).toBe('room-b');
+  });
+
+  it('follows only this datasource when two sources share a filter name', () => {
+    const ownId = datasourceFilterId('portable::own', 'monitor_object_id', 'string');
+    const otherId = datasourceFilterId('portable::other', 'monitor_object_id', 'string');
+    const inputConfig = {
+      control: 'select' as const,
+      optionsSource: {
+        type: 'dynamic' as const,
+        sourceRef: { type: 'rest_api' as const, value: 'demo/objects' },
+        valueField: 'id',
+        labelField: 'name',
+      },
+    };
+    const definitions = [
+      { id: ownId, key: 'monitor_object_id', type: 'string', enabled: true, inputConfig },
+      { id: otherId, key: 'monitor_object_id', type: 'string', enabled: true, inputConfig },
+    ];
+    const componentParams = [{
+      name: 'monitor_object_id',
+      type: 'string',
+      filterType: 'filter' as const,
+      inputConfig,
+      value: 'local-object',
+    }];
+    const readFilterValue = (id: string) => (id === ownId ? 'own-host' : 'other-host');
+    const read = (filterBindings: Record<string, boolean>) => readComponentOptionsQueryUpstream({
+      ref: 'monitor_object_id',
+      componentParams,
+      definitions,
+      filterBindings,
+      sourceHandle: 'portable::own',
+      readFilterValue,
+    });
+
+    expect(read({})).toBe('own-host');
+    expect(read({ [ownId]: true })).toBe('own-host');
+    expect(read({ [ownId]: false })).toBe('local-object');
   });
 });

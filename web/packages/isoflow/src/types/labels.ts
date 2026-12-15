@@ -13,6 +13,7 @@ export interface IsoflowLabels {
   description: string;
   labelHeight: string;
   descriptionPlaceholder: string;
+  descriptionFormatWarning: string;
   delete: string;
   /** Shown for an icon whose stored name is the default `Untitled`. */
   untitledNode: string;

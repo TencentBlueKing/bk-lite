@@ -28,6 +28,7 @@ interface TimeSelectorProps {
   customTimeRangeList?: ListItem[];
   clearable?: boolean; // 组件的值是否能为空
   className?: string; // 外层容器样式类名
+  size?: 'small' | 'middle' | 'large';
   defaultValue?: TimeSelectorDefaultValue; // defaultValue为时间组合组件的默认值
   frequenceValue?: number; // 受控刷新频率（毫秒），仅同步下拉展示，不改变计时语义
   /** 刷新按钮 loading，不改变自动刷新下拉。 */
@@ -46,6 +47,7 @@ const TimeSelector = forwardRef((props: TimeSelectorProps, ref) => {
     appearance = 'default',
     clearable = false,
     className,
+    size,
     defaultValue = {
       selectValue: 15, // 显示select组件时，selectValue填customFrequencyList列表项中对应的value，selectValue为select组件的值。
       rangePickerVaule: null, // 如果想显示为rangePicker组件，selectValue设置为0，rangePickerVaule为rangePicker组件的值。
@@ -321,6 +323,7 @@ const TimeSelector = forwardRef((props: TimeSelectorProps, ref) => {
         <div className={timeSelectorStyle.customSlect} ref={selectRef}>
           <Select
             allowClear={clearable}
+            size={size}
             className={`${timeFieldWidthClass} ${timeSelectorStyle.frequence}`}
             value={selectValue}
             placeholder={t('common.timeSelector.placeholder')}
@@ -330,6 +333,7 @@ const TimeSelector = forwardRef((props: TimeSelectorProps, ref) => {
             onOpenChange={handleDropdownVisibleChange}
           />
           <RangePicker
+            size={size}
             className={`${timeFieldWidthClass} ${timeSelectorStyle.rangePicker}`}
             classNames={{ popup: { root: timeSelectorStyle.rangePickerDropdown } }}
             open={rangePickerOpen}

@@ -5,6 +5,7 @@ import { message } from 'antd';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { ParamInputConfigEditor } from '@/app/ops-analysis/components/paramInputConfigEditor';
+import { datasourceFilterId } from '@/app/ops-analysis/utils/filterSourceIdentity';
 
 const { getDataSourceList, getSourceDataByApiId, resolveOptionSource } = vi.hoisted(() => ({
   getDataSourceList: vi.fn(),
@@ -400,6 +401,74 @@ describe('param input query params', () => {
     const saved = onConfirm.mock.calls[0]?.[0];
     expect(saved.componentSwitch).toBe(true);
     expect(saved.optionsSource.queryParams.room_id).toEqual({ ref: 'site_id__string' });
+  });
+
+  it('shows the split monitor object for a stale legacy ref and saves that id', async () => {
+    const user = userEvent.setup();
+    const onConfirm = vi.fn();
+    const handle = 'portable::b4168df5-6b54-469e-a753-94e919e5f866';
+    const other = 'portable::other-source';
+    const objectId = datasourceFilterId(handle, 'monitor_object_id', 'string');
+    const instanceId = datasourceFilterId(handle, 'instance_ids', 'string');
+    getDataSourceList.mockResolvedValue([{
+      id: 11,
+      name: '监控实例',
+      params: [{ name: 'monitor_object_id', type: 'string', alias_name: '监控对象' }],
+      field_schema: [
+        { key: 'id', title: '编号', value_type: 'string' },
+        { key: 'name', title: '名称', value_type: 'string' },
+      ],
+    }]);
+    render(
+      <ParamInputConfigEditor
+        open
+        onCancel={vi.fn()}
+        onConfirm={onConfirm}
+        editingNodeId={instanceId}
+        editingParamName="instance_ids"
+        value={{
+          control: 'select',
+          optionsSource: {
+            type: 'dynamic',
+            sourceId: 11,
+            valueField: 'id',
+            labelField: 'name',
+            queryParams: { monitor_object_id: { ref: 'monitor_object_id__string' } },
+          },
+        }}
+        optionsQueryContext={{
+          scope: 'globalFilter',
+          self: { id: instanceId, key: 'instance_ids', label: '实例范围' },
+          globalFilters: [
+            {
+              id: objectId,
+              key: 'monitor_object_id',
+              label: '监控对象',
+              type: 'string',
+              enabled: true,
+              sourceHint: '监控实例查询复制版本',
+            },
+            {
+              id: datasourceFilterId(other, 'monitor_object_id', 'string'),
+              key: 'monitor_object_id',
+              label: '监控对象',
+              type: 'string',
+              enabled: true,
+              sourceHint: '另一数据源',
+            },
+          ],
+        }}
+      />,
+    );
+
+    const dialog = await screen.findByRole('dialog');
+    expect(await within(dialog).findByText('全局筛选 · 监控对象 · 监控实例查询复制版本')).not.toBeNull();
+    expect(within(dialog).queryByText('monitor_object_id__string')).toBeNull();
+
+    await user.click(within(dialog).getByRole('button', { name: /确\s*认/ }));
+    await waitFor(() => expect(onConfirm).toHaveBeenCalled());
+    const saved = onConfirm.mock.calls[0]?.[0];
+    expect(saved.optionsSource.queryParams.monitor_object_id).toEqual({ ref: objectId });
   });
 
   it('auto previews when all query params are filled fixed values', async () => {

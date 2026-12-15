@@ -134,7 +134,7 @@ const ProbeErrorLogCard: React.FC<ProbeErrorLogCardProps> = ({
           <div className={plain ? 'space-y-2' : 'space-y-2 p-3'}>
             <p className="m-0 text-xs text-[var(--color-text-3)]">{t(`${MESSAGE_PREFIX}.loading`)}</p>
             {[0, 1, 2].map((row) => (
-              <div key={row} className="h-12 animate-pulse rounded-md bg-[var(--color-fill-2)]" />
+              <div key={row} className="h-12 animate-neutral-pulse rounded-md bg-[var(--color-fill-2)]" />
             ))}
           </div>
         ) : null}

@@ -116,6 +116,7 @@ import {
   preferComponentSwitchLiveValue,
   readComponentOptionsQueryUpstream,
 } from "@/app/ops-analysis/utils/optionsQueryCandidates";
+import { datasourceSourceHandle } from "@/app/ops-analysis/utils/filterSourceIdentity";
 import { localizeOptionLoadError } from "@/app/ops-analysis/utils/paramInputOptionsLoader";
 
 const validateTopNData = (
@@ -486,6 +487,7 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
           componentParams: effectiveComponentParams,
           definitions: filterDefinitions || [],
           filterBindings: config?.filterBindings,
+          sourceHandle: datasourceSourceHandle(dataSource ?? {}),
           readFilterValue: (id) => (
             unifiedFilterValues && Object.prototype.hasOwnProperty.call(unifiedFilterValues, id)
               ? unifiedFilterValues[id]
@@ -500,6 +502,7 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
   }, [
     componentSwitchParam,
     config?.filterBindings,
+    dataSource,
     effectiveComponentParams,
     filterDefinitions,
     runtimeParamValue,
