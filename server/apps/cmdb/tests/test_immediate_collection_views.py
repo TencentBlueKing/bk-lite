@@ -450,7 +450,7 @@ def test_plugin_timeout_keeps_the_budget_sentence(superuser, monkeypatch, mocker
     )
     progress = _body(CollectModelViewSet.as_view({"get": "collect_run"})(_request("get", superuser), pk=task.id))
 
-    assert progress["data"]["logs"][-1]["result"] == "采集超时，成功 0，未完成 1。10.11.27.147 的远程脚本在15秒内没有返回"
+    assert progress["data"]["logs"][-1]["result"] == ("采集超时，成功 0，未完成 1。10.11.27.147 的远程脚本在15秒内没有返回。" "可先调大超时时间；调大后仍超时，就是目标上的采集命令卡住了。")
 
 
 @pytest.mark.django_db
@@ -561,7 +561,7 @@ def test_late_progress_does_not_change_a_timed_out_run(superuser, monkeypatch, m
     task = _mysql()
     _accepted_node(mocker, task)
     CollectModelViewSet.as_view({"post": "collect_now"})(_request("post", superuser), pk=task.id)
-    mocker.patch("apps.cmdb.services.immediate_collection.sync_collect_task.delay")
+    mocker.patch("apps.cmdb.services.immediate_collection.sync_collect_task.apply_async")
     from apps.cmdb.nats.nats import receive_collection_progress
     from apps.cmdb.services.immediate_collection import expire_open_run
 
@@ -689,7 +689,7 @@ def test_duplicate_active_stops_the_manual_run(superuser, monkeypatch, mocker):
 
 
 @pytest.mark.django_db
-def test_upload_progress_before_collect_progress_stays_pending(superuser, monkeypatch, mocker):
+def test_upload_progress_before_collect_progress_stays_pending(superuser, monkeypatch, mocker, django_capture_on_commit_callbacks):
     _bypass_permission(monkeypatch)
     task = _mysql()
     node = mocker.patch("apps.cmdb.services.immediate_collection.NodeMgmt")
@@ -697,12 +697,22 @@ def test_upload_progress_before_collect_progress_stays_pending(superuser, monkey
         "channels": {f"cmdb_{task.id}": {"status": "accepted", "round_key": "round-15", "task_id": "req-15"}}
     }
     CollectModelViewSet.as_view({"post": "collect_now"})(_request("post", superuser), pk=task.id)
-    mocker.patch("apps.cmdb.services.immediate_collection.sync_collect_task.delay")
+    queued = mocker.patch("apps.cmdb.services.immediate_collection.sync_collect_task.apply_async")
     from apps.cmdb.nats.nats import receive_collection_progress
 
-    receive_collection_progress(
-        {"collect_task_id": task.id, "round_key": "round-15", "stage": "upload", "result": "succeeded", "channel": "device", "done": 1, "total": 1}
-    )
+    with django_capture_on_commit_callbacks(execute=True):
+        receive_collection_progress(
+            {
+                "collect_task_id": task.id,
+                "round_key": "round-15",
+                "stage": "upload",
+                "result": "succeeded",
+                "channel": "device",
+                "done": 1,
+                "total": 1,
+            }
+        )
+    queued.assert_called_once_with(args=(task.id,), kwargs={"resolve_latest_round": True}, countdown=10)
     receive_collection_progress(
         {"collect_task_id": task.id, "round_key": "round-15", "stage": "collect", "result": "succeeded", "channel": "device", "done": 1, "total": 1}
     )
@@ -719,7 +729,7 @@ def test_partial_collect_keeps_the_count_and_still_uploads(superuser, monkeypatc
     task = _mysql(name="partial-collect")
     _accepted_node(mocker, task)
     CollectModelViewSet.as_view({"post": "collect_now"})(_request("post", superuser), pk=task.id)
-    mocker.patch("apps.cmdb.services.immediate_collection.sync_collect_task.delay")
+    mocker.patch("apps.cmdb.services.immediate_collection.sync_collect_task.apply_async")
     from apps.cmdb.nats.nats import receive_collection_progress
 
     receive_collection_progress(

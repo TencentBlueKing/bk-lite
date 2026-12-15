@@ -31,6 +31,7 @@ from core.collection.credential_policy import CredentialPolicy
 from core.collection.enums import FailureStage
 from core.collection.execution_plan import ExecutionPlan
 from core.collection.metrics import CollectionMetrics
+from core.collection.run_result_sink import _timeout_note
 from core.collection.runtime import CollectionRequest, _run_log_identity
 from core.infra.redis_client import is_credential_state_redis_error
 from core.logger import logger, safe_log_value
@@ -134,6 +135,7 @@ class CredentialAttemptRunner:
         last_collect_no_response_error_code = ""
         credential_failures = []
         rotated_failures = []
+        timeout_detail = ""
         for credential in credentials:
             attempts += 1
             self._metrics.increment("credential_attempt_total")
@@ -183,6 +185,8 @@ class CredentialAttemptRunner:
                 context,
                 target_started_at=target_started_at,
             )
+            if _timeout_note(outcome.detail):
+                timeout_detail = " ".join(str(outcome.detail).split())
             if outcome.status == CollectOutcomeStatus.RETRY_CREDENTIAL and outcome.error_code in {"snmp_no_response", "protocol_no_response"}:
                 collect_no_response_attempts += 1
                 last_collect_no_response_error_code = outcome.error_code
@@ -217,6 +221,7 @@ class CredentialAttemptRunner:
             status="failed",
             attempts=attempts,
             error_code=(no_response_error_code if all_attempts_no_response else (rotated_error_code or "credentials_exhausted")),
+            detail=timeout_detail,
             credential_failures=tuple(credential_failures),
             failed_stage=(
                 FailureStage.ACCESS_PROBE

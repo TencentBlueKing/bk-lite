@@ -62,6 +62,7 @@ _DECISION_TEXT = {
 }
 _CODE_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 _TIMEOUT_DETAIL_RE = re.compile(r"^(?:\S{1,64} 的)?(?:远程脚本|采集调用)在[1-9][0-9]{0,4}秒内没有返回$")
+_TIMEOUT_GUIDE = "可先调大超时时间；调大后仍超时，就是目标上的采集命令卡住了。"
 _DISPATCH_DETAIL_RE = re.compile(
     r"^(?:采集器访问 https?://[A-Za-z0-9._:-]{1,80}(?::[0-9]{1,5})?"
     r"(?:/[A-Za-z0-9._~:/?#&=%-]{0,120})? 时|采集器插件 [a-z0-9_]{1,32} )"
@@ -240,7 +241,7 @@ def _collect_result_text(message, *, failed: bool, error_code: str) -> str:
             text = f"{head}。{reason}"
         else:
             text = head
-        return _with_timeout_detail(text, message)
+        return _with_timeout_hint(_with_timeout_detail(text, message), error_code)
     counts = f"成功 {done}，未完成 {missed}"
     if failed:
         text = f"{head}，{counts}"
@@ -248,7 +249,7 @@ def _collect_result_text(message, *, failed: bool, error_code: str) -> str:
         text = f"{head}，{counts}。{reason}"
     else:
         text = f"{head}，{counts}"
-    return _with_timeout_detail(text, message)
+    return _with_timeout_hint(_with_timeout_detail(text, message), error_code)
 
 
 def _with_timeout_detail(text: str, message) -> str:
@@ -256,6 +257,14 @@ def _with_timeout_detail(text: str, message) -> str:
     if not _TIMEOUT_DETAIL_RE.fullmatch(detail) or detail in text:
         return text
     return f"{text}。{detail}"
+
+
+def _with_timeout_hint(text: str, error_code: str) -> str:
+    if error_code != "plugin_timeout" or _TIMEOUT_GUIDE in text:
+        return text
+    if "没有返回" in text:
+        return f"{text}。{_TIMEOUT_GUIDE}"
+    return f"{text}。时限内没有返回。{_TIMEOUT_GUIDE}"
 
 
 def _public_reason(value) -> str:
@@ -584,9 +593,17 @@ def _payload(run):
     }
 
 
+# 完成标记和指标常在同一秒写入。立刻查 VictoriaMetrics 会落在样本可见之前。
+_VM_INGEST_WAIT_SECONDS = 10
+
+
 def _queue_sync(task_id):
     def _send():
-        sync_collect_task.delay(task_id, resolve_latest_round=True)
+        sync_collect_task.apply_async(
+            args=(task_id,),
+            kwargs={"resolve_latest_round": True},
+            countdown=_VM_INGEST_WAIT_SECONDS,
+        )
 
     transaction.on_commit(_send)
 

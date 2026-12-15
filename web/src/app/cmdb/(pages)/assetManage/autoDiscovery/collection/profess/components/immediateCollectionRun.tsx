@@ -298,10 +298,12 @@ const ImmediateCollectionRunPage: React.FC = () => {
             </section>
 
             <div className="rounded-lg border border-[var(--color-border-1)] bg-[color-mix(in_srgb,var(--color-primary)_8%,var(--color-bg))] px-4 py-3 text-sm text-[var(--color-text-2)]">
-              <div className="font-medium text-[var(--color-text-1)]">
-                {t(`Collection.immediateRun.notes.${noteKey}`)}
-              </div>
-              <div className="mt-1 text-xs text-[var(--color-text-3)]">
+              {noteKey === 'failed' ? null : (
+                <div className="font-medium text-[var(--color-text-1)]">
+                  {t(`Collection.immediateRun.notes.${noteKey}`)}
+                </div>
+              )}
+              <div className={`${noteKey === 'failed' ? '' : 'mt-1 '}text-xs text-[var(--color-text-3)]`}>
                 {t('Collection.immediateRun.operator')}
                 {' '}
                 {run?.operator || '—'}
