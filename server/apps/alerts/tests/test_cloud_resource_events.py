@@ -347,7 +347,9 @@ def test_tencent_query_secret_and_non_cvm_skip(levels, tencent_source, team_secr
         "firstOccurTime": "2026-11-26 17:00:00",
     }
     assert _post(TENCENT, skipped, team_secret).status_code == 200
-    assert _events().count() == 0
+    redis_event = _events().get(item="master_down")
+    assert redis_event.resource_type == "qcloud_redis"
+    assert not redis_event.resource_name
 
     firing = {
         "sessionId": "sess-cvm-2",
@@ -359,7 +361,7 @@ def test_tencent_query_secret_and_non_cvm_skip(levels, tencent_source, team_secr
     }
     response = _post(TENCENT, firing, team_secret, query=True)
     assert response.status_code == 200
-    assert _events().get().resource_id == "ins-test-2"
+    assert _events().get(resource_id="ins-test-2").resource_id == "ins-test-2"
 
 
 @pytest.mark.django_db
@@ -539,6 +541,34 @@ def test_integration_guide_lists_webhook_and_catalog(levels, aliyun_source, tenc
     stored_tencent = build_cloud_source_config("tencent_eventbus", "catalog", query_secret=True)
     assert stored_tencent["params"] == {}
     assert "?secret={{TEAM_SECRET}}" in stored_tencent["examples"]["CURL"]
+
+
+def test_tencent_cloudevent_reads_product_subject_and_name():
+    from apps.alerts.common.source_adapter.cloud_catalog import parse_body
+
+    parsed = parse_body(
+        "tencent",
+        {
+            "specversion": "1.0",
+            "id": "delivery-1",
+            "type": "cdb:ErrorEvent:OutOfMemory",
+            "subject": "cdb-1",
+            "status": "1",
+            "time": 1714994186000,
+            "region": "ap-guangzhou",
+            "source": "cdb.cloud.tencent",
+            "data": {"instanceId": "cdb-1", "instanceName": "db-a", "appId": "125"},
+        },
+    )
+    assert parsed["outcome"] == "accept"
+    assert parsed["cmdb_model"] == ""
+    event = parsed["event"]
+    assert event["resource_type"] == "qcloud_cdb"
+    assert event["resource_id"] == "cdb-1"
+    assert event["resource_name"] == "db-a cdb-1"
+    assert event["item"] == "OutOfMemory"
+    assert event["external_id"] == "125:cdb-1:OutOfMemory"
+    assert event["action"] == "created"
 
 
 def test_lookup_cloud_instance_keeps_a_single_org_match(monkeypatch):

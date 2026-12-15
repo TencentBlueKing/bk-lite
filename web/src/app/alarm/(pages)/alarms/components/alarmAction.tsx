@@ -6,7 +6,7 @@ import PermissionWrapper from '@/components/permission';
 import OperateModal from '@/components/operate-modal';
 import { Button, Dropdown, Input, Menu, Modal, Tag, Tooltip, message } from 'antd';
 import { useTranslation } from '@/utils/i18n';
-import { DownOutlined, QuestionCircleOutlined } from '@ant-design/icons';
+import { DownOutlined, MoreOutlined, QuestionCircleOutlined } from '@ant-design/icons';
 import { AlarmActionProps, ActionType } from '@/app/alarm/types/alarms';
 import { ActionRuleListItem } from '@/app/alarm/types/settings';
 import { useAlarmApi } from '@/app/alarm/api/alarms';
@@ -25,6 +25,8 @@ const AlarmAction: React.FC<AlarmActionProps> = ({
   displayMode = 'inline',
   showAll = false,
   from = 'alarm',
+  maxVisible,
+  leading = [],
   onAction,
 }) => {
   const idKeyMap = {
@@ -323,7 +325,7 @@ const AlarmAction: React.FC<AlarmActionProps> = ({
         <Button
           size={btnSize}
           type="link"
-          className="mr10"
+          className={maxVisible == null ? 'mr10' : '!px-1'}
           disabled={disabled}
           onClick={() => handleOperate(type)}
         >
@@ -459,7 +461,40 @@ const AlarmAction: React.FC<AlarmActionProps> = ({
     </PermissionWrapper>
   ) : null;
 
-  const inline = <div className="gap-2 flex items-center">{actionButtons}</div>;
+  const inlineEntries = [
+    ...leading,
+    ...availableTypes.map(renderActionButton),
+    manualTriggerDropdown,
+  ].filter((node) => node != null && node !== false);
+  const inline = maxVisible != null && inlineEntries.length > maxVisible ? (
+    <div className="flex flex-nowrap items-center gap-1">
+      {inlineEntries.slice(0, maxVisible)}
+      <Dropdown
+        trigger={['hover']}
+        dropdownRender={() => (
+          <div className="flex min-w-[120px] flex-col overflow-hidden rounded-[8px] border border-solid border-[var(--color-border-1)] bg-[var(--color-bg-1)] py-1 shadow-md">
+            {inlineEntries.slice(maxVisible).map((node, index) => (
+              <div
+                key={index}
+                className="w-full hover:bg-[var(--color-fill-2)] [&>span]:block [&>span]:w-full [&>div]:w-full [&_.ant-btn]:!h-auto [&_.ant-btn]:!w-full [&_.ant-btn]:!justify-start [&_.ant-btn]:!rounded-none [&_.ant-btn]:!border-0 [&_.ant-btn]:!bg-transparent [&_.ant-btn]:!px-3 [&_.ant-btn]:!py-1.5 [&_.ant-btn]:!text-left [&_.ant-btn]:!font-normal [&_.ant-btn]:!text-[var(--color-text-1)] [&_.ant-btn]:!shadow-none [&_.ant-btn:hover]:!bg-transparent [&_.ant-btn:hover]:!text-[var(--color-text-1)] [&_.ant-btn[disabled]]:!text-[var(--color-text-4)]"
+              >
+                {node}
+              </div>
+            ))}
+          </div>
+        )}
+      >
+        <Button
+          size="small"
+          className="!h-6 !w-6 !min-w-0 !p-0"
+          aria-label={t('common.more')}
+          icon={<MoreOutlined />}
+        />
+      </Dropdown>
+    </div>
+  ) : (
+    <div className="flex items-center gap-1">{maxVisible == null ? actionButtons : inlineEntries}</div>
+  );
 
   const dropdownWithManual = (
     <div className="gap-2 flex items-center">

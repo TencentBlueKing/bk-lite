@@ -9,7 +9,6 @@ import TransferRightTree from './TransferRightTree';
 import {
   flattenRoleData,
   filterTreeData,
-  getSubtreeKeys,
   getAllKeys,
   resolveLeftExpandedKeys,
   filterTreeNode,
@@ -90,17 +89,20 @@ const RoleTransfer: React.FC<TreeTransferProps> = ({
   const userHasExpandedRef = useRef(false);
 
   const handleSubGroupToggle = useCallback((node: TreeDataNode, includeAll: boolean) => {
-    if (disabled || loading) return;
+    if (disabled || loading || node.disabled) return;
 
+    const enabledSubtreeKeys = (root: TreeDataNode): React.Key[] => {
+      const nested = (root.children ?? []).flatMap((child) => enabledSubtreeKeys(child));
+      return root.disabled ? nested : [root.key, ...nested];
+    };
+    const subtreeKeys = enabledSubtreeKeys(node);
     let newSelectedKeys: React.Key[] = [...selectedKeys];
 
     if (includeAll) {
-      const allChildrenIds = getSubtreeKeys(node);
-      const idsToAdd = allChildrenIds.filter(id => !newSelectedKeys.some((key) => String(key) === String(id)));
+      const idsToAdd = subtreeKeys.filter(id => !newSelectedKeys.some((key) => String(key) === String(id)));
       newSelectedKeys = [...newSelectedKeys, ...idsToAdd];
     } else {
-      const allChildrenIds = getSubtreeKeys(node);
-      newSelectedKeys = newSelectedKeys.filter(id => !allChildrenIds.some((key) => String(key) === String(id)));
+      newSelectedKeys = newSelectedKeys.filter(id => !subtreeKeys.some((key) => String(key) === String(id)));
     }
 
     onChange(newSelectedKeys);

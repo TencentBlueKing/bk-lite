@@ -1,6 +1,6 @@
 'use client';
 
-import React, { forwardRef, useEffect, useImperativeHandle, useMemo, useState } from 'react';
+import React, { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { Input, Button, Form, Spin, Select, Space, DatePicker, Drawer, Tabs } from 'antd';
 import { EditOutlined, CheckOutlined, CloseOutlined } from '@ant-design/icons';
 import type { DataNode as TreeDataNode } from 'antd/lib/tree';
@@ -11,6 +11,7 @@ import { ZONEINFO_OPTIONS, LOCALE_OPTIONS } from '@/app/system-manager/constants
 import RoleTransfer from '@/app/system-manager/components/user/roleTransfer';
 import { useUserModalData } from '@/app/system-manager/hooks/useUserModalData';
 import {
+  disableSyncedGroupSelection,
   filterSyncedGroupsForLocalUser,
   flattenTreeSelectNodes,
   transformTreeDataForSelect,
@@ -166,26 +167,72 @@ const UserModal = forwardRef<ModalRef, ModalProps>(({ onSuccess, treeData }, ref
     [treeData]
   );
 
+  const groupNodeById = useMemo(
+    () => new Map(flattenTreeSelectNodes(filteredTreeData).map((node) => [String(node.key), node])),
+    [filteredTreeData]
+  );
+
   const historicalSyncedGroupIds = useMemo(() => {
-    const groupMap = new Map(flattenTreeSelectNodes(filteredTreeData).map((node) => [String(node.key), node]));
     return selectedGroups.filter((groupId) => {
-      const group = groupMap.get(String(groupId));
+      const group = groupNodeById.get(String(groupId));
       return group?.syncSource !== null && group?.syncSource !== undefined;
     });
-  }, [filteredTreeData, selectedGroups]);
+  }, [groupNodeById, selectedGroups]);
+
+  const lockedSourceGroupIdsRef = useRef<{ captured: boolean; ids: React.Key[] }>({ captured: false, ids: [] });
+
+  useEffect(() => {
+    if (!visible) {
+      lockedSourceGroupIdsRef.current = { captured: false, ids: [] };
+      return;
+    }
+    if (!isSyncedUser || loading || lockedSourceGroupIdsRef.current.captured) {
+      return;
+    }
+    lockedSourceGroupIdsRef.current = { captured: true, ids: historicalSyncedGroupIds };
+  }, [visible, isSyncedUser, loading, historicalSyncedGroupIds]);
 
   const syncedGroupIdsKey = type === 'edit'
     ? historicalSyncedGroupIds.map(String).slice().sort().join('\0')
     : '';
-  const selectableGroupTreeData = useMemo(
-    () => filterSyncedGroupsForLocalUser(
+  const selectableGroupTreeData = useMemo(() => {
+    const visibleGroups = filterSyncedGroupsForLocalUser(
       filteredTreeData,
       type === 'edit' ? historicalSyncedGroupIds : EMPTY_GROUP_IDS
-    ),
-    [filteredTreeData, type, syncedGroupIdsKey]
-  );
+    );
+    return isSyncedUser ? disableSyncedGroupSelection(visibleGroups) : visibleGroups;
+  }, [filteredTreeData, type, syncedGroupIdsKey, isSyncedUser]);
 
-  const isGroupSelectionLocked = isSyncedUser || historicalSyncedGroupIds.length > 0;
+  const isGroupSelectionLocked = !isSyncedUser && historicalSyncedGroupIds.length > 0;
+
+  const handleOrganizationChange = (nextGroupIds: React.Key[]) => {
+    if (!isSyncedUser) {
+      void handleGroupChange(nextGroupIds);
+      return;
+    }
+    const lockedIds = lockedSourceGroupIdsRef.current.ids;
+    const lockedIdSet = new Set(lockedIds.map(String));
+    const merged = [
+      ...lockedIds,
+      ...nextGroupIds.filter((groupId) => {
+        if (lockedIdSet.has(String(groupId))) {
+          return false;
+        }
+        const group = groupNodeById.get(String(groupId));
+        return group?.syncSource == null;
+      }),
+    ];
+    const seen = new Set<string>();
+    const deduped = merged.filter((groupId) => {
+      const key = String(groupId);
+      if (seen.has(key)) {
+        return false;
+      }
+      seen.add(key);
+      return true;
+    });
+    void handleGroupChange(deduped);
+  };
   const selectedOrgNodes = useMemo(() => {
     const groupMap = new Map(flattenTreeSelectNodes(filteredTreeData).map((node) => [String(node.key), node]));
     return selectedGroups.map((id) => groupMap.get(String(id))).filter(Boolean) as TreeSelectNode[];
@@ -388,7 +435,16 @@ const UserModal = forwardRef<ModalRef, ModalProps>(({ onSuccess, treeData }, ref
           <Button onClick={handleCancel}>{t('common.cancel')}</Button>
           <Button
             type="primary"
-            onClick={() => handleConfirm(onSuccess)}
+            onClick={async () => {
+              try {
+                await formRef.current?.validateFields();
+              } catch {
+                setActiveTab('basic');
+              }
+              await handleConfirm(onSuccess, {
+                onMissingRole: () => setActiveTab('roles'),
+              });
+            }}
             loading={isSubmitting || loading}
           >
             {t('common.confirm')}
@@ -417,6 +473,12 @@ const UserModal = forwardRef<ModalRef, ModalProps>(({ onSuccess, treeData }, ref
                 label: t('system.user.form.tabOrganizations'),
                 children: (
                   visible && (type !== 'edit' || !loading) ? (
+                    <>
+                    {isSyncedUser ? (
+                      <p data-testid="synced-user-org-access-warning" className="mb-3 text-sm leading-5 text-[var(--color-text-3)]">
+                        {t('system.user.form.appendedOrgAccessWarning')}
+                      </p>
+                    ) : null}
                     <RoleTransfer
                       mode="group"
                       enableSubGroupSelect={true}
@@ -425,7 +487,7 @@ const UserModal = forwardRef<ModalRef, ModalProps>(({ onSuccess, treeData }, ref
                       defaultExpandAll
                       treeData={selectableGroupTreeData}
                       selectedKeys={selectedGroups}
-                      onChange={handleGroupChange}
+                      onChange={handleOrganizationChange}
                       disabled={isGroupSelectionLocked}
                       titles={[
                         null,
@@ -490,6 +552,7 @@ const UserModal = forwardRef<ModalRef, ModalProps>(({ onSuccess, treeData }, ref
                           </div>
                         )}
                     />
+                    </>
                   ) : null
                 ),
               },

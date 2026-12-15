@@ -74,11 +74,12 @@ def catalog_text(vendor):
             lines.append(f"{key} | {row['title']} | 级别 {row['level']} | {row['kind']}")
         return "\n".join(lines)
     lines = [
-        "只收 CVM。监控模板资源 ID 是 dimensions.unInstanceId，业务 ID 是 sessionId，状态是 alarmStatus，时间 firstOccurTime 按东八区。",
-        "CloudEvent 资源 ID 是 subject，账号是 appId，时间 time 为毫秒。状态 1 或未恢复为发生，0 或恢复为恢复，其它为无状态。",
-        "不能加请求头时，把同一枚组织密钥放在查询参数 secret。其它云产品跳过。对不上监控模板或 CloudEvent 的包会拒绝。",
+        "监控模板和 CloudEvent 都收，不限云产品。资源类型是 qcloud_ 加上产品缩写。",
+        "监控模板资源 ID 是 dimensions.unInstanceId。CloudEvent 资源 ID 先用 subject，没有再用 data.instanceId。",
+        "有实例名称时，资源名称是「名称 空格 ID」；没有名称时资源名称就是 ID。",
+        "状态 1 或未恢复为发生，0 或恢复为恢复，其它为无状态。对不上监控模板或 CloudEvent 的包会拒绝。",
         "guest_reboot | 客户机重启 | 级别 0 | cvm",
-        "其余 CVM 事件 | 事件名 | 级别 2 | cvm",
+        "其余事件 | 事件名 | 级别 2 | 对应产品",
     ]
     return "\n".join(lines)
 
@@ -269,9 +270,20 @@ def _tencent_shape(body):
     return ""
 
 
-def _is_cvm_type(event_type):
-    parts = [part.lower() for part in str(event_type or "").split(":") if part]
-    return "cvm" in parts
+def _tencent_segments(event_type):
+    return [part for part in str(event_type or "").split(":") if part]
+
+
+def _tencent_resource_type(product):
+    text = str(product or "").strip().lower()
+    return f"qcloud_{text}" if text else "qcloud"
+
+
+def _tencent_display_name(resource_id, *sources):
+    name = _first_text(sources, ("instanceName", "resourceName", "name", "deviceName"))
+    if name and resource_id and name != resource_id:
+        return f"{name} {resource_id}"
+    return name or resource_id
 
 
 def _tencent_level(event_name, action):
@@ -316,31 +328,36 @@ def parse_tencent(body):
         product = str(conditions.get("productName") or "")
         event_name = str(conditions.get("eventName") or "")
         event_type = event_name or product or "event"
-        if product.lower() != "cvm":
-            return {"outcome": "skip", "event_type": event_type, "event": None}
         obj = body.get("alarmObjInfo") if isinstance(body.get("alarmObjInfo"), dict) else {}
         dimensions = obj.get("dimensions") if isinstance(obj.get("dimensions"), dict) else {}
-        resource_id = str(dimensions.get("unInstanceId") or "")
+        detail = obj.get("objDetail") if isinstance(obj.get("objDetail"), dict) else {}
+        resource_id = str(dimensions.get("unInstanceId") or dimensions.get("instanceId") or "")
         region = str(obj.get("region") or "")
         account = _first_text((body, obj), ("appId", "ownerUin", "uin"))
         business = str(body.get("sessionId") or "") or f"{resource_id}:{event_name}"
         action, word, extra = _tencent_status(body.get("alarmStatus", body.get("status")))
         when = body.get("firstOccurTime")
         rule_id = str(policy.get("policyName") or "")
+        resource_type = _tencent_resource_type(product)
+        resource_name = _tencent_display_name(resource_id, detail, dimensions, obj)
+        cmdb_model = "qcloud_cvm" if product.lower() == "cvm" else ""
     else:
         event_type = str(body.get("type") or "")
-        if not _is_cvm_type(event_type):
-            return {"outcome": "skip", "event_type": event_type, "event": None}
+        segments = _tencent_segments(event_type)
         data = body.get("data") if isinstance(body.get("data"), dict) else {}
-        event_name = event_type.split(":")[-1]
-        resource_id = str(body.get("subject") or "")
+        event_name = segments[-1] if segments else ""
+        resource_id = str(body.get("subject") or "") or _first_text((data,), ("instanceId", "resourceId"))
         region = str(body.get("region") or data.get("region") or "")
         account = _first_text((body, data), ("appId", "ownerUin", "uin"))
         business = str(body.get("sessionId") or data.get("sessionId") or "") or f"{resource_id}:{event_name}"
         action, word, extra = _tencent_status(body.get("status", data.get("status")))
         when = body.get("time")
         rule_id = str(body.get("ruleName") or data.get("ruleName") or "")
-    title = TENCENT_TITLES.get(event_name, event_name or "CVM 事件")
+        product = segments[0] if segments else ""
+        resource_type = _tencent_resource_type(product)
+        resource_name = _tencent_display_name(resource_id, data)
+        cmdb_model = "qcloud_cvm" if product.lower() == "cvm" else ""
+    title = TENCENT_TITLES.get(event_name, event_name or "云事件")
     stamped = dict(body)
     stamped["_parsed_time"] = when
     stamped["_original"] = body
@@ -349,8 +366,8 @@ def parse_tencent(body):
         account,
         region,
         resource_id,
-        "",
-        "qcloud_cvm",
+        resource_name,
+        resource_type,
         event_name or event_type,
         title,
         _tencent_level(event_name, action),
@@ -364,7 +381,7 @@ def parse_tencent(body):
         "outcome": "accept",
         "event_type": event_type,
         "event": event,
-        "cmdb_model": "qcloud_cvm",
+        "cmdb_model": cmdb_model,
         "cmdb_resource_id": resource_id,
     }
 

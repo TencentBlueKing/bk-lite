@@ -130,7 +130,7 @@ describe('user role tree', () => {
       await result.current.handleConfirm(vi.fn());
     });
 
-    expect(messageError).not.toHaveBeenCalledWith('common.inputRequired');
+    expect(messageError).not.toHaveBeenCalledWith('system.user.form.roleSelectionRequired');
     expect(getRoleList).not.toHaveBeenCalled();
     expect(batchGetGroupDetailWithRoles).toHaveBeenCalled();
     expect(editUser).toHaveBeenCalled();
@@ -156,7 +156,50 @@ describe('user role tree', () => {
     });
 
     expect(editUser).not.toHaveBeenCalled();
-    expect(messageError).toHaveBeenCalledWith('common.inputRequired');
+    expect(messageError).toHaveBeenCalledWith('system.user.form.roleSelectionRequired');
     expect(getRoleList).not.toHaveBeenCalled();
+  });
+
+  it('still requires a role when a synced user has neither personal nor org roles', async () => {
+    getUserDetail.mockResolvedValue({
+      username: 'synced-with-email',
+      email: 'synced@example.com',
+      display_name: '同步用户',
+      is_superuser: false,
+      sync_source: 3,
+      groups: [{ id: 1 }],
+      roles: [],
+    });
+    const { result } = renderHook(() => useUserModalData());
+
+    await act(async () => {
+      result.current.showModal({
+        type: 'edit',
+        userId: '9',
+        groupTreeData: groupTree,
+      });
+    });
+    await waitFor(() => {
+      expect(result.current.isSyncedUser).toBe(true);
+    });
+    result.current.formRef.current = {
+      validateFields: async () => ({
+        username: 'synced-with-email',
+        lastName: '同步用户',
+        email: 'synced@example.com',
+        zoneinfo: 'Asia/Shanghai',
+        locale: 'zh-Hans',
+      }),
+      setFieldsValue: () => undefined,
+    } as never;
+
+    const onMissingRole = vi.fn();
+    await act(async () => {
+      await result.current.handleConfirm(vi.fn(), { onMissingRole });
+    });
+
+    expect(editUser).not.toHaveBeenCalled();
+    expect(onMissingRole).toHaveBeenCalled();
+    expect(messageError).toHaveBeenCalledWith('system.user.form.roleSelectionRequired');
   });
 });

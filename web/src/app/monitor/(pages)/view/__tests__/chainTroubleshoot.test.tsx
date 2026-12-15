@@ -463,12 +463,14 @@ describe('ChainTroubleshoot', () => {
           alerts: [
             {
               alert_id: 1,
+              title: '磁盘空间不足',
               notice_result: {
                 channels: [{ channel_id: 1, name: '邮件', status: 'failed', next_step: '检查渠道配置和接收人' }]
               }
             },
             {
               alert_id: 2,
+              title: 'CPU 过高',
               notice_result: {
                 channels: [{ channel_id: 2, name: '短信', status: 'failed', next_step: '检查渠道配置和接收人' }]
               }
@@ -484,6 +486,9 @@ describe('ChainTroubleshoot', () => {
     expect(link.getAttribute('target')).toBe('_blank');
     expect(link.getAttribute('rel')).toBe('noopener');
     expect(screen.getAllByText('检查渠道配置和接收人', { exact: false })).toHaveLength(2);
+    expect(screen.getByText('磁盘空间不足')).toBeTruthy();
+    expect(screen.queryByText('#1')).toBeNull();
+    expect(screen.queryByText('#2')).toBeNull();
     expect(screen.getAllByRole('link')).toHaveLength(1);
   });
 

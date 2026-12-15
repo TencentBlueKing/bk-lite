@@ -2,6 +2,39 @@ from apps.core.utils.request_stages import stage
 from apps.system_mgmt.models import Group
 
 
+def split_group_ids_by_sync_source(group_ids, owner_source_id):
+    """把组织 id 拆成该同步源、无同步源、其他同步源。未知 id 不出现在结果里。"""
+    normalized = []
+    seen = set()
+    for raw_group_id in group_ids or []:
+        try:
+            group_id = int(raw_group_id)
+        except (TypeError, ValueError):
+            continue
+        if group_id in seen:
+            continue
+        seen.add(group_id)
+        normalized.append(group_id)
+    if not normalized:
+        return [], [], []
+
+    source_by_id = dict(Group.objects.filter(id__in=normalized).values_list("id", "sync_source_id"))
+    own_source_ids = []
+    local_ids = []
+    foreign_ids = []
+    for group_id in normalized:
+        if group_id not in source_by_id:
+            continue
+        sync_source_id = source_by_id[group_id]
+        if sync_source_id is None:
+            local_ids.append(group_id)
+        elif owner_source_id is not None and sync_source_id == owner_source_id:
+            own_source_ids.append(group_id)
+        else:
+            foreign_ids.append(group_id)
+    return own_source_ids, local_ids, foreign_ids
+
+
 class GroupUtils(object):
     @staticmethod
     def active_queryset(**filters):

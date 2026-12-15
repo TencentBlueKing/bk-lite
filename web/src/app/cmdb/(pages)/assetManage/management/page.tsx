@@ -51,6 +51,12 @@ import PublicEnumLibraryModal, { PublicEnumLibraryModalRef } from './list/public
 import ImportModelConfigModal, { ImportModelConfigModalRef } from './list/importModelConfigModal';
 import ExportModelConfigModal, { ExportModelConfigModalRef } from './list/exportModelConfigModal';
 import ManageToolbar from './list/manageToolbar';
+import {
+  groupVisibilityDiffers,
+  modelVisibilityDiffers,
+  withAllGroupsVisible,
+  withGroupModelsVisible,
+} from './modelLayoutVisibility';
 import CustomTable from '@/components/custom-table';
 import { useScreenAwareRouter } from '@/console-layout';
 import { useTranslation } from '@/utils/i18n';
@@ -378,6 +384,39 @@ const AssetManage = () => {
     markDirty();
   };
 
+  const applyModelVisibility = (next: DraftClassification[]) => {
+    if (!modelVisibilityDiffers(draftLayout, next)) return;
+    setDraftLayout(next);
+    markDirty();
+  };
+
+  const showGroupModels = (classificationId: string) =>
+    applyModelVisibility(withGroupModelsVisible(draftLayout, classificationId, true));
+  const hideGroupModels = (classificationId: string) =>
+    applyModelVisibility(withGroupModelsVisible(draftLayout, classificationId, false));
+
+  const applyGroupVisibility = (next: DraftClassification[]) => {
+    if (!groupVisibilityDiffers(draftLayout, next)) return;
+    setDraftLayout(next);
+    markDirty();
+  };
+
+  const showAllGroups = () => applyGroupVisibility(withAllGroupsVisible(draftLayout, true));
+  const hideAllGroups = () => applyGroupVisibility(withAllGroupsVisible(draftLayout, false));
+
+  const renderVisibilityAction = (label: string, icon: React.ReactNode, onClick: () => void) => (
+    <Tooltip title={label}>
+      <button
+        type="button"
+        aria-label={label}
+        className="inline-flex h-5 w-5 cursor-pointer items-center justify-center text-[13px] text-[var(--color-text-3)] hover:text-[var(--color-primary)]"
+        onClick={onClick}
+      >
+        {icon}
+      </button>
+    </Tooltip>
+  );
+
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
@@ -538,12 +577,26 @@ const AssetManage = () => {
     },
     {
       title: (
-        <span className="text-[13px] font-[500] leading-[20px] text-[var(--color-text-2)]">
-          {t('Model.visible') || '可见'}
+        <span className="inline-flex items-center gap-1 whitespace-nowrap text-[13px] font-[500] leading-[20px] text-[var(--color-text-2)]">
+          <span>{t('Model.visible') || '可见'}</span>
+          {activeDraftGroup ? (
+            <span className="inline-flex items-center">
+              {renderVisibilityAction(
+                t('Model.showAll'),
+                <EyeOutlined />,
+                () => showGroupModels(activeDraftGroup.classification_id),
+              )}
+              {renderVisibilityAction(
+                t('Model.hideAll'),
+                <EyeInvisibleOutlined />,
+                () => hideGroupModels(activeDraftGroup.classification_id),
+              )}
+            </span>
+          ) : null}
         </span>
       ),
       key: 'is_visible',
-      width: 90,
+      width: 108,
       onCell: compactTableBodyCell,
       render: (_: unknown, __: DraftClassification['models'][number], index: number) => (
         <Switch
@@ -639,6 +692,10 @@ const AssetManage = () => {
             <div className={`${assetManageStyle.managementLayout} mt-1.5`}>
               {/* 左栏：分类（可拖拽 + 选中 + 可见性），独立滚动 */}
               <div className={assetManageStyle.managementSidebar}>
+                <div className="sticky top-0 z-[1] mb-1 flex items-center justify-end border-b border-solid border-[var(--color-border-1)] bg-[var(--color-bg)] px-2 pb-1">
+                  {renderVisibilityAction(t('Model.showAll'), <EyeOutlined />, showAllGroups)}
+                  {renderVisibilityAction(t('Model.hideAll'), <EyeInvisibleOutlined />, hideAllGroups)}
+                </div>
                 <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleGroupDragEnd}>
                   <SortableContext items={draftLayout.map(g => g.classification_id)} strategy={verticalListSortingStrategy}>
                     <ul className="m-0 list-none p-0">

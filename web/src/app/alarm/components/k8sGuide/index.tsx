@@ -390,7 +390,7 @@ const K8sGuide: React.FC<K8sGuideProps> = ({
   ];
 
   return (
-    <div className="max-h-[calc(100vh-330px)] overflow-y-auto py-2">
+    <div className="guide-scroll max-h-[calc(100vh-330px)] overflow-y-auto py-2 pr-10">
       {credentialsSlot ? (
         <div className="mb-4 rounded-[18px] border border-[var(--color-primary-bg-active)] bg-[var(--color-bg-1)] p-4">
           <h4 className="mb-3 font-medium pl-2 border-l-4 border-blue-400 inline-block leading-tight">
