@@ -3,6 +3,7 @@ import {
   normalizeInputConfig,
   normalizeInputConfigResult,
 } from '@/app/ops-analysis/utils/paramInputConfigUtils';
+import { datasourceFilterId } from '@/app/ops-analysis/utils/filterSourceIdentity';
 import {
   collectOptionsQueryParamIssues,
   MAX_OPTIONS_QUERY_CHAIN_NODES,
@@ -10,7 +11,9 @@ import {
   OPTIONS_QUERY_INVALID,
   readOptionsQueryUpstream,
   redirectRetiredSummaryRef,
+  resolveBareFilterRef,
   resolveOptionsQueryParams,
+  rewriteBareQueryRefsToDefinitionIds,
   validateOptionsQueryParams,
   validateUnifiedFilterQueryGraph,
 } from '@/app/ops-analysis/utils/optionsQueryParamRefs';
@@ -257,5 +260,96 @@ describe('options query param refs', () => {
     const stillSplit = new Set(['object_id__string__abcd1234', 'object_id__string__bbbbbbbb']);
     expect(redirectRetiredSummaryRef('object_id__string__abcd1234', stillSplit))
       .toBe('object_id__string__abcd1234');
+  });
+
+  it('reads a legacy name__type ref from the same datasource split row', () => {
+    const handle = 'portable::b4168df5-6b54-469e-a753-94e919e5f866';
+    const other = 'portable::other-source';
+    const objectId = datasourceFilterId(handle, 'monitor_object_id', 'string');
+    const instanceId = datasourceFilterId(handle, 'instance_ids', 'string');
+    const otherObjectId = datasourceFilterId(other, 'monitor_object_id', 'string');
+    const definitions = [
+      { id: objectId, key: 'monitor_object_id', enabled: true },
+      { id: instanceId, key: 'instance_ids', enabled: true },
+      { id: otherObjectId, key: 'monitor_object_id', enabled: true },
+      { id: 'server_room_id__string', key: 'server_room_id', enabled: true },
+    ];
+    const values: Record<string, number | string> = {
+      [objectId]: 25,
+      [otherObjectId]: 8,
+      'server_room_id__string': 'room-1',
+    };
+    expect(readOptionsQueryUpstream(
+      'monitor_object_id__string',
+      definitions,
+      (id) => values[id],
+      instanceId,
+    )).toEqual({ found: true, invalid: false, value: 25 });
+    expect(readOptionsQueryUpstream(
+      'monitor_object_id',
+      definitions,
+      (id) => values[id],
+      instanceId,
+    )).toEqual({ found: true, invalid: true });
+    expect(readOptionsQueryUpstream(
+      'server_room_id__string',
+      definitions,
+      (id) => values[id],
+      instanceId,
+    )).toEqual({ found: true, invalid: false, value: 'room-1' });
+    expect(readOptionsQueryUpstream(
+      'monitor_object_id__string',
+      definitions,
+      (id) => values[id],
+    )).toEqual({ found: true, invalid: true });
+  });
+
+  it('rewrites a stale legacy ref onto the owner datasource and leaves a live scene id', () => {
+    const handle = 'portable::b4168df5-6b54-469e-a753-94e919e5f866';
+    const other = 'portable::other-source';
+    const objectId = datasourceFilterId(handle, 'monitor_object_id', 'string');
+    const instanceId = datasourceFilterId(handle, 'instance_ids', 'string');
+    const otherObjectId = datasourceFilterId(other, 'monitor_object_id', 'string');
+    const otherInstanceId = datasourceFilterId(other, 'instance_ids', 'string');
+    const dynamic = (ref: string) => ({
+      control: 'select' as const,
+      optionsSource: {
+        type: 'dynamic' as const,
+        sourceId: 9,
+        valueField: 'id',
+        labelField: 'name',
+        queryParams: { monitor_object_id: { ref } },
+      },
+    });
+    const definitions = [
+      { id: objectId, key: 'monitor_object_id', enabled: true },
+      { id: instanceId, key: 'instance_ids', enabled: true, inputConfig: dynamic('monitor_object_id__string') },
+      { id: otherObjectId, key: 'monitor_object_id', enabled: true },
+      { id: otherInstanceId, key: 'instance_ids', enabled: true, inputConfig: dynamic('monitor_object_id__string') },
+      {
+        id: 'server_room_id__string',
+        key: 'server_room_id',
+        enabled: true,
+        inputConfig: dynamic('server_room_id__string'),
+      },
+      {
+        id: 'orphan__string',
+        key: 'orphan',
+        enabled: true,
+        inputConfig: dynamic('monitor_object_id__string'),
+      },
+    ];
+    const rewritten = rewriteBareQueryRefsToDefinitionIds(definitions);
+    const refOf = (id: string) => {
+      const config = rewritten.find((item) => item.id === id)?.inputConfig;
+      return config && config.control === 'select' && config.optionsSource.type === 'dynamic'
+        ? config.optionsSource.queryParams?.monitor_object_id
+        : undefined;
+    };
+    expect(refOf(instanceId)).toEqual({ ref: objectId });
+    expect(refOf(otherInstanceId)).toEqual({ ref: otherObjectId });
+    expect(refOf('server_room_id__string')).toEqual({ ref: 'server_room_id__string' });
+    expect(refOf('orphan__string')).toEqual({ ref: 'monitor_object_id__string' });
+    expect(resolveBareFilterRef('monitor_object_id', instanceId, definitions)).toBe('monitor_object_id');
   });
 });

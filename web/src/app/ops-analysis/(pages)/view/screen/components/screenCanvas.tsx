@@ -75,6 +75,13 @@ interface ScreenCanvasProps {
   refreshCause?: CanvasRuntimeRefreshCause;
   screenId?: string | number;
   filterDefinitions?: UnifiedFilterDefinition[];
+  dataSources?: Array<{
+    name?: string;
+    rest_api?: string;
+    is_build_in?: boolean;
+    build_in_key?: string | null;
+    portable_key?: string | null;
+  }>;
   unifiedFilterValues?: Record<string, FilterValue>;
   filterSearchVersion?: number;
   namespaceSearchVersion?: number;
@@ -616,6 +623,7 @@ const ScreenCanvas: React.FC<ScreenCanvasProps> = ({
   refreshCause = "manual",
   screenId,
   filterDefinitions,
+  dataSources,
   unifiedFilterValues,
   filterSearchVersion = 0,
   namespaceSearchVersion = 0,
@@ -741,6 +749,7 @@ const ScreenCanvas: React.FC<ScreenCanvasProps> = ({
   return (
     <FilterTemplateProvider
       definitions={filterDefinitions ?? []}
+      dataSources={dataSources}
       appliedValues={unifiedFilterValues ?? {}}
       resolveEnabled={resolveEnabled}
       canvasId={canvasKey}

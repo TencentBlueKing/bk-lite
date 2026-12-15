@@ -6,6 +6,7 @@ from apps.operation_analysis.constants.import_export import YAML_SCHEMA_VERSION,
 from apps.operation_analysis.models.datasource_models import DataSourceAPIModel
 from apps.operation_analysis.models.models import Dashboard, Directory
 from apps.operation_analysis.schemas.import_export_schema import YAMLDocument
+from apps.operation_analysis.services.filter_source_split import datasource_filter_id
 from apps.operation_analysis.services.import_export.export_service import ExportService
 from apps.operation_analysis.services.import_export.import_service import ImportService
 from apps.operation_analysis.services.import_export.precheck_service import PrecheckService
@@ -294,14 +295,15 @@ def test_import_persists_normalized_string_multiple_and_export_stays_normalized(
     assert ds.params[0]["inputConfig"]["picker"] == "table"
 
     dashboard = Dashboard.objects.get(name="host-board")
+    split_id = datasource_filter_id("portable::host-query", "instance_ids", "string")
     assert len(dashboard.filters) == 1
-    assert dashboard.filters[0]["id"] == "instance_ids__string"
+    assert dashboard.filters[0]["id"] == split_id
     assert dashboard.filters[0]["type"] == "string"
     assert dashboard.filters[0]["inputConfig"]["multiple"] is True
     assert dashboard.filters[0]["inputConfig"]["picker"] == "table"
 
     widget = dashboard.view_sets[0]
-    assert widget["valueConfig"]["filterBindings"] == {"instance_ids__string": True}
+    assert widget["valueConfig"]["filterBindings"] == {split_id: True}
     assert widget["valueConfig"]["dataSourceParams"][0]["type"] == "string"
     assert widget["valueConfig"]["dataSourceParams"][0]["inputConfig"]["multiple"] is True
 
@@ -313,7 +315,7 @@ def test_import_persists_normalized_string_multiple_and_export_stays_normalized(
     )
     assert exported["filters"][0]["type"] == "string"
     assert exported["filters"][0]["inputConfig"]["multiple"] is True
-    assert exported["view_sets"][0]["valueConfig"]["filterBindings"] == {"instance_ids__string": True}
+    assert exported["view_sets"][0]["valueConfig"]["filterBindings"] == {split_id: True}
     assert "stringList" not in yaml.safe_dump(exported)
 
     ds_yaml = ExportService.convert_datasource_to_yaml(ds)
@@ -331,10 +333,10 @@ def test_import_persists_normalized_string_multiple_and_export_stays_normalized(
     assert again["success"] is True
     dashboard.refresh_from_db()
     assert dashboard.filters[0]["type"] == "string"
-    assert dashboard.filters[0]["id"] == "instance_ids__string"
+    assert dashboard.filters[0]["id"] == split_id
     widget = dashboard.view_sets[0]
-    assert widget["valueConfig"]["filterBindings"] == {"instance_ids__string": True}
-    assert set(widget["valueConfig"]["filterBindings"].keys()) == {"instance_ids__string"}
+    assert widget["valueConfig"]["filterBindings"] == {split_id: True}
+    assert set(widget["valueConfig"]["filterBindings"].keys()) == {split_id}
 
     exported_again = ExportService.convert_canvas_to_yaml(
         dashboard,
@@ -342,7 +344,7 @@ def test_import_persists_normalized_string_multiple_and_export_stays_normalized(
         {ds.id: "host::monitor/query"},
         {},
     )
-    assert exported_again["view_sets"][0]["valueConfig"]["filterBindings"] == {"instance_ids__string": True}
+    assert exported_again["view_sets"][0]["valueConfig"]["filterBindings"] == {split_id: True}
     assert yaml.safe_dump(exported_again["view_sets"][0]["valueConfig"]["filterBindings"]) == yaml.safe_dump(
         exported["view_sets"][0]["valueConfig"]["filterBindings"]
     )
@@ -416,8 +418,9 @@ def test_overwrite_import_merges_dual_bindings_without_duplicates(db):
     first = _service(doc, target_directory_id=directory.id).execute()
     assert first["success"] is True
     dashboard = Dashboard.objects.get(name="dual-bindings-board")
+    split_id = datasource_filter_id("portable::host-query-dual", "instance_ids", "string")
     first_bindings = dashboard.view_sets[0]["valueConfig"]["filterBindings"]
-    assert first_bindings == {"instance_ids__string": True}
+    assert first_bindings == {split_id: True}
     assert len(first_bindings) == 1
 
     first_export = ExportService.convert_canvas_to_yaml(
@@ -438,7 +441,7 @@ def test_overwrite_import_merges_dual_bindings_without_duplicates(db):
     assert second["success"] is True
     dashboard.refresh_from_db()
     second_bindings = dashboard.view_sets[0]["valueConfig"]["filterBindings"]
-    assert second_bindings == {"instance_ids__string": True}
+    assert second_bindings == {split_id: True}
     assert len(second_bindings) == 1
 
     second_export = ExportService.convert_canvas_to_yaml(
