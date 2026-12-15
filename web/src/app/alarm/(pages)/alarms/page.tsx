@@ -9,6 +9,7 @@ import TimeSelector from '@/components/time-selector';
 import StackedBarChart from '@/app/alarm/components/stackedBarChart';
 import alertStyle from './index.module.scss';
 import AlarmFilters from '@/app/alarm/components/alarmFilters';
+import ResizableSidebar from '@/components/resizable-sidebar';
 import AlarmTable from '@/app/alarm/(pages)/alarms/components/alarmTable';
 import SearchFilter from '../../components/searchFilter';
 import AlarmAction from './components/alarmAction';
@@ -24,7 +25,6 @@ import { baseStates, allStates } from '@/app/alarm/constants/alarm';
 import { withAlarmSearchCondition } from './alarmListQuery';
 import { applyAlarmLocateParams } from './alarmDetailLink';
 import { Checkbox, Tabs, Spin, Tooltip, Switch, message } from 'antd';
-import ToolbarSplitShell from '@/components/toolbar-split-shell';
 import { processDataForStackedBarChart } from '@/app/alarm/utils/alarmChart';
 import {
   Pagination,
@@ -451,12 +451,20 @@ const Alert: React.FC = () => {
   return (
     <div className="flex h-full min-h-0 min-w-0 w-full flex-1 flex-col">
       <div className={alertStyle.alert}>
-        <AlarmFilters
-          filters={filters}
-          onFilterChange={onFilterChange}
-          clearFilters={clearFilters}
-          stateOptions={stateOptions}
-        />
+        <ResizableSidebar
+          storageKey="alarm.filters.width"
+          collapseStorageKey="alarm.filters.collapsed"
+          defaultWidth={210}
+          minWidth={180}
+          maxWidth={420}
+        >
+          <AlarmFilters
+            filters={filters}
+            onFilterChange={onFilterChange}
+            clearFilters={clearFilters}
+            stateOptions={stateOptions}
+          />
+        </ResizableSidebar>
         <div className={alertStyle.alertContent}>
           <Spin spinning={chartLoading}>
             <div className={alertStyle.chartWrapper}>
@@ -508,40 +516,45 @@ const Alert: React.FC = () => {
             </div>
           </Spin>
           <div className={alertStyle.table}>
-            <Tabs className="shrink-0" activeKey={activeTab} items={tabList} onChange={changeTab} />
-            <ToolbarSplitShell
-              className="!mb-3"
-              trailing={(
-                <>
-                  {isActiveAlarms && (
-                    <Checkbox
-                      checked={myAlarms}
-                      onChange={(e) => {
-                        const checked = e.target.checked;
-                        setMyAlarms(checked);
-                        saveSettings({ myAlarms: checked });
-                      }}
-                    >
-                      {t('alarms.myAlarms')}
-                    </Checkbox>
-                  )}
-                  <SearchFilter
-                    attrList={alarmAttrList}
-                    condition={searchCondition || undefined}
-                    onSearch={onFilterSearch}
-                  />
-                  <DeclareIncident
-                    rowData={selectedRowData}
-                    onSuccess={onRefresh}
-                  />
-                  <AlarmAction
-                    rowData={selectedRowData}
-                    displayMode="dropdown"
-                    showAll
-                    onAction={onRefresh}
-                  />
-                </>
-              )}
+            <Tabs
+              className={`${alertStyle.listTabs} shrink-0`}
+              activeKey={activeTab}
+              items={tabList}
+              onChange={changeTab}
+              tabBarExtraContent={{
+                right: (
+                  <div className="flex flex-nowrap items-center gap-2">
+                    {isActiveAlarms && (
+                      <Checkbox
+                        checked={myAlarms}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          setMyAlarms(checked);
+                          saveSettings({ myAlarms: checked });
+                        }}
+                      >
+                        {t('alarms.myAlarms')}
+                      </Checkbox>
+                    )}
+                    <SearchFilter
+                      attrList={alarmAttrList}
+                      condition={searchCondition || undefined}
+                      fieldStorageKey="alarm.list.searchField"
+                      onSearch={onFilterSearch}
+                    />
+                    <DeclareIncident
+                      rowData={selectedRowData}
+                      onSuccess={onRefresh}
+                    />
+                    <AlarmAction
+                      rowData={selectedRowData}
+                      displayMode="dropdown"
+                      showAll
+                      onAction={onRefresh}
+                    />
+                  </div>
+                ),
+              }}
             />
             <div className="min-h-0 flex-1 overflow-hidden">
             <AlarmTable
