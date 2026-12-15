@@ -59,6 +59,7 @@ import {
 } from './useFilteredMetricRound';
 import {
   filterMetricGroupsByIds,
+  selectionClearNeedsFullCatalog,
   useMetricSelectOptions,
 } from '@/app/monitor/components/metricSelectOptions';
 import { buildSearchTimeQueryParams } from '@/app/monitor/utils/searchTimeQuery';
@@ -1011,10 +1012,16 @@ const MetricViews: React.FC<ViewDetailProps> = ({
     setResetCounter((prev) => prev + 1);
     setNeedsRefreshOnExpand(true);
 
+    if (selectionClearNeedsFullCatalog(nextIds, metricKeyword)) {
+      setMetricKeyword('');
+      setMetricPage(1);
+      getInitData(activeTab, undefined, 1, '');
+      return;
+    }
+
     const filteredData = filterMetricGroupsByIds(originMetricData, nextIds);
     setMetricData(filteredData);
     if (!nextIds.length) {
-      // 切换回全部时，同步清空 origin，让后续刷新重新请求
       setOriginMetricData(filteredData);
     }
     setExpandedIds(
