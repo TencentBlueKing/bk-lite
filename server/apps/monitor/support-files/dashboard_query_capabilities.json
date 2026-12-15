@@ -277,13 +277,6 @@
       "template": "mongodb_member_status{__$labels__}"
     },
     {
-      "id": "dashboard:v1:07462ae7",
-      "object_names": [
-        "ElasticSearch"
-      ],
-      "template": "max by (instance_id) (elasticsearch_thread_pool_write_queue{__$labels__})"
-    },
-    {
       "id": "dashboard:v1:07527e4f",
       "object_names": [
         "Redis"
@@ -599,6 +592,13 @@
       "template": "redis_master_repl_offset{__$labels__}"
     },
     {
+      "id": "dashboard:v1:12370b46",
+      "object_names": [
+        "ElasticSearch"
+      ],
+      "template": "max by (node_name) (elasticsearch_indices_docs_deleted{__$labels__})"
+    },
+    {
       "id": "dashboard:v1:124d5e0e",
       "object_names": [
         "Docker"
@@ -681,13 +681,6 @@
         "K3SNode"
       ],
       "template": "mem_shared{instance_type=\"k3s\", __$labels__}"
-    },
-    {
-      "id": "dashboard:v1:1459c875",
-      "object_names": [
-        "ElasticSearch"
-      ],
-      "template": "topk(8, max by (node_name) (rate(elasticsearch_fs_io_stats_total_write_kilobytes{__$labels__}[__$rate_window__]) * 1024))"
     },
     {
       "id": "dashboard:v1:145e9382",
@@ -961,6 +954,13 @@
       "template": "last_over_time(elasticsearch_cluster_health_status_code{__$labels__}[20m])"
     },
     {
+      "id": "dashboard:v1:1b9edb85",
+      "object_names": [
+        "ElasticSearch"
+      ],
+      "template": "sum by (node_name) (increase(elasticsearch_breakers_request_tripped{__$labels__}[__$window__]))"
+    },
+    {
       "id": "dashboard:v1:1befba65",
       "object_names": [
         "MSSQL"
@@ -1050,6 +1050,13 @@
         "Kafka"
       ],
       "template": "sum(kafka_exporter_lag_anomalies_gauge{__$labels__})"
+    },
+    {
+      "id": "dashboard:v1:1e4308bd",
+      "object_names": [
+        "ElasticSearch"
+      ],
+      "template": "max by (node_name) (elasticsearch_thread_pool_search_queue{__$labels__})"
     },
     {
       "id": "dashboard:v1:1e582047",
@@ -1179,6 +1186,13 @@
         "Exchange"
       ],
       "template": "win_exchange_adaccess_LDAP_Timeout_Errors_persec{instance_type=\"exchange\", __$labels__}"
+    },
+    {
+      "id": "dashboard:v1:214abc2f",
+      "object_names": [
+        "ElasticSearch"
+      ],
+      "template": "max by (node_name) (elasticsearch_process_open_file_descriptors{__$labels__})"
     },
     {
       "id": "dashboard:v1:21de3117",
@@ -1445,13 +1459,6 @@
         "Pod"
       ],
       "template": "sum by (instance_id,pod) ( rate(prometheus_remote_write_container_network_receive_bytes_total{instance_type=\"k8s\",__$labels__}[__$window__]) )"
-    },
-    {
-      "id": "dashboard:v1:2c07adc1",
-      "object_names": [
-        "ElasticSearch"
-      ],
-      "template": "sum by (instance_id) (increase(elasticsearch_breakers_parent_tripped{__$labels__}[__$window__]))"
     },
     {
       "id": "dashboard:v1:2c32e586",
@@ -2906,13 +2913,6 @@
       "template": "net_response_response_time{instance_type=\"active_directory\", endpoint=\"ldaps\", __$labels__} * 1000"
     },
     {
-      "id": "dashboard:v1:593323ca",
-      "object_names": [
-        "ElasticSearch"
-      ],
-      "template": "sum by (instance_id) (increase(elasticsearch_breakers_request_tripped{__$labels__}[__$window__]))"
-    },
-    {
       "id": "dashboard:v1:59661395",
       "object_names": [
         "Nginx"
@@ -3163,6 +3163,13 @@
         "Cluster"
       ],
       "template": "topk(10, sum by (pod) (prometheus_remote_write_container_memory_working_set_bytes{instance_type=\"k8s\",__$labels__}))"
+    },
+    {
+      "id": "dashboard:v1:61955c60",
+      "object_names": [
+        "ElasticSearch"
+      ],
+      "template": "min by (node_name) (elasticsearch_fs_data_0_available_in_bytes{__$labels__})"
     },
     {
       "id": "dashboard:v1:619aab06",
@@ -3578,6 +3585,13 @@
         "K3SNode"
       ],
       "template": "rate(net_bytes_recv{instance_type=\"k3s\", __$labels__}[__$window__])"
+    },
+    {
+      "id": "dashboard:v1:6ef78055",
+      "object_names": [
+        "ElasticSearch"
+      ],
+      "template": "max by (node_name) (elasticsearch_jvm_mem_heap_used_percent{__$labels__})"
     },
     {
       "id": "dashboard:v1:6f135964",
@@ -4207,6 +4221,13 @@
       "template": "sum(rate(docker_container_net_tx_bytes{__$labels__}[__$window__])) by (instance_id)"
     },
     {
+      "id": "dashboard:v1:85bf8008",
+      "object_names": [
+        "ElasticSearch"
+      ],
+      "template": "sum by (node_name) (increase(elasticsearch_breakers_parent_tripped{__$labels__}[__$window__]))"
+    },
+    {
       "id": "dashboard:v1:85f876de",
       "object_names": [
         "Apache"
@@ -4776,6 +4797,13 @@
       "template": "count(prometheus_remote_write_kube_node_info{instance_type='k3s', __$labels__}) by (instance_id)"
     },
     {
+      "id": "dashboard:v1:983212f1",
+      "object_names": [
+        "ElasticSearch"
+      ],
+      "template": "max by (node_name) (rate(elasticsearch_jvm_gc_collectors_young_collection_time_in_millis{__$labels__}[__$rate_window__]))"
+    },
+    {
       "id": "dashboard:v1:983cd0a8",
       "object_names": [
         "K3SNode"
@@ -5154,13 +5182,6 @@
       "template": "count(http_response_http_response_code{__$labels__} >= 500) or on() vector(0)"
     },
     {
-      "id": "dashboard:v1:a48ac085",
-      "object_names": [
-        "ElasticSearch"
-      ],
-      "template": "last_over_time(elasticsearch_process_cpu_percent{__$labels__}[20m])"
-    },
-    {
       "id": "dashboard:v1:a5122dbd",
       "object_names": [
         "K3SCluster"
@@ -5320,13 +5341,6 @@
         "Hardware Server"
       ],
       "template": "max by (name) (redfish_fan_speed_gauge{instance_type='hardware_server', collect_type='redfish', __$labels__} or ipmi_sensor_value{instance_type='hardware_server', unit=\"rpm\", __$labels__})"
-    },
-    {
-      "id": "dashboard:v1:aa210a4b",
-      "object_names": [
-        "ElasticSearch"
-      ],
-      "template": "sum by (instance_id) (increase(elasticsearch_breakers_fielddata_tripped{__$labels__}[__$window__]))"
     },
     {
       "id": "dashboard:v1:aa39e9d2",
@@ -6253,6 +6267,13 @@
       "template": "prometheus_remote_write_mem_swap_free{instance_type=\"k8s\", __$labels__}"
     },
     {
+      "id": "dashboard:v1:cb5e4bda",
+      "object_names": [
+        "ElasticSearch"
+      ],
+      "template": "tlast_over_time(elasticsearch_process_cpu_total_in_millis{__$labels__}[24h])"
+    },
+    {
       "id": "dashboard:v1:cbbc6eb6",
       "object_names": [
         "ElasticSearch"
@@ -6302,6 +6323,13 @@
         "Oracle"
       ],
       "template": "max by (instance_id) (oracledb_process_count_gauge{__$labels__})"
+    },
+    {
+      "id": "dashboard:v1:cd9585d1",
+      "object_names": [
+        "ElasticSearch"
+      ],
+      "template": "tlast_over_time(elasticsearch_process_cpu_total_in_millis{__$labels__}[20m])"
     },
     {
       "id": "dashboard:v1:cdc0d60f",
@@ -7008,13 +7036,6 @@
       "template": "avg(ping_result_code{__$labels__} == bool 2) * 100"
     },
     {
-      "id": "dashboard:v1:e347033c",
-      "object_names": [
-        "ElasticSearch"
-      ],
-      "template": "max by (instance_id) (elasticsearch_thread_pool_search_queue{__$labels__})"
-    },
-    {
       "id": "dashboard:v1:e35d6f04",
       "object_names": [
         "ElasticSearch"
@@ -7041,6 +7062,13 @@
         "MongoDB"
       ],
       "template": "mongodb_vsize_megabytes{__$labels__}"
+    },
+    {
+      "id": "dashboard:v1:e3e882e8",
+      "object_names": [
+        "ElasticSearch"
+      ],
+      "template": "max by (node_name) (elasticsearch_thread_pool_write_queue{__$labels__})"
     },
     {
       "id": "dashboard:v1:e46482d0",
@@ -7134,6 +7162,13 @@
         "Node"
       ],
       "template": "prometheus_remote_write_mem_used_percent{instance_type=\"k8s\", __$labels__}"
+    },
+    {
+      "id": "dashboard:v1:e8ddb394",
+      "object_names": [
+        "ElasticSearch"
+      ],
+      "template": "sum by (node_name) (increase(elasticsearch_breakers_fielddata_tripped{__$labels__}[__$window__]))"
     },
     {
       "id": "dashboard:v1:e8e89e26",
@@ -7281,6 +7316,13 @@
         "Mysql"
       ],
       "template": "max by (instance_id) (mysql_rpl_semi_sync_master_status{__$labels__})"
+    },
+    {
+      "id": "dashboard:v1:ef66cd3a",
+      "object_names": [
+        "ElasticSearch"
+      ],
+      "template": "max by (node_name) (rate(elasticsearch_fs_io_stats_total_write_kilobytes{__$labels__}[__$rate_window__]) * 1024)"
     },
     {
       "id": "dashboard:v1:ef765729",
@@ -7456,6 +7498,13 @@
         "IIS"
       ],
       "template": "sum(win_iis_app_pool_was_Total_Application_Pool_Recycles{instance_type=\"iis\", instance!=\"_Total\", __$labels__})"
+    },
+    {
+      "id": "dashboard:v1:f3a99862",
+      "object_names": [
+        "ElasticSearch"
+      ],
+      "template": "max(elasticsearch_cluster_health_unassigned_shards{__$labels__})"
     },
     {
       "id": "dashboard:v1:f3b7fb69",
@@ -7759,13 +7808,6 @@
         "Hardware Server"
       ],
       "template": "max by (instance_id) (redfish_memory_health_rollup_gauge{instance_type='hardware_server', collect_type='redfish', __$labels__})"
-    },
-    {
-      "id": "dashboard:v1:fed75804",
-      "object_names": [
-        "ElasticSearch"
-      ],
-      "template": "topk(8, max by (node_name) (rate(elasticsearch_jvm_gc_collectors_young_collection_time_in_millis{__$labels__}[__$rate_window__])))"
     },
     {
       "id": "dashboard:v1:fed85ec2",

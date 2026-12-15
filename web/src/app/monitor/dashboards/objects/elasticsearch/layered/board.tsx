@@ -1,19 +1,14 @@
 'use client';
 
-import { useMemo, useState, type ReactNode } from 'react';
-import { Popover } from 'antd';
-import type { ChartData } from '@/app/monitor/types';
+import type { ReactNode } from 'react';
+import { ProFocusCard, proChromeClass } from '../../host/layered/focus-card';
 import { ProInfoHint } from '../../host/layered/alert-event-hint';
-import ThinTimeSeries from '../../host/layered/thin-time-series';
-import { ES_LINE_COLORS } from './palette';
+import EsPlot from './line-chart';
 import {
-  readingParts,
   type EsFocus,
   type EsKpi,
   type EsRank,
   type EsRankRow,
-  type EsSeries,
-  type EsStat,
   type EsTone,
   type EsTrend
 } from './assemble';
@@ -45,159 +40,163 @@ export function EsHintIcon({ title, body, kind }: { title: string; body: string;
   );
 }
 
-function CardFrame({
-  id,
-  title,
-  unit,
-  hintTitle,
-  hintBody,
+function CardState({
   status,
   emptyText,
-  onRetry,
-  height,
-  className,
-  onClick,
-  children
+  onRetry
 }: {
-  id: string;
-  title: string;
-  unit?: string;
-  hintTitle: string;
-  hintBody: string;
   status: EsKpi['status'];
   emptyText?: string;
   onRetry?: () => void;
-  height: number;
-  className?: string;
-  onClick?: () => void;
-  children?: ReactNode;
 }) {
-  const busy = status === 'loading';
-  const failed = status === 'error';
-  const empty = status === 'empty';
-  const Tag = onClick ? 'button' : 'section';
+  if (status === 'loading') {
+    return <div className="flex flex-1 items-center justify-center text-[13px] text-[var(--color-text-3)]">加载中</div>;
+  }
+  if (status === 'error') {
+    return (
+      <div className="flex flex-1 items-center justify-center gap-2 text-[13px] text-[var(--color-text-3)]">
+        <span>加载失败</span>
+        {onRetry ? (
+          <button type="button" className="text-[var(--color-primary)]" onClick={onRetry}>重试</button>
+        ) : null}
+      </div>
+    );
+  }
+  if (status === 'empty') {
+    return (
+      <div className="flex flex-1 items-center justify-center px-2 text-center text-[13px] text-[var(--color-text-3)]">
+        {emptyText || '暂无数据'}
+      </div>
+    );
+  }
+  return null;
+}
+
+export function KpiCard({
+  card,
+  onOpenAlerts,
+  onRetry,
+  height = 80
+}: {
+  card: EsKpi;
+  onOpenAlerts: () => void;
+  onRetry: () => void;
+  height?: number;
+}) {
   return (
-    <Tag
-      type={onClick ? 'button' : undefined}
-      onClick={onClick}
-      className={`flex w-full min-w-0 flex-col overflow-hidden rounded-xl border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-2 text-left ${className || ''}`}
+    <section
+      className="flex w-full min-w-0 flex-col overflow-hidden rounded-xl border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-2 text-left"
       style={{ height }}
-      data-es-card={id}
-      data-es-card-state={status}
+      data-es-card={card.id}
+      data-es-card-state={card.status}
     >
       <div className="flex h-5 min-w-0 items-center gap-1">
-        <span className="truncate text-[14px] font-semibold leading-5 text-[var(--color-text-1)]">{title}</span>
-        <EsHintIcon title={hintTitle} body={hintBody} kind={`es-${id}`} />
-        {unit ? <span className="ml-auto shrink-0 text-[12px] text-[var(--color-text-3)]">{unit}</span> : null}
+        <span className="truncate text-[14px] font-semibold leading-5 text-[var(--color-text-1)]">{card.title}</span>
+        <EsHintIcon title={card.hint.title} body={card.hint.body} kind={`es-${card.id}`} />
+        {card.unit ? <span className="ml-auto shrink-0 text-[12px] text-[var(--color-text-3)]">{card.unit}</span> : null}
       </div>
-      {busy ? (
-        <div className="flex flex-1 items-center justify-center text-[13px] text-[var(--color-text-3)]">加载中</div>
-      ) : null}
-      {failed ? (
-        <div className="flex flex-1 items-center justify-center gap-2 text-[13px] text-[var(--color-text-3)]">
-          <span>加载失败</span>
-          {onRetry ? (
-            <button type="button" className="text-[var(--color-primary)]" onClick={onRetry}>重试</button>
+      <CardState status={card.status} emptyText={card.emptyText} onRetry={onRetry} />
+      {card.status === 'value' ? (
+        <button
+          type="button"
+          className="mt-1 min-w-0 border-0 bg-transparent p-0 text-left"
+          onClick={card.opensAlerts ? onOpenAlerts : undefined}
+        >
+          <div
+            className="truncate text-[24px] font-semibold leading-8 tabular-nums text-[var(--color-text-1)]"
+            style={card.tone ? { color: TONE_COLOR[card.tone] } : undefined}
+            data-es-kpi-value={card.value}
+          >
+            {card.dot ? (
+              <span
+                aria-hidden
+                className="mr-2 inline-block h-2.5 w-2.5 rounded-full align-middle"
+                style={{ background: DOT_COLOR[card.dot] }}
+              />
+            ) : null}
+            {card.value}
+          </div>
+          {card.note ? (
+            <div className="truncate text-[12px] leading-4 text-[var(--color-text-3)]" data-es-kpi-note="">
+              {card.note}
+            </div>
           ) : null}
-        </div>
+        </button>
       ) : null}
-      {empty ? (
-        <div className="flex flex-1 items-center justify-center px-2 text-center text-[13px] text-[var(--color-text-3)]">
-          {emptyText || '暂无数据'}
-        </div>
-      ) : null}
-      {status === 'value' ? children : null}
-    </Tag>
+    </section>
   );
 }
 
-export function KpiCard({ card, onOpenAlerts, onRetry }: { card: EsKpi; onOpenAlerts: () => void; onRetry: () => void }) {
+export function FocusCard({
+  card,
+  onOpen,
+  onRetry
+}: {
+  card: EsFocus;
+  onOpen: (target: EsFocus['target']) => void;
+  onRetry: () => void;
+}) {
   return (
-    <CardFrame
-      id={card.id}
-      title={card.title}
-      unit={card.unit}
-      hintTitle={card.hint.title}
-      hintBody={card.hint.body}
-      status={card.status}
-      emptyText={card.emptyText}
-      onRetry={onRetry}
-      height={104}
-      onClick={card.opensAlerts && card.status === 'value' ? onOpenAlerts : undefined}
-    >
-      <div
-        className="mt-1 truncate text-[24px] font-semibold leading-8 tabular-nums text-[var(--color-text-1)]"
-        style={card.tone ? { color: TONE_COLOR[card.tone] } : undefined}
-      >
-        {card.dot ? (
-          <span
-            aria-hidden
-            className="mr-2 inline-block h-2.5 w-2.5 rounded-full align-middle"
-            style={{ background: DOT_COLOR[card.dot] }}
+    <ProFocusCard className="min-h-[168px]">
+      <div className={proChromeClass.shortcutCopy} data-es-card={card.id} data-es-card-state={card.status}>
+        <div className="flex min-w-0 items-center gap-1">
+          <span className="truncate text-[14px] font-semibold text-[var(--color-text-1)]">{card.title}</span>
+          <EsHintIcon title={card.hint.title} body={card.hint.body} kind={`es-${card.id}`} />
+        </div>
+        {card.status === 'value' ? (
+          <>
+            {card.primary ? (
+              <div
+                className={proChromeClass.shortcutValue}
+                style={card.tone ? { color: TONE_COLOR[card.tone] } : undefined}
+                data-es-focus-primary=""
+              >
+                {card.primary}
+                {card.node ? <span data-es-focus-node={card.node}> {card.node}</span> : null}
+              </div>
+            ) : null}
+            {card.readings.map((reading) => (
+              <div
+                key={reading.text}
+                className={card.primary ? 'text-[13px] font-semibold leading-5 text-[var(--color-text-1)]' : proChromeClass.shortcutValue}
+                data-es-focus-reading=""
+              >
+                {reading.text}
+                {reading.node ? <span data-es-focus-node={reading.node}> {reading.node}</span> : null}
+              </div>
+            ))}
+            <button
+              type="button"
+              className={proChromeClass.jumpBtn}
+              data-es-jump={card.target}
+              onClick={() => onOpen(card.target)}
+            >
+              {card.action}
+            </button>
+          </>
+        ) : (
+          <CardState status={card.status} emptyText={card.emptyText} onRetry={onRetry} />
+        )}
+      </div>
+      <div className={proChromeClass.focusChart}>
+        {card.status === 'value' && card.series.length ? (
+          <EsPlot
+            input={{
+              series: card.series.map((line) => ({
+                name: line.label,
+                points: line.points.map((point) => ({ time: point.time, value: point.value }))
+              })),
+              unit: card.metricUnit,
+              curve: card.curve,
+              kind: 'line',
+              valueBounds: card.valueBounds,
+              references: card.references,
+              integerAxis: card.integerAxis
+            }}
           />
         ) : null}
-        {card.value}
       </div>
-      {card.note ? <div className="truncate text-[12px] leading-4 text-[var(--color-text-3)]">{card.note}</div> : null}
-    </CardFrame>
-  );
-}
-
-export function FocusCard({ card, onOpen, onRetry }: { card: EsFocus; onOpen: (target: EsFocus['target']) => void; onRetry: () => void }) {
-  return (
-    <CardFrame
-      id={card.id}
-      title={card.title}
-      hintTitle={card.hint.title}
-      hintBody={card.hint.body}
-      status={card.status}
-      emptyText={card.emptyText}
-      onRetry={onRetry}
-      height={136}
-      className="group relative"
-      onClick={card.status === 'value' ? () => onOpen(card.target) : undefined}
-    >
-      <div
-        className="mt-2 truncate text-[20px] font-semibold leading-7 text-[var(--color-text-1)]"
-        style={card.tone ? { color: TONE_COLOR[card.tone] } : undefined}
-      >
-        {card.primary}
-      </div>
-      <div className="mt-1 line-clamp-2 text-[12px] leading-4 text-[var(--color-text-3)]">{card.secondary}</div>
-      {card.status === 'value' ? (
-        <span className="pointer-events-none absolute right-2 top-2 text-[12px] text-[var(--color-text-3)] opacity-0 group-hover:opacity-100">→</span>
-      ) : null}
-    </CardFrame>
-  );
-}
-
-export function StatCard({ card, onRetry }: { card: EsStat; onRetry: () => void }) {
-  return (
-    <CardFrame
-      id={card.id}
-      title={card.title}
-      hintTitle={card.hint.title}
-      hintBody={card.hint.body}
-      status={card.status}
-      emptyText={card.emptyText}
-      onRetry={onRetry}
-      height={136}
-    >
-      <div className={`mt-2 grid flex-1 gap-2 ${card.figures.length > 2 ? 'grid-cols-3' : 'grid-cols-2'}`}>
-        {card.figures.map((figure) => (
-          <div key={figure.label} className="min-w-0">
-            <div className="truncate text-[12px] text-[var(--color-text-3)]">{figure.label}</div>
-            <div
-              className="truncate text-[22px] font-semibold leading-7 tabular-nums text-[var(--color-text-1)]"
-              style={figure.tone ? { color: TONE_COLOR[figure.tone] } : undefined}
-            >
-              {figure.value}
-            </div>
-          </div>
-        ))}
-      </div>
-      {card.note ? <div className="truncate text-[12px] leading-4 text-[var(--color-text-3)]">{card.note}</div> : null}
-    </CardFrame>
+    </ProFocusCard>
   );
 }
 
@@ -208,188 +207,97 @@ function barWidth(row: EsRankRow, card: EsRank): string {
   return `${Math.max(0, width * 100)}%`;
 }
 
-export function RankCard({ card, onRetry }: { card: EsRank; onRetry: () => void }) {
-  return (
-    <CardFrame
-      id={card.id}
-      title={card.title}
-      unit={card.unit}
-      hintTitle={card.hint.title}
-      hintBody={card.hint.body}
-      status={card.status}
-      emptyText={card.emptyText}
-      onRetry={onRetry}
-      height={280}
-    >
-      <ul className="mt-2 mb-0 min-h-0 flex-1 list-none overflow-y-auto p-0">
-        {card.rows.map((row) => (
-          <li
-            key={row.id}
-            className="grid h-7 grid-cols-[minmax(0,34%)_minmax(0,1fr)_auto] items-center gap-2"
-            title={row.stale
-              ? `${row.fullName} 最近读数 ${row.sourceClock}`
-              : `${row.fullName} ${row.text} ${card.unit} ${row.sourceClock}`}
-          >
-            <span className={`truncate text-[12px] ${row.stale ? 'text-[var(--color-text-4)]' : 'text-[var(--color-text-1)]'}`}>
-              {row.label}
-            </span>
-            <span className="h-1.5 overflow-hidden rounded-full bg-[var(--color-fill-2)]">
-              <span
-                className="block h-full rounded-full bg-[var(--color-primary)]"
-                style={{ width: barWidth(row, card), background: row.tone ? TONE_COLOR[row.tone] : undefined }}
-              />
-            </span>
-            <span className={`w-12 text-right text-[12px] tabular-nums ${row.stale ? 'text-[var(--color-text-4)]' : 'text-[var(--color-text-1)]'}`}>
-              {row.text}
-            </span>
-          </li>
-        ))}
-      </ul>
-      {card.allZero ? <div className="text-[12px] text-[var(--color-text-3)]">各节点均为 0</div> : null}
-    </CardFrame>
-  );
-}
-
-const colorAt = (index: number) => ES_LINE_COLORS[index % ES_LINE_COLORS.length];
-
-const toChartData = (series: readonly EsSeries[]): ChartData[] => {
-  const byTime = new Map<number, ChartData>();
-  series.forEach((line, index) => {
-    const key = `value${index + 1}`;
-    line.points.forEach((point) => {
-      const row = byTime.get(point.time) ?? { time: point.time };
-      row[key] = point.value;
-      byTime.set(point.time, row);
-    });
-  });
-  return [...byTime.values()].sort((left, right) => Number(left.time) - Number(right.time));
-};
-
-function TrendBody({
+export function RankCard({
   card,
-  series,
-  onRetry
+  onRetry,
+  onPick,
+  onPin,
+  isPinned,
+  rowState
 }: {
-  card: EsTrend;
-  series: readonly EsSeries[];
+  card: EsRank;
   onRetry: () => void;
+  onPick?: (id: string) => void;
+  onPin?: (id: string) => void;
+  isPinned?: (id: string) => boolean;
+  rowState?: (id: string) => 'highlight' | 'pinned' | undefined;
 }) {
-  const data = useMemo(() => toChartData(series), [series]);
-  const legends = series.map((line, index) => ({
-    label: line.label,
-    title: line.fullName,
-    color: colorAt(card.series.findIndex((item) => item.id === line.id) >= 0
-      ? card.series.findIndex((item) => item.id === line.id)
-      : index)
-  }));
-  if (card.status !== 'value') {
-    return (
-      <div className="flex flex-1 items-center justify-center text-[13px] text-[var(--color-text-3)]">
-        {card.status === 'loading' ? '加载中' : null}
-        {card.status === 'error' ? (
-          <>
-            <span>加载失败</span>
-            <button type="button" className="ml-2 text-[var(--color-primary)]" onClick={onRetry}>重试</button>
-          </>
-        ) : null}
-        {card.status === 'empty' ? (card.emptyText || '暂无数据') : null}
-      </div>
-    );
-  }
   return (
-    <div className="relative min-h-0 flex-1">
-      <ThinTimeSeries
-        bare
-        title=""
-        data={data}
-        legends={legends}
-        unit={card.metricUnit}
-        hideLegend
-        pinAxisZero
-        valueBounds={card.valueBounds}
-        markZeroCount={Boolean(card.liftZero)}
-        formatReading={(value) => {
-          const format = card.metricUnit === 'percent'
-            ? 'percent'
-            : card.metricUnit === 'bytes'
-              ? 'bytes'
-              : card.metricUnit === 'byteps'
-                ? 'byteps'
-                : card.metricUnit === 'msps'
-                  ? 'msps'
-                  : card.metricUnit === 'cps'
-                    ? 'cps'
-                    : 'counts';
-          const parts = readingParts(value, format);
-          return parts.unit ? `${parts.text} ${parts.unit}` : parts.text;
-        }}
-        plotHeight={220}
-      />
-      {card.zeroOverlay ? (
-        <div className="pointer-events-none absolute inset-0 flex items-center justify-center text-[13px] text-[var(--color-text-3)]">
-          {card.zeroOverlay}
-        </div>
+    <section
+      className="flex h-[280px] min-w-0 flex-col overflow-hidden rounded-xl border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-2"
+      data-es-card={card.id}
+      data-es-card-state={card.status}
+    >
+      <div className="flex h-5 min-w-0 items-center gap-1">
+        <span className="truncate text-[14px] font-semibold text-[var(--color-text-1)]">{card.title}</span>
+        <EsHintIcon title={card.hint.title} body={card.hint.body} kind={`es-${card.id}`} />
+        {card.unit ? <span className="ml-auto shrink-0 text-[12px] text-[var(--color-text-3)]">{card.unit}</span> : null}
+      </div>
+      <CardState status={card.status} emptyText={card.emptyText} onRetry={onRetry} />
+      {card.status === 'value' ? (
+        <ul className="mt-2 mb-0 min-h-0 flex-1 list-none overflow-y-auto p-0">
+          {card.rows.map((row) => {
+            const state = rowState?.(row.id);
+            return (
+              <li key={row.id}>
+                <div className={`grid h-7 items-center gap-2 ${onPin ? 'grid-cols-[auto_minmax(0,34%)_minmax(0,1fr)_auto]' : 'grid-cols-[minmax(0,34%)_minmax(0,1fr)_auto]'}`}>
+                  {onPin ? (
+                    <button
+                      type="button"
+                      aria-label={`钉选 ${row.fullName}`}
+                      aria-pressed={isPinned?.(row.id) ? 'true' : 'false'}
+                      data-es-rank-pin={row.id}
+                      className="border-0 bg-transparent p-0 text-[12px] text-[var(--color-text-3)]"
+                      onClick={() => onPin(row.id)}
+                    >
+                      {isPinned?.(row.id) ? '已钉' : '钉'}
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    className="contents"
+                    data-es-rank-row={row.id}
+                    data-es-rank-state={state || ''}
+                    title={row.stale
+                      ? `${row.fullName} 最近读数 ${row.sourceClock}`
+                      : `${row.fullName} ${row.text} ${card.unit}`}
+                    onClick={onPick ? () => onPick(row.id) : undefined}
+                  >
+                    <span className={`truncate text-left text-[12px] ${row.stale ? 'text-[var(--color-text-4)]' : state === 'highlight' ? 'text-[var(--color-primary)]' : 'text-[var(--color-text-1)]'}`}>
+                      {row.label}
+                    </span>
+                    <span className="h-1.5 overflow-hidden rounded-full bg-[var(--color-fill-2)]">
+                      <span
+                        className="block h-full rounded-full bg-[var(--color-primary)]"
+                        style={{ width: barWidth(row, card), background: row.tone ? TONE_COLOR[row.tone] : undefined }}
+                      />
+                    </span>
+                    <span className={`w-12 text-right text-[12px] tabular-nums ${row.stale ? 'text-[var(--color-text-4)]' : 'text-[var(--color-text-1)]'}`}>
+                      {row.text}
+                    </span>
+                  </button>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
       ) : null}
-    </div>
+      {card.status === 'value' && card.allZero ? <div className="text-[12px] text-[var(--color-text-3)]">各节点均为 0</div> : null}
+    </section>
   );
 }
 
-function SeriesLegend({
+export function TrendFrame({
   card,
-  visibleIds,
-  onToggle
+  onRetry,
+  extra,
+  children
 }: {
   card: EsTrend;
-  visibleIds: ReadonlySet<string>;
-  onToggle: (id: string, checked: boolean) => void;
+  onRetry: () => void;
+  extra?: ReactNode;
+  children?: ReactNode;
 }) {
-  const ranked = [...card.series].sort((left, right) => right.average - left.average);
-  const pinned = ranked.slice(0, 5);
-  const extra = ranked.slice(5);
-  const shown = card.series.filter((line) => visibleIds.has(line.id));
-  return (
-    <div className="flex min-w-0 items-center justify-end gap-2 text-[12px]">
-      {shown.map((line) => {
-        const color = colorAt(card.series.findIndex((item) => item.id === line.id));
-        return (
-          <span key={line.id} className="inline-flex min-w-0 items-center gap-1" title={line.fullName}>
-            <span aria-hidden className="inline-block h-2 w-2 shrink-0 rounded-full" style={{ background: color }} />
-            <span className="max-w-[120px] truncate text-[var(--color-text-2)]">{line.label}</span>
-          </span>
-        );
-      })}
-      {extra.length ? (
-        <Popover
-          trigger="hover"
-          content={(
-            <div className="flex max-h-60 flex-col gap-1">
-              {extra.map((line) => (
-                <label key={line.id} className="flex items-center gap-2 text-[12px]" title={line.fullName}>
-                  <input
-                    type="checkbox"
-                    checked={visibleIds.has(line.id)}
-                    onChange={(event) => onToggle(line.id, event.target.checked)}
-                  />
-                  <span>{line.label}</span>
-                </label>
-              ))}
-            </div>
-          )}
-        >
-          <button type="button" className="shrink-0 text-[var(--color-text-3)]">+{extra.length}</button>
-        </Popover>
-      ) : null}
-      <span className="sr-only">{pinned.length}</span>
-    </div>
-  );
-}
-
-export function TrendCard({ card, onRetry }: { card: EsTrend; onRetry: () => void }) {
-  const ranked = [...card.series].sort((left, right) => right.average - left.average);
-  const pinned = new Set(ranked.slice(0, 5).map((line) => line.id));
-  const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set());
-  const visibleIds = new Set<string>([...pinned, ...picked]);
-  const visible = card.series.filter((line) => visibleIds.has(line.id));
   return (
     <section
       className="flex h-[280px] min-w-0 flex-col overflow-hidden rounded-xl border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-2"
@@ -399,98 +307,53 @@ export function TrendCard({ card, onRetry }: { card: EsTrend; onRetry: () => voi
       <div className="flex h-5 min-w-0 items-center gap-2">
         <span className="truncate text-[14px] font-semibold text-[var(--color-text-1)]">{card.title}</span>
         <EsHintIcon title={card.hint.title} body={card.hint.body} kind={`es-${card.id}`} />
-        {card.unit ? <span className="shrink-0 text-[12px] text-[var(--color-text-3)]">{card.unit}</span> : null}
-        <div className="ml-auto min-w-0">
-          {card.status === 'value' && card.series.length > 1 ? (
-            <SeriesLegend
-              card={card}
-              visibleIds={visibleIds}
-              onToggle={(id, checked) => {
-                setPicked((current) => {
-                  const next = new Set(current);
-                  if (checked) next.add(id);
-                  else next.delete(id);
-                  return next;
-                });
-              }}
-            />
-          ) : null}
-        </div>
+        {extra}
       </div>
-      <div className="min-h-0 flex-1">
-        <TrendBody card={{ ...card, series: visible }} series={visible} onRetry={onRetry} />
+      <div className="relative min-h-0 flex-1">
+        <CardState status={card.status} emptyText={card.emptyText} onRetry={onRetry} />
+        {children}
+        {card.status === 'value' && card.zeroOverlay ? (
+          <div className="pointer-events-none absolute inset-0 flex items-center justify-center text-[13px] text-[var(--color-text-3)]">
+            {card.zeroOverlay}
+          </div>
+        ) : null}
       </div>
     </section>
   );
 }
 
-export function HeapCard({ card, onRetry }: { card: EsTrend; onRetry: () => void }) {
-  const [hidden, setHidden] = useState<ReadonlySet<string>>(() => new Set());
-  const [query, setQuery] = useState('');
-  const readings = card.readings ?? [];
-  const visibleSeries = card.series.filter((line) => !hidden.has(line.fullName) && !hidden.has(line.id));
-  const ranked = [...visibleSeries].sort((left, right) => right.average - left.average).slice(0, 5);
-  const filtered = readings.filter((row) => {
-    const text = query.trim().toLowerCase();
-    if (!text) return true;
-    return row.fullName.toLowerCase().includes(text) || row.label.toLowerCase().includes(text);
-  });
+export function TrendCard({ card, onRetry }: { card: EsTrend; onRetry: () => void }) {
+  const showNames = card.legend === 'fixed' && card.series.length > 1;
   return (
-    <section
-      className="flex h-[280px] min-w-0 flex-col overflow-hidden rounded-xl border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-2 @[1024px]:h-[280px]"
-      data-es-card={card.id}
-      data-es-card-state={card.status}
+    <TrendFrame
+      card={card}
+      onRetry={onRetry}
+      extra={showNames ? (
+        <div className="ml-auto flex min-w-0 flex-wrap justify-end gap-2 text-[12px] text-[var(--color-text-2)]">
+          {card.series.map((line) => (
+            <span key={line.id} data-es-series-name={line.label}>{line.label}</span>
+          ))}
+        </div>
+      ) : null}
     >
-      <div className="flex h-5 min-w-0 items-center gap-1">
-        <span className="truncate text-[14px] font-semibold text-[var(--color-text-1)]">{card.title}</span>
-        <EsHintIcon title={card.hint.title} body={card.hint.body} kind={`es-${card.id}`} />
-        <span className="text-[12px] text-[var(--color-text-3)]">%</span>
-      </div>
-      <div className="mt-2 grid min-h-0 flex-1 grid-cols-1 gap-3 @[1024px]:grid-cols-12">
-        <div className="min-h-0 min-w-0 @[1024px]:col-span-8">
-          <TrendBody card={card} series={ranked.length ? ranked : visibleSeries} onRetry={onRetry} />
-        </div>
-        <div className="flex min-h-0 min-w-0 flex-col @[1024px]:col-span-4">
-          {readings.length > 8 ? (
-            <input
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder="搜索节点"
-              className="mb-1 h-7 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-2 text-[12px] text-[var(--color-text-1)]"
-            />
-          ) : null}
-          <ul className="mb-0 min-h-0 flex-1 list-none overflow-y-auto p-0">
-            {filtered.map((row) => (
-              <li key={row.id}>
-                <button
-                  type="button"
-                  className="flex h-7 w-full items-center gap-2 border-0 bg-transparent px-1 text-left text-[12px]"
-                  title={row.stale ? `${row.fullName} 最近读数 ${row.sourceClock}` : `${row.fullName} ${row.text}%`}
-                  onClick={() => {
-                    setHidden((current) => {
-                      const next = new Set(current);
-                      if (next.has(row.fullName)) next.delete(row.fullName);
-                      else next.add(row.fullName);
-                      return next;
-                    });
-                  }}
-                >
-                  <span
-                    aria-hidden
-                    className="inline-block h-2 w-2 shrink-0 rounded-full"
-                    style={{ background: row.tone ? TONE_COLOR[row.tone] : 'var(--color-text-4)' }}
-                  />
-                  <span className={`min-w-0 flex-1 truncate ${row.stale || hidden.has(row.fullName) ? 'text-[var(--color-text-4)]' : 'text-[var(--color-text-1)]'}`}>
-                    {row.label}
-                  </span>
-                  <span className="tabular-nums text-[var(--color-text-1)]">{row.stale ? '—' : row.text}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        </div>
-      </div>
-    </section>
+      {card.status === 'value' ? (
+        <EsPlot
+          input={{
+            series: card.series.map((line) => ({
+              name: line.label,
+              points: line.points.map((point) => ({ time: point.time, value: point.value }))
+            })),
+            unit: card.metricUnit,
+            curve: card.curve,
+            kind: card.kind,
+            stacked: card.stacked,
+            valueBounds: card.valueBounds,
+            references: card.references,
+            integerAxis: card.integerAxis
+          }}
+        />
+      ) : null}
+    </TrendFrame>
   );
 }
 

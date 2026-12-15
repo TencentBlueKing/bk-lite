@@ -6,7 +6,7 @@ export interface InstantPoint {
 
 export interface RangeLine {
   labels: Record<string, string>;
-  points: Array<{ time: number; value: number }>;
+  points: Array<{ time: number; value: number | null }>;
 }
 
 export type InstantOutcome =
@@ -74,10 +74,10 @@ export const parseInstantSeries = (raw: unknown): InstantPoint[] => (
 export const parseRangeSeries = (raw: unknown): RangeLine[] => (
   readResultList(raw).flatMap((item) => {
     if (!isRecord(item) || !Array.isArray(item.values)) return [];
-    const points: Array<{ time: number; value: number }> = [];
+    const points: Array<{ time: number; value: number | null }> = [];
     item.values.forEach((pair) => {
       const read = readPair(pair);
-      if (read.left == null || read.right == null) return;
+      if (read.left == null) return;
       points.push({ time: unixSeconds(read.left), value: read.right });
     });
     return [{ labels: readLabels(item.metric), points }];

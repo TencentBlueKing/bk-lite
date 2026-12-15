@@ -12,7 +12,10 @@ import { overviewHostAlertParams } from '../../host/layered/host-alert-list';
 import { ProTimeWindowProvider } from '../../host/layered/pro-time-window';
 import layered from '../../host/layered/layered.module.scss';
 import type { EsTabId, EsView } from './assemble';
-import { FocusCard, HeapCard, KpiCard, RankCard, spanClass, StatCard, TrendCard } from './board';
+import { FocusCard, KpiCard, RankCard, spanClass, TrendCard } from './board';
+import NodePair from './node-pair';
+import { proChromeClass } from '../../host/layered/focus-card';
+import hostLayered from '../../host/layered/layered.module.scss';
 
 const HEALTH_COLOR = {
   green: 'var(--color-success)',
@@ -109,7 +112,7 @@ export default function ElasticsearchCategoryLayout({
   const { ref, width } = useContentWidth();
   const linked = useLinkedHost(linkedNodeId, linkedIp, !instanceLoading);
   const visibleTabs = view.tabs;
-  const activeTab = visibleTabs.some((item) => item.id === tab) ? tab : 'overview';
+  const activeTab = visibleTabs.some((item) => item.id === tab) ? tab : (visibleTabs[0]?.id ?? 'overview');
   const retry = view.retry;
 
   const openAlerts = useCallback(() => {
@@ -117,7 +120,7 @@ export default function ElasticsearchCategoryLayout({
     setAlertRefreshKey((key) => key + 1);
   }, []);
 
-  const jump = useCallback((target: 'nodes' | 'queues') => {
+  const jump = useCallback((target: EsView['focuses'][number]['target']) => {
     setTab(target);
     ref.current?.scrollIntoView({ block: 'start' });
   }, [ref]);
@@ -164,10 +167,10 @@ export default function ElasticsearchCategoryLayout({
     view.httpOpen,
     view.httpRate
   ].filter((card) => card.status === 'error').length;
-  const nodeErrors = [view.heap, ...view.ranks, view.writeRate, view.gc].filter((card) => card.status === 'error').length;
-  const queueErrors = [view.queueStat, view.breakerStat, view.queueTrend, view.breakerTrend]
-    .filter((card) => card.status === 'error').length;
-  const errorCount = activeTab === 'overview' ? overviewErrors : activeTab === 'nodes' ? nodeErrors : queueErrors;
+  const pairErrors = activeTab === 'overview'
+    ? []
+    : view.pairs[activeTab].flatMap((pair) => [pair.trend, pair.rank]).filter((card) => card.status === 'error');
+  const errorCount = activeTab === 'overview' ? overviewErrors : pairErrors.length;
 
   return (
     <ProTimeWindowProvider timeValues={timeValues} queryTimeRange={queryTimeRange} suspend={view.pending}>
@@ -199,75 +202,58 @@ export default function ElasticsearchCategoryLayout({
                   <div className="grid grid-cols-12 gap-4">
                     {view.kpis.slice(0, 4).map((card) => (
                       <div key={card.id} className={spanClass('quarter', width)}>
-                        <KpiCard card={card} onOpenAlerts={openAlerts} onRetry={retry} />
-                      </div>
-                    ))}
-                  </div>
-                  <div className="grid grid-cols-12 gap-4">
-                    {view.kpis.slice(4).map((card) => (
-                      <div key={card.id} className={spanClass('quarter', width)}>
-                        <KpiCard card={card} onOpenAlerts={openAlerts} onRetry={retry} />
-                      </div>
-                    ))}
-                  </div>
-                  <div className="h-[72px] [&_[data-events-rail]]:h-full [&_[data-events-rail]]:min-h-[72px]" data-es-card="events">
-                    <EventsRail events={events} loading={eventsLoading} onFocusAlert={() => openAlerts()} />
-                  </div>
-                  <div className="grid grid-cols-12 gap-4">
-                    {view.focuses.map((card) => (
-                      <div key={card.id} className={spanClass('third', width)}>
-                        <FocusCard card={card} onOpen={jump} onRetry={retry} />
+                        <KpiCard card={card} onOpenAlerts={openAlerts} onRetry={retry} height={72} />
                       </div>
                     ))}
                   </div>
                 </div>
               </Section>
-              <Section title="连接趋势">
-                <div className="grid grid-cols-12 gap-4">
-                  <div className={spanClass('half', width)}><TrendCard card={view.httpOpen} onRetry={retry} /></div>
-                  <div className={spanClass('half', width)}><TrendCard card={view.httpRate} onRetry={retry} /></div>
+              <Section title="事件">
+                <div className="h-[72px] [&_[data-events-rail]]:h-full [&_[data-events-rail]]:min-h-[72px]" data-es-card="events">
+                  <EventsRail events={events} loading={eventsLoading} onFocusAlert={() => openAlerts()} />
                 </div>
               </Section>
-            </>
-          ) : null}
-          {activeTab === 'nodes' ? (
-            <>
-              <Section title="内存">
-                <HeapCard card={view.heap} onRetry={retry} />
-              </Section>
-              <Section title="节点排行">
+              <Section title="最紧节点">
                 <div className="grid grid-cols-12 gap-4">
-                  {view.ranks.map((card) => (
+                  {view.kpis.slice(4).map((card) => (
                     <div key={card.id} className={spanClass('quarter', width)}>
-                      <RankCard card={card} onRetry={retry} />
+                      <KpiCard card={card} onOpenAlerts={openAlerts} onRetry={retry} height={80} />
                     </div>
                   ))}
                 </div>
               </Section>
-              <Section title="写入与回收">
+              <Section title="重点关注">
+                <div className={`${proChromeClass.shortcutGrid} ${hostLayered.shortcutGrid3}`}>
+                  {view.focuses.map((card) => (
+                    <FocusCard key={card.id} card={card} onOpen={jump} onRetry={retry} />
+                  ))}
+                </div>
+              </Section>
+              <Section title="连接">
                 <div className="grid grid-cols-12 gap-4">
-                  <div className={spanClass('half', width)}><TrendCard card={view.writeRate} onRetry={retry} /></div>
-                  <div className={spanClass('half', width)}><TrendCard card={view.gc} onRetry={retry} /></div>
+                  <div className={spanClass('half', width)} data-es-width="1/2"><TrendCard card={view.httpOpen} onRetry={retry} /></div>
+                  <div className={spanClass('half', width)} data-es-width="1/2"><TrendCard card={view.httpRate} onRetry={retry} /></div>
                 </div>
               </Section>
             </>
-          ) : null}
-          {activeTab === 'queues' ? (
-            <>
-              <Section title="当前">
-                <div className="grid grid-cols-12 gap-4">
-                  <div className={spanClass('half', width)}><StatCard card={view.queueStat} onRetry={retry} /></div>
-                  <div className={spanClass('half', width)}><StatCard card={view.breakerStat} onRetry={retry} /></div>
-                </div>
+          ) : (
+            view.pairs[activeTab].map((pair) => (
+              <Section key={pair.id} title={pair.section}>
+                {pair.trend.legend === 'node' ? (
+                  <NodePair trend={pair.trend} rank={pair.rank} onRetry={retry} width={width} />
+                ) : (
+                  <div className="grid grid-cols-12 gap-4">
+                    <div className={spanClass('half', width)} data-es-width="1/2">
+                      <TrendCard card={pair.trend} onRetry={retry} />
+                    </div>
+                    <div className={spanClass('half', width)} data-es-width="1/2">
+                      <RankCard card={pair.rank} onRetry={retry} />
+                    </div>
+                  </div>
+                )}
               </Section>
-              <Section title="趋势">
-                <div className="grid grid-cols-12 gap-4">
-                  <div className={spanClass('half', width)}><TrendCard card={view.queueTrend} onRetry={retry} /></div>
-                  <div className={spanClass('half', width)}><TrendCard card={view.breakerTrend} onRetry={retry} /></div>
-                </div>
-              </Section>
-            </>
-          ) : null}
+            ))
+          )}
         </div>
         <HostAlertDrawer
           open={alertOpen}

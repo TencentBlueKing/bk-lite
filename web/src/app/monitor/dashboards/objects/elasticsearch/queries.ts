@@ -51,6 +51,7 @@ export const ES_RAW_METRIC = {
   unassigned: 'elasticsearch_cluster_health_unassigned_shards',
   heap: 'elasticsearch_jvm_mem_heap_used_percent',
   cpu: 'elasticsearch_process_cpu_percent',
+  cpuMillis: 'elasticsearch_process_cpu_total_in_millis',
   disk: 'elasticsearch_fs_data_0_available_in_bytes',
   fd: 'elasticsearch_process_open_file_descriptors',
   deleted: 'elasticsearch_indices_docs_deleted',
@@ -73,7 +74,6 @@ export const ES_GAUGE_METRIC_IDS = [
   'primary',
   'unassigned',
   'heap',
-  'cpu',
   'disk',
   'fd',
   'deleted',
@@ -122,20 +122,27 @@ export const ES_LEGACY_RANGE_QUERIES = {
   searchQueueNodes: 'topk(8, max by (node_name) (elasticsearch_thread_pool_search_queue{__$labels__}))'
 } as const;
 
-/** 这段时间的次数。整段范围仍用 __$window__，不改成速率窗口。 */
+/** 这段时间的次数。整段范围仍用 __$window__，不改成速率窗口。按节点，不用 topk。 */
 export const ES_WINDOW_COUNT_QUERIES = {
-  breakerField: 'sum by (instance_id) (increase(elasticsearch_breakers_fielddata_tripped{__$labels__}[__$window__]))',
-  breakerRequest: 'sum by (instance_id) (increase(elasticsearch_breakers_request_tripped{__$labels__}[__$window__]))',
-  breakerParent: 'sum by (instance_id) (increase(elasticsearch_breakers_parent_tripped{__$labels__}[__$window__]))'
+  breakerFieldNodes: 'sum by (node_name) (increase(elasticsearch_breakers_fielddata_tripped{__$labels__}[__$window__]))',
+  breakerRequestNodes: 'sum by (node_name) (increase(elasticsearch_breakers_request_tripped{__$labels__}[__$window__]))',
+  breakerParentNodes: 'sum by (node_name) (increase(elasticsearch_breakers_parent_tripped{__$labels__}[__$window__]))'
 } as const;
 
-/** 趋势。速率用 __$rate_window__，每步次数用 __$step__。 */
+/**
+ * 专业盘趋势。按节点的查询看全部节点，不用 topk / bottomk。
+ * 速率用 __$rate_window__，每步次数用 __$step__。可用磁盘、文件描述符、删除文档是 gauge。
+ */
 export const ES_RANGE_QUERIES = {
-  heapNodes: 'topk(8, max by (node_name) (elasticsearch_jvm_mem_heap_used_percent{__$labels__}))',
-  writeNodes: 'topk(8, max by (node_name) (rate(elasticsearch_fs_io_stats_total_write_kilobytes{__$labels__}[__$rate_window__]) * 1024))',
-  gcNodes: 'topk(8, max by (node_name) (rate(elasticsearch_jvm_gc_collectors_young_collection_time_in_millis{__$labels__}[__$rate_window__])))',
-  writeQueueAgg: 'max by (instance_id) (elasticsearch_thread_pool_write_queue{__$labels__})',
-  searchQueueAgg: 'max by (instance_id) (elasticsearch_thread_pool_search_queue{__$labels__})',
+  heapNodes: 'max by (node_name) (elasticsearch_jvm_mem_heap_used_percent{__$labels__})',
+  diskNodes: 'min by (node_name) (elasticsearch_fs_data_0_available_in_bytes{__$labels__})',
+  writeNodes: 'max by (node_name) (rate(elasticsearch_fs_io_stats_total_write_kilobytes{__$labels__}[__$rate_window__]) * 1024)',
+  fdNodes: 'max by (node_name) (elasticsearch_process_open_file_descriptors{__$labels__})',
+  deletedNodes: 'max by (node_name) (elasticsearch_indices_docs_deleted{__$labels__})',
+  gcNodes: 'max by (node_name) (rate(elasticsearch_jvm_gc_collectors_young_collection_time_in_millis{__$labels__}[__$rate_window__]))',
+  writeQueueNodes: 'max by (node_name) (elasticsearch_thread_pool_write_queue{__$labels__})',
+  searchQueueNodes: 'max by (node_name) (elasticsearch_thread_pool_search_queue{__$labels__})',
+  unassignedTrend: 'max(elasticsearch_cluster_health_unassigned_shards{__$labels__})',
   httpOpenAgg: 'sum by (instance_id) (elasticsearch_http_current_open{__$labels__})',
   httpRateAgg: 'sum by (instance_id) (rate(elasticsearch_http_total_opened{__$labels__}[__$rate_window__]))',
   breakerFieldStep: 'sum by (instance_id)(increase(elasticsearch_breakers_fielddata_tripped{__$labels__}[__$step__]))',

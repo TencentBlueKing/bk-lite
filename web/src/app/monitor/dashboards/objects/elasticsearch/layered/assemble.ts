@@ -13,7 +13,6 @@ import {
   healthLabel,
   healthTone,
   heapBand,
-  labelIdentity,
   type AlignedSample,
   type CollectionFace,
   type EsFormat,
@@ -32,7 +31,8 @@ import {
 export type { EsFormat } from './model';
 export type { EsHint } from './copy';
 
-export type EsTabId = 'overview' | 'nodes' | 'queues';
+export type EsTabId = 'overview' | 'jvm' | 'disk' | 'queues';
+export const ES_MISSING = '--';
 export type CardStatus = 'loading' | 'error' | 'empty' | 'value';
 export type EsTone = 'success' | 'warning' | 'fail';
 
@@ -61,16 +61,29 @@ export interface EsKpi {
   opensAlerts?: boolean;
 }
 
+export interface EsFocusReading {
+  text: string;
+  node?: string;
+}
+
 export interface EsFocus {
   id: string;
   title: string;
   hint: EsHint;
   status: CardStatus;
   primary: string;
-  secondary: string;
+  node?: string;
+  readings: EsFocusReading[];
   tone?: EsTone;
   emptyText: string;
-  target: 'nodes' | 'queues';
+  action: string;
+  target: 'jvm' | 'disk' | 'queues';
+  series: EsSeries[];
+  metricUnit: MetricUnit;
+  curve: 'linear' | 'step';
+  valueBounds?: { min: number; max: number };
+  references?: number[];
+  integerAxis?: boolean;
 }
 
 export interface EsRankRow {
@@ -101,8 +114,7 @@ export interface EsSeries {
   id: string;
   label: string;
   fullName: string;
-  points: Array<{ time: number; value: number }>;
-  average: number;
+  points: Array<{ time: number; value: number | null }>;
 }
 
 export interface EsTrend {
@@ -121,18 +133,14 @@ export interface EsTrend {
   references?: number[];
   integerAxis?: boolean;
   zeroOverlay?: string;
-  liftZero?: boolean;
-  readings?: EsRankRow[];
+  legend: 'node' | 'fixed' | 'hidden';
 }
 
-export interface EsStat {
+export interface EsPair {
   id: string;
-  title: string;
-  hint: EsHint;
-  status: CardStatus;
-  emptyText: string;
-  figures: Array<{ label: string; value: string; tone?: EsTone }>;
-  note: string;
+  section: string;
+  trend: EsTrend;
+  rank: EsRank;
 }
 
 export interface EsView {
@@ -145,14 +153,7 @@ export interface EsView {
   focuses: EsFocus[];
   httpOpen: EsTrend;
   httpRate: EsTrend;
-  heap: EsTrend;
-  ranks: EsRank[];
-  writeRate: EsTrend;
-  gc: EsTrend;
-  queueStat: EsStat;
-  breakerStat: EsStat;
-  queueTrend: EsTrend;
-  breakerTrend: EsTrend;
+  pairs: Record<'jvm' | 'disk' | 'queues', EsPair[]>;
   retry: () => void;
 }
 
@@ -345,8 +346,8 @@ const cpuNodes = (bag: EsBag): NodePoint[] => {
     if (!label) return;
     let last: { time: number; value: number } | null = null;
     line.points.forEach((point) => {
-      if (!Number.isFinite(point.value)) return;
-      if (!last || point.time >= last.time) last = point;
+      if (!finitePoint(point.value)) return;
+      if (!last || point.time >= last.time) last = { time: point.time, value: point.value };
     });
     if (!last) return;
     const prev = by.get(label);
@@ -363,12 +364,6 @@ const cpuNodes = (bag: EsBag): NodePoint[] => {
 const namesOf = (labels: readonly string[]) => foldNodeNames(labels);
 
 const showNode = (count: number) => count > 1;
-
-const emptyTextFor = (cap: CapabilityState, hadSamples: boolean): string => {
-  if (cap === 'absent') return '尚未接入采集';
-  if (hadSamples) return '最近 20 分钟没有新的读数';
-  return '暂无数据';
-};
 
 const kpi = (
   partial: Omit<EsKpi, 'status' | 'value' | 'note' | 'emptyText'> & {
@@ -419,45 +414,82 @@ const rankRows = (
   };
 };
 
+const finitePoint = (value: number | null | undefined): value is number => (
+  typeof value === 'number' && Number.isFinite(value)
+);
+
+/** 同一节点多条序列按时间取较大值。空点保持 null，不补 0。 */
 const seriesFrom = (lines: readonly RangeLine[], labels: readonly string[]): EsSeries[] => {
-  const folded = namesOf(lines.map((line, index) => line.labels.node_name || labels[index] || '集群'));
-  return lines.map((line, index) => {
+  const order: string[] = [];
+  const grouped = new Map<string, Map<number, number | null>>();
+  lines.forEach((line, index) => {
     const fullName = line.labels.node_name || labels[index] || '集群';
-    const points = line.points.filter((point) => Number.isFinite(point.value));
-    const average = points.length
-      ? points.reduce((total, point) => total + point.value, 0) / points.length
-      : 0;
+    if (!grouped.has(fullName)) {
+      grouped.set(fullName, new Map());
+      order.push(fullName);
+    }
+    const bucket = grouped.get(fullName);
+    if (!bucket) return;
+    line.points.forEach((point) => {
+      if (!bucket.has(point.time)) {
+        bucket.set(point.time, finitePoint(point.value) ? point.value : null);
+        return;
+      }
+      const prev = bucket.get(point.time);
+      if (!finitePoint(point.value)) return;
+      bucket.set(point.time, finitePoint(prev) ? Math.max(prev, point.value) : point.value);
+    });
+  });
+  const folded = namesOf(order);
+  return order.map((fullName) => {
+    const bucket = grouped.get(fullName) ?? new Map<number, number | null>();
+    const points = [...bucket.entries()]
+      .sort((left, right) => left[0] - right[0])
+      .map(([time, value]) => ({ time, value }));
     return {
-      id: line.labels.node_name || labelIdentity(line.labels) || fullName,
+      id: fullName,
       label: folded.get(fullName) || fullName,
       fullName,
-      points,
-      average
+      points
     };
   });
 };
 
-const lastOf = (series: EsSeries | undefined): number | null => {
-  if (!series) return null;
-  for (let index = series.points.length - 1; index >= 0; index -= 1) {
-    const value = series.points[index]?.value;
-    if (typeof value === 'number' && Number.isFinite(value)) return value;
+const lastFinitePoint = (
+  points: readonly { time: number; value: number | null }[]
+): { time: number; value: number } | null => {
+  for (let index = points.length - 1; index >= 0; index -= 1) {
+    const point = points[index];
+    if (point && finitePoint(point.value)) return { time: point.time, value: point.value };
   }
   return null;
 };
 
-const peakOf = (series: EsSeries | undefined): number | null => {
-  if (!series?.points.length) return null;
-  return series.points.reduce((best, point) => Math.max(best, point.value), Number.NEGATIVE_INFINITY);
+const sumPoints = (
+  lines: readonly EsSeries[]
+): Array<{ time: number; value: number | null }> => {
+  const bucket = new Map<number, number | null>();
+  lines.forEach((line) => {
+    line.points.forEach((point) => {
+      if (!bucket.has(point.time)) {
+        bucket.set(point.time, finitePoint(point.value) ? point.value : null);
+        return;
+      }
+      const prev = bucket.get(point.time);
+      if (!finitePoint(point.value)) return;
+      bucket.set(point.time, finitePoint(prev) ? prev + point.value : point.value);
+    });
+  });
+  return [...bucket.entries()]
+    .sort((left, right) => left[0] - right[0])
+    .map(([time, value]) => ({ time, value }));
 };
 
-const sumInstant = (bag: EsBag, key: string): number | null => {
-  const rows = okInstant(bag.instant[key]).map((series) => series.sample).filter((value): value is number => (
-    typeof value === 'number' && Number.isFinite(value)
-  ));
-  if (!rows.length) return null;
-  return rows.reduce((total, value) => total + value, 0);
-};
+const nodesFromSeries = (series: readonly EsSeries[]): NodePoint[] => series.flatMap((item) => {
+  const last = lastFinitePoint(item.points);
+  if (!last) return [];
+  return [{ label: item.fullName, value: last.value, sourceTime: last.time, stale: false }];
+});
 
 const blankTrend = (
   id: string,
@@ -476,7 +508,8 @@ const blankTrend = (
   emptyText: '暂无数据',
   series: [],
   curve,
-  kind
+  kind,
+  legend: 'hidden'
 });
 
 const HEALTH_NOTE: Record<HealthCode, string> = {
@@ -493,7 +526,7 @@ const heapTone = (value: number): EsTone => {
 };
 
 const countText = (value: number | null): string => (
-  value == null ? '—' : readingParts(value, 'counts').text
+  value == null || !Number.isFinite(value) ? ES_MISSING : readingParts(value, 'counts').text
 );
 
 export const wallClockSeconds = (instants: Record<string, InstantOutcome>, fallbackNow: number): number => {
@@ -557,13 +590,24 @@ export const assembleElasticsearch = (bag: EsBag): EsView => {
     }
     const cap = metricCapability(bag, metric);
     if (!pick) {
+      if (cap === 'absent') {
+        return kpi({
+          id,
+          title,
+          unit: readingParts(0, format).unit,
+          hint,
+          status: 'empty',
+          emptyText: '尚未接入采集'
+        });
+      }
       return kpi({
         id,
         title,
         unit: readingParts(0, format).unit,
         hint,
-        status: 'empty',
-        emptyText: emptyTextFor(cap, rows.some((row) => row.stale) || cap === 'present')
+        status: 'value',
+        value: ES_MISSING,
+        note: ''
       });
     }
     const parts = readingParts(pick.value, format, Math.max(...live(rows).map((row) => Math.abs(row.value)), Math.abs(pick.value)));
@@ -592,8 +636,8 @@ export const assembleElasticsearch = (bag: EsBag): EsView => {
         unit: '',
         hint: ES_HINT.health,
         status: 'value',
-        value: '—',
-        note: '最近 20 分钟没有新的读数'
+        value: ES_MISSING,
+        note: ''
       });
     }
     const tone = healthTone(healthCode);
@@ -621,7 +665,7 @@ export const assembleElasticsearch = (bag: EsBag): EsView => {
       (best, row) => (!best || row.value > best.value ? row : best),
       null
     );
-    const card = gaugeKpi(id, title, hint, metric, rows, 'counts', pick, pick ? `最近读数 ${clockText(pick.sourceTime)}` : '');
+    const card = gaugeKpi(id, title, hint, metric, rows, 'counts', pick, '');
     if (card.status === 'value' && pick && pick.value > 0 && id === 'unassigned') card.tone = 'fail';
     return card;
   };
@@ -684,99 +728,11 @@ export const assembleElasticsearch = (bag: EsBag): EsView => {
     countKpi('unassigned', '未分配分片', ES_HINT.unassigned, 'unassigned', unassignedRows),
     countKpi('primary', '活跃主分片', ES_HINT.primary, 'primary', primaryRows),
     alertCard(),
-    gaugeKpi('heap', 'JVM 堆使用率', ES_HINT.heap, 'heap', heapRows, 'percent', heapPick, heapPick ? [heapBand(heapPick.value), noteName(heapPick, heapRows)].filter(Boolean).join(' · ') : '', heapPick ? heapTone(heapPick.value) : undefined),
+    gaugeKpi('heap', 'JVM 堆使用率', ES_HINT.heap, 'heap', heapRows, 'percent', heapPick, noteName(heapPick, heapRows), heapPick ? heapTone(heapPick.value) : undefined),
     cpuCard(),
     gaugeKpi('disk', '节点可用磁盘', ES_HINT.disk, 'disk', diskRows, 'bytes', diskPick, noteName(diskPick, diskRows)),
     gaugeKpi('fd', '打开文件描述符', ES_HINT.fd, 'fd', fdRows, 'counts', fdPick, noteName(fdPick, fdRows))
   ];
-
-  const clusterPick = (rows: readonly NodePoint[]) => live(rows).reduce<NodePoint | null>(
-    (best, row) => (!best || row.value > best.value ? row : best),
-    null
-  );
-  const unassignedPick = clusterPick(unassignedRows);
-  const primaryPick = clusterPick(primaryRows);
-  const focusStatus = (states: QueryState[]): CardStatus => combine(...states);
-
-  const shardFocus = (): EsFocus => {
-    const status = focusStatus([
-      healthQuery,
-      instantState(bag, 'val:unassigned'),
-      instantState(bag, 'val:primary')
-    ]);
-    return {
-      id: 'shards',
-      title: '分片是否全部就位',
-      hint: ES_HINT.shards,
-      status,
-      emptyText: '暂无数据',
-      target: 'nodes',
-      tone: healthCode === 1 ? 'success' : healthCode === 2 ? 'warning' : healthCode === 3 ? 'fail' : undefined,
-      primary: status === 'value' ? (healthCode ? healthLabel(healthCode) : '—') : '',
-      secondary: status === 'value'
-        ? `未分配 ${countText(unassignedPick?.value ?? null)} · 活跃主分片 ${countText(primaryPick?.value ?? null)}`
-        : ''
-    };
-  };
-
-  const gcSeries = seriesFrom(okRange(bag.range.gcNodes), []);
-  const gcState = rangeState(bag, 'gcNodes');
-  const gcBest = [...gcSeries].sort((left, right) => (lastOf(right) ?? -1) - (lastOf(left) ?? -1))[0];
-  const gcLast = lastOf(gcBest);
-  const pressureFocus = (): EsFocus => {
-    const status = focusStatus([instantState(bag, 'val:heap'), gcState]);
-    const heapParts = heapPick ? readingParts(heapPick.value, 'percent') : null;
-    let secondary = '';
-    if (status === 'value') {
-      if (gcState !== 'ok' || gcLast == null) secondary = 'GC 暂无数据';
-      else {
-        const parts = readingParts(gcLast, 'msps');
-        const who = gcBest && showNode(gcSeries.length) ? ` · ${gcBest.label}` : '';
-        secondary = `年轻代 GC 最高 ${parts.text} ${parts.unit}${who}`;
-      }
-    }
-    return {
-      id: 'pressure',
-      title: 'JVM 是否承压',
-      hint: ES_HINT.pressure,
-      status,
-      emptyText: '暂无数据',
-      target: 'nodes',
-      tone: heapPick ? heapTone(heapPick.value) : undefined,
-      primary: status === 'value'
-        ? (heapPick && heapParts ? `${heapParts.text}${heapParts.unit} ${heapBand(heapPick.value)}` : '—')
-        : '',
-      secondary
-    };
-  };
-
-  const writePick = live(writeRows)[0] ?? null;
-  const searchPick = live(searchRows)[0] ?? null;
-  const breakerKeys = ['breakerField', 'breakerRequest', 'breakerParent'] as const;
-  const breakerStates = breakerKeys.map((key) => instantState(bag, key));
-  const breakerValues = breakerKeys.map((key) => sumInstant(bag, key));
-  const breakerTotal = breakerValues.every((value) => value == null)
-    ? null
-    : breakerValues.reduce((total, value) => total + (value ?? 0), 0);
-  const blockedFocus = (): EsFocus => {
-    const status = focusStatus([
-      instantState(bag, 'val:writeQueue'),
-      instantState(bag, 'val:searchQueue'),
-      ...breakerStates
-    ]);
-    return {
-      id: 'blocked',
-      title: '请求是否被挡',
-      hint: ES_HINT.blocked,
-      status,
-      emptyText: '暂无数据',
-      target: 'queues',
-      primary: status === 'value'
-        ? `写入排队 ${countText(writePick?.value ?? null)} · 搜索排队 ${countText(searchPick?.value ?? null)}`
-        : '',
-      secondary: status === 'value' ? `熔断 ${countText(breakerTotal)} 次（这段时间）` : ''
-    };
-  };
 
   const trendOf = (
     id: string,
@@ -792,22 +748,31 @@ export const assembleElasticsearch = (bag: EsBag): EsView => {
   ): EsTrend => {
     const status = rangeState(bag, key);
     const series = status === 'ok' ? seriesFrom(okRange(bag.range[key]), labels) : [];
-    const anchor = series.reduce((best, item) => Math.max(best, ...item.points.map((point) => Math.abs(point.value)), 0), 0);
+    let anchor = 0;
+    series.forEach((item) => {
+      item.points.forEach((point) => {
+        if (finitePoint(point.value)) anchor = Math.max(anchor, Math.abs(point.value));
+      });
+    });
     const unit = readingParts(anchor, format).unit;
-    const plotted = series.some((item) => item.points.length > 0);
+    const plotted = series.some((item) => item.points.some((point) => finitePoint(point.value)));
     if (status !== 'ok') {
-      return { ...blankTrend(id, title, hint, metricUnitOf(format), curve, kind), status: status === 'error' ? 'error' : 'loading', ...extra };
+      return { ...blankTrend(id, title, hint, metricUnitOf(format), curve, kind), status: status === 'error' ? 'error' : 'loading', legend: 'hidden', ...extra };
     }
     if (!plotted) {
       return {
         ...blankTrend(id, title, hint, metricUnitOf(format), curve, kind),
         status: 'empty',
         unit,
-        emptyText: emptyTextFor(caps, false),
+        emptyText: caps === 'absent' ? '尚未接入采集' : '暂无数据',
+        legend: 'hidden',
         ...extra
       };
     }
-    const allZero = series.every((item) => item.points.every((point) => point.value === 0));
+    const allZero = series.every((item) => {
+      const values = item.points.map((point) => point.value).filter(finitePoint);
+      return values.length > 0 && values.every((value) => value === 0);
+    });
     return {
       id,
       title,
@@ -819,47 +784,76 @@ export const assembleElasticsearch = (bag: EsBag): EsView => {
       series,
       curve,
       kind,
-      liftZero: kind === 'line',
+      legend: 'node',
       zeroOverlay: kind === 'bar' && allZero ? '这段时间没有触发' : undefined,
       ...extra
     };
   };
 
-  const httpOpen = trendOf('http-open', 'HTTP 当前连接', ES_HINT.httpOpen, 'httpOpenAgg', 'counts', 'step', 'line', metricCapability(bag, 'httpOpen'), ['当前连接'], { integerAxis: true });
-  const httpRate = trendOf('http-rate', 'HTTP 新建连接速率', ES_HINT.httpRate, 'httpRateAgg', 'cps', 'linear', 'line', metricCapability(bag, 'httpOpened'), ['新建连接']);
-  const heapCap = metricCapability(bag, 'heap');
-  const heapSeries = trendOf('heap-nodes', 'JVM 堆使用率 · 各节点', ES_HINT.heapNodes, 'heapNodes', 'percent', 'linear', 'line', heapCap, [], {
+  const httpOpen = trendOf('http-open', 'HTTP 当前连接', ES_HINT.httpOpen, 'httpOpenAgg', 'counts', 'step', 'line', metricCapability(bag, 'httpOpen'), ['当前连接'], { integerAxis: true, legend: 'hidden' });
+  const httpRate = trendOf('http-rate', 'HTTP 新建连接速率', ES_HINT.httpRate, 'httpRateAgg', 'cps', 'linear', 'line', metricCapability(bag, 'httpOpened'), ['新建连接'], { legend: 'hidden' });
+  const heapTrend = trendOf('heap-nodes', 'JVM 堆使用率 · 各节点', ES_HINT.heapNodes, 'heapNodes', 'percent', 'linear', 'line', metricCapability(bag, 'heap'), [], {
     valueBounds: { min: 0, max: 100 },
     references: [75, 85],
     unit: '%'
   });
-  const heapRank = rankRows(heapRows, 'percent', heapTone);
-  heapSeries.readings = heapRank.rows;
-  if (rangeState(bag, 'heapNodes') === 'ok' && instantState(bag, 'val:heap') === 'ok') {
-    const hasLine = heapSeries.series.some((item) => item.points.length > 0);
-    const hasReading = heapRank.rows.some((row) => !row.stale);
-    heapSeries.status = hasLine || hasReading ? 'value' : 'empty';
-  }
+  const cpuTrend = trendOf('cpu-nodes', '进程 CPU · 各节点', ES_HINT.cpuRank, 'cpuRateNodes', 'percent', 'linear', 'line', metricCapability(bag, 'cpuMillis'));
+  const gcTrend = trendOf('gc-nodes', '年轻代 GC 耗时 · 各节点', ES_HINT.gc, 'gcNodes', 'msps', 'linear', 'line', metricCapability(bag, 'gc'));
+  const diskTrend = trendOf('disk-nodes', '节点可用磁盘 · 各节点', ES_HINT.diskRank, 'diskNodes', 'bytes', 'linear', 'line', metricCapability(bag, 'disk'));
+  const writeTrend = trendOf('write-nodes', '节点磁盘写入速率 · 各节点', ES_HINT.write, 'writeNodes', 'byteps', 'linear', 'line', metricCapability(bag, 'write'));
+  const fdTrend = trendOf('fd-nodes', '打开文件描述符 · 各节点', ES_HINT.fdRank, 'fdNodes', 'counts', 'linear', 'line', metricCapability(bag, 'fd'), [], { integerAxis: true });
+  const deletedTrend = trendOf('deleted-nodes', '未合并删除文档 · 各节点', ES_HINT.deletedRank, 'deletedNodes', 'counts', 'linear', 'line', metricCapability(bag, 'deleted'), [], { integerAxis: true });
+  const writeQueueTrend = trendOf('write-queue-nodes', '写入排队 · 各节点', ES_HINT.queueTrend, 'writeQueueNodes', 'counts', 'step', 'line', metricCapability(bag, 'writeQueue'), [], { integerAxis: true });
+  const searchQueueTrend = trendOf('search-queue-nodes', '搜索排队 · 各节点', ES_HINT.queueTrend, 'searchQueueNodes', 'counts', 'step', 'line', metricCapability(bag, 'searchQueue'), [], { integerAxis: true });
+  const unassignedTrend = trendOf('unassigned-trend', '未分配分片', ES_HINT.unassigned, 'unassignedTrend', 'counts', 'step', 'line', metricCapability(bag, 'unassigned'), ['未分配分片'], { integerAxis: true, legend: 'hidden' });
+
+  const breakerLabels = ['Fielddata', '请求', '父级'] as const;
+  const breakerKeys = ['breakerFieldStep', 'breakerRequestStep', 'breakerParentStep'] as const;
+  const breakerFailed = breakerKeys.some((key) => rangeState(bag, key) === 'error');
+  const breakerLoading = breakerKeys.some((key) => rangeState(bag, key) === 'loading');
+  const breakerSeries = breakerLabels.map((label, index) => {
+    const key = breakerKeys[index];
+    const lines = rangeState(bag, key) === 'ok' ? seriesFrom(okRange(bag.range[key]), [label]) : [];
+    return {
+      id: label,
+      label,
+      fullName: label,
+      points: sumPoints(lines)
+    };
+  });
+  const breakerPlotted = breakerSeries.some((item) => item.points.some((point) => finitePoint(point.value)));
+  const breakerAllZero = breakerPlotted && breakerSeries.every((item) => {
+    const values = item.points.map((point) => point.value).filter(finitePoint);
+    return values.length === 0 || values.every((value) => value === 0);
+  });
+  const breakerTrend: EsTrend = {
+    ...blankTrend('breaker-trend', '熔断触发 · 每步次数', ES_HINT.breakerTrend, 'counts', 'linear', 'bar'),
+    status: breakerFailed ? 'error' : breakerLoading ? 'loading' : breakerPlotted ? 'value' : 'empty',
+    emptyText: metricCapability(bag, 'breakerField') === 'absent' ? '尚未接入采集' : '暂无数据',
+    series: breakerSeries,
+    legend: 'fixed',
+    stacked: true,
+    integerAxis: true,
+    zeroOverlay: breakerAllZero ? '这段时间没有触发' : undefined
+  };
 
   const rankOf = (
     id: string,
     title: string,
     hint: EsHint,
-    metric: EsMetricId | 'cpu',
     rows: readonly NodePoint[],
     format: EsFormat,
-    state: CardStatus
+    state: CardStatus,
+    toneFor?: (value: number) => EsTone | undefined
   ): EsRank => {
-    const built = rankRows(rows, format, metric === 'heap' ? heapTone : undefined);
+    const built = rankRows(rows, format, toneFor);
     return {
       id,
       title,
       unit: built.unit,
       hint,
       status: state,
-      emptyText: state === 'value' && !rows.length
-        ? emptyTextFor(metric === 'cpu' ? metricCapability(bag, 'cpu') : metricCapability(bag, metric), false)
-        : '暂无数据',
+      emptyText: '暂无数据',
       rows: built.rows,
       allZero: built.allZero,
       full: built.full,
@@ -867,121 +861,238 @@ export const assembleElasticsearch = (bag: EsBag): EsView => {
     };
   };
 
-  const ranks: EsRank[] = [
-    rankOf('cpu-rank', '进程 CPU 排行', ES_HINT.cpuRank, 'cpu', cpu, 'percent', cpuState === 'ok' ? (cpu.length ? 'value' : 'empty') : cpuState === 'error' ? 'error' : 'loading'),
-    rankOf('disk-rank', '节点可用磁盘排行', ES_HINT.diskRank, 'disk', diskRows, 'bytes', combine(instantState(bag, 'val:disk'), instantState(bag, 'src:disk')) === 'value' ? (diskRows.length ? 'value' : 'empty') : combine(instantState(bag, 'val:disk'), instantState(bag, 'src:disk'))),
-    rankOf('fd-rank', '打开文件描述符排行', ES_HINT.fdRank, 'fd', fdRows, 'counts', combine(instantState(bag, 'val:fd'), instantState(bag, 'src:fd')) === 'value' ? (fdRows.length ? 'value' : 'empty') : combine(instantState(bag, 'val:fd'), instantState(bag, 'src:fd'))),
-    rankOf('deleted-rank', '未合并删除文档排行', ES_HINT.deletedRank, 'deleted', deletedRows, 'counts', combine(instantState(bag, 'val:deleted'), instantState(bag, 'src:deleted')) === 'value' ? (deletedRows.length ? 'value' : 'empty') : combine(instantState(bag, 'val:deleted'), instantState(bag, 'src:deleted')))
-  ];
-
-  const writeRate = trendOf('write-rate', '节点磁盘写入速率 · 各节点', ES_HINT.write, 'writeNodes', 'byteps', 'linear', 'line', metricCapability(bag, 'write'));
-  const gc = trendOf('gc', '年轻代 GC 耗时 · 各节点', ES_HINT.gc, 'gcNodes', 'msps', 'linear', 'line', metricCapability(bag, 'gc'));
-
-  const queueSeries = {
-    write: seriesFrom(okRange(bag.range.writeQueueAgg), ['写入']),
-    search: seriesFrom(okRange(bag.range.searchQueueAgg), ['搜索'])
+  const gaugeRankState = (metric: EsMetricId, rows: readonly NodePoint[]): CardStatus => {
+    const state = combine(instantState(bag, `val:${metric}`), instantState(bag, `src:${metric}`));
+    if (state !== 'value') return state;
+    if (!rows.length) return metricCapability(bag, metric) === 'absent' ? 'empty' : 'empty';
+    return 'value';
   };
-  const queueStat = (): EsStat => {
+  const seriesRankState = (key: string, rows: readonly NodePoint[]): CardStatus => {
+    const state = rangeState(bag, key);
+    if (state !== 'ok') return state === 'error' ? 'error' : 'loading';
+    return rows.length ? 'value' : 'empty';
+  };
+
+  const gcRankRows = sortNodes(nodesFromSeries(gcTrend.series), 'desc');
+  const writeRankRows = sortNodes(nodesFromSeries(writeTrend.series), 'desc');
+  const writeQueueRankRows = sortNodes(nodesFromSeries(writeQueueTrend.series), 'desc');
+  const searchQueueRankRows = sortNodes(nodesFromSeries(searchQueueTrend.series), 'desc');
+  const breakerTotals = new Map<string, number>();
+  (['breakerFieldNodes', 'breakerRequestNodes', 'breakerParentNodes'] as const).forEach((key) => {
+    okInstant(bag.instant[key]).forEach((series) => {
+      const name = series.labels.node_name || '';
+      if (!name || !finitePoint(series.sample)) return;
+      breakerTotals.set(name, (breakerTotals.get(name) ?? 0) + series.sample);
+    });
+  });
+  const breakerRankRows = sortNodes(
+    [...breakerTotals.entries()].map(([label, value]) => ({
+      label,
+      value,
+      sourceTime: null,
+      stale: false
+    })),
+    'desc'
+  );
+  const breakerRankState = (): CardStatus => {
+    const states = (['breakerFieldNodes', 'breakerRequestNodes', 'breakerParentNodes'] as const)
+      .map((key) => instantState(bag, key));
+    const state = combine(...states);
+    if (state !== 'value') return state;
+    return breakerRankRows.length ? 'value' : 'empty';
+  };
+
+  const cpuRankState: CardStatus = cpuState === 'ok' ? (cpu.length ? 'value' : 'empty') : cpuState === 'error' ? 'error' : 'loading';
+  const pairs: EsView['pairs'] = {
+    jvm: [
+      {
+        id: 'heap',
+        section: 'JVM 堆',
+        trend: heapTrend,
+        rank: rankOf('heap-rank', 'JVM 堆使用率排行', ES_HINT.heapNodes, heapRows, 'percent', gaugeRankState('heap', heapRows), heapTone)
+      },
+      {
+        id: 'cpu',
+        section: '进程 CPU',
+        trend: cpuTrend,
+        rank: rankOf('cpu-rank', '进程 CPU 排行', ES_HINT.cpuRank, cpu, 'percent', cpuRankState)
+      },
+      {
+        id: 'gc',
+        section: '年轻代 GC',
+        trend: gcTrend,
+        rank: rankOf('gc-rank', '年轻代 GC 耗时排行', ES_HINT.gc, gcRankRows, 'msps', seriesRankState('gcNodes', gcRankRows))
+      }
+    ],
+    disk: [
+      {
+        id: 'disk',
+        section: '可用磁盘',
+        trend: diskTrend,
+        rank: rankOf('disk-rank', '节点可用磁盘排行', ES_HINT.diskRank, diskRows, 'bytes', gaugeRankState('disk', diskRows))
+      },
+      {
+        id: 'write',
+        section: '磁盘写入',
+        trend: writeTrend,
+        rank: rankOf('write-rank', '节点磁盘写入速率排行', ES_HINT.write, writeRankRows, 'byteps', seriesRankState('writeNodes', writeRankRows))
+      },
+      {
+        id: 'fd',
+        section: '文件描述符',
+        trend: fdTrend,
+        rank: rankOf('fd-rank', '打开文件描述符排行', ES_HINT.fdRank, fdRows, 'counts', gaugeRankState('fd', fdRows))
+      },
+      {
+        id: 'deleted',
+        section: '删除文档',
+        trend: deletedTrend,
+        rank: rankOf('deleted-rank', '未合并删除文档排行', ES_HINT.deletedRank, deletedRows, 'counts', gaugeRankState('deleted', deletedRows))
+      }
+    ],
+    queues: [
+      {
+        id: 'write-queue',
+        section: '写入排队',
+        trend: writeQueueTrend,
+        rank: rankOf('write-queue-rank', '写入排队排行', ES_HINT.queueTrend, writeQueueRankRows, 'counts', seriesRankState('writeQueueNodes', writeQueueRankRows))
+      },
+      {
+        id: 'search-queue',
+        section: '搜索排队',
+        trend: searchQueueTrend,
+        rank: rankOf('search-queue-rank', '搜索排队排行', ES_HINT.queueTrend, searchQueueRankRows, 'counts', seriesRankState('searchQueueNodes', searchQueueRankRows))
+      },
+      {
+        id: 'breakers',
+        section: '熔断',
+        trend: breakerTrend,
+        rank: rankOf('breaker-rank', '熔断触发排行', ES_HINT.breakers, breakerRankRows, 'counts', breakerRankState())
+      }
+    ]
+  };
+
+  const focusStatus = (states: QueryState[]): CardStatus => combine(...states);
+  const clusterPick = (rows: readonly NodePoint[]) => live(rows).reduce<NodePoint | null>(
+    (best, row) => (!best || row.value > best.value ? row : best),
+    null
+  );
+  const unassignedPick = clusterPick(unassignedRows);
+  const primaryPick = clusterPick(primaryRows);
+  const writePick = live(writeRows)[0] ?? null;
+  const searchPick = live(searchRows)[0] ?? null;
+  const shortOf = (name: string | undefined, peers: readonly string[]) => (
+    name ? (namesOf(peers).get(name) || name) : undefined
+  );
+  const focusLine = (trend: EsTrend, node: string | undefined, label: string | undefined): EsSeries | null => {
+    if (!node || !label) return null;
+    const found = trend.series.find((item) => item.fullName === node || item.id === node);
+    if (!found) return { id: node, label, fullName: node, points: [] };
+    return { ...found, label };
+  };
+
+  const shardFocus = (): EsFocus => {
+    const status = focusStatus([
+      healthQuery,
+      instantState(bag, 'val:unassigned'),
+      instantState(bag, 'val:primary'),
+      rangeState(bag, 'unassignedTrend')
+    ]);
+    return {
+      id: 'shards',
+      title: '分片分配',
+      hint: ES_HINT.shards,
+      status,
+      emptyText: '暂无数据',
+      action: '查看节点',
+      target: 'disk',
+      tone: healthCode === 1 ? 'success' : healthCode === 2 ? 'warning' : healthCode === 3 ? 'fail' : undefined,
+      primary: status === 'value' ? (healthCode ? healthLabel(healthCode) : ES_MISSING) : '',
+      readings: status === 'value'
+        ? [{ text: `未分配 ${countText(unassignedPick?.value ?? null)} · 活跃主分片 ${countText(primaryPick?.value ?? null)}` }]
+        : [],
+      series: status === 'value'
+        ? unassignedTrend.series.map((item) => ({ ...item, label: '未分配分片', fullName: '未分配分片' }))
+        : [],
+      metricUnit: 'counts',
+      curve: 'step',
+      integerAxis: true
+    };
+  };
+
+  const pressureFocus = (): EsFocus => {
+    const status = focusStatus([
+      instantState(bag, 'val:heap'),
+      instantState(bag, 'src:heap'),
+      rangeState(bag, 'heapNodes')
+    ]);
+    const node = shortOf(heapPick?.label, heapRows.map((row) => row.label));
+    const parts = heapPick ? readingParts(heapPick.value, 'percent') : null;
+    const line = focusLine(heapTrend, heapPick?.label, node);
+    return {
+      id: 'pressure',
+      title: 'JVM 内存压力',
+      hint: ES_HINT.pressure,
+      status,
+      emptyText: '暂无数据',
+      action: '查看节点',
+      target: 'jvm',
+      tone: heapPick ? heapTone(heapPick.value) : undefined,
+      primary: status === 'value' ? (parts ? `${parts.text}${parts.unit}` : ES_MISSING) : '',
+      node: status === 'value' ? node : undefined,
+      readings: [],
+      series: line ? [line] : [],
+      metricUnit: 'percent',
+      curve: 'linear',
+      valueBounds: { min: 0, max: 100 },
+      references: [75, 85]
+    };
+  };
+
+  const blockedFocus = (): EsFocus => {
     const status = focusStatus([
       instantState(bag, 'val:writeQueue'),
       instantState(bag, 'val:searchQueue'),
-      rangeState(bag, 'writeQueueAgg'),
-      rangeState(bag, 'searchQueueAgg')
+      rangeState(bag, 'writeQueueNodes'),
+      rangeState(bag, 'searchQueueNodes')
     ]);
-    const writePeak = peakOf(queueSeries.write[0]);
-    const searchPeak = peakOf(queueSeries.search[0]);
-    const named = (writePick && writePick.value > 0) || (searchPick && searchPick.value > 0);
-    const folded = namesOf([writePick?.label, searchPick?.label].filter((name): name is string => Boolean(name)));
-    const note = named
-      ? [
-        writePick && writePick.value > 0 ? `写入 ${folded.get(writePick.label) || writePick.label}` : '',
-        searchPick && searchPick.value > 0 ? `搜索 ${folded.get(searchPick.label) || searchPick.label}` : ''
-      ].filter(Boolean).join(' · ')
-      : `这段时间最高 写入 ${countText(writePeak)} · 搜索 ${countText(searchPeak)}`;
+    const peers = [writePick?.label, searchPick?.label].filter((name): name is string => Boolean(name));
+    const writeNode = shortOf(writePick?.label, peers);
+    const searchNode = shortOf(searchPick?.label, peers);
+    const lines = [
+      focusLine(writeQueueTrend, writePick?.label, writeNode),
+      focusLine(searchQueueTrend, searchPick?.label, searchNode)
+    ].filter((item): item is EsSeries => item != null);
     return {
-      id: 'queues',
-      title: '线程池队列',
-      hint: ES_HINT.queues,
+      id: 'blocked',
+      title: '请求排队',
+      hint: ES_HINT.blocked,
       status,
       emptyText: '暂无数据',
-      figures: [
-        { label: '写入', value: countText(writePick ? writePick.value : null) },
-        { label: '搜索', value: countText(searchPick ? searchPick.value : null) }
-      ],
-      note: status === 'value' ? note : ''
+      action: '查看队列',
+      target: 'queues',
+      primary: '',
+      readings: status === 'value'
+        ? [
+          { text: `写入排队 ${countText(writePick?.value ?? null)}`, node: writeNode },
+          { text: `搜索排队 ${countText(searchPick?.value ?? null)}`, node: searchNode }
+        ]
+        : [],
+      series: lines,
+      metricUnit: 'counts',
+      curve: 'step',
+      integerAxis: true
     };
   };
 
-  const breakerLabels = ['Fielddata', '请求', '父级'] as const;
-  const breakerStat = (): EsStat => {
-    const status = focusStatus([...breakerStates]);
-    return {
-      id: 'breakers',
-      title: '熔断触发',
-      hint: ES_HINT.breakers,
-      status,
-      emptyText: '暂无数据',
-      figures: breakerLabels.map((label, index) => ({
-        label,
-        value: countText(status === 'value' ? (breakerValues[index] ?? 0) : null)
-      })),
-      note: status === 'value' ? '这段时间内次数，各节点相加' : ''
-    };
-  };
-
-  const queueTrend = trendOf(
-    'queue-trend',
-    '线程池队列趋势',
-    ES_HINT.queueTrend,
-    'writeQueueAgg',
-    'counts',
-    'step',
-    'line',
-    metricCapability(bag, 'writeQueue'),
-    ['写入']
-  );
-  if (rangeState(bag, 'searchQueueAgg') === 'error') queueTrend.status = 'error';
-  else if (rangeState(bag, 'writeQueueAgg') === 'ok') {
-    const search = seriesFrom(okRange(bag.range.searchQueueAgg), ['搜索']);
-    queueTrend.series = [...queueTrend.series, ...search];
-    if (queueTrend.series.some((item) => item.points.length > 0)) queueTrend.status = 'value';
-  }
-  queueTrend.integerAxis = true;
-  queueTrend.liftZero = true;
-
-  const breakerTrend = trendOf(
-    'breaker-trend',
-    '熔断触发 · 每步次数',
-    ES_HINT.breakerTrend,
-    'breakerFieldStep',
-    'counts',
-    'linear',
-    'bar',
-    metricCapability(bag, 'breakerField'),
-    ['Fielddata'],
-    { stacked: true, integerAxis: true }
-  );
-  if (['breakerRequestStep', 'breakerParentStep'].some((key) => rangeState(bag, key) === 'error')) {
-    breakerTrend.status = 'error';
-  } else if (rangeState(bag, 'breakerFieldStep') === 'ok') {
-    const rest = [
-      ...seriesFrom(okRange(bag.range.breakerRequestStep), ['请求']),
-      ...seriesFrom(okRange(bag.range.breakerParentStep), ['父级'])
-    ];
-    breakerTrend.series = [...breakerTrend.series, ...rest];
-    const plotted = breakerTrend.series.some((item) => item.points.length > 0);
-    const allZero = plotted && breakerTrend.series.every((item) => item.points.every((point) => point.value === 0));
-    breakerTrend.status = plotted ? 'value' : 'empty';
-    breakerTrend.zeroOverlay = allZero ? '这段时间没有触发' : undefined;
-    breakerTrend.stacked = true;
-    breakerTrend.integerAxis = true;
-  }
-
-  const nodeIds: EsMetricId[] = ['heap', 'cpu', 'disk', 'fd', 'deleted', 'write', 'gc'];
-  const queueIds: EsMetricId[] = ['writeQueue', 'searchQueue', 'breakerField', 'breakerRequest', 'breakerParent'];
-  const tabs: EsView['tabs'] = [{ id: 'overview', title: '概览' }];
-  if (tabVisible(bag, nodeIds)) tabs.push({ id: 'nodes', title: '节点与资源' });
-  if (tabVisible(bag, queueIds)) tabs.push({ id: 'queues', title: '队列与熔断' });
+  const tabDefs: Array<{ id: EsTabId; title: string; metrics: readonly EsMetricId[] }> = [
+    { id: 'overview', title: '概览', metrics: ['health', 'unassigned', 'primary', 'heap', 'cpu', 'cpuMillis', 'disk', 'fd', 'httpOpen', 'httpOpened'] },
+    { id: 'jvm', title: 'JVM 与 CPU', metrics: ['heap', 'cpu', 'cpuMillis', 'gc'] },
+    { id: 'disk', title: '磁盘与文件', metrics: ['disk', 'write', 'fd', 'deleted'] },
+    { id: 'queues', title: '队列与熔断', metrics: ['writeQueue', 'searchQueue', 'breakerField', 'breakerRequest', 'breakerParent'] }
+  ];
+  const tabs = (bag.pending ? tabDefs : tabDefs.filter((tab) => tabVisible(bag, tab.metrics)))
+    .map((tab) => ({ id: tab.id, title: tab.title }));
 
   return {
     pending: bag.pending,
@@ -993,14 +1104,7 @@ export const assembleElasticsearch = (bag: EsBag): EsView => {
     focuses: [shardFocus(), pressureFocus(), blockedFocus()],
     httpOpen,
     httpRate,
-    heap: heapSeries,
-    ranks,
-    writeRate,
-    gc,
-    queueStat: queueStat(),
-    breakerStat: breakerStat(),
-    queueTrend,
-    breakerTrend,
+    pairs,
     retry: NO_RETRY
   };
 };
