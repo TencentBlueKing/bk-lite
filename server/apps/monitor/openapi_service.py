@@ -24,8 +24,8 @@ from apps.monitor.models import (
 from apps.monitor.services.authorized_metric_query import AuthorizedMetricQueryError, _build_query
 from apps.monitor.services.k3s_onboarding import K3SOnboardingService
 from apps.monitor.services.manual_collect import ManualCollectService
-from apps.monitor.services.monitor_instance_removal import MonitorInstanceRemovalService
 from apps.monitor.services.metrics import Metrics, MetricsQueryBudgetExceeded
+from apps.monitor.services.monitor_instance_removal import MonitorInstanceRemovalService
 from apps.monitor.services.node_mgmt import InstanceConfigService
 from apps.node_mgmt.models import NodeOrganization
 
@@ -69,11 +69,7 @@ def list_instances(*, team, page, page_size, keyword, monitor_object_id=None):
     ids = team_ids(team)
     if not ids:
         return page_result(MonitorInstance.objects.none(), page, page_size, _instance_item)
-    queryset = (
-        MonitorInstance.objects.filter(is_deleted=False, monitorinstanceorganization__organization__in=ids)
-        .distinct()
-        .order_by("id")
-    )
+    queryset = MonitorInstance.objects.filter(is_deleted=False, monitorinstanceorganization__organization__in=ids).distinct().order_by("id")
     if monitor_object_id:
         queryset = queryset.filter(monitor_object_id=monitor_object_id)
     if keyword:
@@ -240,9 +236,7 @@ def _project_metric_payload(payload, *, ranged):
         clean = {str(key): value for key, value in labels.items() if not str(key).startswith("__")}
         if ranged:
             points = [
-                {"timestamp": pair[0], "value": pair[1]}
-                for pair in item.get("values") or []
-                if isinstance(pair, (list, tuple)) and len(pair) >= 2
+                {"timestamp": pair[0], "value": pair[1]} for pair in item.get("values") or [] if isinstance(pair, (list, tuple)) and len(pair) >= 2
             ]
             series.append({"labels": clean, "points": points})
         else:
@@ -407,9 +401,7 @@ def create_integration(
                 node_ids.append(str(node_id))
     if not node_ids:
         return _rejected("实例缺少节点")
-    owned = set(
-        NodeOrganization.objects.filter(organization__in=actor["data_team_ids"], node_id__in=node_ids).values_list("node_id", flat=True)
-    )
+    owned = set(NodeOrganization.objects.filter(organization__in=actor["data_team_ids"], node_id__in=node_ids).values_list("node_id", flat=True))
     if set(node_ids) - owned:
         return _rejected("节点不存在")
     choice = policy_group or {"join": False}
@@ -427,7 +419,8 @@ def create_integration(
         "collector": plugin.collector,
         "collect_type": plugin.collect_type,
         "instances": [{key: value for key, value in instance.items() if key != "group_ids"} for instance in instances],
-        "configs": configs or [],
+        # 业务会弹掉凭据键。浅拷贝后 kwargs 里的 configs 仍供操作日志读取。
+        "configs": [dict(item) if isinstance(item, dict) else item for item in (configs or [])],
         "policy_group": {"join": bool(choice.get("join")), "group_id": choice.get("group_id")},
     }
     if credential:
@@ -545,11 +538,7 @@ def cluster_status(*, team, collector_type, instance_id, monitor_object_id=None)
             if not MonitorInstanceOrganization.objects.filter(monitor_instance=instance, organization__in=ids).exists():
                 return _rejected("采集实例不存在")
             result = K3SOnboardingService.verify_reporting(instance_id)
-            signals = {
-                name: {"status": item.get("status")}
-                for name, item in (result.get("signals") or {}).items()
-                if isinstance(item, dict)
-            }
+            signals = {name: {"status": item.get("status")} for name, item in (result.get("signals") or {}).items() if isinstance(item, dict)}
             return {"status": result.get("status"), "signals": signals}
 
         return _run(k3s_action, "采集状态查询失败")

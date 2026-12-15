@@ -331,19 +331,44 @@ def _case_bulk_create_from_templates(monkeypatch):
     )
 
 
+def _pop_onboarding_credential(data, actor_context=None):
+    del actor_context
+    for item in data.get("configs") or []:
+        if isinstance(item, dict):
+            item.pop("credential_source", None)
+            item.pop("vault_credential_id", None)
+            item.pop("vault_variant", None)
+    return ["inst-1"]
+
+
 def _case_create_integration(monkeypatch):
     _patch_scope(monkeypatch, "apps.monitor.views.node_mgmt")
     monkeypatch.setattr(
         "apps.monitor.services.node_mgmt.InstanceConfigService.create_monitor_instance_by_node_mgmt",
-        staticmethod(lambda data, actor_context=None: ["inst-1"]),
+        staticmethod(_pop_onboarding_credential),
     )
     _call(
         NodeMgmtView,
         {"post": "batch_setting_node_child_config"},
-        {"instances": [], "credential": {"id": 9, "password": CREDENTIAL_SENTINEL}, "configs": [{"content": CREDENTIAL_SENTINEL}]},
+        {
+            "instances": [],
+            "credential": {"id": 99, "password": CREDENTIAL_SENTINEL},
+            "configs": [
+                {
+                    "content": CREDENTIAL_SENTINEL,
+                    "credential_source": "vault",
+                    "vault_credential_id": "cred-9",
+                    "vault_variant": "snmp",
+                    "inline_fields": {"password": CREDENTIAL_SENTINEL},
+                }
+            ],
+        },
     )
     row = OperationLog.objects.get()
-    assert row.detail["credential_id"] == 9
+    assert row.detail["credential_id"] == "cred-9"
+    assert "inline_fields" not in row.detail
+    assert "content" not in row.detail
+    assert "configs" not in row.detail
     _assert_secret_absent(CREDENTIAL_SENTINEL)
 
 
@@ -353,11 +378,72 @@ def _case_update_collect_config(monkeypatch):
     _call(
         NodeMgmtView,
         {"post": "update_instance_collect_config"},
-        {"child": {"instance_id": "inst-9", "content": CREDENTIAL_SENTINEL}, "credential": {"credential_id": 11, "passwd": CREDENTIAL_SENTINEL}},
+        {
+            "child": {"instance_id": "inst-9", "content": CREDENTIAL_SENTINEL},
+            "credential": {
+                "source": "vault",
+                "vault_credential_id": "cred-11",
+                "variant": "default",
+                "inline_fields": {"passwd": CREDENTIAL_SENTINEL},
+            },
+        },
     )
     row = OperationLog.objects.get()
-    assert row.detail["credential_id"] == 11
+    assert row.detail["credential_id"] == "cred-11"
+    assert "inline_fields" not in row.detail
     assert "content" not in row.detail
+    _assert_secret_absent(CREDENTIAL_SENTINEL)
+
+
+def test_inline_and_mixed_credentials_are_omitted(monkeypatch):
+    _patch_scope(monkeypatch, "apps.monitor.views.node_mgmt")
+    monkeypatch.setattr(
+        "apps.monitor.services.node_mgmt.InstanceConfigService.create_monitor_instance_by_node_mgmt",
+        staticmethod(lambda data, actor_context=None: ["inst-inline"]),
+    )
+    monkeypatch.setattr("apps.monitor.services.vault_credential.apply.update_instance_collect_config", lambda *args, **kwargs: None)
+    _call(
+        NodeMgmtView,
+        {"post": "batch_setting_node_child_config"},
+        {
+            "instances": [],
+            "configs": [{"credential_source": "inline", "inline_fields": {"password": CREDENTIAL_SENTINEL}}],
+        },
+    )
+    row = OperationLog.objects.get()
+    assert row.summary == "创建监控接入"
+    assert "credential_id" not in row.detail
+    assert row.detail["instance_ids"] == ["inst-inline"]
+    _assert_secret_absent(CREDENTIAL_SENTINEL)
+    OperationLog.objects.all().delete()
+
+    _call(
+        NodeMgmtView,
+        {"post": "batch_setting_node_child_config"},
+        {
+            "instances": [],
+            "configs": [
+                {"credential_source": "vault", "vault_credential_id": "cred-a"},
+                {"credential_source": "vault", "vault_credential_id": "cred-b", "inline_fields": {"password": CREDENTIAL_SENTINEL}},
+            ],
+        },
+    )
+    row = OperationLog.objects.get()
+    assert "credential_id" not in row.detail
+    _assert_secret_absent(CREDENTIAL_SENTINEL)
+    OperationLog.objects.all().delete()
+
+    _call(
+        NodeMgmtView,
+        {"post": "update_instance_collect_config"},
+        {
+            "child": {"instance_id": "inst-9"},
+            "credential": {"source": "inline", "vault_credential_id": "cred-11", "inline_fields": {"passwd": CREDENTIAL_SENTINEL}},
+        },
+    )
+    row = OperationLog.objects.get()
+    assert row.summary == "修改采集配置"
+    assert "credential_id" not in row.detail
     _assert_secret_absent(CREDENTIAL_SENTINEL)
 
 

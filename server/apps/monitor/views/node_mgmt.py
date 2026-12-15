@@ -9,7 +9,7 @@ from apps.core.utils.team_utils import get_current_team
 from apps.core.utils.user_group import normalize_user_group_ids
 from apps.core.utils.web_utils import WebUtils
 from apps.monitor.models import MonitorPlugin
-from apps.monitor.operation_log import credential_id, log_monitor
+from apps.monitor.operation_log import credential_id, log_monitor, onboarding_credential_id
 from apps.monitor.services.host_deployment import HostDeploymentStatus
 from apps.monitor.services.node_mgmt import InstanceConfigService
 from apps.monitor.utils.node_selector import merge_node_query_with_selector
@@ -99,10 +99,12 @@ class NodeMgmtView(ViewSet):
             request.user.username,
             get_current_team(request),
         )
+        submitted = request.data if isinstance(request.data, dict) else {}
+        # 业务会弹掉 configs 上的凭据键，引用必须先取出来。
+        ref = onboarding_credential_id(submitted.get("configs"))
         instance_ids = InstanceConfigService.create_monitor_instance_by_node_mgmt(request.data, actor_context)
         created_ids = list(instance_ids or [])
         detail = {"instance_ids": created_ids, "total": len(created_ids)}
-        ref = credential_id(request.data.get("credential") if isinstance(request.data, dict) else None)
         if ref not in ("", None):
             detail["credential_id"] = ref
         log_monitor(
@@ -154,6 +156,7 @@ class NodeMgmtView(ViewSet):
 
         actor_context = _build_actor_context(request)
         payload = request.data if isinstance(request.data, dict) else {}
+        ref = credential_id(payload.get("credential"))
         try:
             update_instance_collect_config(payload.get("child"), payload.get("base"), payload.get("credential"), actor_context)
         except VaultCredentialError as exc:
@@ -163,7 +166,6 @@ class NodeMgmtView(ViewSet):
         instance_ref = child.get("instance_id") or child.get("monitor_instance_id")
         if instance_ref not in (None, ""):
             detail["instance_id"] = instance_ref
-        ref = credential_id(payload.get("credential"))
         if ref not in ("", None):
             detail["credential_id"] = ref
         log_monitor(request, OperationLog.ACTION_UPDATE, "修改采集配置", target_type="monitor_instance", target_id=instance_ref or "", detail=detail)

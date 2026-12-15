@@ -462,6 +462,12 @@ def test_api_tenant_can_save_integration_for_own_node(tenants, monkeypatch):
     def _create(data, actor_context=None):
         seen["data"] = data
         seen["actor"] = actor_context
+        for item in data.get("configs") or []:
+            if isinstance(item, dict):
+                item.pop("credential_source", None)
+                item.pop("vault_credential_id", None)
+                item.pop("vault_variant", None)
+                item.pop("inline_fields", None)
         return ["inst-1"]
 
     monkeypatch.setattr(InstanceConfigService, "create_monitor_instance_by_node_mgmt", staticmethod(_create))
@@ -472,7 +478,16 @@ def test_api_tenant_can_save_integration_for_own_node(tenants, monkeypatch):
             "monitor_plugin_id": plugin.id,
             "instances": [{"instance_name": "web", "node_ids": [node.id]}],
             "policy_group": {"join": False},
-            "credential": {"id": 7, "password": "gateway-cred-sentinel-9f3a"},
+            "credential": {"id": 99, "password": "gateway-cred-sentinel-9f3a"},
+            "configs": [
+                {
+                    "type": "snmp",
+                    "credential_source": "vault",
+                    "vault_credential_id": "cred-7",
+                    "vault_variant": "v2",
+                    "inline_fields": {"password": "gateway-cred-sentinel-9f3a"},
+                }
+            ],
         },
         format="json",
         **_auth(tenants.a.token),
@@ -482,12 +497,48 @@ def test_api_tenant_can_save_integration_for_own_node(tenants, monkeypatch):
     assert response.json()["data"]["instance_ids"] == ["inst-1"]
     assert seen["actor"]["data_team_ids"] == [tenants.a.team.id]
     assert seen["data"]["instances"][0]["node_ids"] == [node.id]
+    assert seen["data"]["configs"][0]["type"] == "snmp"
+    assert "vault_credential_id" not in seen["data"]["configs"][0]
     row = _assert_gateway_log("create", "创建监控接入")
     rendered = json.dumps(row.detail, ensure_ascii=False)
     assert "gateway-cred-sentinel-9f3a" not in row.summary
     assert "gateway-cred-sentinel-9f3a" not in rendered
-    assert row.detail["credential_id"] == 7
+    assert row.detail["credential_id"] == "cred-7"
     assert "configs" not in row.detail
+    assert "inline_fields" not in row.detail
+
+
+def test_integration_inline_credential_is_not_logged(tenants, monkeypatch):
+    obj = _object("host")
+    plugin = _plugin(obj)
+    node = _node(tenants.a.team.id)
+
+    monkeypatch.setattr(
+        InstanceConfigService,
+        "create_monitor_instance_by_node_mgmt",
+        staticmethod(lambda data, actor_context=None: ["inst-inline"]),
+    )
+    response = APIClient().post(
+        INTEGRATIONS_URL,
+        {
+            "monitor_object_id": obj.id,
+            "monitor_plugin_id": plugin.id,
+            "instances": [{"instance_name": "web", "node_ids": [node.id]}],
+            "policy_group": {"join": False},
+            "configs": [{"credential_source": "inline", "inline_fields": {"password": "gateway-cred-sentinel-9f3a"}}],
+        },
+        format="json",
+        **_auth(tenants.a.token),
+    )
+
+    assert response.status_code == 200, response.json()
+    assert response.json()["data"]["instance_ids"] == ["inst-inline"]
+    row = _assert_gateway_log("create", "创建监控接入")
+    rendered = json.dumps(row.detail, ensure_ascii=False)
+    assert "credential_id" not in row.detail
+    assert "inline_fields" not in row.detail
+    assert "gateway-cred-sentinel-9f3a" not in row.summary
+    assert "gateway-cred-sentinel-9f3a" not in rendered
 
 
 def test_api_tenant_cannot_save_integration_for_other_org_node(tenants, monkeypatch):

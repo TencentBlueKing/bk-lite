@@ -47,13 +47,31 @@ def log_saved(request, response, action_type, summary, *, target_type, target_id
     return response
 
 
+def _reference_id(value):
+    if isinstance(value, bool) or not isinstance(value, (str, int)):
+        return ""
+    return str(value).strip()
+
+
 def credential_id(credential):
-    if isinstance(credential, dict):
-        value = credential.get("credential_id", credential.get("id"))
-        return "" if value is None else value
-    if isinstance(credential, (int, str)):
-        return credential
-    return ""
+    """编辑采集配置的凭据体。只接受 vault 引用 id，不接受标量或 inline 明文。"""
+    if not isinstance(credential, dict) or str(credential.get("source") or "") != "vault":
+        return ""
+    return _reference_id(credential.get("vault_credential_id"))
+
+
+def onboarding_credential_id(configs):
+    """接入配置里的 vault 引用。多条一致时记一个 id，inline 或不一致则不记。"""
+    refs = []
+    for item in configs or []:
+        if not isinstance(item, dict) or str(item.get("credential_source") or "") != "vault":
+            continue
+        ref = _reference_id(item.get("vault_credential_id"))
+        if ref:
+            refs.append(ref)
+    if not refs or any(item != refs[0] for item in refs[1:]):
+        return ""
+    return refs[0]
 
 
 def _ids(values):
@@ -68,7 +86,7 @@ def describe_create_integration(kwargs, result):
         "monitor_object_id": kwargs.get("monitor_object_id"),
         "monitor_plugin_id": kwargs.get("monitor_plugin_id"),
     }
-    ref = credential_id(kwargs.get("credential"))
+    ref = onboarding_credential_id(kwargs.get("configs"))
     if ref not in ("", None):
         detail["credential_id"] = ref
     return {
