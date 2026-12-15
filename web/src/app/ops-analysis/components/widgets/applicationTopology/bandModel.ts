@@ -209,7 +209,7 @@ export function resolveApplicationTopologyTone(
   return 'warning';
 }
 
-const layerIndex = (layer: LayerKey) => LAYER_KEYS.indexOf(layer);
+const layerIndex = (layer: LayerKey) => (LAYER_KEYS as readonly string[]).indexOf(layer);
 
 const nodeCenter = (
   node: ApplicationTopologyBandNode,

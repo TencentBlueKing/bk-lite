@@ -706,6 +706,15 @@
         "skipped": "Skipped",
         "failed": "Failed"
     },
+    "AppTopoLayer": {
+        "title": "Topology Layers",
+        "description": "Configure application topology layers (name/color/order). Models can pick their layer in the model editor. System and Unclassified are fixed; built-in layers cannot be deleted.",
+        "add": "Add Layer",
+        "defaultName": "Custom Layer",
+        "builtin": "Built-in",
+        "color": "Color",
+        "deleteConfirm": "Delete this custom layer?"
+    },
     "Collection": {
     "namespace": "Namespace",
     "bucket": "Bucket",

@@ -52,7 +52,9 @@ export function packLayeredNodes(params: {
   layers: Record<LayerKey, Array<{ id: string }>>;
   laneWidth: number;
   peerLaneCounts?: Partial<Record<LayerKey, number[]>>;
+  bandKeys?: LayerKey[];
 }): { positions: PackedNodePosition[]; bands: LayerBand[] } {
+  const bandKeys = params.bandKeys && params.bandKeys.length ? params.bandKeys : [...LAYER_KEYS];
   const columns = columnsForLaneWidth(params.laneWidth);
   const gridWidth = Math.max(0, columns - 1) * COL_STRIDE;
   const positions: PackedNodePosition[] = [];
@@ -60,7 +62,7 @@ export function packLayeredNodes(params: {
   let yCursor = START_Y;
   const rowGap = ROW_STRIDE - LAYOUT_NODE.height;
 
-  for (const key of LAYER_KEYS) {
+  for (const key of bandKeys) {
     const nodes = params.layers[key] || [];
     const centeredRoot = key === 'root' && nodes.length <= 1;
     const layerColumns = centeredRoot ? 1 : columns;

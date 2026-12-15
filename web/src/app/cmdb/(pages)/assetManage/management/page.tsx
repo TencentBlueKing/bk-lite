@@ -49,6 +49,7 @@ import ModelModal from './list/modelModal';
 import CopyModelModal from './list/copyModelModal';
 import PublicEnumLibraryModal, { PublicEnumLibraryModalRef } from './list/publicEnumLibraryModal';
 import PublicFieldLibraryModal, { PublicFieldLibraryModalRef } from './list/publicFieldLibraryModal';
+import AppTopoLayerModal, { AppTopoLayerModalRef } from './list/appTopoLayerModal';
 import ImportModelConfigModal, { ImportModelConfigModalRef } from './list/importModelConfigModal';
 import ExportModelConfigModal, { ExportModelConfigModalRef } from './list/exportModelConfigModal';
 import ManageToolbar from './list/manageToolbar';
@@ -98,6 +99,7 @@ const AssetManage = () => {
   const copyModelRef = useRef<any>(null);
   const publicEnumLibraryRef = useRef<PublicEnumLibraryModalRef>(null);
   const publicFieldLibraryRef = useRef<PublicFieldLibraryModalRef>(null);
+  const appTopoLayerRef = useRef<AppTopoLayerModalRef>(null);
   const importModelConfigRef = useRef<ImportModelConfigModalRef>(null);
   const exportModelConfigRef = useRef<ExportModelConfigModalRef>(null);
   const [modelGroup, setModelGroup] = useState<GroupItem[]>([]);
@@ -261,6 +263,10 @@ const AssetManage = () => {
 
   const showPublicFieldLibraryModal = () => {
     publicFieldLibraryRef.current?.showModal();
+  };
+
+  const showAppTopoLayerModal = () => {
+    appTopoLayerRef.current?.showModal();
   };
 
   const showImportModelConfigModal = () => {
@@ -598,6 +604,12 @@ const AssetManage = () => {
                       onClick: showPublicFieldLibraryModal,
                     },
                     {
+                      key: 'appTopoLayer',
+                      icon: <SettingOutlined />,
+                      label: t('AppTopoLayer.title'),
+                      onClick: showAppTopoLayerModal,
+                    },
+                    {
                       key: 'exportConfig',
                       icon: <DownloadOutlined />,
                       label: t('Model.exportModelConfig'),
@@ -896,6 +908,7 @@ const AssetManage = () => {
       />
       <PublicEnumLibraryModal ref={publicEnumLibraryRef} />
       <PublicFieldLibraryModal ref={publicFieldLibraryRef} />
+      <AppTopoLayerModal ref={appTopoLayerRef} />
       <ImportModelConfigModal ref={importModelConfigRef} onSuccess={updateModelList} />
       <ExportModelConfigModal ref={exportModelConfigRef} modelGroup={rawModelGroup} />
     </div>

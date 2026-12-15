@@ -305,6 +305,17 @@ export const useModelApi = () => {
     return result;
   };
 
+  // ========== 应用拓扑层定义 API ==========
+  const getAppTopoLayers = () => get('/cmdb/api/app_topo_layers/');
+  const createAppTopoLayer = (params: { name: string; color?: string }) =>
+    post('/cmdb/api/app_topo_layers/', params);
+  const updateAppTopoLayer = (layerId: string, params: { name?: string; color?: string; order?: number }) =>
+    put(`/cmdb/api/app_topo_layers/${layerId}/`, params);
+  const deleteAppTopoLayer = (layerId: string) =>
+    del(`/cmdb/api/app_topo_layers/${layerId}/`);
+  const reorderAppTopoLayers = (orderedIds: string[]) =>
+    post('/cmdb/api/app_topo_layers/reorder/', { ordered_ids: orderedIds });
+
   return {
     getModelList,
     createModel,
@@ -356,6 +367,11 @@ export const useModelApi = () => {
     updatePublicFieldLibrary,
     deletePublicFieldLibrary,
     applyPublicFieldLibraryToModel,
+    getAppTopoLayers,
+    createAppTopoLayer,
+    updateAppTopoLayer,
+    deleteAppTopoLayer,
+    reorderAppTopoLayers,
     exportModelConfig,
     importModelConfig,
     saveModelLayout

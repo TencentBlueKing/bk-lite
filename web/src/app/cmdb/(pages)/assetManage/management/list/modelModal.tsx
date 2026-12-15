@@ -27,6 +27,20 @@ import { useUserInfoContext } from '@/context/userInfo';
 const APP_TOPO_LAYER_RADIO_CLASS =
   '!me-0 flex min-h-8 min-w-0 items-center';
 
+// 默认带 id → 文案 key（自定义层优先用配置名称）
+const DEFAULT_BAND_LABEL_KEYS: Record<string, string> = {
+  service: 'Model.appTopoLayerService',
+  host: 'Model.appTopoLayerHost',
+  appService: 'Model.appTopoLayerAppService',
+  infrastructure: 'Model.appTopoLayerInfrastructure',
+};
+const FALLBACK_BANDS = [
+  { layer_id: 'service', name: '' },
+  { layer_id: 'host', name: '' },
+  { layer_id: 'appService', name: '' },
+  { layer_id: 'infrastructure', name: '' },
+];
+
 interface ModelModalProps {
   onSuccess: (info?: unknown) => void;
   modelGroupList: Array<any>;
@@ -38,7 +52,7 @@ export interface ModelModalRef {
 
 const ModelModal = forwardRef<ModelModalRef, ModelModalProps>(
   ({ onSuccess, modelGroupList }, ref) => {
-    const { createModel, updateModel } = useModelApi();
+    const { createModel, updateModel, getAppTopoLayers } = useModelApi();
     const { selectedGroup } = useUserInfoContext();
     const { t } = useTranslation();
     const formRef = useRef<FormInstance>(null);
@@ -54,6 +68,21 @@ const ModelModal = forwardRef<ModelModalRef, ModelModalProps>(
       model_id: '',
     });
     const [iconId, setIconId] = useState<any>('');
+    const [bandLayers, setBandLayers] = useState<Array<{ layer_id: string; name?: string }>>([]);
+
+    useEffect(() => {
+      let active = true;
+      getAppTopoLayers()
+        .then((res: Array<{ layer_id: string; name?: string }>) => {
+          if (active) setBandLayers(res || []);
+        })
+        .catch(() => {
+          if (active) setBandLayers([]);
+        });
+      return () => {
+        active = false;
+      };
+    }, []);
 
     useEffect(() => {
       if (modelVisible) {
@@ -263,21 +292,19 @@ const ModelModal = forwardRef<ModelModalRef, ModelModalProps>(
                 <Radio value="system" className={APP_TOPO_LAYER_RADIO_CLASS}>
                   {t('Model.appTopoLayerSystem')}
                 </Radio>
-                <Radio value="service" className={APP_TOPO_LAYER_RADIO_CLASS}>
-                  {t('Model.appTopoLayerService')}
-                </Radio>
-                <Radio value="host" className={APP_TOPO_LAYER_RADIO_CLASS}>
-                  {t('Model.appTopoLayerHost')}
-                </Radio>
-                <Radio value="appService" className={APP_TOPO_LAYER_RADIO_CLASS}>
-                  {t('Model.appTopoLayerAppService')}
-                </Radio>
-                <Radio
-                  value="infrastructure"
-                  className={APP_TOPO_LAYER_RADIO_CLASS}
-                >
-                  {t('Model.appTopoLayerInfrastructure')}
-                </Radio>
+                {(bandLayers.length ? bandLayers : FALLBACK_BANDS).map((layer) => {
+                  const labelKey = DEFAULT_BAND_LABEL_KEYS[layer.layer_id];
+                  const label = labelKey ? t(labelKey) : layer.name || layer.layer_id;
+                  return (
+                    <Radio
+                      key={layer.layer_id}
+                      value={layer.layer_id}
+                      className={APP_TOPO_LAYER_RADIO_CLASS}
+                    >
+                      {label}
+                    </Radio>
+                  );
+                })}
                 <Radio value="none" className={APP_TOPO_LAYER_RADIO_CLASS}>
                   {t('Model.appTopoLayerNone')}
                 </Radio>

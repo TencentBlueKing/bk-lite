@@ -708,6 +708,15 @@
         "skipped": "跳过",
         "failed": "失败"
     },
+    "AppTopoLayer": {
+        "title": "拓扑层配置",
+        "description": "配置应用拓扑展示的层（名称/颜色/顺序），模型可在模型编辑中选择所属层。系统层与不分类固定，内置层不可删除。",
+        "add": "添加层",
+        "defaultName": "自定义层",
+        "builtin": "内置",
+        "color": "颜色",
+        "deleteConfirm": "确定删除该自定义层吗？"
+    },
     "Collection": {
     "namespace": "命名空间",
     "bucket": "Bucket",

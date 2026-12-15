@@ -51,7 +51,9 @@ import {
   type LayerBand,
   type LayerKey,
 } from './layerLayout';
-import { resolveLayer, resolveRootNode } from '@/app/cmdb/utils/applicationResourceLayer';
+import { buildBandKeys, resolveLayer, resolveRootNode } from '@/app/cmdb/utils/applicationResourceLayer';
+import { useModelApi } from '@/app/cmdb/api';
+import type { AppTopoLayerItem } from '@/app/cmdb/types/assetManage';
 import {
   countSameRowPeerLanes,
   peerLaneIndexByPair,
@@ -281,8 +283,14 @@ const buildCrossLayerVertices = (
   ];
 };
 
-function getLayerTitle(key: LayerKey, t: (id: string, defaultMessage?: string, values?: Record<string, string | number>) => string) {
-  return t(LAYER_TITLE_KEYS[key]);
+function getLayerTitle(
+  key: LayerKey,
+  t: (id: string, defaultMessage?: string, values?: Record<string, string | number>) => string,
+  bandNameMap?: Record<string, string>,
+) {
+  if (bandNameMap && bandNameMap[key]) return bandNameMap[key];
+  const titleKey = LAYER_TITLE_KEYS[key];
+  return titleKey ? t(titleKey) : key;
 }
 
 function buildCompactGraphData(
@@ -574,16 +582,19 @@ function buildCompactGraphData(
 function buildLayeredGraphData(params: {
   topology: ApplicationResourceTopologyData;
   laneWidth: number;
+  bandKeys?: LayerKey[];
 }) {
   const { topology, laneWidth } = params;
+  const activeBandKeys = params.bandKeys && params.bandKeys.length ? params.bandKeys : [...LAYER_KEYS];
+  const bandIdSet = new Set(activeBandKeys);
   const rootNode = resolveRootNode(topology);
   const orderedNodes = [...topology.nodes].sort(
     (a, b) => a.hop - b.hop || a.name.localeCompare(b.name)
   );
   const byLayer = new Map<LayerKey, ApplicationResourceNode[]>();
-  LAYER_KEYS.forEach((key) => byLayer.set(key, []));
+  activeBandKeys.forEach((key) => byLayer.set(key, []));
   orderedNodes.forEach((node) => {
-    const layer = resolveLayer(topology, node, rootNode);
+    const layer = resolveLayer(topology, node, rootNode, bandIdSet);
     if (!layer) return;
     const list = byLayer.get(layer) || [];
     list.push(node);
@@ -591,7 +602,7 @@ function buildLayeredGraphData(params: {
   });
 
   const columns = columnsForLaneWidth(laneWidth);
-  const peerLaneCounts = Object.fromEntries(LAYER_KEYS.map((key) => {
+  const peerLaneCounts = Object.fromEntries(activeBandKeys.map((key) => {
     const members = byLayer.get(key) || [];
     const centeredRoot = key === 'root' && members.length <= 1;
     return [key, countSameRowPeerLanes(
@@ -603,10 +614,11 @@ function buildLayeredGraphData(params: {
 
   const packed = packLayeredNodes({
     layers: Object.fromEntries(
-      LAYER_KEYS.map((key) => [key, (byLayer.get(key) || []).map((node) => ({ id: node.id }))])
+      activeBandKeys.map((key) => [key, (byLayer.get(key) || []).map((node) => ({ id: node.id }))])
     ) as Record<LayerKey, Array<{ id: string }>>,
     laneWidth,
     peerLaneCounts,
+    bandKeys: activeBandKeys,
   });
   const positionById = new Map(packed.positions.map((item) => [item.id, item]));
 
@@ -746,6 +758,28 @@ export default function ApplicationResourceOverview({
     getApplicationResourceInstances,
     exportApplicationResourceInstances,
   } = useInstanceApi();
+  const { getAppTopoLayers } = useModelApi();
+  const [bandLayers, setBandLayers] = useState<AppTopoLayerItem[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    getAppTopoLayers()
+      .then((res: AppTopoLayerItem[]) => {
+        if (active) setBandLayers(res || []);
+      })
+      .catch(() => {
+        if (active) setBandLayers([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const bandKeys = useMemo(() => buildBandKeys(bandLayers), [bandLayers]);
+  const bandNameMap = useMemo(
+    () => Object.fromEntries(bandLayers.map((layer) => [layer.layer_id, layer.name])),
+    [bandLayers]
+  );
   const [loading, setLoading] = useState(false);
   const [selectedTarget, setSelectedTarget] = useState<OverviewTarget | null>(null);
   const [viewMode, setViewMode] = useState<ViewMode>('topology');
@@ -877,12 +911,13 @@ export default function ApplicationResourceOverview({
     const layered = buildLayeredGraphData({
       topology: topology as ApplicationResourceTopologyData,
       laneWidth,
+      bandKeys,
     });
     return {
       graphData: buildCompactGraphData(layered.graphData, layered.bands),
       bands: layered.bands,
     };
-  }, [laneWidth, topology, topologyNodesForCanvas]);
+  }, [laneWidth, topology, topologyNodesForCanvas, bandKeys]);
   const graphData = graphLayout.graphData;
   const layerBands = graphLayout.bands;
 
@@ -1408,7 +1443,7 @@ export default function ApplicationResourceOverview({
                                 + band.labelY * graphViewport.scaleY,
                             }}
                           >
-                            <span>{getLayerTitle(band.key, t)}</span>
+                            <span>{getLayerTitle(band.key, t, bandNameMap)}</span>
                           </div>
                         ))}
                       </div>

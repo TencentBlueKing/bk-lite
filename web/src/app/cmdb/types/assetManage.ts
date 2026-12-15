@@ -520,3 +520,11 @@ export interface ApplyFieldLibraryResult {
   skipped: ApplyFieldLibraryResultItem[];
   failed: ApplyFieldLibraryResultItem[];
 }
+
+export interface AppTopoLayerItem {
+  layer_id: string;
+  name: string;
+  color: string;
+  order: number;
+  is_builtin: boolean;
+}
