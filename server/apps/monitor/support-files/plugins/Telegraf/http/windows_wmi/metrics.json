@@ -588,8 +588,8 @@
     },
     {
       "metric_group": "Processes",
-      "name": "processes_running",
-      "query": "processes_running_gauge_value{instance_type=\"os\", config_type=\"windows_wmi\", __$labels__}",
+      "name": "processes_total",
+      "query": "processes_total_gauge_value{instance_type=\"os\", config_type=\"windows_wmi\", __$labels__}",
       "display_name": "Process Count",
       "data_type": "Number",
       "unit": "counts",
