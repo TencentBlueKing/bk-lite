@@ -525,6 +525,11 @@ class ChatApplication(models.Model):
         (APP_TYPE_NATS, "NATS 触发"),
     ]
 
+    # 移动端应用标签与当前规范不一致的历史写法，读取/筛选时按别名兼容
+    APP_TAG_ALIASES = {
+        "ops_plan": "ops_planning",
+    }
+
     bot = models.ForeignKey(Bot, on_delete=models.CASCADE, verbose_name="机器人", related_name="chat_applications")
     node_id = models.CharField(max_length=100, verbose_name="节点ID", db_index=True, help_text="入口节点ID")
     app_type = models.CharField(max_length=50, verbose_name="应用类型", choices=APP_TYPE_CHOICES, db_index=True)
