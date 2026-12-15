@@ -1003,9 +1003,19 @@ export default function ApplicationResourceOverview({
     };
   }, [graphInstance]);
 
+  const prevNodeVisualRef = useRef<Map<string, string>>(new Map());
+  const prevEdgeVisualRef = useRef<Map<string, string>>(new Map());
+  const visualDataRef = useRef<unknown>(null);
+
   useEffect(() => {
     const graph = graphInstance;
     if (!graph) return;
+
+    if (visualDataRef.current !== graphData) {
+      prevNodeVisualRef.current.clear();
+      prevEdgeVisualRef.current.clear();
+      visualDataRef.current = graphData;
+    }
 
     const nodeAttrs = new Map(graphData.nodes.map((node) => [String(node.id), node.attrs]));
     const edgeAttrs = new Map(graphData.edges.map((edge) => [String(edge.id), edge.attrs]));
@@ -1026,66 +1036,76 @@ export default function ApplicationResourceOverview({
 
     const persistOn = Boolean(selectedNodeId);
 
-    graph.getNodes().forEach((node) => {
-      const nodeId = String(node.id);
-      const persistActive = persistOn && neighborhood.nodeIds.has(nodeId);
-      const hoverActive = hoveredGraphNodeId === nodeId;
-      const highlighted = persistActive || hoverActive;
-      const focused = selectedNodeId === nodeId || hoverActive;
-      const dimmed = persistOn && !highlighted;
-      const original = nodeAttrs.get(nodeId);
-      node.attr({
-        body: {
-          stroke: highlighted ? HOVER_COLOR : original?.body?.stroke,
-          strokeWidth: focused ? 1.6 : original?.body?.strokeWidth,
-          opacity: dimmed ? 0.22 : 1,
-          filter: highlighted
-            ? 'drop-shadow(0 4px 8px var(--color-portal-card-shadow))'
-            : original?.body?.filter,
-        },
-        iconColumn: {
-          fill: focused
-            ? 'var(--color-primary-bg-active)'
-            : original?.iconColumn?.fill,
-          opacity: dimmed ? 0.22 : 1,
-        },
-        divider: { opacity: dimmed ? 0.22 : 1 },
-        img: { opacity: dimmed ? 0.22 : 1 },
-        lbl: { opacity: dimmed ? 0.22 : 1 },
-        subLbl: { opacity: dimmed ? 0.22 : 1 },
+    // 仅在状态变化的单元上写 attr/setLabels，并整体 batch，避免每次悬停全量重绘
+    graph.batchUpdate(() => {
+      graph.getNodes().forEach((node) => {
+        const nodeId = String(node.id);
+        const persistActive = persistOn && neighborhood.nodeIds.has(nodeId);
+        const hoverActive = hoveredGraphNodeId === nodeId;
+        const highlighted = persistActive || hoverActive;
+        const focused = selectedNodeId === nodeId || hoverActive;
+        const dimmed = persistOn && !highlighted;
+        const state = `${highlighted ? 1 : 0}${focused ? 1 : 0}${dimmed ? 1 : 0}`;
+        if (prevNodeVisualRef.current.get(nodeId) === state) return;
+        prevNodeVisualRef.current.set(nodeId, state);
+        const original = nodeAttrs.get(nodeId);
+        node.attr({
+          body: {
+            stroke: highlighted ? HOVER_COLOR : original?.body?.stroke,
+            strokeWidth: focused ? 1.6 : original?.body?.strokeWidth,
+            opacity: dimmed ? 0.22 : 1,
+            filter: highlighted
+              ? 'drop-shadow(0 4px 8px var(--color-portal-card-shadow))'
+              : original?.body?.filter,
+          },
+          iconColumn: {
+            fill: focused
+              ? 'var(--color-primary-bg-active)'
+              : original?.iconColumn?.fill,
+            opacity: dimmed ? 0.22 : 1,
+          },
+          divider: { opacity: dimmed ? 0.22 : 1 },
+          img: { opacity: dimmed ? 0.22 : 1 },
+          lbl: { opacity: dimmed ? 0.22 : 1 },
+          subLbl: { opacity: dimmed ? 0.22 : 1 },
+        });
       });
-    });
 
-    graph.getEdges().forEach((edge) => {
-      const data = edgeData.get(String(edge.id));
-      const persistActive = persistOn && Boolean(
-        data?.relationshipIds?.some((relationshipId) => neighborhood.linkIds.has(relationshipId))
-      );
-      const hoverActive = hoveredGraphEdgeId === String(edge.id)
-        || hoveredGraphNodeId === String(data?.sourceNodeId || '')
-        || hoveredGraphNodeId === String(data?.targetNodeId || '');
-      const active = persistActive || hoverActive;
-      const dimmed = persistOn && !active;
-      const original = edgeAttrs.get(String(edge.id));
-      (edge as Edge & { attr: (attrs: unknown) => void }).attr({
-        line: {
-          stroke: active ? HOVER_COLOR : original?.line?.stroke,
-          strokeOpacity: dimmed ? 0.16 : (active ? 0.88 : original?.line?.strokeOpacity),
-          strokeWidth: active ? 2.1 : original?.line?.strokeWidth,
-          sourceMarker: active
-            ? withActiveMarker(original?.line?.sourceMarker)
-            : original?.line?.sourceMarker,
-          targetMarker: active
-            ? withActiveMarker(original?.line?.targetMarker)
-            : original?.line?.targetMarker,
-          filter: active
-            ? 'drop-shadow(0 2px 4px var(--color-portal-card-shadow))'
-            : original?.line?.filter,
-        },
+      graph.getEdges().forEach((edge) => {
+        const edgeId = String(edge.id);
+        const data = edgeData.get(edgeId);
+        const persistActive = persistOn && Boolean(
+          data?.relationshipIds?.some((relationshipId) => neighborhood.linkIds.has(relationshipId))
+        );
+        const hoverActive = hoveredGraphEdgeId === edgeId
+          || hoveredGraphNodeId === String(data?.sourceNodeId || '')
+          || hoveredGraphNodeId === String(data?.targetNodeId || '');
+        const active = persistActive || hoverActive;
+        const dimmed = persistOn && !active;
+        const state = `${active ? 1 : 0}${dimmed ? 1 : 0}`;
+        if (prevEdgeVisualRef.current.get(edgeId) === state) return;
+        prevEdgeVisualRef.current.set(edgeId, state);
+        const original = edgeAttrs.get(edgeId);
+        (edge as Edge & { attr: (attrs: unknown) => void }).attr({
+          line: {
+            stroke: active ? HOVER_COLOR : original?.line?.stroke,
+            strokeOpacity: dimmed ? 0.16 : (active ? 0.88 : original?.line?.strokeOpacity),
+            strokeWidth: active ? 2.1 : original?.line?.strokeWidth,
+            sourceMarker: active
+              ? withActiveMarker(original?.line?.sourceMarker)
+              : original?.line?.sourceMarker,
+            targetMarker: active
+              ? withActiveMarker(original?.line?.targetMarker)
+              : original?.line?.targetMarker,
+            filter: active
+              ? 'drop-shadow(0 2px 4px var(--color-portal-card-shadow))'
+              : original?.line?.filter,
+          },
+        });
+        (edge as Edge & { setLabels?: (labels: unknown) => void }).setLabels?.(
+          buildHoverLabels(edgeLabels.get(edgeId), active)
+        );
       });
-      (edge as Edge & { setLabels?: (labels: unknown) => void }).setLabels?.(
-        buildHoverLabels(edgeLabels.get(String(edge.id)), active)
-      );
     });
   }, [
     graphData,
