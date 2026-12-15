@@ -713,6 +713,9 @@
         "defaultName": "Custom Layer",
         "builtin": "Built-in",
         "color": "Color",
+        "moveUp": "Move up",
+        "moveDown": "Move down",
+        "delete": "Delete",
         "deleteConfirm": "Delete this custom layer?"
     },
     "Collection": {

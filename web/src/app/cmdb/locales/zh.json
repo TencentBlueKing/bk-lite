@@ -715,6 +715,9 @@
         "defaultName": "自定义层",
         "builtin": "内置",
         "color": "颜色",
+        "moveUp": "上移",
+        "moveDown": "下移",
+        "delete": "删除",
         "deleteConfirm": "确定删除该自定义层吗？"
     },
     "Collection": {
