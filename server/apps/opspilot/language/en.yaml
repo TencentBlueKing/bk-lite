@@ -280,6 +280,22 @@ tools:
         description: Query host CPU/memory/disk avg and max snapshot.
       monitor_get_host_resource_top_by_time:
         description: Rank all hosts by CPU/memory/disk usage within a time window (Top N). Times without a timezone use the current user's timezone.
+      monitor_list_policy_groups:
+        description: List monitor policy groups visible to the current organization.
+      monitor_get_policy_group:
+        description: Show a policy group's rules, check interval, and notification.
+      monitor_list_standalone_policies:
+        description: List standalone policies. Rules inside a policy group are excluded.
+      monitor_get_standalone_policy:
+        description: Show one standalone policy's alert condition.
+      monitor_get_instance_policy:
+        description: Show the policy group and standalone policies covering an instance.
+      monitor_list_condition_metrics:
+        description: List metrics that can be used to write an alert condition.
+      monitor_preview_policy_change:
+        description: Preview a monitor policy change without saving it.
+      monitor_apply_policy_change:
+        description: Save a monitor policy change that matches a confirmed preview.
   mlops:
     name: MLOps
     description: |
@@ -634,7 +650,7 @@ tools:
       - get_current_time: Get the current time in the current user's timezone
     tools:
       get_current_time:
-        description: Get the current time in the current user's timezone. Falls back to Asia/Shanghai when the timezone is missing or invalid.
+        description: Get the current time in the current user's timezone. Falls back to Asia/Shanghai when the timezone is missing or invalid. When the question depends on time, call get_current_time and calculate from that result instead of recalling the clock.
   duckduckgo:
     name: DuckDuckGo Search
     description: |
