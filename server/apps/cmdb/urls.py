@@ -2,6 +2,7 @@ from django.urls import path
 from rest_framework import routers
 
 from apps.cmdb.open_api import views as open_views
+from apps.cmdb.views.app_topo_layer import AppTopoLayerViewSet
 from apps.cmdb.views.change_record import ChangeRecordViewSet
 from apps.cmdb.views.change_record_retention import ChangeRecordRetentionView
 from apps.cmdb.views.classification import ClassificationViewSet
@@ -42,6 +43,7 @@ from apps.cmdb.views.user_personal_config import UserPersonalConfigViewSet
 router = routers.DefaultRouter()
 router.register(r"api/transfer_tasks", TransferTaskViewSet, basename="transfer_tasks")
 router.register(r"api/classification", ClassificationViewSet, basename="classification")
+router.register(r"api/app_topo_layers", AppTopoLayerViewSet, basename="app_topo_layers")
 router.register(r"api/model", ModelViewSet, basename="model")
 router.register(r"api/instance", InstanceViewSet, basename="instance")
 router.register(r"api/change_record", ChangeRecordViewSet, basename="change_record")

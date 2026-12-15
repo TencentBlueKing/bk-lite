@@ -1,3 +1,4 @@
+from apps.cmdb.validators import IdentifierValidator
 from apps.core.exceptions.base_app_exception import BaseAppException
 
 APP_TOPO_LAYER_SYSTEM = "system"
@@ -215,9 +216,12 @@ def normalize_app_topo_layer(value) -> str:
         return APP_TOPO_LAYER_NONE
     key = str(value).strip()
     layer = APP_TOPO_LAYER_ALIASES.get(key)
-    if layer is None:
-        raise BaseAppException("应用拓扑层级不合法")
-    return layer
+    if layer is not None:
+        return layer
+    # 允许组织自定义拓扑层 id（应用拓扑层定义可配置）
+    if IdentifierValidator.is_valid(key):
+        return key
+    raise BaseAppException("应用拓扑层级不合法")
 
 
 def resolve_app_topo_layer(model_id: str, stored_value=None, classification_id: str = "") -> str:
