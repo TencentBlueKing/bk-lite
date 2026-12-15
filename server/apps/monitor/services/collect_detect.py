@@ -14,6 +14,7 @@ from rest_framework.exceptions import Throttled
 from apps.monitor.models import CollectDetectTask, MonitorPlugin, MonitorPluginConfigTemplate
 from apps.monitor.services.collect_detect_runtime import (
     build_telegraf_detect_execution,
+    connect_status_all_down,
     disable_real_outputs,
     env_name_is_sensitive,
     execution_result_timed_out,
@@ -71,6 +72,7 @@ MISSING_STARGAZER_URL_MESSAGE = "当前云区域未配置 STARGAZER_URL，无法
 REGION_ENV_UNAVAILABLE_MESSAGE = "无法读取当前云区域的环境变量，暂时不能调试依赖 Stargazer 的采集插件。请确认节点管理服务可用后重试。"
 STARGAZER_UNREACHABLE_MESSAGE = "无法连接 Stargazer 服务，请检查云区域 STARGAZER_URL 配置与网络连通性。"
 AUTH_REJECTED_MESSAGE = "探测请求被目标拒绝（鉴权失败），请检查账号、密码、AccessKey 或证书是否正确。"
+CONNECT_STATUS_DOWN_MESSAGE = "目标已响应，但连接状态为异常。请检查地址、账号权限，以及目标是否返回了可采集的监控数据。"
 EMPTY_METRICS_MESSAGE = "探测命令已执行，但未采集到有效指标。请检查认证信息、采集过滤条件，或确认目标当前存在可采集数据后重试。"
 NODE_DETECT_BUSY_MESSAGE = "同一采集节点同时进行的探测已达上限（2 个），请等待当前探测完成后再试，避免打满节点和 Stargazer。"
 LOCKED_REGION_ENV_KEY = "STARGAZER_URL"
@@ -325,7 +327,7 @@ def _append_collect_detect_subtable(span: str) -> str:
     if lines and not lines[-1].endswith(("\n", "\r\n")):
         lines[-1] = lines[-1] + newline
     child = indent + "    "
-    lines.append(f"{indent}[inputs.prometheus.http_headers]{newline}{child}{_COLLECT_DETECT_HEADER_KEY} = \"true\"{newline}")
+    lines.append(f'{indent}[inputs.prometheus.http_headers]{newline}{child}{_COLLECT_DETECT_HEADER_KEY} = "true"{newline}')
     return "".join(lines)
 
 
@@ -971,9 +973,10 @@ class CollectDetectService:
         auth_failure = bool(uses_stargazer) and output_indicates_auth_failure(raw_stdout, raw_stderr)
         unreachable = bool(uses_stargazer) and output_indicates_unreachable(raw_stdout, raw_stderr)
         timed_out = execution_result_timed_out(raw_result)
+        connect_down = connect_status_all_down(raw_stdout)
         result["has_metrics"] = bool(has_metrics)
         exit_ok = bool(result.get("success"))
-        if exit_ok and has_metrics and not auth_failure and not unreachable:
+        if exit_ok and has_metrics and not auth_failure and not unreachable and not connect_down:
             task.status = "success"
             task.error_message = ""
         elif auth_failure:
@@ -987,6 +990,10 @@ class CollectDetectService:
         elif timed_out:
             task.status = "failed"
             task.error_message = probe_timeout_message(timeout_seconds)
+            result["success"] = False
+        elif exit_ok and connect_down:
+            task.status = "failed"
+            task.error_message = CONNECT_STATUS_DOWN_MESSAGE
             result["success"] = False
         elif exit_ok:
             task.status = "success"
