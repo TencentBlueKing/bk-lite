@@ -136,14 +136,14 @@ const AlarmTable: React.FC<AlarmTableProps> = ({
       title: t('alarms.alertContent'),
       dataIndex: 'content',
       key: 'content',
-      width: 250,
+      width: 310,
       onCell: (record) => getAlarmDetailTriggerCellProps(record, 'content', onOpenDetail),
       render: (content: unknown) => {
         const text = typeof content === 'string' && content.trim() ? content : '--';
         return (
           <EllipsisWithTooltip
             text={text}
-            className="line-clamp-2 min-w-0 max-w-full whitespace-pre-line break-words leading-[22px]"
+            className="line-clamp-2 min-w-0 max-w-full whitespace-pre-line break-words leading-[20px]"
           />
         );
       },
@@ -181,7 +181,7 @@ const AlarmTable: React.FC<AlarmTableProps> = ({
       title: t('alarms.duration'),
       dataIndex: 'duration',
       key: 'duration',
-      width: 170,
+      width: 140,
     },
     {
       title: t('alarmCommon.operator'),
