@@ -180,10 +180,29 @@ class Controller:
         return devices[0] if devices else default_device
 
     @staticmethod
+    def validate_packetbeat_device(config_info: dict):
+        """Windows 只认 default_route、网卡索引或 \\Device\\NPF_{GUID}。
+
+        ``any`` 是 libpcap 在 Linux 上的伪设备，Windows 上 Packetbeat 启动即
+        ``Exiting: any interface is not supported on windows``，所以在下发前直接拦掉。
+        """
+
+        if config_info.get("collector") != "Packetbeat" or config_info.get("collect_type") != "flows":
+            return
+        if config_info.get("operating_system", "linux") != "windows":
+            return
+
+        device = str(config_info.get("device") or "").strip()
+        if device.lower() == "any":
+            raise BaseAppException("Windows 节点不支持 any 网卡，请留空使用默认路由所在网卡，或填写网卡索引/名称")
+
+    @staticmethod
     def build_child_env_config(env_config: dict, config_id: str, config_info: dict):
         child_env_config = {f"{key.upper()}__{config_id.upper()}": value for key, value in env_config.items()}
         if config_info.get("collector") == "Packetbeat" and config_info.get("collect_type") == "flows":
-            raw_device = config_info.get("device") or "any"
+            # 留空表示按节点操作系统取默认值（windows: default_route / linux: any），
+            # 不能在这里兜成 any，否则 Windows 会拿到一个不存在的伪设备。
+            raw_device = str(config_info.get("device") or "").strip()
             operating_system = config_info.get("operating_system", "linux")
             child_env_config["PACKETBEAT_DEVICE_INPUT"] = raw_device
             child_env_config["PACKETBEAT_DEVICE"] = Controller.normalize_packetbeat_device(raw_device, operating_system)
@@ -217,6 +236,9 @@ class Controller:
         for config_info in configs:
             self.validate_packetbeat_network_switches(config_info)
             self.validate_packetbeat_http_ports(config_info)
+            self.validate_packetbeat_device(
+                {**config_info, "operating_system": node_os_map.get(config_info["node_id"], "linux")}
+            )
             template_dir = os.path.join(
                 base_dir, config_info["collector"], config_info["collect_type"]
             )

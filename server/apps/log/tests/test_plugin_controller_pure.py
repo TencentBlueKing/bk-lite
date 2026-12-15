@@ -2,6 +2,9 @@ import pydantic.root_model  # noqa
 
 import os
 
+import pytest
+
+from apps.core.exceptions.base_app_exception import BaseAppException
 from apps.log.utils.plugin_controller import Controller
 
 
@@ -71,6 +74,45 @@ def test_normalize_packetbeat_device_windows_keeps_multi_device():
 
 def test_normalize_packetbeat_device_linux_single():
     assert Controller.normalize_packetbeat_device("eth0", "linux") == "eth0"
+
+
+# ----------------------- build_child_env_config: 页面接入的默认网卡 -----------------------
+
+
+def _flows_config(**overrides):
+    config = {"collector": "Packetbeat", "collect_type": "flows"}
+    config.update(overrides)
+    return config
+
+
+def test_build_child_env_config_windows_empty_device_falls_back_to_default_route():
+    env = Controller.build_child_env_config({}, "cfg1", _flows_config(device="", operating_system="windows"))
+
+    assert env["PACKETBEAT_DEVICE_INPUT"] == ""
+    assert env["PACKETBEAT_DEVICE"] == "default_route"
+
+
+def test_build_child_env_config_linux_empty_device_keeps_any():
+    env = Controller.build_child_env_config({}, "cfg1", _flows_config(device="", operating_system="linux"))
+
+    assert env["PACKETBEAT_DEVICE"] == "any"
+
+
+def test_build_child_env_config_keeps_explicit_device():
+    env = Controller.build_child_env_config({}, "cfg1", _flows_config(device=" 1 ", operating_system="windows"))
+
+    assert env["PACKETBEAT_DEVICE_INPUT"] == "1"
+    assert env["PACKETBEAT_DEVICE"] == "1"
+
+
+def test_validate_packetbeat_device_rejects_any_on_windows():
+    with pytest.raises(BaseAppException):
+        Controller.validate_packetbeat_device(_flows_config(device="any", operating_system="windows"))
+
+
+def test_validate_packetbeat_device_allows_any_on_linux():
+    # 不抛异常即通过
+    Controller.validate_packetbeat_device(_flows_config(device="any", operating_system="linux"))
 
 
 # ----------------------- get_template_info_by_type / has_template_for_config_type -----------------------

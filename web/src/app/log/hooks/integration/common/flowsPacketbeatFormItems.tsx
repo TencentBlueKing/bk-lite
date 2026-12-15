@@ -40,7 +40,9 @@ const useFlowsPacketbeatFormItems = () => {
                 </div>
                 <Form.Item className="mb-0 flex-1" name="device">
                   <Input
-                    placeholder="any"
+                    placeholder={t(
+                      'log.integration.packetbeatDevicePlaceholder'
+                    )}
                     disabled={disabledFormItems.device}
                   />
                 </Form.Item>

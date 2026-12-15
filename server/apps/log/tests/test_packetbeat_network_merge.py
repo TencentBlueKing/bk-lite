@@ -362,6 +362,117 @@ def test_update_flows_config_preserves_child_packetbeat_device_env(monkeypatch):
 
 
 @pytest.mark.django_db
+def test_update_flows_config_empty_device_uses_windows_default_route(monkeypatch):
+    collect_type = CollectType.objects.create(
+        name="flows",
+        collector="Packetbeat",
+        icon="ll-flows_网络流量",
+    )
+    instance = CollectInstance.objects.create(
+        id="packetbeat-network-windows",
+        name="packetbeat-network-windows",
+        collect_type=collect_type,
+        node_id="node-win",
+    )
+    CollectConfig.objects.create(
+        id="child-config-windows",
+        collect_instance=instance,
+        file_type="yaml",
+        is_child=True,
+    )
+    updated_child_configs = []
+
+    class StubNodeMgmt:
+        def cloudregion_tls_env_by_node_id(self, node_id):
+            return {}
+
+        def get_nodes_by_ids(self, node_ids):
+            return [{"id": node_ids[0], "operating_system": "windows"}]
+
+        def update_child_config_content(self, config_id, content, env_config):
+            updated_child_configs.append({"config_id": config_id, "env_config": env_config})
+
+    monkeypatch.setattr("apps.log.services.collect_type.NodeMgmt", StubNodeMgmt)
+    monkeypatch.setattr("apps.log.utils.plugin_controller.NodeMgmt", StubNodeMgmt)
+
+    CollectTypeService.update_instance_config_v2(
+        child_info={
+            "id": "child-config-windows",
+            "env_config": {"PACKETBEAT_DEVICE": ""},
+            "content": {
+                "device": "",
+                "enable_http": False,
+                "enable_tcp_udp": True,
+                "ports": "80",
+                "flows_period": 10,
+                "flows_timeout": 30,
+            },
+        },
+        base_info=None,
+        instance_id=instance.id,
+        collect_type_id=collect_type.id,
+    )
+
+    assert updated_child_configs[0]["env_config"] == {
+        "PACKETBEAT_DEVICE": "default_route",
+        "PACKETBEAT_DEVICE_INPUT": "",
+    }
+
+
+@pytest.mark.django_db
+def test_update_flows_config_rejects_any_device_on_windows(monkeypatch):
+    collect_type = CollectType.objects.create(
+        name="flows",
+        collector="Packetbeat",
+        icon="ll-flows_网络流量",
+    )
+    instance = CollectInstance.objects.create(
+        id="packetbeat-network-windows-any",
+        name="packetbeat-network-windows-any",
+        collect_type=collect_type,
+        node_id="node-win",
+    )
+    CollectConfig.objects.create(
+        id="child-config-windows-any",
+        collect_instance=instance,
+        file_type="yaml",
+        is_child=True,
+    )
+
+    class StubNodeMgmt:
+        def cloudregion_tls_env_by_node_id(self, node_id):
+            return {}
+
+        def get_nodes_by_ids(self, node_ids):
+            return [{"id": node_ids[0], "operating_system": "windows"}]
+
+        def update_child_config_content(self, config_id, content, env_config):
+            raise AssertionError("不应写入非法配置")
+
+    monkeypatch.setattr("apps.log.services.collect_type.NodeMgmt", StubNodeMgmt)
+    monkeypatch.setattr("apps.log.utils.plugin_controller.NodeMgmt", StubNodeMgmt)
+
+    with pytest.raises(BaseAppException, match="Windows 节点不支持 any"):
+        CollectTypeService.update_instance_config_v2(
+            child_info={
+                "id": "child-config-windows-any",
+                "env_config": {},
+                "content": {
+                    "device": "any",
+                    "enable_http": False,
+                    "enable_tcp_udp": True,
+                    "ports": "80",
+                    "flows_period": 10,
+                    "flows_timeout": 30,
+                },
+            },
+            base_info=None,
+            instance_id=instance.id,
+            collect_type_id=collect_type.id,
+        )
+
+
+@pytest.mark.django_db
 def test_update_flows_config_rejects_invalid_http_ports(monkeypatch):
     collect_type = CollectType.objects.create(
         name="flows",

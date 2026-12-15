@@ -231,11 +231,20 @@ class CollectTypeService:
                     nodes_info = NodeMgmt().get_nodes_by_ids([node_id])
                     if nodes_info:
                         operating_system = nodes_info[0].get("operating_system", "linux")
-                raw_device = (
-                    child_content.get("device")
-                    or (child_env or {}).get("PACKETBEAT_DEVICE_INPUT")
-                    or (child_env or {}).get("PACKETBEAT_DEVICE")
-                    or "any"
+                raw_device = child_content.get("device")
+                if raw_device is None:
+                    raw_device = (child_env or {}).get("PACKETBEAT_DEVICE_INPUT")
+                if raw_device is None:
+                    raw_device = (child_env or {}).get("PACKETBEAT_DEVICE")
+                # 留空表示按节点系统取默认值；不能兜成 any，Windows 没有这个伪设备。
+                raw_device = str(raw_device or "").strip()
+                Controller.validate_packetbeat_device(
+                    {
+                        "collector": collect_type_obj.collector,
+                        "collect_type": collect_type_obj.name,
+                        "device": raw_device,
+                        "operating_system": operating_system,
+                    }
                 )
                 child_env = {
                     **(child_env or {}),
