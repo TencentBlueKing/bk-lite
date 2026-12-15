@@ -18,10 +18,12 @@ from apps.monitor.models import (
     PolicyGroupMembership,
     PolicyTemplate,
 )
+from apps.monitor.operation_log import log_monitor
 from apps.monitor.serializers.monitor_policy import MonitorPolicySerializer
 from apps.monitor.services.policy_group import PolicyGroupService, group_detection_state, no_data_carrier_rule_ids
 from apps.monitor.utils.pagination import parse_page_params
 from apps.system_mgmt.models import Group
+from apps.system_mgmt.models.operation_log import OperationLog
 from apps.system_mgmt.utils.operation_log_utils import log_operation
 
 
@@ -297,6 +299,15 @@ class PolicyGroupViewSet(viewsets.ViewSet):
             templates=templates,
             operator=_operator(scope),
         )
+        log_monitor(
+            request,
+            OperationLog.ACTION_CREATE,
+            "新建策略组",
+            target_type="policy_group",
+            target_id=group.id,
+            target_name=group.name,
+            detail={"id": group.id},
+        )
         return WebUtils.response_success({"id": group.id, "member_count": 0})
 
     @action(methods=["post"], detail=False, url_path="set_templates")
@@ -554,6 +565,15 @@ class PolicyGroupViewSet(viewsets.ViewSet):
             handlers=raw_handlers,
             operator=_operator(scope),
         )
+        log_monitor(
+            request,
+            OperationLog.ACTION_UPDATE,
+            "修改策略组通知",
+            target_type="policy_group",
+            target_id=group.id,
+            target_name=group.name,
+            detail={"id": group.id},
+        )
         return WebUtils.response_success({"id": group.id})
 
     @action(methods=["post"], detail=False, url_path="update_enable")
@@ -582,6 +602,15 @@ class PolicyGroupViewSet(viewsets.ViewSet):
         scope = resolve_current_team_data_scope(request)
         group = _group_in_scope(scope, request.data.get("group_id"))
         copied = PolicyGroupService.copy_group(group, name=request.data.get("name") or f"{group.name} 副本", operator=_operator(scope))
+        log_monitor(
+            request,
+            OperationLog.ACTION_CREATE,
+            "复制策略组",
+            target_type="policy_group",
+            target_id=copied.id,
+            target_name=copied.name,
+            detail={"id": copied.id, "source_id": group.id},
+        )
         return WebUtils.response_success({"id": copied.id})
 
     @action(methods=["post"], detail=False, url_path="set_default")
@@ -590,6 +619,15 @@ class PolicyGroupViewSet(viewsets.ViewSet):
         scope = resolve_current_team_data_scope(request)
         group = _group_in_scope(scope, request.data.get("group_id"))
         PolicyGroupService.set_default(group, operator=_operator(scope))
+        log_monitor(
+            request,
+            OperationLog.ACTION_UPDATE,
+            "设置默认策略组",
+            target_type="policy_group",
+            target_id=group.id,
+            target_name=group.name,
+            detail={"id": group.id},
+        )
         return WebUtils.response_success({"id": group.id})
 
     @action(methods=["post"], detail=False, url_path="delete_group")
@@ -622,4 +660,12 @@ class PolicyGroupViewSet(viewsets.ViewSet):
         if template is None:
             raise BaseAppException("策略模板不存在")
         policy = PolicyGroupService.create_standalone(instance=instance, template=template, operator=_operator(scope), organization=organization)
+        log_monitor(
+            request,
+            OperationLog.ACTION_CREATE,
+            "新建独立策略",
+            target_type="monitor_policy",
+            target_id=policy.id,
+            detail={"id": policy.id, "instance_id": instance.id},
+        )
         return WebUtils.response_success({"id": policy.id})

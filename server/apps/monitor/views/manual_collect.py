@@ -9,11 +9,13 @@ from rest_framework.decorators import action
 from apps.core.exceptions.base_app_exception import ValidationAppException
 from apps.core.utils.k8s_daemonset_tolerations import TOLERATIONS_UNSET, extract_request_tolerations
 from apps.core.utils.web_utils import WebUtils
+from apps.monitor.operation_log import log_monitor
 from apps.monitor.services.flow_access_guide import FlowAccessGuideService
 from apps.monitor.services.flow_onboarding import FlowOnboardingService
 from apps.monitor.services.manual_collect import ManualCollectService
 from apps.monitor.views.monitor_instance import _build_actor_context, _ensure_operate_instances, _ensure_target_organizations
 from apps.rpc.node_mgmt import NodeMgmt
+from apps.system_mgmt.models.operation_log import OperationLog
 
 FLOW_ASSET_REQUIRED_FIELDS = {"monitor_object_id", "protocol", "cloud_region_id", "ip", "name"}
 FLOW_ASSET_OPTIONAL_FIELDS = {"organizations", "instance_id", "fallback_sampling_rate"}
@@ -200,6 +202,16 @@ class ManualCollect(viewsets.ViewSet):
         actor_context = _build_actor_context(request)
         _ensure_target_organizations(request.data.get("organizations", []), actor_context)
         data = ManualCollectService.create_manual_collect_instance(request.data, actor_context=actor_context)
+        instance_id = data.get("instance_id") or data.get("id") if isinstance(data, dict) else ""
+        log_monitor(
+            request,
+            OperationLog.ACTION_CREATE,
+            "新建集群采集实例",
+            target_type="monitor_instance",
+            target_id=instance_id or "",
+            target_name=request.data.get("name") or "",
+            detail={"instance_id": instance_id, "collector_type": "kubernetes"},
+        )
         return WebUtils.response_success(data)
 
     @action(methods=["post"], detail=False, url_path="flow_asset")
@@ -246,6 +258,16 @@ class ManualCollect(viewsets.ViewSet):
                 conflict_permission_checker=_build_conflict_permission_checker(request, actor_context),
                 actor_context=actor_context,
             )
+        instance_id = payload.get("instance_id") or (data.get("instance_id") if isinstance(data, dict) else "")
+        log_monitor(
+            request,
+            OperationLog.ACTION_CREATE,
+            "新建流量资产",
+            target_type="monitor_instance",
+            target_id=instance_id or "",
+            target_name=payload.get("name") or "",
+            detail={"instance_id": instance_id, "monitor_object_id": payload.get("monitor_object_id")},
+        )
         return WebUtils.response_success(data)
 
     @action(methods=["post"], detail=False, url_path="flow_asset/update")
@@ -271,6 +293,15 @@ class ManualCollect(viewsets.ViewSet):
             **payload,
             conflict_permission_checker=_build_conflict_permission_checker(request, actor_context),
             actor_context=actor_context,
+        )
+        log_monitor(
+            request,
+            OperationLog.ACTION_UPDATE,
+            "编辑流量资产",
+            target_type="monitor_instance",
+            target_id=payload["instance_id"],
+            target_name=payload.get("name") or "",
+            detail={"instance_id": payload["instance_id"]},
         )
         return WebUtils.response_success(data)
 
@@ -327,6 +358,18 @@ class ManualCollect(viewsets.ViewSet):
             request.data["cloud_region_id"],
             request.data.get("image_registry_prefix"),
             **command_kwargs,
+        )
+        log_monitor(
+            request,
+            OperationLog.ACTION_EXECUTE,
+            "生成集群安装命令",
+            target_type="monitor_instance",
+            target_id=instance_id,
+            detail={
+                "instance_id": instance_id,
+                "cloud_region_id": request.data["cloud_region_id"],
+                "tolerations_updated": requested is not TOLERATIONS_UNSET,
+            },
         )
         return WebUtils.response_success(data)
 
