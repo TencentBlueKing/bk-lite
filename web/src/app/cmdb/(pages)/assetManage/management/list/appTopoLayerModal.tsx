@@ -119,12 +119,12 @@ const AppTopoLayerModal = forwardRef<AppTopoLayerModalRef, Props>(({ onSuccess }
   return (
     <OperateModal
       width={640}
-      title={t('AppTopoLayer.title')}
-      subTitle={t('AppTopoLayer.description')}
+      title={<span className="whitespace-nowrap">{t('AppTopoLayer.title')}</span>}
       visible={visible}
       onCancel={() => setVisible(false)}
       footer={<Button onClick={() => setVisible(false)}>{t('common.close')}</Button>}
     >
+      <p className="mb-3 text-sm text-[var(--color-text-3)]">{t('AppTopoLayer.description')}</p>
       <Spin spinning={loading}>
         {layers.length === 0 && !loading ? (
           <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('common.noData')} />
