@@ -29,6 +29,6 @@ CMDB_ALERT_UUID_MAX = 2000
 ALERT_RANGE_MAX_DAYS = 90
 ALERT_RANGE_MAX_SECONDS = 90 * 24 * 60 * 60
 
-# 平台 NATS 默认消息上限 1MB。指标读超时不在这里另设，沿用
-# VictoriaMetricsConstants.REQUEST_TIMEOUT 的 15 秒。
+# 平台 NATS 默认消息上限 1MB。查询正文另有 900KB 预算，见 nats_reply_budget。
+# 指标读超时不在这里另设，沿用 VictoriaMetricsConstants.REQUEST_TIMEOUT 的 15 秒。
 NATS_MESSAGE_MAX_BYTES = 1_048_576

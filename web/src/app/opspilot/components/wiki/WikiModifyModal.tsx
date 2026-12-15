@@ -11,7 +11,7 @@ import { Model } from "@/app/opspilot/types/provider";
 import {
   getModelOptionText,
   renderModelOptionLabel,
-  withBoundUnavailableModels,
+  getLlmModelOptions,
 } from "@/app/opspilot/utils/modelOption";
 
 interface WikiModifyModalProps {
@@ -33,15 +33,14 @@ const WikiModifyModal: React.FC<WikiModifyModalProps> = ({
   const visionModelId = Form.useWatch("vision_model", form);
   const { fetchKnowledgeBase, fetchLlmModels, fetchEmbedProviders } =
     useWikiApi();
-  const [llmModels, setLlmModels] = useState<LlmModel[]>([]);
+  const [llmModels, setLlmModels] = useState<LlmModel[] | null>();
   const [embedProviders, setEmbedProviders] = useState<Model[]>([]);
   const [confirmLoading, setConfirmLoading] = useState(false);
 
   useEffect(() => {
     if (!visible) return;
-    fetchLlmModels()
-      .then((models) => setLlmModels(models || []))
-      .catch(() => undefined);
+    setLlmModels(undefined);
+    fetchLlmModels().then(setLlmModels).catch(() => setLlmModels(null));
     fetchEmbedProviders()
       .then((models) => setEmbedProviders(models || []))
       .catch(() => undefined);
@@ -132,15 +131,7 @@ const WikiModifyModal: React.FC<WikiModifyModalProps> = ({
           <Select
             placeholder={t("wiki.llmModelPlaceholder")}
             optionFilterProp="title"
-            options={withBoundUnavailableModels(llmModels, llmModelId).map(({ model, disabled }) => {
-              const unavailableMark = disabled ? t("modelOption.unavailable", "已停用") : undefined;
-              return {
-                value: model.id,
-                disabled,
-                label: renderModelOptionLabel(model, unavailableMark),
-                title: getModelOptionText(model, unavailableMark),
-              };
-            })}
+            options={getLlmModelOptions(llmModels, llmModelId, t)}
           />
         </Form.Item>
         <Form.Item
@@ -169,15 +160,7 @@ const WikiModifyModal: React.FC<WikiModifyModalProps> = ({
             allowClear
             placeholder={t("wiki.visionModelPlaceholder")}
             optionFilterProp="title"
-            options={withBoundUnavailableModels(llmModels, visionModelId).map(({ model, disabled }) => {
-              const unavailableMark = disabled ? t("modelOption.unavailable", "已停用") : undefined;
-              return {
-                value: model.id,
-                disabled,
-                label: renderModelOptionLabel(model, unavailableMark),
-                title: getModelOptionText(model, unavailableMark),
-              };
-            })}
+            options={getLlmModelOptions(llmModels, visionModelId, t)}
           />
         </Form.Item>
         <Form.Item

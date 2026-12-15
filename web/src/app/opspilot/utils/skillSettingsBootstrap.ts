@@ -65,7 +65,7 @@ export const loadSkillSettingsAuxiliary = async (loaders: {
   fetchSkillPackages: () => Promise<SkillPackageListResponse>;
   fetchKnowledgeBases: () => Promise<WikiKnowledgeBase[]>;
 }): Promise<{
-  llmModels: LlmModel[];
+  llmModels: LlmModel[] | null;
   skillPackages: SkillPackage[];
   knowledgeBases: WikiKnowledgeBase[];
 }> => {
@@ -74,11 +74,11 @@ export const loadSkillSettingsAuxiliary = async (loaders: {
     loaders.fetchSkillPackages(),
     loaders.fetchKnowledgeBases(),
   ]);
-  const models = fulfilledOr(llmResult, [] as LlmModel[]);
+  const models = fulfilledOr(llmResult, null);
   const packages = fulfilledOr(pkgResult, { items: [], count: 0 });
   const knowledgeBases = fulfilledOr(wikiResult, [] as WikiKnowledgeBase[]);
   return {
-    llmModels: Array.isArray(models) ? models : [],
+    llmModels: Array.isArray(models) ? models : null,
     skillPackages: packages.items || [],
     knowledgeBases: Array.isArray(knowledgeBases) ? knowledgeBases : [],
   };

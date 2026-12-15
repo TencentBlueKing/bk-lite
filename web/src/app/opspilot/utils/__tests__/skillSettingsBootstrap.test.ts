@@ -66,7 +66,7 @@ describe('skillSettingsBootstrap', () => {
       fetchKnowledgeBases: vi.fn().mockResolvedValue([]),
     });
 
-    expect(result.llmModels).toEqual([]);
+    expect(result.llmModels).toBeNull();
     expect(result.skillPackages).toEqual([pkg({ id: 2 })]);
   });
 

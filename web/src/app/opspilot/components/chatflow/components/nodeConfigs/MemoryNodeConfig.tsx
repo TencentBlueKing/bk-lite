@@ -1,8 +1,8 @@
-import React, {useEffect} from 'react';
+import React, {useCallback, useEffect} from 'react';
 import {Button, Form, InputNumber, Select} from 'antd';
 import {PlusOutlined} from '@ant-design/icons';
 import Link from 'next/link';
-import {filterModelOption, getModelOptionText, renderModelOptionLabel, withBoundUnavailableModels} from '@/app/opspilot/utils/modelOption';
+import {filterModelOption, getLlmModelOptions, isSelectableLlmModel} from '@/app/opspilot/utils/modelOption';
 import type {MemoryNodeConfigProps} from './types';
 
 const { Option } = Select;
@@ -13,38 +13,34 @@ export const MemoryNodeConfig: React.FC<MemoryNodeConfigProps> = ({
   loadingMemorySpaces,
   form,
   nodeType,
-  llmModels = [],
+  llmModels,
   loadingLlmModels = false,
 }) => {
   const isWriteNode = nodeType === 'memory_write';
   const selectedMemorySpaceId = Form.useWatch('memorySpace', form);
   const llmModelId = Form.useWatch('llmModel', form);
   const llmModelName = Form.useWatch('llmModelName', form);
-  const modelChoices = withBoundUnavailableModels(
+  const modelChoices = getLlmModelOptions(
     llmModels,
     llmModelId,
+    t,
     typeof llmModelName === 'string' && llmModelName ? [{ id: Number(llmModelId), name: llmModelName }] : [],
   );
   const selectedSpace = memorySpaces.find((s) => s.id === selectedMemorySpaceId);
 
-  // 当选择记忆空间时，自动设置默认模型（仅写入节点）
-  useEffect(() => {
-    if (isWriteNode && selectedSpace?.default_model) {
-      const currentModel = form.getFieldValue('llmModel');
-      // 只在没有选择模型时设置默认值
-      if (!currentModel) {
-        const defaultModelId = Number(selectedSpace.default_model);
-        const modelExists = llmModels.some((m) => m.id === defaultModelId);
-        if (modelExists) {
-          const model = llmModels.find((m) => m.id === defaultModelId);
-          form.setFieldsValue({
-            llmModel: defaultModelId,
-            llmModelName: model?.name || '',
-          });
-        }
-      }
+  const applyDefaultModel = useCallback((id?: string) => {
+    if (!isWriteNode || !id) return;
+    const model = llmModels?.find((m) => m.id === Number(id));
+    if (model && isSelectableLlmModel(model)) {
+      form.setFieldsValue({ llmModel: model.id, llmModelName: model.name });
     }
-  }, [selectedSpace, isWriteNode, llmModels, form]);
+  }, [form, isWriteNode, llmModels]);
+
+  useEffect(() => {
+    if (!form.getFieldValue('llmModel')) {
+      applyDefaultModel(selectedSpace?.default_model);
+    }
+  }, [selectedSpace, applyDefaultModel, form]);
 
   return (
     <>
@@ -62,17 +58,7 @@ export const MemoryNodeConfig: React.FC<MemoryNodeConfigProps> = ({
               const space = memorySpaces.find((s) => s.id === memorySpaceId);
               if (space) {
                 form.setFieldsValue({ memorySpaceName: space.name });
-                // 写入节点：切换记忆空间时，自动设置该空间的默认模型
-                if (isWriteNode && space.default_model) {
-                  const defaultModelId = Number(space.default_model);
-                  const model = llmModels.find((m) => m.id === defaultModelId);
-                  if (model) {
-                    form.setFieldsValue({
-                      llmModel: defaultModelId,
-                      llmModelName: model.name,
-                    });
-                  }
-                }
+                applyDefaultModel(space.default_model);
               }
             }}
             filterOption={(input, option) =>
@@ -120,20 +106,12 @@ export const MemoryNodeConfig: React.FC<MemoryNodeConfigProps> = ({
               loading={loadingLlmModels}
               showSearch
               filterOption={filterModelOption}
+              options={modelChoices}
               onChange={(modelId) => {
-                const model = llmModels.find((m) => m.id === modelId);
+                const model = llmModels?.find((m) => m.id === modelId);
                 form.setFieldsValue({ llmModelName: model?.name || '' });
               }}
-            >
-              {modelChoices.map(({ model, disabled }) => {
-                const unavailableMark = disabled ? t('modelOption.unavailable', '已停用') : undefined;
-                return (
-                  <Option key={model.id} value={model.id} disabled={disabled} title={getModelOptionText(model, unavailableMark)}>
-                    {renderModelOptionLabel(model, unavailableMark)}
-                  </Option>
-                );
-              })}
-            </Select>
+            />
           </Form.Item>
           <Form.Item name="llmModelName" className="hidden">
             <input type="hidden" />

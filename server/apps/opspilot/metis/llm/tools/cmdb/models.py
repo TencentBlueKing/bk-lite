@@ -1,4 +1,4 @@
-from typing import Any, Dict, Optional
+from typing import Any, Dict
 
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
@@ -6,7 +6,7 @@ from langchain_core.tools import tool
 from apps.opspilot.metis.llm.tools.cmdb.utils import call_cmdb_params, wrap_error
 
 
-@tool(description="列出当前用户有权限的 CMDB 模型，按分类分组。")
+@tool(description=("列出当前用户有权限的 CMDB 模型。" "返回模型标识、名称、分类和图标，不含属性定义。" "查属性用 cmdb_list_model_attrs，查单个模型详情用 cmdb_get_model_info。"))
 def cmdb_list_models(
     config: RunnableConfig = None,
 ) -> Dict[str, Any]:

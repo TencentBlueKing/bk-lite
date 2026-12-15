@@ -245,6 +245,18 @@ class MonitorOperationAnaRpc(BaseOperationAnaRpc):
         """查询指标信息"""
         return self.client.run("monitor_metrics", monitor_obj_id=monitor_obj_id, **kwargs)
 
+    def query_monitor_instances(self, monitor_object_id, page=1, page_size=20, keyword=None, analysis_mode="detail", **kwargs):
+        """分页查询监控实例。keyword 在分页前按名称、IP、实例 ID 过滤。"""
+        payload = {
+            "monitor_object_id": monitor_object_id,
+            "page": page,
+            "page_size": page_size,
+            "analysis_mode": analysis_mode,
+        }
+        if keyword:
+            payload["keyword"] = keyword
+        return self.client.run("query_monitor_instances", **payload, **kwargs)
+
     def monitor_object_instances(self, monitor_obj_id: str, **kwargs):
         """查询监控对象实例列表
         monitor_obj_id: 监控对象ID
