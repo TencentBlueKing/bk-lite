@@ -1,5 +1,6 @@
 import ast
 import json
+import os
 from collections import deque
 from datetime import date, datetime
 from io import BytesIO
@@ -118,7 +119,7 @@ RACK_ROOM_MODELS = {"rack", "server_room", "datacenter"}
 
 
 class ApplicationResourceOverviewService:
-    APP_TOPOLOGY_NODE_LIMIT = 100
+    APP_TOPOLOGY_NODE_LIMIT = int(os.getenv("CMDB_APP_TOPO_NODE_LIMIT", "100"))
     RESOURCE_GROUP_ORDER = [
         "application",
         "host",
