@@ -48,6 +48,7 @@ import GroupModal from './list/groupModal';
 import ModelModal from './list/modelModal';
 import CopyModelModal from './list/copyModelModal';
 import PublicEnumLibraryModal, { PublicEnumLibraryModalRef } from './list/publicEnumLibraryModal';
+import PublicFieldLibraryModal, { PublicFieldLibraryModalRef } from './list/publicFieldLibraryModal';
 import ImportModelConfigModal, { ImportModelConfigModalRef } from './list/importModelConfigModal';
 import ExportModelConfigModal, { ExportModelConfigModalRef } from './list/exportModelConfigModal';
 import ManageToolbar from './list/manageToolbar';
@@ -102,6 +103,7 @@ const AssetManage = () => {
   const modelRef = useRef<any>(null);
   const copyModelRef = useRef<any>(null);
   const publicEnumLibraryRef = useRef<PublicEnumLibraryModalRef>(null);
+  const publicFieldLibraryRef = useRef<PublicFieldLibraryModalRef>(null);
   const importModelConfigRef = useRef<ImportModelConfigModalRef>(null);
   const exportModelConfigRef = useRef<ExportModelConfigModalRef>(null);
   const [modelGroup, setModelGroup] = useState<GroupItem[]>([]);
@@ -261,6 +263,10 @@ const AssetManage = () => {
 
   const showPublicEnumLibraryModal = () => {
     publicEnumLibraryRef.current?.showModal();
+  };
+
+  const showPublicFieldLibraryModal = () => {
+    publicFieldLibraryRef.current?.showModal();
   };
 
   const showImportModelConfigModal = () => {
@@ -639,6 +645,12 @@ const AssetManage = () => {
                       onClick: showPublicEnumLibraryModal,
                     },
                     {
+                      key: 'publicFieldLibrary',
+                      icon: <SettingOutlined />,
+                      label: t('PublicFieldLibrary.title'),
+                      onClick: showPublicFieldLibraryModal,
+                    },
+                    {
                       key: 'exportConfig',
                       icon: <DownloadOutlined />,
                       label: t('Model.exportModelConfig'),
@@ -662,12 +674,20 @@ const AssetManage = () => {
                 </Button>
               </Dropdown>
             ) : (
-              <Button
-                icon={<SettingOutlined />}
-                onClick={showPublicEnumLibraryModal}
-              >
-                {t('PublicEnumLibrary.manage')}
-              </Button>
+              <>
+                <Button
+                  icon={<SettingOutlined />}
+                  onClick={showPublicEnumLibraryModal}
+                >
+                  {t('PublicEnumLibrary.manage')}
+                </Button>
+                <Button
+                  icon={<SettingOutlined />}
+                  onClick={showPublicFieldLibraryModal}
+                >
+                  {t('PublicFieldLibrary.title')}
+                </Button>
+              </>
             )}
             {showConfigButtons && (
               <ManageToolbar
@@ -932,6 +952,7 @@ const AssetManage = () => {
         onSuccess={updateModelList}
       />
       <PublicEnumLibraryModal ref={publicEnumLibraryRef} />
+      <PublicFieldLibraryModal ref={publicFieldLibraryRef} />
       <ImportModelConfigModal ref={importModelConfigRef} onSuccess={updateModelList} />
       <ExportModelConfigModal ref={exportModelConfigRef} modelGroup={rawModelGroup} />
     </div>

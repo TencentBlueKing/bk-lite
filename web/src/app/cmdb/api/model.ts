@@ -1,6 +1,7 @@
 import { useCallback } from 'react';
 import useApiClient from '@/utils/request';
 import { getStoredLocale } from '@/utils/userPreferences';
+import type { PublicFieldDefinition } from '@/app/cmdb/types/assetManage';
 import {
   invalidateModelAttrListCache,
   loadCachedModelAttrList,
@@ -268,6 +269,42 @@ export const useModelApi = () => {
   const getPublicEnumLibraryReferences = (libraryId: string) =>
     get(`/cmdb/api/public_enum_libraries/${libraryId}/references/`);
 
+  // ========== 公共字段库 API ==========
+  // 获取公共字段库列表
+  const getPublicFieldLibraries = () =>
+    get('/cmdb/api/public_field_libraries/');
+
+  // 创建公共字段库
+  const createPublicFieldLibrary = (params: {
+    name: string;
+    team: (string | number)[];
+    attrs: PublicFieldDefinition[];
+  }) => post('/cmdb/api/public_field_libraries/', params);
+
+  // 更新公共字段库
+  const updatePublicFieldLibrary = (
+    libraryId: string,
+    params: {
+      name?: string;
+      team?: (string | number)[];
+      attrs?: PublicFieldDefinition[];
+    }
+  ) => put(`/cmdb/api/public_field_libraries/${libraryId}/`, params);
+
+  // 删除公共字段库
+  const deletePublicFieldLibrary = (libraryId: string) =>
+    del(`/cmdb/api/public_field_libraries/${libraryId}/`);
+
+  // 从公共字段库复制字段到模型
+  const applyPublicFieldLibraryToModel = async (
+    modelId: string,
+    params: { library_id: string; attr_ids?: string[] }
+  ) => {
+    const result = await post(`/cmdb/api/model/${modelId}/attr_apply_library/`, params);
+    invalidateModelAttrListCache(modelId);
+    return result;
+  };
+
   return {
     getModelList,
     createModel,
@@ -314,6 +351,11 @@ export const useModelApi = () => {
     updatePublicEnumLibrary,
     deletePublicEnumLibrary,
     getPublicEnumLibraryReferences,
+    getPublicFieldLibraries,
+    createPublicFieldLibrary,
+    updatePublicFieldLibrary,
+    deletePublicFieldLibrary,
+    applyPublicFieldLibraryToModel,
     exportModelConfig,
     importModelConfig,
     saveModelLayout

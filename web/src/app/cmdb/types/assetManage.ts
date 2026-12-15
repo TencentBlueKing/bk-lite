@@ -489,3 +489,34 @@ export interface LibraryReferenceItem {
   attr_id: string;
   attr_name: string;
 }
+
+export interface PublicFieldDefinition {
+  attr_id: string;
+  attr_name: string;
+  attr_type: string;
+  is_required?: boolean;
+  is_only?: boolean;
+  attr_group?: string;
+  user_prompt?: string;
+  option?: unknown;
+}
+
+export interface PublicFieldLibraryItem {
+  library_id: string;
+  name: string;
+  team: (string | number)[];
+  attrs: PublicFieldDefinition[];
+  editable: boolean;
+}
+
+export interface ApplyFieldLibraryResultItem {
+  attr_id: string;
+  attr_name?: string;
+  reason?: string;
+}
+
+export interface ApplyFieldLibraryResult {
+  applied: ApplyFieldLibraryResultItem[];
+  skipped: ApplyFieldLibraryResultItem[];
+  failed: ApplyFieldLibraryResultItem[];
+}

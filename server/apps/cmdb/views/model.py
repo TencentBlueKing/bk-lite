@@ -7,6 +7,7 @@ from apps.cmdb.language.service import SettingLanguage
 from apps.cmdb.model_ops.extensions import is_file_attr_type
 from apps.cmdb.models import DELETE_INST, UPDATE_INST, FieldGroup
 from apps.cmdb.models.change_record import MODEL_MANAGEMENT_CHANGE
+from apps.cmdb.services import public_field_library as public_field_library_service
 from apps.cmdb.services.classification import ClassificationManage
 from apps.cmdb.services.model import ModelManage
 from apps.cmdb.services.model_visibility import BusinessModelVisibility
@@ -578,6 +579,45 @@ class ModelViewSet(CmdbPermissionMixin, viewsets.ViewSet):
                 field_group.save()
 
         return WebUtils.response_success(result)
+
+    @HasPermission("model_management-Edit Model")
+    @action(detail=False, methods=["post"], url_path="(?P<model_id>.+?)/attr_apply_library")
+    def model_attr_apply_library(self, request, model_id):
+        model_info = ModelManage.search_model_info(model_id)
+        if not BusinessModelVisibility.is_visible(model_info):
+            return WebUtils.response_error("模型不存在", status_code=status.HTTP_404_NOT_FOUND)
+
+        permissions_map = CmdbRulesFormatUtil.format_user_groups_permissions(request=request, model_id=model_id, permission_type=PERMISSION_MODEL)
+
+        organizations = self.organizations(request, model_info)
+        if not organizations:
+            return WebUtils.response_error("抱歉！您没有此模型的权限", status_code=status.HTTP_403_FORBIDDEN)
+
+        has_permission = CmdbRulesFormatUtil.has_object_permission(
+            obj_type=PERMISSION_MODEL,
+            operator=OPERATE,
+            model_id=model_id,
+            permission_instances_map=permissions_map,
+            instance=model_info,
+            default_group_id=self.default_group_id,
+        )
+        if not has_permission:
+            return WebUtils.response_error("抱歉！您没有此模型的权限", status_code=status.HTTP_403_FORBIDDEN)
+
+        library_id = request.data.get("library_id")
+        if not library_id:
+            return WebUtils.response_error("library_id 不能为空", status_code=status.HTTP_400_BAD_REQUEST)
+        attr_ids = request.data.get("attr_ids")
+        if attr_ids is not None and not isinstance(attr_ids, list):
+            return WebUtils.response_error("attr_ids 必须是数组", status_code=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            result = public_field_library_service.apply_library_to_model(model_id, library_id, attr_ids, username=request.user.username)
+            return WebUtils.response_success(result)
+        except BaseAppException as e:
+            if "不存在" in e.message:
+                return WebUtils.response_error(e.message, status_code=status.HTTP_404_NOT_FOUND)
+            return WebUtils.response_error(e.message, status_code=status.HTTP_400_BAD_REQUEST)
 
     @HasPermission("model_management-Edit Model")
     @action(detail=False, methods=["put"], url_path="(?P<model_id>.+?)/attr_update")
