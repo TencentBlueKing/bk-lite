@@ -83,6 +83,7 @@ function renderTreeNodeTitle(
       <span>{nodeTitle}</span>
       <Checkbox
         checked={isAllSubGroupsSelected}
+        disabled={node.disabled === true}
         onChange={(e) => {
           e.stopPropagation();
           onSubGroupToggle(node, e.target.checked);

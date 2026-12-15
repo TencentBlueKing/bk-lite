@@ -25,6 +25,7 @@ export interface TreeSelectNode {
   key: React.Key;
   isVirtual?: boolean;
   syncSource?: number | null;
+  disabled?: boolean;
   children: TreeSelectNode[];
 }
 
@@ -102,6 +103,15 @@ export function filterSyncedGroupsForLocalUser(
 
     return result;
   }, []);
+}
+
+/** 同步用户的组织树里，有同步源的节点不能勾选，没有同步源的组织保持可改。 */
+export function disableSyncedGroupSelection(nodes: TreeSelectNode[]): TreeSelectNode[] {
+  return nodes.map((node) => ({
+    ...node,
+    disabled: node.syncSource != null,
+    children: disableSyncedGroupSelection(node.children),
+  }));
 }
 
 export function flattenTreeSelectNodes(nodes: TreeSelectNode[]): TreeSelectNode[] {
