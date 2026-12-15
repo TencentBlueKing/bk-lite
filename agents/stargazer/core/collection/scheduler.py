@@ -148,6 +148,8 @@ class CollectionScheduler:
             raise ValueError(f"workload is not configured: {workload_class.value}")
         capacity_group_name = str(capacity_group or "default").strip()
         length_hint = operator.length_hint(items, -1)
+        if length_hint == 0:
+            return ()
         state = _RunState(
             items=iter(items),
             handler=handler,

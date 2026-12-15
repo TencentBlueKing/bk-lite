@@ -82,6 +82,49 @@ def _ssh_exec_params(host: str, item: dict[str, Any], command: str) -> dict[str,
     return params
 
 
+async def login_capable_hosts(
+    hosts: Sequence[str],
+    host_login: Mapping[str, Any] | None = None,
+) -> list[str]:
+    """网段里不依赖端口命中、也能登录的地址。
+
+    Agent 按 IP + 云区域匹配已纳管节点。没有节点目录的 SSH 凭据不在这里扩地址，
+    那些地址仍只在端口有响应时进入进程发现。
+    """
+    ordered = []
+    seen: set[str] = set()
+    for host in hosts or []:
+        value = str(host or "").strip()
+        if not value or value in seen:
+            continue
+        seen.add(value)
+        ordered.append(value)
+    if not ordered or _execution_id(host_login) in (None, ""):
+        return []
+    try:
+        from service.node_info_loader import load_node_infos
+
+        nodes = await load_node_infos(
+            ordered,
+            collect_task_id=_execution_id(host_login),
+            cloud_region_id=_cloud_region_id(host_login),
+        )
+    except Exception as exc:
+        logger.debug(
+            "event=scan_login_hosts_lookup_failed failed_stage=node_lookup error_type=%s",
+            type(exc).__name__,
+        )
+        return []
+    matched: set[str] = set()
+    for node in nodes or []:
+        if not isinstance(node, Mapping):
+            continue
+        ip = str(node.get("ip") or "").strip()
+        if ip and str(node.get("id") or "").strip():
+            matched.add(ip)
+    return [host for host in ordered if host in matched]
+
+
 async def list_scan_processes(
     host: str,
     host_login: Mapping[str, Any] | None = None,

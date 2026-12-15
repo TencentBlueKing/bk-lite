@@ -108,6 +108,45 @@ async def test_collect_scan_plugin_reuses_mysql_info(monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.asyncio
+async def test_login_capable_hosts_keep_agent_nodes_without_port_hits(monkeypatch):
+    from core.scan.process_list import login_capable_hosts
+
+    async def fake_load_node_infos(ips, *, collect_task_id=None, cloud_region_id=None, timeout_seconds=10.0):
+        del timeout_seconds
+        assert list(ips) == ["172.18.102.62", "172.18.102.63"]
+        assert collect_task_id == 44
+        assert cloud_region_id == 1
+        return [
+            {"id": "node-62", "ip": "172.18.102.62", "operating_system": "linux"},
+            {"id": "", "ip": "172.18.102.63"},
+        ]
+
+    monkeypatch.setattr("service.node_info_loader.load_node_infos", fake_load_node_infos)
+    hosts = await login_capable_hosts(
+        ["172.18.102.62", "172.18.102.63"],
+        {"pool": [{"credential_id": "agent"}], "execution_id": 44, "cloud_region": {"id": 1}},
+    )
+    assert hosts == ["172.18.102.62"]
+
+
+@pytest.mark.asyncio
+async def test_login_capable_hosts_lookup_failure_returns_empty(monkeypatch):
+    from core.scan.process_list import login_capable_hosts
+
+    async def fake_load_node_infos(*args, **kwargs):
+        del args, kwargs
+        raise RuntimeError("nats down")
+
+    monkeypatch.setattr("service.node_info_loader.load_node_infos", fake_load_node_infos)
+    hosts = await login_capable_hosts(
+        ["172.18.102.62"],
+        {"pool": [{"credential_id": "agent"}], "execution_id": 44},
+    )
+    assert hosts == []
+
+
+@pytest.mark.asyncio
 async def test_list_scan_processes_skips_agent_placeholder():
     from core.scan.process_list import list_scan_processes
 

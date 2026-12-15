@@ -340,6 +340,109 @@ async def test_orchestrator_publish_done_after_stage_failure():
     await scheduler.shutdown()
 
 
+@pytest.mark.asyncio
+async def test_login_capable_host_without_port_hit_still_lists_processes():
+    scheduler = _scheduler()
+    publisher = MemoryScanPublisher()
+    listed = []
+
+    async def probe(host, port, timeout=1.0):
+        del host, port, timeout
+        return False
+
+    async def list_processes(host):
+        listed.append(host)
+        return ["/usr/sbin/mysqld --datadir=/var/lib/mysql"]
+
+    async def login_hosts(hosts):
+        assert "172.18.102.62" in hosts
+        return ["172.18.102.62"]
+
+    orchestrator = ScanOrchestrator(
+        scheduler,
+        publisher,
+        probe=probe,
+        list_processes=list_processes,
+        login_hosts=login_hosts,
+    )
+    request = ScanDiscoverRequest(
+        execution_id=41,
+        ip_ranges=[{"begin": "172.18.102.62", "end": "172.18.102.63"}],
+        port_fingerprints=[{"port": 3306, "target_type": "mysql"}],
+        process_fingerprints=[{"target_type": "mysql", "linux_process": r"mysqld"}],
+        host_login={"pool": [{"credential_id": "agent"}], "execution_id": 41},
+        skip_hosts=["172.18.102.63"],
+    )
+    await orchestrator.run(request)
+    assert listed == ["172.18.102.62"]
+    process_event = next(event for event in publisher.events if event["stage"] == "process")
+    assert process_event["host"] == "172.18.102.62"
+    assert process_event["target_type"] == "mysql"
+    assert publisher.events[-1]["stage"] == "done"
+    await scheduler.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_no_hits_with_credentials_publishes_done():
+    scheduler = _scheduler()
+    publisher = MemoryScanPublisher()
+    collected = []
+
+    async def probe(host, port, timeout=1.0):
+        del host, port, timeout
+        return False
+
+    async def list_processes(host):
+        del host
+        return []
+
+    async def collect_plugin(hit, pool):
+        collected.append(hit)
+        del pool
+        return {"success": True}
+
+    async def login_hosts(hosts):
+        del hosts
+        return ["172.18.102.62"]
+
+    orchestrator = ScanOrchestrator(
+        scheduler,
+        publisher,
+        probe=probe,
+        list_processes=list_processes,
+        collect_plugin=collect_plugin,
+        login_hosts=login_hosts,
+    )
+    request = ScanDiscoverRequest(
+        execution_id=42,
+        ip_ranges=[{"begin": "172.18.102.62", "end": "172.18.102.62"}],
+        port_fingerprints=[{"port": 3306, "target_type": "mysql"}],
+        process_fingerprints=[{"target_type": "mysql", "linux_process": r"mysqld"}],
+        host_login={"pool": [{"credential_id": "agent"}], "execution_id": 42},
+        collect_credentials={"host": [{"credential_id": "agent"}], "mysql": [{"credential_id": "db"}]},
+    )
+    await orchestrator.run(request)
+    assert collected == []
+    assert [event["stage"] for event in publisher.events] == ["done"]
+    await scheduler.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_empty_collect_list_does_not_block_scheduler():
+    scheduler = _scheduler()
+
+    async def collect_hit(item):
+        return item
+
+    result = await asyncio.wait_for(
+        scheduler.execute("scan-collect:empty", [], collect_hit, workload=WorkloadClass.SCAN, capacity_group="scan"),
+        timeout=1,
+    )
+    assert result == ()
+    assert scheduler._runs == {}
+    await scheduler.shutdown()
+
+
 def test_process_match_uses_regex():
     hits = match_process_fingerprints(
         ["java kafka.Kafka /opt/kafka"],
