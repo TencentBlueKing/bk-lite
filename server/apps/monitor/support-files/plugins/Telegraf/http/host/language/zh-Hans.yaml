@@ -91,6 +91,9 @@ monitor_object_metric:
     disk_inodes_used_percent:
       name: Inode使用率
       desc: 表示文件系统 Inode 的使用比例，用于防范因 Inode 耗尽导致的文件创建失败问题。
+    processes_total:
+      name: 进程总数
+      desc: Windows WinRM 上报的进程表总数，不是 Linux 运行队列长度。
     processes_running:
       name: 运行中进程数
       desc: 表示当前处于运行状态的进程数量，用于反映系统的并发执行情况。

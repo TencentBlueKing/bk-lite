@@ -28,6 +28,8 @@ export interface ProcessStatusCounts {
   zombies: number | null;
   running: number | null;
   sleeping: number | null;
+  /** 独立进程总数。四项状态不齐时用它，避免 Windows 只有总数时整卡变成 --。 */
+  total?: number | null;
 }
 
 const TONE_CLASS: Record<ProcessStatusTone, string> = {
@@ -98,7 +100,7 @@ const readingItem = (
 
 /**
  * 固定五张卡一行：进程总数（略宽，内嵌堆叠条）→ 运行中 → 休眠 → 阻塞 → 僵尸。
- * 进程总数是后四项之和。句柄、线程不进状态卡。
+ * 四项状态都有读数时，总数是它们之和。缺任意一项时改读独立总数，没有则 --。
  * settled=false 时缺读数仍占位显示 --；settled=true 且某卡不可采集时仍占位 --（不造假数、不画箭头）。
  */
 export const processStatusView = (
@@ -110,10 +112,12 @@ export const processStatusView = (
   const zombies = roundCount(counts.zombies);
   const running = roundCount(counts.running);
   const sleeping = roundCount(counts.sleeping);
+  const independent = roundCount(counts.total ?? null);
   const states = [running, sleeping, blocked, zombies];
-  const total = settled && states.every((value) => value != null)
+  const summed = settled && states.every((value) => value != null)
     ? (running as number) + (sleeping as number) + (blocked as number) + (zombies as number)
     : null;
+  const total = summed != null ? summed : (settled ? independent : null);
   return [
     readingItem('total', '进程总数', total, 'info'),
     readingItem('running', '运行中', running, 'info'),

@@ -568,7 +568,7 @@ def parse_metrics_to_prometheus(
 
     if "processes" in data and isinstance(data["processes"], dict):
         processes = data["processes"]
-        for key in ("running", "blocked", "zombies", "sleeping"):
+        for key in ("total", "running", "blocked", "zombies", "sleeping"):
             _append_gauge_if_present(lines, f"processes_{key}", base_labels, processes, key, timestamp=timestamp, help_text=f"Processes {key}")
 
     if "system" in data and isinstance(data["system"], dict):
