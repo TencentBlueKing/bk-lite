@@ -136,6 +136,13 @@ export const INTERFACE_TREND_METRICS: TrendMetricSpec[] = [
   { key: 'out_discards', title: '出丢包', names: ['interface_ifOutDiscards'] }
 ];
 
+export const chartUnitForSpec = (key: string) => {
+  if (key === 'in_rate' || key === 'out_rate') return 'byteps';
+  if (key === 'bandwidth') return 'bitps';
+  if (key.endsWith('ucast') || key.endsWith('errors') || key.endsWith('discards')) return 'cps';
+  return 'none';
+};
+
 export const indexFilter = (indexes: string[]) => {
   const items = indexes.map((value) => ({ field: 'ifIndex', operator: '=', value }));
   if (items.length <= 1) return items;

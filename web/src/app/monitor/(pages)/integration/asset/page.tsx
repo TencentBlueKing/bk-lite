@@ -70,7 +70,7 @@ import type { TableProps, MenuProps } from 'antd';
 import type { FilterValue } from 'antd/es/table/interface';
 import { cloneDeep } from 'lodash';
 import ResizableSidebar from '@/app/monitor/components/resizableSidebar';
-import { resolveDashboardUrl } from '@/app/monitor/dashboards/registry';
+import { resolveEntryDashboardUrl } from '@/app/monitor/dashboards/registry';
 import { buildAssetViewUrl } from './viewRoute';
 import {
   instanceConfigSearchKeyword,
@@ -1002,7 +1002,7 @@ const Asset = () => {
       monitorItem,
       row,
       resolveProfessionalDashboardUrl: (objectName, objectDisplayName, queryString) =>
-        resolveDashboardUrl({
+        resolveEntryDashboardUrl({
           monitorObjectName: objectName,
           monitorObjectDisplayName: objectDisplayName,
           instancePlugins: Array.isArray(row.plugins) ? row.plugins : undefined,

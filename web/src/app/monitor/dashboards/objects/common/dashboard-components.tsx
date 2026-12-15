@@ -10,6 +10,7 @@
  */
 
 import React, { useEffect, useMemo, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import {
   ApiOutlined,
   ClockCircleOutlined,
@@ -41,6 +42,7 @@ import { LinkedHostSegment } from '../../shared/widgets/linked-host-segment';
 import { useLinkedHost } from '../../shared/use-linked-host';
 import { GuideItem } from '../../shared/types';
 import { FLOW_VIEW_SWITCH_ROUTE_KEYS, resolvePreferredCollectTypeFromRoute } from '../../shared/utils/flow-view-navigation';
+import { getProfessionalDashboardKey } from '../../metadata';
 import { isFlowSupportedObjectName } from '../flow-common/constants';
 import {
   PreparedSummaryCard,
@@ -761,7 +763,12 @@ export const DashboardShell = ({
   styles
 }: DashboardShellProps) => {
   const { dt } = useDashboardText();
+  const router = useRouter();
   const showProtocolBar = FLOW_VIEW_SWITCH_ROUTE_KEYS.has(dashboard.routeKey);
+  const snmpDashboardKey = getProfessionalDashboardKey(dashboard.monitorObjectName);
+  const interfaceViewViaSnmp = !interfaceContent
+    && (dashboard.routeKey === 'netflow' || dashboard.routeKey === 'sflow')
+    && ['switch', 'router', 'firewall', 'loadbalance'].includes(snmpDashboardKey || '');
   const professionalCapable = hasProDashboard(dashboard.routeKey) && Boolean(categoryContent);
   const requestedMode = viewSwitcher?.mode ?? dashboard.displayMode;
   const activeMode = !professionalCapable && requestedMode === 'category'
@@ -789,7 +796,20 @@ export const DashboardShell = ({
   const mountedModes = preserveLayouts && activeMode !== 'metrics' && !visitedModes.includes(activeMode)
     ? [...visitedModes, activeMode]
     : visitedModes;
+  const openSnmpInterfaceView = () => {
+    if (!snmpDashboardKey) return;
+    const params = new URLSearchParams(window.location.search);
+    params.set('view', 'interfaces');
+    router.push(`/monitor/view/dashboard/${snmpDashboardKey}?${params.toString()}`);
+  };
+  useEffect(() => {
+    if (requestedMode === 'interfaces' && interfaceViewViaSnmp) openSnmpInterfaceView();
+  }, [interfaceViewViaSnmp, requestedMode]);
   const onDisplayModeChange = (mode: string) => {
+    if (mode === 'interfaces' && interfaceViewViaSnmp) {
+      openSnmpInterfaceView();
+      return;
+    }
     if (viewSwitcher && mode !== 'interfaces') {
       viewSwitcher.onChange(mode);
       return;
@@ -827,8 +847,8 @@ export const DashboardShell = ({
         { labelKey: 'dashboardMode', fallback: '传统仪表盘', value: 'dashboard' },
         { labelKey: 'categoryTabMode', fallback: '专业仪表盘', value: 'category' },
         { labelKey: 'metricsMode', fallback: '全量指标', value: 'metrics' },
-        ...(interfaceContent
-          ? [{ labelKey: 'interfaceMode', fallback: '接口', value: 'interfaces' }]
+        ...(interfaceContent || interfaceViewViaSnmp
+          ? [{ labelKey: 'interfaceMode', fallback: '接口视图', value: 'interfaces' }]
           : [])
       ]).map((item) => ({
         ...item,

@@ -1417,7 +1417,7 @@ export function useSimpleDashboardData(
   const pageTitle = displayMode === 'metrics'
     ? `${objectDisplayText} 全量指标`
     : displayMode === 'interfaces'
-      ? `${objectDisplayText} 接口`
+      ? `${objectDisplayText} 接口视图`
       : config.pageTitle;
   // 标题头 meta-metric chips:有数据则「label: 值」放对象名后,无数据自动跳过(通用能力)。
   const metaMetricChips = (config.metaMetrics || [])

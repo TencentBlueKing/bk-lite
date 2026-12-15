@@ -21,5 +21,6 @@ export {
   getFlowDashboardUrl,
   isFlowCollectType,
   resolveDashboardUrl,
+  resolveEntryDashboardUrl,
   resolveFlowCollectType,
 } from './shared/utils/flow-dashboard-route';
