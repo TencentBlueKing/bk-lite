@@ -327,6 +327,49 @@ def test_dispatch_exception_records_a_reason_without_the_stack(superuser, monkey
 
 
 @pytest.mark.django_db
+def test_dispatch_plugin_fault_replaces_the_generic_sentence(superuser, monkeypatch, mocker):
+    _bypass_permission(monkeypatch)
+    task = _mysql(name="dispatch-plugin-fault")
+    detail = "采集器访问 http://stargazer:8083/api/collect/collect_info 时连接被重置"
+    node = mocker.patch("apps.cmdb.services.immediate_collection.NodeMgmt")
+    node.return_value.run_telegraf_child_configs_once.return_value = {
+        "channels": {f"cmdb_{task.id}": {"status": "failed", "error_type": "NatsClientException", "error_detail": detail}}
+    }
+
+    body = _body(CollectModelViewSet.as_view({"post": "collect_now"})(_request("post", superuser), pk=task.id))
+
+    assert body["data"]["stage"] == "failed"
+    assert body["data"]["error_stage"] == "dispatch"
+    assert body["data"]["error_code"] == "dispatch_failed"
+    assert body["data"]["logs"][0]["result"] == detail
+    assert "NatsClientException" not in json.dumps(body["data"], ensure_ascii=False)
+
+
+@pytest.mark.django_db
+def test_dispatch_rejects_an_unstructured_error_detail(superuser, monkeypatch, mocker):
+    _bypass_permission(monkeypatch)
+    task = _mysql(name="dispatch-raw-detail")
+    node = mocker.patch("apps.cmdb.services.immediate_collection.NodeMgmt")
+    node.return_value.run_telegraf_child_configs_once.return_value = {
+        "channels": {
+            f"cmdb_{task.id}": {
+                "status": "failed",
+                "error_type": "NatsClientException",
+                "error_detail": 'Traceback (most recent call last):\n  File "/tmp/config.toml", line 4\npassword=top-secret',
+            }
+        }
+    }
+
+    body = _body(CollectModelViewSet.as_view({"post": "collect_now"})(_request("post", superuser), pk=task.id))
+    rendered = json.dumps(body["data"], ensure_ascii=False)
+
+    assert body["data"]["logs"][0]["result"] == "指令没有下发到节点"
+    assert "Traceback" not in rendered
+    assert "config.toml" not in rendered
+    assert "top-secret" not in rendered
+
+
+@pytest.mark.django_db
 def test_collect_failure_records_the_reason_not_an_exception_name(superuser, monkeypatch, mocker):
     _bypass_permission(monkeypatch)
     task = _mysql(name="collect-reason")
@@ -381,6 +424,33 @@ def test_snmp_no_response_is_recorded_on_the_collect_stage(superuser, monkeypatc
     assert progress["data"]["error_code"] == "snmp_no_response"
     assert progress["data"]["finished_at"]
     assert progress["data"]["logs"][-1]["result"] == "设备没有 SNMP 响应，成功 0，未完成 1"
+
+
+@pytest.mark.django_db
+def test_plugin_timeout_keeps_the_budget_sentence(superuser, monkeypatch, mocker):
+    _bypass_permission(monkeypatch)
+    task = _mysql(name="docker-timeout")
+    _accepted_node(mocker, task)
+    CollectModelViewSet.as_view({"post": "collect_now"})(_request("post", superuser), pk=task.id)
+    from apps.cmdb.nats.nats import receive_collection_progress
+
+    receive_collection_progress(
+        {
+            "collect_task_id": task.id,
+            "round_key": "round-15",
+            "stage": "collect",
+            "result": "failed",
+            "error_code": "plugin_timeout",
+            "channel": "device",
+            "done": 0,
+            "failed": 1,
+            "total": 1,
+            "detail": "10.11.27.147 的远程脚本在15秒内没有返回",
+        }
+    )
+    progress = _body(CollectModelViewSet.as_view({"get": "collect_run"})(_request("get", superuser), pk=task.id))
+
+    assert progress["data"]["logs"][-1]["result"] == "采集超时，成功 0，未完成 1。10.11.27.147 的远程脚本在15秒内没有返回"
 
 
 @pytest.mark.django_db

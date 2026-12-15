@@ -1084,7 +1084,10 @@
                 "periodic": "A scheduled collection is running, so this manual run has stopped.",
                 "configUpload": "The result has reached CMDB.",
                 "k8s": "Kubernetes does not support immediate collection."
-            }
+            },
+            "dependencies": "Related status",
+            "openNode": "Node management",
+            "openEnvironment": "Environment"
         },
         "accessCheck": {
             "action": "Test",

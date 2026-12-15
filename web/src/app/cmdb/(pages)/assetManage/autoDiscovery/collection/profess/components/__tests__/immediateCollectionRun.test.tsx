@@ -24,8 +24,18 @@ vi.mock('next/navigation', () => ({
   useParams: () => ({ id: 'task-1' }),
 }));
 
+const router = vi.hoisted(() => ({ push: vi.fn() }));
+const request = vi.hoisted(() => ({
+  post: vi.fn(),
+  get: vi.fn(),
+}));
+
 vi.mock('@/console-layout', () => ({
-  useScreenAwareRouter: () => ({ push: vi.fn() }),
+  useScreenAwareRouter: () => router,
+}));
+
+vi.mock('@/utils/request', () => ({
+  default: () => request,
 }));
 
 vi.mock('@/utils/i18n', () => ({
@@ -80,6 +90,8 @@ beforeEach(() => {
   api.getCollectDetail.mockResolvedValue(detail);
   api.getCollectRun.mockResolvedValue(run('collect'));
   api.getCollectModelTree.mockResolvedValue([]);
+  request.post.mockResolvedValue({ items: [] });
+  request.get.mockResolvedValue({ services: [] });
 });
 
 afterEach(() => {
@@ -165,5 +177,36 @@ describe('immediate collection refresh', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('shows Telegraf and Stargazer with their own links after a dispatch failure', async () => {
+    api.getCollectRun.mockResolvedValue({
+      ...run('failed'),
+      error_stage: 'dispatch',
+      error_code: 'dispatch_failed',
+    });
+    request.post.mockResolvedValue({
+      items: [{
+        id: 'node-1',
+        ip: '10.11.27.147',
+        cloud_region: 3,
+        status: { collectors: [{ collector_name: 'Telegraf', status: 2 }] },
+      }],
+    });
+    request.get.mockResolvedValue({
+      services: [{ name: 'stargazer', health_status: 'abnormal', deployment_status: 'deployed' }],
+    });
+
+    render(<ImmediateCollectionRunPage />);
+    expect(await screen.findByText('node-manager.cloudregion.node.error')).toBeTruthy();
+    expect(screen.getByText('node-manager.cloudregion.environment.abnormal')).toBeTruthy();
+    expect(screen.queryByText('Collection.immediateRun.dependencies')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Collection.immediateRun.openNode' }));
+    expect(router.push).toHaveBeenCalledWith(
+      '/node-manager/cloudregion/node?cloud_region_id=3&node_id=node-1&panel=status&node_ip=10.11.27.147',
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Collection.immediateRun.openEnvironment' }));
+    expect(router.push).toHaveBeenLastCalledWith('/node-manager/cloudregion/environment?cloud_region_id=3');
   });
 });

@@ -9,6 +9,7 @@ from core.logger import logger, safe_exception_info
 
 PROGRESS_SUBJECT = "receive_collection_progress"
 _ERROR_CODE_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+_TIMEOUT_DETAIL_RE = re.compile(r"^(?:\S{1,64} 的)?(?:远程脚本|采集调用)在[1-9][0-9]{0,4}秒内没有返回$")
 
 
 def _collect_error_code(summary: Mapping[str, Any], collect_failed: bool) -> str:
@@ -48,6 +49,9 @@ def build_progress_messages(*, params: Mapping[str, Any], round_key: str, summar
             "failed": failed,
         }
     ]
+    detail = str(summary.get("collection_error_detail") or "").strip()
+    if _TIMEOUT_DETAIL_RE.fullmatch(detail):
+        messages[0]["detail"] = detail[:80]
     if collect_failed or str(params.get("callback_subject") or "").strip():
         return messages
     marker_published = int(summary.get("round_complete_marker_published") or 0) == 1

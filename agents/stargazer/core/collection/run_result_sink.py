@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from collections import Counter
 from dataclasses import dataclass, replace
 
@@ -13,6 +14,7 @@ from core.logger import safe_log_value
 
 _FAILURE_SAMPLE_LIMIT = 3
 _FAILURE_CODE_LIMIT = 8
+_TIMEOUT_NOTE = re.compile(r"^(?:远程脚本|采集调用)在[1-9][0-9]{0,4}秒内没有返回$")
 
 
 @dataclass(frozen=True)
@@ -61,6 +63,7 @@ class RunResultSink:
         self._publish_counts: Counter[str] = Counter()
         self._failure_counts: Counter[str] = Counter()
         self._failure_samples: list[str] = []
+        self._timeout_notes: list[tuple[str, str]] = []
         self._publish_failure_counts: Counter[str] = Counter()
         self._publish_failure_samples: list[tuple[int, str]] = []
         self._ip_precheck_failure_count = 0
@@ -123,6 +126,7 @@ class RunResultSink:
             publish_event_failed=self._publish_counts["event_failed"],
             publish_permanent_failed=self._publish_counts["permanent_failed"],
             collection_error_code=_single_failure_code(self._failure_counts),
+            collection_error_detail=_timeout_sentence(self._timeout_notes),
         )
         ordered_publish_samples = sorted(self._publish_failure_samples)
         return RunResultReport(
@@ -163,6 +167,9 @@ class RunResultSink:
                         safe_log_value(error_code),
                     )
                 )
+        note = _timeout_note(result.detail)
+        if note and len(self._timeout_notes) < _FAILURE_SAMPLE_LIMIT:
+            self._timeout_notes.append((safe_log_value(result.target, max_length=64), note))
         if len(self._failure_samples) < _FAILURE_SAMPLE_LIMIT:
             self._failure_samples.append(
                 "%s|%s|%s"
@@ -211,6 +218,22 @@ class RunResultSink:
         self._publish_failure_samples.append((index, f"{safe_log_value(target, max_length=255)}|{safe_log_value(reason)}"))
         self._publish_failure_samples.sort(key=lambda item: item[0])
         del self._publish_failure_samples[_FAILURE_SAMPLE_LIMIT:]
+
+
+def _timeout_note(detail: str) -> str:
+    text = " ".join(str(detail or "").split())
+    return text if _TIMEOUT_NOTE.fullmatch(text) else ""
+
+
+def _timeout_sentence(notes: list[tuple[str, str]]) -> str:
+    if not notes:
+        return ""
+    _target, note = notes[0]
+    if len({item[1] for item in notes}) != 1:
+        return ""
+    if len(notes) == 1:
+        return f"{notes[0][0]} 的{note}"[:80]
+    return note[:80]
 
 
 def _single_failure_code(failure_counts: Counter[str]) -> str:

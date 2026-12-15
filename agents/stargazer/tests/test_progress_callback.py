@@ -66,6 +66,42 @@ def test_partial_success_keeps_one_error_code_and_still_uploads():
     assert messages[0]["error_code"] == "snmp_no_response"
 
 
+def test_plugin_timeout_detail_is_forwarded_when_it_names_the_budget():
+    messages = build_progress_messages(
+        params={"progress_subject": "receive_collection_progress", "collect_task_id": 292, "tags": {"instance_id": "cmdb_292"}},
+        round_key="round-292",
+        summary={
+            "total": 1,
+            "collection_succeeded": 0,
+            "collection_failed": 1,
+            "collection_error_code": "plugin_timeout",
+            "collection_error_detail": "10.11.27.147 的远程脚本在15秒内没有返回",
+        },
+        status="completed_with_errors",
+    )
+
+    assert messages[0]["result"] == "failed"
+    assert messages[0]["error_code"] == "plugin_timeout"
+    assert messages[0]["detail"] == "10.11.27.147 的远程脚本在15秒内没有返回"
+
+
+def test_plugin_timeout_detail_drops_untrusted_text():
+    messages = build_progress_messages(
+        params={"progress_subject": "receive_collection_progress", "collect_task_id": 292},
+        round_key="round-292",
+        summary={
+            "total": 1,
+            "collection_succeeded": 0,
+            "collection_failed": 1,
+            "collection_error_code": "plugin_timeout",
+            "collection_error_detail": "password=secret",
+        },
+        status="completed_with_errors",
+    )
+
+    assert "detail" not in messages[0]
+
+
 def test_config_file_round_stops_after_collect_progress():
     messages = build_progress_messages(
         params={

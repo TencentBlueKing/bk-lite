@@ -1084,7 +1084,10 @@
                 "periodic": "周期任务正在采集，本次手动执行已终止。",
                 "configUpload": "结果已送达 CMDB。",
                 "k8s": "K8s 不支持立即采集。"
-            }
+            },
+            "dependencies": "相关状态",
+            "openNode": "节点管理",
+            "openEnvironment": "环境状态"
         },
         "accessCheck": {
             "action": "测试",

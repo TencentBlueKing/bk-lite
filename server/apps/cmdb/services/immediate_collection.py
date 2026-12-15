@@ -61,6 +61,12 @@ _DECISION_TEXT = {
     "config_version_changed": "节点配置已变化，这一轮没有写入",
 }
 _CODE_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+_TIMEOUT_DETAIL_RE = re.compile(r"^(?:\S{1,64} 的)?(?:远程脚本|采集调用)在[1-9][0-9]{0,4}秒内没有返回$")
+_DISPATCH_DETAIL_RE = re.compile(
+    r"^(?:采集器访问 https?://[A-Za-z0-9._:-]{1,80}(?::[0-9]{1,5})?"
+    r"(?:/[A-Za-z0-9._~:/?#&=%-]{0,120})? 时|采集器插件 [a-z0-9_]{1,32} )"
+    r"(?:连接被重置|连接被拒绝|超时|域名无法解析|网络不可达)$"
+)
 _STACK_RE = re.compile(r"Traceback \(most recent call last\)|File [\"'].+[\"'], line \d+|\b[A-Za-z_][A-Za-z0-9_]*(?:Error|Exception)\b")
 _MAX_LOGS = 50
 # 表单 timeout 是单目标预算。配置采集默认 80 路并行，整轮按波次加上报收口。
@@ -231,14 +237,25 @@ def _collect_result_text(message, *, failed: bool, error_code: str) -> str:
     head = (reason or _FAILURE_TEXT["collect_failed"]) if failed else "目标采集结束"
     if done is None or missed is None:
         if not failed and reason:
-            return f"{head}。{reason}"
-        return head
+            text = f"{head}。{reason}"
+        else:
+            text = head
+        return _with_timeout_detail(text, message)
     counts = f"成功 {done}，未完成 {missed}"
     if failed:
-        return f"{head}，{counts}"
-    if missed and reason:
-        return f"{head}，{counts}。{reason}"
-    return f"{head}，{counts}"
+        text = f"{head}，{counts}"
+    elif missed and reason:
+        text = f"{head}，{counts}。{reason}"
+    else:
+        text = f"{head}，{counts}"
+    return _with_timeout_detail(text, message)
+
+
+def _with_timeout_detail(text: str, message) -> str:
+    detail = str((message or {}).get("detail") or "").strip()
+    if not _TIMEOUT_DETAIL_RE.fullmatch(detail) or detail in text:
+        return text
+    return f"{text}。{detail}"
 
 
 def _public_reason(value) -> str:
@@ -665,11 +682,13 @@ def _apply_dispatch(run, result, config_id, withdraw_warning=False):
         return
     raw_error = str((channel or {}).get("error_type") or "dispatch_failed")
     error_code = _stable_code(_ERROR_CODE.get(raw_error, raw_error), "dispatch_failed")
+    detail = str((channel or {}).get("error_detail") or "").strip()
+    reason = detail if _DISPATCH_DETAIL_RE.fullmatch(detail) else _failure_text(error_code)
     run.stage = ImmediateCollectionRun.STAGE_FAILED
     run.error_stage = ImmediateCollectionRun.STAGE_DISPATCH
     run.error_code = error_code
     run.finished_at = now()
-    _append_log(run, ImmediateCollectionRun.STAGE_DISPATCH, _with_withdraw_warning(_failure_text(error_code), withdraw_warning), error_code)
+    _append_log(run, ImmediateCollectionRun.STAGE_DISPATCH, _with_withdraw_warning(reason, withdraw_warning), error_code)
     run.save(update_fields=["stage", "error_stage", "error_code", "finished_at", "logs"])
     task = run.collect_task
     task.exec_status = CollectRunStatusType.ERROR
