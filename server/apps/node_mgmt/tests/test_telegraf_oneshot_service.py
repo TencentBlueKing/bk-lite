@@ -431,7 +431,7 @@ def test_one_shot_rejects_wrong_node_without_executing(mocker):
 
     assert result["status"] == "failed"
     assert result["channels"]["cmdb_7"]["retryable"] is False
-    assert result["channels"]["cmdb_7"]["error_type"] == "TelegrafOneShotError"
+    assert result["channels"]["cmdb_7"]["error_type"] == "node_mismatch"
     executor.assert_not_called()
 
 
@@ -568,7 +568,7 @@ def test_unsupported_operating_system_returns_structured_permanent_failure(mocke
 
     assert result["status"] == "failed"
     assert result["channels"][child.id]["retryable"] is False
-    assert result["channels"][child.id]["error_type"] == "TelegrafOneShotError"
+    assert result["channels"][child.id]["error_type"] == "not_linux"
     executor.assert_not_called()
 
 

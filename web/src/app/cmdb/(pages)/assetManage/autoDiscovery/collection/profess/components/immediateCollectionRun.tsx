@@ -45,10 +45,18 @@ const STATUS_COLOR: Record<string, string> = {
   empty: 'var(--color-text-3)',
 };
 
+const OPEN_RUN_POLL_MS = 3000;
+
 function formatRunClock(value: string) {
   if (!value) return '—';
   const parsed = dayjs(value);
-  return parsed.isValid() ? parsed.format('HH:mm:ss') : value;
+  return parsed.isValid() ? parsed.format('MM-DD HH:mm:ss') : value;
+}
+
+function runIsOpen(run: ImmediateRun | null) {
+  if (!run?.id) return false;
+  if (run.finished_at) return false;
+  return run.stage !== 'finished' && run.stage !== 'failed';
 }
 
 function RecordMark({ visual }: { visual: ImmediateStepVisual }) {
@@ -161,6 +169,20 @@ const ImmediateCollectionRunPage: React.FC = () => {
   }, [taskId]);
 
   const kubernetes = isKubernetesTask(task);
+  const runOpen = !kubernetes && runIsOpen(run);
+  useEffect(() => {
+    if (!taskId || missing || !runOpen) return undefined;
+    const timer = window.setInterval(() => {
+      void collectApiRef.current
+        .getCollectRun(taskId, { suppressErrorNotification: true })
+        .then((payload) => {
+          setRun(unwrapImmediateRun(payload));
+        })
+        .catch(() => undefined);
+    }, OPEN_RUN_POLL_MS);
+    return () => window.clearInterval(timer);
+  }, [taskId, missing, runOpen]);
+
   const status = kubernetes ? 'empty' : progressStatus(run);
   const steps = progressSteps(kubernetes ? null : run);
   const records = executionRecords(kubernetes ? null : run);

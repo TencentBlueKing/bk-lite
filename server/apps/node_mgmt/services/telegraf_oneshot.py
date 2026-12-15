@@ -17,6 +17,10 @@ from apps.rpc.executor import Executor
 class TelegrafOneShotError(RuntimeError):
     retryable = False
 
+    def __init__(self, message: str = "", *, error_code: str = "dispatch_failed"):
+        super().__init__(message)
+        self.error_code = error_code
+
 
 @dataclass(frozen=True)
 class _Runtime:
@@ -74,7 +78,7 @@ class TelegrafOneShotService:
                 request_id=request_id,
             )
         except TelegrafOneShotError as exc:
-            return cls._failure_result(request_id, normalized_ids, retryable=exc.retryable, error_type=type(exc).__name__)
+            return cls._failure_result(request_id, normalized_ids, retryable=exc.retryable, error_type=exc.error_code)
         command, shell = cls._build_command(
             operating_system=runtime.operating_system,
             executable_path=runtime.executable_path,
@@ -172,7 +176,7 @@ class TelegrafOneShotService:
             .order_by("id")
         )
         if len(children) != len(set(stored_ids)):
-            raise TelegrafOneShotError("Telegraf one-shot 子配置不存在")
+            raise TelegrafOneShotError("Telegraf one-shot 子配置不存在", error_code="config_missing")
 
         parents = {child.collector_config_id for child in children}
         if len(parents) != 1:
@@ -184,14 +188,14 @@ class TelegrafOneShotService:
 
         nodes = list(parent.nodes.order_by("id"))
         if len(nodes) != 1 or nodes[0].id != str(expected_node_id):
-            raise TelegrafOneShotError("Telegraf one-shot 执行节点不匹配")
+            raise TelegrafOneShotError("Telegraf one-shot 执行节点不匹配", error_code="node_mismatch")
         node = nodes[0]
         if not NodeOrganization.objects.filter(node_id=node.id, organization__in=organization_ids).exists():
             raise TelegrafOneShotError("Telegraf one-shot 执行节点不在授权组织范围")
         if collector.node_operating_system != node.operating_system:
             raise TelegrafOneShotError("Telegraf one-shot Collector 与节点操作系统不匹配")
         if node.operating_system != NodeConstants.LINUX_OS:
-            raise TelegrafOneShotError("Telegraf one-shot 不支持该节点操作系统")
+            raise TelegrafOneShotError("Telegraf one-shot 不支持该节点操作系统", error_code="not_linux")
 
         rendered_inputs = []
         total_bytes = 0
@@ -423,7 +427,7 @@ class TelegrafOneShotService:
                 f'exec {shlex.quote(executable_path)} --once --config "$config_path"'
             )
             return command, "sh"
-        raise TelegrafOneShotError("Telegraf one-shot 不支持该节点操作系统")
+        raise TelegrafOneShotError("Telegraf one-shot 不支持该节点操作系统", error_code="not_linux")
 
     @staticmethod
     def _stdout(raw_result) -> str:

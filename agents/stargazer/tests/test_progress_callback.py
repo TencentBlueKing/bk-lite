@@ -46,6 +46,26 @@ def test_single_snmp_failure_reports_that_code():
     assert messages[0]["error_code"] == "snmp_no_response"
 
 
+def test_partial_success_keeps_one_error_code_and_still_uploads():
+    messages = build_progress_messages(
+        params={"progress_subject": "receive_collection_progress", "collect_task_id": 15, "tags": {"instance_id": "cmdb_15"}},
+        round_key="round-15",
+        summary={
+            "total": 3,
+            "collection_succeeded": 2,
+            "collection_failed": 1,
+            "collection_error_code": "snmp_no_response",
+            "round_complete_marker_published": 1,
+        },
+        status="completed_with_errors",
+    )
+
+    assert [item["stage"] for item in messages] == ["collect", "upload"]
+    assert messages[0]["result"] == "succeeded"
+    assert messages[0]["failed"] == 1
+    assert messages[0]["error_code"] == "snmp_no_response"
+
+
 def test_config_file_round_stops_after_collect_progress():
     messages = build_progress_messages(
         params={

@@ -44,7 +44,8 @@ def build_progress_messages(*, params: Mapping[str, Any], round_key: str, summar
             **base,
             "stage": "collect",
             "result": "failed" if collect_failed else "succeeded",
-            "error_code": _collect_error_code(summary, collect_failed),
+            "error_code": _collect_error_code(summary, collect_failed or failed > 0),
+            "failed": failed,
         }
     ]
     if collect_failed or str(params.get("callback_subject") or "").strip():

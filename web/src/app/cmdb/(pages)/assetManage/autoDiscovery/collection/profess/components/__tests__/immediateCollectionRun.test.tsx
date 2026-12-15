@@ -1,5 +1,5 @@
 import React from 'react';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const api = vi.hoisted(() => ({
@@ -128,5 +128,42 @@ describe('immediate collection refresh', () => {
     expect(screen.getByRole('heading', { name: /华高1完整链路测试/ })).toBeTruthy();
     expect(screen.getByText('Collection.immediateRun.status.running')).toBeTruthy();
     expect(screen.queryByText('Collection.immediateRun.missing')).toBeNull();
+  });
+
+  it('polls an open run and stops after it finishes', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      api.getCollectRun.mockResolvedValue({
+        ...run('collect'),
+        logs: [
+          {
+            time: '2026-12-03T10:00:00+08:00',
+            stage: 'dispatch',
+            result: '采集器已确认接收本次执行指令',
+            error_code: '',
+          },
+        ],
+      });
+      await openPage();
+      expect(api.getCollectRun).toHaveBeenCalledTimes(1);
+      expect(screen.getByText((text) => /\d{2}-\d{2} \d{2}:\d{2}:\d{2}/.test(text))).toBeTruthy();
+
+      api.getCollectRun.mockResolvedValue({ ...run('finished'), finished_at: '2026-12-03T10:02:00+08:00' });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3000);
+      });
+
+      await waitFor(() => {
+        expect(api.getCollectRun).toHaveBeenCalledTimes(2);
+      });
+      expect(await screen.findByText('Collection.immediateRun.status.done')).toBeTruthy();
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3000);
+      });
+      expect(api.getCollectRun).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
