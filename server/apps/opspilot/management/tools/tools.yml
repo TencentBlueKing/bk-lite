@@ -6,7 +6,7 @@ toolkits:
   description: 时间工具集合
   tools:
   - name: get_current_time
-    description: 获取当前用户时区下的当前时间。时区缺失或非法时使用 Asia/Shanghai。
+    description: 获取当前用户时区下的当前时间。时区缺失或非法时使用 Asia/Shanghai。当涉及到时间信息，为避免模型的时间信息异常，优先调用 get_current_time 获取当前时间进行推算。
     parameters: {}
 - id: duckduckgo
   name: 搜索工具

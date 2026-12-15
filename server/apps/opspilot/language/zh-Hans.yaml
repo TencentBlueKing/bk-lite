@@ -275,6 +275,22 @@ tools:
         description: 查询主机 CPU/内存/磁盘均值与最高值快照。
       monitor_get_host_resource_top_by_time:
         description: 按时间窗查询全量主机 CPU/内存/磁盘使用率排行（Top N）。没写时区的时间按当前用户时区理解。
+      monitor_list_policy_groups:
+        description: 列出当前组织可见的监控策略组。
+      monitor_get_policy_group:
+        description: 查看策略组的规则、检测频率和通知。
+      monitor_list_standalone_policies:
+        description: 列出单策略。策略组里的规则不在其中。
+      monitor_get_standalone_policy:
+        description: 查看一条单策略的告警条件。
+      monitor_get_instance_policy:
+        description: 查看实例所在策略组和覆盖它的单策略。
+      monitor_list_condition_metrics:
+        description: 列出可用来编写告警条件的指标。
+      monitor_preview_policy_change:
+        description: 预览监控策略修改，不保存。
+      monitor_apply_policy_change:
+        description: 按已确认的预览内容保存监控策略修改。
   mlops:
     name: MLOps
     description: |
@@ -629,7 +645,7 @@ tools:
       - get_current_time: 获取当前用户时区下的当前时间
     tools:
       get_current_time:
-        description: 获取当前用户时区下的当前时间。时区缺失或非法时使用 Asia/Shanghai。
+        description: 获取当前用户时区下的当前时间。时区缺失或非法时使用 Asia/Shanghai。当涉及到时间信息，为避免模型的时间信息异常，优先调用 get_current_time 获取当前时间进行推算。
   duckduckgo:
     name: DuckDuckGo搜索
     description: |

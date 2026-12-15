@@ -2290,7 +2290,10 @@ class ToolsNodes(
         extra = getattr(graph_request, "extra_config", None) or {}
         can_ask = allows_user_questions(extra)
         if not can_ask:
-            tools = [tool for tool in tools if getattr(tool, "name", "") != "request_user_choice"]
+            from apps.opspilot.metis.llm.tools.monitor.policies import MONITOR_POLICY_WRITE_TOOLS
+
+            hidden = MONITOR_POLICY_WRITE_TOOLS | {"request_user_choice"}
+            tools = [tool for tool in tools if getattr(tool, "name", "") not in hidden]
         kb_tool = self._build_knowledge_retrieve_tool(graph_request)
         if kb_tool is not None:
             tools.append(kb_tool)
@@ -3804,11 +3807,7 @@ class ToolsNodes(
                             if isinstance(item, dict) and item.get("chartType")
                         ]
                         step_guidance += (
-                            "\n本轮已经按用户确认保存数据源。dataSource 只能用 "
-                            + "、".join(saved_ids)
-                            + "。图表只用 "
-                            + "、".join(saved_charts)
-                            + "。不要改用更早披露的旧数据源。"
+                            "\n本轮已经按用户确认保存数据源。dataSource 只能用 " + "、".join(saved_ids) + "。图表只用 " + "、".join(saved_charts) + "。不要改用更早披露的旧数据源。"
                         )
                     if "alerts_list_alerts" in step.tools:
                         step_guidance += "\n查询活跃或未关闭的告警，调用 alerts_list_alerts 时明确传 status='active'。" "空参数查询会包含已恢复与关闭的工单，其 count 不能作为活跃数。按查询返回的数据汇总。"
