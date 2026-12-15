@@ -551,6 +551,7 @@
         "description": "Description",
         "labelHeight": "Label height",
         "descriptionPlaceholder": "Enter a description",
+        "descriptionFormatWarning": "This description has been reformatted. Editing it will remove unsupported content such as embedded images. Back up the diagram first.",
         "delete": "Delete",
         "width": "Width",
         "style": "Style",
