@@ -4,8 +4,6 @@ import { useCallback, useEffect, useRef, useState, type Key, type ReactNode } fr
 import { Tabs } from 'antd';
 import useMonitorApi from '@/app/monitor/api';
 import type { TimeValuesProps } from '@/app/monitor/types';
-import { useLinkedHost } from '../../../shared/use-linked-host';
-import { LinkedHostSegment } from '../../../shared/widgets/linked-host-segment';
 import HostAlertDrawer from '../../host/layered/host-alert-drawer';
 import EventsRail, { hostAlertRailEvents, type HostAlertRailEvent } from '../../host/layered/events-rail';
 import { overviewHostAlertParams } from '../../host/layered/host-alert-list';
@@ -84,9 +82,6 @@ export function EsIdentityChip({ view }: { view: EsView }) {
 export default function ElasticsearchCategoryLayout({
   instanceId,
   monitorObjectId,
-  linkedNodeId,
-  linkedIp,
-  instanceLoading,
   timeValues,
   queryTimeRange,
   view,
@@ -110,7 +105,6 @@ export default function ElasticsearchCategoryLayout({
   const [events, setEvents] = useState<HostAlertRailEvent[]>([]);
   const [eventsLoading, setEventsLoading] = useState(true);
   const { ref, width } = useContentWidth();
-  const linked = useLinkedHost(linkedNodeId, linkedIp, !instanceLoading);
   const visibleTabs = view.tabs;
   const activeTab = visibleTabs.some((item) => item.id === tab) ? tab : (visibleTabs[0]?.id ?? 'overview');
   const retry = view.retry;
@@ -191,21 +185,12 @@ export default function ElasticsearchCategoryLayout({
           {activeTab === 'overview' ? (
             <>
               <Section title="健康概览">
-                <div className="flex flex-col gap-4">
-                  <div className="flex h-10 items-center rounded-xl border border-[var(--color-border)] bg-[var(--color-bg)] px-3" data-es-card="host">
-                    <LinkedHostSegment
-                      host={linked.host}
-                      href={linked.href}
-                      pending={instanceLoading || linked.pending}
-                    />
-                  </div>
-                  <div className="grid grid-cols-12 gap-4">
-                    {view.kpis.slice(0, 4).map((card) => (
-                      <div key={card.id} className={spanClass('quarter', width)}>
-                        <KpiCard card={card} onOpenAlerts={openAlerts} onRetry={retry} height={72} />
-                      </div>
-                    ))}
-                  </div>
+                <div className="grid grid-cols-12 gap-4">
+                  {view.kpis.slice(0, 4).map((card) => (
+                    <div key={card.id} className={spanClass('quarter', width)}>
+                      <KpiCard card={card} onOpenAlerts={openAlerts} onRetry={retry} height={72} />
+                    </div>
+                  ))}
                 </div>
               </Section>
               <Section title="事件">
