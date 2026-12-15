@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
-import json
 import math
 from datetime import datetime, timezone
 from typing import Any
 
-from django.db.models import Case, Count, IntegerField, OuterRef, Subquery, Value, When
+from django.db.models import Case, Count, IntegerField, OuterRef, Q, Subquery, Value, When
+from django.db.models.fields.json import KeyTextTransform
 
 from apps.core.utils.loader import LanguageLoader
+from apps.core.utils.nats_reply_budget import NATS_REPLY_BODY_MAX_BYTES, REPLY_TOO_LARGE_MESSAGE, ReplyBodyBudget, json_size
 from apps.monitor.constants.language import LanguageConstants
 from apps.monitor.models.monitor_object import MonitorInstance
 from apps.monitor.services.active_alert_ranking import format_active_alert_local_time
@@ -22,12 +23,11 @@ from apps.monitor.services.generic_query_limits import (
     METRIC_INSTANCE_MAX,
     METRIC_POINTS_MAX,
     METRIC_SERIES_MAX,
-    NATS_MESSAGE_MAX_BYTES,
     STAT_GROUP_MAX,
 )
 from apps.monitor.services.metrics import Metrics
 from apps.monitor.services.range_step import query_range_point_count
-from apps.monitor.utils.alert_name_variables import resolve_resource_ip
+from apps.monitor.utils.alert_name_variables import ASSET_IP_FACT, resolve_resource_ip
 from apps.monitor.utils.dimension import parse_instance_id
 
 INSTANCE_MODES = ("detail",)
@@ -76,9 +76,25 @@ class GenericQueryError(Exception):
 
 
 def ensure_payload_limit(data: Any) -> None:
-    encoded = json.dumps(data, ensure_ascii=False, default=str).encode("utf-8")
-    if len(encoded) > NATS_MESSAGE_MAX_BYTES:
-        raise GenericQueryError("结果过大，请缩小范围或减小每页条数")
+    if json_size(data) > NATS_REPLY_BODY_MAX_BYTES:
+        raise GenericQueryError(REPLY_TOO_LARGE_MESSAGE)
+
+
+def _collect_queryset_rows(total: int, fetch, present) -> list:
+    """按页取已计数的明细。当前页放不进回包预算时，不再取后面的页。"""
+    budget = ReplyBodyBudget()
+    offset = 0
+    while offset < total:
+        batch = list(fetch(offset, DETAIL_PAGE_SIZE_MAX) or [])
+        if not batch:
+            break
+        for item in present(batch):
+            if not budget.add(item):
+                raise GenericQueryError(REPLY_TOO_LARGE_MESSAGE)
+        offset += len(batch)
+        if len(batch) < DETAIL_PAGE_SIZE_MAX:
+            break
+    return budget.rows
 
 
 def query_instances(
@@ -100,17 +116,18 @@ def query_instances(
     queryset = _filter_instances(queryset, status, instance_ids).order_by("id")
     total = queryset.count()
     paging = _optional_page(page, page_size)
+    object_label = _monitor_object_label(queryset, locale)
     if paging is None:
         if total > INSTANCE_LIST_MAX:
             raise GenericQueryError(f"实例超过 {INSTANCE_LIST_MAX} 条，请缩小范围或填写分页")
-        page_rows = list(queryset[:total])
-    else:
-        page_no, size = paging
-        page_rows = list(queryset[(page_no - 1) * size : page_no * size])
-    object_label = _monitor_object_label(queryset, locale)
+        return _collect_queryset_rows(
+            total,
+            lambda offset, limit: list(queryset[offset : offset + limit]),
+            lambda batch: [_instance_row(item, _cloud_region_names(batch), object_label) for item in batch],
+        )
+    page_no, size = paging
+    page_rows = list(queryset[(page_no - 1) * size : page_no * size])
     rows = [_instance_row(item, _cloud_region_names(page_rows), object_label) for item in page_rows]
-    if paging is None:
-        return rows
     return _table(rows, total, page_no, size)
 
 
@@ -345,7 +362,11 @@ def query_alert_details(
     if paging is None:
         if total > ALERT_DETAIL_MAX:
             raise GenericQueryError(f"告警明细超过 {ALERT_DETAIL_MAX} 条，请缩小范围或填写分页")
-        return _load_alert_rows(queryset, order_field, locale, offset=0, limit=total)
+        return _collect_queryset_rows(
+            total,
+            lambda offset, limit: _load_alert_rows(queryset, order_field, locale, offset=offset, limit=limit),
+            lambda batch: batch,
+        )
     page_no, size = paging
     rows = _load_alert_rows(queryset, order_field, locale, offset=(page_no - 1) * size, limit=size)
     return _table(rows, total, page_no, size)
@@ -460,6 +481,25 @@ def _load_alert_rows(queryset, order_field: str, locale: str | None, *, offset: 
     ordered = [by_id[item.pk] for item in page_rows if item.pk in by_id]
     labels = _object_labels([getattr(item, "_monitor_object_id", None) for item in ordered], locale)
     return [_alert_row(item, labels) for item in ordered]
+
+
+def filter_instance_keyword(queryset, keyword: str):
+    """按名称、IP、实例 ID、CMDB ID 收窄后再分页，避免先取出全部实例。"""
+    text = str(keyword or "").strip()
+    if not text:
+        return queryset
+    asset_ip = "keyword_asset_ip"
+    return (
+        queryset.annotate(**{asset_ip: KeyTextTransform(ASSET_IP_FACT, "summary_facts")})
+        .filter(
+            Q(name__icontains=text)
+            | Q(ip__icontains=text)
+            | Q(id__icontains=text)
+            | Q(cmdb_id__icontains=text)
+            | Q(**{f"{asset_ip}__icontains": text})
+        )
+        .distinct()
+    )
 
 
 def _filter_instances(queryset, status, instance_ids):

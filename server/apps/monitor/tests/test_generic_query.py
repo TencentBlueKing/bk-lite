@@ -46,6 +46,65 @@ def _instance(obj, instance_id, *, active=True, cmdb_id="", name=""):
     )
 
 
+def test_instance_keyword_filters_name_and_asset_ip_before_paging():
+    from apps.monitor.services.generic_query import filter_instance_keyword
+
+    obj = _object()
+    web = _instance(obj, "host-web", name="web-01")
+    web.ip = "10.1.2.3"
+    web.save(update_fields=["ip"])
+    hidden = _instance(obj, "host-db", name="db-01")
+    hidden.summary_facts = {"asset.ip": "10.9.9.9"}
+    hidden.ip = ""
+    hidden.save(update_fields=["summary_facts", "ip"])
+    _instance(obj, "host-other", name="batch")
+
+    queryset = MonitorInstance.objects.filter(monitor_object=obj)
+    by_name = query_instances(
+        filter_instance_keyword(queryset, "web"),
+        analysis_mode="detail",
+        page=1,
+        page_size=20,
+    )
+    by_asset_ip = query_instances(
+        filter_instance_keyword(queryset, "10.9.9.9"),
+        analysis_mode="detail",
+        page=1,
+        page_size=20,
+    )
+
+    assert by_name["count"] == 1
+    assert [item["instance_id"] for item in by_name["items"]] == ["host-web"]
+    assert by_asset_ip["count"] == 1
+    assert [item["instance_id"] for item in by_asset_ip["items"]] == ["host-db"]
+
+
+def test_query_monitor_instances_filters_keyword_before_the_page(mocker):
+    from apps.monitor.nats import generic_query as nats_query
+
+    queryset = mocker.Mock()
+    filtered = mocker.Mock()
+    mocker.patch.object(nats_query, "_authorized_instances", return_value=queryset)
+    mocker.patch.object(nats_query, "filter_instance_keyword", return_value=filtered)
+    mocker.patch.object(
+        nats_query,
+        "query_instances",
+        return_value={"items": [], "count": 0, "page": 1, "page_size": 20},
+    )
+
+    out = nats_query.query_monitor_instances(
+        monitor_object_id="host",
+        page=1,
+        page_size=20,
+        keyword="web",
+        user_info={"user": "alice"},
+    )
+
+    nats_query.filter_instance_keyword.assert_called_once_with(queryset, "web")
+    assert nats_query.query_instances.call_args.args[0] is filtered
+    assert out["result"] is True
+
+
 def test_monitor_instance_detail_keeps_identity_and_the_full_count():
     from apps.node_mgmt.models.cloud_region import CloudRegion
 
@@ -290,6 +349,23 @@ def test_monitor_instance_page_size_and_statistics_group_limits():
             page=1,
             page_size=DETAIL_PAGE_SIZE_MAX + 1,
         )
+
+
+def test_unpaged_rows_stop_before_the_next_page_when_the_reply_budget_is_full(monkeypatch):
+    from apps.monitor.services.generic_query import _collect_queryset_rows
+
+    monkeypatch.setattr("apps.monitor.services.generic_query.DETAIL_PAGE_SIZE_MAX", 1)
+    monkeypatch.setattr("apps.core.utils.nats_reply_budget.NATS_REPLY_BODY_MAX_BYTES", 20)
+    calls = []
+
+    def fetch(offset, limit):
+        calls.append((offset, limit))
+        return [{"name": "x" * 40}]
+
+    with pytest.raises(GenericQueryError, match="结果超出单条消息上限，请缩小范围"):
+        _collect_queryset_rows(3, fetch, lambda batch: batch)
+
+    assert calls == [(0, 1)]
 
 
 def test_monitor_instance_is_a_list_until_page_is_filled(monkeypatch):

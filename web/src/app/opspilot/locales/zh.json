@@ -2743,6 +2743,7 @@
     "modelCount": "{count} 个模型"
   },
   "modelOption": {
-    "unavailable": "已停用"
+    "disabled": "已停用",
+    "loadFailed": "模型列表加载失败"
   }
 }

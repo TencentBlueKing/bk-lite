@@ -9,7 +9,8 @@ import {Button, Form, Input, message, Select, Spin, Alert} from 'antd';
 import PermissionWrapper from '@/components/permission';
 import GroupTreeSelect from '@/components/group-tree-select';
 import { MEMORY_PREVIEW_CONTENT_LIMIT, formatMemoryContentSize } from '@/app/opspilot/utils/memoryContent';
-import { withBoundUnavailableModels } from '@/app/opspilot/utils/modelOption';
+import type { LlmModel } from '@/app/opspilot/types/skill';
+import { getLlmModelOptions } from '@/app/opspilot/utils/modelOption';
 import { useIntl } from 'react-intl';
 
 const { TextArea } = Input;
@@ -28,7 +29,7 @@ export default function MemoryConfigPage() {
 
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [models, setModels] = useState<any[]>([]);
+  const [models, setModels] = useState<LlmModel[] | null>();
   const [memories, setMemories] = useState<Memory[]>([]);
 
   // Test states
@@ -79,9 +80,7 @@ export default function MemoryConfigPage() {
   }, [testRefId]);
 
   useEffect(() => {
-    fetchLlmModels().then(data => {
-      setModels(data || []);
-    }).catch(console.error);
+    fetchLlmModels().then(setModels).catch(() => setModels(null));
   }, []);
 
   const onFinish = async (values: any) => {
@@ -242,14 +241,10 @@ export default function MemoryConfigPage() {
                     <Select
                       placeholder="e.g. DeepSeek-V3.1"
                       showSearch
-                      optionFilterProp="children"
-                    >
-                      {withBoundUnavailableModels(models, defaultModelId).map(({ model, disabled }) => (
-                        <Select.Option key={model.id} value={model.id} disabled={disabled}>
-                          {disabled ? `${model.name}（${t('modelOption.unavailable', '已停用')}）` : model.name}
-                        </Select.Option>
-                      ))}
-                    </Select>
+                      optionFilterProp="title"
+                      loading={models === undefined}
+                      options={getLlmModelOptions(models, defaultModelId, t)}
+                    />
                   </Form.Item>
                 </div>
               </div>

@@ -2,7 +2,7 @@ from typing import Any, Dict, Optional
 
 from langchain_core.runnables import RunnableConfig
 
-from apps.opspilot.metis.llm.common.tool_failure import wrap_tool_error_payload
+from apps.opspilot.metis.llm.common.tool_failure import attach_coverage, wrap_tool_error_payload
 from apps.opspilot.services.caller_identity import CALLER_IDENTITY_CONFIG_KEY
 from apps.opspilot.services.skill_channel_tool_organization import resolve_skill_channel_tool_caller
 
@@ -92,7 +92,7 @@ def resolve_rpc_user_info(config: Optional[RunnableConfig], tool_label: str) -> 
 
 
 def wrap_success(data: Any) -> Dict[str, Any]:
-    return {"success": True, "data": data}
+    return attach_coverage({"success": True, "data": data})
 
 
 def wrap_error(message: str) -> Dict[str, Any]:
