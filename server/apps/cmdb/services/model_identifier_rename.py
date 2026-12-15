@@ -13,6 +13,8 @@ subordinate 关联边的 classification_model_asst_id，以及 model_association
 
 import os
 
+from django.apps import apps
+from django.db import transaction
 from falkordb import FalkorDB
 
 from apps.core.logger import cmdb_logger as logger
@@ -99,10 +101,72 @@ def _apply_model(graph, old: str, new: str) -> None:
     )
 
 
+_SQL_MODEL_ID_COLUMNS = ("model_id", "cmdb_model_id")
+
+
+def _sql_targets():
+    """cmdb 下所有带 model_id/cmdb_model_id 字段的 ORM 模型（如 cmdb_field_group）。"""
+    targets = []
+    for model in apps.get_app_config("cmdb").get_models():
+        field_names = {field.name for field in model._meta.concrete_fields}
+        columns = [name for name in _SQL_MODEL_ID_COLUMNS if name in field_names]
+        if columns:
+            targets.append((model, columns))
+    return targets
+
+
+def _sql_plan_counts() -> dict:
+    counts = {}
+    old_ids = list(MODEL_RENAMES.keys())
+    for model, columns in _sql_targets():
+        for column in columns:
+            n = model.objects.filter(**{f"{column}__in": old_ids}).count()
+            if n:
+                counts[f"{model._meta.db_table}.{column}"] = n
+    return counts
+
+
+def _apply_sql() -> None:
+    with transaction.atomic():
+        for model, columns in _sql_targets():
+            for column in columns:
+                for old, new in MODEL_RENAMES.items():
+                    model.objects.filter(**{column: old}).update(**{column: new})
+
+
+def _repair_state_qs():
+    from apps.cmdb.models.repair_state import CmdbRepairState
+
+    return CmdbRepairState
+
+
+def _repair_state_count() -> int:
+    model = _repair_state_qs()
+    qs = model.objects.none()
+    for old in MODEL_RENAMES:
+        qs = qs | model.objects.filter(stage__contains=old)
+    return qs.count()
+
+
+def _apply_repair_state() -> None:
+    model = _repair_state_qs()
+    with transaction.atomic():
+        for old, new in MODEL_RENAMES.items():
+            for row in model.objects.filter(stage__contains=old):
+                new_stage = row.stage.replace(old, new)
+                if model.objects.filter(stage=new_stage).exclude(pk=row.pk).exists():
+                    row.delete()
+                    continue
+                row.stage = new_stage
+                row.save(update_fields=["stage"])
+
+
 def rename_builtin_identifiers(apply: bool = False) -> dict:
     """执行（或仅评估）内置标识符拼写纠正。apply=False 时只返回影响面计数。"""
     graph = _graph()
     counts = _plan_counts(graph)
+    counts["sql"] = _sql_plan_counts()
+    counts["repair_state"] = _repair_state_count()
     logger.info("[cmdb-rename-identifiers] apply=%s counts=%s", apply, counts)
     if not apply:
         return {"applied": False, "counts": counts}
@@ -111,6 +175,8 @@ def rename_builtin_identifiers(apply: bool = False) -> dict:
         _apply_classification(graph, old, new)
     for old, new in MODEL_RENAMES.items():
         _apply_model(graph, old, new)
+    _apply_sql()
+    _apply_repair_state()
 
     logger.info("[cmdb-rename-identifiers] 完成标识符迁移")
     return {"applied": True, "counts": counts}
