@@ -43,9 +43,18 @@ export interface PackedNodePosition {
   layer: LayerKey;
 }
 
+// 单带纵向最大行数：超过则增加列数（内容变宽、可横向平移），避免整张图过高。
+export const MAX_ROWS_PER_BAND = 16;
+
 export function columnsForLaneWidth(laneWidth: number): number {
   const usable = Math.max(laneWidth - 32, COL_STRIDE);
   return Math.max(1, Math.floor(usable / COL_STRIDE));
+}
+
+/** 根据最大带节点数计算列数，保证单带行数不超过 MAX_ROWS_PER_BAND。 */
+export function columnsForMaxBand(baseColumns: number, maxBandSize: number): number {
+  const needed = Math.ceil(Math.max(maxBandSize, 1) / MAX_ROWS_PER_BAND);
+  return Math.max(1, baseColumns, needed);
 }
 
 export function packLayeredNodes(params: {
@@ -53,9 +62,10 @@ export function packLayeredNodes(params: {
   laneWidth: number;
   peerLaneCounts?: Partial<Record<LayerKey, number[]>>;
   bandKeys?: LayerKey[];
+  columns?: number;
 }): { positions: PackedNodePosition[]; bands: LayerBand[] } {
   const bandKeys = params.bandKeys && params.bandKeys.length ? params.bandKeys : [...LAYER_KEYS];
-  const columns = columnsForLaneWidth(params.laneWidth);
+  const columns = params.columns && params.columns > 0 ? params.columns : columnsForLaneWidth(params.laneWidth);
   const gridWidth = Math.max(0, columns - 1) * COL_STRIDE;
   const positions: PackedNodePosition[] = [];
   const bands: LayerBand[] = [];

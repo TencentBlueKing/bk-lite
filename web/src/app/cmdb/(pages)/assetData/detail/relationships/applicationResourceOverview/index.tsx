@@ -46,6 +46,7 @@ import {
   LAYER_TITLE_KEYS,
   ROW_STRIDE,
   columnsForLaneWidth,
+  columnsForMaxBand,
   packLayeredNodes,
   resolveBandIndex,
   type LayerBand,
@@ -601,7 +602,8 @@ function buildLayeredGraphData(params: {
     byLayer.set(layer, list);
   });
 
-  const columns = columnsForLaneWidth(laneWidth);
+  const maxBandSize = activeBandKeys.reduce((max, key) => Math.max(max, (byLayer.get(key) || []).length), 1);
+  const columns = columnsForMaxBand(columnsForLaneWidth(laneWidth), maxBandSize);
   const peerLaneCounts = Object.fromEntries(activeBandKeys.map((key) => {
     const members = byLayer.get(key) || [];
     const centeredRoot = key === 'root' && members.length <= 1;
@@ -619,6 +621,7 @@ function buildLayeredGraphData(params: {
     laneWidth,
     peerLaneCounts,
     bandKeys: activeBandKeys,
+    columns,
   });
   const positionById = new Map(packed.positions.map((item) => [item.id, item]));
 
