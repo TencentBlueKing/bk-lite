@@ -193,6 +193,27 @@ function AdviceAnchors({ links }: { links: ChainAdviceLink[] }) {
   );
 }
 
+function visibleLabel(name: unknown, rawId: unknown) {
+  const text = String(name || '').trim();
+  const raw = String(rawId ?? '').trim();
+  if (!text || text === raw) return '—';
+  return text;
+}
+
+function focusLabel(hop: ChainHop, policyId?: string, alertId?: string) {
+  if (hop.key === 'scan' && policyId) {
+    const policy = (hop.evidence?.policies || []).find((item) => String(item.id) === String(policyId));
+    const name = String(policy?.name || '').trim();
+    return name && name !== String(policy?.id ?? '') ? name : '';
+  }
+  if (hop.key === 'notice' && alertId) {
+    const alert = (hop.evidence?.alerts || []).find((item) => String(item.alert_id) === String(alertId));
+    const title = String(alert?.title || '').trim();
+    return title && title !== String(alertId) ? title : '';
+  }
+  return '';
+}
+
 function alertChannels(alert: Record<string, unknown>) {
   const result = alert.notice_result;
   if (!result || typeof result !== 'object') return [];
@@ -427,7 +448,7 @@ function ChainHopCard({
   const showPlugins = Boolean(pluginText) && pluginText !== conclusion && pluginText !== hop.reason;
   const shortFinding = conclusion.length > 0 && conclusion.length <= SHORT_CONCLUSION && !showReason && !showPlugins;
   const advice = adviceView(hop);
-  const marker = hop.key === 'scan' && policyId ? `#${policyId}` : hop.key === 'notice' && alertId ? `#${alertId}` : '';
+  const marker = focusLabel(hop, policyId, alertId);
   const plate = PLATE_TONE[hop.state] || 'bg-[color-mix(in_srgb,var(--color-primary)_8%,var(--color-bg))]';
   const plateIcon = PLATE_ICON_TONE[hop.state] || 'bg-[color-mix(in_srgb,var(--color-primary)_14%,var(--color-bg))] text-[var(--color-primary)]';
 
@@ -466,7 +487,7 @@ function ChainHopCard({
             {hop.evidence.policies.map((policy) => {
               const linked = policyLinkFor(adviceLinks, policy.id);
               const href = linked ? adviceLinkIsVisible(linked, configMenus) : null;
-              const policyName = String(policy.name || policy.id);
+              const policyName = visibleLabel(policy.name, policy.id);
               const detail = policy.last_scan_detail;
               const reason = linked && String(policy.last_scan_result || '') === 'failed'
                 ? scanReasonText(
@@ -539,12 +560,12 @@ function ChainHopCard({
 function NoticeAlert({ alert }: { alert: Record<string, unknown> }) {
   const { t } = useTranslation();
   const channels = alertChannels(alert);
+  const title = String(alert.title || '').trim();
+  const state = alert.notice_state ? t(`monitor.events.noticeState.${String(alert.notice_state)}`) : '';
+  const heading = [title && title !== String(alert.alert_id ?? '') ? title : '', state].filter(Boolean).join(' · ');
   return (
     <div className="rounded-md bg-[var(--color-fill-1)]/35 px-3 py-1.5 text-[12px] leading-5">
-      <div className="text-[var(--color-text-1)]">
-        #{String(alert.alert_id)}
-        {alert.notice_state ? ` · ${t(`monitor.events.noticeState.${String(alert.notice_state)}`)}` : ''}
-      </div>
+      {heading ? <div className="text-[var(--color-text-1)]">{heading}</div> : null}
       {channels.map((channel, index) => (
         <div key={String(channel.channel_id ?? index)} className="text-[var(--color-text-2)]">
           {String(channel.name || '')} {t(`monitor.events.noticeChannelStatus.${String(channel.status)}`)}
