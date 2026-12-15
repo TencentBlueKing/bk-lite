@@ -15,6 +15,7 @@ interface TargetSourceSelectorProps {
 interface AddTargetHostButtonProps {
   count: number;
   onClick: () => void;
+  sourceHosts?: boolean;
 }
 
 export function TargetSourceSelector({ value, onChange }: TargetSourceSelectorProps) {
@@ -32,7 +33,7 @@ export function TargetSourceSelector({ value, onChange }: TargetSourceSelectorPr
   );
 }
 
-export function AddTargetHostButton({ count, onClick }: AddTargetHostButtonProps) {
+export function AddTargetHostButton({ count, onClick, sourceHosts }: AddTargetHostButtonProps) {
   const { t } = useTranslation();
 
   return (
@@ -43,10 +44,10 @@ export function AddTargetHostButton({ count, onClick }: AddTargetHostButtonProps
         onClick={onClick}
         className={styles.addTargetHostButton}
       >
-        {t('job.addTargetHost')}
+        {t(sourceHosts ? 'job.selectSourceTarget' : 'job.addTargetHost')}
       </Button>
       <span className={styles.addTargetHostMeta}>
-        {t('job.selectedHosts').replace('{count}', String(count))}
+        {t(sourceHosts ? 'job.selectedSources' : 'job.selectedHosts').replace('{count}', String(count))}
       </span>
     </div>
   );

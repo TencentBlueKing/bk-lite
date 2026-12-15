@@ -750,6 +750,28 @@ def test_non_superuser_projection_keeps_empty_node_source_reason_codes(reason_co
     assert json.loads(response.content)["data"]["reason_code"] == reason_code
 
 
+@pytest.mark.parametrize(
+    "reason_code",
+    ["NODE_PAGE_LIMIT_EXCEEDED", "NODE_COUNT_LIMIT_EXCEEDED", "NODE_BYTES_LIMIT_EXCEEDED"],
+)
+def test_non_superuser_projection_keeps_source_limit_reason_and_counts(reason_code):
+    payload = _sensitive_run_payload()
+    payload["reason_code"] = reason_code
+    payload["detail"]["source_pulled"] = 500
+    payload["detail"]["source_reported"] = 1200
+    payload["detail"]["source_secret"] = "10.0.0.8"
+
+    with patch.object(NodeMgmtSyncService, "get_latest_run_payload", return_value=payload):
+        response = _call("latest_run", "GET", _user("auto_collection-View"))
+
+    data = json.loads(response.content)["data"]
+    assert data["reason_code"] == reason_code
+    assert data["detail"]["source_pulled"] == 500
+    assert data["detail"]["source_reported"] == 1200
+    assert "source_secret" not in data["detail"]
+    assert "10.0.0.8" not in json.dumps(data)
+
+
 def test_safe_task_schedule_status_rejects_disabled_and_defaults_degraded():
     payload = _sensitive_task_payload()
     payload["schedule_status"] = "disabled"

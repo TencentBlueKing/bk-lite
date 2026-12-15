@@ -4,8 +4,9 @@ import time
 import pytest
 import yaml
 
+from apps.opspilot.metis.llm.tools.mlops.bindings import prompts_by_tool
 from apps.opspilot.metis.llm.tools.mlops.monitor_store import latest_monitor_metric_query, record_monitor_metric_query
-from apps.opspilot.metis.llm.tools.mlops.predict import get_mlops_serving_prompt, mlops_predict_timeseries, mlops_predict_timeseries_impl, run_bounded
+from apps.opspilot.metis.llm.tools.mlops.predict import mlops_predict_timeseries, mlops_predict_timeseries_impl, run_bounded
 from apps.opspilot.metis.llm.tools.mlops.reshape import choose_frequency, normalize_timestamp, prepare_series
 from apps.opspilot.services.builtin_tools import BUILTIN_MLOPS_TOOL_ID, build_builtin_mlops_tool
 
@@ -124,8 +125,8 @@ def _monitor_payload(series):
 @pytest.fixture
 def names(monkeypatch):
     monkeypatch.setattr(
-        "apps.opspilot.metis.llm.tools.mlops.predict._serving_names",
-        lambda serving_ids: {item: f"serving-{item}" for item in serving_ids},
+        "apps.opspilot.metis.llm.tools.mlops.bindings._serving_names",
+        lambda binding, serving_ids: {item: f"serving-{item}" for item in serving_ids},
     )
 
 
@@ -659,7 +660,7 @@ def test_default_concurrency_is_five():
 
 
 def test_bound_serving_prompt_lists_id_and_name(names):
-    prompt = get_mlops_serving_prompt({"serving_ids": "[7]"})
+    prompt = prompts_by_tool({"serving_ids": "[7]"})["mlops_predict_timeseries"]
     assert "7:serving-7" in prompt
     text = mlops_predict_timeseries.description
     assert "哪台最危险" in text
@@ -691,7 +692,10 @@ def test_negative_builtin_mlops_serving_ids_reach_runtime_config(mocker):
     mocker.patch("apps.opspilot.services.history_service.history_service.process_chat_history", return_value=[])
     mocker.patch("apps.opspilot.services.chat_service.resolve_skill_params", return_value="system")
     mocker.patch("apps.opspilot.services.chat_service.SkillTools.objects.filter", return_value=[])
-    mocker.patch("apps.opspilot.metis.llm.tools.mlops.predict.get_mlops_serving_prompt", return_value="已绑定")
+    mocker.patch(
+        "apps.opspilot.metis.llm.tools.mlops.bindings.prompts_by_tool",
+        return_value={"mlops_predict_timeseries": "已绑定", "mlops_predict_log_clustering": "尚未绑定"},
+    )
     request = {
         "user_message": "hello",
         "chat_history": [],
@@ -727,8 +731,11 @@ def test_builtin_tool_descriptor_exposes_serving_ids():
     data = build_builtin_mlops_tool(Loader())
     assert data["id"] == BUILTIN_MLOPS_TOOL_ID
     assert data["name"] == "mlops"
-    assert any(item["key"] == "serving_ids" for item in data["params"]["kwargs"])
+    kwargs = {item["key"]: item for item in data["params"]["kwargs"]}
+    assert kwargs["serving_ids"]["isRequired"] is False
+    assert kwargs["log_clustering_serving_ids"]["isRequired"] is False
     assert any(item["name"] == "mlops_predict_timeseries" for item in data["tools"])
+    assert any(item["name"] == "mlops_predict_log_clustering" for item in data["tools"])
 
 
 def test_language_files_define_mlops_tool():
@@ -736,3 +743,4 @@ def test_language_files_define_mlops_tool():
         with open(f"apps/opspilot/language/{name}", encoding="utf-8") as handle:
             document = yaml.safe_load(handle)
         assert document["tools"]["mlops"]["tools"]["mlops_predict_timeseries"]["description"]
+        assert document["tools"]["mlops"]["tools"]["mlops_predict_log_clustering"]["description"]

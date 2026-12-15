@@ -45,12 +45,18 @@ import {
   LAYER_LABEL_RAIL_PX,
   LAYER_TITLE_KEYS,
   ROW_STRIDE,
+  columnsForLaneWidth,
   packLayeredNodes,
   resolveBandIndex,
   type LayerBand,
   type LayerKey,
 } from './layerLayout';
 import { resolveLayer, resolveRootNode } from '@/app/cmdb/utils/applicationResourceLayer';
+import {
+  countSameRowPeerLanes,
+  peerLaneIndexByPair,
+  peerLanePoints,
+} from '@/app/cmdb/utils/applicationTopologyPeerLane';
 import {
   centerTopologyNode,
   filterRelationLinks,
@@ -93,17 +99,8 @@ interface RelationshipEdgeData {
   relationshipIds?: string[];
 }
 
-const GROUP_LABELS: Record<string, string> = {
-  application: 'ApplicationResourceOverview.groupApplication',
-  host: 'ApplicationResourceOverview.groupHost',
-  database: 'ApplicationResourceOverview.groupDatabase',
-  middleware: 'ApplicationResourceOverview.groupMiddleware',
-  cache: 'ApplicationResourceOverview.groupCache',
-  message_queue: 'ApplicationResourceOverview.groupMessageQueue',
-  hardware: 'ApplicationResourceOverview.groupHardware',
-  rack_room: 'ApplicationResourceOverview.groupRackRoom',
-  other: 'ApplicationResourceOverview.groupOther',
-};
+const topologyNodeSubtitle = (node: Pick<ApplicationResourceNode, 'model_id' | 'model_name'>) =>
+  `${node.model_id} · ${node.model_name || node.model_id}`;
 
 const COMPACT_NODE = {
   width: 248,
@@ -349,6 +346,18 @@ function buildCompactGraphData(
     edgeGroups.set(pairKey, group);
   });
 
+  const laneIndex = peerLaneIndexByPair(Array.from(edgeGroups.values()).flatMap((group) => {
+    const sourceCenter = resolveGraphNodeCenter(group.visualSourceNode);
+    const targetCenter = resolveGraphNodeCenter(group.visualTargetNode);
+    if (sourceCenter.y !== targetCenter.y) return [];
+    return [{
+      id: `${group.visualSourceCell}__${group.visualTargetCell}`,
+      y: sourceCenter.y,
+      leftX: sourceCenter.x,
+      rightX: targetCenter.x,
+    }];
+  }));
+
   return {
     nodes: graphData.nodes.map((node) => {
       const centerX = node.x + node.width / 2;
@@ -484,11 +493,20 @@ function buildCompactGraphData(
     edges: Array.from(edgeGroups.values()).map((group) => {
       const sourceCenter = resolveGraphNodeCenter(group.visualSourceNode);
       const targetCenter = resolveGraphNodeCenter(group.visualTargetNode);
-      const vertical = sourceCenter.y !== targetCenter.y;
+      const sameRow = sourceCenter.y === targetCenter.y;
+      const vertical = !sameRow;
       const sourceLayerIndex = resolveGraphLayerIndex(group.visualSourceNode, bands);
       const targetLayerIndex = resolveGraphLayerIndex(group.visualTargetNode, bands);
       const farApart = Math.abs(targetCenter.y - sourceCenter.y) > ROW_STRIDE * 2;
       const crossesLayer = Math.abs(targetLayerIndex - sourceLayerIndex) > 1 || farApart;
+      const peerPoints = sameRow
+        ? peerLanePoints({
+          sourceCenter,
+          targetCenter,
+          nodeHeight: COMPACT_NODE.height,
+          laneIndex: laneIndex.get(`${group.visualSourceCell}__${group.visualTargetCell}`) ?? 0,
+        })
+        : null;
       const forwardRelationships = Array.from(group.forwardRelationships);
       const reverseRelationships = Array.from(group.reverseRelationships);
       const hasForward = group.hasForwardEdge;
@@ -506,22 +524,27 @@ function buildCompactGraphData(
           ? [`${reverseRelationships.join(' / ')} ${vertical ? '↑' : '←'}`]
           : []),
       ];
-      const sourcePoint = vertical
-        ? { x: sourceCenter.x, y: sourceCenter.y + COMPACT_NODE.height / 2 }
-        : { x: sourceCenter.x + COMPACT_NODE.width / 2, y: sourceCenter.y };
-      const targetPoint = vertical
-        ? { x: targetCenter.x, y: targetCenter.y - COMPACT_NODE.height / 2 }
-        : { x: targetCenter.x - COMPACT_NODE.width / 2, y: targetCenter.y };
+      const sourcePoint = peerPoints
+        ? peerPoints[0]
+        : { x: sourceCenter.x, y: sourceCenter.y + COMPACT_NODE.height / 2 };
+      const targetPoint = peerPoints
+        ? peerPoints[3]
+        : { x: targetCenter.x, y: targetCenter.y - COMPACT_NODE.height / 2 };
       return {
         ...group.edge,
         source: sourcePoint,
         target: targetPoint,
-        ...(crossesLayer
+        ...(peerPoints
           ? {
-            vertices: buildCrossLayerVertices(sourceCenter, targetCenter, graphData.nodes),
+            vertices: [peerPoints[1], peerPoints[2]],
             connector: { name: 'rounded', args: { radius: 10 } },
           }
-          : { vertices: undefined, connector: { name: 'normal' } }),
+          : crossesLayer
+            ? {
+              vertices: buildCrossLayerVertices(sourceCenter, targetCenter, graphData.nodes),
+              connector: { name: 'rounded', args: { radius: 10 } },
+            }
+            : { vertices: undefined, connector: { name: 'normal' } }),
         attrs: {
           ...group.edge.attrs,
           line: {
@@ -550,10 +573,9 @@ function buildCompactGraphData(
 
 function buildLayeredGraphData(params: {
   topology: ApplicationResourceTopologyData;
-  t: (id: string, defaultMessage?: string, values?: Record<string, string | number>) => string;
   laneWidth: number;
 }) {
-  const { topology, t, laneWidth } = params;
+  const { topology, laneWidth } = params;
   const rootNode = resolveRootNode(topology);
   const orderedNodes = [...topology.nodes].sort(
     (a, b) => a.hop - b.hop || a.name.localeCompare(b.name)
@@ -568,11 +590,23 @@ function buildLayeredGraphData(params: {
     byLayer.set(layer, list);
   });
 
+  const columns = columnsForLaneWidth(laneWidth);
+  const peerLaneCounts = Object.fromEntries(LAYER_KEYS.map((key) => {
+    const members = byLayer.get(key) || [];
+    const centeredRoot = key === 'root' && members.length <= 1;
+    return [key, countSameRowPeerLanes(
+      members.map((node) => node.id),
+      centeredRoot ? 1 : columns,
+      topology.links,
+    )];
+  })) as Partial<Record<LayerKey, number[]>>;
+
   const packed = packLayeredNodes({
     layers: Object.fromEntries(
       LAYER_KEYS.map((key) => [key, (byLayer.get(key) || []).map((node) => ({ id: node.id }))])
     ) as Record<LayerKey, Array<{ id: string }>>,
     laneWidth,
+    peerLaneCounts,
   });
   const positionById = new Map(packed.positions.map((item) => [item.id, item]));
 
@@ -584,7 +618,7 @@ function buildLayeredGraphData(params: {
         id: node.id,
         modelId: node.model_id,
         name: node.name,
-        subtitle: `${node.model_id} · ${t(GROUP_LABELS[node.category] || GROUP_LABELS.other)}`,
+        subtitle: topologyNodeSubtitle(node),
         hop: node.hop,
         status: 'normal' as NetworkTopologyNodeStatus,
         x: packedPosition.x,
@@ -830,11 +864,11 @@ export default function ApplicationResourceOverview({
       id: node.id,
       modelId: node.model_id,
       name: node.name,
-      subtitle: `${node.model_id} · ${t(GROUP_LABELS[node.category] || GROUP_LABELS.other)}`,
+      subtitle: topologyNodeSubtitle(node),
       hop: node.hop,
       status: 'normal',
     }));
-  }, [t, topology]);
+  }, [topology]);
 
   const graphLayout = useMemo(() => {
     if (!topologyNodesForCanvas.length) {
@@ -842,14 +876,13 @@ export default function ApplicationResourceOverview({
     }
     const layered = buildLayeredGraphData({
       topology: topology as ApplicationResourceTopologyData,
-      t,
       laneWidth,
     });
     return {
       graphData: buildCompactGraphData(layered.graphData, layered.bands),
       bands: layered.bands,
     };
-  }, [laneWidth, t, topology, topologyNodesForCanvas]);
+  }, [laneWidth, topology, topologyNodesForCanvas]);
   const graphData = graphLayout.graphData;
   const layerBands = graphLayout.bands;
 

@@ -203,11 +203,11 @@ const BasicInfoForm = forwardRef<BasicInfoFormRef, BasicInfoFormProps>(
           name="schedule"
           rules={[{ required: true, message: t('common.required') }]}
           extra={
-            groupLocked ? (
-              <span className={STRATEGY_HINT_TEXT_CLASS}>
-                检测频率在策略组上设置，这里保持原值。
-              </span>
-            ) : null
+            <span className={STRATEGY_HINT_TEXT_CLASS}>
+              {groupLocked
+                ? '检测频率在策略组上设置，这里保持原值。'
+                : t('monitor.events.scheduleTip')}
+            </span>
           }
         >
           <InputNumber

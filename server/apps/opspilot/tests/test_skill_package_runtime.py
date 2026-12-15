@@ -196,6 +196,66 @@ def test_skill_package_runtime_lists_all_enabled_packages():
     assert "缺少依赖工具" not in prompt
 
 
+def test_skill_catalog_uses_package_id_directory_not_display_name():
+    from apps.opspilot.services.skill_package.runtime import append_matching_skill_packages_to_prompt
+
+    prompt = append_matching_skill_packages_to_prompt(
+        base_prompt="你是运维助手。",
+        skill_packages=[
+            {
+                "name": "cowsay-python",
+                "package_id": "692cc3bd247c4432a05c65e40e591e35",
+                "description": "字符画",
+                "triggers": ["cowsay-python"],
+                "skill_markdown": "调用 say。",
+            }
+        ],
+        user_message="请用 cowsay-python 技能",
+        available_tool_names=set(),
+    )
+
+    assert "/skills/692cc3bd247c4432a05c65e40e591e35/SKILL.md" in prompt
+    assert "/skills/cowsay-python/SKILL.md" not in prompt
+    assert "/skills/<name>/" not in prompt
+
+
+def test_short_package_token_matches_without_full_name():
+    from apps.opspilot.services.skill_package.runtime import select_skill_packages_for_message
+
+    packages = [{"package_id": "slack-gif-creator", "name": "slack-gif-creator", "triggers": ["slack-gif-creator"]}]
+    matched = select_skill_packages_for_message(packages, "用 slack 生成一个转圈的 gif")
+    assert [item["package_id"] for item in matched] == ["slack-gif-creator"]
+    assert select_skill_packages_for_message(packages, "生成一份月报") == []
+
+
+def test_common_four_letter_words_do_not_match_realistic_packages():
+    from apps.opspilot.metis.llm.agent.tool_execution_planner import ToolExecutionPlan, ensure_named_skill_runtime_step
+    from apps.opspilot.services.skill_package.runtime import select_skill_packages_for_message
+
+    packages = [
+        {"package_id": "disk-health-check", "name": "Disk Health Check", "triggers": ["disk-health"]},
+        {"package_id": "user-admin-ops", "name": "User Admin Ops", "triggers": ["user-admin"]},
+        {"package_id": "host-port-scan", "name": "Host Port Scan", "triggers": ["host-port"]},
+        {"package_id": "file-data-sync", "name": "File Data Sync", "triggers": ["file-sync"]},
+    ]
+    for message in (
+        "the disk is full and the user cannot open this file",
+        "check the host port and list the data",
+        "what time is it on this host",
+        "please read the file and show the path",
+    ):
+        assert select_skill_packages_for_message(packages, message) == []
+    slack = [{"package_id": "slack-gif-creator", "name": "slack-gif-creator", "triggers": ["slack-gif-creator"]}]
+    assert select_skill_packages_for_message(packages, "用 slack 生成一个转圈的 gif") == []
+    assert select_skill_packages_for_message(packages + slack, "用 slack 生成一个转圈的 gif")[0]["package_id"] == "slack-gif-creator"
+    plan = ensure_named_skill_runtime_step(
+        ToolExecutionPlan(goal="看磁盘", steps=[]),
+        skill_packages=packages,
+        user_message="the disk is full and the user cannot open this file",
+    )
+    assert plan.steps == []
+
+
 def test_skill_package_runtime_marks_missing_required_tools():
     from apps.opspilot.services.skill_package.runtime import append_matching_skill_packages_to_prompt
 

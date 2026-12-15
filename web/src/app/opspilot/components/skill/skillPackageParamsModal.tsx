@@ -15,6 +15,11 @@ const { TextArea } = Input;
 
 const isFilled = (item?: SkillPackageParam) => Boolean(item?.key && String(item.value || '').trim());
 
+const declaredDefault = (decl?: SkillPackageVariableDecl | null) => {
+  if (!decl || decl.default == null) return '';
+  return String(decl.default);
+};
+
 export const resolveDeclType = (decl?: SkillPackageVariableDecl | null): SkillPackageParam['type'] => {
   const declaredType = String(decl?.type || '').trim().toLowerCase();
   if (declaredType === 'password' || declaredType === 'textarea' || declaredType === 'text') {
@@ -119,7 +124,7 @@ export const mergeDeclaredParams = (
     const paramType = resolveDeclType(decl);
     merged.push({
       key: name,
-      value: current?.value || '',
+      value: current ? String(current.value ?? '') : declaredDefault(decl),
       type: paramType,
       multiline: paramType === 'textarea',
     });

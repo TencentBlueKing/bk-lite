@@ -418,7 +418,7 @@ const SelectInstance = forwardRef<RelationInstanceRef, SelectInstanceProps>(
                 pagination={pagination}
                 loading={tableLoading}
                 rowKey="inst_uuid"
-                scroll={{ x: 840, y: 'calc(100vh - 440px)' }}
+                scroll={{ x: 840, y: 'calc(100vh - 421px)' }}
                 onChange={handleTableChange}
               />
             </Spin>

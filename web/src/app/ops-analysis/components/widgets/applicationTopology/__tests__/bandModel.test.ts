@@ -1,12 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { ALERT_LEVEL_COLORS } from '@/constants/observabilityChart';
 import {
+  applicationTopologyProcessOverflow,
   applicationTopologyToneColor,
   APPLICATION_TOPOLOGY_LAYOUT,
+  APPLICATION_TOPOLOGY_NODE,
   buildApplicationTopologyLayout,
   formatAlertBadge,
   resolveApplicationTopologyHover,
   resolveApplicationTopologyTone,
+  visibleApplicationTopologyProcesses,
 } from '../bandModel';
 
 const CENTER = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
@@ -94,6 +97,7 @@ describe('application topology bands', () => {
     expect(layout.bands.find((band) => band.key === 'service')?.empty).toBe(true);
     expect(layout.bands.find((band) => band.key === 'infrastructure')?.empty).toBe(true);
     expect(byId[CENTER].layer).toBe('root');
+    expect(byId[CENTER].modelName).toBe('system');
     expect(byId[CENTER].tone).toBe('critical');
     expect(byId[CENTER].badge).toBe('3');
     expect(byId[HOST].layer).toBe('host');
@@ -103,6 +107,82 @@ describe('application topology bands', () => {
     expect(byId[CACHE].tone).toBe('normal');
     expect(byId[HIDDEN]).toBeUndefined();
     expect(layout.edges.map((edge) => edge.id)).toEqual(['a', 'b']);
+  });
+
+  it('grows only hosts that have monitor processes and starts edges at the new bottom', () => {
+    const layout = buildApplicationTopologyLayout({
+      centerId: CENTER,
+      laneWidth: 900,
+      nodes: [
+        {
+          id: CENTER,
+          name: '系统甲',
+          model_id: 'system',
+          app_topo_layer: 'system',
+        },
+        {
+          id: HOST,
+          name: 'host-01',
+          model_id: 'host',
+          app_topo_layer: 'host',
+          processes: [{ id: 'proc-java', name: 'java', alert_count: 1, max_level: 'critical' }],
+          process_overflow: 2,
+        },
+        {
+          id: CACHE,
+          name: 'redis-01',
+          model_id: 'redis',
+          app_topo_layer: 'appService',
+        },
+      ],
+      links: [{ id: 'down', source: HOST, target: CACHE }],
+    });
+    const byId = Object.fromEntries(layout.nodes.map((node) => [node.id, node]));
+    expect(byId[HOST].boxHeight).toBe(APPLICATION_TOPOLOGY_NODE.height + 28);
+    expect(byId[CACHE].boxHeight).toBe(APPLICATION_TOPOLOGY_NODE.height);
+    expect(byId[CENTER].boxHeight).toBe(APPLICATION_TOPOLOGY_NODE.height);
+    const edge = layout.edges.find((item) => item.id === 'down');
+    expect(edge?.points[0]?.y).toBe(byId[HOST].y + byId[HOST].boxHeight);
+  });
+
+  it('keeps the last slot for +N when more than 12 processes arrive', () => {
+    const processes = Array.from({ length: 12 }, (_, index) => ({
+      id: `p${index}`,
+      name: `p${index}`,
+      alert_count: 0,
+      max_level: null,
+    }));
+    expect(visibleApplicationTopologyProcesses(processes, 2)).toHaveLength(11);
+    expect(applicationTopologyProcessOverflow(processes, 2)).toBe(3);
+    expect(visibleApplicationTopologyProcesses(processes, 0)).toHaveLength(12);
+    expect(applicationTopologyProcessOverflow(processes.slice(0, 11), 3)).toBe(3);
+  });
+
+  it('keeps catalog model display names on band nodes', () => {
+    const layout = buildApplicationTopologyLayout({
+      centerId: CENTER,
+      laneWidth: 900,
+      nodes: [
+        {
+          id: CENTER,
+          name: 'app',
+          model_id: 'system',
+          model_name: '应用系统',
+          app_topo_layer: 'system',
+        },
+        {
+          id: HOST,
+          name: 'ops-portal',
+          model_id: 'application',
+          model_name: '应用',
+          app_topo_layer: 'service',
+        },
+      ],
+      links: [],
+    });
+    const byId = Object.fromEntries(layout.nodes.map((node) => [node.id, node]));
+    expect(byId[CENTER].modelName).toBe('应用系统');
+    expect(byId[HOST].modelName).toBe('应用');
   });
 
   it('labels associations and bends edges that skip a layer', () => {
@@ -126,6 +206,53 @@ describe('application topology bands', () => {
     expect(host && service ? host.top - (service.top + service.height) : 0).toBe(
       APPLICATION_TOPOLOGY_LAYOUT.layerGap,
     );
+  });
+
+  it('folds same-row relations under the cards', () => {
+    const nodes = [
+      { id: 'app', name: '应用', model_id: 'application', app_topo_layer: 'service' as const },
+      { id: 'kafka', name: 'kafka', model_id: 'kafka', app_topo_layer: 'appService' as const },
+      { id: 'mon', name: 'mon', model_id: 'mongodb', app_topo_layer: 'appService' as const },
+      { id: 'mongo', name: 'mongo', model_id: 'mongodb', app_topo_layer: 'appService' as const },
+    ];
+    const layout = buildApplicationTopologyLayout({
+      centerId: 'app',
+      laneWidth: 1200,
+      nodes,
+      links: [
+        { id: 'k-m', source: 'kafka', target: 'mon', asst_id: 'connect' },
+        { id: 'k-g', source: 'kafka', target: 'mongo', asst_id: 'connect' },
+      ],
+    });
+    const byId = Object.fromEntries(layout.nodes.map((node) => [node.id, node]));
+    expect(byId.kafka.y).toBe(byId.mon.y);
+    expect(byId.mon.y).toBe(byId.mongo.y);
+    const bottom = byId.kafka.y + APPLICATION_TOPOLOGY_NODE.height;
+    const near = layout.edges.find((edge) => edge.id === 'k-m');
+    const far = layout.edges.find((edge) => edge.id === 'k-g');
+    expect(near?.label).toBe('connect →');
+    expect(far?.label).toBe('connect →');
+    [near, far].forEach((edge) => {
+      expect(edge?.points).toHaveLength(4);
+      expect(edge?.points[0].y).toBe(bottom);
+      expect(edge?.points[3].y).toBe(bottom);
+      expect(edge?.points[1].y).toBeGreaterThan(bottom);
+      expect(edge?.points[2].y).toBe(edge?.points[1].y);
+      expect(edge?.points[0].x).toBe(edge?.points[1].x);
+      expect(edge?.points[3].x).toBe(edge?.points[2].x);
+    });
+    expect(far && near ? far.points[1].y : 0).toBeGreaterThan(near?.points[1].y || 0);
+    expect(far?.points[1].x).toBeLessThan(byId.mon.x);
+    expect(far?.points[2].x).toBeGreaterThan(byId.mon.x + APPLICATION_TOPOLOGY_NODE.width);
+    const plain = buildApplicationTopologyLayout({
+      centerId: 'app',
+      laneWidth: 1200,
+      nodes,
+      links: [],
+    });
+    const peerBand = layout.bands.find((band) => band.key === 'appService');
+    const plainBand = plain.bands.find((band) => band.key === 'appService');
+    expect(peerBand && plainBand ? peerBand.height : 0).toBeGreaterThan(plainBand?.height || 0);
   });
 });
 

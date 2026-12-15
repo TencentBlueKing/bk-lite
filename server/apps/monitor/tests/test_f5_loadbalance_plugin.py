@@ -375,5 +375,7 @@ def test_loadbalance_dashboard_exists_and_registered():
 # --------------------------------------------------------------------------- #
 @pytest.mark.unit
 def test_passwords_use_template_vars_not_plaintext(toml_text):
-    for field in ("auth_password", "priv_password"):
-        assert f'{field} = "{{{{ {field} }}}}"' in toml_text, f"{field} must be templated"
+    assert 'auth_password = "${AUTH_PASSWORD__{{ config_id }}}"' in toml_text
+    assert 'priv_password = "${PRIV_PASSWORD__{{ config_id }}}"' in toml_text
+    assert '{{ auth_password }}' not in toml_text
+    assert '{{ priv_password }}' not in toml_text

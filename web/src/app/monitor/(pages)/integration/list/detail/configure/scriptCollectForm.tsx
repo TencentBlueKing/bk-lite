@@ -2,11 +2,17 @@
 
 import React from 'react';
 import { Alert, Button, Form, Input, InputNumber, Modal, Segmented, Select, Tabs, Tag } from 'antd';
+import FieldGuideTip from '@/components/field-guide-tip';
+import {
+  collectionHintText,
+  resolveCollectionFieldHint
+} from '@/app/monitor/hooks/integration/collectionFieldHints';
 import type { FormInstance } from 'antd';
 import { useTranslation } from '@/utils/i18n';
 import CodeEditor from '@/components/code-editor';
 import {
   SCRIPT_MIN_INTERVAL_SECONDS,
+  SCRIPT_MISSING_INTERVAL_SECONDS,
   parseScriptDurationSeconds
 } from './scriptCollectTimeout';
 import {
@@ -236,6 +242,32 @@ export const ScriptIntervalField: React.FC<{
   const { t } = useTranslation();
   const intervalLocked =
     mode === 'edit' && intervalField?.editable === false;
+  const intervalHint = collectionHintText(
+    resolveCollectionFieldHint(
+      'interval',
+      {
+        guideShort: intervalField?.guide_short,
+        tooltip: intervalField?.tooltip,
+        description: intervalField?.description
+      },
+      {
+        intervalIntro: t(
+          'monitor.integrations.intervalEmptyIntro',
+          '监控数据的采集时间间隔，单位为秒。'
+        ),
+        intervalSupplement: t(
+          'monitor.integrations.intervalRelationSupplement',
+          '指标采集的时间间隔。建议不大于告警策略的汇聚周期，否则单个汇聚窗口内的样本可能不足。该参数与告警策略的检测频率相互独立。'
+        ),
+        timeoutSupplement: '',
+        nodeHint: ''
+      }
+    )
+  );
+  const timeoutHint = t(
+    'monitor.integrations.scriptTimeoutFollowsInterval',
+    '脚本超时 = 采集间隔 − 1 秒'
+  );
 
   return (
     <div className="mb-3 inline-block" style={{ width: SCRIPT_INTERVAL_WIDTH }}>
@@ -243,7 +275,15 @@ export const ScriptIntervalField: React.FC<{
         className="mb-0"
         name="interval"
         required
-        label={intervalField?.label || t('monitor.integrations.interval', '采集间隔')}
+        label={
+          <span className="inline-flex items-center">
+            {intervalField?.label || t('monitor.integrations.interval', '采集间隔')}
+            <FieldGuideTip
+              title={t('monitor.integrations.fieldGuideTip', '填写说明')}
+              short={[intervalHint, timeoutHint].filter(Boolean).join('\n')}
+            />
+          </span>
+        }
         rules={[
           { required: true, message: t('common.required') },
           {
@@ -256,14 +296,14 @@ export const ScriptIntervalField: React.FC<{
                 throw new Error(
                   t(
                     'monitor.integrations.intervalMin60',
-                    '采集间隔不能小于 60 秒'
+                    '采集间隔不能小于 10 秒'
                   )
                 );
               }
             }
           }
         ]}
-        initialValue={intervalField?.default_value ?? SCRIPT_MIN_INTERVAL_SECONDS}
+        initialValue={intervalField?.default_value ?? SCRIPT_MISSING_INTERVAL_SECONDS}
       >
         <InputNumber
           min={SCRIPT_MIN_INTERVAL_SECONDS}
@@ -278,12 +318,6 @@ export const ScriptIntervalField: React.FC<{
           style={{ width: SCRIPT_INTERVAL_WIDTH }}
         />
       </Form.Item>
-      <div className="mt-1 text-[12px] leading-[18px] text-[var(--color-text-3)]">
-        {t(
-          'monitor.integrations.scriptTimeoutFollowsInterval',
-          '脚本超时 = 采集间隔 − 1 秒'
-        )}
-      </div>
     </div>
   );
 };

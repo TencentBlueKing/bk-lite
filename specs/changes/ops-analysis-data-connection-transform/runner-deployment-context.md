@@ -1,51 +1,13 @@
-# 运营分析 Transform Runner 部署上下文
+# 运营分析转换执行上下文
 
-运营分析新增独立服务 `ops-analysis-transform-runner`，用于执行 REST/Excel 数据源的 Python 转换脚本。具体流水线和部署方式由运维按现有规范处理。
+独立服务 `ops-analysis-transform-runner` 已从产品路径移除。REST/Excel 转换不再有 URL、Token、8 秒 HTTP 超时，也不再占用额外端口、密钥或磁盘卷。
 
-关联变更：[`c24c1345`](https://github.com/hongxixixi/bk-lite/commit/c24c1345a734c4fb598b43941c0eb5515dd2d77d)
+当前边界：
 
-## 构建信息
+- 执行位置：Server 请求进程，以及既有的 Excel 物化 Celery Worker。
+- 数据：当次已经取到的行，写入系统临时目录中的临时 SQLite 表 `rows`，跑完即删。
+- 语句：一条以 `SELECT` 或 `WITH` 开头的只读查询，超时 5 秒。
+- 拒绝：写入、ATTACH、加载扩展、读写服务器文件。查询拿不到业务库凭据或 REST Header。
+- 配置形状：`transform_config = {enabled, query}`。旧的已启用 Python（`script` 非空且没有可用 `query`）在 REST 运行时失败，并提示改为查询。
 
-- 构建上下文：`agents/ops-analysis-transform-runner`
-- Dockerfile：`agents/ops-analysis-transform-runner/support-files/Dockerfile`
-- 内部端口：`8099`
-
-## 环境变量
-
-配置示例（示例 Token 不可用于生产）：
-
-```env
-# Runner
-TRANSFORM_RUNNER_TOKEN=example-only-change-me
-TRANSFORM_ORG_CONCURRENCY=3
-TRANSFORM_TIMEOUT_SECONDS=5
-TRANSFORM_MAX_PAYLOAD_BYTES=8388608
-
-# Server API 和默认 Celery Worker
-TRANSFORM_RUNNER_URL=http://ops-analysis-transform-runner:8099
-TRANSFORM_RUNNER_TOKEN=example-only-change-me
-TRANSFORM_RUNNER_TIMEOUT=8
-```
-
-- `TRANSFORM_RUNNER_TOKEN`：服务认证密钥，由 Secret 管理，Runner、Server API 和默认 Celery Worker 使用同一个值；
-- `TRANSFORM_ORG_CONCURRENCY`：单个组织最多同时执行 3 个转换任务；
-- `TRANSFORM_TIMEOUT_SECONDS`：脚本最多执行 5 秒；
-- `TRANSFORM_MAX_PAYLOAD_BYTES`：输入、输出分别最多 8 MiB；
-- `TRANSFORM_RUNNER_URL`：Runner 的内部访问地址；
-- `TRANSFORM_RUNNER_TIMEOUT`：Server/Celery 调用 Runner 最多等待 8 秒。
-
-## 部署约束
-
-- 固定单副本、单 Uvicorn Worker，不得水平扩容；
-- 不开放公网或宿主机端口，只允许 Server API 和默认 Celery Worker 通过内部网络访问 `8099`；
-- Runner 禁止访问公网和业务网络，不注入数据库、REST Headers 等业务凭据；
-- 非 root、只读根目录、禁止权限提升并删除全部 Linux capabilities；
-- 限制为 `1 CPU`、`512 MiB` 内存、`128 PID`，`/tmp` 使用 `64 MiB` tmpfs；
-- Runner 不参与 Server `batch_init`，不可用时不能阻断 Server 启动。
-
-## 部署确认
-
-- `GET /healthz` 返回 `status=ok`、`auth_configured=true`、`org_concurrency=3`；
-- Server API 和默认 Celery Worker 均能通过内部服务名访问 Runner；
-- 正确 Token 可以调用转换接口，缺少或错误 Token 时返回 401；
-- Runner 无公网、业务网络出站能力，外部无法访问其 `8099` 端口。
+不要再部署 Runner，也不要在 `server/envs/.env.example` 中恢复 `TRANSFORM_RUNNER_*`。

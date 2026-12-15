@@ -8,18 +8,16 @@ from pathlib import Path
 
 from langchain_core.messages import AIMessage, ToolMessage
 
-from apps.opspilot.metis.llm.agent.tool_execution_planner import (
-    GENERATE_ATTACHMENT_FILE_TOOL_NAME,
-    is_pod_restart_reason_query,
-    looks_like_attachment_file_task,
-)
+from apps.opspilot.metis.llm.agent.tool_execution_planner import is_pod_restart_reason_query
 from apps.opspilot.metis.llm.chain.entity import HIDE_PLANNED_STEP_TEXT_KEY, PLANNED_FINAL_TEXT_KEY
 from apps.opspilot.metis.llm.common.tool_failure import is_tool_result_failure
+from apps.opspilot.metis.llm.tools.resident_builtins import lightweight_invoke_names
 from apps.opspilot.services.conversation_skill_package import PREPARE_CONVERSATION_SKILL_PACKAGE_TOOL, skill_package_request_needs_planner
-from apps.opspilot.services.ppt_master_runtime import PPT_AUTHORING_MIN_MODEL_CALLS, execution_guidance, is_ppt_master_package
+from apps.opspilot.services.ppt_master_runtime import execution_guidance, is_ppt_master_package
+from apps.opspilot.services.skill_package.materializer import skill_dir_name
 
-# HITL/选择卡、常驻附件和技能包成稿会进目录，但不算业务工具：无业务工具的寒暄仍走轻量直答。
-_LIGHTWEIGHT_NON_BUSINESS_TOOL_NAMES = frozenset({"request_user_choice", "generate_attachment_file", PREPARE_CONVERSATION_SKILL_PACKAGE_TOOL})
+# HITL/选择卡、常驻内置和技能包成稿会进目录，但不算业务工具：无业务工具的寒暄仍走轻量直答。
+_LIGHTWEIGHT_NON_BUSINESS_TOOL_NAMES = frozenset({"request_user_choice", PREPARE_CONVERSATION_SKILL_PACKAGE_TOOL}) | lightweight_invoke_names()
 
 # 步间正文上限。结构化关键字段单独保留，避免被正文或 400 字切片切掉。
 _STEP_SUMMARY_MAX_CHARS = 1200
@@ -106,13 +104,6 @@ class DeepAgentAssemblyMixin:
     def _catalog_has_business_tools(tools) -> bool:
         """目录里是否有会打断轻量直答的业务工具。HITL/选择卡和常驻附件不算。"""
         return bool(DeepAgentAssemblyMixin._business_tool_names(tools))
-
-    @staticmethod
-    def _attachment_request_needs_planner(tools, user_message: str, conversation_messages=None) -> bool:
-        """常驻附件不算业务工具，但用户本轮要生成或改写文件时必须进入规划，不能轻量直答。"""
-        if not looks_like_attachment_file_task(user_message, conversation_messages=conversation_messages):
-            return False
-        return any(getattr(tool, "name", "") == GENERATE_ATTACHMENT_FILE_TOOL_NAME for tool in (tools or []))
 
     @staticmethod
     def _skill_package_request_needs_planner(tools, user_message: str, conversation_messages=None) -> bool:
@@ -238,6 +229,9 @@ class DeepAgentAssemblyMixin:
                 ai_text = str(getattr(message, "content", "") or "").strip()
                 if ai_text:
                     break
+        unapplied = cls._unapplied_dashboard_reply(messages)
+        if unapplied and ai_text and cls._claims_dashboard_applied(ai_text):
+            ai_text = unapplied
         carry_over = cls._step_structured_carry_over(messages)
         if ai_text and not cls._looks_like_evidence_note(ai_text) and not cls._looks_like_step_investigation_dump(ai_text):
             return cls._join_step_summary(ai_text[:1200], carry_over)
@@ -564,8 +558,41 @@ class DeepAgentAssemblyMixin:
         elif stubs:
             chosen = stubs[-1]
         if chosen is not None:
+            unapplied = cls._unapplied_dashboard_reply(messages)
+            text = str(getattr(chosen, "content", "") or "")
+            if unapplied and cls._claims_dashboard_applied(text):
+                chosen = chosen.model_copy(update={"content": unapplied})
             visible.append(chosen)
         return visible
+
+    _DASHBOARD_APPLY_TOOL = "prepare_dashboard_proposal"
+    _FALSE_DASHBOARD_APPLY_RE = re.compile(r"已提交|已写入|已经写入|已经分组|已分组")
+    _HONEST_DASHBOARD_MISS_RE = re.compile(r"未写入|没有写入|未能写入|没有改动")
+    _UNAPPLIED_DASHBOARD_REPLY = "方案没有写入画布，当前仪表盘没有改动。"
+
+    @classmethod
+    def _claims_dashboard_applied(cls, text: str) -> bool:
+        body = text or ""
+        return bool(cls._FALSE_DASHBOARD_APPLY_RE.search(body)) and not bool(cls._HONEST_DASHBOARD_MISS_RE.search(body))
+
+    @classmethod
+    def _unapplied_dashboard_reply(cls, messages) -> str:
+        """最后一次仪表盘方案没有写入时，返回给用户的那一句。后来有一次写入成功则没有。"""
+        reply = ""
+        for message in messages or []:
+            if not isinstance(message, ToolMessage) or str(getattr(message, "name", "") or "") != cls._DASHBOARD_APPLY_TOOL:
+                continue
+            payload = cls._parse_tool_result_payload(getattr(message, "content", None))
+            if not isinstance(payload, dict):
+                continue
+            data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
+            applied = payload.get("success") is True and data.get("ok") is True and isinstance(data.get("pageAction"), dict)
+            if applied:
+                reply = ""
+                continue
+            if payload.get("success") is False or payload.get("error") or data.get("ok") is False:
+                reply = cls._UNAPPLIED_DASHBOARD_REPLY
+        return reply
 
     @staticmethod
     def _set_hide_planned_step_text(graph_request, hidden: bool) -> None:
@@ -599,8 +626,8 @@ class DeepAgentAssemblyMixin:
 
     @staticmethod
     def _skill_package_script_lines(package: dict) -> list[str]:
-        pkg_id = str(package.get("package_id") or package.get("name") or "").strip()
-        if not pkg_id:
+        pkg_id = skill_dir_name(package)
+        if pkg_id == "skill" and not (package.get("package_id") or package.get("name")):
             return []
         extracted = package.get("extracted_root")
         scripts_dir = None
@@ -608,12 +635,36 @@ class DeepAgentAssemblyMixin:
             scripts_dir = extracted / "scripts"
         elif extracted:
             scripts_dir = Path(str(extracted)) / "scripts"
-        names: list[str] = []
-        if scripts_dir is not None and scripts_dir.is_dir():
-            names = sorted(path.name for path in scripts_dir.glob("*.py") if path.is_file() and not path.name.startswith("_"))
-        if not names:
-            return [f"- python3 /skills/{pkg_id}/scripts/<脚本>.py"]
-        return [f"- python3 /skills/{pkg_id}/scripts/{name}" for name in names]
+        if scripts_dir is not None and scripts_dir.parent.is_dir():
+            names = []
+            if scripts_dir.is_dir():
+                names = sorted(
+                    path.name
+                    for path in scripts_dir.glob("*.py")
+                    if path.is_file() and path.name != "bklite_entry.py" and not path.name.startswith("_")
+                )
+            entry = scripts_dir / "bklite_entry.py"
+            if entry.is_file():
+                if len(names) > 1:
+                    return [f"- python3 /skills/{pkg_id}/scripts/bklite_entry.py {name}" for name in names]
+                return [f"- python3 /skills/{pkg_id}/scripts/bklite_entry.py"]
+            if names:
+                return [f"- python3 /skills/{pkg_id}/scripts/{name}" for name in names]
+            return []
+        return [f"- python3 /skills/{pkg_id}/scripts/<脚本>.py"]
+
+    @staticmethod
+    def _authored_readable_skill_ids(packages) -> set[str]:
+        ids = set()
+        for package in packages or []:
+            if not isinstance(package, dict):
+                continue
+            if str(package.get("source_type") or "") not in {"conversation", "github"}:
+                continue
+            pkg_id = str(package.get("package_id") or "").strip()
+            if pkg_id:
+                ids.add(pkg_id)
+        return ids
 
     @staticmethod
     def _skill_only_step_guidance(packages: list | None = None, *, ppt_workspace: str = "") -> str:
@@ -623,13 +674,27 @@ class DeepAgentAssemblyMixin:
         for package in packages or []:
             if not isinstance(package, dict):
                 continue
-            if is_ppt_master_package(package):
+            if is_ppt_master_package(package) and str(ppt_workspace or "").strip():
                 ppt_note = execution_guidance(ppt_workspace)
                 continue
             package_hints.extend(DeepAgentAssemblyMixin._skill_package_script_lines(package))
         if ppt_note and not package_hints:
             return ppt_note
+        authored = [
+            package
+            for package in packages or []
+            if isinstance(package, dict)
+            and not is_ppt_master_package(package)
+            and str(package.get("source_type") or "") in {"conversation", "github"}
+        ]
+        authored_only = bool(authored) and len(authored) == len(
+            [package for package in packages or [] if isinstance(package, dict) and not is_ppt_master_package(package)]
+        )
+        if authored_only and not package_hints:
+            return "【技能包执行】这份没有脚本。先 read_file 正文和 references 下的文件，按正文做。不要发明 scripts 路径。"
         hint_lines = "\n".join(package_hints) if package_hints else "- python3 /skills/<包名>/scripts/<脚本>.py"
+        if authored_only:
+            return "【技能包执行】先 read_file 正文。有 references 时先读引用，再只执行下面的入口。\n可用脚本：\n" + hint_lines
         prefix = f"{ppt_note}\n" if ppt_note else ""
         return prefix + (
             "【技能包执行】连接参数已由平台注入，禁止 echo/$VAR/env/python -c 探测。"
@@ -686,6 +751,7 @@ class DeepAgentAssemblyMixin:
             "禁止输出「事件描述」「事件总结」「涉及对象清单」「异常对象名单」「链路分析」「数据分析」「调查结论」「诊断结论」。"
             "禁止改成「日志获取完成」「关键证据确认」这类要点列表。"
             "已知具体 Pod 的重启原因时，以 last_state、previous 日志和定点事件为准，不要把当前轮日志当成上一轮死因。"
+            "工具结果 success 为 false、带 error，或写明未写入时，不要说已经完成、已提交或已写入。"
             f"{cls._K8S_CLOCK_RULES}"
         )
 
@@ -722,6 +788,7 @@ class DeepAgentAssemblyMixin:
             "若步骤里已经写过完整答案，不要重写，最多一两句。"
             "禁止再贴互相矛盾的名单；累计 restart_count 不要写成时间窗次数。"
             "若步骤因缺少必要参数未完成，不要编造 uvx、CLI 或白名单替代方案，一两句请用户补充即可。"
+            "工具结果 success 为 false、带 error，或写明未写入时，不要说已经完成、已提交或已写入。"
         )
 
     @classmethod
@@ -868,6 +935,7 @@ class DeepAgentAssemblyMixin:
         graph_request,
         token_usage_accumulator,
         ppt_authoring: bool = False,
+        readable_skill_ids=None,
     ):
         from apps.opspilot.metis.llm.agent.tool_execution_planner import planned_execution_compact_limits_for_request
         from apps.opspilot.metis.llm.common.token_usage import TokenUsageAccumulator
@@ -875,7 +943,6 @@ class DeepAgentAssemblyMixin:
         from apps.opspilot.metis.llm.middleware.conversation_skill_package import ConversationSkillPackageMiddleware
         from apps.opspilot.metis.llm.middleware.planned_execution_limits import (
             PlannedExecutionLimitMiddleware,
-            resolve_planned_execution_run_model_call_limit,
             resolve_planned_execution_soft_budget_ratio,
             resolve_planned_execution_token_budget,
         )
@@ -902,14 +969,14 @@ class DeepAgentAssemblyMixin:
             include_always_visible=True,
         )
         limit_middleware = PlannedExecutionLimitMiddleware(
-            run_limit=resolve_planned_execution_run_model_call_limit(graph_request),
             token_budget=resolve_planned_execution_token_budget(graph_request),
             soft_budget_ratio=resolve_planned_execution_soft_budget_ratio(graph_request),
             accumulator=(token_usage_accumulator if isinstance(token_usage_accumulator, TokenUsageAccumulator) else None),
         )
-        if ppt_authoring:
-            limit_middleware.run_limit = max(limit_middleware.run_limit, PPT_AUTHORING_MIN_MODEL_CALLS)
-        skill_guard = SkillExecutionGuardMiddleware(enabled=bool(skills_only_plan) and not ppt_authoring)
+        skill_guard = SkillExecutionGuardMiddleware(
+            enabled=bool(skills_only_plan) and not ppt_authoring,
+            readable_skill_ids=readable_skill_ids,
+        )
         isolated_llm = self.get_llm_client(graph_request, disable_stream=True, isolated=True)
         runtime_middleware = [
             *([PptExportFinishMiddleware(graph_request)] if ppt_authoring else []),

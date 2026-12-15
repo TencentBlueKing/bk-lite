@@ -76,6 +76,13 @@ import {
 } from '@/app/node-manager/utils/collectorConfig';
 import { MODULE_OBJECT_QUERY_PARAM } from '@/app/monitor/utils/monitorObjectQuery';
 import { buildCollectNeedUpdateAssetUrl } from '@/app/monitor/utils/collectNeedUpdate';
+import {
+  locatedCollectorDetail,
+  nodeLocateFilters,
+  nodeSearchFields,
+  telegrafFocusName,
+  useNodeListDeepLink
+} from './nodeListDeepLink';
 const { confirm } = Modal;
 
 type TableRowSelection<T extends object = object> =
@@ -95,6 +102,9 @@ const Node = () => {
   const commonContext = useCommon();
   const nodeStateEnum = commonContext?.nodeStateEnum || {};
   const name = searchParams.get('name') || '';
+  const locateNodeId = (searchParams.get('node_id') || '').trim();
+  const locateNodeIp = (searchParams.get('node_ip') || '').trim();
+  const locatePanel = searchParams.get('panel');
   const notDeployed = searchParams.get('not_deployed');
   const packCollectorNames = parseCollectorQueryNames(searchParams.get('collector'));
   const packCollectorNamesRef = useRef(packCollectorNames);
@@ -133,7 +143,11 @@ const Node = () => {
     number | undefined
   >();
   const [activeColumns, setActiveColumns] = useState<ColumnItem[]>([]);
-  const [searchFilters, setSearchFilters] = useState<SearchFilters>({});
+  const [searchFilters, setSearchFilters] = useState<SearchFilters>(() => nodeLocateFilters(locateNodeIp));
+  const searchFieldConfigs = useMemo(
+    () => nodeSearchFields(fieldConfigs, locateNodeIp),
+    [fieldConfigs, locateNodeIp]
+  );
   const [unassignedOnly, setUnassignedOnly] = useState(false);
   const [exporting, setExporting] = useState<boolean>(false);
   const [pagination, setPagination] = useState<Pagination>({
@@ -628,9 +642,12 @@ const Node = () => {
         title: t('node-manager.cloudregion.node.hostedProgram'),
         dataIndex: 'collectors',
         key: 'collectors',
+        width: 220,
         onCell: () => ({
           style: {
-            minWidth: 200
+            minWidth: 160,
+            maxWidth: 280,
+            whiteSpace: 'normal'
           }
         }),
         render: (_: any, record: TableDataItem) => {
@@ -667,6 +684,10 @@ const Node = () => {
               );
             }
           );
+          const dispatchStoppedCount = allCollectors.filter(
+            (collector: { dispatch_stopped?: boolean }) =>
+              collector.dispatch_stopped === true
+          ).length;
           const upgradeableCollectors = listNodeUpgradeableCollectors(record);
           const upgradeableIds = new Set(
             upgradeableCollectors.map((item) => item.componentId)
@@ -710,18 +731,31 @@ const Node = () => {
               );
             })
             .filter(Boolean);
+          const dispatchStoppedTag =
+            dispatchStoppedCount > 0 ? (
+              <Tag
+                key="dispatch-stopped"
+                className="cursor-pointer py-1 px-2"
+                onClick={() => handleCollectorTagClick(record, allCollectors)}
+              >
+                {t('node-manager.cloudregion.node.dispatchStopped')}:{' '}
+                {dispatchStoppedCount}
+              </Tag>
+            ) : null;
           if (
             statusTags.length === 0 &&
             upgradeableTags.length === 0 &&
-            focusTags.length === 0
+            focusTags.length === 0 &&
+            dispatchStoppedTag === null
           ) {
             return <span>--</span>;
           }
           return (
-            <div className="flex flex-nowrap gap-1">
+            <div className="flex flex-wrap gap-1">
               {upgradeableTags}
               {focusTags}
               {statusTags}
+              {dispatchStoppedTag}
             </div>
           );
         }
@@ -754,9 +788,12 @@ const Node = () => {
     // 安装组件、启动组件、重启组件、停止组件、卸载控制器 - 进入步骤页面
     const collectorOperationTypes = [
       'installCollector',
-      'startCollector',
-      'restartCollector',
-      'stopCollector',
+      'startProcess',
+      'pauseProcess',
+      'restartProcess',
+      'startComponent',
+      'stopComponent',
+      'uninstallCollector',
       'uninstallController'
     ];
     if (collectorOperationTypes.includes(config.type)) {
@@ -775,6 +812,22 @@ const Node = () => {
     setPagination(pagination);
   };
 
+  useNodeListDeepLink({
+    nodeId: locateNodeId,
+    panel: locatePanel,
+    rows: nodeList,
+    openDetail: (row, panel) => {
+      const collectors = getNodeCollectors(row);
+      const detail = locatedCollectorDetail(panel);
+      collectorDetailRef.current?.showModal({
+        collectors,
+        row,
+        detailTab: detail.detailTab,
+        focusCollectorName: detail.detailTab === 'log' ? telegrafFocusName(collectors) : undefined
+      });
+    }
+  });
+
   return (
     <MainLayout>
       {notDeployed === '1' ? (
@@ -784,13 +837,13 @@ const Node = () => {
       ) : (
         <>
           {showNodeTable && (
-            <div className={`${nodeStyle.node} w-full h-full`}>
-              <div className="overflow-hidden">
+            <div className={`${nodeStyle.node} flex h-full min-h-0 w-full flex-col`}>
+              <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
                 {packCollectorNames.length ? (
                   <Alert
                     type="info"
                     showIcon
-                    className="mb-4"
+                    className="mb-4 shrink-0"
                     message={t(
                       'node-manager.packetManage.nodeImportCollectorHint',
                       '',
@@ -811,10 +864,10 @@ const Node = () => {
                     }
                   />
                 ) : null}
-                <div className="mb-4 flex items-center justify-between">
+                <div className="mb-4 flex shrink-0 items-center justify-between">
                   <div className="mr-2 flex min-w-0 items-center gap-2">
                     <SearchCombination
-                      fieldConfigs={fieldConfigs}
+                      fieldConfigs={searchFieldConfigs}
                       onChange={handleSearchChange}
                     />
                   </div>
@@ -933,12 +986,12 @@ const Node = () => {
                     <ReloadOutlined onClick={() => getNodes(searchFilters)} />
                   </div>
                 </div>
-                <div className={nodeStyle.table}>
+                <div className={`${nodeStyle.table} min-h-0 flex-1 overflow-hidden`}>
                   <CustomTable
                     columns={tableColumns}
                     loading={loading}
                     dataSource={nodeList}
-                    scroll={{ y: 'calc(100vh - 380px)', x: 'max-content' }}
+                    scroll={{ x: 'max-content' }}
                     rowSelection={rowSelection}
                     pagination={pagination}
                     onChange={handleTableChange}
@@ -962,6 +1015,7 @@ const Node = () => {
                 />
                 <CollectorDetailDrawer
                   ref={collectorDetailRef}
+                  nodes={nodeList}
                   nodeStateEnum={nodeStateEnum}
                   onSuccess={() => getNodes(searchFilters)}
                 />

@@ -107,6 +107,14 @@ def _quantile(metric: str, selector: str, window_seconds: int, by: str) -> str:
     return f"histogram_quantile(0.75, {_increase(metric + '_bucket', selector, window_seconds, by)})"
 
 
+def _histogram_count(metric: str, selector: str, window_seconds: int, by: str) -> str:
+    return _increase(metric + "_count", selector, window_seconds, by)
+
+
+def _histogram_total(metric: str, selector: str, window_seconds: int) -> str:
+    return f"sum(increase({metric}_count{{{selector}}}[{window_seconds}s]))"
+
+
 def _number(raw: object) -> float | None:
     if isinstance(raw, bool) or raw is None:
         return None
@@ -280,10 +288,11 @@ class AggregateRumReader:
             return page
         try:
             routes = self._routes(tenant_id, opts)
+            summary = self._window_summary(tenant_id, opts)
         except Exception as exc:  # noqa: BLE001 — 聚合失败只降级这组数字，页面其余部分继续
             self._fail(tenant_id, "views", exc)
             return _degrade_views(page)
-        return _merge_views(page, routes)
+        return _merge_views(page, routes, summary)
 
     def _covered(self, started_at: datetime | None) -> bool:
         if not isinstance(started_at, datetime) or not self.client.available:
@@ -386,6 +395,13 @@ class AggregateRumReader:
             )
             for name, metric in VITALS.items()
         }
+        samples = {
+            name: _by_label(
+                self.client.query_instant(_histogram_count(metric, selector, window_seconds, "rum_aggregate_route"), at=aligned),
+                "rum_aggregate_route",
+            )
+            for name, metric in VITALS.items()
+        }
         names = set(views) | set(errors) | set(vitals["lcp"]) | set(vitals["inp"]) | set(vitals["cls"])
         rows = []
         for route in names:
@@ -394,17 +410,40 @@ class AggregateRumReader:
                 error_count = _count(errors[route]) if route in errors else None
             else:
                 error_count = _count(errors[route]) if route in errors else 0
-            rows.append(
-                {
-                    "route": route,
-                    "views": view_count,
-                    "errors": error_count,
-                    "lcpP75": vitals["lcp"].get(route),
-                    "inpP75": vitals["inp"].get(route),
-                    "clsP75": vitals["cls"].get(route),
-                }
-            )
+            row = {
+                "route": route,
+                "views": view_count,
+                "errors": error_count,
+            }
+            for name in VITALS:
+                value, count = _vital_with_samples(vitals[name].get(route), samples[name].get(route) if route in samples[name] else None)
+                row[f"{name}P75"] = value
+                row[f"{name}Samples"] = count
+            rows.append(row)
         return rows
+
+    def _window_summary(self, tenant_id: str, opts: dict) -> dict:
+        aligned = align_query_end(opts["to"], now=self.clock(), flush_seconds=rum_flush_seconds())
+        window_seconds = int((aligned - _as_utc(opts["from"])).total_seconds())
+        apps = list(dict.fromkeys(app for app in opts.get("applications") or [] if str(app).strip()))
+        summary = _empty_vital_summary()
+        if window_seconds <= 0 or not apps:
+            return summary
+        traffic = opts.get("traffic")
+        if traffic is None or str(traffic).strip() == "":
+            traffic = "visitors"
+        selector = _selector(tenant_id, apps, str(traffic))
+        for name, metric in VITALS.items():
+            quantile = self.client.query_instant(_quantile(metric, selector, window_seconds, "le"), at=aligned)
+            counted = self.client.query_instant(_histogram_total(metric, selector, window_seconds), at=aligned)
+            samples = _count(_sample(counted[0])) if counted else 0
+            value = _sample(quantile[0]) if quantile else None
+            if not samples:
+                value = None
+                samples = 0
+            summary[f"{name}P75"] = value
+            summary[f"{name}Samples"] = samples
+        return summary
 
     def monitor_vital(self, tenant_id: str, opts: dict) -> tuple[bool, float | None]:
         """读一条 Web Vitals 告警。未覆盖时交回 VictoriaLogs；缺样本是 None，不是 0。"""
@@ -523,6 +562,28 @@ def _empty_app() -> dict:
     return {"views": None, "errors": None, "lcpP75": None, "inpP75": None, "spark": []}
 
 
+def _empty_vital_summary() -> dict:
+    return {
+        "lcpP75": None,
+        "inpP75": None,
+        "clsP75": None,
+        "lcpSamples": 0,
+        "inpSamples": 0,
+        "clsSamples": 0,
+    }
+
+
+def _vital_with_samples(value: float | None, samples: float | None) -> tuple[float | None, int | None]:
+    """A known zero count clears the quantile. A missing count leaves it."""
+
+    if samples is None:
+        return value, None
+    count = _count(samples)
+    if not count:
+        return None, 0
+    return value, count
+
+
 def _degrade_views(page: dict) -> dict:
     rows = []
     for row in page.get("rows") or []:
@@ -533,10 +594,10 @@ def _degrade_views(page: dict) -> dict:
         item["inpP75"] = None
         item["clsP75"] = None
         rows.append(item)
-    return {**page, "rows": rows, "summary": {"lcpP75": None, "inpP75": None, "clsP75": None}}
+    return {**page, "rows": rows, "summary": _empty_vital_summary()}
 
 
-def _merge_views(page: dict, routes: list[dict]) -> dict:
+def _merge_views(page: dict, routes: list[dict], summary: dict | None = None) -> dict:
     by_route = {str(row.get("route") or ""): row for row in page.get("rows") or []}
     merged = []
     for item in routes:
@@ -546,9 +607,9 @@ def _merge_views(page: dict, routes: list[dict]) -> dict:
         base["route"] = route
         base["views"] = item["views"]
         base["errors"] = item["errors"]
-        base["lcpP75"] = item["lcpP75"]
-        base["inpP75"] = item["inpP75"]
-        base["clsP75"] = item["clsP75"]
+        for name in ("lcp", "inp", "cls"):
+            base[f"{name}P75"] = item.get(f"{name}P75")
+            base[f"{name}Samples"] = item.get(f"{name}Samples")
         poor = int(((base.get("dist") or {}).get("poor")) or 0)
         base["impact"] = poor * 10 + (0 if item["views"] is None else int(item["views"]))
         merged.append(base)
@@ -557,11 +618,7 @@ def _merge_views(page: dict, routes: list[dict]) -> dict:
         **page,
         "rows": merged,
         "releases": sorted({row["release"] for row in merged if row.get("release")}),
-        "summary": {
-            "lcpP75": _avg(merged, "lcpP75"),
-            "inpP75": _avg(merged, "inpP75"),
-            "clsP75": _avg(merged, "clsP75"),
-        },
+        "summary": summary or _empty_vital_summary(),
     }
 
 
@@ -576,10 +633,3 @@ def _empty_route(route: str) -> dict:
         "mom": {"hasDelta": False, "spark": []},
         "deviceMix": {"mobile": 0, "desktop": 0},
     }
-
-
-def _avg(rows: list[dict], name: str) -> float | None:
-    values = [row[name] for row in rows if row.get(name) is not None]
-    if not values:
-        return None
-    return sum(values) / len(values)

@@ -262,7 +262,7 @@ def test_db_config_drives_creation_and_target_cannot_change_while_sending(itsm_a
         changed["token"] = "REPLACEMENT-TOKEN"
         assert itsm_api_client.put(BASE + "configure/", changed, format="json").status_code == 400
         assert kwargs["headers"]["Authorization"] == "Bearer SENSITIVE-TEST-TOKEN"
-        return response({"result": True, "code": "20000", "data": {"id": "actual-123"}})
+        return response({"result": True, "code": "20000", "data": {"ticket": {"id": "actual-123"}}})
 
     with patch("socket.getaddrinfo", return_value=[(2, 1, 6, "", ("93.184.216.34", 443))]), patch(
         "requests.Session.request", side_effect=remote

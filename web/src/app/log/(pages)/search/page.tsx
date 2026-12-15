@@ -215,8 +215,9 @@ const SearchView: React.FC = () => {
   );
 
   const scrollHeight = useMemo(() => {
-    // 根据expand状态和屏幕高度动态计算scroll高度
-    const fixedHeight = expand ? 490 : 410;
+    // 搜索条件并成一行、两张卡合成一张，少掉的高度还给表体；
+    // 直方图四周留白算回扣高，避免整页高出内容区、外层再滚一层。
+    const fixedHeight = expand ? 444 : 348;
     return Math.max(200, windowHeight - fixedHeight);
   }, [windowHeight, expand]);
 
@@ -263,7 +264,10 @@ const SearchView: React.FC = () => {
     timerRef.current = null;
   };
 
-  const onTabChange = async (val: string) => {
+  const onTabChange = (val: string) => {
+    if (val === 'list') {
+      terminalRef.current?.stopLogStream();
+    }
     setActiveMenu(val);
     setChartData([]);
     setTableData([]);
@@ -415,12 +419,11 @@ const SearchView: React.FC = () => {
     const params: SearchParams = {
       start_time: times[0] ? new Date(times[0]).toISOString() : '',
       end_time: times[1] ? new Date(times[1]).toISOString() : '',
-      field: '_stream',
-      fields_limit: 5,
       log_groups: extra?.logGroups || groups,
       query: extra?.text || searchTextRef.current || '*',
       limit
     };
+    // 直方图只要每个时间桶的总数。按 _stream 拆组会把一天的全量扫描拖过超时。
     params.step = Math.round((times[1] - times[0]) / 100) + 'ms';
     return params;
   };
@@ -648,8 +651,9 @@ const SearchView: React.FC = () => {
     <div className={`${searchStyle.search} w-full`}>
       <Spin spinning={pageLoading}>
         <Card bordered={false} className={searchStyle.searchCondition}>
-          <b className="flex mb-[10px]">{t('log.search.searchCriteria')}</b>
-          <div className="flex">
+          <div className="flex items-center">
+            <b className="mr-3 shrink-0">{t('log.search.searchCriteria')}</b>
+            <div className="flex min-w-0 flex-1">
             <Select
               style={{
                 width: '250px'
@@ -709,6 +713,7 @@ const SearchView: React.FC = () => {
             >
               {t('log.search.search')}
             </Button>
+            </div>
           </div>
         </Card>
         <div className="my-[10px] flex items-center justify-between">
@@ -746,11 +751,12 @@ const SearchView: React.FC = () => {
           </div>
         </div>
         {isList ? (
-          <>
+          <Card bordered={false} className="[&_.ant-card-body]:!p-0">
             <Spin spinning={chartLoading}>
-              <Card bordered={false} className="mb-[10px]">
+              <div className="p-[14px]">
                 <Collapse
                   title={t('log.search.histogram')}
+                  contentClassName="!px-3 !py-2"
                   icon={
                     <div>
                       <span className="mr-2">
@@ -784,10 +790,10 @@ const SearchView: React.FC = () => {
                     onXRangeChange={onXRangeChange}
                   />
                 </Collapse>
-              </Card>
+              </div>
             </Spin>
-            <Card
-              bordered={false}
+            <div
+              className="border-t border-[var(--color-border-1)] p-[14px]"
               style={{
                 minHeight: scrollHeight + 74 + 'px',
                 overflowY: 'hidden'
@@ -819,13 +825,13 @@ const SearchView: React.FC = () => {
                   }}
                 />
               </div>
-            </Card>
-          </>
+            </div>
+          </Card>
         ) : (
           <Spin spinning={terminalLoading}>
             <LogTerminal
               ref={terminalRef}
-              className="h-[calc(100vh-244px)]"
+              className="h-[calc(100vh-192px)]"
               query={getParams()}
               highlightQuery={highlightQuery}
               fetchData={(val) => setTerminalLoading(val)}

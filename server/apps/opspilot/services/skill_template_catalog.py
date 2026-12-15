@@ -16,7 +16,6 @@ TEMPLATE_CONFIG_FIELDS = (
     "guide",
     "enable_conversation_history",
     "conversation_window_size",
-    "run_model_call_limit",
     "temperature",
     "show_think",
     "enable_suggest",

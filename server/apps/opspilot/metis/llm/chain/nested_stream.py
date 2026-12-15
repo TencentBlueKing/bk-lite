@@ -63,10 +63,15 @@ class OwnedStreamContext:
     queue: asyncio.Queue | None = None
     step_holder: dict[str, Any] = field(default_factory=lambda: {"step_index": None})
     planned_tool_steps: dict[str, int] = field(default_factory=dict)
+    loop: asyncio.AbstractEventLoop | None = field(default=None, repr=False)
 
 
 def make_owned_stream_context(queue: asyncio.Queue | None = None) -> OwnedStreamContext:
-    return OwnedStreamContext(queue=queue)
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        loop = None
+    return OwnedStreamContext(queue=queue, loop=loop)
 
 
 def attach_owned_stream_context(config: dict, ctx: OwnedStreamContext) -> dict:
@@ -303,6 +308,18 @@ async def publish_owned_custom_event(queue_or_config: Any, name: str, data: Any)
     except Exception:
         return False
     return True
+
+
+def publish_owned_custom_event_from_worker(name: str, data: Any) -> None:
+    """同步工具由工作线程执行，入队由本轮 SSE 的事件循环负责。"""
+    ctx = owned_stream_context(None)
+    if ctx is None or ctx.queue is None or ctx.loop is None:
+        return
+    event = publish_owned_custom_event(ctx.queue, name, data)
+    try:
+        asyncio.run_coroutine_threadsafe(event, ctx.loop)
+    except RuntimeError:
+        event.close()
 
 
 async def publish_node_finished(config: dict | None) -> None:

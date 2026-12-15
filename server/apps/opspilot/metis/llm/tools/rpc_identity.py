@@ -4,6 +4,7 @@ from langchain_core.runnables import RunnableConfig
 
 from apps.opspilot.metis.llm.common.tool_failure import wrap_tool_error_payload
 from apps.opspilot.services.caller_identity import CALLER_IDENTITY_CONFIG_KEY
+from apps.opspilot.services.skill_channel_tool_organization import resolve_skill_channel_tool_caller
 
 _TRIGGER_SOURCE_LABELS = {
     "unattended": "定时任务/无人值守触发",
@@ -45,7 +46,19 @@ def format_caller_identity_required_error(config: Optional[RunnableConfig], tool
     return f"{tool_label}工具需要已验证的执行账号和组织。{source}未提供调用方身份快照（caller_identity），无法使用{tool_label}工具。"
 
 
+def rpc_user_info_from_caller(identity: Dict[str, Any]) -> Dict[str, Any]:
+    return {
+        "user": identity["username"],
+        "domain": identity["domain"],
+        "team": identity["team_id"],
+        "include_children": identity["include_children"],
+    }
+
+
 def resolve_rpc_user_info(config: Optional[RunnableConfig], tool_label: str) -> Dict[str, Any]:
+    stamped = resolve_skill_channel_tool_caller(config)
+    if stamped is not None:
+        return rpc_user_info_from_caller(stamped)
     configurable = configurable_from_config(config)
     if CALLER_IDENTITY_CONFIG_KEY not in configurable:
         raise ValueError(format_caller_identity_required_error(config, tool_label))

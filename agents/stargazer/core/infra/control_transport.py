@@ -14,6 +14,7 @@ _COLLECTION_CALLBACKS = frozenset(
         "receive_config_file_result",
         "receive_scan_credential_result",
         "receive_access_check_result",
+        "receive_collection_progress",
     }
 )
 

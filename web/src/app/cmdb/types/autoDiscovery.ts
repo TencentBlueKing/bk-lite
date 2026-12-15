@@ -353,6 +353,8 @@ export interface NodeMgmtSyncDetailData {
     collect_success?: number;
     collect_failed?: number;
   }>;
+  source_pulled?: number;
+  source_reported?: number;
 }
 
 export interface NodeMgmtSyncRun {

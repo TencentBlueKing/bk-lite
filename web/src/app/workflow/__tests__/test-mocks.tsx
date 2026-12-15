@@ -1,5 +1,6 @@
 import type { PropsWithChildren } from 'react';
 import { vi } from 'vitest';
+import type { ScriptEditorProps } from '@/components/script-editor';
 
 vi.mock('@/utils/i18n', () => ({
   useTranslation: () => ({
@@ -65,22 +66,28 @@ vi.mock('@/components/code-editor', () => ({
 
 vi.mock('@/components/script-editor', () => ({
   default: ({
-    activeLang,
-    value,
+    activeLang = 'shell',
+    value = {},
     onLangChange,
     onChange,
-  }: {
-    activeLang: string;
-    value: Record<string, string>;
-    onLangChange?: (lang: string) => void;
-    onChange?: (value: Record<string, string>) => void;
-  }) => (
+    readOnly,
+    textDrop,
+  }: ScriptEditorProps) => (
     <div>
       <div data-testid="script-editor-lang">{activeLang}</div>
       <textarea
         aria-label={`script-editor-${activeLang}`}
         value={value[activeLang] || ''}
-        onChange={(event) => onChange?.({ ...value, [activeLang]: event.target.value })}
+        readOnly={readOnly}
+        onChange={(event) => onChange?.({ shell: '', bat: '', python: '', powershell: '', ...value, [activeLang]: event.target.value })}
+        onDrop={(event) => {
+          if (readOnly || !textDrop) return;
+          const drop = textDrop.resolve(event.dataTransfer.getData(textDrop.mimeType));
+          if (!drop) return;
+          const { value: content, selectionStart } = event.currentTarget;
+          const nextText = content.slice(0, selectionStart) + drop.text + content.slice(selectionStart);
+          drop.onInsert({ shell: '', bat: '', python: '', powershell: '', ...value, [activeLang]: nextText });
+        }}
       />
       {(['shell', 'bat', 'python', 'powershell'] as const).map((lang) => (
         <button key={lang} type="button" onClick={() => onLangChange?.(lang)}>{lang}</button>

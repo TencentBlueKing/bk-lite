@@ -185,7 +185,7 @@ const QuotaManagementPage: React.FC = () => {
             </PermissionWrapper>
           </div>
           <CustomTable
-            scroll={{ y: 'calc(100vh - 425px)' }}
+            scroll={{ y: 'calc(100vh - 406px)' }}
             dataSource={data}
             columns={columns}
             pagination={{

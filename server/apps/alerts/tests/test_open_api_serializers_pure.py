@@ -150,6 +150,11 @@ def test_parse_operator_acknowledge_allows_empty():
 def test_parse_operator_close_optional_reason():
     assert parse_operator_payload("close", {}) == {}
     assert parse_operator_payload("close", {"reason": "done"}) == {"reason": "done"}
+    assert parse_operator_payload("close", {"close_source": False}) == {"close_source": False}
+    assert parse_operator_payload("close", {"close_source": True}) == {"close_source": True}
+    with pytest.raises(AlertsOpenAPIError) as exc:
+        parse_operator_payload("close", {"close_source": "false"})
+    assert exc.value.code == "alerts.validation.failed"
 
 
 def test_parse_batch_payload_merges_operator_fields():

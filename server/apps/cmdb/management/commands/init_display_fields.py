@@ -90,6 +90,9 @@ class Command(BaseCommand):
             # 输出提示
             self.stdout.write("\n")
             self.stdout.write("详细日志请查看日志文件")
+            if result["success"]:
+                return None
+            return False
 
         except KeyboardInterrupt:
             self.stdout.write(self.style.WARNING("\n\n操作已取消"))

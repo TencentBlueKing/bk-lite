@@ -328,9 +328,9 @@ def test_query_uses_completed_round_window_and_raw_sample_timestamps():
         {"metric": {"__name__": "c", "instance_id": "cmdb_1"}, "value": [round_completed_at, "33"]},
     ]
     timestamp_rows = [
-        {"metric": {"__cmdb_metric_name__": "a", "instance_id": "cmdb_1"}, "value": [round_completed_at, "1700000050"]},
-        {"metric": {"__cmdb_metric_name__": "b", "instance_id": "cmdb_1"}, "value": [round_completed_at, "1700000150"]},
-        {"metric": {"__cmdb_metric_name__": "c", "instance_id": "cmdb_1"}, "value": [round_completed_at, "1700000250"]},
+        {"metric": {"__name__": "a", "instance_id": "cmdb_1"}, "value": [round_completed_at, "1700000050"]},
+        {"metric": {"__name__": "b", "instance_id": "cmdb_1"}, "value": [round_completed_at, "1700000150"]},
+        {"metric": {"__name__": "c", "instance_id": "cmdb_1"}, "value": [round_completed_at, "1700000250"]},
     ]
     with mock.patch(
         "apps.cmdb.collection.query_vm.requests.post",
@@ -345,11 +345,11 @@ def test_query_uses_completed_round_window_and_raw_sample_timestamps():
 
     value_request, timestamp_request = post.call_args_list
     assert value_request.kwargs["data"] == {
-        "query": "last_over_time((metric_a or metric_b)[221s:])",
+        "query": "last_over_time((metric_a or metric_b)[221s])",
         "time": round_completed_at,
     }
     assert timestamp_request.kwargs["data"] == {
-        "query": ('tlast_over_time((label_move((metric_a or metric_b), "__name__", ' '"__cmdb_metric_name__"))[221s:])'),
+        "query": "tlast_over_time((metric_a or metric_b)[221s]) keep_metric_names",
         "time": round_completed_at,
     }
     result = payload["data"]["result"]
@@ -365,7 +365,7 @@ def test_query_default_still_uses_1h_window():
     ) as post:
         Collection().query("metric_a or metric_b", retries=1)
 
-    assert post.call_args.kwargs["data"]["query"] == ("last_over_time((metric_a or metric_b)[1h:])")
+    assert post.call_args.kwargs["data"]["query"] == ("last_over_time((metric_a or metric_b)[1h])")
 
 
 def test_round_gate_marker_failure_log_owns_safe_traceback(caplog):

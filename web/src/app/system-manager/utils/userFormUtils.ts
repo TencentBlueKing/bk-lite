@@ -2,6 +2,7 @@ import React from 'react';
 import { Tag } from 'antd';
 import type { DataNode as TreeDataNode } from 'antd/lib/tree';
 import dayjs from 'dayjs';
+import { flatten, type RuleAssignments } from '@/app/system-manager/utils/ruleAssignments';
 
 interface UserGroupTreeDataNode extends TreeDataNode {
   isVirtual?: boolean;
@@ -15,7 +16,7 @@ export interface GroupRole {
 }
 
 export interface GroupRules {
-  [groupId: string]: { [app: string]: number };
+  [groupId: string]: { [app: string]: number | number[] };
 }
 
 export interface TreeSelectNode {
@@ -24,6 +25,7 @@ export interface TreeSelectNode {
   key: React.Key;
   isVirtual?: boolean;
   syncSource?: number | null;
+  disabled?: boolean;
   children: TreeSelectNode[];
 }
 
@@ -58,7 +60,7 @@ export interface UserDetailResponse {
   employee_no?: string;
   account_expires_at?: string | null;
   custom_fields?: Array<{ key: string; field_type: string; value?: string }>;
-  groups?: Array<{ id: React.Key; rules?: { [key: string]: number } }>;
+  groups?: Array<{ id: React.Key; rules?: { [key: string]: number | number[] } }>;
   roles?: Array<{ role_id: number }>;
 }
 
@@ -103,6 +105,15 @@ export function filterSyncedGroupsForLocalUser(
   }, []);
 }
 
+/** 同步用户的组织树里，有同步源的节点不能勾选，没有同步源的组织保持可改。 */
+export function disableSyncedGroupSelection(nodes: TreeSelectNode[]): TreeSelectNode[] {
+  return nodes.map((node) => ({
+    ...node,
+    disabled: node.syncSource != null,
+    children: disableSyncedGroupSelection(node.children),
+  }));
+}
+
 export function flattenTreeSelectNodes(nodes: TreeSelectNode[]): TreeSelectNode[] {
   return nodes.reduce<TreeSelectNode[]>((acc, node) => {
     acc.push(node);
@@ -122,17 +133,25 @@ export function hasNormalGroupSelection(groupIds: React.Key[], treeData: TreeSel
   return groupIds.some((groupId) => groupMap.get(String(groupId))?.isVirtual !== true);
 }
 
+export function clientsForRoleTree<T extends { name?: string | null }>(clients: T[]): T[] {
+  return clients.filter((client) => client.name !== 'ops-console');
+}
+
 /**
  * Process role tree data with organization role highlighting
  * Marks roles that come from organization as disabled
  */
 export function processRoleTreeData(
-  roleData: Array<{ id: number; name: string; display_name?: string; is_build_in?: boolean; children: Array<{ id: number; name: string }> }>,
-  externalAppLabel = 'External App'
+  roleData: Array<{ id: number; name: string; display_name?: string; is_build_in?: boolean; children: Array<{ id: number; name: string; builtin?: string }> }>,
+  externalAppLabel = 'External App',
+  includeModuleRoles = false,
 ): TreeDataNode[] {
   return roleData.map((item) => {
     const isExternal = item.is_build_in === false;
     const visibleName = item.display_name || item.name;
+    const children = item.children.filter((child) => (
+      includeModuleRoles || (child.builtin !== 'module' && child.name !== 'module_admin' && child.name !== 'module_auditor')
+    ));
 
     return {
       key: item.name,
@@ -141,9 +160,11 @@ export function processRoleTreeData(
         : item.name,
       ...(isExternal ? {} : { display_name: item.display_name }),
       selectable: false,
-      children: item.children.map((child) => ({
+      children: children.map((child) => ({
         key: child.id,
         title: child.name,
+        builtin: child.builtin,
+        app: { name: item.name, display_name: item.display_name, is_build_in: item.is_build_in },
         selectable: true,
       })),
     };
@@ -222,7 +243,7 @@ export function buildFormValuesFromUserDetail(
 export function buildUserPayload(
   formData: Record<string, unknown>,
   personalRoleIds: number[],
-  groupRules: GroupRules,
+  ruleAssignments: RuleAssignments,
   isSuperuser: boolean,
   isAuditor = false
 ): UserFormPayload {
@@ -266,10 +287,7 @@ export function buildUserPayload(
     } as UserFormPayload;
   }
 
-  const rules = Object.values(groupRules)
-    .filter((group) => group && typeof group === 'object' && Object.keys(group).length > 0)
-    .flatMap((group) => Object.values(group))
-    .filter((rule) => typeof rule === 'number');
+  const rules = flatten(ruleAssignments);
 
   return {
     ...restData,

@@ -50,12 +50,15 @@ def test_oa_message_uses_request_language_and_keeps_zh_contract():
         assert (
             oa_message(
                 "messages.prometheus_series_truncated",
-                "结果共 {total} 条序列，已截断为 {clamped} 条",
+                "{name}：结果共 {total} 条序列，已截断为 {clamped} 条",
+                name="used",
                 total=3,
                 clamped=1,
             )
-            == "The result has 3 series and was truncated to 1"
+            == "used: the result has 3 series and was truncated to 1"
         )
+        assert oa_message("messages.prometheus_query_failed", "{name}：{message}", name="total", message="prometheus down") == "total: prometheus down"
+        assert oa_message("messages.prometheus_query_series", "序列 {index}", index=1) == "Series 1"
         assert oa_message("messages.weops_request_failed_detail", "WeOps 请求失败: {detail}", detail="probe down") == "WeOps request failed: probe down"
         assert oa_message("messages.connection_type_unsupported", "连接类型不支持") == "This connection type is not supported"
 
@@ -69,12 +72,15 @@ def test_oa_message_uses_request_language_and_keeps_zh_contract():
         assert (
             oa_message(
                 "messages.prometheus_series_truncated",
-                "结果共 {total} 条序列，已截断为 {clamped} 条",
+                "{name}：结果共 {total} 条序列，已截断为 {clamped} 条",
+                name="已用",
                 total=3,
                 clamped=1,
             )
-            == "结果共 3 条序列，已截断为 1 条"
+            == "已用：结果共 3 条序列，已截断为 1 条"
         )
+        assert oa_message("messages.prometheus_query_failed", "{name}：{message}", name="总量", message="prometheus down") == "总量：prometheus down"
+        assert oa_message("messages.prometheus_query_series", "序列 {index}", index=1) == "序列 1"
         assert oa_message("messages.weops_request_failed_detail", "WeOps 请求失败: {detail}", detail="probe down") == "WeOps 请求失败: probe down"
         assert oa_message("messages.connection_type_unsupported", "fallback") == "连接类型不支持"
 

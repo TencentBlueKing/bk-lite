@@ -23,6 +23,7 @@ const version = "3.0.0"
 
 var (
 	subscribeLocalExecutor    = local.SubscribeLocalExecutor
+	subscribeReadProbeLog     = local.SubscribeReadProbeLog
 	subscribeDownloadToLocal  = local.SubscribeDownloadToLocal
 	subscribeUnzipToLocal     = local.SubscribeUnzipToLocal
 	subscribeHealthCheck      = local.SubscribeHealthCheck
@@ -200,6 +201,7 @@ func buildNATSOptions(cfg *Config) ([]nats.Option, error) {
 
 func registerSubscriptions(nc *nats.Conn, instanceID string) {
 	subscribeLocalExecutor(nc, &instanceID)
+	subscribeReadProbeLog(nc, &instanceID)
 	subscribeDownloadToLocal(nc, &instanceID)
 	subscribeUnzipToLocal(nc, &instanceID)
 	subscribeHealthCheck(nc, &instanceID)

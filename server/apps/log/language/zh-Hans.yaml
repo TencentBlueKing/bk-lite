@@ -143,6 +143,8 @@ error:
   policy_group_by_invalid: 分组字段格式错误
   policy_sample_limit_range: 样本条数须在 1 到 10 之间
   topn_unsupported: 该字段不支持 TopN 统计
+  scan_timeout: 这个时间范围的日志太多，统计超时了。请缩短时间后再查。
+  time_range_rejected: 查询时间范围超过了日志库允许的上限。请缩短时间后再查。
   type_extractor_unsupported: 仅 syslog 与 snmp_trap 支持类型级提取器
   collect_type_missing: 采集类型不存在
   instance_rule_limit: "单个采集实例最多 {count} 条规则"

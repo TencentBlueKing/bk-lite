@@ -68,6 +68,7 @@ enterprise_wechat_bot
 nats
 feishu_bot
 dingtalk_bot
+teams_bot
 custom_webhook
 sms
 voice

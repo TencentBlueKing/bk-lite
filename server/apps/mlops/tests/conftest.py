@@ -6,6 +6,7 @@ from rest_framework.test import APIClient
 from apps.base.tests.factories import UserFactory
 from apps.mlops.constants import TrainJobStatus
 from apps.mlops.models.object_detection import ObjectDetectionServing
+from apps.system_mgmt.models import Group
 
 
 @pytest.fixture(autouse=True)
@@ -33,6 +34,11 @@ def mlops_user():
         }
     }
     return user
+
+
+@pytest.fixture
+def builtin_default_group(db):
+    return Group.objects.get_or_create(name="Default", parent_id=0, defaults={"is_builtin": True})[0]
 
 
 @pytest.fixture

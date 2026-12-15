@@ -77,8 +77,9 @@ def test_execute_success_builds_node_mgmt_payload(mock_target, mock_job):
     assert payload["target_list"] == [{"node_id": "n1", "name": "h", "ip": "10.0.0.5", "os": "linux", "cloud_region_id": 1}]
     assert payload["script_content"] == "echo {{service}}"
     assert payload["params"] == [{"name": "service", "value": "nginx"}]
-    assert payload["callback_url"] == JobActionHandler()._callback_url()
-    assert payload["callback_url"].endswith("/api/v1/alerts/api/action_callback/")
+    assert payload["callback_type"] == "nats"
+    assert payload["callback_subject"].endswith(".alert_job_result")
+    assert "callback_url" not in payload
     assert execution.job_task_id == 4821
     assert execution.status == "running"
     execution.save.assert_called()
@@ -256,40 +257,6 @@ def test_execution_result_records_target_ip_when_mode_fixed(mock_target, mock_jo
 
     assert execution.result.get("target_ip") == "10.0.0.7"
     assert execution.status == "running"
-
-
-@patch("apps.alerts.action.handlers.job.JobMgmt")
-@patch("apps.alerts.action.handlers.job.resolve_node_target")
-def test_callback_url_defaults_when_self_base_url_unset(mock_target, mock_job, settings):
-    """SELF_BASE_URL 未设置或为空时，回落到集群内 server:8000（K8s/Docker 同名），
-    不回落到 localhost（会被 job_mgmt SSRFValidator 拦截）。"""
-    mock_target.return_value = {"node_id": "n1", "name": "h", "ip": "10.0.0.5", "os": "linux", "cloud_region_id": 1}
-    mock_job.return_value.get_script.return_value = SCRIPT
-    mock_job.return_value.job_script_execute.return_value = {"result": True, "data": {"task_id": 1}}
-
-    handler = JobActionHandler()
-    if hasattr(settings, "SELF_BASE_URL"):
-        delattr(settings, "SELF_BASE_URL")
-    assert handler._callback_url() == "http://server:8000/api/v1/alerts/api/action_callback/"
-
-    settings.SELF_BASE_URL = ""
-    assert handler._callback_url() == "http://server:8000/api/v1/alerts/api/action_callback/"
-
-    settings.SELF_BASE_URL = "   "
-    assert handler._callback_url() == "http://server:8000/api/v1/alerts/api/action_callback/"
-
-
-@patch("apps.alerts.action.handlers.job.JobMgmt")
-@patch("apps.alerts.action.handlers.job.resolve_node_target")
-def test_callback_url_uses_self_base_url_when_set(mock_target, mock_job, settings):
-    """SELF_BASE_URL 已设时，_callback_url 应正确拼接完整 URL。"""
-    mock_target.return_value = {"node_id": "n1", "name": "h", "ip": "10.0.0.5", "os": "linux", "cloud_region_id": 1}
-    mock_job.return_value.get_script.return_value = SCRIPT
-    mock_job.return_value.job_script_execute.return_value = {"result": True, "data": {"task_id": 1}}
-
-    settings.SELF_BASE_URL = "http://10.0.0.1:8011"
-    handler = JobActionHandler()
-    assert handler._callback_url() == "http://10.0.0.1:8011/api/v1/alerts/api/action_callback/"
 
 
 @patch("apps.alerts.action.handlers.job.JobMgmt")

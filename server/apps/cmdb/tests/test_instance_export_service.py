@@ -72,9 +72,10 @@ def test_association_export_batches_queries_and_preserves_cells(monkeypatch, fak
     )
     rows = read_rows(stream)
     assert rows[2] == ("字段标识(请勿编辑)", "inst_name", "host_belong_app")
-    assert rows[3] == (None, "host-1", "应用一")
-    assert rows[4] == (None, "host-2", None)
-    assert len(rows) == 103
+    assert rows[3][0] == "字段说明(请勿编辑)"
+    assert rows[4] == (None, "host-1", "应用一")
+    assert rows[5] == (None, "host-2", None)
+    assert len(rows) == 104
     assert not [call for call in graph.calls if call[0] in {"query_entity_by_id", "query_edge"}]
     assert len([call for call in graph.calls if call[0] == "query_export_associations"]) == 1
 
@@ -112,7 +113,7 @@ def test_export_without_associations_skips_association_metadata(monkeypatch, fak
     monkeypatch.setattr(ModelManage, "model_association_search", associations)
     graph = fake_graph("apps.cmdb.services.instance", query_entity=([{"_id": 1, "inst_name": "host-1"}], None))
     rows = read_rows(InstanceManage.inst_export("host", [], {1: {"inst_names": []}}, attr_list=["inst_name"]))
-    assert rows[3] == (None, "host-1")
+    assert rows[4] == (None, "host-1")
     metadata.assert_called_once_with("host", attr_ids=["inst_name"])
     associations.assert_not_called()
     assert not [call for call in graph.calls if call[0] == "query_export_associations"]
@@ -124,7 +125,7 @@ def test_export_logs_only_bounded_completion_and_preserves_failure(monkeypatch, 
     fake_graph("apps.cmdb.services.instance", query_entity=([{"_id": 1, "inst_name": sentinel}], None))
     with caplog.at_level(logging.INFO, logger="cmdb"):
         rows = read_rows(InstanceManage.inst_export(sentinel, [1], {1: {"inst_names": []}}))
-    assert rows[3][1] == sentinel
+    assert rows[4][1] == sentinel
     records = [record for record in caplog.records if record.name == "cmdb"]
     assert len(records) == 1
     record = records[0]
@@ -171,7 +172,7 @@ def test_export_pages_by_uuid_preserving_organization_scope(monkeypatch, fake_gr
     fake_graph("apps.cmdb.services.instance", query_entity=query)
     rows = read_rows(InstanceManage.inst_export("host", [], {team: {"inst_names": []}}, attr_list=["inst_name"]))
     expected = [f"host-{i}" for i in range(1, 502)] if team == 1 else ["other-team"]
-    assert [row[1] for row in rows[3:]] == expected
+    assert [row[1] for row in rows[4:]] == expected
     assert len(calls) == (2 if team == 1 else 1)
 
 
@@ -186,8 +187,8 @@ def test_empty_associations_cost_per_batch_not_per_instance(monkeypatch, fake_gr
 
     graph = fake_graph("apps.cmdb.services.instance", query_entity=query, query_export_associations=[])
     rows = read_rows(InstanceManage.inst_export("host", [], {1: {"inst_names": []}}, association_list=["host_belong_app"]))
-    assert len(rows) == count + 3
-    assert all(row[-1] is None for row in rows[3:])
+    assert len(rows) == count + 4
+    assert all(row[-1] is None for row in rows[4:])
     assert len([call for call in graph.calls if call[0] == "query_export_associations"]) == (count + 499) // 500
     assert not [call for call in graph.calls if call[0] in {"query_edge", "query_entity_by_id"}]
 
@@ -227,7 +228,7 @@ def test_relation_cells_preserve_directions_and_distinct_same_name_edges(monkeyp
     rows = read_rows(
         InstanceManage.inst_export("host", [1], {1: {"inst_names": []}}, association_list=["host_belong_app", "app_belong_host", "host_belong_host"])
     )
-    assert rows[3] == (None, "h1", "same,same", "incoming", "self")
+    assert rows[4] == (None, "h1", "same,same", "incoming", "self")
     query = next(call for call in graph.calls if call[0] == "query_export_associations")
     assert query[1][1] == [uuid(1)]
 
@@ -235,7 +236,7 @@ def test_relation_cells_preserve_directions_and_distinct_same_name_edges(monkeyp
 def test_empty_permission_scope_never_reads_instances(monkeypatch, fake_graph):
     monkeypatch.setattr(ModelManage, "search_model_attr_v2", lambda *a, **k: ATTRS)
     graph = fake_graph("apps.cmdb.services.instance")
-    assert len(read_rows(InstanceManage.inst_export("host", [], {}))) == 3
+    assert len(read_rows(InstanceManage.inst_export("host", [], {}))) == 4
     assert graph.calls == []
 
 
@@ -267,7 +268,7 @@ def test_file_backed_export_returns_seekable_file(monkeypatch, fake_graph):
     with InstanceManage.inst_export("host", [1], {1: {"inst_names": []}}, file_backed=True) as stream:
         assert stream.fileno() >= 0
         assert stream.tell() == 0
-        assert read_rows(stream)[3] == (None, "host-1")
+        assert read_rows(stream)[4] == (None, "host-1")
 
 
 def test_selected_uuid_resolution_fetches_only_identity(monkeypatch, fake_graph):
@@ -329,7 +330,7 @@ def test_export_keeps_user_text_as_text_instead_of_executable_formula(monkeypatc
     monkeypatch.setattr(ModelManage, "search_model_attr_v2", lambda *a, **k: ATTRS)
     fake_graph("apps.cmdb.services.instance", query_entity=([{"inst_name": '=HYPERLINK("private")'}], None))
     stream = InstanceManage.inst_export("host", [], {1: {"inst_names": []}}, attr_list=["inst_name"])
-    cell = openpyxl.load_workbook(stream).active.cell(4, 2)
+    cell = openpyxl.load_workbook(stream).active.cell(5, 2)
     assert cell.value == '=HYPERLINK("private")'
     assert cell.data_type == "s"
 
@@ -392,7 +393,7 @@ def test_enum_display_names_keep_headers_when_sheet_titles_are_illegal(write_onl
     referenced = []
     for index, (attr, validation) in enumerate(zip(attrs, validations), start=2):
         column = get_column_letter(index)
-        assert str(validation.sqref) == f"{column}4:{column}999"
+        assert str(validation.sqref) == f"{column}5:{column}999"
         title = _sheet_title_from_validation(validation.formula1, last_row=1)
         assert title in loaded.sheetnames
         assert list(loaded[title].iter_rows(values_only=True)) == [(attr["option"][0]["name"],)]

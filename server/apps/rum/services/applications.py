@@ -318,13 +318,31 @@ class ApplicationsService:
             view = self.get_application(actor, name)
         except ControlError as exc:
             if control_unavailable(exc):
-                return build_status(None, application=name, controller_unreachable=True)
+                payload = build_status(None, application=name, controller_unreachable=True)
+                payload["traceLink"] = self._trace_link(name)
+                return payload
             raise
-        return build_status(
+        payload = build_status(
             view,
             application=name,
             controller_unreachable=bool(view.get("controlUnavailable")),
         )
+        payload["traceLink"] = self._trace_link(name)
+        return payload
+
+    def _trace_link(self, name: str) -> dict:
+        unknown = {"state": "unknown", "window": "1h"}
+        observe = getattr(self.analytics, "trace_link_observation", None)
+        if not self.analytics.available() or not callable(observe):
+            return unknown
+        try:
+            result = observe(self.settings.tenant_id, name)
+        except Exception:
+            return unknown
+        state = result.get("state") if isinstance(result, dict) else None
+        if state not in {"linked", "unlinked", "no_traffic"}:
+            return unknown
+        return {"state": state, "window": "1h"}
 
     def overview(self, actor: str, name: str, range_key: str | None) -> dict:
         from datetime import datetime, timedelta, timezone

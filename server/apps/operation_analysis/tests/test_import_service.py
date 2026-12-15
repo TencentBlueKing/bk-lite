@@ -730,8 +730,7 @@ def test_import_excel_without_imported_items_is_needs_upload():
                 query_config={},
                 transform_config={
                     "enabled": True,
-                    "language": "python",
-                    "script": "def transform(rows, params):\n    return rows\n",
+                    "query": 'SELECT "name" FROM rows',
                 },
             )
         ]
@@ -739,8 +738,57 @@ def test_import_excel_without_imported_items_is_needs_upload():
     result = _service(doc).execute()
     assert result["success"] is True
     ds = DataSourceAPIModel.objects.get(name="excel-b")
-    assert ds.transform_config.get("enabled") is True
+    assert ds.transform_config == {"enabled": True, "query": 'SELECT "name" FROM rows'}
     assert resolve_excel_runtime_status(ds) == "needs_upload"
+
+
+@pytest.mark.django_db
+def test_import_rejects_enabled_python_and_strips_disallowed_types():
+    from apps.operation_analysis.constants.import_export import ImportExportErrorCode
+
+    rejected = _doc(
+        datasources=[
+            _ds_section(
+                key="excel-py::",
+                name="excel-py",
+                source_type="excel",
+                rest_api="",
+                connection_config={"filename": "a.xlsx"},
+                query_config={},
+                transform_config={
+                    "enabled": True,
+                    "language": "python",
+                    "script": "def transform(rows, params):\n    return rows\n",
+                },
+            )
+        ]
+    )
+    result = _service(rejected).execute()
+    assert result["success"] is False
+    assert result["results"][0]["code"] == ImportExportErrorCode.IMPORT_TRANSFORM_REJECTED
+    assert not DataSourceAPIModel.objects.filter(name="excel-py").exists()
+
+    accepted = _doc(
+        datasources=[
+            _ds_section(
+                key="mysql-py::",
+                name="mysql-py",
+                source_type="mysql",
+                rest_api="",
+                connection_config={"host": "127.0.0.1", "port": 3306, "database": "demo", "username": "u", "password": "p"},
+                query_config={"sql": "SELECT 1"},
+                transform_config={
+                    "enabled": True,
+                    "language": "python",
+                    "script": "def transform(rows, params):\n    return rows\n",
+                },
+            )
+        ]
+    )
+    imported = _service(accepted).execute()
+    assert imported["success"] is True
+    ds = DataSourceAPIModel.objects.get(name="mysql-py")
+    assert ds.transform_config == {"enabled": False, "query": ""}
 
 
 @pytest.mark.django_db

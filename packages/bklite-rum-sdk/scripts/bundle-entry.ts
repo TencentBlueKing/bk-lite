@@ -10,6 +10,10 @@ import {
 import { sanitizeReplayEvent as sanitizeReplayEventValue } from '../src/replay-privacy.ts';
 import { TransportRequestError as TransportRequestErrorValue } from '../src/retry.ts';
 import { CoreRumTransport as CoreRumTransportValue } from '../src/transport.ts';
+import {
+  installNamedClicks as installNamedClicksValue,
+  withoutFaroUserAction as withoutFaroUserActionValue,
+} from '../src/user-action.ts';
 
 export const CoreRumTransport = CoreRumTransportValue;
 export const FARO_REPLAY_EVENT = FARO_REPLAY_EVENT_VALUE;
@@ -19,3 +23,5 @@ export const sanitizeReplayEvent = sanitizeReplayEventValue;
 export const TransportQueueDroppedError = TransportQueueDroppedErrorValue;
 export const TransportQueueFullError = TransportQueueFullErrorValue;
 export const TransportRequestError = TransportRequestErrorValue;
+export const installNamedClicks = installNamedClicksValue;
+export const withoutFaroUserAction = withoutFaroUserActionValue;

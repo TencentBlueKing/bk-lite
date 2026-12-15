@@ -12,7 +12,9 @@ class Command(BaseCommand):
     def add_arguments(self, parser):
         parser.add_argument("--dry-run", action="store_true", help="仅输出差异，不写数据库")
         parser.add_argument(
-            "--force", action="store_true", help="兼容参数：重新比较完整目录，不删除数据",
+            "--force",
+            action="store_true",
+            help="兼容参数：重新比较完整目录，不删除数据",
         )
 
     def handle(self, *args, **options):
@@ -28,6 +30,10 @@ class Command(BaseCommand):
             logger.error("OID_SYNC_FAILED")
             raise CommandError("OID_SYNC_FAILED") from exc
 
+        if not dry_run:
+            from apps.cmdb.services.startup_seed import SEED_OID, mark_seed, oid_fingerprint
+
+            mark_seed(SEED_OID, oid_fingerprint())
         prefix = "DRY-RUN " if dry_run else ""
         self.stdout.write(
             self.style.SUCCESS(

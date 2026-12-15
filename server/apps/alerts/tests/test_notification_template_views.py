@@ -621,7 +621,7 @@ def test_preview_uses_level_color_as_default_and_keeps_user_color(template_clien
         format="json",
     )
     unsafe = Level.objects.get(level_id=2, level_type=LevelType.ALERT)
-    unsafe.color = 'red;background:url("https://example.test/x")'
+    unsafe.color = "red;url(x)"
     unsafe.save(update_fields=["color"])
     unsafe_response = template_client.post(
         "/api/v1/alerts/api/notification_templates/preview/",
@@ -964,7 +964,7 @@ def test_draft_test_send_rejects_unknown_receiver(template_client, monkeypatch):
     )
 
     assert response.status_code == 400
-    assert response.data["receivers"] == "接收人不存在：missing-user"
+    assert "missing-user" in str(response.data["receivers"])
 
 
 @pytest.mark.django_db

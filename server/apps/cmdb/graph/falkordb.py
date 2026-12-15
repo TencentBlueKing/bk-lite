@@ -265,22 +265,37 @@ class FalkorDBClient:
         properties_str += "}"
         return properties_str
 
-    @staticmethod
-    def _build_exclude_fields_list(exclude_fields: list) -> str:
-        """Defense-in-depth: Validate exclude_fields from cache before query interpolation."""
-        if not exclude_fields:
-            return "[]"
+    # FalkorDB 的 CASE 不会把 ELSE 里的 toString(n[key]) 从 List 类型检查里摘出去。
+    # 只把 toString 接受的标量送进去，其余收成 NULL。
+    _FULLTEXT_TOSTRING_VALUE = (
+        "CASE WHEN typeof(n[key]) IN "
+        "['String', 'string', 'Integer', 'integer', 'Float', 'float', "
+        "'Boolean', 'boolean', 'Datetime', 'Date', 'Time', 'Duration', 'Point'] "
+        "THEN n[key] ELSE NULL END"
+    )
 
-        validated_fields = []
-        for field in exclude_fields:
-            try:
-                validated_field = CQLValidator.validate_field(field)
-                validated_fields.append(f"'{validated_field}'")
-            except Exception as e:
-                logger.warning(f"[全文检索] 排除字段验证失败，跳过: {field}, 原因: {e}")
-                continue
+    def _fulltext_exclude_clause(self, exclude_fields: list) -> tuple[str, dict]:
+        """按模型排除原值。参数化与字面量两条路径共用同一比较式。"""
+        return ExcludeFieldsCache.fulltext_exclude_clause(exclude_fields, parameterized=self.ENABLE_PARAMETERIZATION)
 
-        return "[" + ", ".join(validated_fields) + "]"
+    def _fulltext_search_condition(self, exclude_clause: str, value_predicate: str) -> str:
+        return f"ANY(key IN keys(n) WHERE " f"{exclude_clause} AND " f"n[key] IS NOT NULL AND " f"{value_predicate})"
+
+    def _fulltext_value_predicate(self, search: str, *, case_sensitive: bool, exact_when_sensitive: bool) -> tuple[str, dict]:
+        scalar = self._FULLTEXT_TOSTRING_VALUE
+        if self.ENABLE_PARAMETERIZATION:
+            params = {"search_term": search}
+            if case_sensitive and exact_when_sensitive:
+                return f"toString({scalar}) = $search_term", params
+            if case_sensitive:
+                return f"toString({scalar}) CONTAINS $search_term", params
+            return f"toLower(toString({scalar})) CONTAINS toLower($search_term)", params
+        escaped_search = self.escape_cql_string(search)
+        if case_sensitive and exact_when_sensitive:
+            return f"toString({scalar}) = '{escaped_search}'", {}
+        if case_sensitive:
+            return f"toString({scalar}) CONTAINS '{escaped_search}'", {}
+        return f"toLower(toString({scalar})) CONTAINS toLower('{escaped_search}')", {}
 
     def format_properties_params(self, properties: dict):
         """
@@ -747,6 +762,7 @@ class FalkorDBClient:
         fields: list[str] | None = None,
         condition_params: list = None,
         condition_logic: str = "AND",
+        order_clause: str | None = None,
     ):
         """
         查询实体（参数化版本）
@@ -854,8 +870,10 @@ class FalkorDBClient:
         logger.debug(f"[query_entity] Params: {query_params}")
         logger.debug(f"[query_entity] format_permission_dict: {format_permission_dict}")
 
-        # 排序
-        if order:
+        # 排序。order_clause 只由属性排序构造，调用方不得传入原始请求文本。
+        if order_clause:
+            sql_str += order_clause
+        elif order:
             validated_order = CQLValidator.validate_field(order)
             sql_str += f" ORDER BY n.{validated_order} {validated_order_type}"
         else:
@@ -900,6 +918,7 @@ class FalkorDBClient:
         order_type="ASC",
         fields=None,
         include_count=True,
+        order_clause=None,
     ):
         from apps.cmdb.graph.advanced_filter import ADVANCED_FILTER_TIMEOUT_MS, AdvancedFilterTimeout, data_and_count_statements
         from apps.cmdb.graph.export_query import entity_projection
@@ -907,7 +926,7 @@ class FalkorDBClient:
         validated_order = CQLValidator.validate_field(order) if order else None
         validated_order_type = CQLValidator.validate_order_type(order_type)
         projection = "n" if fields is None else entity_projection(fields)
-        data_sql, count_sql = data_and_count_statements(match, projection, validated_order, validated_order_type, page)
+        data_sql, count_sql = data_and_count_statements(match, projection, validated_order, validated_order_type, page, order_clause=order_clause)
         try:
             count = None
             if page and include_count:
@@ -2181,44 +2200,11 @@ class FalkorDBClient:
                 conditions.append(f"n._creator = '{validated_created}'")
 
         # 全文检索条件
-        exclude_list_str = self._build_exclude_fields_list(exclude_fields)
-
-        if self.ENABLE_PARAMETERIZATION:
-            query_params["search_term"] = search
-
-            if case_sensitive:
-                search_condition = (
-                    f"ANY(key IN keys(n) WHERE "
-                    f"none(excluded IN {exclude_list_str} WHERE excluded = key) AND "
-                    f"n[key] IS NOT NULL AND "
-                    f"toString(n[key]) = $search_term)"
-                )
-            else:
-                search_condition = (
-                    f"ANY(key IN keys(n) WHERE "
-                    f"none(excluded IN {exclude_list_str} WHERE excluded = key) AND "
-                    f"n[key] IS NOT NULL AND "
-                    f"toLower(toString(n[key])) CONTAINS toLower($search_term))"
-                )
-        else:
-            escaped_search = self.escape_cql_string(search)
-
-            if case_sensitive:
-                search_condition = (
-                    f"ANY(key IN keys(n) WHERE "
-                    f"none(excluded IN {exclude_list_str} WHERE excluded = key) AND "
-                    f"n[key] IS NOT NULL AND "
-                    f"toString(n[key]) = '{escaped_search}')"
-                )
-            else:
-                search_condition = (
-                    f"ANY(key IN keys(n) WHERE "
-                    f"none(excluded IN {exclude_list_str} WHERE excluded = key) AND "
-                    f"n[key] IS NOT NULL AND "
-                    f"toLower(toString(n[key])) CONTAINS toLower('{escaped_search}'))"
-                )
-
-        conditions.append(search_condition)
+        exclude_clause, exclude_params = self._fulltext_exclude_clause(exclude_fields)
+        query_params.update(exclude_params)
+        value_predicate, search_params = self._fulltext_value_predicate(search, case_sensitive=case_sensitive, exact_when_sensitive=True)
+        query_params.update(search_params)
+        conditions.append(self._fulltext_search_condition(exclude_clause, value_predicate))
 
         where_clause = " AND ".join(conditions) if conditions else "true"
 
@@ -2250,6 +2236,7 @@ class FalkorDBClient:
         page_size: int = 10,
         case_sensitive: bool = False,
         permission_params_dict: dict = None,
+        include_count: bool = True,
     ) -> dict:
         """
         全文检索 - 模型数据查询接口
@@ -2265,6 +2252,7 @@ class FalkorDBClient:
             page_size: 每页大小（默认10）
             case_sensitive: 是否区分大小写（True=精准匹配，False=模糊匹配，默认False）
             permission_params_dict: 权限参数字典（参数化模式下使用）
+            include_count: 是否额外扫一遍 COUNT。页面先走 stats 时传 False，用统计里的条数做分页。
 
         Returns:
             {
@@ -2323,71 +2311,38 @@ class FalkorDBClient:
             conditions.append(f"n.model_id = '{escaped_model_id}'")
 
         # 全文检索条件
-        exclude_list_str = self._build_exclude_fields_list(exclude_fields)
-
-        if self.ENABLE_PARAMETERIZATION:
-            query_params["search_term"] = search
-
-            if case_sensitive:
-                search_condition = (
-                    f"ANY(key IN keys(n) WHERE "
-                    f"none(excluded IN {exclude_list_str} WHERE excluded = key) AND "
-                    f"n[key] IS NOT NULL AND "
-                    f"toString(n[key]) = $search_term)"
-                )
-            else:
-                search_condition = (
-                    f"ANY(key IN keys(n) WHERE "
-                    f"none(excluded IN {exclude_list_str} WHERE excluded = key) AND "
-                    f"n[key] IS NOT NULL AND "
-                    f"toLower(toString(n[key])) CONTAINS toLower($search_term))"
-                )
-        else:
-            escaped_search = self.escape_cql_string(search)
-
-            if case_sensitive:
-                search_condition = (
-                    f"ANY(key IN keys(n) WHERE "
-                    f"none(excluded IN {exclude_list_str} WHERE excluded = key) AND "
-                    f"n[key] IS NOT NULL AND "
-                    f"toString(n[key]) = '{escaped_search}')"
-                )
-            else:
-                search_condition = (
-                    f"ANY(key IN keys(n) WHERE "
-                    f"none(excluded IN {exclude_list_str} WHERE excluded = key) AND "
-                    f"n[key] IS NOT NULL AND "
-                    f"toLower(toString(n[key])) CONTAINS toLower('{escaped_search}'))"
-                )
-
-        conditions.append(search_condition)
+        exclude_clause, exclude_params = self._fulltext_exclude_clause(exclude_fields)
+        query_params.update(exclude_params)
+        value_predicate, search_params = self._fulltext_value_predicate(search, case_sensitive=case_sensitive, exact_when_sensitive=True)
+        query_params.update(search_params)
+        conditions.append(self._fulltext_search_condition(exclude_clause, value_predicate))
         where_clause = " AND ".join(conditions) if conditions else "true"
 
-        # 第一步：查询该模型的总数
-        count_query = f"MATCH (n:{INSTANCE}) WHERE {where_clause} RETURN COUNT(n) AS total"
+        total = None
+        if include_count:
+            count_query = f"MATCH (n:{INSTANCE}) WHERE {where_clause} RETURN COUNT(n) AS total"
+            count_result = self._execute_query(count_query, params=query_params if self.ENABLE_PARAMETERIZATION else None)
+            count_data = FormatDBResult(count_result).to_list_of_lists()
+            total = count_data[0] if count_data else 0
+            logger.debug(f"[全文检索数据] 模型 {model_id} 总数: {total}")
 
-        count_result = self._execute_query(count_query, params=query_params if self.ENABLE_PARAMETERIZATION else None)
-        count_data = FormatDBResult(count_result).to_list_of_lists()
-        total = count_data[0] if count_data else 0
-
-        logger.debug(f"[全文检索数据] 模型 {model_id} 总数: {total}")
-
-        # 第二步：查询分页数据
         skip = (page - 1) * page_size
         data_query = f"MATCH (n:{INSTANCE}) WHERE {where_clause} RETURN n ORDER BY ID(n) SKIP {skip} LIMIT {page_size}"
 
         data_result = self._execute_query(data_query, params=query_params if self.ENABLE_PARAMETERIZATION else None)
         data = self.entity_to_list(data_result)
 
-        logger.info(f"[全文检索数据] 查询成功，模型: {model_id}, 总数: {total}, 返回: {len(data)} 条数据")
+        logger.info(f"[全文检索数据] 查询成功，模型: {model_id}, 总数: {total}, 返回: {len(data)} 条数据, include_count={include_count}")
 
-        return {
+        result = {
             "model_id": model_id,
-            "total": total,
             "page": page,
             "page_size": page_size,
             "data": data,
         }
+        if include_count:
+            result["total"] = total
+        return result
 
     def full_text(
         self,
@@ -2440,44 +2395,11 @@ class FalkorDBClient:
                 conditions.append(f"n._creator = '{validated_created}'")
 
         # 全文检索条件
-        exclude_list_str = self._build_exclude_fields_list(exclude_fields)
-
-        if self.ENABLE_PARAMETERIZATION:
-            query_params["search_term"] = search
-
-            if case_sensitive:
-                search_condition = (
-                    f"ANY(key IN keys(n) WHERE "
-                    f"none(excluded IN {exclude_list_str} WHERE excluded = key) AND "
-                    f"n[key] IS NOT NULL AND "
-                    f"toString(n[key]) CONTAINS $search_term)"
-                )
-            else:
-                search_condition = (
-                    f"ANY(key IN keys(n) WHERE "
-                    f"none(excluded IN {exclude_list_str} WHERE excluded = key) AND "
-                    f"n[key] IS NOT NULL AND "
-                    f"toLower(toString(n[key])) CONTAINS toLower($search_term))"
-                )
-        else:
-            escaped_search = self.escape_cql_string(search)
-
-            if case_sensitive:
-                search_condition = (
-                    f"ANY(key IN keys(n) WHERE "
-                    f"none(excluded IN {exclude_list_str} WHERE excluded = key) AND "
-                    f"n[key] IS NOT NULL AND "
-                    f"toString(n[key]) CONTAINS '{escaped_search}')"
-                )
-            else:
-                search_condition = (
-                    f"ANY(key IN keys(n) WHERE "
-                    f"none(excluded IN {exclude_list_str} WHERE excluded = key) AND "
-                    f"n[key] IS NOT NULL AND "
-                    f"toLower(toString(n[key])) CONTAINS toLower('{escaped_search}'))"
-                )
-
-        conditions.append(search_condition)
+        exclude_clause, exclude_params = self._fulltext_exclude_clause(exclude_fields)
+        query_params.update(exclude_params)
+        value_predicate, search_params = self._fulltext_value_predicate(search, case_sensitive=case_sensitive, exact_when_sensitive=False)
+        query_params.update(search_params)
+        conditions.append(self._fulltext_search_condition(exclude_clause, value_predicate))
         where_clause = " AND ".join(conditions) if conditions else "true"
 
         query = f"MATCH (n:{INSTANCE}) WHERE {where_clause} RETURN n"

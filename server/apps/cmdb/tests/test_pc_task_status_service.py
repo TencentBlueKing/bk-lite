@@ -13,12 +13,9 @@ import pytest
 
 from apps.cmdb.collection.collect_tasks.base import BaseCollect
 from apps.cmdb.constants.constants import CollectRunStatusType
-from apps.cmdb.tasks.celery_tasks import (
-    _apply_pc_digest,
-    _decide_collect_exec_status,
-)
-from apps.cmdb.tests.test_pc_reconcile_service import InMemoryGraph, _snapshot, _software, _task
 from apps.cmdb.services.pc_discovery import apply_pc_snapshots
+from apps.cmdb.tasks.celery_tasks import _IP_SCAN_FAILURES, _apply_ip_scan_digest, _apply_pc_digest, _decide_collect_exec_status, _ip_scan_failure
+from apps.cmdb.tests.test_pc_reconcile_service import InMemoryGraph, _snapshot, _software, _task
 
 T1 = datetime(2026, 7, 22, 10, 0, 0, tzinfo=timezone.utc)
 
@@ -30,6 +27,7 @@ def test_merge_task_format_data_copies_pc_summary_and_rows():
             "update": [{"inst_name": "WIN-ABC", "_status": "success"}],
             "all": 1,
             "pc_summary": {"pc_complete": 1, "pc_failed": 0},
+            "ip_scan_summary": {"outcome": "no_reply", "scan_method": "icmp"},
         }
     }
 
@@ -37,7 +35,44 @@ def test_merge_task_format_data_copies_pc_summary_and_rows():
 
     assert merged["update"] == [{"inst_name": "WIN-ABC", "_status": "success"}]
     assert merged["pc_summary"] == {"pc_complete": 1, "pc_failed": 0}
+    assert merged["ip_scan_summary"] == {"outcome": "no_reply", "scan_method": "icmp"}
     assert merged["all"] == 1
+
+
+def test_ip_scan_partial_probe_error_stays_successful_outcome():
+    digest = {}
+    summary = _apply_ip_scan_digest(
+        digest,
+        {
+            "ip_scan_summary": {
+                "outcome": "ok",
+                "scan_method": "icmp",
+                "target_count": 2,
+                "alive_count": 1,
+                "probe_error_count": 1,
+            }
+        },
+    )
+
+    assert summary["outcome"] == "ok"
+    assert _ip_scan_failure(summary) is None
+    assert digest["scan_method"] == "icmp"
+    assert digest["scan_probe_error_count"] == 1
+    assert set(_IP_SCAN_FAILURES) == {
+        ("no_targets", "icmp"),
+        ("no_targets", "tcp"),
+        ("probe_error", "icmp"),
+        ("no_reply", "icmp"),
+        ("no_reply", "tcp"),
+    }
+
+
+def test_ip_scan_unknown_outcome_does_not_invent_a_failure():
+    digest = {}
+
+    assert _apply_ip_scan_digest(digest, {"ip_scan_summary": {"outcome": "mystery", "scan_method": "icmp"}}) is None
+    assert digest == {}
+    assert _ip_scan_failure({"outcome": "probe_error", "scan_method": "tcp"}) is None
 
 
 def test_apply_pc_digest_copies_summary():
@@ -52,8 +87,18 @@ def test_apply_pc_digest_copies_summary():
 def test_complete_empty_snapshot_not_marked_error():
     """raw_data 为空但 pc_summary 存在且逐 PC 行全成功 → SUCCESS，不以空原始数据误判。"""
     status = _decide_collect_exec_status(
-        {"update": 1, "update_error": 0, "add": 0, "add_error": 0, "delete": 0, "delete_error": 0,
-         "association": 0, "association_error": 0, "collect_success": 0, "collect_failed": 0},
+        {
+            "update": 1,
+            "update_error": 0,
+            "add": 0,
+            "add_error": 0,
+            "delete": 0,
+            "delete_error": 0,
+            "association": 0,
+            "association_error": 0,
+            "collect_success": 0,
+            "collect_failed": 0,
+        },
         raw_data=[],
         pc_summary={"pc_complete": 1, "pc_failed": 0},
     )
@@ -62,8 +107,18 @@ def test_complete_empty_snapshot_not_marked_error():
 
 def test_all_failed_targets_marked_error():
     status = _decide_collect_exec_status(
-        {"update": 2, "update_error": 2, "add": 0, "add_error": 0, "delete": 0, "delete_error": 0,
-         "association": 0, "association_error": 0, "collect_success": 0, "collect_failed": 2},
+        {
+            "update": 2,
+            "update_error": 2,
+            "add": 0,
+            "add_error": 0,
+            "delete": 0,
+            "delete_error": 0,
+            "association": 0,
+            "association_error": 0,
+            "collect_success": 0,
+            "collect_failed": 2,
+        },
         raw_data=[{"__time__": "t"}],
         pc_summary={"pc_complete": 0, "pc_failed": 2},
     )
@@ -72,8 +127,18 @@ def test_all_failed_targets_marked_error():
 
 def test_partial_snapshot_marks_task_partial_success():
     status = _decide_collect_exec_status(
-        {"update": 1, "update_error": 0, "add": 0, "add_error": 0, "delete": 0, "delete_error": 0,
-         "association": 0, "association_error": 0, "collect_success": 1, "collect_failed": 0},
+        {
+            "update": 1,
+            "update_error": 0,
+            "add": 0,
+            "add_error": 0,
+            "delete": 0,
+            "delete_error": 0,
+            "association": 0,
+            "association_error": 0,
+            "collect_success": 1,
+            "collect_failed": 0,
+        },
         raw_data=[{"__time__": "t"}],
         pc_summary={"pc_complete": 0, "pc_partial": 1, "pc_failed": 0},
     )
@@ -82,8 +147,18 @@ def test_partial_snapshot_marks_task_partial_success():
 
 def test_mixed_targets_marked_partial():
     status = _decide_collect_exec_status(
-        {"update": 2, "update_error": 1, "add": 0, "add_error": 0, "delete": 0, "delete_error": 0,
-         "association": 0, "association_error": 0, "collect_success": 1, "collect_failed": 1},
+        {
+            "update": 2,
+            "update_error": 1,
+            "add": 0,
+            "add_error": 0,
+            "delete": 0,
+            "delete_error": 0,
+            "association": 0,
+            "association_error": 0,
+            "collect_success": 1,
+            "collect_failed": 1,
+        },
         raw_data=[{"__time__": "t"}],
         pc_summary={"pc_complete": 1, "pc_failed": 1},
     )
@@ -92,8 +167,18 @@ def test_mixed_targets_marked_partial():
 
 def test_empty_raw_data_without_pc_summary_still_error():
     status = _decide_collect_exec_status(
-        {"update": 0, "update_error": 0, "add": 0, "add_error": 0, "delete": 0, "delete_error": 0,
-         "association": 0, "association_error": 0, "collect_success": 0, "collect_failed": 0},
+        {
+            "update": 0,
+            "update_error": 0,
+            "add": 0,
+            "add_error": 0,
+            "delete": 0,
+            "delete_error": 0,
+            "association": 0,
+            "association_error": 0,
+            "collect_success": 0,
+            "collect_failed": 0,
+        },
         raw_data=[],
         pc_summary=None,
     )
@@ -102,8 +187,18 @@ def test_empty_raw_data_without_pc_summary_still_error():
 
 def test_pc_task_without_snapshot_is_error():
     status = _decide_collect_exec_status(
-        {"update": 0, "update_error": 0, "add": 0, "add_error": 0, "delete": 0, "delete_error": 0,
-         "association": 0, "association_error": 0, "collect_success": 0, "collect_failed": 0},
+        {
+            "update": 0,
+            "update_error": 0,
+            "add": 0,
+            "add_error": 0,
+            "delete": 0,
+            "delete_error": 0,
+            "association": 0,
+            "association_error": 0,
+            "collect_success": 0,
+            "collect_failed": 0,
+        },
         raw_data=[],
         pc_summary={"pc_total": 0, "pc_complete": 0, "pc_partial": 0, "pc_failed": 0},
     )
@@ -114,10 +209,13 @@ def test_pc_task_without_snapshot_is_error():
 def test_apply_pc_snapshots_format_data_rows_drive_digest(graph_and_task):
     """format_data 是逐 PC 行（非计数），pc_summary 汇总各状态分类。"""
     task = graph_and_task
-    outcome = apply_pc_snapshots(task, [
-        _snapshot(inst="WIN-OK", software=[_software(pc_inst="WIN-OK", inst="SW-OK")]),
-        _snapshot(inst="BAD-IDENTITY", os_type="windows"),
-    ])
+    outcome = apply_pc_snapshots(
+        task,
+        [
+            _snapshot(inst="WIN-OK", software=[_software(pc_inst="WIN-OK", inst="SW-OK")]),
+            _snapshot(inst="BAD-IDENTITY", os_type="windows"),
+        ],
+    )
 
     format_data = outcome["format_data"]
     assert format_data["all"] == 2
@@ -168,6 +266,7 @@ def test_software_write_failure_marks_pc_and_task_partial_success(monkeypatch):
 @pytest.fixture
 def graph_and_task(db, monkeypatch):
     from apps.cmdb.tests.test_pc_reconcile_service import InMemoryGraph
+
     fake = InMemoryGraph()
     monkeypatch.setattr("apps.cmdb.services.pc_discovery.GraphClient", lambda *a, **k: fake)
     return _task("pc-digest-task")

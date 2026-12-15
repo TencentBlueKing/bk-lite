@@ -52,6 +52,26 @@ def calls(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _stub_cmdb_seed_gate(monkeypatch):
+    monkeypatch.setattr("apps.cmdb.services.startup_seed.seed_is_current", lambda *_args, **_kwargs: False)
+    monkeypatch.setattr("apps.cmdb.services.startup_seed.stage_completed", lambda *_args, **_kwargs: False)
+    monkeypatch.setattr("apps.cmdb.services.startup_seed.mark_seed", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr("apps.cmdb.services.startup_seed.mark_stage_complete", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr("apps.cmdb.services.startup_seed.repair_model_organization", lambda: True)
+    monkeypatch.setattr("apps.cmdb.services.startup_seed.model_config_fingerprint", lambda: "model")
+    monkeypatch.setattr("apps.cmdb.services.startup_seed.oid_fingerprint", lambda: "oid")
+    monkeypatch.setattr("apps.cmdb.services.startup_seed.port_catalog_fingerprint", lambda: "port")
+    monkeypatch.setattr("apps.cmdb.services.startup_seed.process_catalog_fingerprint", lambda: "process")
+    monkeypatch.setattr("apps.cmdb.tasks.display_field_backfill.display_backfill_pending", lambda: False)
+    monkeypatch.setattr("apps.cmdb.services.instance_shape_repair.instance_shape_repair_pending", lambda: False)
+    monkeypatch.setattr(
+        "apps.cmdb.tasks.ci_context.ensure_ci_context_rebuild_periodic_task",
+        lambda: SimpleNamespace(enabled=False),
+    )
+    monkeypatch.setattr("apps.cmdb.tasks.uuid_migration.disable_uuid_migration_periodic_task", lambda: None)
+
+
+@pytest.fixture(autouse=True)
 def _stub_critical_schema_gate(monkeypatch):
     monkeypatch.setattr(bi.Command, "_verify_critical_schema", lambda self: None)
     monkeypatch.setattr(bi.Command, "_any_admin_username_exists", lambda _self: False)
@@ -67,7 +87,36 @@ def test_opspilot_init_seeds_workbench_skill_templates(calls):
     names = [name for name, _args, _kwargs in calls]
     assert "init_llm" not in names
     assert names[:2] == ["init_skill_templates", "parse_tools_yml"]
+    assert names[2] == "init_opspilot_credential_types"
     assert "init_chatflow" not in names
+
+
+def test_opspilot_credential_type_command_error_does_not_escape(monkeypatch):
+    names = []
+
+    def fake_call_command(name, *args, **kwargs):
+        names.append(name)
+        if name == "init_opspilot_credential_types":
+            raise CommandError("credential type seed failed")
+
+    monkeypatch.setattr(bi, "call_command", fake_call_command)
+    cmd = _make_command()
+    cmd._init_opspilot()
+
+    assert names[:2] == ["init_skill_templates", "parse_tools_yml"]
+    assert "init_opspilot_credential_types" in names
+    assert "init_skill_packages" in names
+    warnings = [message for message in cmd.stdout.messages if str(message).startswith("WARN:")]
+    assert len(warnings) == 1
+    assert "CommandError" in warnings[0]
+    assert "credential type seed failed" in warnings[0]
+
+
+def test_opspilot_credential_types_are_not_called_without_opspilot(calls):
+    _make_command().handle(apps="log", continue_on_error=False)
+    names = [name for name, _args, _kwargs in calls]
+    assert "log_init" in names
+    assert "init_opspilot_credential_types" not in names
 
 
 class TestHandleDispatch:
@@ -138,7 +187,12 @@ class TestHandleDispatch:
     def test_multiple_apps_dispatched_in_order(self, calls):
         cmd = _make_command()
         cmd.handle(apps="log,mlops", continue_on_error=False)
-        assert [c[0] for c in calls] == ["log_init", "init_algorithm_config", "init_builtin_timeseries"]
+        assert [c[0] for c in calls] == [
+            "log_init",
+            "init_algorithm_config",
+            "init_builtin_timeseries",
+            "init_builtin_log_clustering",
+        ]
 
     def test_console_mgmt_dispatches_to_noop_init(self, calls):
         cmd = _make_command()
@@ -270,20 +324,26 @@ class TestHandleDispatch:
 
         assert not [call for call in calls if call[0] == "create_user"]
 
-    def test_admin_existence_check_matches_legacy_cross_domain_scope(self, monkeypatch):
+    @pytest.mark.parametrize(("pks", "expected"), [([7], True), ([], False)])
+    def test_admin_existence_check_locks_legacy_cross_domain_scope_without_limit(self, monkeypatch, pks, expected):
         calls = []
-        queryset = SimpleNamespace(exists=lambda: calls.append("exists") or True)
+
+        def forbidden_exists():
+            raise AssertionError("exists() 带 LIMIT 1，达梦不支持 FOR UPDATE 与 LIMIT 同用")
+
+        queryset = SimpleNamespace(exists=forbidden_exists)
+        queryset.values_list = lambda *fields, **kwargs: calls.append(("values_list", fields, kwargs)) or pks
         manager = SimpleNamespace(filter=lambda **kwargs: calls.append(("filter", kwargs)) or queryset)
         manager.select_for_update = lambda: calls.append("select_for_update") or manager
         model = SimpleNamespace(objects=manager)
         monkeypatch.setattr(bi.django_apps, "get_model", lambda *args: calls.append(("get_model", args)) or model)
 
-        assert _any_admin_username_exists() is True
+        assert _any_admin_username_exists() is expected
         assert calls == [
             ("get_model", ("system_mgmt", "User")),
             "select_for_update",
             ("filter", {"username": "admin"}),
-            "exists",
+            ("values_list", ("pk",), {"flat": True}),
         ]
 
     def test_system_mgmt_runs_opspilot_legacy_menu_cleanup_before_realm_resource(self, calls):
@@ -370,10 +430,7 @@ class TestErrorHandlingPolicy:
         assert "create_user" in calls
         assert calls[-1] == "cmdb"
         assert not any(message.startswith("ERR:初始化 system_mgmt") for message in cmd.stdout.messages)
-        assert any(
-            "WARN:默认域 admin 运行时账号初始化跳过（RuntimeError），首次登录后仍可自动补齐" in message
-            for message in cmd.stdout.messages
-        )
+        assert any("WARN:默认域 admin 运行时账号初始化跳过（RuntimeError），首次登录后仍可自动补齐" in message for message in cmd.stdout.messages)
         assert all(secret not in message for message in cmd.stdout.messages)
         records = [record for record in caplog.records if record.name == "app" and getattr(record, "exc_info", None)]
         assert len(records) == 1
@@ -459,7 +516,7 @@ class TestErrorHandlingPolicy:
 
         cmd.handle(apps="mlops", continue_on_error=False)
 
-        assert calls == ["init_algorithm_config", "init_builtin_timeseries"]
+        assert calls == ["init_algorithm_config", "init_builtin_timeseries", "init_builtin_log_clustering"]
         assert any("WARN:预置时序发布初始化跳过（CommandError），可运行 init_builtin_timeseries 重试" in message for message in cmd.stdout.messages)
         assert all(cause not in message for message in cmd.stdout.messages)
         records = [record for record in caplog.records if record.name == "app" and getattr(record, "exc_info", None)]
@@ -472,6 +529,50 @@ class TestErrorHandlingPolicy:
         rendered = record.getMessage()
         formatted = logging.Formatter().format(record)
         assert rendered == ("event=builtin_timeseries_init_failed failed_stage=init_builtin_timeseries " f"error_type=CommandError error={cause}")
+        assert formatted.count("Traceback (most recent call last)") == 1
+        assert formatted.count(cause) == 1
+        assert "SafeLogException: CommandError" in formatted
+
+    def test_builtin_log_clustering_init_failure_warns_and_does_not_block_startup(self, monkeypatch, caplog):
+        import logging
+
+        calls = []
+        cause = "默认组织 Default 不存在，无法写入预置日志聚类发布记录"
+        raised = {}
+
+        def fake_call_command(name, *args, **kwargs):
+            calls.append(name)
+            if name == "init_builtin_log_clustering":
+                error = CommandError(cause)
+                raised["error"] = error
+                raise error
+
+        monkeypatch.setattr(bi, "call_command", fake_call_command)
+        monkeypatch.setattr(
+            bi,
+            "preload_language_cache",
+            lambda *args, **kwargs: {"loaded": [], "skipped": [], "failed": []},
+        )
+        caplog.set_level(logging.WARNING, logger="app")
+        cmd = _make_command()
+
+        cmd.handle(apps="mlops", continue_on_error=False)
+
+        assert calls == ["init_algorithm_config", "init_builtin_timeseries", "init_builtin_log_clustering"]
+        assert any("WARN:预置日志聚类发布初始化跳过（CommandError），可运行 init_builtin_log_clustering 重试" in message for message in cmd.stdout.messages)
+        assert all(cause not in message for message in cmd.stdout.messages)
+        records = [record for record in caplog.records if record.name == "app" and getattr(record, "exc_info", None)]
+        assert len(records) == 1
+        record = records[0]
+        assert record.msg == ("event=builtin_log_clustering_init_failed failed_stage=init_builtin_log_clustering error_type=%s error=%s")
+        assert record.args == ("CommandError", cause)
+        assert record.exc_info[0] is SafeLogException
+        assert record.exc_info[2] is raised["error"].__traceback__
+        rendered = record.getMessage()
+        formatted = logging.Formatter().format(record)
+        assert rendered == (
+            "event=builtin_log_clustering_init_failed failed_stage=init_builtin_log_clustering " f"error_type=CommandError error={cause}"
+        )
         assert formatted.count("Traceback (most recent call last)") == 1
         assert formatted.count(cause) == 1
         assert "SafeLogException: CommandError" in formatted

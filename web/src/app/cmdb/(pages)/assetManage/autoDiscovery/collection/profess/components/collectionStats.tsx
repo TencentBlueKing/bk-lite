@@ -199,8 +199,8 @@ const CollectionStats: React.FC<CollectionStatsProps> = ({
   return (
     <div className="shrink-0 px-1">
       {expanded && (
-        <div className="relative pb-3">
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+        <div className="relative pb-2">
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
             {cards.map((c) => {
               const isActive = activeKey === c.key;
               const tooltipText = onSelectStat ? getTooltipText(c.key, c.label) : '';
@@ -216,7 +216,7 @@ const CollectionStats: React.FC<CollectionStatsProps> = ({
                       onSelectStat(c.key);
                     }
                   }}
-                  className={`group flex items-center gap-3 rounded-xl border p-3.5 transition-all duration-200 ${
+                  className={`group flex items-center gap-2.5 rounded-xl border px-3 py-2.5 transition-all duration-200 ${
                     onSelectStat ? 'cursor-pointer hover:-translate-y-0.5 active:scale-[0.99]' : ''
                   } ${
                     isActive
@@ -225,7 +225,7 @@ const CollectionStats: React.FC<CollectionStatsProps> = ({
                   }`}
                 >
                   <div
-                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[18px] transition-transform duration-200 group-hover:scale-105"
+                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[16px] transition-transform duration-200 group-hover:scale-105"
                     style={{ background: c.iconBg, color: c.iconColor }}
                   >
                     {c.icon}
@@ -235,7 +235,7 @@ const CollectionStats: React.FC<CollectionStatsProps> = ({
                       {c.label}
                     </div>
                     <div
-                      className={`mt-0.5 truncate text-xl font-bold tracking-tight tabular-nums ${
+                      className={`mt-0.5 truncate text-xl font-bold leading-6 tracking-tight tabular-nums ${
                         c.valueColor || 'text-slate-900'
                       }`}
                     >

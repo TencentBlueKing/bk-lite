@@ -7,6 +7,7 @@ from rest_framework.response import Response
 
 from apps.core.decorators.api_permission import HasPermission
 from apps.core.logger import job_logger as logger
+from apps.core.utils.module_scope import effective_module_privilege
 from apps.core.utils.viewset_utils import AuthViewSet
 from apps.job_mgmt.constants import ExecutionStatus
 from apps.job_mgmt.filters.execution import JobExecutionFilter
@@ -65,7 +66,7 @@ class JobExecutionViewSet(AuthViewSet):
         Target / DistributionFile 后校验对象归属，防止跨团队越权引用（BL-NEW-002）。
         """
         user = getattr(request, "user", None)
-        if getattr(user, "is_superuser", False):
+        if getattr(user, "is_superuser", False) or effective_module_privilege(user, "job") == "admin":
             return None
         return normalize_authorized_team_ids(getattr(user, "group_list", []))
 
@@ -121,7 +122,7 @@ class JobExecutionViewSet(AuthViewSet):
                 timeout_explicit="timeout" in request.data,
             )
         except (ExecutionAuthorizationError, ExecutionDispatchError) as e:
-            return Response({"error": e.message}, status=e.status_code)
+            return Response({"error": e.message, "message": e.message}, status=e.status_code)
 
         playbook_name = execution.playbook.name if execution.playbook_id else execution.name
         log_operation(request, "execute", "job", f"快速执行作业: {playbook_name}")
@@ -169,7 +170,7 @@ class JobExecutionViewSet(AuthViewSet):
                 credential_actor=request_credential_actor(request),
             )
         except (ExecutionAuthorizationError, ExecutionDispatchError) as e:
-            return Response({"error": e.message}, status=e.status_code)
+            return Response({"error": e.message, "message": e.message}, status=e.status_code)
 
         log_operation(request, "execute", "job", "文件分发")
 
@@ -222,6 +223,7 @@ class JobExecutionViewSet(AuthViewSet):
         response = StreamingHttpResponse(generator, content_type="text/event-stream")
         response["Cache-Control"] = "no-cache"
         response["X-Accel-Buffering"] = "no"
+        response.stop_on_client_disconnect = True
         return response
 
     @action(detail=True, methods=["post"])
@@ -269,7 +271,7 @@ class JobExecutionViewSet(AuthViewSet):
                 original=original, username=username, authorized_team_ids=authorized_team_ids, credential_actor=request_credential_actor(request)
             )
         except (ExecutionAuthorizationError, ExecutionDispatchError) as e:
-            return Response({"error": e.message}, status=e.status_code)
+            return Response({"error": e.message, "message": e.message}, status=e.status_code)
 
         return Response(
             JobExecutionDetailSerializer(execution, context={"request": request}).data,

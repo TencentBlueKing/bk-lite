@@ -19,3 +19,9 @@ class MLOps:
         if timeout is not None and not isinstance(self.client, AppClient):
             kwargs["_timeout"] = timeout
         return self.client.run("predict_timeseries_serving", **kwargs)
+
+    def predict_log_clustering_serving(self, **kwargs):
+        timeout = kwargs.pop("_timeout", None)
+        if timeout is not None and not isinstance(self.client, AppClient):
+            kwargs["_timeout"] = timeout
+        return self.client.run("predict_log_clustering_serving", **kwargs)

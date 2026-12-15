@@ -6,7 +6,7 @@ NodeMgmt RPC / 权限规则为外部边界，mock。
 
 import pytest
 
-from apps.core.exceptions.base_app_exception import BaseAppException
+from apps.core.exceptions.base_app_exception import BaseAppException, UnauthorizedException
 from apps.core.utils.current_team_scope import CurrentTeamDataScope
 from apps.monitor.constants.permission import PermissionConstants  # noqa: F401
 from apps.monitor.models import CollectConfig, Metric
@@ -107,6 +107,75 @@ class TestSanitizeInstancesForOnboarding:
                 "organization_ids": [1],
             }
         ]
+        assert result[0]["group_ids"] == [1]
+
+    def _patch_node(self, monkeypatch, organization_ids):
+        class NodeClient:
+            @staticmethod
+            def get_authorized_nodes_by_ids(node_ids, permission_data):
+                assert node_ids == ["node-a"]
+                return [
+                    {
+                        "id": "node-a",
+                        "name": "北京节点",
+                        "ip": "10.0.0.1",
+                        "organization_ids": list(organization_ids),
+                    }
+                ]
+
+        monkeypatch.setattr("apps.monitor.services.node_mgmt.NodeMgmt", NodeClient)
+
+    def _sanitize(self, group_ids, teams, organization_ids=(1, 3)):
+        instance = {"instance_name": "probe", "node_ids": ["node-a"]}
+        if group_ids is not None:
+            instance["group_ids"] = group_ids
+        return SVC._sanitize_instances_for_onboarding([instance], _actor_context(teams=teams))
+
+    def test_keeps_submitted_parent_and_child_organizations(self, monkeypatch):
+        self._patch_node(monkeypatch, [1, 3])
+        result = self._sanitize([1, 6], teams=(1, 6))
+
+        assert result[0]["group_ids"] == [1, 6]
+        assert result[0]["_trusted_nodes"][0]["organization_ids"] == [1, 3]
+
+    def test_keeps_submitted_child_organization_only(self, monkeypatch):
+        self._patch_node(monkeypatch, [1, 3])
+        result = self._sanitize([6], teams=(1, 6))
+
+        assert result[0]["group_ids"] == [6]
+
+    def test_rejects_submitted_organization_outside_scope(self, monkeypatch):
+        self._patch_node(monkeypatch, [1, 3])
+
+        with pytest.raises(UnauthorizedException, match="实例组织超出当前组织授权范围"):
+            self._sanitize([1, 6], teams=(1,))
+
+    def test_rejects_unknown_submitted_organization(self, monkeypatch):
+        self._patch_node(monkeypatch, [1, 3])
+
+        with pytest.raises(UnauthorizedException, match="实例组织超出当前组织授权范围"):
+            self._sanitize([99], teams=(1, 6))
+        with pytest.raises(UnauthorizedException, match="实例组织超出当前组织授权范围"):
+            self._sanitize([1, 99], teams=(1, 6))
+
+    def test_missing_group_ids_falls_back_to_authorized_node_organizations(self, monkeypatch):
+        self._patch_node(monkeypatch, [1, 3])
+        result = self._sanitize(None, teams=(1,))
+
+        assert result[0]["group_ids"] == [1]
+
+    def test_empty_group_ids_does_not_fall_back_to_node_organizations(self, monkeypatch):
+        self._patch_node(monkeypatch, [1, 3])
+
+        with pytest.raises(BaseAppException, match="organization_ids 参数不能为空") as raised:
+            self._sanitize([], teams=(1, 6))
+        assert not isinstance(raised.value, UnauthorizedException)
+
+    def test_submitted_organizations_do_not_bypass_node_scope(self, monkeypatch):
+        self._patch_node(monkeypatch, [3])
+
+        with pytest.raises(UnauthorizedException, match="不在当前组织授权范围内"):
+            self._sanitize([1, 6], teams=(1, 6))
 
 
 class TestGetDefaultGroupMetric:
@@ -297,9 +366,7 @@ class TestGetConfigContent:
     def test_child_toml_redacts_snmp_community(self, mocker):
         cfg = self._mk_config(is_child=True, file_type="toml")
         node = mocker.patch("apps.monitor.services.node_mgmt.NodeMgmt")
-        node.return_value.get_child_configs_by_ids.return_value = [
-            {"id": cfg.id, "content": '[[inputs.snmp]]\ncommunity = "lab-readonly-42"\n'}
-        ]
+        node.return_value.get_child_configs_by_ids.return_value = [{"id": cfg.id, "content": '[[inputs.snmp]]\ncommunity = "lab-readonly-42"\n'}]
         out = SVC.get_config_content([cfg.id])
         content = out["child"]["content"]
 

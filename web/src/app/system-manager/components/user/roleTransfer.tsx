@@ -1,5 +1,6 @@
 import React, { useState, useMemo, useCallback, useEffect, useRef } from 'react';
-import { Transfer, Spin } from 'antd';
+import { Input, Transfer, Spin } from 'antd';
+import { SearchOutlined } from '@ant-design/icons';
 import type { DataNode as TreeDataNode } from 'antd/lib/tree';
 import { useTranslation } from '@/utils/i18n';
 import PermissionModal from './permissionModal';
@@ -8,7 +9,6 @@ import TransferRightTree from './TransferRightTree';
 import {
   flattenRoleData,
   filterTreeData,
-  getSubtreeKeys,
   getAllKeys,
   resolveLeftExpandedKeys,
   filterTreeNode,
@@ -41,6 +41,11 @@ interface TreeTransferProps {
   enableSubGroupSelect?: boolean;
   inheritedRoleIds?: React.Key[];
   inheritedRoleSourceMap?: Record<string, string>;
+  titles?: React.ReactNode[];
+  targetContent?: React.ReactNode;
+  treeHeight?: number;
+  searchInHeader?: boolean;
+  defaultExpandAll?: boolean;
 }
 
 export { flattenRoleData };
@@ -61,12 +66,18 @@ const RoleTransfer: React.FC<TreeTransferProps> = ({
   enableSubGroupSelect = false,
   inheritedRoleIds = [],
   inheritedRoleSourceMap = {},
+  titles,
+  targetContent,
+  treeHeight,
+  searchInHeader = false,
+  defaultExpandAll = false,
 }) => {
   const { t } = useTranslation();
   const [isPermissionModalVisible, setIsPermissionModalVisible] = useState<boolean>(false);
   const [currentNode, setCurrentNode] = useState<TreeDataNode | null>(null);
   const [currentRules, setCurrentRules] = useState<{ [app: string]: number }>({});
   const [leftSearchValue, setLeftSearchValue] = useState<string>('');
+  const [leftSearchDraft, setLeftSearchDraft] = useState<string>('');
   const [rightSearchValue, setRightSearchValue] = useState<string>('');
   const [leftExpandedKeys, setLeftExpandedKeys] = useState<React.Key[]>([]);
   const [rightExpandedKeys, setRightExpandedKeys] = useState<React.Key[]>([]);
@@ -78,17 +89,20 @@ const RoleTransfer: React.FC<TreeTransferProps> = ({
   const userHasExpandedRef = useRef(false);
 
   const handleSubGroupToggle = useCallback((node: TreeDataNode, includeAll: boolean) => {
-    if (disabled || loading) return;
+    if (disabled || loading || node.disabled) return;
 
+    const enabledSubtreeKeys = (root: TreeDataNode): React.Key[] => {
+      const nested = (root.children ?? []).flatMap((child) => enabledSubtreeKeys(child));
+      return root.disabled ? nested : [root.key, ...nested];
+    };
+    const subtreeKeys = enabledSubtreeKeys(node);
     let newSelectedKeys: React.Key[] = [...selectedKeys];
 
     if (includeAll) {
-      const allChildrenIds = getSubtreeKeys(node);
-      const idsToAdd = allChildrenIds.filter(id => !newSelectedKeys.some((key) => String(key) === String(id)));
+      const idsToAdd = subtreeKeys.filter(id => !newSelectedKeys.some((key) => String(key) === String(id)));
       newSelectedKeys = [...newSelectedKeys, ...idsToAdd];
     } else {
-      const allChildrenIds = getSubtreeKeys(node);
-      newSelectedKeys = newSelectedKeys.filter(id => !allChildrenIds.some((key) => String(key) === String(id)));
+      newSelectedKeys = newSelectedKeys.filter(id => !subtreeKeys.some((key) => String(key) === String(id)));
     }
 
     onChange(newSelectedKeys);
@@ -111,6 +125,7 @@ const RoleTransfer: React.FC<TreeTransferProps> = ({
       prevExpandedKeys: leftExpandedKeysRef.current,
       keysBeforeSearch: keysBeforeSearchRef.current,
       userHasExpanded: userHasExpandedRef.current,
+      defaultExpandAll,
       t,
     });
     keysBeforeSearchRef.current = resolved.keysBeforeSearch;
@@ -119,8 +134,7 @@ const RoleTransfer: React.FC<TreeTransferProps> = ({
     ));
     // selectedKeys 不进 deps：勾选 / 「全部子组织」不得按祖先重开已收起的长列表。
     // 编辑态由 loading 卸挂保证首次挂载已带真实选中项；此处读 selectedKeysRef。
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- 见上
-  }, [leftSearchValue, treeData, mode, t]);
+  }, [leftSearchValue, treeData, mode, defaultExpandAll, t]);
 
   const filteredRightData = useMemo(() => {
     const allRightKeys = [...new Map([...selectedKeys, ...inheritedRoleIds].map((key) => [String(key), key])).values()]
@@ -184,7 +198,27 @@ const RoleTransfer: React.FC<TreeTransferProps> = ({
           oneWay
           dataSource={transferDataSource}
           targetKeys={selectedKeys.map((key) => String(key))}
-          className="tree-transfer"
+          titles={searchInHeader ? [
+            <Input
+              key="header-search"
+              prefix={<SearchOutlined />}
+              placeholder={t('common.search')}
+              value={leftSearchDraft}
+              allowClear
+              className="w-full"
+              onMouseDown={(event) => event.stopPropagation()}
+              onChange={(event) => {
+                const next = event.target.value;
+                setLeftSearchDraft(next);
+                if (!next) {
+                  setLeftSearchValue('');
+                }
+              }}
+              onPressEnter={() => setLeftSearchValue(leftSearchDraft.trim())}
+            />,
+            titles?.[1],
+          ] : titles}
+          className={`tree-transfer${targetContent ? ' [&_.ant-transfer-list-header-selected]:hidden' : ''}${searchInHeader ? ' [&_.ant-transfer-list-header]:!h-auto [&_.ant-transfer-list-header]:!px-3 [&_.ant-transfer-list-header]:!py-3 [&_.ant-transfer-list-header-title]:min-w-0 [&_.ant-transfer-list-header-title]:flex-1 [&_.ant-transfer-list-header-title]:!overflow-visible [&_.ant-transfer-list-header-title]:!whitespace-normal' : ''}`}
           render={(item) => item.title}
           showSelectAll={false}
           disabled={disabled || loading}
@@ -219,9 +253,14 @@ const RoleTransfer: React.FC<TreeTransferProps> = ({
                   }}
                   onChange={onChange}
                   onSubGroupToggle={handleSubGroupToggle}
+                  treeHeight={treeHeight}
+                  showSearch={!searchInHeader}
                 />
               );
             } else if (direction === 'right') {
+              if (targetContent) {
+                return targetContent;
+              }
               return (
                 <TransferRightTree
                   treeData={treeData}

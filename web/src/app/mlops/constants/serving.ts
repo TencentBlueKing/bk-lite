@@ -148,6 +148,17 @@ export const RESPONSE_EXAMPLES: Record<DatasetType, object> = {
   },
 };
 
+// 预置 GradientBoosting 的滚动特征在分钟级历史少于 170 点时会得到空矩阵。
+const TIMESERIES_ONLINE_TEST_POINTS = 170;
+const TIMESERIES_ONLINE_TEST_INTERVAL_SECONDS = 60;
+
+function buildTimeseriesOnlineTestPoints() {
+  return Array.from({ length: TIMESERIES_ONLINE_TEST_POINTS }, (_, index) => ({
+    timestamp: 1700000000 + index * TIMESERIES_ONLINE_TEST_INTERVAL_SECONDS,
+    value: Number((100 + (index % 11) * 0.7).toFixed(1)),
+  }));
+}
+
 // Default test request body for each algorithm type
 export const DEFAULT_TEST_BODY: Record<DatasetType, object> = {
   [DatasetType.ANOMALY_DETECTION]: {
@@ -158,11 +169,7 @@ export const DEFAULT_TEST_BODY: Record<DatasetType, object> = {
     ]
   },
   [DatasetType.TIMESERIES_PREDICT]: {
-    data: [
-      { timestamp: 1700000000, value: 100.5 },
-      { timestamp: 1700000060, value: 102.3 },
-      { timestamp: 1700000120, value: 98.7 }
-    ],
+    data: buildTimeseriesOnlineTestPoints(),
     config: {
       steps: 5
     }

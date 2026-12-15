@@ -2,7 +2,9 @@ import type { Edge, Node } from '@xyflow/react';
 
 import type { ConductorDefinition, ConductorTask, JsonSchema, WorkflowTriggerType } from './types';
 import type { ConditionConfiguration } from './condition-dsl';
+import { normalizeConditionConfiguration } from './condition-dsl';
 import { approvalDecisionPairs } from './approval-dsl';
+import { disambiguateRepeatedLabels, isExplicitJoinTask, type JoinLane } from './join-dsl';
 
 export const START_NODE_ID = '__legacy_start__';
 
@@ -41,6 +43,7 @@ export interface WorkflowCanvasNodeData extends Record<string, unknown> {
   triggerType?: WorkflowTriggerType;
   returnType?: WorkflowReturnNode['return_type'];
   branches?: Array<{ id: string; label: string }>;
+  joinLanes?: JoinLane[];
 }
 
 function approvalBranchLabel(id: string): string {
@@ -50,11 +53,51 @@ function approvalBranchLabel(id: string): string {
   return id;
 }
 
-/** 条件节点是布尔 SWITCH：多条规则合成 true/false，不是多路 case。 */
+/** 旧布尔 SWITCH 的原始文案。false 的界面文案由节点组件改成「不匹配」，键仍是 false。 */
 function conditionBranchLabel(id: string): string {
   if (id === 'true') return '满足';
   if (id === 'false') return '不满足';
   return id;
+}
+
+function conditionCanvasBranches(task: ConductorTask, metadata: WorkflowCanvasMetadata): Array<{ id: string; label: string }> {
+  const config = metadata.condition_nodes?.[task.taskReferenceName];
+  if (task.name === 'condition' && config?.exits?.length) {
+    const exits = normalizeConditionConfiguration(config).exits;
+    return [
+      ...exits.map((exit) => ({ id: exit.id, label: exit.name || exit.id })),
+      { id: 'false', label: '不满足' },
+    ];
+  }
+  return Object.keys(task.decisionCases || {}).map((id) => ({ id, label: conditionBranchLabel(id) }));
+}
+
+function explicitJoinLanes(
+  task: ConductorTask,
+  metadata: WorkflowCanvasMetadata,
+  titleOf: (reference: string) => string,
+): JoinLane[] | undefined {
+  if (!isExplicitJoinTask(task)) return undefined;
+  const sources: string[] = [];
+  for (const edge of metadata.edges || []) {
+    if (edge.target !== task.taskReferenceName) continue;
+    const source = String(edge.source);
+    if (sources.includes(source)) continue;
+    sources.push(source);
+  }
+  const ordered = [...sources].sort((left, right) => {
+    const leftPosition = metadata.positions?.[left];
+    const rightPosition = metadata.positions?.[right];
+    return (leftPosition?.y ?? 0) - (rightPosition?.y ?? 0)
+      || (leftPosition?.x ?? 0) - (rightPosition?.x ?? 0)
+      || left.localeCompare(right);
+  });
+  const labels = disambiguateRepeatedLabels(ordered.map((source) => titleOf(source)));
+  return ordered.map((source, index) => ({
+    id: source,
+    label: labels[index] || titleOf(source),
+    status: 'idle' as const,
+  }));
 }
 
 export function projectApprovalCanvasEdges(definition: ConductorDefinition, edges: Edge[]): Edge[] {
@@ -167,9 +210,38 @@ const DEFAULT_FIRST_TASK_X = 260;
 
 /** 节点右侧加号与右上角自动连线共用这段间距。短于加号残线时，删线后两个原子仍会贴在一起。 */
 export const PLUS_ADD_OFFSET_X = DEFAULT_FIRST_TASK_X - DEFAULT_TRIGGER_X;
+const STACK_CLEAR_X = 80;
+const STACK_CLEAR_Y = 150;
 
-export function positionBesideSource(source: { x: number; y: number }): { x: number; y: number } {
-  return { x: source.x + PLUS_ADD_OFFSET_X, y: source.y };
+function overlapsPlaced(candidate: { x: number; y: number }, placed: Array<{ x: number; y: number }>) {
+  return placed.some((item) => Math.abs(item.x - candidate.x) < STACK_CLEAR_X && Math.abs(item.y - candidate.y) < STACK_CLEAR_Y);
+}
+
+export function positionBesideSource(source: { x: number; y: number }, occupied: Array<{ x: number; y: number }> = []): { x: number; y: number } {
+  const x = source.x + PLUS_ADD_OFFSET_X;
+  let y = source.y;
+  let guard = 0;
+  while (overlapsPlaced({ x, y }, occupied) && guard < 20) {
+    y += STACK_CLEAR_Y;
+    guard += 1;
+  }
+  return { x, y };
+}
+
+/** 同一坐标上后加的节点会盖住先加的标题，看起来像标题自己在变。错开后每个标题都留在自己的节点下。 */
+export function separateStackedPositions<T extends { position: { x: number; y: number } }>(nodes: T[]): T[] {
+  const placed: Array<{ x: number; y: number }> = [];
+  return nodes.map((node) => {
+    let y = node.position.y;
+    let guard = 0;
+    while (overlapsPlaced({ x: node.position.x, y }, placed) && guard < 20) {
+      y += STACK_CLEAR_Y;
+      guard += 1;
+    }
+    const position = y === node.position.y ? node.position : { x: node.position.x, y };
+    placed.push(position);
+    return position === node.position ? node : { ...node, position };
+  });
 }
 
 /** Return the input fields guaranteed by every trigger path. */
@@ -202,6 +274,15 @@ export function buildWorkflowFlow(
   const tasks = flattenTasks(definition.tasks).filter((task) => (
     !task.taskReferenceName.startsWith('__auto_') && !hiddenApprovalDecisions.has(task.taskReferenceName)
   ));
+  const titleOf = (reference: string) => {
+    const trigger = triggers.find((item) => item.id === reference);
+    if (trigger) return trigger.name;
+    const source = tasks.find((item) => item.taskReferenceName === reference);
+    return resolveCanvasNodeTitle(
+      metadata.node_titles?.[reference],
+      source ? atomLabels[source.name] || source.name : reference,
+    );
+  };
   const nodes: Array<Node<WorkflowCanvasNodeData>> = [
     ...triggers.map((trigger, index) => ({
       id: trigger.id, type: 'workflowCanvas',
@@ -216,7 +297,7 @@ export function buildWorkflowFlow(
           metadata.node_titles?.[task.taskReferenceName],
           atomLabels[task.name] || task.name,
         ),
-        meta: task.type === 'SIMPLE' ? task.name : task.type,
+        meta: task.type === 'SIMPLE' ? task.name : isExplicitJoinTask(task) ? '汇聚' : task.type,
         kind: task.type === 'SIMPLE' ? 'atom' as const : 'control' as const,
         taskType: task.type,
         atomKey: task.type === 'SIMPLE' ? task.name : undefined,
@@ -224,8 +305,9 @@ export function buildWorkflowFlow(
         branches: task.type === 'HUMAN'
           ? Object.keys(approvalPairByReference.get(task.taskReferenceName)?.decision.decisionCases || {}).map((id) => ({ id, label: approvalBranchLabel(id) }))
           : task.type === 'SWITCH'
-            ? Object.keys(task.decisionCases || {}).map((id) => ({ id, label: conditionBranchLabel(id) }))
+            ? conditionCanvasBranches(task, metadata)
             : undefined,
+        joinLanes: explicitJoinLanes(task, metadata, titleOf),
       },
     })),
     ...returns.map((item, index) => ({
@@ -234,11 +316,12 @@ export function buildWorkflowFlow(
       data: { title: item.name, meta: `${item.return_type} Return`, kind: 'return' as const, returnType: item.return_type },
     })),
   ];
-  const nodeIds = new Set(nodes.map((node) => node.id));
+  const separated = separateStackedPositions(nodes);
+  const nodeIds = new Set(separated.map((node) => node.id));
   const visible = metadata.edges
     ? projectApprovalCanvasEdges(definition, metadata.edges)
     : implicitCanvasEdges(definition, metadata);
-  return { nodes, edges: visible.filter((edge) => nodeIds.has(edge.source) && nodeIds.has(edge.target)) };
+  return { nodes: separated, edges: visible.filter((edge) => nodeIds.has(edge.source) && nodeIds.has(edge.target)) };
 }
 
 /** 还没有保存过连线时，画布临时补上的那组线。记进 metadata.edges 后就成为真正的连线。 */

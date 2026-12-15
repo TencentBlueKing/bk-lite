@@ -1,6 +1,29 @@
 import { describe, expect, it } from 'vitest';
-import { localizePermissionMenus, type AppMenuTitleNode } from '@/app/system-manager/utils/permissionMenuTitles';
+import zh from '@/app/system-manager/locales/zh.json';
+import en from '@/app/system-manager/locales/en.json';
+import {
+  formatStoredPermissionMenu,
+  groupStoredRoleMenus,
+  isViewOperation,
+  localizePermissionMenus,
+  menuTitleIndex,
+  permissionOperationLabel,
+  splitStoredPermissionMenu,
+  type AppMenuTitleNode,
+} from '@/app/system-manager/utils/permissionMenuTitles';
 import type { Menu } from '@/app/system-manager/types/application';
+
+function tFromLocale(messages: typeof zh | typeof en) {
+  return (key: string, fallback?: string) => {
+    const value = key.split('.').reduce<unknown>((current, part) => {
+      if (current && typeof current === 'object' && part in current) {
+        return (current as Record<string, unknown>)[part];
+      }
+      return undefined;
+    }, messages);
+    return typeof value === 'string' ? value : fallback ?? key;
+  };
+}
 
 const appMenus: AppMenuTitleNode[] = [
   {
@@ -200,5 +223,61 @@ describe('localizePermissionMenus', () => {
     );
 
     expect(localized[0].display_name).toBe('Organization');
+  });
+
+  it('shows Chinese and English operation names while keep menu-operation identifiers', () => {
+    const localized = localizePermissionMenus(permissionMenus, appMenus, 'system-manager');
+    const userGroup = localized[0].children?.[0];
+    const operations = userGroup?.operation ?? [];
+    const tZh = tFromLocale(zh);
+    const tEn = tFromLocale(en);
+
+    expect(operations).toEqual(['View', 'Add User']);
+    expect(userGroup?.name).toBe('user_group');
+    expect(operations.map((operation) => `${userGroup?.name}-${operation}`)).toEqual([
+      'user_group-View',
+      'user_group-Add User',
+    ]);
+    expect(permissionOperationLabel('View', tZh)).toBe('查看');
+    expect(permissionOperationLabel('Add User', tZh)).toBe('添加用户');
+    expect(permissionOperationLabel('View', tEn)).toBe('View');
+    expect(permissionOperationLabel('Add User', tEn)).toBe('Add User');
+    expect(permissionOperationLabel('View', tZh)).not.toBe(permissionOperationLabel('View', tEn));
+    expect(permissionOperationLabel('Add User', tZh)).not.toBe(
+      permissionOperationLabel('Add User', tEn),
+    );
+  });
+
+  it('formats a stored menu with the current language and drops empty roles', () => {
+    const titles = menuTitleIndex(appMenus);
+    const tZh = tFromLocale(zh);
+    expect(formatStoredPermissionMenu('user_group-View', titles, tZh)).toBe('组织架构 / 查看');
+    expect(formatStoredPermissionMenu('user_group-Add User', titles, tZh)).toBe('组织架构 / 添加用户');
+
+    const grouped = groupStoredRoleMenus(
+      [
+        { roleId: 33, menus: ['user_group-View', 'user_group-View'] },
+        { roleId: 8, menus: [] },
+        { roleId: 59, menus: ['audit_log-View'] },
+      ],
+      [{ key: 'system-manager', display_name: '系统管理', children: [{ key: 33 }] }],
+    );
+
+    expect(grouped.map((group) => group.appKey)).toEqual(['system-manager', '']);
+    expect(grouped[0].menus).toEqual(['user_group-View']);
+    expect(grouped[0].roleIds).toEqual([33]);
+    expect(grouped[1].appNode).toBeUndefined();
+    expect(grouped[1].menus).toEqual(['audit_log-View']);
+    expect(grouped[1].roleIds).toEqual([59]);
+  });
+
+  it('treats View and 查看 as view operations', () => {
+    expect(isViewOperation('View')).toBe(true);
+    expect(isViewOperation('查看')).toBe(true);
+    expect(isViewOperation('Add User')).toBe(false);
+    expect(splitStoredPermissionMenu('user_group-Add User')).toEqual({
+      menuName: 'user_group',
+      operation: 'Add User',
+    });
   });
 });

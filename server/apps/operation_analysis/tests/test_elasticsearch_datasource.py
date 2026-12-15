@@ -343,8 +343,7 @@ def test_import_schema_accepts_elasticsearch_and_rejects_script():
 def test_transform_stays_disabled_for_elasticsearch():
     assert transform_config_for_source_type("elasticsearch", {"enabled": True, "language": "python", "script": "return rows"}) == {
         "enabled": False,
-        "language": "python",
-        "script": "",
+        "query": "",
     }
 
 

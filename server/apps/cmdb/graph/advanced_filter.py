@@ -352,8 +352,9 @@ def _or_group(index, path, group, collector, permission_for, case_sensitive, lab
     return f"OPTIONAL MATCH (n)-[{first_relation}]-(:{label})-[{second_relation}]-({end_alias}:{label}) WHERE " + " AND ".join(checks)
 
 
-def data_and_count_statements(match, projection, order, order_type, page):
-    order_clause = f" ORDER BY n.{order} {order_type}" if order else f" ORDER BY ID(n) {order_type}"
+def data_and_count_statements(match, projection, order, order_type, page, order_clause=None):
+    if not order_clause:
+        order_clause = f" ORDER BY n.{order} {order_type}" if order else f" ORDER BY ID(n) {order_type}"
     data = f"{match} RETURN {projection}{order_clause}"
     if page:
         data += f" SKIP {int(page['skip'])} LIMIT {int(page['limit'])}"

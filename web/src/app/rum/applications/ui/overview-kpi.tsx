@@ -30,7 +30,7 @@ export function OverviewKpi({
         },
         {
           value: countText(row.views),
-          label: t('rum.analytics.kpiViews', '浏览'),
+          label: t('rum.analytics.kpiViews', '打开次数'),
           onClick: onOpenViews,
         },
         {
@@ -83,7 +83,7 @@ export function CatalogKpi({
           tone: poor > 0 ? 'danger' : 'success',
         },
         { value: String(sessions), label: t('rum.analytics.kpiSessions', '会话') },
-        { value: countText(views), label: t('rum.analytics.kpiViews', '浏览') },
+        { value: countText(views), label: t('rum.analytics.kpiViews', '打开次数') },
         {
           value: countText(errors),
           label: t('rum.analytics.kpiErrors', '错误'),

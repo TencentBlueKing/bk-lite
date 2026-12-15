@@ -1,9 +1,8 @@
 .filters {
-  width: 210px;
-  min-width: 210px;
+  width: 100%;
+  min-width: 0;
   background-color: var(--color-bg-1);
   padding: 20px 16px;
-  margin-right: 12px;
   height: 100%;
   overflow-y: auto;
   border-radius: 4px;
@@ -12,7 +11,7 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    width: 142px;
+    width: 100%;
     .clearIcon {
         color: var(--color-text-3);
     }

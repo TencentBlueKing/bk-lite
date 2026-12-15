@@ -70,6 +70,8 @@ class CollectModelViewSet(AuthViewSet):
         "destroy",
         "info",
         "exec_task",
+        "collect_now",
+        "collect_run",
         "set_enabled",
         "task_overview",
     }
@@ -120,6 +122,16 @@ class CollectModelViewSet(AuthViewSet):
             queryset = self.get_queryset_by_permission(request, queryset)
         if action in {"list", "task_status", "collect_task_names"}:
             queryset = self.apply_visibility_filter(queryset)
+        if action == "list":
+            from django.db.models import Exists, OuterRef
+
+            from apps.cmdb.models.collect_access_check import CollectAccessCheck
+            from apps.cmdb.models.immediate_collection_run import ImmediateCollectionRun
+
+            queryset = queryset.annotate(
+                open_collect=Exists(ImmediateCollectionRun.objects.filter(collect_task_id=OuterRef("pk"), finished_at__isnull=True)),
+                access_check_running=Exists(CollectAccessCheck.objects.filter(task_id=OuterRef("pk"), status="running")),
+            )
         if action == "list" and request is not None and not str(request.query_params.get("custom_plugin_pk") or "").strip():
             # 内置插件列表按模型过滤，不能把同模型的自定义任务混进去。
             # 总览和全部任务没有模型条件，自定义任务要留在列表里。
@@ -429,6 +441,32 @@ class CollectModelViewSet(AuthViewSet):
         return CollectAccessCheckService.start(instance, getattr(user, "username", "") or "")
 
     @HasPermission("auto_collection-Execute")
+    @action(methods=["GET"], detail=True, url_path="collect_run")
+    def collect_run(self, request, *args, **kwargs):
+        from apps.cmdb.services.immediate_collection import latest_run_payload
+
+        instance = self.get_object()
+        user = request.user
+        current_team = get_current_team_from_request(request)
+        include_children = request.COOKIES.get("include_children", "0") == "1"
+        if not self.get_has_permission(user, instance, current_team, include_children=include_children):
+            return WebUtils.response_403("您没有操作该采集任务的权限！")
+        return WebUtils.response_success(latest_run_payload(instance))
+
+    @HasPermission("auto_collection-Execute")
+    @action(methods=["POST"], detail=True, url_path="collect_now")
+    def collect_now(self, request, *args, **kwargs):
+        from apps.cmdb.services.immediate_collection import ImmediateCollectionService
+
+        instance = self.get_object()
+        user = request.user
+        current_team = get_current_team_from_request(request)
+        include_children = request.COOKIES.get("include_children", "0") == "1"
+        if not self.get_has_permission(user, instance, current_team, include_children=include_children):
+            return WebUtils.response_403("您没有操作该采集任务的权限！")
+        return ImmediateCollectionService.start(instance, getattr(user, "username", "") or "")
+
+    @HasPermission("auto_collection-Execute")
     @action(methods=["POST"], detail=True, url_path="unknown_soid_mappings")
     def unknown_soid_mappings(self, request, *args, **kwargs):
         return self._run_unknown_soid(request, save_unknown_soid_mappings, request.data.get("items"))
@@ -587,7 +625,7 @@ class CollectModelViewSet(AuthViewSet):
         credential = self._build_region_query_credential(requests, params, task_id=task_id)
         model_id = credential.get("model_id")
         if (
-            model_id in {"qcloud", "aliyun", "hwcloud"}
+            model_id in {"qcloud", "aliyun", "hwcloud", "volcengine"}
             and self._blank_cloud_secret(credential.get("secret_id"))
             and self._blank_cloud_secret(credential.get("accessKey") or credential.get("access_key"))
         ):

@@ -562,6 +562,9 @@ class CollectionApplication:
 
     async def admit_access_check(self, request: CollectionRequest) -> dict:
         """接纳连通性测试并立刻返回。探测在登记过的任务里继续。"""
+        collect_task_id = str(request.params.get("collect_task_id") or "")
+        if collect_task_id and self.runtime.formal_collect_active(collect_task_id):
+            return {"status": "periodic_in_progress", "error_code": "periodic_in_progress"}
         async with self._access_check_lock:
             if self._access_check_active >= self._access_check_limit:
                 return {"status": "busy", "error_code": "check_busy"}

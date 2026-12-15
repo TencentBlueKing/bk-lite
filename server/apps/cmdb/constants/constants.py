@@ -377,6 +377,9 @@ COLLECT_OBJ_TREE = [
                 "type": CollectDriverTypes.JOB,
                 "tag": ["WinRM", "Hyper-V"],
                 "desc": "通过 WinRM 采集 Hyper-V 宿主机与虚拟机清单及其属性信息",
+                "credential_protocol": "winrm",
+                "credential_kind": "host_account",
+                "credential_default_port": 5985,
                 "encrypted_fields": ["password"],
             },
         ],
@@ -598,6 +601,18 @@ COLLECT_OBJ_TREE = [
                 "credential_kind": "secret_id_key",
                 "tag": ["SDK"],
                 "desc": "采集腾讯云账户下CVM、VPC、云数据库等资产清单",
+                "encrypted_fields": ["accessKey", "accessSecret"],
+            },
+            {
+                "id": "volcengine_account",
+                "model_id": "volcengine_account",
+                "name": "火山引擎",
+                "task_type": CollectPluginTypes.CLOUD,
+                "type": CollectDriverTypes.PROTOCOL,
+                "credential_protocol": "volcengine_openapi",
+                "credential_kind": "access_key",
+                "tag": ["SDK"],
+                "desc": "采集火山引擎账号下云服务器、公网 IP、传统型负载均衡、MySQL、PostgreSQL 和对象存储",
                 "encrypted_fields": ["accessKey", "accessSecret"],
             },
             {
@@ -953,7 +968,8 @@ for _collect_group in COLLECT_OBJ_TREE:
 VICTORIAMETRICS_HOST = os.getenv("VICTORIAMETRICS_HOST", "")
 
 STARGAZER_URL = os.getenv("STARGAZER_URL", "http://stargazer:8083")
-CMDB_FIRST_COLLECTION_ENABLED = os.getenv("CMDB_FIRST_COLLECTION_ENABLED", "true").strip().lower() in {"1", "true", "yes", "on"}
+# 保存任务不再自动打出首次采集。编排机器仍可由测试显式打开。
+CMDB_FIRST_COLLECTION_ENABLED = False
 # ===== 实例权限 =====
 PERMISSION_INSTANCES = "instances"  # 实例
 PERMISSION_TASK = "task"  # 采集任务

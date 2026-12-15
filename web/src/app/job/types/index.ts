@@ -131,6 +131,26 @@ export interface TargetParams {
   source?: TargetSource;
 }
 
+export type BatchResource = 'target' | 'script' | 'playbook';
+
+export type OrganizationOperation = 'add' | 'remove';
+
+export interface OrganizationAdjustment {
+  ids: number[];
+  operation: OrganizationOperation;
+  organization: number;
+  preview_token?: string;
+  exclude_blocked?: boolean;
+}
+
+export interface OrganizationPreview {
+  changed: number;
+  unchanged: number;
+  blocked: { id: number; name: string }[];
+  preview_token: string;
+  groups: { before: number[]; after: number[]; count: number }[];
+}
+
 export interface TargetFormData {
   name: string;
   ip: string;
@@ -356,9 +376,13 @@ export interface ScheduledTask {
   scheduled_time: string;
   is_enabled: boolean;
   last_run_at: string | null;
+  last_execution_at?: string | null;
+  last_execution_status?: JobRecordStatus | null;
   next_run_at: string | null;
   run_count: number;
   target_count: number;
+  team?: number[];
+  team_name?: string[];
   created_by: string;
   created_at: string;
 }
@@ -432,6 +456,16 @@ export interface ExecutionTarget {
 }
 
 export interface JobRecordFile {
+  source_kind?: 'target';
+  source_target_id?: number | string;
+  source_node_id?: string;
+  source_target_name?: string;
+  source_target_ip?: string;
+  source_region_id?: number;
+  source_file_path?: string;
+  source_dir?: string;
+  group_by_source?: boolean;
+  pull_error?: string;
   name: string;
   file_key: string;
   bucket_name: string;
@@ -450,6 +484,8 @@ export interface JobRecord {
   status: JobRecordStatus;
   status_display: string;
   created_by: string;
+  team?: number[];
+  team_name?: string[];
   started_at?: string | null;
   finished_at?: string | null;
   duration?: number | null;
@@ -474,6 +510,7 @@ export interface JobRecordDetail extends JobRecord {
   target_path?: string;
   timeout?: number;
   team?: number[];
+  team_name?: string[];
   executor_user?: string;
   execution_targets: ExecutionTarget[];
   execution_results?: any[];
@@ -496,9 +533,12 @@ export interface JobRecordParams {
   job_type?: JobType;
   source?: JobRecordSource;
   status?: JobRecordStatus;
+  scheduled_task?: number;
   created_by?: string;
   started_at_after?: string;
   started_at_before?: string;
+  created_at_after?: string;
+  created_at_before?: string;
 }
 
 // Execution target types

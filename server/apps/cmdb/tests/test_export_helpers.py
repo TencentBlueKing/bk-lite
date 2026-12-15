@@ -67,6 +67,42 @@ _ATTRS = [
 ]
 
 
+def test_header_writes_user_prompt_and_leaves_blank_notes_empty():
+    attrs = [
+        {"attr_id": "inst_name", "attr_name": "实例名", "attr_type": "str", "is_required": True, "user_prompt": "用于区分不同实例的唯一名称"},
+        {"attr_id": "ip", "attr_name": "IP", "attr_type": "str", "user_prompt": "   "},
+        {
+            "attr_id": "organization",
+            "attr_name": "所属组织",
+            "attr_type": "organization",
+            "user_prompt": "实例所属的组织。\n填写组织全称，不要写简称。",
+        },
+    ]
+    sheet = Export(attrs, model_id="host").generate_header().active
+    assert [cell.value for cell in sheet[4]] == [
+        "字段说明(请勿编辑)",
+        "用于区分不同实例的唯一名称",
+        None,
+        "实例所属的组织。\n填写组织全称，不要写简称。",
+    ]
+    assert sheet["A4"].fill.fgColor.rgb == "00FFA500"
+    assert sheet["B4"].fill.fgColor.rgb == "00C6EFCE"
+    assert sheet["B4"].alignment.wrap_text is True
+
+
+def test_user_prompt_starting_with_equals_stays_text():
+    prompt = "=请按原文填写"
+    attrs = [{"attr_id": "inst_name", "attr_name": "实例名", "attr_type": "str", "user_prompt": prompt}]
+    sheet = Export(attrs, model_id="host").generate_header().active
+    assert sheet["B4"].value == prompt
+    assert sheet["B4"].data_type == "s"
+
+    exporter = Export(attrs, model_id="host")
+    loaded = openpyxl.load_workbook(exporter.return_bytesio(exporter.generate_header(write_only=True))).active
+    assert loaded["B4"].value == prompt
+    assert loaded["B4"].data_type == "s"
+
+
 def test_generate_header_basics():
     wb = Export(_ATTRS, model_id="host").generate_header()
     sheet = wb.active
@@ -171,12 +207,12 @@ def test_string_field_writes_legacy_enum_list_as_text():
         ]
     )
     sheet = openpyxl.load_workbook(stream).active
-    assert sheet["B4"].value == "sap"
-    assert sheet["C4"].value == "SYS-SAP"
-    assert sheet["B5"].value == "a,b"
-    assert sheet["C5"].value is None
-    assert sheet["B6"].value == "plain"
-    assert sheet["C6"].value == "9999"
+    assert sheet["B5"].value == "sap"
+    assert sheet["C5"].value == "SYS-SAP"
+    assert sheet["B6"].value == "a,b"
+    assert sheet["C6"].value is None
+    assert sheet["B7"].value == "plain"
+    assert sheet["C7"].value == "9999"
 
 
 def test_sequential_export_preserves_headers_styles_and_enum_validation():
@@ -191,12 +227,13 @@ def test_sequential_export_preserves_headers_styles_and_enum_validation():
     assert sheet["B1"].fill.fgColor.rgb == "0092D050"
     assert sheet["B2"].fill.fgColor.rgb == "00C6EFCE"
     assert sheet["B3"].value == "inst_name"
-    assert sheet["D4"].value == "运行"
-    assert sheet["D5"].value == "停止"
+    assert sheet["A4"].value == "字段说明(请勿编辑)"
+    assert sheet["D5"].value == "运行"
+    assert sheet["D6"].value == "停止"
     assert list(loaded["状态"].values) == [("运行",), ("停止",)]
     validation = list(sheet.data_validations.dataValidation)
     assert len(validation) == 1
-    assert str(validation[0].sqref) == "D4:D999"
+    assert str(validation[0].sqref) == "D5:D999"
     assert validation[0].formula1 == "='状态'!$A$1:$A2"
     assert sheet.sheet_format.defaultColWidth == 20
 
@@ -215,7 +252,7 @@ def test_file_fields_are_excluded_from_both_headers_and_rows(monkeypatch):
         )
     ).active
     assert [cell.value for cell in sheet[3]] == ["字段标识(请勿编辑)", "inst_name"]
-    assert [cell.value for cell in sheet[4]] == [None, "h1"]
+    assert [cell.value for cell in sheet[5]] == [None, "h1"]
 
 
 def test_empty_user_and_organization_export_blank_names_not_none_or_ids():
@@ -259,4 +296,4 @@ def test_empty_user_and_organization_export_blank_names_not_none_or_ids():
             ]
         )
     ).active
-    assert [cell.value for cell in sheet[4]] == [None, "sys", "张三(alice)", None, None, "已上线"]
+    assert [cell.value for cell in sheet[5]] == [None, "sys", "张三(alice)", None, None, "已上线"]

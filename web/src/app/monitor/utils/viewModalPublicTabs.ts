@@ -27,6 +27,7 @@ export function buildViewModalLocalTabs(
     { key: 'monitorView', label: t('monitor.views.monitorView') },
     { key: 'alertList', label: t('monitor.views.alertList') },
     { key: 'monitorPolicy', label: t('monitor.views.monitoringPolicy') },
+    { key: 'chainTroubleshoot', label: t('monitor.views.chainTroubleshoot') },
   ];
 }
 

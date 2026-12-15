@@ -4,6 +4,7 @@ import type { InterfaceTableItem } from '@/app/monitor/types/view';
 interface LazyMetricItemMemoProps {
   item: {
     id: number;
+    name?: string;
     viewData?: ChartData[] | InterfaceTableItem[];
     seriesBudget?: {
       truncated: boolean;
@@ -17,6 +18,7 @@ interface LazyMetricItemMemoProps {
   isLoaded: boolean;
   isCancelled: boolean;
   isInViewport: boolean;
+  queryFailed?: boolean;
 }
 
 export const areLazyMetricItemPropsEqual = (
@@ -33,5 +35,6 @@ export const areLazyMetricItemPropsEqual = (
   prevProps.resetKey === nextProps.resetKey &&
   prevProps.isLoaded === nextProps.isLoaded &&
   prevProps.isCancelled === nextProps.isCancelled &&
-  prevProps.isInViewport === nextProps.isInViewport
+  prevProps.isInViewport === nextProps.isInViewport &&
+  prevProps.queryFailed === nextProps.queryFailed
 );

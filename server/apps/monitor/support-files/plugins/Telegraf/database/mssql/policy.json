@@ -155,9 +155,13 @@
     {
       "name": "页寿命过短",
       "alert_name": "MSSQL 实例 ${resource_name} 页寿命过短",
-      "description": "监控数据页在缓冲池中的停留时间，过短通常表示内存压力，随后会增加物理读。需检查内存配置、缓冲池命中率和大扫描查询。",
+      "description": "实例缓冲池中的数据页停留时间持续偏短时告警。查询会更多从磁盘读取数据。请检查实例内存配置、缓冲池命中率，以及扫描范围过大的语句。",
       "metric_name": "sqlserver_page_life_expectancy",
-      "algorithm": "min_over_time",
+      "algorithm": "max_over_time",
+      "period": {
+        "type": "min",
+        "value": 10
+      },
       "threshold": [
         {
           "level": "critical",
@@ -166,12 +170,12 @@
         },
         {
           "level": "error",
-          "value": 600,
+          "value": 900,
           "method": "<="
         },
         {
           "level": "warning",
-          "value": 900,
+          "value": 1800,
           "method": "<="
         }
       ],

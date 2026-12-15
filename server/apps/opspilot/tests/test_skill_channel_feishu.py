@@ -148,7 +148,13 @@ def test_encrypted_event_without_signature_is_rejected(monkeypatch):
     assert json.loads(response.content)["message"] == "飞书签名校验失败"
 
 
-def test_text_event_is_queued(monkeypatch):
+@pytest.mark.parametrize(
+    ("chat_type", "chat_id", "session_id"),
+    [("p2p", "oc_private", "ou_1"), ("group", "oc_a", "feishu:oc_a:ou_1"), ("group", "oc_b", "feishu:oc_b:ou_1"), ("", "", None)],
+)
+def test_text_event_is_queued_with_session(monkeypatch, chat_type, chat_id, session_id):
+    from apps.opspilot.tasks import process_skill_channel_feishu_message
+
     channel = _channel()
     queued = {}
 
@@ -173,6 +179,8 @@ def test_text_event_is_queued(monkeypatch):
                 "sender": {"sender_type": "user", "sender_id": {"open_id": "ou_1"}},
                 "message": {
                     "message_id": "om_1",
+                    "chat_type": chat_type,
+                    "chat_id": chat_id,
                     "message_type": "text",
                     "content": json.dumps({"text": "你好"}),
                 },
@@ -184,6 +192,20 @@ def test_text_event_is_queued(monkeypatch):
     assert queued["msg_id"] == "om_1"
     assert queued["text_content"] == "你好"
     assert queued["sender_id"] == "ou_1"
+    assert queued["config"]["message_session_id"] == session_id
+
+    received = {}
+
+    def execute(**kwargs):
+        received.update(kwargs)
+        return ""
+
+    monkeypatch.setattr("apps.opspilot.tasks.channel._run_in_native_thread", lambda run: run())
+    monkeypatch.setattr("apps.opspilot.services.skill_channel_chat_service.execute_skill_channel_im_sync", execute)
+    assert process_skill_channel_feishu_message.run(**queued)["accepted"]
+    assert received["session_id"] == (session_id or "ou_1")
+    assert received["external_user_id"] == "ou_1"
+    assert received["feishu_text_choice"] is (session_id is not None)
 
 
 def test_ignores_bot_sender(monkeypatch):

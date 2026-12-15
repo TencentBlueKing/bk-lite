@@ -93,6 +93,26 @@ export const matchInstanceSelectOption = (
   );
 };
 
+/** 弹框筛选：下拉已覆盖的展示名、悬停全文、实例 id，再加上身份路径每一段。 */
+export const matchInstanceBatchFilter = (
+  input: string,
+  item: Pick<InstanceItem, 'instance_id' | 'instance_name' | 'instance_id_values'>
+): boolean => {
+  if (
+    matchInstanceSelectOption(input, {
+      label: getInstanceSelectLabel(item),
+      title: getInstanceSelectTooltip(item),
+      value: item.instance_id,
+    })
+  ) {
+    return true;
+  }
+  const query = input.trim().toLowerCase();
+  return uniqueNonEmptyTexts(item.instance_id_values || []).some((segment) =>
+    segment.toLowerCase().includes(query)
+  );
+};
+
 export const normalizeMonitorEntityId = (
   value: unknown
 ): React.Key | null => {

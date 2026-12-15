@@ -21,6 +21,8 @@ interface ColumnLike {
   key?: string | number;
   width?: ColumnWidth;
   fixed?: boolean | 'left' | 'right';
+  /** 铺满容器时保持声明宽度，空余留给没有该标记的列。 */
+  lockWidth?: boolean;
 }
 
 interface ResolveColumnLayoutOptions {
@@ -138,7 +140,7 @@ export const resolveColumnLayout = ({
         ? scaleWidthsToContainer(
           minWidths,
           usableWidth,
-          columns.map((column) => Boolean(column.fixed)),
+          columns.map((column) => Boolean(column.fixed) || Boolean(column.lockWidth)),
         )
         : minWidths,
       scrollX: undefined,

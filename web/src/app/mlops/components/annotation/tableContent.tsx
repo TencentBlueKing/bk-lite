@@ -133,7 +133,7 @@ const TableContent = () => {
           rowKey='index'
           columns={columns}
           dataSource={tableData}
-          scroll={{ y: 'calc(100vh - 240px)' }}
+          scroll={{ y: 'calc(100vh - 221px)' }}
           pagination={{
             ...pagination,
             onChange: handlePageChange,

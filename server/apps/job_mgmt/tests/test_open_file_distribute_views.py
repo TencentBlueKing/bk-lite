@@ -70,7 +70,7 @@ def tenant():
         expire_at=timezone.now() + timedelta(days=1),
         team=team.id,
     )
-    target = Target.objects.create(name="web-01", ip="10.0.0.1", team=[team.id])
+    target = Target.objects.create(name="web-01", ip="10.0.0.1", team=[team.id], ssh_user="qa", ssh_password="qa-placeholder")
     other_target = Target.objects.create(name="db-01", ip="10.0.0.2", team=[other_team.id])
     return SimpleNamespace(
         team=team,

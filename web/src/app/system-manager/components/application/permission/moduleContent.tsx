@@ -76,7 +76,8 @@ const PermissionTableColumns = ({
   activeKey,
   activeSubModule,
   module,
-  subModule
+  subModule,
+  isEditable,
 }: PermissionTableColumnsProps) => {
   const { t } = useTranslation();
   return [
@@ -92,6 +93,7 @@ const PermissionTableColumns = ({
         <div className="flex space-x-4">
           <Checkbox
             checked={record.view}
+            disabled={!isEditable}
             onChange={() => handleSpecificDataChange(
               { ...record, view: !record.view },
               module || activeKey,
@@ -103,7 +105,7 @@ const PermissionTableColumns = ({
           </Checkbox>
           <Checkbox
             checked={record.operate}
-            disabled={!record.view}
+            disabled={!isEditable || !record.view}
             onChange={() => handleSpecificDataChange(
               { ...record, operate: !record.operate },
               module || activeKey,
@@ -124,6 +126,7 @@ const SpecificDataTable: React.FC<SpecificDataTableProps> = ({
   isModuleLoading,
   dataKey,
   moduleData,
+  fallbackSpecificData,
   columns,
   pagination,
   handleTableChange,
@@ -136,77 +139,75 @@ const SpecificDataTable: React.FC<SpecificDataTableProps> = ({
 
   const actualSubModule = subModule || activeSubModule;
 
-  const tableDataSource = (moduleData[dataKey] || []).map(item => ({
+  const sourceRows = (moduleData[dataKey]?.length ? moduleData[dataKey] : fallbackSpecificData) || [];
+  const tableDataSource = sourceRows.map(item => ({
     ...item,
     id: item.id || item.name || Math.random().toString(36)
   }));
 
   return (
     <Spin spinning={isModuleLoading}>
-      {isEditable ? (
-        <CustomTable
-          rowKey="id"
-          scroll={{ y: '300px' }}
-          columns={columns}
-          dataSource={tableDataSource}
-          rowSelection={{
-            type: 'checkbox',
-            selectedRowKeys: tableDataSource
-              .filter(item => item.view)
-              .map(item => item.id),
-            onSelect: (record: DataPermission, selected: boolean) => {
-              const newRecord = {
-                ...record,
-                view: selected,
-                operate: selected ? record.operate : false
-              };
-
-              handleSpecificDataChange(
-                newRecord,
-                module,
-                'view',
-                actualSubModule
-              );
-            },
-            onSelectAll: (selected: boolean, _selectedRows: DataPermission[], changeRows: DataPermission[]) => {
-              if (changeRows && changeRows.length > 0) {
-                changeRows.forEach(record => {
-                  const newRecord = {
-                    ...record,
-                    view: selected,
-                    operate: selected ? record.operate : false
-                  };
-
-                  handleSpecificDataChange(
-                    newRecord,
-                    module,
-                    'view',
-                    actualSubModule
-                  );
-                });
-              }
+      <CustomTable
+        rowKey="id"
+        scroll={{ y: '180px' }}
+        columns={columns}
+        dataSource={tableDataSource}
+        rowSelection={{
+          type: 'checkbox',
+          selectedRowKeys: tableDataSource
+            .filter(item => item.view)
+            .map(item => item.id),
+          getCheckboxProps: () => ({ disabled: !isEditable }),
+          onSelect: (record: DataPermission, selected: boolean) => {
+            if (!isEditable) {
+              return;
             }
-          }}
-          pagination={{
-            current: pagination.current || 1,
-            pageSize: pagination.pageSize || 10,
-            total: pagination.total || 0,
-            showSizeChanger: true,
-            showQuickJumper: true,
-            showTotal: (total) => `${t('system.permission.total')} ${total} ${t('system.permission.items')}`,
-            onChange: (page: number, pageSize: number) => handleTableChange(
-              { current: page, pageSize, total: pagination.total },
-              {},
-              {},
+            const newRecord = {
+              ...record,
+              view: selected,
+              operate: selected ? record.operate : false
+            };
+
+            handleSpecificDataChange(
+              newRecord,
               module,
+              'view',
               actualSubModule
-            )
-          }}
-          className="mt-4"
-        />
-      ) : (
-        <div className="mt-4 text-[var(--color-text-3)]">{t('system.permission.noSpecificDataSupport')}</div>
-      )}
+            );
+          },
+          onSelectAll: (selected: boolean, _selectedRows: DataPermission[], changeRows: DataPermission[]) => {
+            if (!isEditable || !changeRows?.length) {
+              return;
+            }
+            handleSpecificDataChange(
+              changeRows.map((row) => ({
+                ...row,
+                view: selected,
+                operate: selected ? row.operate : false,
+              })),
+              module,
+              'view',
+              actualSubModule,
+            );
+          }
+        }}
+        pagination={{
+          current: pagination.current || 1,
+          pageSize: pagination.pageSize || 10,
+          total: pagination.total || 0,
+          showSizeChanger: true,
+          showQuickJumper: true,
+          showTotal: (total) => `${t('system.permission.total')} ${total} ${t('system.permission.items')}`,
+          onChange: (page: number, pageSize: number) => handleTableChange(
+            { current: page, pageSize, total: pagination.total },
+            {},
+            {},
+            module,
+            actualSubModule
+          )
+        }}
+        className="mt-4"
+      />
     </Spin>
   );
 };
@@ -223,7 +224,8 @@ const ModuleContent: React.FC<ModuleContentProps> = ({
   handleTypeChange,
   handleAllPermissionChange,
   handleSpecificDataChange,
-  handleTableChange
+  handleTableChange,
+  readOnly = false,
 }) => {
   let currentModule: PermissionConfig | undefined;
 
@@ -239,14 +241,15 @@ const ModuleContent: React.FC<ModuleContentProps> = ({
   const type = currentModule?.type || 'all';
   const dataKey = subModule ? `${module}_${subModule}` : module;
   const isModuleLoading = loading[dataKey] || false;
-  const isEditable = true;
+  const isEditable = !readOnly;
 
   const columns = PermissionTableColumns({
     handleSpecificDataChange,
     activeKey,
     activeSubModule,
     module,
-    subModule
+    subModule,
+    isEditable,
   });
 
   return (
@@ -274,6 +277,7 @@ const ModuleContent: React.FC<ModuleContentProps> = ({
             isModuleLoading={isModuleLoading}
             dataKey={dataKey}
             moduleData={moduleData}
+            fallbackSpecificData={currentModule?.specificData}
             columns={columns}
             pagination={pagination[dataKey] || { current: 1, pageSize: 10, total: 0 }}
             handleTableChange={handleTableChange}

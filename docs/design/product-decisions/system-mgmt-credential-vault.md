@@ -34,7 +34,7 @@
 
 系统管理负责仓库本身，以及给其它模块用的无密文列表和按 `credential_id` 解析明文（NATS `list_credentials` / `create_credential` / `resolve_credential`）。
 
-**引用计数 RPC（系统管理定契约，消费方实现）：** 不建引用账本。仓库列表、删除、改组织时，系统管理把本页/当前条的一批 `credential_id` 拿去问消费方。载荷形状统一；方法名按模块前缀，避免共用 NATS namespace 撞名。系统管理向 CMDB、监控和作业查询。
+**引用计数 RPC（系统管理定契约，消费方实现）：** 不建引用账本。仓库列表、删除、改组织时，系统管理把本页/当前条的一批 `credential_id` 拿去问消费方。载荷形状统一；方法名按模块前缀，避免共用 NATS namespace 撞名。系统管理向 CMDB、监控、作业和 OpsPilot 查询。
 
 系统管理用通用 `RpcClient().run` **直接请求**下列方法名，不经 `apps/rpc/cmdb.py`、`apps/rpc/monitor.py`，也不经 `apps/rpc/system_mgmt.py`（后者只封装别人问仓库的 `list`/`create`/`resolve`）。
 
@@ -43,6 +43,7 @@
 - CMDB：`cmdb_count_credential_refs`
 - 监控：`monitor_count_credential_refs`
 - 作业：`job_count_credential_refs`，计直接绑定的 Job 目标数。
+- OpsPilot：`opspilot_count_credential_refs`，计技能工具配置和工具参数上非空的账号槽与证书槽。不注册改密通知。
 
 入参：
 
@@ -69,7 +70,7 @@
 - 删除、改组织：只在任一家**确认** `count > 0` 时拦截。问询失败、超时、无订阅者、`result: false` 或合计 0 → 放行。
 - 列表询问建议短超时（数秒），避免拖垮仓库页；删除/改组织同样短超时，超时不当成仍有引用。
 
-系统管理不负责消费方如何写入节点。监控引用计数与改密通知已接线；CMDB 仍只实现引用计数。未实现的 handler 可以定向尝试调用，失败按上款处理。
+系统管理不负责消费方如何写入节点。监控引用计数与改密通知已接线。CMDB 与 OpsPilot 只实现引用计数。未实现的 handler 可以定向尝试调用，失败按上款处理。
 
 **监控接线（已完成）：**
 

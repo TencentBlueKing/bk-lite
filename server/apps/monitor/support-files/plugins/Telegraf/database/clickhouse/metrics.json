@@ -1,0 +1,328 @@
+{
+  "plugin": "ClickHouse",
+  "plugin_desc": "Collects runtime, query, write, storage, and replication metrics from a ClickHouse instance over its HTTP interface.",
+  "support_collect_detect": true,
+  "status_query": "any({instance_type='clickhouse', collect_type='database'}) by (instance_id)",
+  "instance_fact_bindings": [{"fact":"asset.ip","value_type":"ip","resolver":"input","options":{"field":"host"}}],
+  "instance_summary_columns": [{"fact":"asset.ip","title":"monitor.views.assetIp","order":10}],
+  "name": "ClickHouse",
+  "icon": "mm-clickhouse_ClickHouse",
+  "type": "Database",
+  "description": "",
+  "default_metric": "any({instance_type='clickhouse'}) by (instance_id)",
+  "instance_id_keys": ["instance_id"],
+  "supplementary_indicators": ["clickhouse_metrics_query", "clickhouse_events_query", "clickhouse_events_failed_query", "clickhouse_disks_free_space_percent"],
+  "display_fields": [
+    {"name":"正在执行的查询数","sort_order":0,"metrics":[{"plugin":"ClickHouse","metric":"clickhouse_metrics_query"}]},
+    {"name":"查询速率","sort_order":1,"metrics":[{"plugin":"ClickHouse","metric":"clickhouse_events_query"}]},
+    {"name":"失败查询速率","sort_order":2,"metrics":[{"plugin":"ClickHouse","metric":"clickhouse_events_failed_query"}]},
+    {"name":"磁盘剩余空间比例","sort_order":3,"metrics":[{"plugin":"ClickHouse","metric":"clickhouse_disks_free_space_percent"}]}
+  ],
+  "metrics": [
+    {
+      "metric_group": "Runtime",
+      "name": "clickhouse_asynchronous_metrics_uptime",
+      "display_name": "Uptime",
+      "instance_id_keys": ["instance_id"],
+      "data_type": "Number",
+      "unit": "s",
+      "dimensions": [],
+      "description": "Time since the instance last started, used to see whether it has restarted",
+      "query": "clickhouse_asynchronous_metrics_uptime{__$labels__}"
+    },
+    {
+      "metric_group": "Connection",
+      "name": "clickhouse_metrics_tcp_connection",
+      "display_name": "TCP Connections",
+      "instance_id_keys": ["instance_id"],
+      "data_type": "Number",
+      "unit": "counts",
+      "dimensions": [],
+      "description": "Current number of TCP connections to the instance",
+      "query": "clickhouse_metrics_tcp_connection{__$labels__}"
+    },
+    {
+      "metric_group": "Connection",
+      "name": "clickhouse_metrics_http_connection",
+      "display_name": "HTTP Connections",
+      "instance_id_keys": ["instance_id"],
+      "data_type": "Number",
+      "unit": "counts",
+      "dimensions": [],
+      "description": "Current number of HTTP connections to the instance",
+      "query": "clickhouse_metrics_http_connection{__$labels__}"
+    },
+    {
+      "metric_group": "Query",
+      "name": "clickhouse_metrics_query",
+      "display_name": "Running Queries",
+      "instance_id_keys": ["instance_id"],
+      "data_type": "Number",
+      "unit": "counts",
+      "dimensions": [],
+      "description": "Number of queries currently running. This is a current count, not the total number of queries handled",
+      "query": "clickhouse_metrics_query{__$labels__}"
+    },
+    {
+      "metric_group": "Query",
+      "name": "clickhouse_events_query",
+      "display_name": "Query Rate",
+      "instance_id_keys": ["instance_id"],
+      "data_type": "Number",
+      "unit": "cps",
+      "dimensions": [],
+      "description": "Rate at which the instance handles queries",
+      "query": "rate(clickhouse_events_query{__$labels__}[5m])"
+    },
+    {
+      "metric_group": "Query",
+      "name": "clickhouse_events_select_query",
+      "display_name": "Select Statement Rate",
+      "instance_id_keys": ["instance_id"],
+      "data_type": "Number",
+      "unit": "cps",
+      "dimensions": [],
+      "description": "Rate at which the instance handles select statements",
+      "query": "rate(clickhouse_events_select_query{__$labels__}[5m])"
+    },
+    {
+      "metric_group": "Query",
+      "name": "clickhouse_events_insert_query",
+      "display_name": "Insert Statement Rate",
+      "instance_id_keys": ["instance_id"],
+      "data_type": "Number",
+      "unit": "cps",
+      "dimensions": [],
+      "description": "Rate at which the instance handles insert statements",
+      "query": "rate(clickhouse_events_insert_query{__$labels__}[5m])"
+    },
+    {
+      "metric_group": "Query",
+      "name": "clickhouse_events_failed_query",
+      "display_name": "Failed Query Rate",
+      "instance_id_keys": ["instance_id"],
+      "data_type": "Number",
+      "unit": "cps",
+      "dimensions": [],
+      "description": "Rate of queries that failed while running. Failures during statement parsing are not included. Older servers may not provide this count",
+      "query": "rate(clickhouse_events_failed_query{__$labels__}[5m])"
+    },
+    {
+      "metric_group": "Write",
+      "name": "clickhouse_events_inserted_rows",
+      "display_name": "Inserted Rows Rate",
+      "instance_id_keys": ["instance_id"],
+      "data_type": "Number",
+      "unit": "cps",
+      "dimensions": [],
+      "description": "Rate at which rows are written",
+      "query": "rate(clickhouse_events_inserted_rows{__$labels__}[5m])"
+    },
+    {
+      "metric_group": "Write",
+      "name": "clickhouse_events_inserted_bytes",
+      "display_name": "Inserted Data Rate",
+      "instance_id_keys": ["instance_id"],
+      "data_type": "Number",
+      "unit": "bytes",
+      "dimensions": [],
+      "description": "Rate at which data is written",
+      "query": "rate(clickhouse_events_inserted_bytes{__$labels__}[5m])"
+    },
+    {
+      "metric_group": "Write",
+      "name": "clickhouse_metrics_merge",
+      "display_name": "Active Merges",
+      "instance_id_keys": ["instance_id"],
+      "data_type": "Number",
+      "unit": "counts",
+      "dimensions": [],
+      "description": "Number of data-part merges currently in progress",
+      "query": "clickhouse_metrics_merge{__$labels__}"
+    },
+    {
+      "metric_group": "Write",
+      "name": "clickhouse_metrics_delayed_inserts",
+      "display_name": "Delayed Inserts",
+      "instance_id_keys": ["instance_id"],
+      "data_type": "Number",
+      "unit": "counts",
+      "dimensions": [],
+      "description": "Number of inserts delayed because there are too many data parts",
+      "query": "clickhouse_metrics_delayed_inserts{__$labels__}"
+    },
+    {
+      "metric_group": "Replication",
+      "name": "clickhouse_metrics_readonly_replica",
+      "display_name": "Read-only Replicas",
+      "instance_id_keys": ["instance_id"],
+      "data_type": "Number",
+      "unit": "counts",
+      "dimensions": [],
+      "description": "Number of replicas currently in read-only state. A standalone instance is often 0",
+      "query": "clickhouse_metrics_readonly_replica{__$labels__}"
+    },
+    {
+      "metric_group": "Replication",
+      "name": "clickhouse_asynchronous_metrics_replicas_max_absolute_delay",
+      "display_name": "Maximum Replica Delay",
+      "instance_id_keys": ["instance_id"],
+      "data_type": "Number",
+      "unit": "s",
+      "dimensions": [],
+      "description": "Longest time a replica is behind the newest data. Usually 0 when there is no replica",
+      "query": "clickhouse_asynchronous_metrics_replicas_max_absolute_delay{__$labels__}"
+    },
+    {
+      "metric_group": "Storage",
+      "name": "clickhouse_asynchronous_metrics_max_part_count_for_partition",
+      "display_name": "Maximum Parts per Partition",
+      "instance_id_keys": ["instance_id"],
+      "data_type": "Number",
+      "unit": "counts",
+      "dimensions": [],
+      "description": "Largest number of data parts in a single partition. A high value slows down writes",
+      "query": "clickhouse_asynchronous_metrics_max_part_count_for_partition{__$labels__}"
+    },
+    {
+      "metric_group": "Storage",
+      "name": "clickhouse_asynchronous_metrics_number_of_tables",
+      "display_name": "Table Count",
+      "instance_id_keys": ["instance_id"],
+      "data_type": "Number",
+      "unit": "counts",
+      "dimensions": [],
+      "description": "Number of tables in the instance",
+      "query": "clickhouse_asynchronous_metrics_number_of_tables{__$labels__}"
+    },
+    {
+      "metric_group": "Storage",
+      "name": "clickhouse_tables_bytes",
+      "display_name": "Table Data Size",
+      "instance_id_keys": ["instance_id"],
+      "data_type": "Number",
+      "unit": "bytes",
+      "dimensions": [
+        {
+          "name": "database",
+          "description": "Database name"
+        },
+        {
+          "name": "table",
+          "description": "Table name"
+        }
+      ],
+      "description": "Current data size of each table. Can be summed by instance when displayed",
+      "query": "clickhouse_tables_bytes{__$labels__}"
+    },
+    {
+      "metric_group": "Storage",
+      "name": "clickhouse_tables_parts",
+      "display_name": "Table Parts",
+      "instance_id_keys": ["instance_id"],
+      "data_type": "Number",
+      "unit": "counts",
+      "dimensions": [
+        {
+          "name": "database",
+          "description": "Database name"
+        },
+        {
+          "name": "table",
+          "description": "Table name"
+        }
+      ],
+      "description": "Current number of data parts in each table",
+      "query": "clickhouse_tables_parts{__$labels__}"
+    },
+    {
+      "metric_group": "Storage",
+      "name": "clickhouse_tables_rows",
+      "display_name": "Table Rows",
+      "instance_id_keys": ["instance_id"],
+      "data_type": "Number",
+      "unit": "counts",
+      "dimensions": [
+        {
+          "name": "database",
+          "description": "Database name"
+        },
+        {
+          "name": "table",
+          "description": "Table name"
+        }
+      ],
+      "description": "Current number of rows in each table",
+      "query": "clickhouse_tables_rows{__$labels__}"
+    },
+    {
+      "metric_group": "Storage",
+      "name": "clickhouse_disks_free_space_percent",
+      "display_name": "Disk Free Space Ratio",
+      "instance_id_keys": ["instance_id"],
+      "data_type": "Number",
+      "unit": "percent",
+      "dimensions": [
+        {
+          "name": "name",
+          "description": "Disk name"
+        },
+        {
+          "name": "path",
+          "description": "Disk path"
+        }
+      ],
+      "description": "Free space on each data disk as a share of that disk. This is remaining space, not used space",
+      "query": "clickhouse_disks_free_space_percent{__$labels__}"
+    },
+    {
+      "metric_group": "Mutation",
+      "name": "clickhouse_mutations_failed",
+      "display_name": "Failed Mutations",
+      "instance_id_keys": ["instance_id"],
+      "data_type": "Number",
+      "unit": "counts",
+      "dimensions": [],
+      "description": "Current number of data changes that failed and are not finished",
+      "query": "clickhouse_mutations_failed{__$labels__}"
+    },
+    {
+      "metric_group": "Mutation",
+      "name": "clickhouse_mutations_running",
+      "display_name": "Running Mutations",
+      "instance_id_keys": ["instance_id"],
+      "data_type": "Number",
+      "unit": "counts",
+      "dimensions": [],
+      "description": "Current number of data changes still running",
+      "query": "clickhouse_mutations_running{__$labels__}"
+    },
+    {
+      "metric_group": "Storage",
+      "name": "clickhouse_detached_parts_detached_parts",
+      "display_name": "Detached Parts",
+      "instance_id_keys": ["instance_id"],
+      "data_type": "Number",
+      "unit": "counts",
+      "dimensions": [],
+      "description": "Number of data parts that have been detached from the normal data set",
+      "query": "clickhouse_detached_parts_detached_parts{__$labels__}"
+    },
+    {
+      "metric_group": "Query",
+      "name": "clickhouse_processes_longest_running",
+      "display_name": "Longest Running Query",
+      "instance_id_keys": ["instance_id"],
+      "data_type": "Number",
+      "unit": "s",
+      "dimensions": [
+        {
+          "name": "query_type",
+          "description": "Query type, such as select, insert, or other"
+        }
+      ],
+      "description": "Longest time already spent by a query that is still running",
+      "query": "clickhouse_processes_longest_running{__$labels__}"
+    }
+  ]
+}

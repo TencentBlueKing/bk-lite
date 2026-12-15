@@ -47,6 +47,7 @@ _CLOUD_APP_SERVICE_MODELS = frozenset(
     {
         "aliyun_mysql",
         "aliyun_pgsql",
+        "aliyun_polardb",
         "aliyun_redis",
         "aliyun_mongodb",
         "aliyun_kafka_inst",
@@ -67,6 +68,8 @@ _CLOUD_APP_SERVICE_MODELS = frozenset(
         "qcloud_cmq_topic",
         "hwcloud_rds",
         "hwcloud_dcs",
+        "volcengine_mysql",
+        "volcengine_pgsql",
     }
 )
 

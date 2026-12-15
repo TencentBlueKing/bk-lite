@@ -6,6 +6,7 @@ from django.utils import timezone
 
 from apps.node_mgmt.models.action import CollectorActionTask, CollectorActionTaskNode
 from apps.node_mgmt.models.sidecar import Node
+from apps.node_mgmt.services.collector_dispatch import SIDECAR_PROPERTY
 from apps.node_mgmt.services.converge_slot import action_slot_key, release_converge_slot
 from apps.node_mgmt.utils.step_tracker import append_step, now_iso, update_last_running_step, update_step_by_action
 from apps.node_mgmt.utils.task_result_schema import _extract_latest_failure_from_steps, apply_result_envelope, normalize_task_details
@@ -78,10 +79,11 @@ def _is_expected_status(action, collector_status):
     if collector_status == FAILED_STATUS:
         return "error"
 
-    if action in ["start", "restart"] and collector_status == RUNNING_STATUS:
+    prop = SIDECAR_PROPERTY.get(action, action)
+    if prop in ("start", "restart") and collector_status == RUNNING_STATUS:
         return "success"
 
-    if action == "stop" and collector_status in STOPPED_STATUS:
+    if prop == "stop" and collector_status in STOPPED_STATUS:
         return "success"
 
     return "running"
@@ -203,6 +205,33 @@ def _close_collector_action_from_status(task_node, collector_status_map) -> bool
     return True
 
 
+def _close_stop_when_collector_left_heartbeat(task_node, node) -> bool:
+    """停止已经生效时，心跳名单里不再有这个采集器。没有名单时不能当成停掉了。"""
+    prop = SIDECAR_PROPERTY.get(task_node.task.action, task_node.task.action)
+    if prop != "stop":
+        return False
+    status = node.status if isinstance(node.status, dict) else {}
+    collectors = status.get("collectors")
+    if not isinstance(collectors, list):
+        return False
+    wanted = str(task_node.task.collector_id)
+    if any(isinstance(item, dict) and str(item.get("collector_id") or "") == wanted for item in collectors):
+        return False
+    _update_last_running_step(
+        task_node,
+        "success",
+        "Collector action completed",
+        details={"collector_id": task_node.task.collector_id, "operation": task_node.task.action},
+    )
+    _save_node_result(
+        task_node,
+        "success",
+        "success",
+        "Collector action completed",
+    )
+    return True
+
+
 def _collector_action_timed_out(task_node, now) -> bool:
     created_at = task_node.task.created_at
     if created_at is None:
@@ -258,6 +287,9 @@ def _converge_collector_action_task_for_node(node_id):
 
     for task_node in running_task_nodes:
         if _close_collector_action_from_status(task_node, collector_status_map):
+            affected_task_ids.add(task_node.task_id)
+            continue
+        if _close_stop_when_collector_left_heartbeat(task_node, node):
             affected_task_ids.add(task_node.task_id)
             continue
         if _collector_action_timed_out(task_node, now):

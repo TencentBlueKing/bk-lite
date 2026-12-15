@@ -131,10 +131,12 @@ def test_drift_detection(load_schema):
         "status": "success",
         "data": {
             "resultType": "vector",
-            "result": [{
-                "metric": {"__name__": "non_k8s_metric", "instance_id": "x"},  # 不符合 prometheus_kube_ prefix
-                "value": [1, "1"],
-            }],
+            "result": [
+                {
+                    "metric": {"__name__": "non_k8s_metric", "instance_id": "x"},  # 不符合 prometheus_kube_ prefix
+                    "value": [1, "1"],
+                }
+            ],
         },
     }
     schema = load_schema("k8s/03_vm_metrics.schema.json")
@@ -172,7 +174,7 @@ def test_k8s_4_group_coverage(load_fixture, monkeypatch):
 
     # namespace 全部采集
     namespaces = runner.result["k8s_namespace"]
-    actual_names = sorted([ns["name"] for ns in namespaces])
+    actual_names = sorted(ns["name"] for ns in namespaces)
     assert actual_names == sorted(expected["expected_namespace_names"])
 
     # raw_data 4 分组都有数据(用于下游 format_* 处理)
@@ -204,6 +206,8 @@ def test_k8s_marked_snapshot_uses_resource_rows(load_fixture, monkeypatch):
     assert query_calls[1][1] == MARKER_TS
     assert query_calls[1][2] == MARKER_TS
     assert SNAPSHOT_COUNT in query_calls[1][0]
+    assert "__name__=~" in query_calls[1][0]
+    assert " or " not in query_calls[1][0]
     assert runner.snapshot_complete is True
     _assert_namespace_expectations(runner, expected)
 

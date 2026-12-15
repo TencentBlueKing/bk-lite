@@ -1,6 +1,10 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   buildAlarmHref,
+  buildEmbeddedAlarmHref,
+  buildEmbeddedMonitorHref,
   buildMonitorDetailHref,
   buildMonitorHrefFromContext,
   monitorLinkContextFromPayload,
@@ -38,6 +42,17 @@ describe('architecture detail links', () => {
     expect(monitorObjectIdFromContext(null)).toBe('');
     expect(monitorObjectIdFromContext({ monitorObject: 11, monitorName: 'Host' })).toBe('11');
     expect(buildMonitorHrefFromContext(null)).toBe('');
+    expect(buildEmbeddedMonitorHref('', null)).toBe('');
+    expect(buildEmbeddedMonitorHref('mon-web', null)).toBe(
+      '/monitor/view/detail?instance_id=mon-web',
+    );
+    expect(buildEmbeddedAlarmHref('', '11')).toBe('');
+    expect(buildEmbeddedAlarmHref('mon-web')).toBe(
+      '/monitor/event/alert?instanceId=mon-web',
+    );
+    expect(buildEmbeddedAlarmHref('mon-web', '11')).toBe(
+      '/monitor/event/alert?instanceId=mon-web&objId=11',
+    );
     expect(buildMonitorHrefFromContext({
       monitorObject: '',
       monitorName: 'Host',
@@ -110,5 +125,37 @@ describe('architecture detail links', () => {
     expect(href.searchParams.get('monitorObjId')).toBe('11');
     expect(href.searchParams.get('instance_id')).toBe('app3d-demo-host-01');
     expect(href.searchParams.get('instance_name')).toBe('web-01');
+  });
+});
+
+describe('embedded open links stay in a new tab', () => {
+  const read = (relativePath: string) =>
+    readFileSync(resolve(process.cwd(), relativePath), 'utf8');
+
+  it('opens architecture monitor and alert links in a new tab without screen mode', () => {
+    const drawer = read(
+      'src/app/ops-analysis/(pages)/view/architecture/components/resourceDetailDrawer.tsx',
+    );
+    expect(drawer).toContain('buildMonitorHrefFromContext');
+    expect(drawer).toContain('monitorLocatePending');
+    expect(drawer).toContain('buildEmbeddedAlarmHref');
+    expect(drawer).toContain('target="_blank"');
+    expect(drawer).toContain('rel="noopener noreferrer"');
+    expect(drawer).toContain('hideOpenLink');
+    expect(drawer).not.toContain('screen=true');
+    expect(drawer).not.toContain('/alarm/alarms');
+  });
+
+  it('puts application topology monitor and alert links on the tab bar', () => {
+    const panel = read(
+      'src/app/ops-analysis/components/widgets/applicationTopology/detailPanel.tsx',
+    );
+    expect(panel).toContain('activeTab === \'monitor\' && node.monitorId');
+    expect(panel).toContain('<Button type="link" disabled>');
+    expect(panel).toContain('buildEmbeddedAlarmHref');
+    expect(panel).toContain("activeTab === 'monitor' || activeTab === 'alerts'");
+    expect(panel).toContain('target="_blank"');
+    expect(panel).toContain('rel="noopener noreferrer"');
+    expect(panel).not.toContain('screen=true');
   });
 });

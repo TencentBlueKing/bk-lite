@@ -467,13 +467,15 @@ def process_skill_channel_feishu_message(self, channel_id, msg_id, text_content,
                 handler.mark_message_failed(msg_id)
                 return {"skipped": True}
 
+            reply_config = dict(config or {})
+            session_id = reply_config.pop("message_session_id", None)
             reply_text = execute_skill_channel_im_sync(
                 channel=channel,
                 user_message=text_content or "",
                 external_user_id=sender_id or "",
-                session_id=sender_id or None,
+                session_id=session_id or sender_id or None,
+                feishu_text_choice=session_id is not None,
             )
-            reply_config = dict(config or {})
             reply_config["message_id"] = msg_id
             if reply_text:
                 deliver_skill_channel_im_reply(

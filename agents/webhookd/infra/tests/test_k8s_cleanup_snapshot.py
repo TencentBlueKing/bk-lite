@@ -47,7 +47,7 @@ EOF
     else:
         assert result.returncode == 0, result.stderr
         rows = [line for line in result.stdout.splitlines() if line and not line.startswith("#")]
-        assert len(rows) == 26  # 2 个资源 + 23 种指标计数 + 1 个时间标记
+        assert len(rows) == 34  # 2 个资源 + 31 种指标计数 + 1 个时间标记
         assert len({row.split()[-1] for row in rows}) == 1
         assert 'cmdb_k8s_snapshot_count{resource_metric="kube_pod_info"} 0 ' in result.stdout
         assert 'cmdb_k8s_snapshot_count{resource_metric="kube_namespace_labels"} 1 ' in result.stdout
@@ -61,6 +61,6 @@ def test_telegraf_preserves_source_timestamps_and_metric_names():
     parsed = tomllib.loads(data["telegraf.conf"])
     source = parsed["inputs"]["exec"][0]
     assert source["data_format"] == "prometheus"
-    assert source["prometheus_metric_version"] == 2
+    assert "prometheus_metric_version" not in source
     assert source["prometheus_ignore_timestamp"] is False
     assert source["name_override"] == "prometheus"

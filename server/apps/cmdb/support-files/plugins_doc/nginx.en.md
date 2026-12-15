@@ -56,7 +56,7 @@ Pass criterion: the port is reachable.
 
 | Key | Description |
 | :--- | :--- |
-| inst_name | Instance display name (`{ip}-nginx-{port}`) |
+| inst_name | Instance display name (`{ip}-nginx`) |
 | ip_addr | Host IP |
 | port | Listen port |
 | version | Nginx version (`nginx -v`) |

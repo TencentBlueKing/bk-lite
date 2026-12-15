@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  applySkillPackageCatalogChange,
   getSkillPackageKey,
   loadSkillSettingsAuxiliary,
   mergeSkillPackageCatalog,
@@ -74,5 +75,41 @@ describe('skillSettingsBootstrap', () => {
     const merged = mergeSkillPackageCatalog([], selected);
     expect(merged.map(getSkillPackageKey)).toEqual(['7']);
     expect(merged[0].name).toBe('已挂接');
+  });
+
+  it('shows a newly written package without selecting it', () => {
+    const current = [pkg({ id: 1, package_id: 'old' })];
+    const created = pkg({ id: 8, package_id: 'new', name: '新包' });
+    const next = applySkillPackageCatalogChange(current, ['1'], {
+      package_id: 'new',
+      attached: false,
+      package: created,
+    });
+    expect(next.selectedKeys).toEqual(['1']);
+    expect(next.available.map(getSkillPackageKey)).toEqual(['1', '8']);
+  });
+
+  it('selects the package when it is added to the current agent', () => {
+    const created = pkg({ id: 8, package_id: 'new', name: '新包' });
+    const next = applySkillPackageCatalogChange(
+      [created],
+      ['1'],
+      { package_id: 'new', attached: true },
+      [pkg({ id: 1, package_id: 'old' }), created],
+    );
+    expect(next.selectedKeys).toEqual(['1', '8']);
+    expect(next.available.map((item) => item.package_id)).toEqual(['old', 'new']);
+  });
+
+  it('keeps the new package when the refreshed list has not caught up', () => {
+    const created = pkg({ id: 8, package_id: 'new' });
+    const next = applySkillPackageCatalogChange(
+      [],
+      [],
+      { package_id: 'new', attached: false, package: created },
+      [pkg({ id: 1, package_id: 'old' })],
+    );
+    expect(next.available.map((item) => item.package_id)).toEqual(['old', 'new']);
+    expect(next.selectedKeys).toEqual([]);
   });
 });

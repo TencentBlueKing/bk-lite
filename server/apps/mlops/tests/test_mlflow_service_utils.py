@@ -4,11 +4,10 @@
 MLflow 客户端 / mlflow 模块为真实外部边界，统一打桩；其余命名构造、
 指标过滤与排序、版本映射、URI 解析、错误重抛等真实逻辑全部断言。
 """
-import pydantic.root_model  # noqa
-
-from types import SimpleNamespace
 import zipfile
+from types import SimpleNamespace
 
+import pydantic.root_model  # noqa
 import pytest
 
 from apps.mlops.utils import mlflow_service as ms
@@ -284,7 +283,7 @@ def test_resolve_model_uri_latest_raises_value_error_when_no_versions(mocker):
     client = SimpleNamespace(search_model_versions=lambda **kw: [])
     mocker.patch("apps.mlops.utils.mlflow_service.get_mlflow_client", return_value=client)
 
-    with pytest.raises(ValueError, match="模型不存在或无可用版本"):
+    with pytest.raises(ValueError, match="error.model_not_available"):
         ms.resolve_model_uri("MyModel", version="latest")
 
 

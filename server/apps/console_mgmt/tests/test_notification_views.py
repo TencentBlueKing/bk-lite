@@ -154,7 +154,7 @@ class TestMarkActions:
         data = resp.json()
         assert data["result"] is True
         # n1(UPDATE) + n2(INSERT) = 2；n3 已读不重复计
-        assert "已标记 2 条" in data["message"]
+        assert "Marked 2 notifications as read" in data["message"]
 
         # DB 状态验证
         assert NotificationRead.objects.get(notification=n1, user=user).is_read is True
@@ -168,7 +168,7 @@ class TestMarkActions:
 
         resp = client.post(f"{BASE}mark_all_as_read/")
         assert resp.json()["result"] is True
-        assert "已标记 0 条" in resp.json()["message"]
+        assert "Marked 0 notifications as read" in resp.json()["message"]
 
     def test_mark_all_as_read_只处理当前用户可见通知(self, make_client):
         broadcast = NotificationFactory()
@@ -178,7 +178,7 @@ class TestMarkActions:
 
         resp = client.post(f"{BASE}mark_all_as_read/")
 
-        assert "已标记 2 条" in resp.json()["message"]
+        assert "Marked 2 notifications as read" in resp.json()["message"]
         assert NotificationRead.objects.filter(notification=broadcast, user=alice, is_read=True).exists()
         assert NotificationRead.objects.filter(notification=mine, user=alice, is_read=True).exists()
         assert not NotificationRead.objects.filter(notification=others, user=alice).exists()

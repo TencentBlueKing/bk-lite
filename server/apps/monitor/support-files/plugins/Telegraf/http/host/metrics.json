@@ -1,6 +1,7 @@
 {
   "plugin": "Host Remote",
   "plugin_desc": "Remote host metrics collection via SSH/WinRM through Ansible Executor. Supports CPU, memory, disk, and network metrics without agent installation on target hosts.",
+  "support_collect_detect": true,
   "status_query": "any({instance_type='os', collect_type='http', config_type='host'}) by (instance_id)",
   "instance_fact_bindings": [
     {
@@ -1045,7 +1046,7 @@
     {
       "metric_group": "Disk IO",
       "name": "diskio_io_util",
-      "query": "(rate(diskio_io_time_ms_gauge{instance_type=\"os\", __$labels__}[5m]) / 10) or diskio_io_util_gauge{instance_type=\"os\", __$labels__}",
+      "query": "clamp_max(clamp_min((rate(diskio_io_time_ms_gauge{instance_type=\"os\", __$labels__}[5m]) / 10), 0), 100) or clamp_max(clamp_min(diskio_io_util_gauge{instance_type=\"os\", __$labels__}, 0), 100)",
       "display_name": "Disk I/O Usage",
       "data_type": "Number",
       "unit": "percent",

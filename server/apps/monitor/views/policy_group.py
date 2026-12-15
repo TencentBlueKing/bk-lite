@@ -85,6 +85,9 @@ def _serialize_rule(rule, metric_names=None, alert_counts=None, no_data_carrier=
         "no_data_carrier": bool(no_data_carrier),
         "no_data_enabled": AlertConstants.NO_DATA in (rule.policy.enable_alerts or []),
         "policy_id": rule.policy_id,
+        "last_scan_result": rule.policy.last_scan_result,
+        "last_scan_at": None if rule.policy.last_scan_at is None else rule.policy.last_scan_at.isoformat(),
+        "last_scan_detail": rule.policy.last_scan_detail or {},
         "open_alert_count": counts.get(rule.policy_id, 0),
         "source_template_id": rule.source_template_id,
     }

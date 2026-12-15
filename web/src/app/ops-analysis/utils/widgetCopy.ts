@@ -134,7 +134,7 @@ const boxesOverlap = (
     right.y + right.h <= left.y
   );
 
-const canPlaceDashboardWidgetAt = (
+export const canPlaceDashboardWidgetAt = (
   x: number,
   y: number,
   widget: Pick<DashboardWidgetLayoutItem, 'w' | 'h'>,

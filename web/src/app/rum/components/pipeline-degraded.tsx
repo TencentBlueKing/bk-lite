@@ -14,7 +14,7 @@ export default function PipelineDegradedBanner({
   const message =
     reason === 'control'
       ? t('rum.pipeline.controlUnavailable', 'RUM 控制面暂不可用，无法确认接入状态。')
-      : t('rum.pipeline.analyticsUnavailable', 'RUM 分析数据面暂不可用，指标与列表可能为空。');
+      : t('rum.pipeline.analyticsUnavailable', '分析不可用，指标与列表可能为空。');
 
   return <Alert type="warning" showIcon message={message} className="mb-3" />;
 }
@@ -27,7 +27,7 @@ export function RumDegradedEmpty({ reason }: { reason: 'control' | 'analytics' }
       description={
         reason === 'control'
           ? t('rum.pipeline.emptyControl', '无法确认接入状态，列表暂时为空。')
-          : t('rum.pipeline.emptyAnalytics', '分析数据面暂不可用，列表暂时为空。')
+          : t('rum.pipeline.emptyAnalytics', '分析不可用，列表暂时为空。')
       }
     />
   );

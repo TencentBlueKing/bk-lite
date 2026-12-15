@@ -255,6 +255,39 @@ func (receiver *faroReceiver) consumeParseEvidenceAsync(
 	}()
 }
 
+// clientAddress trusts one hop: the rightmost address Edge put in
+// X-Forwarded-For, else X-Real-Ip, else the TCP peer. Payload addresses are ignored.
+func clientAddress(request *http.Request) string {
+	if forwarded := strings.TrimSpace(request.Header.Get("X-Forwarded-For")); forwarded != "" {
+		parts := strings.Split(forwarded, ",")
+		for i := len(parts) - 1; i >= 0; i-- {
+			if ip := normalizeClientIP(parts[i]); ip != "" {
+				return ip
+			}
+		}
+	}
+	if ip := normalizeClientIP(request.Header.Get("X-Real-Ip")); ip != "" {
+		return ip
+	}
+	return normalizeClientIP(request.RemoteAddr)
+}
+
+func normalizeClientIP(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	if host, _, err := net.SplitHostPort(raw); err == nil {
+		raw = host
+	}
+	raw = strings.Trim(raw, "[]")
+	parsed := net.ParseIP(raw)
+	if parsed == nil {
+		return ""
+	}
+	return parsed.String()
+}
+
 func (receiver *faroReceiver) requestMetadata(request *http.Request) (ingestMetadata, int) {
 	observedAt := receiver.now().UTC()
 	application := strings.TrimSpace(request.Header.Get(headerApplication))
@@ -271,6 +304,7 @@ func (receiver *faroReceiver) requestMetadata(request *http.Request) (ingestMeta
 		origin:              request.Header.Get("Origin"),
 		geoCountry:          sanitizeText(strings.TrimSpace(request.Header.Get(headerGeoCountry)), 2),
 		geoCity:             sanitizeText(strings.TrimSpace(request.Header.Get(headerGeoCity)), 128),
+		clientIP:            clientAddress(request),
 		observedAt:          observedAt,
 		identityHMACSecret:  receiver.cfg.IdentityHMACSecret,
 		identityHMACVersion: receiver.cfg.IdentityHMACVersion,
@@ -286,7 +320,11 @@ func payloadItemCount(payload faro.Payload) int {
 }
 
 func (receiver *faroReceiver) identityFences(kind, rawID string) []ingress.FenceIdentity {
-	rawID = safeStableID(rawID)
+	if kind == "user" {
+		rawID = authority.LoginIdentityMaterial(rawID)
+	} else {
+		rawID = safeStableID(rawID)
+	}
 	if rawID == "" {
 		return nil
 	}

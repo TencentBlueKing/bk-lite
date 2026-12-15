@@ -67,7 +67,7 @@ from apps.workflow.services.atom_registry import available_atom_catalog, ensure_
 from apps.workflow.services.atoms import TASK_DEFINITIONS, atom_catalog_payload, system_node_catalog_payload
 from apps.workflow.services.capability_profiles import capability_resource_snapshot
 from apps.workflow.services.conductor import ConductorClient, ConductorConflict, ConductorRejected, ConductorUnavailable
-from apps.workflow.services.data_contracts import validate_and_compile_workflow_data_contract
+from apps.workflow.services.data_contracts import validate_and_compile_workflow_data_contract, validate_job_execution_param_bindings
 from apps.workflow.services.definitions import (
     DefinitionValidationError,
     build_blank_canvas_metadata,
@@ -76,6 +76,7 @@ from apps.workflow.services.definitions import (
     build_health_inspection_definition,
     compile_disabled_nodes,
     prepare_definition_for_publish,
+    restore_job_execution_inputs,
     validate_conductor_definition,
     validate_user_facing_node_titles,
     validate_workflow_inputs,
@@ -85,7 +86,7 @@ from apps.workflow.services.execution_details import build_execution_node_detail
 from apps.workflow.services.execution_job_cancellation import cancel_linked_job_tasks
 from apps.workflow.services.executions import TERMINAL_STATUSES, apply_remote_execution
 from apps.workflow.services.file_distribute_assets import renew_workflow_file_distribute_assets
-from apps.workflow.services.graph_compiler import compile_canvas_graph
+from apps.workflow.services.graph_compiler import compile_canvas_graph, restore_authored_definition
 from apps.workflow.services.interactions import InteractionConflict, InteractionForbidden, decide_interaction
 from apps.workflow.services.launch_plans import (
     LaunchPlanTokenError,
@@ -454,16 +455,15 @@ class WorkflowViewSet(AuthViewSet):
 
     @HasPermission("workflow-Edit", app_name=APP_NAME)
     def partial_update(self, request, *args, **kwargs):
-        scoped = self._scoped_object(request, require_operate=True)
-        if scoped.is_builtin:
-            return Response(
-                {"detail": render_known_message(request, "内置流程不可保存草稿，请复制后再编辑"), "code": "BUILTIN_WORKFLOW_READONLY"},
-                status=status.HTTP_409_CONFLICT,
-            )
         supplied_revision = request.data.get("draft_revision")
         try:
             with transaction.atomic():
-                workflow = Workflow.objects.select_for_update().get(pk=scoped.pk)
+                workflow = get_object_or_404(self._scoped_queryset(request, require_operate=True).select_for_update(), pk=self.kwargs["pk"])
+                if workflow.is_builtin:
+                    return Response(
+                        {"detail": render_known_message(request, "内置流程不可保存草稿，请复制后再编辑"), "code": "BUILTIN_WORKFLOW_READONLY"},
+                        status=status.HTTP_409_CONFLICT,
+                    )
                 if supplied_revision is not None and supplied_revision != workflow.draft_revision:
                     return Response(
                         {
@@ -479,11 +479,9 @@ class WorkflowViewSet(AuthViewSet):
                     team_ids, error = self._team_ids_from_payload(request, payload.get("team"))
                     if error is not None:
                         return error
-                    if workflow.current_version and team_ids != self._sorted_team(workflow.team):
-                        return Response(
-                            {"detail": render_known_message(request, "已发布流程不可修改组织"), "code": "PUBLISHED_TEAM_LOCKED"},
-                            status=status.HTTP_409_CONFLICT,
-                        )
+                team_changed = team_ids is not None and team_ids != self._sorted_team(workflow.team)
+                if team_changed:
+                    payload.setdefault("name", workflow.name)
                 serializer = self.get_serializer(
                     workflow,
                     data=payload,
@@ -503,6 +501,10 @@ class WorkflowViewSet(AuthViewSet):
                 if team_ids is not None:
                     save_kwargs["team"] = team_ids
                 serializer.save(**save_kwargs)
+                if team_changed and workflow.current_version:
+                    workflow.triggers.update(team=team_ids)
+                    if workflow.triggers.filter(trigger_type=WorkflowTrigger.Type.NATS).exists():
+                        transaction.on_commit(lambda workflow_id=workflow.pk: sync_workflow_nats_channels(workflow_id))
                 renew_workflow_file_distribute_assets(definition=workflow.definition, team=workflow.team)
         except IntegrityError as error:
             if _is_workflow_name_conflict(error):
@@ -528,7 +530,7 @@ class WorkflowViewSet(AuthViewSet):
             catalog = available_atom_catalog(_team_id(request))
             try:
                 validate_conductor_definition(
-                    version.definition,
+                    restore_job_execution_inputs(version.definition),
                     atom_catalog=catalog,
                 )
             except DefinitionValidationError as error:
@@ -890,6 +892,8 @@ class WorkflowViewSet(AuthViewSet):
             catalog = available_atom_catalog(_team_id(request))
             executable_definition = compile_disabled_nodes(compile_canvas_graph(draft_definition, draft_metadata), draft_metadata)
             task_reference = str(request.data.get("task_reference") or "")[:100]
+            if task_reference:
+                validate_job_execution_param_bindings(executable_definition, draft_metadata, catalog, task_reference=task_reference)
             debug_definition = _debug_definition(
                 executable_definition,
                 task_reference=task_reference,
@@ -1249,7 +1253,10 @@ class WorkflowViewSet(AuthViewSet):
                     status=status.HTTP_409_CONFLICT,
                 )
             record = get_object_or_404(workflow.versions.all(), version=version)
-            workflow.definition = copy.deepcopy(record.definition)
+            workflow.definition = restore_authored_definition(
+                restore_job_execution_inputs(record.definition),
+                record.canvas_metadata,
+            )
             workflow.canvas_metadata = copy.deepcopy(record.canvas_metadata)
             workflow.has_draft = True
             workflow.draft_base_version = record.version

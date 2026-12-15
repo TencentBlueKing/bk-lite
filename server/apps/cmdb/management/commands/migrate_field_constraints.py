@@ -92,7 +92,7 @@ class Command(BaseCommand):
                         self.stdout.write(self.style.ERROR(f"未找到模型: {target_model_id}"))
                     else:
                         self.stdout.write(self.style.WARNING("未找到任何模型"))
-                    return
+                    return None
 
                 self.stdout.write(f"找到 {count} 个模型")
                 self.stdout.write("")
@@ -124,7 +124,7 @@ class Command(BaseCommand):
         except Exception as e:
             self.stdout.write(self.style.ERROR(f"迁移过程发生错误: {e}"))
             logger.error("字段约束迁移失败", exc_info=True)
-            return
+            return False
 
         # 输出统计信息
         self.stdout.write("=" * 60)
@@ -147,6 +147,9 @@ class Command(BaseCommand):
         else:
             self.stdout.write("")
             self.stdout.write(self.style.WARNING(f"⚠ 迁移完成,但有 {stats['errors']} 个错误"))
+        if stats["errors"]:
+            return False
+        return None
 
     def _migrate_model(self, ag, model: dict, dry_run: bool = False):
         """

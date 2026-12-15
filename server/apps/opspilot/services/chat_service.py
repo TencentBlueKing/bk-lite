@@ -13,8 +13,11 @@ from apps.core.logger import opspilot_logger as logger
 from apps.core.mixinx import EncryptMixin
 from apps.core.utils.loader import LanguageLoader
 from apps.opspilot.metis.llm.chain.report_renderers import strip_phantom_tool_calls
+from apps.opspilot.metis.llm.common.job_target_choice import OTHER_JOB_TARGET
 from apps.opspilot.metis.llm.common.llm_client_factory import DEFAULT_CHAT_TEMPERATURE, INTERNAL_SAMPLING_TEMPERATURE_KEY, resolve_gateway_temperature
+from apps.opspilot.metis.llm.common.llm_error_diagnostics import append_exception_content, exception_content, provider_llm_failure
 from apps.opspilot.metis.llm.common.vendor_tls import vendor_skips_ssl_verify
+from apps.opspilot.metis.llm.tools.resident_builtins import install_resident_tools
 from apps.opspilot.models import LLMModel, SkillTools, SkillTypeChoices
 from apps.opspilot.services.builtin_tools import (
     BUILTIN_ACTIVEDIRECTORY_TOOL_NAME,
@@ -51,7 +54,9 @@ from apps.opspilot.services.chat_request import ChatRequest
 from apps.opspilot.services.conversation_skill_package import AUTHORING_EXTRA_KEY, AUTHORING_PROMPT_SUFFIX
 from apps.opspilot.services.history_service import history_service
 from apps.opspilot.services.llm_context_budget import DEFAULT_CHAT_SCENE_OUTPUT_TOKENS, working_budget_for_model
+from apps.opspilot.services.skill_channel_tool_organization import TOOL_ACTOR_KEY, OrganizationChoiceRequired, server_tool_actor_payload
 from apps.opspilot.services.skill_memory_service import append_skill_memory_block
+from apps.opspilot.services.tool_connection_vault import bind_chat_tools, omit_slot_keys, without_slot_keys
 from apps.opspilot.services.wiki.active_generation_query_service import ActiveGenerationReadError
 from apps.opspilot.services.wiki.chat_material_service import (
     apply_wiki_material_runtime,
@@ -62,7 +67,15 @@ from apps.opspilot.services.wiki.wiki_budget_service import WikiBudgetExceeded, 
 from apps.opspilot.services.wiki.wiki_context_service import augment_prompt_with_trace, should_skip_wiki_retrieval
 from apps.opspilot.utils.agent_factory import create_agent_instance
 from apps.opspilot.utils.auto_mode import normalize_auto_request, set_unattended_flag
-from apps.opspilot.utils.pending_question import allows_user_questions, consume_pending_question, resolve_conversation_key
+from apps.opspilot.utils.pending_question import (
+    KIND_USER_CHOICE,
+    allows_user_questions,
+    consume_pending_question,
+    job_confirmation_owner,
+    peek_claimed_job_confirmation,
+    peek_pending_question,
+    resolve_conversation_key,
+)
 from apps.opspilot.utils.prompt_utils import resolve_skill_params
 from apps.opspilot.utils.run_locale import get_run_locale, reset_run_locale, set_run_locale
 
@@ -455,12 +468,16 @@ class ChatService:
                 title_map,
             )
 
+        except OrganizationChoiceRequired:
+            raise
         except Exception as e:
             # 记录详细的异常信息以便排查问题
             logger.exception(f"invoke_chat 执行失败: skill_type={skill_type}, error={str(e)}")
 
             loader = LanguageLoader(app="opspilot", default_lang=_invoke_error_locale(kwargs))
-            message = loader.get("error.agent_execution_failed") or f"Agent execution failed: {str(e)}"
+            message = loader.get("error.agent_execution_failed") or f"Agent execution failed: {exception_content(e) or type(e).__name__}"
+            if provider_llm_failure(e):
+                message = append_exception_content(message, e)
             return (
                 {
                     "message": message,
@@ -481,7 +498,7 @@ class ChatService:
     @staticmethod
     def _process_tools_and_extra_config(kwargs, chat_kwargs, extra_config):  # noqa: C901
         """处理工具配置和 extra_config 构建"""
-        selected_tools = kwargs.get("tools", [])
+        selected_tools = bind_chat_tools(kwargs.get("tools", []), kwargs.get("skill_id"))
         selected_builtin_kwargs = {}
         builtin_tool_names = {
             BUILTIN_ATTACHMENT_FILE_TOOL_NAME: None,
@@ -538,7 +555,11 @@ class ChatService:
             return tool.get("name")
 
         def _runtime_tool_kwargs(tool):
-            return {item["key"]: item["value"] for item in tool.get("kwargs", []) if item.get("key") and item["key"] != CALLER_IDENTITY_CONFIG_KEY}
+            return {
+                item["key"]: item["value"]
+                for item in tool.get("kwargs", [])
+                if item.get("key") and item["key"] not in {CALLER_IDENTITY_CONFIG_KEY, TOOL_ACTOR_KEY}
+            }
 
         for tool in selected_tools:
             resolved_name = _resolved_tool_name(tool)
@@ -547,7 +568,7 @@ class ChatService:
                 tool["kwargs"] = []
             else:
                 for item in tool.get("kwargs", []):
-                    if item.get("key") == CALLER_IDENTITY_CONFIG_KEY:
+                    if item.get("key") in {CALLER_IDENTITY_CONFIG_KEY, TOOL_ACTOR_KEY}:
                         continue
                     if item.get("type") == "password":
                         EncryptMixin.decrypt_field("value", item)
@@ -569,12 +590,16 @@ class ChatService:
             else:
                 tool_params = skill_tool.params.copy()
                 tool_params.pop("kwargs", None)
+                omit_slot_keys(tool_params)
 
             if is_builtin and skill_tool.name not in IDENTITY_ONLY_BUILTIN_TOOLS.values():
                 tool_params["url"] = f"langchain:{skill_tool.name}"
                 builder = builtin_builders.get(skill_tool.name)
                 if builder:
-                    tool_params["extra_tools_prompt"] = builder(tool_kwargs_for_builtin)["extra_tools_prompt"]
+                    built = builder(tool_kwargs_for_builtin)
+                    tool_params["extra_tools_prompt"] = built["extra_tools_prompt"]
+                    if "extra_param_prompt" in built:
+                        tool_params["extra_param_prompt"] = built["extra_param_prompt"]
 
             # 多实例检测（不区分 builtin 与否）
             tool_kwargs = tool_map.get(skill_tool.id, {})
@@ -625,13 +650,19 @@ class ChatService:
             if name in selected_builtin_kwargs and name not in loaded_tool_names:
                 tools.append(builder(selected_builtin_kwargs[name]))
 
-        for i in tool_map.values():
-            extra_config.update(i)
-        # 负 ID 内置工具不进 tool_map。mlops 的 serving_ids 必须进 extra_config，
-        # 运行时才会随 extra_config 展开到 configurable，供 _resolve_serving 读取。
-        mlops_kwargs = selected_builtin_kwargs.get(BUILTIN_MLOPS_TOOL_NAME) or {}
-        if mlops_kwargs.get("serving_ids") not in (None, ""):
-            extra_config["serving_ids"] = mlops_kwargs["serving_ids"]
+        # 导入 bindings 会执行 mlops 包初始化，连带加载聚类工具和日志 RPC。只在合并工具配置时导入。
+        from apps.opspilot.metis.llm.tools.mlops.bindings import MLOPS_BINDINGS, copy_mlops_bindings
+
+        binding_keys = {item.config_key for item in MLOPS_BINDINGS}
+        for item in tool_map.values():
+            published = {key: value for key, value in item.items() if key not in binding_keys}
+            extra_config.update(without_slot_keys(published))
+        mlops_source = {}
+        for skill_tool in skill_tools_queryset:
+            if skill_tool.name == BUILTIN_MLOPS_TOOL_NAME:
+                mlops_source.update(tool_map.get(skill_tool.id) or {})
+        mlops_source.update(selected_builtin_kwargs.get(BUILTIN_MLOPS_TOOL_NAME) or {})
+        copy_mlops_bindings(extra_config, mlops_source)
         # 负 ID 内置工具不进 tool_map。AD 连接在 ad_instances 里，单次上限写在每个域控上。
         # 旧的工具级 ad_fetch_limit 仍传入，只在某个域控没填自己的上限时兜底。
         ad_kwargs = selected_builtin_kwargs.get(BUILTIN_ACTIVEDIRECTORY_TOOL_NAME) or {}
@@ -649,11 +680,13 @@ class ChatService:
             extra_config["trigger_type"] = kwargs["trigger_type"]
         if kwargs.get("entry_type"):
             extra_config["entry_type"] = kwargs["entry_type"]
-
-        # 附件工具常驻。知识库类型不进入本函数，因此不会注入。
-        if not any(tool.get("name") == BUILTIN_ATTACHMENT_FILE_TOOL_NAME for tool in tools):
-            tools.append(build_builtin_attachment_file_runtime_tool({}))
-        chat_kwargs["system_message_prompt"] = chat_kwargs.get("system_message_prompt", "") + _ATTACHMENT_GUIDANCE
+        if isinstance(kwargs.get("dashboard_canvas"), dict):
+            extra_config["dashboard_canvas"] = kwargs["dashboard_canvas"]
+        editing_dashboard_id = kwargs.get("editing_dashboard_id")
+        if isinstance(editing_dashboard_id, int) and editing_dashboard_id > 0:
+            extra_config["editing_dashboard_id"] = editing_dashboard_id
+        if kwargs.get("edit_state_too_long") is True:
+            extra_config["edit_state_too_long"] = True
 
         chat_kwargs.update({"tools_servers": tools})
         chat_kwargs.update({"extra_config": extra_config})
@@ -786,10 +819,6 @@ class ChatService:
                     allow_wiki_material_write=allow_wiki_material_write,
                 ),
             )
-        run_model_call_limit = _optional_positive_int(kwargs.get("run_model_call_limit"))
-        if run_model_call_limit:
-            chat_kwargs["run_model_call_limit"] = min(run_model_call_limit, 100)
-
         if kwargs.get("thread_id"):
             chat_kwargs["thread_id"] = str(kwargs["thread_id"])
         elif kwargs.get("execution_id"):
@@ -856,6 +885,8 @@ class ChatService:
                 extra_config["entry_type"] = kwargs["entry_type"]
             chat_kwargs.update({"extra_config": extra_config})
 
+        install_resident_tools(chat_kwargs, kwargs["skill_type"])
+
         # caller_identity 是服务端受理快照的保留键。工具 kwargs 无权创建或
         # 覆盖它；仅当服务端显式提供非 None 值时，才在所有配置合并后最终写入。
         runtime_extra_config = chat_kwargs.get("extra_config")
@@ -868,6 +899,16 @@ class ChatService:
         runtime_extra = chat_kwargs.setdefault("extra_config", {})
         from apps.opspilot.services.python_sandbox.attachments import ATTACHMENT_GRANT_KEY
 
+        runtime_extra.pop(TOOL_ACTOR_KEY, None)
+        runtime_extra.pop("feishu_text_choice", None)
+        tool_actor = server_tool_actor_payload(kwargs.get(TOOL_ACTOR_KEY))
+        if tool_actor is None:
+            if isinstance(kwargs, dict):
+                kwargs.pop(TOOL_ACTOR_KEY, None)
+        else:
+            runtime_extra[TOOL_ACTOR_KEY] = tool_actor
+            if kwargs.get("feishu_text_choice") is True:
+                runtime_extra["feishu_text_choice"] = True
         runtime_extra.pop(ATTACHMENT_GRANT_KEY, None)
         if kwargs.get(ATTACHMENT_GRANT_KEY):
             runtime_extra[ATTACHMENT_GRANT_KEY] = kwargs[ATTACHMENT_GRANT_KEY]
@@ -878,17 +919,154 @@ class ChatService:
         set_unattended_flag(runtime_extra, unattended)
         _attach_pending_question(chat_kwargs, kwargs)
         _attach_wiki_material_write(chat_kwargs, kwargs)
+        publish_cluster_turn(chat_kwargs, kwargs)
         return chat_kwargs, doc_map, title_map
 
 
-def _attach_pending_question(chat_kwargs: dict, kwargs: dict) -> None:
-    conversation_key = resolve_conversation_key(
-        conversation_key=kwargs.get("conversation_key"),
-        bot_id=kwargs.get("bot_id"),
-        session_id=kwargs.get("session_id"),
-        skill_session_id=kwargs.get("skill_session_id"),
-        thread_id=kwargs.get("thread_id"),
-    )
+def publish_cluster_turn(chat_kwargs: dict, kwargs: dict) -> None:
+    """把本轮原文、附件和是否选了日志工具写进 extra_config。聚类工具只读这三份。"""
+    # skill_channel_chat_service 顶层导入 agui_chat，agui_chat 顶层又导入本模块。函数内导入才能避开这个环。
+    from apps.opspilot.services.skill_channel_chat_service import persistable_user_message_text
+
+    extra = chat_kwargs.setdefault("extra_config", {})
+    request = kwargs if isinstance(kwargs, dict) else {}
+    stamped = request.get("cluster_user_text")
+    if isinstance(stamped, str):
+        text = stamped
+    elif isinstance(request.get("choice_reply_text"), str):
+        text = request["choice_reply_text"]
+    elif isinstance(request.get("user_message"), str):
+        text = request["user_message"]
+    elif isinstance(request.get("user_message"), list):
+        text = persistable_user_message_text(request["user_message"])
+    else:
+        text = ""
+    extra["cluster_user_text"] = text
+    extra["cluster_attachment_ids"] = _cluster_attachment_ids(request.get("cluster_attachment_ids"))
+    extra["log_tool_selected"] = _log_package_selected(chat_kwargs.get("tools_servers"))
+
+
+def _cluster_attachment_ids(raw) -> list:
+    if not isinstance(raw, list):
+        return []
+    parsed = []
+    for item in raw:
+        if isinstance(item, bool):
+            continue
+        try:
+            parsed.append(int(item))
+        except (TypeError, ValueError):
+            continue
+    return parsed
+
+
+def _log_package_selected(tools_servers) -> bool:
+    if not isinstance(tools_servers, list):
+        return False
+    log_url = f"langchain:{BUILTIN_LOG_TOOL_NAME}"
+    for server in tools_servers:
+        if not isinstance(server, dict):
+            continue
+        if server.get("name") == BUILTIN_LOG_TOOL_NAME or server.get("url") == log_url:
+            return True
+    return False
+
+
+def _selected_card_option(card, choice_id, key, raw, *, im_reply=False):
+    options = card["options"]
+    if choice_id:
+        return next((opt for opt in options if opt["key"] == key), None)
+    text = raw.strip() if isinstance(raw, str) else ""
+    selected = next((opt for opt in options if opt["label"] == text), None)
+    if im_reply and text and selected is None:
+        if text.isdecimal() and len(text) <= len(str(len(options))):
+            index = int(text)
+            if 1 <= index <= len(options):
+                return options[index - 1]
+        words = text.split()
+        matches = [option for option in options if option["label"].split() == words]
+        if len(matches) == 1:
+            return matches[0]
+    target_choice = card.get("job_target_choice")
+    if selected is None and text and target_choice and len(target_choice["options"]) == 1:
+        target_key, target = next(iter(target_choice["options"].items()))
+        if text in {"是", "就是这台", "1", target["name"], target["ip"]}:
+            return next(opt for opt in options if opt["key"] == target_key)
+    return selected
+
+
+def _selected_job_target_options(card, choice_id, key, keys, raw):
+    target_choice = card["job_target_choice"]
+    options = card["options"]
+    valid_options = {option["key"]: option for option in options}
+    if keys is not None:
+        if not choice_id or not target_choice.get("multiple") or not isinstance(keys, list) or not keys or (key and key != keys[0]):
+            return []
+    elif not choice_id and target_choice.get("multiple") and re.fullmatch(r"\d{1,4}(?:(?:\s*[,，、]\s*|\s+)\d{1,4})*", raw):
+        indices = [int(index) for index in re.findall(r"\d+", raw)]
+        if not all(1 <= index <= len(options) for index in indices):
+            return []
+        keys = [options[index - 1]["key"] for index in indices]
+    else:
+        option = _selected_card_option(card, choice_id, key, raw)
+        # 旧页面把整批标签拼进消息，但只发送第一个键。拦下这种回复，避免只执行第一台。
+        if option and choice_id and target_choice.get("multiple") and raw.startswith((option["label"] + ", ", option["key"] + ", ")):
+            return []
+        return [option] if option else []
+    if len(keys) > len(options) or not all(isinstance(value, str) and value in valid_options for value in keys) or len(set(keys)) != len(keys):
+        return []
+    if len(keys) > 1:
+        targets = [target_choice["options"].get(value) for value in keys]
+        if not all(targets) or len({target["source"] for target in targets}) != 1:
+            return []
+    return [valid_options[value] for value in keys]
+
+
+def _apply_job_target_reply(consumed, target_choice, selected_options, owner, text):
+    if not selected_options:
+        consumed["job_target_inventory"] = {"owner": owner, "targets": list(target_choice["options"].values())}
+        consumed["text_reply"] = text
+        return
+    key = selected_options[0]["key"]
+    target = target_choice["options"].get(key)
+    if target:
+        if len(selected_options) == 1:
+            consumed["selected_job_target"] = {"owner": owner, **target}
+        else:
+            keys = {option["key"] for option in selected_options}
+            targets = [item for option_key, item in target_choice["options"].items() if option_key in keys]
+            consumed["selected_job_target"] = {"owner": owner, "source": target["source"], "targets": targets}
+    elif key == OTHER_JOB_TARGET:
+        consumed["request_other_job_target"] = True
+    else:
+        consumed["target_selection_cancelled"] = True
+
+
+def _attach_claimed_job_recovery(extra, kwargs, conversation_key, choice_id, reply_to_choice_id):
+    if kwargs.get("choice_options") is not None or (choice_id and reply_to_choice_id and choice_id != reply_to_choice_id):
+        return False
+    claimed = peek_claimed_job_confirmation(conversation_key, choice_id or reply_to_choice_id)
+    if not claimed:
+        return False
+    marker = claimed["job_confirmation"]
+    owner = job_confirmation_owner(extra.get(CALLER_IDENTITY_CONFIG_KEY))
+    if not owner or marker.get("owner") != owner:
+        return False
+    raw = extra["choice_reply_text"]
+    selected = _selected_card_option(claimed, choice_id, kwargs.get("choice_option"), raw)
+    if not selected or selected["label"] != raw:
+        return False
+    from apps.opspilot.services.job_tool_service import job_confirmation_decision
+
+    if job_confirmation_decision(raw, claimed["options"]) != "confirm":
+        return False
+    extra["pending_question"] = {**claimed, "job_recovery_only": True}
+    if choice_id:
+        extra.update({"choice_id": choice_id, "choice_option": selected["key"]})
+    return True
+
+
+def _prepare_pending_question_runtime(chat_kwargs: dict, kwargs: dict, conversation_key: str) -> dict:
     runtime_extra_config = chat_kwargs.get("extra_config")
     if not isinstance(runtime_extra_config, dict):
         runtime_extra_config = {}
@@ -904,41 +1082,128 @@ def _attach_pending_question(chat_kwargs: dict, kwargs: dict) -> None:
     distribute_file_ids = kwargs.get("distribute_file_ids")
     if distribute_file_ids:
         runtime_extra_config["distribute_file_ids"] = distribute_file_ids
-    if not allows_user_questions(runtime_extra_config):
+    # 卡片、作业提案和授权决定只来自本会话服务器状态；客户端只能提交选择。
+    for key in (
+        "pending_question",
+        "job_confirmation_reply",
+        "stale_choice",
+        "choice_id",
+        "choice_option",
+        "choice_options",
+        "choice_reply_text",
+        "selected_choice",
+        "target_choice_hint",
+    ):
+        runtime_extra_config.pop(key, None)
+    return runtime_extra_config
+
+
+def _attach_pending_question(chat_kwargs: dict, kwargs: dict) -> None:
+    conversation_key = resolve_conversation_key(
+        conversation_key=kwargs.get("conversation_key"),
+        bot_id=kwargs.get("bot_id"),
+        session_id=kwargs.get("session_id"),
+        skill_session_id=kwargs.get("skill_session_id"),
+        thread_id=kwargs.get("thread_id"),
+    )
+    runtime_extra_config = _prepare_pending_question_runtime(chat_kwargs, kwargs, conversation_key)
+    if not allows_user_questions(runtime_extra_config) or not conversation_key:
         return
-    pending_question = kwargs.get("pending_question")
-    if isinstance(pending_question, dict):
-        runtime_extra_config["pending_question"] = pending_question
+    # 入口传来的本轮用户原话可能与加过页面上下文或工作流改写的模型提示不同。
+    raw = kwargs.get("choice_reply_text", kwargs.get("user_message"))
+    runtime_extra_config["choice_reply_text"] = raw.strip() if isinstance(raw, str) else ""
+    choice_id = kwargs.get("choice_id")
+    reply_to_choice_id = kwargs.get("reply_to_choice_id")
+    current = peek_pending_question(conversation_key)
+    marker = (current or {}).get("job_confirmation")
+    if marker and kwargs.get("choice_options") is not None:
+        runtime_extra_config["stale_choice"] = True
         return
-    if not conversation_key:
+    expected_id = marker.get("choice_id") if marker else (current or {}).get("choice_id")
+    if (reply_to_choice_id and reply_to_choice_id != expected_id) or (choice_id and choice_id != expected_id):
+        if not _attach_claimed_job_recovery(runtime_extra_config, kwargs, conversation_key, choice_id, reply_to_choice_id):
+            runtime_extra_config["stale_choice"] = True
         return
-    consumed = consume_pending_question(conversation_key)
-    if consumed:
-        runtime_extra_config["pending_question"] = consumed
+    target_choice = (current or {}).get("job_target_choice")
+    target_context = target_choice or (current or {}).get("selected_job_target") or (current or {}).get("job_target_inventory")
+    if marker or target_context:
+        owner = job_confirmation_owner(runtime_extra_config.get(CALLER_IDENTITY_CONFIG_KEY))
+        if not owner or owner != (marker or target_context).get("owner"):
+            runtime_extra_config["stale_choice"] = True
+            return
+        if choice_id:
+            runtime_extra_config["choice_id"] = choice_id
+            runtime_extra_config["choice_option"] = kwargs.get("choice_option") or ""
+    if not current:
+        if choice_id:
+            runtime_extra_config["stale_choice"] = True
+        return
+    selected = None
+    selected_targets = []
+    if target_choice:
+        selected_targets = _selected_job_target_options(
+            current, choice_id, kwargs.get("choice_option"), kwargs.get("choice_options"), runtime_extra_config["choice_reply_text"]
+        )
+        if selected_targets:
+            selected = {
+                "key": selected_targets[0]["key"],
+                "label": ", ".join(option["label"] for option in selected_targets),
+            }
+        elif not (target_choice.get("free_text") and not choice_id and kwargs.get("choice_options") is None):
+            labels = [option["label"] for option in current["options"]]
+            hint = "请从当前卡片选择同一来源的节点，取消或指定其他主机须单独选择。" if target_choice.get("multiple") else "请回答当前作业目标卡。"
+            runtime_extra_config["target_choice_hint"] = hint + "可选项为 " + "、".join(labels) + "。"
+            return
+    elif current.get("tool_input_call_id"):
+        raw = kwargs.get("choice_reply_text", chat_kwargs.get("user_message"))
+        selected = _selected_card_option(
+            current,
+            choice_id,
+            kwargs.get("choice_option"),
+            raw,
+            im_reply=runtime_extra_config.get("feishu_text_choice") is True,
+        )
+        if choice_id and selected is None:
+            runtime_extra_config["stale_choice"] = True
+            return
+    consumed = consume_pending_question(conversation_key, expected=current)
+    if not consumed:
+        runtime_extra_config["stale_choice"] = True
+        return
+    if (
+        reply_to_choice_id
+        and reply_to_choice_id == consumed["choice_id"]
+        and not choice_id
+        and consumed["kind"] == KIND_USER_CHOICE
+        and consumed["options"] == []
+        and not marker
+        and consumed.get("user_requests")
+        and runtime_extra_config["choice_reply_text"]
+    ):
+        consumed["text_reply"] = runtime_extra_config["choice_reply_text"]
+    if target_choice:
+        _apply_job_target_reply(consumed, target_choice, selected_targets, owner, runtime_extra_config["choice_reply_text"])
+        if len(selected_targets) > 1:
+            runtime_extra_config["choice_options"] = [option["key"] for option in selected_targets]
+    runtime_extra_config["pending_question"] = consumed
+    if selected is not None:
+        chat_kwargs["user_message"] = selected["label"]
+        runtime_extra_config["choice_option"] = selected["key"]
+        runtime_extra_config["selected_choice"] = True
+    elif not marker and choice_id:
+        runtime_extra_config["selected_choice"] = any(
+            isinstance(option, dict) and option.get("key") == kwargs.get("choice_option") for option in consumed.get("options") or []
+        )
+    if marker:
+        raw = kwargs.get("choice_reply_text", kwargs.get("user_message", ""))
+        # Web 明确表示本页没有显示卡片时，先给本页展示原提案。IM 纯文本没有这个字段。
+        saw_no_card = not choice_id and "reply_to_choice_id" in kwargs and not reply_to_choice_id
+        runtime_extra_config["choice_reply_text"] = raw if isinstance(raw, str) and not saw_no_card else ""
 
 
 def _attach_wiki_material_write(chat_kwargs: dict, kwargs: dict) -> None:
     apply_wiki_material_runtime(chat_kwargs, kwargs)
 
-
-# 常驻附件的弱提示。是否落盘只看用户本轮是否要文件，勾选工具不再强制生成。
-_ATTACHMENT_GUIDANCE = (
-    "\n\n【附件生成】仅当用户本轮明确要求生成、导出、保存或写入一份新的文件、报告或附件时，"
-    "才调用 generate_attachment_file。本会话已经生成过文件时，用户再要求修改内容、字体或排版，"
-    "必须再调用一次 generate_attachment_file 写出完整新文件；没调用成功就不要说已经改好，也不要用文字方案代替文件。"
-    "上一轮工具结果里的停止生成只对那一轮有效，不能用来拒绝用户的新修改。"
-    "文件名沿用上一份的主名，版本由工具处理：首次为 _v1.0，改同一份则为 _v1.1、_v1.2。"
-    "修改已有文件时必须保持原格式，上一份是 pptx 就继续用 pptx，禁止改成 md、docx 或 pdf。"
-    "Word、PPT 和 PDF 的正文由系统写成微软雅黑，不要说工具不支持字体，也不要让用户自己到 Word 里改字体。"
-    "一次调用必须写入用户要的全部章节。禁止写到一半就停，禁止让用户再说一句「重新生成完整版」。"
-    "同一次回复里只调用一次该工具，成功后立即结束，不要接着 request_user_choice。"
-    "询问已有或上传文件的内容时直接文字回复，不要生成文件。"
-    "格式支持 txt、md、pdf、docx、pptx、xlsx、csv。用户要 txt 时用 file_type=txt，不要改成 md。"
-    "用户要 PPT 时 file_type 必须是 pptx，文件名用 .pptx，禁止降级成 docx 或 pdf。"
-    "docx 和 pdf 的 content 用 Markdown，生成时会渲染成标题、段落和表格，不要指望原文符号留在文件里。"
-    "xlsx 和 csv 的 content 必须是带表头的逗号分隔数据，不要用 Markdown 表格。"
-    "调用成功后只给简短摘要，不要在回复或正文里粘贴下载 URL、file://、/api/proxy 或加密 token。"
-)
 
 # 创建服务实例
 chat_service = ChatService()

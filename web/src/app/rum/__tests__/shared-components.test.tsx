@@ -89,7 +89,7 @@ describe('rum shared components', () => {
     const { rerender } = render(<PipelineDegradedBanner reason="control" />);
     expect(screen.getByText(/控制面暂不可用/)).toBeTruthy();
     rerender(<PipelineDegradedBanner reason="analytics" />);
-    expect(screen.getByText(/分析数据面暂不可用/)).toBeTruthy();
+    expect(screen.getByText(/分析不可用/)).toBeTruthy();
   });
 
   it('RumPageError renders message and optional retry', () => {

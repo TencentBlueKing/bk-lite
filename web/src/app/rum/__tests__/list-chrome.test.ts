@@ -39,6 +39,9 @@ describe('rum list chrome', () => {
     const mod = await import('@/app/rum/components/rum-range-segmented');
     expect(typeof mod.default).toBe('function');
     expect(mod.RUM_ANALYTICS_RANGES).toEqual(['1h', '24h', '7d']);
+    expect(mod.rumRangeOptionLabel('1h')).toBe('1h');
+    expect(mod.rumRangeOptionLabel('24h')).toBe('24h');
+    expect(mod.rumRangeOptionLabel('7d')).toBe('7d');
   });
 
   it('slices list rows onto a clamped page', () => {

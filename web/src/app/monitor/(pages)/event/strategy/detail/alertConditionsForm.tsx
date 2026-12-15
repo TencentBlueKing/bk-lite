@@ -143,7 +143,9 @@ const AlertConditionsForm: React.FC<AlertConditionsFormProps> = ({
   onThresholdChange,
   onThresholdUnitChange,
   onNoDataAlertChange,
+  onNodataUnitChange,
   onNoDataRecoveryChange,
+  onNodataRecoveryUnitChange,
   onNoDataAlertLevelChange,
   onNoDataAlertNameChange,
   onCompareModeChange,
@@ -831,7 +833,9 @@ const AlertConditionsForm: React.FC<AlertConditionsFormProps> = ({
                 functionDelayTip={functionDelayTip}
                 monitorName={monitorName}
                 onNoDataAlertChange={onNoDataAlertChange}
+                onNodataUnitChange={onNodataUnitChange}
                 onNoDataRecoveryChange={onNoDataRecoveryChange}
+                onNodataRecoveryUnitChange={onNodataRecoveryUnitChange}
                 onNoDataAlertLevelChange={onNoDataAlertLevelChange}
                 onNoDataAlertNameChange={onNoDataAlertNameChange}
                 noDataSplitHint={noDataSplitHint}

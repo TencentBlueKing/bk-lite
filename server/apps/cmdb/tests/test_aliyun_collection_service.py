@@ -67,6 +67,7 @@ def test_mongodb_without_expire_time_preserves_resource():
         ("aliyun_mongodb", "expire_time", {"storage_gb": "20"}),
         ("aliyun_mysql", "expire_time", {"cpu": "2", "memory_mb": "4096"}),
         ("aliyun_pgsql", "expire_time", {"cpu": "2", "memory_mb": "4096"}),
+        ("aliyun_polardb", "expire_time", {"cpu": "2", "memory_mb": "4096", "storage_gb": "50", "node_count": "2"}),
         ("aliyun_redis", "create_time", {"port": "6379", "bandwidth": "10", "qps": "1000"}),
         ("aliyun_redis", "end_time", {"port": "6379", "bandwidth": "10", "qps": "1000"}),
     ],
@@ -132,6 +133,62 @@ def test_invalid_number_still_fails(storage_gb):
         runner.format_metrics()
 
 
+def test_polardb_serverless_missing_numbers_still_ingests():
+    runner = _runner()
+    runner.format_data(
+        _vector(
+            "aliyun_polardb",
+            {
+                "engine": "PostgreSQL",
+                "status": "Running",
+                "class": "",
+                "cpu": "",
+                "memory_mb": "",
+                "storage_gb": "",
+                "node_count": "",
+                "serverless_type": "AgileServerless",
+                "charge_type": "Postpaid",
+            },
+        )
+    )
+    runner.format_metrics()
+    resource = runner.result["aliyun_polardb"][0]
+    assert resource["resource_id"] == "resource-test"
+    assert resource["engine"] == "PostgreSQL"
+    assert resource["cpu"] == 0
+    assert resource["memory_mb"] == 0
+    assert resource["storage_gb"] == 0
+    assert resource["node_count"] == 0
+    assert resource["expire_time"] == ""
+    assert resource["assos"][0]["model_id"] == "aliyun_account"
+
+
+def test_kafka_serverless_missing_exclusive_numbers_still_ingests():
+    runner = _runner()
+    runner.format_data(
+        _vector(
+            "aliyun_kafka_inst",
+            {
+                "status": "2",
+                "class": "serverless",
+                "charge_type": "3",
+                "io_max_read": "80",
+                "io_max_write": "60",
+            },
+        )
+    )
+    runner.format_metrics()
+    resource = runner.result["aliyun_kafka_inst"][0]
+    assert resource["resource_id"] == "resource-test"
+    assert resource["class"] == "serverless"
+    assert resource["charge_type"] == "3"
+    assert resource["storage_gb"] == 0
+    assert resource["msg_retain"] == 0
+    assert resource["topoc_num"] == 0
+    assert resource["io_max_read"] == 80
+    assert resource["io_max_write"] == 60
+
+
 def test_real_django_task_id_consumes_matching_metric():
     from apps.cmdb.models import CollectModels
 
@@ -168,6 +225,7 @@ def test_partial_snapshot_preserves_successes_and_prevents_deletion(monkeypatch,
     management.model_id = failed_model
     management.collect_plugin = runner
     management.data_cleanup_strategy = DataCleanupStrategy.IMMEDIATELY
+    management.reconcile = False
     _, _, _, deleted = management.contrast({("existing",): {"_id": 9, "collect_task": "42"}}, {})
     assert deleted == []
 
@@ -190,6 +248,7 @@ def test_complete_snapshot_still_allows_cleanup(monkeypatch):
     management.expire_days = 3
     management.collect_plugin = runner
     management.data_cleanup_strategy = DataCleanupStrategy.IMMEDIATELY
+    management.reconcile = False
     assert management.contrast({("existing",): {"_id": 9, "collect_task": "42"}}, {})[3] == [
         {"_id": 9, "collect_task": "42", "model_id": "aliyun_mysql"}
     ]

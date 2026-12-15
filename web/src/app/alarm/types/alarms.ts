@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import type { Pagination, TableDataItem } from '@/app/alarm/types/types';
 
 export interface MonitorObjectSnapshot {
@@ -198,6 +199,7 @@ export interface FiltersConfig {
   state: string[];
   alarm_source: string[];
   push_source_ids: string[];
+  resource_names: string[];
 }
 export interface ThresholdField {
   level: string;
@@ -373,6 +375,10 @@ export interface AlarmActionProps {
   displayMode?: 'inline' | 'dropdown';
   from?: 'alarm' | 'incident';
   onAction: () => void;
+  /** 行内最多展示的按钮数，其余收到悬停菜单。 */
+  maxVisible?: number;
+  /** 排在状态操作前面的按钮，例如详情。会计入 maxVisible。 */
+  leading?: ReactNode[];
 }
 
 export interface AlarmTableProps {
@@ -445,6 +451,8 @@ export interface SearchFilterCondition {
 export interface SearchFilterProps {
   onSearch: (condition: SearchFilterCondition, rawValue?: any) => void;
   condition?: SearchFilterCondition | null;
+  /** 记住上次选中的筛选项，刷新后仍选中该项。 */
+  fieldStorageKey?: string;
   attrList: Array<{
     attr_id: string;
     attr_name: string;

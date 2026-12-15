@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { resolveApplicationTopologyDetailTabs } from '../detailPanel';
+import {
+  resolveApplicationTopologyDetailTab,
+  resolveApplicationTopologyDetailTabs,
+} from '../detailPanel';
 
 describe('application topology detail tabs', () => {
   it('hides a tab when that module is not declared', () => {
@@ -18,5 +21,19 @@ describe('application topology detail tabs', () => {
       monitorViewDeclared: true,
       alertListDeclared: true,
     })).toEqual([]);
+  });
+
+  it('opens the monitor tab when a process is selected', () => {
+    expect(resolveApplicationTopologyDetailTab({
+      tabs: ['cmdb', 'monitor', 'alerts'],
+      processSelected: true,
+    })).toBe('monitor');
+  });
+
+  it('keeps the first tab when the host card itself is selected', () => {
+    expect(resolveApplicationTopologyDetailTab({
+      tabs: ['cmdb', 'monitor', 'alerts'],
+      processSelected: false,
+    })).toBe('cmdb');
   });
 });

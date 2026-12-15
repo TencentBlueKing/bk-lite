@@ -89,11 +89,18 @@ class NodeCollectorInstallSerializer(OpenAPIRequestSerializer):
 
 
 class NodeCollectorOperateSerializer(OpenAPIRequestSerializer):
-    """启停本组织节点上的采集器。"""
+    """操作本组织节点上的采集器。start/stop/restart 是进程操作；start_component/stop_component 才改暂不下发。"""
 
     node_ids = serializers.ListField(child=serializers.CharField(max_length=100), allow_empty=False)
     collector_id = serializers.CharField(max_length=100)
-    operation = serializers.ChoiceField(choices=("start", "restart", "stop"))
+    operation = serializers.ChoiceField(choices=("start", "restart", "stop", "start_component", "stop_component"))
+
+
+class NodeCollectorUninstallSerializer(OpenAPIRequestSerializer):
+    """卸载本组织节点上的采集器。"""
+
+    node_ids = serializers.ListField(child=serializers.CharField(max_length=100), allow_empty=False)
+    collector_id = serializers.CharField(max_length=100)
 
 
 class NodeConfigurationBindSerializer(OpenAPIRequestSerializer):

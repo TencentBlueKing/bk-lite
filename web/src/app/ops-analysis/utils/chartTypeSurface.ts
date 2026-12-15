@@ -1,6 +1,7 @@
 export type OpsAnalysisWidgetSurface = 'dashboard' | 'screen' | 'report';
 
 const SCREEN_ONLY_CHART_TYPES = new Set(['room3D']);
+const DASHBOARD_ONLY_CHART_TYPES = new Set(['composedLineBar']);
 export const REPORT_CHART_TYPES: ReadonlySet<string> = new Set(['table', 'eventTable']);
 
 export const isChartTypeSupportedOnSurface = (
@@ -13,6 +14,10 @@ export const isChartTypeSupportedOnSurface = (
 
   if (SCREEN_ONLY_CHART_TYPES.has(chartType)) {
     return surface === 'screen';
+  }
+
+  if (DASHBOARD_ONLY_CHART_TYPES.has(chartType)) {
+    return surface === 'dashboard';
   }
 
   return true;

@@ -11,6 +11,7 @@ const base: SessionsListQueryInput = {
   application: 'storefront',
   sessionId: '',
   userId: '',
+  clientIp: '',
   hasError: false,
   hasReplay: false,
   route: '',
@@ -21,6 +22,12 @@ describe('buildSessionsListQuery', () => {
     const query = buildSessionsListQuery({ ...base, userId: '  user-42  ' });
 
     expect(query.userId).toBe('user-42');
+  });
+
+  it('客户端 IP 写入 clientIp', () => {
+    const query = buildSessionsListQuery({ ...base, clientIp: '  203.0.113.9  ' });
+    expect(query.clientIp).toBe('203.0.113.9');
+    expect(buildSessionsListQuery({ ...base, clientIp: '  ' })).not.toHaveProperty('clientIp');
   });
 
   it('空白用户 ID 不带 userId', () => {

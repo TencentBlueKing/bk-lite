@@ -17,6 +17,7 @@ import { ModalRef } from '@/app/alarm/types/types';
 import { useStateMap } from '@/app/alarm/constants/alarm';
 import { useCommon } from '@/app/alarm/context/common';
 import NotificationStatusTooltip from './notificationStatusTooltip';
+import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
 import type { ColumnItem } from '@/types/index';
 import {
   ALARM_TABLE_ACTION_COLUMN_KEY,
@@ -125,11 +126,29 @@ const AlarmTable: React.FC<AlarmTableProps> = ({
       onCell: (record) => getAlarmDetailTriggerCellProps(record, 'title', onOpenDetail),
     },
     {
+      title: t('alarms.alertObject'),
+      dataIndex: 'resource_name',
+      key: 'resource_name',
+      width: 180,
+      render: (_: unknown, { resource_name }: AlarmTableDataItem) => (
+        <EllipsisWithTooltip text={resource_name || '--'} className="block w-full truncate" />
+      ),
+    },
+    {
       title: t('alarms.alertContent'),
       dataIndex: 'content',
       key: 'content',
-      width: 250,
+      width: 310,
       onCell: (record) => getAlarmDetailTriggerCellProps(record, 'content', onOpenDetail),
+      render: (content: unknown) => {
+        const text = typeof content === 'string' && content.trim() ? content : '--';
+        return (
+          <EllipsisWithTooltip
+            text={text}
+            className="block w-full truncate"
+          />
+        );
+      },
     },
     {
       title: t('alarms.incidentName'),
@@ -164,7 +183,7 @@ const AlarmTable: React.FC<AlarmTableProps> = ({
       title: t('alarms.duration'),
       dataIndex: 'duration',
       key: 'duration',
-      width: 170,
+      width: 140,
     },
     {
       title: t('alarmCommon.operator'),
@@ -183,8 +202,12 @@ const AlarmTable: React.FC<AlarmTableProps> = ({
       dataIndex: 'owners',
       key: 'owners',
       width: 180,
-      render: (_: unknown, { owners }: AlarmTableDataItem) =>
-        Array.isArray(owners) && owners.length ? owners.join('、') : '--',
+      render: (_: unknown, { owners }: AlarmTableDataItem) => (
+        <EllipsisWithTooltip
+          text={Array.isArray(owners) && owners.length ? owners.join('、') : '--'}
+          className="block w-full truncate"
+        />
+      ),
     },
     {
       title: t('alarms.notificationStatus'),
@@ -217,20 +240,31 @@ const AlarmTable: React.FC<AlarmTableProps> = ({
       title: t('alarmCommon.action'),
       key: ALARM_TABLE_ACTION_COLUMN_KEY,
       fixed: 'right',
-      width: readonly ? 110 : 220,
-      render: (_: any, record: AlarmTableDataItem) => (
-        <div className="flex items-center">
+      width: readonly ? 72 : 112,
+      render: (_: any, record: AlarmTableDataItem) => {
+        const detail = (
           <Button
-            className={!readonly ? 'mr-[12px]' : ''}
+            key="detail"
             type="link"
+            size="small"
+            className="!px-1"
             onClick={() => onOpenDetail(record)}
           >
             {t('common.detail')}
           </Button>
-          {!readonly && extraActions && extraActions(record)}
-          {!readonly && <AlarmAction rowData={[record]} onAction={onRefresh} />}
-        </div>
-      ),
+        );
+        if (readonly) return detail;
+        const extra = extraActions?.(record);
+        return (
+          <AlarmAction
+            rowData={[record]}
+            btnSize="small"
+            maxVisible={2}
+            leading={extra ? [detail, extra] : [detail]}
+            onAction={onRefresh}
+          />
+        );
+      },
     },
   ];
 

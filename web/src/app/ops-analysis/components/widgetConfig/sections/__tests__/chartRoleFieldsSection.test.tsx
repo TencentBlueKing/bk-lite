@@ -213,6 +213,43 @@ describe('ChartRoleFieldsSection', () => {
     expect(document.querySelectorAll('.ant-select')).toHaveLength(3);
   });
 
+  it('keeps line and bar field names and prefixes them only when namePrefix is set', async () => {
+    let plain: ReturnType<typeof Form.useForm>[0] | undefined;
+    const view = render(
+      <Form>
+        <ChartRoleFieldsSection
+          t={(key) => key}
+          options={[{ label: 'day', value: 'day' }]}
+          roles={buildChartRoleFields('line', (key) => key, false)}
+        />
+      </Form>,
+    );
+    expect(view.container.querySelector('[id="dimensionField"]')).toBeTruthy();
+    view.unmount();
+
+    const Prefixed = () => {
+      const [form] = Form.useForm();
+      useEffect(() => {
+        plain = form;
+      }, [form]);
+      return (
+        <Form form={form} initialValues={{ sources: [{ dimensionField: 'day' }] }}>
+          <ChartRoleFieldsSection
+            t={(key) => key}
+            options={[{ label: 'day', value: 'day' }]}
+            roles={buildChartRoleFields('bar', (key) => key, false)}
+            namePrefix={['sources', 0]}
+          />
+        </Form>
+      );
+    };
+    render(<Prefixed />);
+    await waitFor(() => {
+      expect(plain?.getFieldValue(['sources', 0, 'dimensionField'])).toBe('day');
+    });
+    expect(plain?.getFieldValue('dimensionField')).toBeUndefined();
+  });
+
   it('calls refresh once for the whole group', () => {
     const onRefreshFields = vi.fn();
     render(<Harness onRefreshFields={onRefreshFields} />);

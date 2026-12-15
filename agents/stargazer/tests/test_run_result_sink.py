@@ -88,6 +88,7 @@ async def test_failures_keep_only_bounded_counts_and_three_samples():
     assert report.summary.unreachable == 5000
     assert report.summary.publish_not_applicable == 5000
     assert report.failure_codes == "snmp_no_response:5000"
+    assert report.summary.collection_error_code == "snmp_no_response"
     assert report.failure_sample_count == 3
     assert report.total_failures == 5000
     assert report.failure_samples.count("|snmp_no_response") == 3

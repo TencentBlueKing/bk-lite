@@ -3,7 +3,15 @@ from datetime import timedelta
 import pytest
 from django.utils import timezone
 
-from apps.rum.constants import DEFAULT_BUDGETS, SUBJECT_APPLICATION_GET
+from apps.rum.constants import (
+    BKLITE_RUM_SDK_VERSION,
+    DEFAULT_BUDGETS,
+    FARO_WEB_SDK_VERSION,
+    GRAFANA_RRWEB_VERSION,
+    MAX_ORIGINS,
+    OTEL_CORE_VERSION,
+    SUBJECT_APPLICATION_GET,
+)
 from apps.rum.models import RumApplication
 from apps.rum.services.analytics import UnavailableAnalytics
 from apps.rum.services.applications import ApplicationsService
@@ -137,6 +145,7 @@ def _snippet_body(**extra):
         "collectUrl": "https://telemetry.example.test/rum/v1/collect",
         "replayUrl": "https://telemetry.example.test/rum/v1/replay",
         "sdkCdnUrl": "https://cdn.example.test/rum/bklite-rum-sdk.js",
+        "sdkPackageUrl": f"https://console.example.test/rum/bklite-rum-sdk-{BKLITE_RUM_SDK_VERSION}.tgz",
         "replay": {"enabled": False},
     }
     body.update(extra)
@@ -144,29 +153,143 @@ def _snippet_body(**extra):
 
 
 _SDK_CDN = "https://cdn.example.test/rum/bklite-rum-sdk.js"
+_SDK_PACKAGE = f"https://console.example.test/rum/bklite-rum-sdk-{BKLITE_RUM_SDK_VERSION}.tgz"
+
+
+def _install_line(*packages: str) -> str:
+    return "// npm install " + " ".join((_SDK_PACKAGE, *packages))
 
 
 def test_snippets_use_bklite_rum_sdk():
     set_ = build_snippet(_snippet_body(), _SDK_CDN)
     npm = set_["npm"]
     advanced = set_["advanced"]["npm"]
+    faro_sdk = f"@grafana/faro-web-sdk@{FARO_WEB_SDK_VERSION}"
+    assert npm.splitlines()[0] == _install_line(faro_sdk)
+    assert "TracingInstrumentation" not in npm
+    assert "faro-web-tracing" not in npm
+    assert "faro-web-tracing" not in advanced
+    assert "trackResources" not in npm
+    assert "bklite-rum-tracing.js" not in set_["cdn"]
+    assert "tracing:" not in set_["cdn"]
+    assert set_["react"].splitlines()[0] == _install_line(
+        faro_sdk,
+        f"@grafana/faro-react@{FARO_WEB_SDK_VERSION}",
+    )
+    assert "TracingInstrumentation" not in set_["react"]
+    assert "faro-web-tracing" not in set_["react"]
+    assert set_["generic"] == npm
     assert "from 'bklite-rum-sdk'" in npm
-    assert "bklite-rum-sdk@0.1.0" not in npm
-    assert "bklite-rum-sdk@0.1.0" in advanced
+    assert f"bklite-rum-sdk@{BKLITE_RUM_SDK_VERSION}" not in npm
+    assert f"bklite-rum-sdk@{BKLITE_RUM_SDK_VERSION}" not in advanced
+    assert "bun add" not in npm
+    assert "bun add" not in advanced
+    assert "npm install" not in advanced
+    assert "cdn.example.test" not in npm.splitlines()[0]
     assert "initCoreRum" in set_["cdn"]
     assert "bklite-rum-sdk.js" in set_["cdn"]
-    assert "logicalViewNameForPathname" not in npm
-    assert "bun add --exact" not in npm
+    assert set_["advanced"]["cdn"] == ""
+    assert "syncViewFromLocation()" in npm
+    assert "pushState" in npm
+    assert "replaceState" in npm
+    assert "popstate" in npm
+    assert "setView({ name: logicalViewNameForPathname(location.pathname) })" in npm
+    assert "faro.api.setUser({ id: username })" in npm
+    assert "cookie or localStorage" in npm
+    assert "faro.api.setUser({ id: username })" in set_["cdn"]
+    assert "return pathname || '/'" in npm
+    for typescript_only in ("pathname: string", " as History", "History['pushState']", "): string"):
+        assert typescript_only not in npm
     assert "package.json overrides" not in npm
-    assert "logicalViewNameForPathname" in advanced
-    assert "pushState" in advanced
     assert "package.json overrides" in advanced
+    assert '"overrides"' in advanced
+    assert "logicalViewNameForPathname" in advanced
+    assert "route template" in advanced
+    assert "pushState" not in advanced
+    assert "syncViewFromLocation" not in advanced
     assert "apiKey: 'browser-key-abcdefgh'" in npm
     assert "collectUrl: 'https://telemetry.example.test/rum/v1/collect'" in npm
-    assert "FaroRouteView" not in set_["react"]
-    assert "logicalViewNameForPathname" not in set_["react"]
-    assert "FaroRouteView" in set_["advanced"]["react"]
+    assert "FaroRouteView" in set_["react"]
+    assert "logicalViewNameForPathname" in set_["react"]
+    assert "FaroRouteView" not in set_["advanced"]["react"]
     assert "logicalViewNameForPathname" in set_["advanced"]["react"]
+    assert f"'@grafana/faro-react': '{FARO_WEB_SDK_VERSION}'" in set_["advanced"]["react"]
+
+    replayed = build_snippet(_snippet_body(replay={"enabled": True, "samplingRate": 0.25}), _SDK_CDN)
+    replay_line = replayed["npm"].splitlines()[0]
+    assert replay_line == _install_line(
+        faro_sdk,
+        f"@grafana/faro-instrumentation-replay@{FARO_WEB_SDK_VERSION}",
+        f"@grafana/rrweb@{GRAFANA_RRWEB_VERSION}",
+    )
+    assert f"'@grafana/faro-instrumentation-replay': '{FARO_WEB_SDK_VERSION}'" in replayed["advanced"]["npm"]
+    assert "pushState" not in replayed["advanced"]["npm"]
+
+
+def test_snippet_tracing_switch():
+    faro_sdk = f"@grafana/faro-web-sdk@{FARO_WEB_SDK_VERSION}"
+    faro_tracing = f"@grafana/faro-web-tracing@{FARO_WEB_SDK_VERSION}"
+    otel_core = f"@opentelemetry/core@{OTEL_CORE_VERSION}"
+    enabled = build_snippet(
+        _snippet_body(
+            tracing={
+                "enabled": True,
+                "propagateTraceHeaderCorsUrls": ["https://API.example.com", "http://api.example.com:8080"],
+            }
+        ),
+        _SDK_CDN,
+    )
+    for key in ("npm", "react"):
+        snippet = enabled[key]
+        assert snippet.splitlines()[0] == _install_line(
+            faro_sdk,
+            faro_tracing,
+            otel_core,
+            *([f"@grafana/faro-react@{FARO_WEB_SDK_VERSION}"] if key == "react" else []),
+        )
+        assert "TracingInstrumentation" not in snippet
+        assert "from 'bklite-rum-sdk/tracing'" in snippet
+        assert "trackResources: false" in snippet
+        assert "createCoreRumTracing({ propagateTraceHeaderCorsUrls: ['https://api.example.com', 'http://api.example.com:8080'] })" in snippet
+        assert f"'@grafana/faro-web-tracing': '{FARO_WEB_SDK_VERSION}'" in enabled["advanced"][key]
+        assert f"'@opentelemetry/core': '{OTEL_CORE_VERSION}'" in enabled["advanced"][key]
+    cdn = enabled["cdn"]
+    assert '<script src="https://cdn.example.test/rum/bklite-rum-tracing.js" crossorigin="anonymous"></script>' in cdn
+    assert "tracing: { propagateTraceHeaderCorsUrls: ['https://api.example.com', 'http://api.example.com:8080'] }" in cdn
+    assert "TracingInstrumentation" not in cdn
+
+    ignored = build_snippet(
+        _snippet_body(tracing={"enabled": False, "propagateTraceHeaderCorsUrls": ["not a url"]}),
+        _SDK_CDN,
+    )
+    assert "faro-web-tracing" not in ignored["npm"]
+    assert "tracing:" not in ignored["cdn"]
+
+
+@pytest.mark.parametrize(
+    "origins",
+    [
+        ["ftp://api.example.com"],
+        ["https://api.example.com/v1"],
+        ["https://api.example.com?x=1"],
+        ["https://api.example.com#fragment"],
+        ["https://api. example.com"],
+        [f"https://api{index}.example.com" for index in range(MAX_ORIGINS + 1)],
+    ],
+)
+def test_snippet_rejects_illegal_trace_origins(origins):
+    with pytest.raises(ValidationError):
+        build_snippet(
+            _snippet_body(tracing={"enabled": True, "propagateTraceHeaderCorsUrls": origins}),
+            _SDK_CDN,
+        )
+
+
+def test_snippet_rejects_missing_sdk_package_url():
+    body = _snippet_body()
+    body["sdkPackageUrl"] = "bklite-rum-sdk@0.1.0"
+    with pytest.raises(ValidationError, match="sdkPackageUrl must be an absolute http"):
+        build_snippet(body, _SDK_CDN)
 
 
 def test_snippet_session_sampling_rate():
@@ -329,6 +452,50 @@ def test_full_list_stops_nats_after_the_first_control_failure():
     assert control.gets == 1
     assert [item["application"] for item in listed] == ["zeta", "alpha"]
     assert all(item["controlUnavailable"] is True for item in listed)
+
+
+class _TraceAnalytics:
+    def __init__(self, result):
+        self.result = result
+        self.calls = []
+
+    def available(self):
+        return True
+
+    def trace_link_observation(self, tenant_id, application):
+        self.calls.append((tenant_id, application))
+        if isinstance(self.result, Exception):
+            raise self.result
+        return self.result
+
+
+def test_status_reports_observed_trace_link():
+    analytics = _TraceAnalytics({"state": "linked", "window": "1h", "extra": True})
+    service = ApplicationsService(MemoryControl(), _settings(), analytics)
+    service.create_application("tester", {"application": "checkout", "origins": ["https://shop.example.test"]})
+
+    payload = service.status("tester", "checkout")
+
+    assert payload["traceLink"] == {"state": "linked", "window": "1h"}
+    assert analytics.calls == [("core", "checkout")]
+
+
+def test_status_trace_link_unknown_without_analytics():
+    service = ApplicationsService(MemoryControl(), _settings(), UnavailableAnalytics())
+    service.create_application("tester", {"application": "checkout", "origins": ["https://shop.example.test"]})
+
+    payload = service.status("tester", "checkout")
+
+    assert payload["traceLink"] == {"state": "unknown", "window": "1h"}
+
+
+def test_status_trace_link_unknown_when_observation_fails():
+    service = ApplicationsService(MemoryControl(), _settings(), _TraceAnalytics(RuntimeError("logs down")))
+    service.create_application("tester", {"application": "checkout", "origins": ["https://shop.example.test"]})
+
+    payload = service.status("tester", "checkout")
+
+    assert payload["traceLink"] == {"state": "unknown", "window": "1h"}
 
 
 def test_invalid_origins_raise():

@@ -53,6 +53,27 @@ EXECUTION_PENDING_TIMEOUT_SECONDS = max(1, _int_env("JOB_EXECUTION_PENDING_TIMEO
 # 每轮收敛扫描的上限，避免异常积压时单个 Beat 任务长期占用 worker。
 EXECUTION_TIMEOUT_SCAN_BATCH_SIZE = max(1, _int_env("JOB_EXECUTION_TIMEOUT_SCAN_BATCH_SIZE", 200))
 
+# 跨作业同时在途的 Windows Ansible 文件分发远端任务上限。超限后本地排队，不再打满目标机。
+WINDOWS_ANSIBLE_DIST_MAX_INFLIGHT = max(1, _int_env("JOB_WINDOWS_ANSIBLE_DIST_MAX_INFLIGHT", 4))
+
+# 短轮询间隔（秒）。worker 只做一次查询后让出槽位，不在进程内 sleep 占住 job 队列。
+WINDOWS_ANSIBLE_DIST_POLL_SECONDS = max(1, _int_env("JOB_WINDOWS_ANSIBLE_DIST_POLL_SECONDS", 1))
+
+# 在途名额用尽后的重新排队间隔（秒）。
+WINDOWS_ANSIBLE_DIST_SLOT_RETRY_SECONDS = max(1, _int_env("JOB_WINDOWS_ANSIBLE_DIST_SLOT_RETRY_SECONDS", 2))
+
+# 连续查询异常的上限。达到后按“结果未知”收敛，不再无限重试。
+WINDOWS_ANSIBLE_DIST_MAX_QUERY_FAILURES = max(1, _int_env("JOB_WINDOWS_ANSIBLE_DIST_MAX_QUERY_FAILURES", 5))
+
+# 同一文件 task_id 的提交次数上限。远端已登记时复用原 id，不会另起新任务。
+WINDOWS_ANSIBLE_DIST_MAX_SUBMIT_ATTEMPTS = max(1, _int_env("JOB_WINDOWS_ANSIBLE_DIST_MAX_SUBMIT_ATTEMPTS", 3))
+
+# 一次 RPC 期间占住的调度租约（秒），用于挡住重复投递；进程崩溃后由周期补偿接续。
+WINDOWS_ANSIBLE_DIST_RPC_LEASE_SECONDS = max(5, _int_env("JOB_WINDOWS_ANSIBLE_DIST_RPC_LEASE_SECONDS", 70))
+
+# 每轮补偿扫描的调度条数上限。
+WINDOWS_ANSIBLE_DIST_COMPENSATION_BATCH = max(1, _int_env("JOB_WINDOWS_ANSIBLE_DIST_COMPENSATION_BATCH", 50))
+
 # 作业执行、定时任务和完成副作用都进这个队列，由作业 Celery worker 单独消费。
 JOB_CELERY_QUEUE = "job"
 

@@ -10,12 +10,11 @@ import {
 import { findReusableFilterDefinition } from '@/app/ops-analysis/utils/scanUnifiedFilterParams';
 import { validateDateRangeValue } from '@/app/ops-analysis/utils/dateRange';
 import {
-  buildRelativeTimeRangeFilterValue,
-} from '@/app/ops-analysis/utils/filterValue';
-import {
   syncFilterValuesWithDefinitions,
 } from '@/app/ops-analysis/utils/unifiedFilterState';
-import { chartDisplayPatch } from '@/app/ops-analysis/utils/chartDisplay';
+import { applyChartDisplay } from '@/app/ops-analysis/utils/chartDisplay';
+import { persistLineBarOverlay } from '@/app/ops-analysis/utils/lineBarFieldMapping';
+import { LINE_BAR_OVERLAY_KEYS } from '@/app/ops-analysis/utils/lineBarOverlay';
 import { isFiniteNumber } from '@/app/ops-analysis/utils/thresholdUtils';
 
 export { syncFilterValuesWithDefinitions };
@@ -165,7 +164,7 @@ export const buildFiltersFromNodes = (
       defaultValue = existing.defaultValue;
     } else if (param.value !== undefined && param.value !== null) {
       if (param.type === 'timeRange' && typeof param.value === 'number') {
-        defaultValue = buildRelativeTimeRangeFilterValue(param.value);
+        defaultValue = { selectValue: param.value };
       } else {
         defaultValue = param.value as FilterValue;
       }
@@ -351,13 +350,14 @@ export const buildValueConfig = (
   if (values.interaction) {
     valueConfig.interaction = values.interaction;
   }
+  if (values.chartType === 'single' || values.chartType === 'gauge') {
+    if (values.scalarCalc) valueConfig.scalarCalc = values.scalarCalc;
+  }
   copySavedChartFields(valueConfig, values);
-  const displayPatch = chartDisplayPatch(values);
-  if (displayPatch.displayLimit !== undefined) {
-    valueConfig.displayLimit = displayPatch.displayLimit;
+  if (values.chartType === 'line' || values.chartType === 'bar') {
+    for (const key of LINE_BAR_OVERLAY_KEYS) delete valueConfig[key];
+    Object.assign(valueConfig, persistLineBarOverlay(values));
   }
-  if (displayPatch.sortByValue !== undefined) {
-    valueConfig.sortByValue = displayPatch.sortByValue;
-  }
+  applyChartDisplay(valueConfig, values);
   return valueConfig;
 };

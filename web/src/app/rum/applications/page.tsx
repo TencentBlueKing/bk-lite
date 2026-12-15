@@ -162,10 +162,17 @@ export default function RumApplicationsPage() {
   }
 
   function healthLabel(a: RumApplicationHealthItem): string {
-    if (a.enabled && a.sessions > 0 && a.sessions < 5) {
-      return t('rum.applications.healthObserving', '观察中');
+    const tone = healthTone(a);
+    if (!a.enabled || tone === 'neutral') {
+      return tone === 'neutral' && a.enabled
+        ? t('rum.applications.healthObserving', '观察中')
+        : t(`rum.analytics.health.${tone}`);
     }
-    return t(`rum.analytics.health.${healthTone(a)}`);
+    const conclusion = t(`rum.analytics.health.${tone}`);
+    if (a.sessions > 0 && a.sessions < 5) {
+      return `${conclusion} · ${t('rum.applications.healthSamples', '样本 {n}', { n: a.sessions })}`;
+    }
+    return conclusion;
   }
 
   function overviewHref(a: RumApplicationHealthItem): string {

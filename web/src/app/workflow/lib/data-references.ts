@@ -295,6 +295,7 @@ export function buildDataReferenceOptions(
         label: `${sourceLabel} · ${labels.allOutputs}`,
         value: `\${${reference}.output}`,
         type: normalizedType(schema) || 'object',
+        schema,
         source: reference,
         sourceLabel,
         displayName: labels.allOutputs,
@@ -415,18 +416,27 @@ export function dataReferencePreview(
 const EXACT_REFERENCE = /^\$\{([^{}]+)}$/;
 const EMBEDDED_REFERENCE = /\$\{([^{}]+)}/g;
 const RUNTIME_WORKFLOW_INPUTS = new Set(['team', 'actor', 'execution_id']);
+const WORKFLOW_INPUT_PREFIX = 'workflow.input.';
+
+export function isRuntimeWorkflowInput(field: string): boolean {
+  return RUNTIME_WORKFLOW_INPUTS.has(field);
+}
+
+type NodeTestReferenceResolution =
+  | { found: false }
+  | { found: true; value: unknown; runtime?: boolean };
 
 function resolveExpression(
   expression: string,
   workflowInputs: Record<string, unknown>,
   nodeOutputs: Record<string, unknown>,
-): { found: boolean; value?: unknown } {
-  if (expression.startsWith('system.')) return { found: true, value: `\${${expression}}` };
-  if (expression.startsWith('workflow.input.')) {
-    const path = expression.slice('workflow.input.'.length);
+): NodeTestReferenceResolution {
+  if (expression.startsWith('system.')) return { found: true, value: `\${${expression}}`, runtime: true };
+  if (expression.startsWith(WORKFLOW_INPUT_PREFIX)) {
+    const path = expression.slice(WORKFLOW_INPUT_PREFIX.length);
     const value = valueAtPath(workflowInputs, path);
     if (value !== undefined) return { found: true, value };
-    if (RUNTIME_WORKFLOW_INPUTS.has(path)) return { found: true, value: `\${${expression}}` };
+    if (RUNTIME_WORKFLOW_INPUTS.has(path)) return { found: true, value: `\${${expression}}`, runtime: true };
     return { found: false };
   }
   if (expression.endsWith('.output')) {
@@ -440,6 +450,29 @@ function resolveExpression(
   const source = expression.slice(0, index);
   const value = valueAtPath(nodeOutputs[source], expression.slice(index + separator.length));
   return value === undefined ? { found: false } : { found: true, value };
+}
+
+type ExplicitTestReference =
+  | { kind: 'missing' }
+  | { kind: 'runtime' }
+  | { kind: 'workflow' | 'node'; value: unknown };
+
+export function resolveNodeTestReference(
+  expression: string,
+  workflowInputs: Record<string, unknown>,
+  nodeOutputs: Record<string, unknown>,
+): ExplicitTestReference {
+  const exact = EXACT_REFERENCE.exec(expression);
+  if (!exact) return { kind: 'missing' };
+  const path = exact[1];
+  const workflowInput = path.startsWith(WORKFLOW_INPUT_PREFIX);
+  if (workflowInput && isRuntimeWorkflowInput(path.slice(WORKFLOW_INPUT_PREFIX.length).split('.')[0])) {
+    return { kind: 'runtime' };
+  }
+  const resolved = resolveExpression(path, workflowInputs, nodeOutputs);
+  if (!resolved.found) return { kind: 'missing' };
+  if (resolved.runtime) return { kind: 'runtime' };
+  return { kind: workflowInput ? 'workflow' : 'node', value: resolved.value };
 }
 
 export function resolveNodeTestInputs(

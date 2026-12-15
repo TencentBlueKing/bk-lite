@@ -12,10 +12,16 @@ export function isBuiltinLoginAuthBinding(providerKey?: string | null): boolean 
   return providerKey === 'bk_lite_builtin';
 }
 
-const LOGIN_AUTH_UNMATCHED_ACTION_PROVIDERS = new Set(['wechat', 'feishu', 'wecom', 'blueking']);
+export function allowsEmptyLoginAuthDefaultGroup(providerKey?: string | null): boolean {
+  return Boolean(providerKey) && !isBuiltinLoginAuthBinding(providerKey);
+}
+
+export function isLoginAuthDefaultGroupLocked(providerKey?: string | null): boolean {
+  return providerKey === 'wechat';
+}
 
 export function shouldShowLoginAuthUnmatchedUserAction(providerKey?: string | null): boolean {
-  return LOGIN_AUTH_UNMATCHED_ACTION_PROVIDERS.has(providerKey || '');
+  return Boolean(providerKey) && !isBuiltinLoginAuthBinding(providerKey);
 }
 
 export function getLoginAuthInstanceNotFoundContent({
@@ -105,7 +111,7 @@ export function buildLoginAuthBindingPayload(
     external_field: string;
     platform_field: LoginAuthBindingPayload['platform_field'];
     unmatched_user_action?: LoginAuthBindingPayload['unmatched_user_action'];
-    default_group_name?: string;
+    default_group_id?: number | null;
   },
   providerKey: string,
 ): Omit<LoginAuthBindingPayload, 'order'> {
@@ -122,19 +128,17 @@ export function buildLoginAuthBindingPayload(
     return {
       ...basePayload,
       unmatched_user_action: 'deny',
-      default_group_name: '',
+      default_group_id: null,
     };
   }
 
   const unmatchedAction = values.unmatched_user_action || 'deny';
-  // 微信可能带上已保存的默认组织。飞书、企微、蓝鲸的表单不收集该字段，提交空值，
-  // 由后端在创建时进入 OpsPilotGuest。
-  const defaultGroupName = providerKey === 'wechat' && unmatchedAction === 'create'
-    ? values.default_group_name?.trim() || ''
-    : '';
+  const defaultGroupId = isLoginAuthDefaultGroupLocked(providerKey)
+    ? null
+    : (values.default_group_id || null);
   return {
     ...basePayload,
     unmatched_user_action: unmatchedAction,
-    default_group_name: defaultGroupName,
+    default_group_id: unmatchedAction === 'create' ? defaultGroupId : null,
   };
 }

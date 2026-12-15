@@ -2,6 +2,8 @@ import type { ComponentType } from 'react';
 import ComPie from '@/app/ops-analysis/components/widgets/comPie';
 import ComLine from '@/app/ops-analysis/components/widgets/comLine';
 import ComBar from '@/app/ops-analysis/components/widgets/comBar';
+import ComposedLineBar from '@/app/ops-analysis/components/widgets/composedLineBar';
+import { COMPOSED_LINE_BAR_CHART_TYPE } from '@/app/ops-analysis/composedLineBar/config';
 import ComTable from '@/app/ops-analysis/components/widgets/comTable';
 import ComSingle from '@/app/ops-analysis/components/widgets/comSingle';
 import ComTopN from '@/app/ops-analysis/components/widgets/comTopN';
@@ -26,6 +28,7 @@ export const widgetRegistry: Record<string, ComponentType<any>> = {
   line: ComLine,
   pie: ComPie,
   bar: ComBar,
+  [COMPOSED_LINE_BAR_CHART_TYPE]: ComposedLineBar,
   table: ComTable,
   single: ComSingle,
   topN: ComTopN,
@@ -54,6 +57,9 @@ export const getWidgetComponent = (
   }
 
   if (isSceneWidgetType(chartType) && !isSceneWidgetAllowedOnSurface(chartType, surface)) {
+    return null;
+  }
+  if (chartType === COMPOSED_LINE_BAR_CHART_TYPE && surface !== 'dashboard') {
     return null;
   }
   return widgetRegistry[chartType] || null;

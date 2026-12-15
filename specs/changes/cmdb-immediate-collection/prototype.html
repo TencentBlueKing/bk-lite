@@ -1,0 +1,487 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>配置采集立即采集原型</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #f5f7fa;
+      --card: #fff;
+      --text: #1d2129;
+      --muted: #86909c;
+      --line: #e5e6eb;
+      --blue: #1677ff;
+      --green: #00b42a;
+      --red: #f53f3f;
+      --orange: #ff7d00;
+      --soft: #f2f3f5;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Noto Sans SC", sans-serif;
+      color: var(--text);
+      background: var(--bg);
+    }
+    button, input { font: inherit; }
+    button { cursor: pointer; }
+    .app { max-width: 1180px; margin: 0 auto; padding: 20px 16px 48px; }
+    .banner {
+      background: #e8f3ff;
+      color: #1d4e89;
+      border-radius: 8px;
+      padding: 10px 14px;
+      margin-bottom: 16px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 16px;
+    }
+    .toolbar { display: flex; justify-content: space-between; gap: 12px; align-items: center; margin-bottom: 12px; }
+    h1 { font-size: 16px; margin: 0; font-weight: 600; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { text-align: left; padding: 12px 8px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+    th { color: var(--muted); font-weight: 500; font-size: 13px; }
+    .status { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+    .dot.green { background: var(--green); }
+    .dot.red { background: var(--red); }
+    .dot.orange { background: var(--orange); }
+    .dot.blue { background: var(--blue); }
+    .ops { display: flex; gap: 10px; align-items: center; white-space: nowrap; }
+    .link {
+      border: 0; background: transparent; color: var(--blue); padding: 0;
+    }
+    .link:disabled { color: #c9cdd4; cursor: not-allowed; }
+    .switch {
+      width: 36px; height: 20px; border-radius: 10px; border: 0; background: var(--blue); position: relative;
+    }
+    .switch.off { background: #c9cdd4; }
+    .switch i {
+      position: absolute; top: 2px; left: 18px; width: 16px; height: 16px; border-radius: 50%; background: #fff;
+    }
+    .switch.off i { left: 2px; }
+    .back { margin-bottom: 12px; }
+    .head { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; }
+    .meta { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 24px; margin: 16px 0; }
+    .meta span { display: block; color: var(--muted); font-size: 12px; }
+    .note {
+      background: #f7f8fa; border-radius: 8px; padding: 12px 14px; margin-bottom: 20px;
+    }
+    .note strong { font-weight: 600; }
+    .steps { display: flex; gap: 0; margin: 8px 0 24px; overflow-x: auto; }
+    .step { flex: 1; min-width: 110px; text-align: center; position: relative; }
+    .step::before {
+      content: ""; position: absolute; top: 14px; left: -50%; right: 50%; height: 2px; background: #e5e6eb;
+    }
+    .step:first-child::before { display: none; }
+    .step.done::before, .step.current::before { background: var(--blue); }
+    .bubble {
+      width: 28px; height: 28px; border-radius: 50%; margin: 0 auto 8px; display: grid; place-items: center;
+      border: 2px solid #c9cdd4; color: #86909c; background: #fff; position: relative; z-index: 1;
+    }
+    .step.done .bubble { background: var(--green); border-color: var(--green); color: #fff; }
+    .step.current .bubble { background: var(--blue); border-color: var(--blue); color: #fff; }
+    .step.error .bubble { background: var(--red); border-color: var(--red); color: #fff; }
+    .step b { display: block; font-weight: 600; }
+    .step em { display: block; color: var(--muted); font-style: normal; font-size: 12px; }
+    .step.current em { color: var(--blue); }
+    .step.error em { color: var(--red); }
+    .log { border-top: 1px solid var(--line); padding-top: 8px; }
+    .log h2 { font-size: 14px; margin: 12px 0; }
+    .log-item { display: grid; grid-template-columns: 18px 1fr auto; gap: 8px; padding: 8px 0; }
+    .log-item small { color: var(--muted); }
+    .toast {
+      position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%);
+      background: #1d2129; color: #fff; border-radius: 6px; padding: 8px 12px;
+    }
+    .drawer-mask { position: fixed; inset: 0; background: rgba(0,0,0,.35); display: flex; justify-content: flex-end; }
+    .drawer { width: min(520px, 100%); height: 100%; background: #fff; padding: 20px; overflow: auto; }
+    .row-ok { color: var(--green); }
+    .row-bad { color: var(--red); }
+    .hint { color: var(--muted); margin-top: 8px; }
+    @media (max-width: 800px) {
+      .meta { grid-template-columns: 1fr; }
+      .ops { flex-wrap: wrap; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="banner">可点击原型。试 MySQL-01 的立即采集，回到列表看同步状态，再从详情点同步。MySQL-04 再点一次仍是同一轮。K8s 没有立即采集。「测试情况」里的查看只读上一次，不会重新测试。</div>
+    <div id="root"></div>
+  </div>
+  <script>
+    const STAGES = [
+      ["dispatch", "指令下发"],
+      ["collect", "资源采集"],
+      ["upload", "数据上报"],
+      ["sync", "CMDB同步"],
+      ["finished", "执行完成"]
+    ];
+
+    const tasks = [
+      task("mysql-01", "MySQL-01", "MySQL", "10.11.24.61:3306", "Collector-01", "vm", "success", "success", "新增 0 更新 1", "09:15:00", "09:16:02"),
+      task("mysql-02", "MySQL-02", "MySQL", "10.11.24.62:3306", "Collector-01", "vm", "failed", "success", "新增 0 更新 2", "08:45:00", "08:46:02"),
+      task("mysql-03", "MySQL-03", "MySQL", "10.11.24.63:3306", "Collector-01", "vm", "success", "pending", "—", "09:18:00", "09:10:02"),
+      task("mysql-04", "MySQL-04", "MySQL", "10.11.24.64:3306", "Collector-01", "vm", "running", "success", "新增 1 更新 0", "09:20:01", "09:12:00"),
+      task("cfg-01", "核心交换机配置", "网络配置文件", "10.11.24.8", "Collector-01", "config_file", "success", "success", "无变化", "09:05:00", "09:05:02"),
+      task("k8s-01", "生产集群", "K8s", "cluster-prod", "—", "k8s", "success", "", "节点 6", "09:00:00", "09:01:00"),
+      task("win-01", "Windows 主机", "主机", "10.11.24.70", "Collector-Win", "windows", "success", "success", "新增 0 更新 1", "08:30:00", "08:31:00"),
+      task("busy-01", "Oracle-01", "Oracle", "10.11.24.80:1521", "Collector-01", "busy", "success", "failed", "新增 0 更新 0", "08:10:00", "08:12:00")
+    ];
+
+    tasks[1].lastTest = "rows";
+    tasks[1].testedAt = "08:40:00";
+    tasks[7].lastTest = "channel-failed";
+    tasks[7].testedAt = "08:05:00";
+
+    tasks[3].run = {
+      id: "run-mysql-04",
+      operator: "李敏",
+      cursor: 1,
+      failed: false,
+      done: false,
+      waitSync: false,
+      logs: [
+        log("09:20:00", "指令下发", "采集器已确认接收本次执行指令", false),
+        log("09:20:01", "资源采集", "正在采集目标资源，1/2", false)
+      ]
+    };
+
+    let view = { name: "list" };
+    let toast = "";
+    let timers = [];
+
+    function task(id, name, plugin, target, node, kind, collectStatus, syncStatus, overview, reportTime, syncTime) {
+      return { id, name, plugin, target, node, kind, enabled: true, collectStatus, syncStatus, overview, reportTime, syncTime, run: null, testing: false, lastTest: "", testedAt: "" };
+    }
+
+    function log(time, stage, text, bad) {
+      return { time, stage, text, bad: !!bad };
+    }
+
+    function nowText() {
+      const d = new Date();
+      return [d.getHours(), d.getMinutes(), d.getSeconds()].map((n) => String(n).padStart(2, "0")).join(":");
+    }
+
+    function esc(value) {
+      return String(value).replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[ch]));
+    }
+
+    function findTask(id) {
+      return tasks.find((item) => item.id === id);
+    }
+
+    function syncLabel(status) {
+      return { pending: "待同步", running: "正在同步", success: "成功", failed: "失败" }[status] || "—";
+    }
+
+    function syncDot(status) {
+      return { pending: "orange", running: "blue", success: "green", failed: "red" }[status] || "";
+    }
+
+    function collectLabel(status) {
+      return { success: "成功", failed: "失败", running: "采集中", idle: "未执行" }[status] || "—";
+    }
+
+    function collectDot(status) {
+      return { success: "green", failed: "red", running: "blue" }[status] || "";
+    }
+
+    function stepClass(run, index) {
+      if (!run) return "";
+      if (run.done) return "done";
+      if (run.failed) {
+        if (index < run.cursor) return "done";
+        if (index === run.cursor) return "error";
+        return "";
+      }
+      if (run.waitSync) return index <= 2 ? "done" : "";
+      if (index < run.cursor) return "done";
+      if (index === run.cursor) return "current";
+      return "";
+    }
+
+    function stepCaption(run, index) {
+      const state = stepClass(run, index);
+      if (state === "done") return "已完成";
+      if (state === "current") return "执行中";
+      if (state === "error") return "失败";
+      if (run && run.waitSync && index === 3) return "待同步";
+      return "待执行";
+    }
+
+    function noteFor(taskItem) {
+      const run = taskItem.run;
+      if (!run) return ["尚未开始", "点击立即采集后，这里显示这一轮的进度。"];
+      if (run.done) return ["执行完成", "这一轮已经同步结束。"];
+      if (run.failed) return [STAGES[run.cursor][1] + "失败", run.logs[run.logs.length - 1].text];
+      if (run.waitSync) return ["等待同步", "数据已上报。同步不会重新采集，可在详情中执行。"];
+      if (run.cursor === 0) return ["指令下发中", "正在把一次性采集发到采集节点。"];
+      if (run.cursor === 1) return ["采集中", "采集器已接收指令，正在采集目标资源。"];
+      if (run.cursor === 2) return ["上报中", taskItem.kind === "config_file" ? "采集已结束，正在把结果送回 CMDB。" : "采集已结束，正在把指标写入 VictoriaMetrics。"];
+      if (run.cursor === 3) return ["同步中", "正在把这一轮写入 CMDB。"];
+      return ["执行完成", "这一轮已经同步结束。"];
+    }
+
+    function clearTimers() {
+      timers.forEach((id) => clearTimeout(id));
+      timers = [];
+    }
+
+    function later(ms, fn) {
+      const id = setTimeout(fn, ms);
+      timers.push(id);
+    }
+
+    function openRun(taskItem) {
+      view = { name: "progress", id: taskItem.id };
+      render();
+    }
+
+    function startRun(taskItem) {
+      if (taskItem.kind === "k8s") return;
+      if (!taskItem.enabled) {
+        toast = "任务已关闭";
+        render();
+        return;
+      }
+      if (taskItem.testing) {
+        toast = "连通性测试进行中";
+        render();
+        return;
+      }
+      if (taskItem.run && !taskItem.run.failed && !taskItem.run.done) {
+        toast = "打开的是已经在进行的这一轮";
+        openRun(taskItem);
+        return;
+      }
+      const run = { id: "run-" + taskItem.id + "-" + Date.now(), operator: "当前用户", cursor: 0, failed: false, done: false, waitSync: false, logs: [] };
+      taskItem.run = run;
+      taskItem.collectStatus = "running";
+      openRun(taskItem);
+      if (taskItem.kind === "windows") {
+        later(700, () => failRun(taskItem, run, 0, "指令下发", "当前节点不是 Linux，无法执行一次性采集"));
+        return;
+      }
+      if (taskItem.kind === "busy") {
+        later(700, () => failRun(taskItem, run, 0, "指令下发", "采集节点正忙"));
+        return;
+      }
+      later(700, () => advance(taskItem, run, 1, "指令下发", "采集器已确认接收本次执行指令"));
+      later(1600, () => advance(taskItem, run, 2, "资源采集", "目标采集结束，1/1"));
+      if (taskItem.kind === "config_file") {
+        later(2500, () => {
+          if (taskItem.run !== run || run.failed) return;
+          run.cursor = 3;
+          run.logs.push(log(nowText(), "数据上报", "结果已送达 CMDB", false));
+          run.logs.push(log(nowText(), "CMDB同步", "落库成功", false));
+          run.done = true;
+          taskItem.collectStatus = "success";
+          taskItem.syncStatus = "success";
+          taskItem.syncTime = nowText();
+          taskItem.reportTime = nowText();
+          render();
+        });
+        return;
+      }
+      later(2600, () => {
+        if (taskItem.run !== run || run.failed) return;
+        run.waitSync = true;
+        run.cursor = 2;
+        run.logs.push(log(nowText(), "数据上报", "完成标记已写入", false));
+        taskItem.collectStatus = "success";
+        taskItem.syncStatus = "pending";
+        taskItem.reportTime = nowText();
+        render();
+      });
+    }
+
+    function advance(taskItem, run, cursor, stage, text) {
+      if (taskItem.run !== run || run.failed) return;
+      run.cursor = cursor;
+      run.logs.push(log(nowText(), stage, text, false));
+      render();
+    }
+
+    function failRun(taskItem, run, cursor, stage, text) {
+      if (taskItem.run !== run) return;
+      run.cursor = cursor;
+      run.failed = true;
+      run.logs.push(log(nowText(), stage, text, true));
+      taskItem.collectStatus = "failed";
+      render();
+    }
+
+    function syncTask(taskItem) {
+      if (taskItem.syncStatus !== "pending" && taskItem.syncStatus !== "failed") return;
+      if (taskItem.kind === "k8s") return;
+      taskItem.syncStatus = "running";
+      if (taskItem.run && taskItem.run.waitSync) {
+        taskItem.run.waitSync = false;
+        taskItem.run.cursor = 3;
+        taskItem.run.logs.push(log(nowText(), "CMDB同步", "开始写入这一轮", false));
+      }
+      render();
+      later(900, () => {
+        taskItem.syncStatus = "success";
+        taskItem.syncTime = nowText();
+        taskItem.overview = taskItem.kind === "config_file" ? taskItem.overview : "新增 0 更新 1";
+        if (taskItem.run && taskItem.run.cursor === 3 && !taskItem.run.done) {
+          taskItem.run.done = true;
+          taskItem.run.logs.push(log(nowText(), "执行完成", "同步成功", false));
+        }
+        toast = "已写入 CMDB，没有重新采集";
+        render();
+      });
+    }
+
+    function queryable(item) {
+      return item.kind === "vm" || item.kind === "busy" || item.kind === "windows";
+    }
+
+    function startTest(taskItem) {
+      if (!queryable(taskItem)) return;
+      if (taskItem.run && !taskItem.run.failed && !taskItem.run.done) {
+        toast = "采集进行中，不能测试";
+        render();
+        return;
+      }
+      taskItem.testing = true;
+      taskItem.lastTest = "channel";
+      view = { name: "test", id: taskItem.id, phase: "channel", readonly: false };
+      render();
+      later(800, () => {
+        taskItem.testing = false;
+        taskItem.lastTest = taskItem.kind === "busy" ? "channel-failed" : "rows";
+        taskItem.testedAt = nowText();
+        if (view.name === "test" && view.id === taskItem.id) {
+          view.phase = taskItem.lastTest;
+          render();
+        }
+      });
+    }
+
+    function viewTest(taskItem) {
+      if (!queryable(taskItem)) return;
+      const phase = taskItem.testing ? "channel" : (taskItem.lastTest || "empty");
+      view = { name: "test", id: taskItem.id, phase, readonly: true };
+      render();
+    }
+
+    function render() {
+      const root = document.getElementById("root");
+      if (view.name === "progress") root.innerHTML = progressHtml(findTask(view.id));
+      else if (view.name === "detail") root.innerHTML = detailHtml(findTask(view.id));
+      else if (view.name === "test") root.innerHTML = listHtml() + testHtml(findTask(view.id));
+      else root.innerHTML = listHtml();
+      const old = document.querySelector(".toast");
+      if (old) old.remove();
+      if (toast) {
+        const el = document.createElement("div");
+        el.className = "toast";
+        el.textContent = toast;
+        document.body.appendChild(el);
+        const text = toast;
+        setTimeout(() => { if (toast === text) { toast = ""; const node = document.querySelector(".toast"); if (node) node.remove(); } }, 1600);
+      }
+      bind();
+    }
+
+    function listHtml() {
+      const rows = tasks.map((item) => {
+        const busy = Boolean(item.run && !item.run.failed && !item.run.done) || item.testing;
+        const immediateTitle = !item.enabled ? "任务已关闭" : item.testing ? "连通性测试进行中" : "";
+        const immediate = item.kind === "k8s" ? "" : `<button class="link" data-act="run" data-id="${esc(item.id)}" ${item.enabled && !item.testing ? "" : "disabled"} title="${esc(immediateTitle)}">立即采集</button>`;
+        const test = queryable(item) ? `<button class="link" data-act="test" data-id="${esc(item.id)}" ${busy ? "disabled" : ""}>测试</button>` : "";
+        const situation = queryable(item) ? `<button class="link" data-act="view-test" data-id="${esc(item.id)}">查看</button>` : "—";
+        const more = `<button class="link" data-act="more" data-id="${esc(item.id)}">更多</button>`;
+        return `<tr>
+          <td>${esc(item.name)}</td>
+          <td><span class="status"><i class="dot ${collectDot(item.collectStatus)}"></i>${esc(collectLabel(item.collectStatus))}</span></td>
+          <td><span class="status"><i class="dot ${syncDot(item.syncStatus)}"></i>${esc(item.kind === "k8s" ? "—" : syncLabel(item.syncStatus))}</span></td>
+          <td>${esc(item.overview)}</td>
+          <td>${esc(item.reportTime)}</td>
+          <td>${esc(item.syncTime)}</td>
+          <td><button class="switch ${item.enabled ? "" : "off"}" data-act="toggle" data-id="${esc(item.id)}" aria-label="${item.enabled ? "关闭采集" : "打开采集"}"><i></i></button></td>
+          <td>${situation}</td>
+          <td><div class="ops"><button class="link" data-act="detail" data-id="${esc(item.id)}">详情</button>${immediate}${test}${more}</div></td>
+        </tr>`;
+      }).join("");
+      return `<div class="card"><div class="toolbar"><h1>自动采集 · 全部任务</h1></div>
+        <table><thead><tr><th>任务名称</th><th>采集状态</th><th>同步状态</th><th>最近任务概览</th><th>最近数据上报</th><th>最近 CMDB 同步</th><th>自动采集</th><th>测试情况</th><th>操作</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+    }
+
+    function progressHtml(item) {
+      const run = item.run;
+      const steps = STAGES.map((stage, index) => {
+        const cls = stepClass(run, index);
+        const mark = cls === "done" ? "✓" : cls === "error" ? "!" : String(index + 1);
+        const label = item.kind === "config_file" && stage[0] === "upload" ? "数据上报" : stage[1];
+        return `<div class="step ${cls}"><div class="bubble">${mark}</div><b>${esc(label)}</b><em>${esc(stepCaption(run, index))}</em></div>`;
+      }).join("");
+      const note = noteFor(item);
+      const logs = (run ? run.logs : []).map((line) => `<div class="log-item"><span>${line.bad ? "●" : "✓"}</span><div><b>${esc(line.stage)}</b><small>${esc(line.text)}</small></div><span>${esc(line.time)}</span></div>`).join("");
+      return `<button class="link back" data-act="list">返回列表</button>
+        <div class="card"><div class="head"><h1>立即采集 · ${esc(item.name)}</h1><span class="status"><i class="dot ${run && run.failed ? "red" : run && run.done ? "green" : "blue"}"></i>${esc(note[0])}</span></div>
+        <div class="meta"><div><span>采集目标</span>${esc(item.target)}</div><div><span>采集插件</span>${esc(item.plugin)}</div><div><span>采集节点</span>${esc(item.node)}</div><div><span>执行方式</span>手动采集</div></div>
+        <div class="note"><strong>${esc(note[0])}</strong><div>${esc(note[1])}</div><div class="hint">操作者 ${esc(run ? run.operator : "—")}</div></div>
+        <div class="steps">${steps}</div>
+        <div class="log"><h2>执行记录</h2>${logs || "<div class='hint'>还没有记录</div>"}</div></div>`;
+    }
+
+    function detailHtml(item) {
+      if (item.kind === "k8s") {
+        return `<button class="link back" data-act="list">返回列表</button>
+          <div class="card"><h1>${esc(item.name)}</h1>
+          <div class="meta"><div><span>采集插件</span>${esc(item.plugin)}</div><div><span>采集目标</span>${esc(item.target)}</div><div><span>同步状态</span>—</div></div>
+          <p>K8s 保持现有同步，没有立即采集，也不使用待同步、正在同步、成功、失败。</p></div>`;
+      }
+      const canSync = item.syncStatus === "pending" || item.syncStatus === "failed";
+      const syncText = item.syncStatus === "running" ? "同步中" : item.syncStatus === "failed" ? "重新同步" : item.syncStatus === "empty" ? "尚无已上报数据" : "同步";
+      return `<button class="link back" data-act="list">返回列表</button>
+        <div class="card"><h1>${esc(item.name)}</h1>
+        <div class="meta"><div><span>采集插件</span>${esc(item.plugin)}</div><div><span>采集目标</span>${esc(item.target)}</div><div><span>采集状态</span>${esc(collectLabel(item.collectStatus))}</div><div><span>同步状态</span>${esc(syncLabel(item.syncStatus))}</div></div>
+        <p>同步只把已经上报的这一轮写入 CMDB，不会重新叫醒采集器。</p>
+        <button class="link" data-act="sync" data-id="${esc(item.id)}" ${canSync ? "" : "disabled"}>${esc(syncText)}</button>
+        ${item.run ? `<div class="hint"><button class="link" data-act="run" data-id="${esc(item.id)}">查看立即采集进度</button></div>` : ""}</div>`;
+    }
+
+    function testHtml(item) {
+      const channelFailed = view.phase === "channel-failed";
+      const rows = view.phase === "rows" ? `<table><thead><tr><th>目标</th><th>凭据</th><th>结论</th><th>说明</th></tr></thead><tbody>
+        <tr><td>${esc(item.target)}</td><td>管理员</td><td class="row-ok">凭据可用</td><td>探测通过</td></tr>
+        <tr><td>${esc(item.target)}</td><td>只读账号</td><td class="row-bad">凭据不正确</td><td>身份被拒绝</td></tr>
+      </tbody></table>` : "";
+      const lookedUp = view.readonly && item.lastTest ? `<p class="hint">这是最近一次测试${item.testedAt ? "，" + esc(item.testedAt) : ""}。查看没有重新测试。</p>` : "";
+      const body = view.phase === "empty" ? "<p>尚未测试。</p>" : view.phase === "channel" ? "<p>正在通过采集节点叫醒 Stargazer。</p>" : channelFailed ? "<p class='row-bad'>通道失败：采集节点正忙。没有凭据结论。</p>" : "<p class='row-ok'>通道已接通。下面是探测结果。</p>" + rows;
+      return `<div class="drawer-mask"><div class="drawer" role="dialog" aria-label="测试结果"><div class="toolbar"><h1>测试 · ${esc(item.name)}</h1><button class="link" data-act="close-test">关闭</button></div>${lookedUp}${body}<p class="hint">测试不改变采集状态和同步状态。</p></div></div>`;
+    }
+
+    function bind() {
+      document.querySelectorAll("[data-act]").forEach((node) => {
+        node.addEventListener("click", () => {
+          const act = node.getAttribute("data-act");
+          const item = findTask(node.getAttribute("data-id"));
+          if (act === "list" || act === "close-test") { view = { name: "list" }; render(); }
+          if (act === "detail") { view = { name: "detail", id: item.id }; render(); }
+          if (act === "run" || act === "again") startRun(item);
+          if (act === "test") startTest(item);
+          if (act === "view-test") viewTest(item);
+          if (act === "sync") syncTask(item);
+          if (act === "more") { toast = "其余操作保持现状"; render(); }
+          if (act === "toggle") { item.enabled = !item.enabled; render(); }
+        });
+      });
+    }
+
+    render();
+  </script>
+</body>
+</html>

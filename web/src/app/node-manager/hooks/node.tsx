@@ -20,6 +20,7 @@ import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
 import PermissionWrapper from '@/components/permission';
 import { OPERATE_SYSTEMS } from '@/app/node-manager/constants/cloudregion';
 import { COLLECTOR_LABEL } from '@/app/node-manager/constants/collector';
+import { HOSTED_COMPONENT_MENU } from '@/app/node-manager/utils/collectorConfig';
 import type { MenuProps } from 'antd';
 interface HookParams {
   checkConfig: (row: TableDataItem) => void;
@@ -70,7 +71,13 @@ const useColumns = ({
         title: t('node-manager.cloudregion.node.lastReportTime'),
         dataIndex: 'updated_at',
         key: 'updated_at',
-        width: 160,
+        width: 188,
+        onCell: () => ({
+          style: {
+            minWidth: 188,
+            whiteSpace: 'nowrap'
+          }
+        }),
         render: (text: string) => {
           return text ? convertToLocalizedTime(text) : '--';
         }
@@ -277,52 +284,22 @@ const useInstallMap = (): Record<string, Record<string, string>> => {
 const useCollectorItems = (): MenuProps['items'] => {
   const { t } = useTranslation();
   return useMemo(
-    () => [
-      {
-        label: (
-          <PermissionWrapper
-            className="customMenuItem"
-            requiredPermissions={['OperateCollector']}
-          >
-            {t('node-manager.cloudregion.node.installCollector')}
-          </PermissionWrapper>
-        ),
-        key: 'installCollector'
-      },
-      {
-        label: (
-          <PermissionWrapper
-            className="customMenuItem"
-            requiredPermissions={['OperateCollector']}
-          >
-            {t('node-manager.cloudregion.node.startCollector')}
-          </PermissionWrapper>
-        ),
-        key: 'startCollector'
-      },
-      {
-        label: (
-          <PermissionWrapper
-            className="customMenuItem"
-            requiredPermissions={['OperateCollector']}
-          >
-            {t('node-manager.cloudregion.node.restartCollector')}
-          </PermissionWrapper>
-        ),
-        key: 'restartCollector'
-      },
-      {
-        label: (
-          <PermissionWrapper
-            className="customMenuItem"
-            requiredPermissions={['OperateCollector']}
-          >
-            {t('node-manager.cloudregion.node.stopCollector')}
-          </PermissionWrapper>
-        ),
-        key: 'stopCollector'
-      }
-    ],
+    () =>
+      HOSTED_COMPONENT_MENU.map((group) => ({
+        type: 'group' as const,
+        label: t(`node-manager.cloudregion.node.${group.labelKey}`),
+        children: group.items.map((key) => ({
+          key,
+          label: (
+            <PermissionWrapper
+              className="customMenuItem"
+              requiredPermissions={['OperateCollector']}
+            >
+              {t(`node-manager.cloudregion.node.${key}`)}
+            </PermissionWrapper>
+          )
+        }))
+      })),
     [t]
   );
 };
@@ -468,6 +445,15 @@ const buildNodeSearchFieldConfigs = ({
         { id: 'not_started', name: t('node-manager.cloudregion.node.notStarted') },
         { id: '10', name: t('node-manager.cloudregion.node.installing') },
         { id: '12', name: t('node-manager.cloudregion.node.failInstall') }
+      ]
+    },
+    {
+      name: 'dispatch_stopped',
+      label: t('node-manager.cloudregion.node.dispatchStopped'),
+      lookup_expr: 'in',
+      options: [
+        { id: 'true', name: t('node-manager.cloudregion.node.yes') },
+        { id: 'false', name: t('node-manager.cloudregion.node.no') }
       ]
     },
     {

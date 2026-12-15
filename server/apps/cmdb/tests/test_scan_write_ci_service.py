@@ -273,6 +273,7 @@ def test_write_ci_maps_nginx_snapshot(mocker):
     result = ScanWriteCiService.write(execution, [hit.id])
     assert result["written"] == 1
     row = captured["default_metrics"]["nginx"][0]
+    assert row["inst_name"] == "10.0.1.10-nginx"
     assert row["port"] == 80
     assert row["version"] == "1.24"
     assert row["conf_path"] == "/etc/nginx/nginx.conf"

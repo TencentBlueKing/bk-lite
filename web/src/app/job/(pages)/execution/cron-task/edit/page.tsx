@@ -20,16 +20,18 @@ import { InfoCircleOutlined } from '@ant-design/icons';
 import { ArrowLeftOutlined } from '@ant-design/icons';
 import { useTranslation } from '@/utils/i18n';
 import useApiClient from '@/utils/request';
+import { describeCron } from '@/app/job/utils/scheduleDescription';
 import useJobApi from '@/app/job/api';
 import { JobType, ScheduleType, ScheduledTaskFormData, Script, Playbook, ScriptParam } from '@/app/job/types';
 import { useRouter, useSearchParams } from 'next/navigation';
 import dayjs from 'dayjs';
 import HostSelectionModal, { HostItem, TargetSourceType } from '@/app/job/components/jobHostSelectionModalRuntime';
+import { executionStageFormClassName } from '@/app/job/components/execution-stage-form';
 import { AddTargetHostButton, TargetSourceSelector } from '@/app/job/components/target-selection-controls';
-import { buildScheduledTaskTemplatePayload, buildTemplateParamsPayload, resolveScheduledTaskConcurrencyPolicy, restoreScheduledTaskTemplateUi } from '@/app/job/utils/scheduledTaskPayload';
+import { buildScheduledTaskTemplatePayload, buildTemplateParamsPayload, resolveScheduledTaskConcurrencyPolicy, restoreScheduledTaskTemplateUi, toSingleScheduledTeam } from '@/app/job/utils/scheduledTaskPayload';
+import ScheduledTaskTeamField from '@/app/job/components/scheduled-task-team-field';
 import { replayTemplateParamFields } from '@/app/job/utils/execution-record';
 import { TemplateParamFields } from '@/app/job/components/template-param-fields';
-import { useUserInfoContext } from '@/context/userInfo';
 import Permission from '@/components/permission';
 
 const CRON_TASK_PERMISSION_PATH = '/job/execution/cron-task';
@@ -49,7 +51,6 @@ const EditCronTaskContent = () => {
     getPlaybookDetail,
     getCrontabPreview,
   } = useJobApi();
-  const { selectedGroup } = useUserInfoContext();
 
   const [form] = Form.useForm();
   const [submitting, setSubmitting] = useState(false);
@@ -159,6 +160,7 @@ const EditCronTaskContent = () => {
         script: (task as any).script,
         playbook: (task as any).playbook,
         target_path: (task as any).target_path,
+        team: toSingleScheduledTeam(task.team)?.[0],
       });
 
       // Set host selection from target_list
@@ -278,46 +280,6 @@ const EditCronTaskContent = () => {
     }
   }, [cronMinute, cronHour, cronDay, cronMonth, cronWeek, scheduleStrategy, pageLoading]);
 
-  const describeCron = (): string => {
-    if (cronMinute === '*' && cronHour === '*' && cronDay === '*' && cronMonth === '*' && cronWeek === '*') {
-      return t('job.cronEveryMinute');
-    }
-
-    const parts: string[] = [];
-
-    if (cronMonth !== '*') {
-      parts.push(t('job.cronDescMonth').replace('{month}', cronMonth));
-    }
-    if (cronDay !== '*') {
-      if (cronMonth === '*') {
-        parts.push(t('job.cronDescEveryMonthDay').replace('{day}', cronDay));
-      } else {
-        parts.push(t('job.cronDescDay').replace('{day}', cronDay));
-      }
-    }
-    if (cronWeek !== '*') {
-      parts.push(t('job.cronDescWeek').replace('{week}', cronWeek));
-    }
-    if (cronHour !== '*') {
-      if (cronHour.includes('/')) {
-        parts.push(t('job.cronDescHourInterval').replace('{interval}', cronHour.replace('*/', '')));
-      } else {
-        parts.push(t('job.cronDescHour').replace('{hour}', cronHour));
-      }
-    } else if (cronDay !== '*' || cronWeek !== '*') {
-      parts.push(t('job.cronDescEveryHour'));
-    }
-    if (cronMinute !== '*') {
-      if (cronMinute.includes('/')) {
-        parts.push(t('job.cronDescMinuteInterval').replace('{interval}', cronMinute.replace('*/', '')));
-      } else {
-        parts.push(t('job.cronDescMinute').replace('{minute}', cronMinute.padStart(2, '0')));
-      }
-    }
-
-    return parts.join(' ') || getCronExpression();
-  };
-
   const getSimpleCronExpression = (): { cron_expression?: string; scheduled_time?: string; schedule_type: ScheduleType } => {
     const dailyTime = form.getFieldValue('dailyTime');
     const hourlyInterval = form.getFieldValue('hourlyInterval') || 1;
@@ -350,6 +312,11 @@ const EditCronTaskContent = () => {
   const handleSubmit = async (enableAfterSave: boolean = false) => {
     try {
       const values = await form.validateFields();
+      const team = toSingleScheduledTeam(values.team);
+      if (!team) {
+        form.setFields([{ name: 'team', errors: [t('job.scheduledTaskSingleTeamRequired')] }]);
+        return;
+      }
       setSubmitting(true);
 
       let scheduleData: { cron_expression?: string; scheduled_time?: string; schedule_type: ScheduleType };
@@ -394,7 +361,7 @@ const EditCronTaskContent = () => {
         params: buildTemplateParamsPayload(templateParams, values, editedTemplateParams),
         is_enabled: enableAfterSave,
         concurrency_policy: resolveScheduledTaskConcurrencyPolicy(values.concurrency_policy),
-        team: selectedGroup ? [Number(selectedGroup.id)] : [],
+        team,
       };
 
       await updateScheduledTask(taskId, formData);
@@ -478,7 +445,7 @@ const EditCronTaskContent = () => {
         <Form
           form={form}
           layout="vertical"
-          className="w-full"
+          className={`max-w-xl ${executionStageFormClassName}`}
           initialValues={{
             timeout: 300,
             dailyTime: dayjs().hour(2).minute(0),
@@ -500,6 +467,8 @@ const EditCronTaskContent = () => {
               placeholder={t('job.descriptionPlaceholder')}
             />
           </Form.Item>
+
+          <ScheduledTaskTeamField />
 
           <Form.Item label={t('job.targetSource')} required>
             <TargetSourceSelector
@@ -683,7 +652,7 @@ const EditCronTaskContent = () => {
                   ))}
                 </div>
                 <div className="w-[27rem] text-center text-sm text-(--color-text-2)">
-                  {describeCron()}
+                  {describeCron(getCronExpression(), t)}
                 </div>
                 <div className="w-[27rem] text-center text-sm">
                   {previewLoading ? (

@@ -9,7 +9,7 @@ import { useTranslation } from '@/utils/i18n';
 
 type TabKey = 'npm' | 'react' | 'cdn' | 'generic';
 
-const TABS: TabKey[] = ['npm', 'react', 'cdn', 'generic'];
+const TABS: TabKey[] = ['cdn', 'npm', 'react', 'generic'];
 
 export default function SnippetTabs({
   codeByTab,
@@ -21,7 +21,7 @@ export default function SnippetTabs({
   labels: Record<TabKey, string>;
 }) {
   const { t } = useTranslation();
-  const [tab, setTab] = useState<TabKey>('npm');
+  const [tab, setTab] = useState<TabKey>('cdn');
   const [copied, setCopied] = useState(false);
   const code = codeByTab[tab] || '';
   const advanced = advancedByTab[tab] || '';
@@ -61,24 +61,26 @@ export default function SnippetTabs({
       ) : (
         <RumCodeSkeleton />
       )}
-      <Collapse
-        size="small"
-        items={[
-          {
-            key: 'advanced',
-            label: (
-              <span className="text-xs font-semibold text-[var(--color-text-3)]">
-                {t('rum.detail.advancedSnippet', '高级，版本锁定与路由补丁')}
-              </span>
-            ),
-            children: (
-              <pre className="max-h-[420px] overflow-auto whitespace-pre-wrap rounded-md border border-[var(--color-border-2)] bg-[var(--color-fill-2)] p-3 text-xs leading-relaxed">
-                <code>{advanced}</code>
-              </pre>
-            ),
-          },
-        ]}
-      />
+      {advanced ? (
+        <Collapse
+          size="small"
+          items={[
+            {
+              key: 'advanced',
+              label: (
+                <span className="text-xs font-semibold text-[var(--color-text-3)]">
+                  {t('rum.detail.advancedSnippet', '高级，版本锁定与自定义路由名')}
+                </span>
+              ),
+              children: (
+                <pre className="max-h-[420px] overflow-auto whitespace-pre-wrap rounded-md border border-[var(--color-border-2)] bg-[var(--color-fill-2)] p-3 text-xs leading-relaxed">
+                  <code>{advanced}</code>
+                </pre>
+              ),
+            },
+          ]}
+        />
+      ) : null}
     </div>
   );
 }

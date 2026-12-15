@@ -42,6 +42,7 @@ export interface Group {
   parentId?: string;
   subGroupCount?: number;
   subGroups?: Group[];
+  is_builtin?: boolean;
 }
 
 export interface UserInfoContextType {
@@ -49,6 +50,7 @@ export interface UserInfoContextType {
   roles: string[];
   groups: Group[];
   groupTree: Group[];
+  moduleGroupTree?: Group[];
   selectedGroup: Group | null;
   flatGroups: Group[];
   isSuperUser: boolean;
@@ -58,6 +60,11 @@ export interface UserInfoContextType {
   displayName: string;
   setSelectedGroup: (group: Group) => void;
   refreshUserInfo: () => Promise<void>;
+  includeChildren: boolean;
+  setIncludeChildren: (checked: boolean) => void;
+  /** 用户切换前是 stable，避免 login_info 回填组织时把页面再挂载一次。 */
+  scopeKey: string;
+  beginOrgSwitch: (nextScopeKey: string, deferKey?: boolean) => void;
 }
 
 export interface ClientData {

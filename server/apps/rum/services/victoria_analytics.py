@@ -62,6 +62,27 @@ class VictoriaAnalytics:
     def available(self) -> bool:
         return self.client is not None
 
+    def trace_link_observation(self, tenant_id: str, application: str) -> dict:
+        """Whether this app's network rows in the last hour carried a trace id."""
+
+        end = datetime.now(timezone.utc)
+        rows = self._stats(
+            tenant_id,
+            logsql_stats.trace_link_query(self._tenant(tenant_id), application),
+            {"from": end - timedelta(hours=1), "to": end},
+            limit=1,
+        )
+        row = rows[0] if rows else {}
+        requests = _count(row.get("requests"))
+        linked = _count(row.get("linked"))
+        if linked > 0:
+            state = "linked"
+        elif requests > 0:
+            state = "unlinked"
+        else:
+            state = "no_traffic"
+        return {"state": state, "window": "1h"}
+
     def _tenant(self, tenant_id: str) -> str:
         return (tenant_id or "").strip() or "core"
 
@@ -121,11 +142,15 @@ class VictoriaAnalytics:
         )
         tenant = self._tenant(tenant_id)
         opts = {"from": start, "to": end}
-        countries = logsql_stats.map_named_counts(
-            self._stats(tenant, logsql_stats.overview_country_query(tenant, application), opts, limit=500),
-            "geo.country.iso_code",
-            "country",
-        )
+        countries = [
+            row
+            for row in logsql_stats.map_named_counts(
+                self._stats(tenant, logsql_stats.overview_country_query(tenant, application), opts, limit=500),
+                "geo.country.iso_code",
+                "country",
+            )
+            if row.get("country")
+        ]
         environments = logsql_stats.map_named_counts(
             self._stats(tenant, logsql_stats.overview_facet_query(tenant, application, "rum.environment"), opts, limit=100),
             "rum.environment",
@@ -268,13 +293,37 @@ class VictoriaAnalytics:
                         "timestamp": ts,
                     }
                 )
+            elif et == "network":
+                out["network"].append(
+                    {
+                        "eventId": event.get("eventId"),
+                        "url": event.get("networkUrl") or "",
+                        "status": event.get("networkStatus") or "",
+                        "duration": event.get("networkDuration") or "",
+                        "initiator": event.get("networkInitiator") or "",
+                        "route": event.get("route") or "",
+                        "traceId": (event.get("traceId") or "") if event.get("networkTracePropagated") else "",
+                        "timestamp": ts,
+                    }
+                )
+            elif et == "console":
+                out["console"].append(
+                    {
+                        "eventId": event.get("eventId"),
+                        "level": event.get("consoleLevel") or "",
+                        "message": event.get("consoleMessage") or "",
+                        "route": event.get("route") or "",
+                        "timestamp": ts,
+                    }
+                )
+        out["eventLimit"] = logsql_stats.JOURNEY_EVENT_LIMIT
         return out
 
     def list_views(self, tenant_id: str, opts: dict) -> dict:
         mode = opts.get("mode") or "route"
         apps = list(opts.get("applications") or [])
         if not apps:
-            return {"mode": mode, "summary": {"lcpP75": 0.0, "inpP75": 0.0, "clsP75": 0.0}, "releases": [], "rows": [], "truncated": False}
+            return {"mode": mode, "summary": logsql_stats.map_vital_summary(None), "releases": [], "rows": [], "truncated": False}
         rows = self._stats(tenant_id, logsql_stats.view_stats_query(self._tenant(tenant_id), opts), opts, limit=500)
         mapped = [logsql_stats.map_view_row(row, mode) for row in rows]
         start = opts.get("from")
@@ -290,14 +339,10 @@ class VictoriaAnalytics:
             logsql_stats.fill_view_sparks(mapped, spark_rows, start, step, buckets, mode)
         mapped.sort(key=lambda row: row["impact"], reverse=True)
         releases = sorted({row["release"] for row in mapped if row.get("release")})
-
-        def _avg(name: str) -> float:
-            values = [row[name] for row in mapped if row[name]]
-            return sum(values) / len(values) if values else 0.0
-
+        summary_rows = self._stats(tenant_id, logsql_stats.view_summary_query(self._tenant(tenant_id), opts), opts, limit=1)
         page = {
             "mode": mode,
-            "summary": {"lcpP75": _avg("lcpP75"), "inpP75": _avg("inpP75"), "clsP75": _avg("clsP75")},
+            "summary": logsql_stats.map_vital_summary(summary_rows[0] if summary_rows else None),
             "releases": releases,
             "rows": mapped,
             "truncated": bool(getattr(rows, "truncated", False)),
@@ -349,6 +394,13 @@ class VictoriaAnalytics:
                 "truncated": bool(getattr(rows, "truncated", False)),
             }
         )
+        occurrences = self._stats(
+            tenant_id,
+            logsql_stats.error_occurrences_query(self._tenant(tenant_id), fingerprint, opts),
+            opts,
+            limit=50,
+        )
+        detail["occurrences"] = [logsql_stats.map_error_occurrence(row) for row in occurrences if (row.get("rum.event.id") or row.get("_time"))]
         return detail
 
     def funnel_reach(self, tenant_id: str, steps: list[str], opts: dict) -> dict:
@@ -362,7 +414,7 @@ class VictoriaAnalytics:
             limit=logsql_stats.FUNNEL_GROUP_LIMIT,
         )
         window_sec = int(opts.get("windowSeconds") or 0)
-        window = timedelta(seconds=window_sec) if window_sec > 0 else timedelta(hours=1)
+        window = timedelta(seconds=window_sec if window_sec > 0 else 0)
         events = []
         for row in rows:
             seen = _parse_stats_time(row.get("first_seen") or "")
@@ -464,6 +516,13 @@ class VictoriaAnalytics:
         if limit <= 0:
             limit = 0
         return self.client.query_logs(query, opts.get("from"), opts.get("to"), limit)
+
+
+def _count(value: object) -> int:
+    try:
+        return max(0, int(float(value or 0)))
+    except (TypeError, ValueError):
+        return 0
 
 
 def _fmt(value: datetime | None) -> str | None:

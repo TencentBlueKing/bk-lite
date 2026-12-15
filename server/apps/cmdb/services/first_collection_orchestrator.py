@@ -133,6 +133,8 @@ class FirstCollectionOrchestrator:
 
     @classmethod
     def recover(cls) -> dict[str, int]:
+        if not cmdb_constants.CMDB_FIRST_COLLECTION_ENABLED:
+            return {"scanned": 0, "dispatched": 0, "failed": 0}
         now = timezone.now()
         stale_before = now - cls.RECOVERY_STALE_AFTER
         recoverable = Q(

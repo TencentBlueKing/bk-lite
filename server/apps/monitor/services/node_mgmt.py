@@ -2,10 +2,10 @@ import ipaddress
 
 from django.db import IntegrityError, models, transaction
 
-from apps.core.exceptions.base_app_exception import BaseAppException, UnauthorizedException
+from apps.core.exceptions.base_app_exception import BaseAppException, UnauthorizedException, ValidationAppException
 from apps.core.logger import monitor_logger as logger
 from apps.core.models.maintainer_info import maintainer_kwargs
-from apps.core.utils.current_team_scope import scope_permission_queryset
+from apps.core.utils.current_team_scope import _normalize_organization_ids, scope_permission_queryset
 from apps.core.utils.database import bulk_create_with_primary_keys
 from apps.core.utils.permission_utils import get_permission_rules
 from apps.monitor.constants.database import DatabaseConstants
@@ -26,7 +26,7 @@ from apps.monitor.services.website_config import validate_rendered_website_confi
 from apps.monitor.utils.config_format import ConfigFormat
 from apps.monitor.utils.dimension import build_safe_instance_id, normalize_instance_identity, parse_instance_id
 from apps.monitor.utils.node_selector import normalize_node_selector
-from apps.monitor.utils.plugin_controller import Controller
+from apps.monitor.utils.plugin_controller import Controller, drop_blank_oracle_restart_interval
 from apps.node_mgmt.constants.controller import ControllerConstants
 from apps.rpc.node_mgmt import NodeMgmt
 from apps.system_mgmt.models import User
@@ -220,7 +220,8 @@ class InstanceConfigService:
         for instance in instances:
             node_ids = []
             trusted_nodes = []
-            group_ids = set()
+            fallback_group_ids = set()
+            has_requested_groups = "group_ids" in instance
             for raw_node_id in instance.get("node_ids", []):
                 node_id = str(raw_node_id)
                 node_info = authorized_node_map.get(node_id)
@@ -232,12 +233,21 @@ class InstanceConfigService:
                 node_groups &= authorized_scope_groups
                 if not node_groups:
                     raise UnauthorizedException(f"节点 {node_id} 不在当前组织授权范围内")
-                group_ids.update(node_groups)
+                if not has_requested_groups:
+                    fallback_group_ids.update(node_groups)
+
+            if has_requested_groups:
+                requested_groups = _normalize_organization_ids(instance["group_ids"])
+                if not requested_groups <= authorized_scope_groups:
+                    raise UnauthorizedException("实例组织超出当前组织授权范围")
+                group_ids = sorted(requested_groups)
+            else:
+                group_ids = sorted(fallback_group_ids)
 
             sanitized_instance = {**instance}
             sanitized_instance["node_ids"] = node_ids
             sanitized_instance["_trusted_nodes"] = trusted_nodes
-            sanitized_instance["group_ids"] = sorted(group_ids)
+            sanitized_instance["group_ids"] = group_ids
             sanitized_instances.append(sanitized_instance)
         return sanitized_instances
 
@@ -668,7 +678,7 @@ class InstanceConfigService:
         config_types_to_create = {config.get("type") for config in configs if config.get("type")}
 
         # 检查已存在的配置（避免重复创建相同采集配置）。
-        # 脚本采集同一实例+script 走更新而非拒绝，由 Controller 复用已有 CollectConfig。
+        # 同一脚本插件由 Controller 更新已有行。另一份脚本插件另建配置，这里不拒绝。
         allow_script_upsert = str(collect_type or "").casefold() == "script"
         if config_types_to_create:
             existing_qs = CollectConfig.objects.filter(
@@ -1171,8 +1181,23 @@ class InstanceConfigService:
         )
 
         # 对需要统一实例身份的对象应用 identity adapter，统一 storage/logical/raw 三层 ID
-        monitor_object = MonitorObject.objects.filter(id=monitor_object_id).only("id", "name").first()
+        monitor_object = MonitorObject.objects.filter(id=monitor_object_id).only("id", "name", "instance_id_keys", "level").first()
         monitor_object_name = monitor_object.name if monitor_object else ""
+        script_attach = str(collect_type or "").casefold() == "script"
+        if script_attach:
+            from apps.monitor.services.script_attach import (
+                SCRIPT_ATTACH_NEED_INSTANCE,
+                SCRIPT_ATTACH_UNSUPPORTED,
+                bind_script_attach_instance_keys,
+                is_single_key_instance_object,
+            )
+
+            if monitor_object is None or not is_single_key_instance_object(monitor_object):
+                raise ValidationAppException(SCRIPT_ATTACH_UNSUPPORTED)
+            try:
+                bind_script_attach_instance_keys(sanitized_instances)
+            except ValueError:
+                raise ValidationAppException(SCRIPT_ATTACH_NEED_INSTANCE)
         is_host_monitoring_onboarding = HostDeploymentStatus.applies_to(
             monitor_object_name,
             collector,
@@ -1190,19 +1215,20 @@ class InstanceConfigService:
                 raise BaseAppException(f"以下节点已接入主机监控，请刷新节点列表: {', '.join(sorted(configured_node_ids))}")
             deployment_status.release_unbound_child_configs(requested_node_ids)
         prepared_instances = sanitized_instances
-        if InstanceConfigService._should_use_host_identity_adapter(monitor_object_name):
+        # 脚本挂到已选实例。主机、进程、网络设备适配会按节点或云区域重算主键，这里不再走。
+        if not script_attach and InstanceConfigService._should_use_host_identity_adapter(monitor_object_name):
             try:
                 prepared_instances = InstanceConfigService._prepare_host_identity_instances(sanitized_instances)
             except ValueError as e:
                 logger.error(f"实例识别失败: {e}")
                 raise BaseAppException(f"实例识别失败：{e}")
-        elif InstanceConfigService._should_use_process_identity_adapter(monitor_object_name):
+        elif not script_attach and InstanceConfigService._should_use_process_identity_adapter(monitor_object_name):
             try:
                 prepared_instances = InstanceConfigService._prepare_process_identity_instances(sanitized_instances)
             except ValueError as e:
                 logger.error(f"实例识别失败: {e}")
                 raise BaseAppException(f"实例识别失败：{e}")
-        elif InstanceConfigService._should_use_network_device_identity_adapter(monitor_object_name):
+        elif not script_attach and InstanceConfigService._should_use_network_device_identity_adapter(monitor_object_name):
             try:
                 prepared_instances = InstanceConfigService._prepare_network_device_identity_instances(sanitized_instances)
             except ValueError as e:
@@ -1254,32 +1280,48 @@ class InstanceConfigService:
                         collect_type=HostDeploymentStatus.COLLECT_TYPE,
                     ).exists():
                         raise BaseAppException("监控实例已存在主机监控配置，无法重复接入")
-                if not new_instances and not existing_instances and not reattached_ids:
+                if script_attach and (new_instances or reclaimable_ids or not existing_instances):
+                    raise ValidationAppException(SCRIPT_ATTACH_NEED_INSTANCE)
+                if (
+                    script_attach
+                    and MonitorInstance.objects.filter(
+                        id__in=[instance["instance_id"] for instance in existing_instances],
+                        is_active=False,
+                    ).exists()
+                ):
+                    raise ValidationAppException(SCRIPT_ATTACH_NEED_INSTANCE)
+                if not script_attach and not new_instances and not existing_instances and not reattached_ids:
                     logger.info("没有需要处理的实例")
                     return []
 
                 if new_instances or existing_instances:
-                    logger.info(f"需要创建 {len(new_instances)} 个新实例,需要复用 {len(existing_instances)} 个已存在实例," f"需要回收 {len(reclaimable_ids)} 个历史墓碑")
-                    if reclaimable_ids:
-                        from apps.monitor.services.monitor_instance_removal import MonitorInstanceRemovalService
+                    if script_attach:
+                        # 只新增或更新这份脚本配置，不新建实例，也不改已有实例的名称、组织和属性。
+                        config_instances = existing_instances
+                        created_instance_ids = []
+                    else:
+                        logger.info(f"需要创建 {len(new_instances)} 个新实例,需要复用 {len(existing_instances)} 个已存在实例," f"需要回收 {len(reclaimable_ids)} 个历史墓碑")
+                        if reclaimable_ids:
+                            from apps.monitor.services.monitor_instance_removal import MonitorInstanceRemovalService
 
-                        MonitorInstanceRemovalService.remove(reclaimable_ids)
+                            MonitorInstanceRemovalService.remove(reclaimable_ids)
 
-                    # 阶段2：数据库操作（使用外层事务）
-                    created_instance_ids, created_rule_ids = InstanceConfigService._create_instances_in_db(
-                        new_instances,
-                        existing_instances,
-                        monitor_object_id,
-                        actor_context=actor_context,
-                    )
-                    logger.info(f"创建实例和规则成功,实例数: {len(created_instance_ids)}")
+                        # 阶段2：数据库操作（使用外层事务）
+                        created_instance_ids, created_rule_ids = InstanceConfigService._create_instances_in_db(
+                            new_instances,
+                            existing_instances,
+                            monitor_object_id,
+                            actor_context=actor_context,
+                        )
+                        config_instances = new_instances + existing_instances
+                        logger.info(f"创建实例和规则成功,实例数: {len(created_instance_ids)}")
 
                     # 阶段3：调用 Controller 创建采集配置（使用外层事务）
                     # 注意：所有实例（新建+已存在）都需要创建采集配置
                     sanitized_data = {**data}
                     sanitized_data["instances"] = [
                         {key: value for key, value in instance.items() if key not in {"_summary_fact_source", "summary_facts"}}
-                        for instance in new_instances + existing_instances
+                        for instance in config_instances
                     ]
                     sanitized_data["monitor_plugin_id"] = monitor_plugin_id
                     onboarding_ids = [
@@ -1295,15 +1337,13 @@ class InstanceConfigService:
                     )
                     logger.info("采集配置创建成功")
                     policy_group_context = {
-                        "new_instances": new_instances,
+                        "new_instances": [] if script_attach else new_instances,
                         "existing_instances": existing_instances,
                         "created_ids": set(created_instance_ids),
                         "choice": data.get("policy_group"),
                     }
                     processed_instance_ids = [
-                        str(instance["instance_id"])
-                        for instance in new_instances + existing_instances
-                        if instance.get("instance_id") not in (None, "")
+                        str(instance["instance_id"]) for instance in config_instances if instance.get("instance_id") not in (None, "")
                     ]
                     finalize_onboarding_credential(
                         processed_instance_ids,
@@ -1371,6 +1411,11 @@ class InstanceConfigService:
                     from apps.monitor.utils.kafka_sasl import ensure_kafka_sasl_mechanism_in_env
 
                     ensure_kafka_sasl_mechanism_in_env(env_config)
+                env_config = drop_blank_oracle_restart_interval(
+                    env_config,
+                    collector=config_obj.collector,
+                    config_type=config_obj.config_type,
+                )
                 NodeMgmt().update_config_content(base_info["id"], content, env_config)
                 from apps.monitor.services.collect_config_update import CollectConfigUpdateService
 
@@ -1420,6 +1465,7 @@ class InstanceConfigService:
             from apps.monitor.utils.disk_fstype_filters import sync_disk_fstype_filters_on_writeback
 
             existing_rows = NodeMgmt().get_child_configs_by_ids([child_info["id"]])
+            old_content = None
             if existing_rows and existing_rows[0].get("content"):
                 old_content = ConfigFormat.toml_to_dict(existing_rows[0]["content"])
                 child_info["content"] = _restore_config_secrets(child_info.get("content") or {}, old_content)
@@ -1428,7 +1474,10 @@ class InstanceConfigService:
             child_info["content"] = sync_disk_fstype_filters_on_writeback(child_info.get("content"))
             if str(config_obj.collect_type or "").casefold() == "script":
                 from apps.monitor.services.custom_script_plugin import prepare_script_child_content_for_save
+                from apps.monitor.services.script_attach import assert_script_identity_unchanged
 
+                if old_content is not None:
+                    assert_script_identity_unchanged(old_content, child_info.get("content") or {})
                 child_info["content"] = prepare_script_child_content_for_save(child_info.get("content") or {})
             content = ConfigFormat.json_to_toml(child_info["content"]) if child_info else None
             if ifmib_capable and content is not None:
@@ -1445,6 +1494,11 @@ class InstanceConfigService:
                 content = isolate_snmp_interface_tagpass(content, force=True)
                 content = restore_managed_ifmib_markers(content)
                 content = preserve_closed_ifmib_markers(content, child_info.get("content"))
+            env_config = drop_blank_oracle_restart_interval(
+                env_config,
+                collector=config_obj.collector,
+                config_type=config_obj.config_type,
+            )
             NodeMgmt().update_child_config_content(child_info["id"], content, env_config)
             from apps.monitor.services.collect_config_update import CollectConfigUpdateService
 

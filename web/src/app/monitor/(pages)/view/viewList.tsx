@@ -38,6 +38,7 @@ import {
   getDerivativeObjectNames
 } from '@/app/monitor/utils/monitorObject';
 import { findByMonitorId, sameMonitorId } from '@/app/monitor/utils/monitorIds';
+import { wirelessApModelKind } from '@/app/monitor/utils/wirelessAp';
 import { shouldSkipPeriodicRefresh } from '@/app/monitor/utils/metricRequestSlot';
 import { fillInstanceListDisplayMetrics } from '@/app/monitor/utils/fillListDisplayMetrics';
 import { getAssetSearchPlaceholderKey } from '@/app/monitor/utils/assetSearchPlaceholder';
@@ -57,6 +58,10 @@ import {
   readUrlTableSort,
   resolveColonyAfterEnumLoad
 } from './viewListUrlPrefill';
+import {
+  GoToIntegrationButton,
+  hasActiveInstanceQuery
+} from './integrationOnboard';
 const { Option } = Select;
 
 const ViewList: React.FC<ViewListProps> = ({
@@ -106,7 +111,9 @@ const ViewList: React.FC<ViewListProps> = ({
   } | null>(null);
   const [searchText, setSearchText] = useState<string>('');
   const [unassignedOnly, setUnassignedOnly] = useState(false);
+  const openedChainRef = useRef('');
   const [tableLoading, setTableLoading] = useState<boolean>(false);
+  const [instancesLoaded, setInstancesLoaded] = useState(false);
   const [tableData, setTableData] = useState<TableDataItem[]>([]);
   const [selectedInstanceIds, setSelectedInstanceIds] = useState<React.Key[]>([]);
   const [groupChoices, setGroupChoices] = useState<Array<{ id: number; name: string; is_default?: boolean }>>([]);
@@ -130,22 +137,59 @@ const ViewList: React.FC<ViewListProps> = ({
       title: t('common.action'),
       key: INSTANCE_VIEW_ACTION_KEY,
       dataIndex: INSTANCE_VIEW_ACTION_KEY,
-      width: 180,
+      width: 240,
       fixed: 'right',
-      render: (_, record) => (
-        <>
-          <Button
-            className="mr-[10px]"
-            type="link"
-            onClick={() => openViewModal(record)}
-          >
-            {t('common.detail')}
-          </Button>
-          <Button type="link" onClick={() => linkToDetial(record)}>
-            {t('monitor.views.dashboard')}
-          </Button>
-        </>
-      )
+      render: (_, record) => {
+        const apObject = objects.find((item) => item.name === 'Wireless AP');
+        const parentLabel = record.instance_id_values?.[0];
+        const showApList =
+          currentObjectName === 'Wireless' &&
+          Boolean(apObject && parentLabel) &&
+          wirelessApModelKind(String(record.instance_id || '')) !== 'other';
+        return (
+          <span className="inline-flex items-center">
+            <Button
+              className="h-auto px-0"
+              type="link"
+              onClick={() => openViewModal(record)}
+            >
+              {t('common.detail')}
+            </Button>
+            <span
+              className="mx-2 h-3 w-px shrink-0 bg-[var(--color-border-2)]"
+              aria-hidden
+            />
+            <Button
+              className="h-auto px-0"
+              type="link"
+              onClick={() => linkToDetial(record)}
+            >
+              {t('monitor.views.dashboard')}
+            </Button>
+            {showApList && apObject ? (
+              <>
+                <span
+                  className="mx-2 h-3 w-px shrink-0 bg-[var(--color-border-2)]"
+                  aria-hidden
+                />
+                <Button
+                  className="h-auto px-0"
+                  type="link"
+                  onClick={() => {
+                    const params = new URLSearchParams({
+                      objId: String(apObject.id),
+                      'vm_params.instance_id': String(parentLabel),
+                    });
+                    router.push(`/monitor/view?${params.toString()}`);
+                  }}
+                >
+                  {t('monitor.views.wirelessApList', 'AP 列表')}
+                </Button>
+              </>
+            ) : null}
+          </span>
+        );
+      }
     }
   ];
   const [tableColumn, setTableColumn] = useState<ColumnItem[]>(columns);
@@ -335,17 +379,15 @@ const ViewList: React.FC<ViewListProps> = ({
     return showMultipleConditions && !showTab;
   }, [isProcess, showTab, isPod, isNode, showMultipleConditions]);
 
-  const resolvedColumns = useMemo(
-    () =>
-      resolveViewColumns(
-        tableColumn,
-        columnPreference,
-        ['action'],
-        fixedColumnPreference,
-        DEFAULT_VIEW_FIXED_FIELD_KEYS
-      ),
-    [tableColumn, columnPreference, fixedColumnPreference]
-  );
+  const resolvedColumns = useMemo(() => {
+    return resolveViewColumns(
+      tableColumn,
+      columnPreference,
+      ['action'],
+      fixedColumnPreference,
+      DEFAULT_VIEW_FIXED_FIELD_KEYS
+    );
+  }, [tableColumn, columnPreference, fixedColumnPreference]);
 
   // 动态处理进度条列宽度；列头过滤的 filteredValue 与状态同步（服务端过滤）。
   const displayColumns = useMemo(() => {
@@ -508,6 +550,7 @@ const ViewList: React.FC<ViewListProps> = ({
       setFixedColumnPreference(null);
       setTableColumn(columns);
       setTableData([]);
+      setInstancesLoaded(false);
       setPagination((prev: Pagination) => ({
         ...prev,
         current: 1
@@ -915,11 +958,11 @@ const ViewList: React.FC<ViewListProps> = ({
             return payload?.results || [];
           }
         });
-        if (
+        const stillCurrent = () =>
           currentRequestId === requestIdRef.current &&
           objectId === currentObjectIdRef.current &&
-          !abortController.signal.aborted
-        ) {
+          !abortController.signal.aborted;
+        if (stillCurrent()) {
           setTableData(filled);
         }
       }
@@ -933,6 +976,7 @@ const ViewList: React.FC<ViewListProps> = ({
         objectId === currentObjectIdRef.current
       ) {
         setTableLoading(false);
+        setInstancesLoaded(true);
       }
     }
   };
@@ -1002,7 +1046,7 @@ const ViewList: React.FC<ViewListProps> = ({
     getAssetInsts(objectId, 'clear');
   };
 
-  const openViewModal = async (row: TableDataItem) => {
+  const openViewModal = async (row: TableDataItem, chainHop = '') => {
     const effectivePlugins = await getEffectivePlugins(objectId, {
       instance_id: row.instance_id
     });
@@ -1016,9 +1060,34 @@ const ViewList: React.FC<ViewListProps> = ({
     viewRef.current?.showModal({
       title: t('monitor.views.indexView'),
       type: 'add',
-      form: row
+      form: {
+        ...row,
+        chainHop,
+        chainPolicyId: searchParams.get('policy_id') || '',
+        chainAlertId: searchParams.get('alert_id') || ''
+      }
     });
   };
+
+  useEffect(() => {
+    const instanceId = searchParams.get('chain_instance');
+    const hop = searchParams.get('chain_hop') || '';
+    if (!instanceId || !objectId) return;
+    const token = `${String(objectId)}:${instanceId}:${hop}`;
+    if (openedChainRef.current === token || tableLoading) return;
+    openedChainRef.current = token;
+    const row = tableData.find((item) => String(item.instance_id || '') === instanceId);
+    if (row) {
+      openViewModal(row, hop || 'data');
+      return;
+    }
+    getInstanceList(objectId, { page: 1, page_size: 1, instance_id: instanceId })
+      .then((data: { results?: TableDataItem[] }) => {
+        const target = data?.results?.[0];
+        if (target) openViewModal(target, hop || 'data');
+      })
+      .catch(() => undefined);
+  }, [objectId, searchParams, tableData, tableLoading]);
 
   const openAssignOrganization = (row: TableDataItem) => {
     instanceRef.current?.showModal({
@@ -1041,6 +1110,21 @@ const ViewList: React.FC<ViewListProps> = ({
     }));
   };
 
+  const instanceQueryActive = hasActiveInstanceQuery({
+    searchText,
+    unassignedOnly,
+    colony,
+    node,
+    columnFilters
+  });
+  const showEmptyInstanceGuide =
+    instancesLoaded &&
+    !tableLoading &&
+    tableData.length === 0 &&
+    pagination.total === 0 &&
+    !instanceQueryActive;
+  const showToolbarGoToIntegration = instancesLoaded && !showEmptyInstanceGuide;
+
   const handleNodeChange = (id: string) => {
     setNode(id);
     nodeRef.current = id;
@@ -1052,8 +1136,8 @@ const ViewList: React.FC<ViewListProps> = ({
   };
 
   return (
-    <div className="w-full">
-      <div className="mb-[10px] flex justify-between">
+    <div className="flex h-full min-h-0 w-full min-w-0 flex-col">
+      <div className="mb-[10px] flex shrink-0 justify-between">
         <div className="flex items-center gap-2">
           {showTopFilterBar && (
             <div className="flex flex-wrap items-center gap-y-2">
@@ -1153,6 +1237,9 @@ const ViewList: React.FC<ViewListProps> = ({
               ) : null}
             </span>
           </Permission>
+          {showToolbarGoToIntegration ? (
+            <GoToIntegrationButton objectId={objectId} />
+          ) : null}
           <TimeSelector
             onlyRefresh
             className="[&>div]:!ml-0"
@@ -1204,9 +1291,12 @@ const ViewList: React.FC<ViewListProps> = ({
           </Form.Item>
         </Form>
       </OperateModal>
+      <div className="min-h-0 flex-1 overflow-hidden">
+      {currentObjectName === 'Wireless AP' && !tableLoading && tableData.length === 0
+        ? renderWirelessApEmpty(colony[0] || '', t)
+        : null}
       <CustomTable
         scroll={{
-          y: `calc(100vh - ${showTab ? '330px' : '280px'})`,
           x: 'max-content'
         }}
         columns={displayColumns}
@@ -1232,7 +1322,22 @@ const ViewList: React.FC<ViewListProps> = ({
         }}
         onSelectFields={handleSelectFields}
         onChange={handleTableChange}
+        locale={
+          showEmptyInstanceGuide
+            ? {
+              emptyText: (
+                <div className="flex flex-col items-center gap-2 py-6">
+                  <span className="text-xs leading-4 text-[var(--color-text-3)]">
+                    {t('monitor.views.emptyInstanceGuide')}
+                  </span>
+                  <GoToIntegrationButton objectId={objectId} variant="primary" />
+                </div>
+              )
+            }
+            : undefined
+        }
       ></CustomTable>
+      </div>
       <ViewModal
         ref={viewRef}
         plugins={plugins}
@@ -1249,4 +1354,20 @@ const ViewList: React.FC<ViewListProps> = ({
     </div>
   );
 };
+function renderWirelessApEmpty(
+  parentId: string,
+  t: (key: string, fallback?: string) => string
+) {
+  const kind = wirelessApModelKind(parentId);
+  if (!parentId || kind === 'other') return null;
+  const message =
+    kind === 'unsupported'
+      ? t('monitor.views.wirelessApUnsupported', '该型号未采集逐 AP 数据')
+      : t(
+        'monitor.views.wirelessApEmpty',
+        '尚未发现 AP。升级前接入的 AC 需要重新下发采集配置'
+      );
+  return <Alert className="mb-2" type="info" showIcon message={message} />;
+}
+
 export default ViewList;

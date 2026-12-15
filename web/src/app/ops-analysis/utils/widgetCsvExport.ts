@@ -3,11 +3,13 @@ import type { TableColumnConfigItem, ValueConfig } from '@/app/ops-analysis/type
 import { ChartDataTransformer } from '@/app/ops-analysis/utils/chartDataTransform';
 import { resolveChartBinding } from '@/app/ops-analysis/utils/chartFieldContract';
 import { toLineBarFieldMapping } from '@/app/ops-analysis/utils/lineBarFieldMapping';
+import { lineBarPointFormat, presentConfiguredLineBar } from '@/app/ops-analysis/utils/lineBarOverlay';
 import {
   formatVisibleChartValue,
   getLineBarYAxisName,
   hasValueFormatConfigured,
   resolveMultiValueRowDisplay,
+  type ChartValueFormatConfig,
 } from '@/app/ops-analysis/utils/chartValueFormat';
 import { isScreenChartThemeMode } from '@/app/ops-analysis/utils/chartTheme';
 import { buildCsvDocument, buildCsvFilename } from '@/app/ops-analysis/utils/csvDocument';
@@ -28,11 +30,15 @@ import { buildTopNItems } from '@/app/ops-analysis/utils/topNData';
 import {
   CHART_DISPLAY_I18N,
   collectRawDimensionValues,
-  presentBar,
   presentPie,
   presentRanking,
   readChartDisplay,
 } from '@/app/ops-analysis/utils/chartDisplay';
+import {
+  buildComposedLineBarCsv,
+  isComposedLineBarRuntimeData,
+} from '@/app/ops-analysis/composedLineBar/option';
+import { parseComposedLineBarConfig } from '@/app/ops-analysis/composedLineBar/config';
 
 /**
  * 非 NATS 取数把 page_size 钳到 1000（`_normalize_preview_limit`）。
@@ -49,6 +55,7 @@ const CSV_EXPORT_CHART_TYPES = new Set([
   'topN',
   'radar',
   'multiValue',
+  'composedLineBar',
 ]);
 
 export const supportsWidgetCsvExport = (chartType?: string): boolean =>
@@ -94,6 +101,8 @@ export interface WidgetCsvExportRuntime {
   rawData: unknown;
   config?: ValueConfig;
   dataSource?: DatasourceItem;
+  /** 合成图两路各自的字段标题。缺省时两路都用 dataSource.field_schema。 */
+  sourceSchemas?: [ResponseFieldDefinition[] | undefined, ResponseFieldDefinition[] | undefined];
   tableQueryParams?: Record<string, unknown>;
   requestParams?: Record<string, unknown> | null;
   loading?: boolean;
@@ -158,13 +167,13 @@ const fieldDisplayName = (
   return title || trimmed;
 };
 
-const appendUnit = (label: string, config?: ValueConfig): string => {
+const appendUnit = (label: string, config?: ChartValueFormatConfig): string => {
   const suffix = getLineBarYAxisName(config);
   if (!suffix || !label || label.includes(suffix)) return label;
   return `${label} (${suffix})`;
 };
 
-const formatChartCell = (value: unknown, config?: ValueConfig): string => {
+const formatChartCell = (value: unknown, config?: ChartValueFormatConfig): string => {
   if (value == null || value === '') return '';
   if (typeof value === 'number' || typeof value === 'string') {
     return formatVisibleChartValue(value, config);
@@ -196,11 +205,12 @@ export const buildLineBarCsvTable = (
   const mapping = toLineBarFieldMapping(config, schema);
   const transformed = ChartDataTransformer.transformToLineBarData(rawData, mapping);
   const resolvedChartType = chartType ?? config?.chartType;
-  const chart = resolvedChartType === 'bar'
-    ? presentBar(transformed, readChartDisplay(config), {
+  const chart = resolvedChartType === 'bar' || resolvedChartType === 'line'
+    ? presentConfiguredLineBar(transformed, { ...config, chartType: resolvedChartType }, {
       rawData,
       mapping,
       otherName: labels.other,
+      chartType: resolvedChartType,
     })
     : transformed;
   const dimensionLabel = lineDimensionHeader(
@@ -209,15 +219,23 @@ export const buildLineBarCsvTable = (
     labels,
     schema,
   );
+  const seriesFormat = (series: { overlay?: true }) => lineBarPointFormat(config, series);
   if (chart.series?.length) {
+    const seen = new Map<string, number>();
+    const headers = chart.series.map((series) => {
+      const header = appendUnit(series.name || labels.seriesValue, seriesFormat(series));
+      const count = (seen.get(header) ?? 0) + 1;
+      seen.set(header, count);
+      return count === 1 ? header : `${header} ${count}`;
+    });
     return {
       headers: [
         dimensionLabel,
-        ...chart.series.map((series) => appendUnit(series.name || labels.seriesValue, config)),
+        ...headers,
       ],
       rows: chart.categories.map((category, index) => [
         category,
-        ...chart.series!.map((series) => formatChartCell(series.data[index], config)),
+        ...chart.series!.map((series) => formatChartCell(series.data[index], seriesFormat(series))),
       ]),
     };
   }
@@ -549,6 +567,21 @@ const buildChartTable = (
 ): CsvTable => {
   const schema = runtime.dataSource?.field_schema;
   switch (runtime.chartType) {
+    case 'composedLineBar': {
+      const parsed = parseComposedLineBarConfig(runtime.config);
+      if (!parsed || !isComposedLineBarRuntimeData(runtime.rawData)) {
+        return { headers: [], rows: [] };
+      }
+      return buildComposedLineBarCsv({
+        config: parsed,
+        payloads: runtime.rawData.payloads,
+        palette: [],
+        singleSeriesName: labels.seriesValue,
+        otherName: labels.other,
+        labels: { dimension: labels.dimension, time: labels.time },
+        schemas: runtime.sourceSchemas ?? [schema, schema],
+      }) ?? { headers: [], rows: [] };
+    }
     case 'line':
     case 'bar':
       return buildLineBarCsvTable(

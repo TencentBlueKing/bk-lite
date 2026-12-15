@@ -121,6 +121,17 @@ describe('appendDataLinkTooltipFooter', () => {
     const node = { tag: 'div' };
     expect(appendDataLinkTooltipFooter(node, footer, 'light')).toBe(node);
   });
+
+  it('places the hint after the series list so the list can scroll without it', () => {
+    const html = '<div data-axis-tooltip-header>12:00</div><div data-axis-tooltip-body><div>cpu: 0</div></div>';
+    const result = String(appendDataLinkTooltipFooter(html, footer, 'light'));
+    const list = result.slice(result.indexOf('data-axis-tooltip-body'), result.indexOf('data-axis-tooltip-footer'));
+
+    expect(list).toContain('cpu: 0');
+    expect(list).not.toContain('data-ops-link-hint');
+    expect(result.indexOf('data-axis-tooltip-footer')).toBeGreaterThan(result.lastIndexOf('data-axis-tooltip-body'));
+    expect(result).toContain(footer);
+  });
 });
 
 describe('screen table action button', () => {

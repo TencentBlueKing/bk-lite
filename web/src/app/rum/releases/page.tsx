@@ -92,7 +92,7 @@ export default function RumReleasesPage() {
     try {
       setPage(await listReleases(query));
     } catch {
-      setPage(null);
+      setPage({ releases: [], analyticsUnavailable: true });
     } finally {
       setPending(false);
     }
@@ -107,7 +107,7 @@ export default function RumReleasesPage() {
           if (!isCancelled()) setPage(next);
         })
         .catch(() => {
-          if (!isCancelled()) setPage(null);
+          if (!isCancelled()) setPage({ releases: [], analyticsUnavailable: true });
         })
         .finally(() => {
           if (!isCancelled()) setPending(false);

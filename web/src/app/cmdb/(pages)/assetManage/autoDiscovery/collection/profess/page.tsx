@@ -22,12 +22,13 @@ import IpTask from './components/ipTask';
 import PCTask from './components/pcTask';
 import CustomScriptTask from './components/customScriptTask';
 import PluginCatalogView from './components/pluginCatalogView';
-import TaskDetail from './components/taskDetail';
+import TaskDetail, { TaskDetailDrawerTitle } from './components/taskDetail';
 import NodeMgmtSyncDetail from './components/nodeMgmtSyncDetail';
 import CollectionStats from './components/collectionStats';
 import ReconcileDrawer from './components/reconcileDrawer';
 import AccessCheckDrawer, { type AccessCheckPayload } from './components/accessCheckDrawer';
 import { ACCESS_CHECK_MODEL_IDS } from './accessCheckScope';
+import { collectionActions } from './immediateCollectionActions';
 import {
   findPluginCategory,
   reconcilePluginGroups,
@@ -68,6 +69,7 @@ import { usePathname, useSearchParams } from 'next/navigation';
 import { useScreenAwareRouter } from '@/console-layout';
 import { createCollectionListRequest } from './collectionListRequest';
 import { formatCollectReportTime } from './formatCollectReportTime';
+import { resolveTaskDetailUrlEffect } from './taskDetailUrl';
 
 type ExtendedColumnItem = ColumnType<CollectTask> & {
   key: string;
@@ -164,8 +166,8 @@ const ProfessionalCollection: React.FC = () => {
   const tableCountRef = useRef<number>(0);
   const [listRequest] = useState(createCollectionListRequest);
   const statusTimerRef = useRef<NodeJS.Timeout | null>(null);
-  const isSyncingTaskDetailRef = useRef(false);
   const isClosingTaskDetailRef = useRef(false);
+  const urlTaskIdRef = useRef<string | null>(null);
   const stateRef = useRef({
     searchText: '',
     pagination: {
@@ -766,7 +768,25 @@ const ProfessionalCollection: React.FC = () => {
         setExecutingTaskIds((prev) => prev.filter((id) => id !== record.id));
       }
     },
-    [collectApi, executingTaskIds, t]
+    [collectApi, executingTaskIds, fetchData, t]
+  );
+
+  const handleCollectNow = useCallback(
+    async (record: CollectTask) => {
+      if (executingTaskIds.includes(record.id)) {
+        return;
+      }
+      try {
+        setExecutingTaskIds((prev) => [...prev, record.id]);
+        await collectApi.collectNow(record.id.toString());
+        router.push(`/cmdb/assetManage/autoDiscovery/collection/run/${record.id}`);
+      } catch (error) {
+        console.error('Failed to collect now:', error);
+      } finally {
+        setExecutingTaskIds((prev) => prev.filter((id) => id !== record.id));
+      }
+    },
+    [collectApi, executingTaskIds, router]
   );
 
   const handleGoToCollectTool = useCallback(
@@ -918,12 +938,21 @@ const ProfessionalCollection: React.FC = () => {
     (record: CollectTask) => {
       const loadingExec = executingTaskIds.includes(record.id);
       const checking =
-        startingCheckIds.includes(record.id) || runningCheckIds.includes(record.id);
+        startingCheckIds.includes(record.id) ||
+        runningCheckIds.includes(record.id) ||
+        Boolean(record.access_check_running);
       const executing =
         record.exec_status === EXEC_STATUS.COLLECTING ||
         record.exec_status === EXEC_STATUS.WRITING ||
         loadingExec;
       const taskEnabled = record.enabled !== false;
+      const actions = collectionActions({
+        modelId: record.model_id,
+        taskType: record.task_type,
+        enabled: taskEnabled,
+        testing: checking,
+        collecting: Boolean(record.open_collect) || executing,
+      });
 
       return (
         <div className="flex items-center gap-2 whitespace-nowrap">
@@ -940,30 +969,41 @@ const ProfessionalCollection: React.FC = () => {
             requiredPermissions={['Execute']}
             instPermissions={record.permission}
           >
-            <Tooltip title={taskEnabled ? undefined : t('Collection.taskDisabled')}>
-              <span className="inline-flex">
-                <Button
-                  type="link"
-                  size="small"
-                  className="h-auto px-0"
-                  disabled={executing || !taskEnabled}
-                  loading={loadingExec}
-                  onClick={() => handleExecuteNow(record)}
-                >
-              {record.model_id === 'pc'
-                ? t(
-                  loadingExec
-                    ? 'Collection.PCTask.syncingLatestResult'
-                    : 'Collection.PCTask.syncLatestResult'
-                )
-                : t(
-                  loadingExec
-                    ? 'Collection.table.syncing'
-                    : 'Collection.table.sync'
+            <span className="inline-flex">
+                {actions.showCollectNow && record.model_id !== 'pc' ? (
+                  <Button
+                    type="link"
+                    size="small"
+                    className="h-auto px-0"
+                    disabled={!actions.collectNowEnabled}
+                    loading={loadingExec}
+                    onClick={() => handleCollectNow(record)}
+                  >
+                    {t('Collection.table.collectNow')}
+                  </Button>
+                ) : (
+                  <Tooltip title={taskEnabled ? undefined : t('Collection.taskDisabled')}>
+                    <span className="inline-flex">
+                      <Button
+                        type="link"
+                        size="small"
+                        className="h-auto px-0"
+                        disabled={executing || !taskEnabled}
+                        loading={loadingExec}
+                        onClick={() => handleExecuteNow(record)}
+                      >
+                        {record.model_id === 'pc'
+                          ? t(
+                            loadingExec
+                              ? 'Collection.PCTask.syncingLatestResult'
+                              : 'Collection.PCTask.syncLatestResult'
+                          )
+                          : t(loadingExec ? 'Collection.table.syncing' : 'Collection.table.sync')}
+                      </Button>
+                    </span>
+                  </Tooltip>
                 )}
-                </Button>
-              </span>
-            </Tooltip>
+            </span>
           </PermissionWrapper>
           {ACCESS_CHECK_MODEL_IDS.has(record.model_id) && (
             <PermissionWrapper
@@ -974,7 +1014,7 @@ const ProfessionalCollection: React.FC = () => {
                 type="link"
                 size="small"
                 className="h-auto px-0"
-                disabled={executing || checking}
+                disabled={!actions.testEnabled}
                 loading={checking}
                 onClick={() => handleAccessCheck(record)}
               >
@@ -1028,7 +1068,7 @@ const ProfessionalCollection: React.FC = () => {
         </div>
       );
     },
-    [executingTaskIds, handleExecuteNow, handleAccessCheck, runningCheckIds, startingCheckIds, t]
+    [executingTaskIds, handleCollectNow, handleExecuteNow, handleAccessCheck, runningCheckIds, startingCheckIds, t]
   );
 
   const enabledRender = useCallback(
@@ -1265,33 +1305,18 @@ const ProfessionalCollection: React.FC = () => {
   );
 
   const handleViewDetail = (record: CollectTask) => {
-    const nextTaskId = String(record.id);
-    const currentTaskId = searchParams.get('taskId');
-
     setCurrentTask(record);
     setDetailVisible(true);
-
-    if (currentTaskId === nextTaskId) {
-      return;
-    }
-
-    isSyncingTaskDetailRef.current = true;
-    syncUrlState(
-      {
-        categoryId: selectedCategoryRef.current.categoryId || 'all',
-        pluginId: stateRef.current.selectedPluginId || null,
-        taskId: nextTaskId,
-      },
-      'push'
-    );
+    void openTaskDetailById(String(record.id));
   };
 
   const handleCloseDetailDrawer = () => {
     isClosingTaskDetailRef.current = true;
-    isSyncingTaskDetailRef.current = false;
     setDetailVisible(false);
     setCurrentTask(null);
-    syncUrlState({ taskId: null }, 'replace');
+    if (searchParams.get('taskId')) {
+      syncUrlState({ taskId: null }, 'replace');
+    }
   };
 
   const getItems = (node: TreeNode) => {
@@ -1461,35 +1486,28 @@ const ProfessionalCollection: React.FC = () => {
   }, [taskScope, currentExecStatusUI]);
 
   useEffect(() => {
-    if (!categoryList.length) {
-      return;
-    }
-
     const taskId = searchParams.get('taskId');
+    const decision = resolveTaskDetailUrlEffect({
+      categoryReady: categoryList.length > 0,
+      urlTaskId: taskId,
+      previousUrlTaskId: urlTaskIdRef.current,
+      detailVisible,
+      currentTaskId: currentTask ? String(currentTask.id) : null,
+      closing: isClosingTaskDetailRef.current,
+    });
+    urlTaskIdRef.current = taskId;
 
     if (!taskId) {
       isClosingTaskDetailRef.current = false;
-      if (isSyncingTaskDetailRef.current) {
-        return;
-      }
-      if (detailVisible) {
-        setDetailVisible(false);
-        setCurrentTask(null);
-      }
+    }
+    if (decision.type === 'close') {
+      setDetailVisible(false);
+      setCurrentTask(null);
       return;
     }
-
-    if (isClosingTaskDetailRef.current) {
-      return;
+    if (decision.type === 'open') {
+      void openTaskDetailById(decision.taskId);
     }
-
-    isSyncingTaskDetailRef.current = false;
-
-    if (currentTask && String(currentTask.id) === taskId && detailVisible) {
-      return;
-    }
-
-    openTaskDetailById(taskId);
   }, [categoryList.length, currentTask, detailVisible, openTaskDetailById, searchParams]);
 
   return (
@@ -1594,9 +1612,9 @@ const ProfessionalCollection: React.FC = () => {
             )}
           </div>
         ) : (
-          <div className="flex min-h-[360px] min-w-0 flex-1 flex-col overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-[0_2px_12px_rgba(0,0,0,0.03),0_12px_24px_rgba(0,0,0,0.02)]">
-            <div className="flex items-center gap-2 border-b border-slate-100 bg-slate-50/50 px-5 py-3">
-              {taskScope === 'plugin' ? (
+          <div className="flex min-h-[360px] min-w-0 flex-1 flex-col overflow-hidden">
+            {taskScope === 'plugin' ? (
+              <div className="flex shrink-0 items-center gap-2 pb-2">
                 <Button
                   type="link"
                   size="small"
@@ -1606,13 +1624,20 @@ const ProfessionalCollection: React.FC = () => {
                 >
                   {t('Collection.catalog.backToPlugins')}
                 </Button>
-              ) : null}
-              <span className="text-[13px] font-semibold text-[var(--color-text-1)]">
-                {taskScope === 'plugin'
-                  ? (currentPlugin?.name || '')
-                  : t('Collection.catalog.allTasks')}
-              </span>
-              {taskScope === 'all' && currentExecStatusUI !== undefined && (
+                <span className="text-[13px] font-semibold text-[var(--color-text-1)]">
+                  {currentPlugin?.name || ''}
+                </span>
+                {currentPlugin?.desc ? (
+                  <span className="min-w-0 flex-1 truncate text-xs text-[var(--color-text-3)]">
+                    {currentPlugin.desc}
+                  </span>
+                ) : null}
+                <Button type="link" size="small" onClick={handleViewDoc}>
+                  {t('Collection.viewDoc')}
+                </Button>
+              </div>
+            ) : currentExecStatusUI !== undefined ? (
+              <div className="flex shrink-0 items-center pb-2">
                 <Tag
                   closable
                   color={
@@ -1626,20 +1651,10 @@ const ProfessionalCollection: React.FC = () => {
                 >
                   {syncStatusConfig[currentExecStatusUI]?.text || ''}
                 </Tag>
-              )}
-              {taskScope === 'plugin' && currentPlugin?.desc ? (
-                <span className="min-w-0 flex-1 truncate text-xs text-[var(--color-text-3)]">
-                  {currentPlugin.desc}
-                </span>
-              ) : null}
-              {taskScope === 'plugin' ? (
-                <Button type="link" size="small" onClick={handleViewDoc}>
-                  {t('Collection.viewDoc')}
-                </Button>
-              ) : null}
-            </div>
+              </div>
+            ) : null}
 
-            <div className="min-h-0 flex-1 overflow-hidden px-4 pb-1 pt-3">
+            <div className="min-h-0 flex-1 overflow-hidden">
               <div className={styles.collectionTaskTable}>
                 <CustomTable
                   loading={tableLoading}
@@ -1804,13 +1819,38 @@ const ProfessionalCollection: React.FC = () => {
       />
 
       <Drawer
-        title={t('Collection.taskDetail.title')}
+        title={<TaskDetailDrawerTitle task={currentTask} />}
         placement="right"
         width={750}
         onClose={handleCloseDetailDrawer}
         open={detailVisible}
+        extra={
+          currentTask ? (
+            <div className="flex items-center gap-2">
+              {!['k8s', 'k8s_cluster', 'pc'].includes(currentTask.model_id) &&
+                currentTask.task_type !== 'k8s' && (
+                <Button
+                  onClick={() => {
+                    handleCloseDetailDrawer();
+                    router.push(`/cmdb/assetManage/autoDiscovery/collection/run/${currentTask.id}`);
+                  }}
+                >
+                  {t('Collection.immediateRun.open')}
+                </Button>
+              )}
+              {!['k8s', 'k8s_cluster', 'config_file', 'network_config_file', 'pc'].includes(currentTask.model_id) && (
+                <Button
+                  type="primary"
+                  onClick={() => handleExecuteNow(currentTask)}
+                >
+                  {t('Collection.table.sync')}
+                </Button>
+              )}
+            </div>
+          ) : null
+        }
         footer={
-          <div className="flex justify-start">
+          <div className="flex justify-end">
             <Button onClick={handleCloseDetailDrawer}>
               {t('common.close')}
             </Button>

@@ -10,6 +10,7 @@ from contextlib import contextmanager
 import pytest
 
 from apps.cmdb.services.unique_rule import (
+    ModelUniqueRule,
     UniqueRulePayload,
     create_unique_rule,
     delete_unique_rule,
@@ -17,7 +18,6 @@ from apps.cmdb.services.unique_rule import (
     list_unique_rules,
     reorder_unique_rules,
     update_unique_rule,
-    ModelUniqueRule,
 )
 from apps.core.exceptions.base_app_exception import BaseAppException
 
@@ -26,7 +26,8 @@ MODULE = "apps.cmdb.services.unique_rule"
 
 def _model_info_with(rules_json: str, attrs: list):
     return {
-        "_id": 1, "model_id": "host",
+        "_id": 1,
+        "model_id": "host",
         "attrs": json.dumps(attrs),
         "unique_rules": rules_json,
     }
@@ -43,6 +44,7 @@ def patch_save(monkeypatch):
     """跳过 _save_unique_rules 的图库写入。"""
     monkeypatch.setattr(f"{MODULE}._save_unique_rules", lambda mid, rules: None)
     monkeypatch.setattr(f"{MODULE}._query_model_instances", lambda mid: [])
+    monkeypatch.setattr(f"{MODULE}._iter_model_instances", lambda mid, fields: iter(()))
 
 
 # --------------------------------------------------------------------------
@@ -56,9 +58,7 @@ def test_create_unique_rule_ok(monkeypatch, patch_save):
         "apps.cmdb.services.unique_rule.search_model_info",
         lambda mid: _model_info_with("[]", _BASIC_ATTRS),
     )
-    out = create_unique_rule(
-        "host", UniqueRulePayload(field_ids=["ip"]), "admin"
-    )
+    out = create_unique_rule("host", UniqueRulePayload(field_ids=["ip"]), "admin")
     # list_unique_rules 重新读取 model_info → 仍是 "[]"，所以返回空列表
     assert out == []
 
@@ -70,9 +70,7 @@ def test_create_unique_rule_invalid(monkeypatch, patch_save):
         lambda mid: _model_info_with("[]", _BASIC_ATTRS),
     )
     with pytest.raises(BaseAppException):
-        create_unique_rule(
-            "host", UniqueRulePayload(field_ids=["inst_name"]), "admin"  # 禁用字段
-        )
+        create_unique_rule("host", UniqueRulePayload(field_ids=["inst_name"]), "admin")  # 禁用字段
 
 
 # --------------------------------------------------------------------------
@@ -87,9 +85,7 @@ def test_update_unique_rule_not_found(monkeypatch, patch_save):
         lambda mid: _model_info_with("[]", _BASIC_ATTRS),
     )
     with pytest.raises(BaseAppException):
-        update_unique_rule(
-            "host", "r_absent", UniqueRulePayload(field_ids=["ip"]), "admin"
-        )
+        update_unique_rule("host", "r_absent", UniqueRulePayload(field_ids=["ip"]), "admin")
 
 
 @pytest.mark.django_db
@@ -100,8 +96,7 @@ def test_update_unique_rule_ok(monkeypatch, patch_save):
         lambda mid: _model_info_with(rules_json, _BASIC_ATTRS),
     )
     save_calls = []
-    monkeypatch.setattr(MODULE + "._save_unique_rules",
-                        lambda mid, rules: save_calls.append((mid, [list(r.field_ids) for r in rules])))
+    monkeypatch.setattr(MODULE + "._save_unique_rules", lambda mid, rules: save_calls.append((mid, [list(r.field_ids) for r in rules])))
     update_unique_rule("host", "r1", UniqueRulePayload(field_ids=["name"]), "admin")
     assert save_calls and save_calls[0][1] == [["name"]]
 
@@ -129,8 +124,7 @@ def test_delete_unique_rule_ok(monkeypatch, patch_save):
         lambda mid: _model_info_with(rules_json, _BASIC_ATTRS),
     )
     save_calls = []
-    monkeypatch.setattr(MODULE + "._save_unique_rules",
-                        lambda mid, rules: save_calls.append((mid, [list(r.field_ids) for r in rules])))
+    monkeypatch.setattr(MODULE + "._save_unique_rules", lambda mid, rules: save_calls.append((mid, [list(r.field_ids) for r in rules])))
     delete_unique_rule("host", "r1", "admin")
     # 删除规则后 _save_unique_rules 应被调用并传入空列表
     assert save_calls and save_calls[0][1] == []
@@ -322,9 +316,7 @@ def _install_unique_rule_lock_harness(monkeypatch, harness):
         }
 
     def save_unique_rules(model_id, rules):
-        harness.rules[model_id] = [
-            _stored_rule(rule.rule_id, rule.order, rule.field_ids) for rule in rules
-        ]
+        harness.rules[model_id] = [_stored_rule(rule.rule_id, rule.order, rule.field_ids) for rule in rules]
 
     monkeypatch.setattr(f"{MODULE}.search_model_info", search_model_info)
     monkeypatch.setattr(f"{MODULE}._save_unique_rules", save_unique_rules)

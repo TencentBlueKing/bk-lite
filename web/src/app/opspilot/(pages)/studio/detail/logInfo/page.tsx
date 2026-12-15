@@ -792,7 +792,7 @@ const StudioLogsPage: React.FC = () => {
                   showQuickJumper: true,
                   onChange: handleTableChange,
                 }}
-                scroll={{ y: 'calc(100vh - 370px)' }}
+                scroll={{ y: 'calc(100vh - 351px)' }}
                 onChange={(pagination, filters) => {
                   handleChannelFilterChange(filters.channel as string[]);
                 }}

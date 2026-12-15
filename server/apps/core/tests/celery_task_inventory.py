@@ -18,6 +18,23 @@ def collect_tasks():
             for target in node.targets
             if isinstance(target, ast.Name)
         }
+        for node in tree.body:
+            if not isinstance(node, ast.ImportFrom) or not node.module or not node.module.startswith("apps."):
+                continue
+            imported_source = apps.parent / (node.module.replace(".", "/") + ".py")
+            if not imported_source.is_file():
+                continue
+            imported_tree = ast.parse(imported_source.read_text())
+            imported_constants = {
+                target.id: assignment.value.value
+                for assignment in imported_tree.body
+                if isinstance(assignment, ast.Assign) and isinstance(assignment.value, ast.Constant)
+                for target in assignment.targets
+                if isinstance(target, ast.Name)
+            }
+            for alias in node.names:
+                if alias.name in imported_constants:
+                    constants[alias.asname or alias.name] = imported_constants[alias.name]
         for node in ast.walk(tree):
             if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 continue

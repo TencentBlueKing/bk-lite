@@ -1,7 +1,7 @@
 "use client";
 import React, { useState, useEffect } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
-import { Input, message, Button, Spin, Popconfirm, Tag, Tooltip } from "antd";
+import { Input, message, Button, Popconfirm, Tag, Tooltip } from "antd";
 import { ArrowLeftOutlined } from "@ant-design/icons";
 import { ColumnsType } from "antd/es/table";
 import { useTranslation } from "@/utils/i18n";
@@ -11,12 +11,13 @@ import { ChannelType } from "@/app/system-manager/types/channel";
 import { useChannelApi } from "@/app/system-manager/api/channel";
 import PermissionWrapper from "@/components/permission";
 
-const WEBHOOK_SUB_TYPES: ChannelType[] = ['enterprise_wechat_bot', 'feishu_bot', 'dingtalk_bot', 'custom_webhook'];
+const WEBHOOK_SUB_TYPES: ChannelType[] = ['enterprise_wechat_bot', 'feishu_bot', 'dingtalk_bot', 'teams_bot', 'custom_webhook'];
 
 const SUB_TYPE_LABEL_KEYS: Record<string, string> = {
   enterprise_wechat_bot: 'system.channel.settings.subTypeEnterpriseWechat',
   feishu_bot: 'system.channel.settings.subTypeFeishu',
   dingtalk_bot: 'system.channel.settings.subTypeDingtalk',
+  teams_bot: 'system.channel.settings.subTypeTeams',
   custom_webhook: 'system.channel.settings.subTypeCustom',
 };
 
@@ -225,8 +226,8 @@ const ChannelSettingsPage: React.FC = () => {
   };
 
   return (
-    <div>
-      <div className="w-full mb-4 flex justify-between items-center">
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="mb-4 flex w-full shrink-0 items-center justify-between">
         <div className="flex items-center">
           <Button 
             color="default" variant="link"
@@ -257,9 +258,9 @@ const ChannelSettingsPage: React.FC = () => {
           onSuccess={onSuccessChannelModal}
         />
       </div>
-      <Spin spinning={loading}>
+      <div className="min-h-0 flex-1 overflow-hidden">
         <CustomTable
-          scroll={{ y: "calc(100vh - 405px)" }}
+          loading={loading}
           pagination={{
             pageSize,
             current: currentPage,
@@ -270,7 +271,7 @@ const ChannelSettingsPage: React.FC = () => {
           columns={columns}
           dataSource={tableData}
         />
-      </Spin>
+      </div>
     </div>
   );
 };

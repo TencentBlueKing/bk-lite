@@ -138,7 +138,7 @@ const UserSyncRecordsDrawer: React.FC<UserSyncRecordsDrawerProps> = ({
       </div>
       <CustomTable
         rowKey="id"
-        scroll={{ x: '100%', y: 'calc(100vh - 280px)' }}
+        scroll={{ x: '100%', y: 'calc(100vh - 261px)' }}
         dataSource={records}
         columns={columns}
         loading={loading}

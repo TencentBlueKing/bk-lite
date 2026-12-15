@@ -100,7 +100,7 @@ def test_global_cache_miss_builds_one_snapshot_without_warming_model_attrs(monke
     graph = GraphStub(models)
     monkeypatch.setattr(cache_mod, "GraphClient", lambda: graph)
 
-    assert ExcludeFieldsCache.get_exclude_fields() == ["manager", "organization"]
+    assert ExcludeFieldsCache.get_exclude_fields() == ["host|manager", "host|organization"]
     assert ExcludeFieldsCache.get_model_fields_mapping() == {"host": {"organization": ["organization"], "user": ["manager"]}}
     assert len(graph.calls) == 1
     assert not any(key.startswith(ExcludeFieldsCache.MODEL_ATTRS_KEY_PREFIX) for key in memory_cache.values)
@@ -133,7 +133,7 @@ def test_cache_write_failure_returns_fresh_global_data(monkeypatch, memory_cache
     monkeypatch.setattr(cache_mod, "GraphClient", lambda: GraphStub(models))
     memory_cache.fail_set = True
 
-    assert ExcludeFieldsCache.get_exclude_fields() == ["org"]
+    assert ExcludeFieldsCache.get_exclude_fields() == ["host|org"]
 
 
 def test_cache_read_failure_falls_back_to_model_source(monkeypatch, memory_cache):

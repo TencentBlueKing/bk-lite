@@ -121,7 +121,7 @@ error:
   no_group_id: No Group ID
   no_view_permission: User does not have permission to view this instance
   model_in_use: Cannot delete because it is still in use by {count} knowledge graph(s).
-  vendor_in_use: Cannot delete because it is still in use by {count} model(s).
+  vendor_model_delete_denied: You do not have permission to delete some models under this provider.
   delete_failed: delete failed
   knowledge_graph_not_completed: Knowledge graph is not completed
   llm_model_name_exists: A LLM Model with the same name already exists in group {validate_msg}.
@@ -133,6 +133,7 @@ error:
   file_import_failed: Failed to import file.
   bot_quota_exceeded: Bot count exceeds quota limit.
   bot_node_id_required: Bot ID and Node ID are required.
+  invalid_is_test: is_test must be true or false
   update_failed: update failed
   bot_not_online: No bot online
   knowledge_graph_training: Knowledge graph is training, cannot delete
@@ -208,6 +209,7 @@ error:
   knowledge_base_build_running_wait: A build is still running for this knowledge base. Wait for it to finish before continuing.
   knowledge_base_build_running_retry: A build is still running for this knowledge base. Wait for it to finish before retrying.
   builtin_skill_package_not_deletable: Built-in skill packages cannot be deleted
+  builtin_tool_not_deletable: Built-in tools cannot be deleted
   system_tags_not_removable: System tags cannot be removed
   skill_package_zip_required: Upload a skill package ZIP file
   skill_package_must_be_zip: The skill package must be a ZIP file
@@ -281,10 +283,12 @@ tools:
   mlops:
     name: MLOps
     description: |
-      Call a bound MLOps time series forecast serving. The model queries monitor data or uses a pasted series, then asks the forecast service instead of extrapolating by itself.
+      Call a bound MLOps time series forecast serving, or cluster logs with a bound log clustering release. The model does not extrapolate and does not pick an unbound serving.
     tools:
       mlops_predict_timeseries:
         description: Forecast a bound serving over a future horizon. summary compares many series; trend returns points for one series.
+      mlops_predict_log_clustering:
+        description: Cluster logs with a bound log clustering release. A txt attachment is read first, otherwise the user's own text, otherwise the log center when the log tool is selected.
   job_mgmt:
     name: Job management
     description: |
@@ -388,9 +392,11 @@ tools:
       Search operations analytics data sources with the current user's identity, and apply a validated proposal to the current dashboard.
     tools:
       search_data_sources:
-        description: Search data sources the current organization can use to build an operations analytics dashboard. candidates[].id is the only legal dataSource, and fields[].name is the only legal field name. Do not invent either. Use fields[].title for the widget title and fields[].description for the caption. chart_type lists the charts that source allows. Mix the types the catalog actually supports instead of making every widget single. Use at most two single or gauge widgets from an overview source; use pie, topN, line, or table from other sources for the rest. The next step must call prepare_dashboard_proposal. Do not reply with text only, and do not ask the user to add widgets by hand.
+        description: Search data sources the current organization can use to build an operations analytics dashboard. candidates[].id is the only legal dataSource, and fields[].name is the only legal field name. Do not invent either. Use fields[].title for the widget title and fields[].description for the caption. chart_type lists the charts that source allows. Mix the types the catalog actually supports instead of making every widget single. Use at most two single or gauge widgets from an overview source; use pie, topN, line, or table from other sources for the rest. Do not call resolve_dashboard_data_origin for a vague request that names no address, SQL, interface, or full source name. When candidates exist, call prepare_dashboard_proposal. When none are usable, say so and ask whether to add one. Call resolve_dashboard_data_origin only after the user gives an address, SQL, or interface. When the user named a source and several match, list the names and queries and wait. Do not write the canvas before the user chooses. Do not reply with text only, and do not ask the user to add widgets by hand.
       prepare_dashboard_proposal:
         description: Validate an operations analytics dashboard proposal and apply it to the current canvas. Do not call it again after it succeeds. proposal.schemaVersion must be "1.0". layout is a flat widget array; do not use row or children. dataSource must be a numeric id returned by search_data_sources, and fields must be names from that source. chartType must belong to that source's chart_type. single and gauge selectedFields must contain one field. pie uses dimensionField and valueField. The canvas has 12 columns, and widths on one row must sum to at most 12. dashboard_id is current. When the user asks to build a dashboard, this tool must be called; a text-only plan is not enough.
+      resolve_dashboard_data_origin:
+        description: Decide where a dashboard widget's data comes from. Reuse an existing data source when it can express the request. Do not call this tool for a vague build that has no locating facts, and do not ask for a source type. When the user gave an address, SQL, or interface and the current organization has no match, ask whether to add one before asking to save. Confirmation does not replace that question. Ask only for missing required fields, and do not default the port. Do not create a namespace or modify a builtin data source.
   attachment_file:
     name: Workflow Attachment File
     description: |
@@ -401,10 +407,10 @@ tools:
   conversation_skill_package:
     name: Generate Skill Package
     description: |
-      Draft a skill package from the current conversation. Only a confirm click writes it. Do not call this tool unless the user explicitly asked.
+      Turn the conversation or a public GitHub repository into an executable skill package.
     tools:
       prepare_conversation_skill_package:
-        description: Draft a skill package from the current conversation and send a confirm card.
+        description: Turn the conversation or a public GitHub repository into an executable skill package.
   kubernetes:
     name: Kubernetes Tools
     description: |
@@ -944,36 +950,22 @@ tools:
   python:
     name: Python Executor
     description: |
-      Python Tool Module
-
-      This module contains all Python-related tool functions:
-      - executor: Python code execution tool
-
-      **Key Features:**
-      - Safely execute Python code
-      - Support data processing and computation
-      - Return execution results
-
-      **Tool List:**
-      - python_execute_direct: Directly execute Python code
+      Process workspace files, attachments, and tool results for this run in a Server subprocess.
+      Supports parsing, aggregation, and file generation. Read complete tool results using the relative path large_tool_results/<filename>.
+      Code runs with the Server OS identity and has no host isolation. Use authorized job tools for target host or container node operations.
     tools:
       python_execute_direct:
-        description: Execute Python in a local Server subprocess with libraries, network access, and workspace file access
+        description: Process workspace files and tool results with Python. Use authorized job tools for target host or container node operations.
   shell:
     name: Shell Executor
     description: |
-      Shell Tool Module
-
-      Execute commands in the local Server task workspace, sharing the task working directory with Python and skill execute.
-      Supports curl, pipes, redirects, and scripts. Commands run sequentially in one shell.
+      Process workspace files and tool results for this run in a Server subprocess, sharing the workspace with Python and skill execute.
+      Read complete tool results using the relative path large_tool_results/<filename>. Commands run sequentially in one shell.
       The batch has a 120-second timeout and a 64 KiB combined output limit; interactive input is unsupported.
-      Code runs with the Server OS identity and has no host isolation. Use SSH or K8s tools for target hosts.
-
-      **Tool List:**
-      - shell_execute: Execute shell command list, execute in order and return results
+      Commands run with the Server OS identity and have no host isolation. Use authorized job tools for target host or container node operations.
     tools:
       shell_execute:
-        description: Execute shell commands sequentially in the local Server task workspace, sharing the task working directory; return combined output with the exit code on failure
+        description: Process workspace files and tool results with Shell. Use authorized job tools for target host or container node operations.
   browser_use:
     name: Browser Automation
     description: |

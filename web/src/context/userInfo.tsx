@@ -4,6 +4,7 @@ import { Group, UserInfoContextType } from '@/types/index'
 import { convertTreeDataToGroupOptions } from '@/utils/index'
 import Cookies from 'js-cookie';
 import { useSession } from 'next-auth/react';
+import { usePathname } from 'next/navigation';
 import { useAuth } from '@/context/auth';
 import {
   clearUserTeamPreference,
@@ -12,10 +13,29 @@ import {
   persistUserTeamPreference,
   resolveInitialGroup,
 } from '@/utils/userTeamPreference';
+import { hasModulePrivilege } from '@/app/system-manager/utils/moduleRoles';
+import { bindConsoleActivity, createConsoleIdleClock } from '@/utils/consoleIdleClock';
+
+const INCLUDE_CHILDREN_COOKIE = 'include_children';
+const STABLE_SCOPE_KEY = 'stable';
 
 export const UserInfoContext = createContext<UserInfoContextType | undefined>(undefined);
 
 // Filter out groups with name "OpsPilotGuest" (recursive processing for tree structure)
+const flattenSubGroups = (nodes: Group[] = []): Group[] => {
+  const flat: Group[] = [];
+  const walk = (list: Group[]) => {
+    list.forEach((node) => {
+      flat.push(node);
+      if (node.subGroups?.length) {
+        walk(node.subGroups);
+      }
+    });
+  };
+  walk(nodes);
+  return flat;
+};
+
 const filterOpsPilotGuest = (groups: Group[]): Group[] => {
   return groups
     .filter(group => group.name !== 'OpsPilotGuest')
@@ -25,10 +45,17 @@ const filterOpsPilotGuest = (groups: Group[]): Group[] => {
     }));
 };
 
+const readIdleDeadline = (value: unknown) => (
+  typeof value === 'number' && Number.isFinite(value) ? value : null
+);
+
 export const UserInfoProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { get } = useApiClient();
+  const { get, post } = useApiClient();
+  const pathname = usePathname();
   const { data: session, status } = useSession();
-  const { isCheckingAuth } = useAuth(); // 添加 auth context
+  const { isCheckingAuth, token } = useAuth();
+  const pathnameRef = useRef(pathname);
+  pathnameRef.current = pathname;
   const sessionUser = session?.user as any;
   const sessionUserIdentity = status === 'authenticated' && sessionUser?.id
     ? String(sessionUser.id)
@@ -46,10 +73,17 @@ export const UserInfoProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [groups, setGroups] = useState<Group[]>([]);
   const [flatGroups, setFlatGroups] = useState<Group[]>([]);
   const [groupTree, setGroupTree] = useState<Group[]>([]);
+  const [moduleGroupTree, setModuleGroupTree] = useState<Group[]>([]);
   const [isSuperUser, setIsSuperUser] = useState<boolean>(true);
   const [isFirstLogin, setIsFirstLogin] = useState<boolean>(false);
   const [loadedSessionIdentity, setLoadedSessionIdentity] = useState<string>('');
+  const [idleDeadline, setIdleDeadline] = useState<number | null>(null);
+  const [includeChildren, setIncludeChildrenState] = useState(false);
+  const [scopeKey, setScopeKey] = useState(STABLE_SCOPE_KEY);
   const requestVersionRef = useRef(0);
+  const scopeKeyRef = useRef(STABLE_SCOPE_KEY);
+  const pendingScopeKeyRef = useRef<string | null>(null);
+  const pathRef = useRef(pathname);
   const activeSessionIdentityRef = useRef(sessionUserIdentity);
   activeSessionIdentityRef.current = sessionUserIdentity;
 
@@ -69,18 +103,20 @@ export const UserInfoProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         return;
       }
 
-      const { group_list: groupList, group_tree: groupTreeData, roles, is_superuser, is_auditor, is_first_login, user_id, display_name, username } = data;
+      const { group_list: groupList, group_tree: groupTreeData, module_group_tree: moduleGroupTreeData, roles, is_superuser, is_auditor, is_first_login, user_id, display_name, username } = data;
       const currentUserId = String(user_id || expectedSessionIdentity);
       setGroups(groupList || []);
       const shouldSkipFilter = username === 'kayla';
       const unrestricted = !!is_superuser || !!is_auditor;
       setGroupTree(unrestricted || shouldSkipFilter ? (groupTreeData || []) : filterOpsPilotGuest(groupTreeData || []));
+      setModuleGroupTree(moduleGroupTreeData || []);
       setRoles(roles || []);
       setIsSuperUser(!!is_superuser);
       setIsFirstLogin(!!is_first_login);
       setUserId(currentUserId);
       setUsername(username || sessionUsername || 'admin');
       setDisplayName(display_name || sessionUsername || 'User');
+      setIdleDeadline(readIdleDeadline(data.idle_deadline));
 
       if (groupList?.length) {
         const flattenedGroups = convertTreeDataToGroupOptions(groupList);
@@ -89,8 +125,18 @@ export const UserInfoProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         const filteredGroups = unrestricted || shouldSkipFilter
           ? [...flattenedGroups]
           : flattenedGroups.filter((group: Group) => group.name !== 'OpsPilotGuest');
+        const selectableGroups = [...flattenedGroups];
+        const seenGroupIds = new Set(flattenedGroups.map((group) => String(group.id)));
+        if (hasModulePrivilege(roles, pathnameRef.current)) {
+          flattenSubGroups(moduleGroupTreeData || []).forEach((group) => {
+            const id = String(group.id);
+            if (seenGroupIds.has(id)) return;
+            seenGroupIds.add(id);
+            selectableGroups.push(group);
+          });
+        }
         const initialGroup = resolveInitialGroup({
-          groups: flattenedGroups,
+          groups: selectableGroups,
           defaultGroup: filteredGroups[0],
           rememberedGroupId: Cookies.get(CURRENT_TEAM_COOKIE),
           rememberedOwnerId: Cookies.get(CURRENT_TEAM_OWNER_COOKIE),
@@ -123,6 +169,10 @@ export const UserInfoProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   }, [get, sessionUsername]);
 
   useEffect(() => {
+    setIncludeChildrenState(Cookies.get(INCLUDE_CHILDREN_COOKIE) === '1');
+  }, []);
+
+  useEffect(() => {
     // 如果还在检查认证状态，不要进行API调用
     if (isCheckingAuth) {
       return;
@@ -133,11 +183,13 @@ export const UserInfoProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       setGroups([]);
       setFlatGroups([]);
       setGroupTree([]);
+      setModuleGroupTree([]);
       setRoles([]);
       setUserId('');
       setUsername('');
       setDisplayName('');
       setLoadedSessionIdentity('');
+      setIdleDeadline(null);
       void fetchLoginInfo(sessionUserIdentity);
       return;
     }
@@ -145,13 +197,79 @@ export const UserInfoProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     requestVersionRef.current += 1;
     setSelectedGroupState(null);
     setLoadedSessionIdentity('');
+    setIdleDeadline(null);
     setLoading(status === 'loading');
   }, [fetchLoginInfo, isCheckingAuth, sessionUserIdentity, status]);
+
+  // 同一用户重新登录不改变 sessionUserIdentity。凭证换了必须重开已经停止的空闲时钟。
+  useEffect(() => {
+    if (!sessionUserIdentity || idleDeadline == null || !post) {
+      return;
+    }
+    const clock = createConsoleIdleClock({
+      now: () => Date.now(),
+      schedule: (delayMs, run) => {
+        const timer = window.setTimeout(run, delayMs);
+        return () => window.clearTimeout(timer);
+      },
+      sendHeartbeat: async () => {
+        const data = await post('/core/api/login_session_heartbeat/', {});
+        return readIdleDeadline(data?.idle_deadline);
+      },
+      readDeadline: async () => {
+        const data = await get('/core/api/login_info/');
+        return readIdleDeadline(data?.idle_deadline);
+      },
+      listenWake: (wake) => {
+        const onVisible = () => {
+          if (document.visibilityState === 'visible') {
+            wake();
+          }
+        };
+        document.addEventListener('visibilitychange', onVisible);
+        return () => document.removeEventListener('visibilitychange', onVisible);
+      },
+    });
+    clock.start(idleDeadline);
+    const unbind = bindConsoleActivity(() => clock.noteActivity());
+    return () => {
+      unbind();
+      clock.stop();
+    };
+  }, [get, idleDeadline, post, sessionUserIdentity, token]);
 
   const setSelectedGroup = (group: Group) => {
     setSelectedGroupState(group);
     persistUserTeamPreference(group.id, userId || sessionUserIdentity);
   };
+
+  const setIncludeChildren = useCallback((checked: boolean) => {
+    setIncludeChildrenState(checked);
+    Cookies.set(INCLUDE_CHILDREN_COOKIE, checked ? '1' : '0', { expires: 365 });
+  }, []);
+
+  if (pathRef.current !== pathname) {
+    pathRef.current = pathname;
+    const pendingScopeKey = pendingScopeKeyRef.current;
+    if (pendingScopeKey) {
+      pendingScopeKeyRef.current = null;
+      scopeKeyRef.current = pendingScopeKey;
+      setScopeKey(pendingScopeKey);
+    }
+  }
+
+  const beginOrgSwitch = useCallback((nextScopeKey: string, deferKey = false) => {
+    if (scopeKeyRef.current === nextScopeKey && !pendingScopeKeyRef.current) {
+      return;
+    }
+    scopeKeyRef.current = nextScopeKey;
+    if (deferKey) {
+      pendingScopeKeyRef.current = nextScopeKey;
+    } else {
+      pendingScopeKeyRef.current = null;
+      setScopeKey(nextScopeKey);
+    }
+  }, []);
 
   const refreshUserInfo = async () => {
     if (sessionUserIdentity) {
@@ -167,7 +285,7 @@ export const UserInfoProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   );
 
   return (
-    <UserInfoContext.Provider value={{ loading: loading || isSessionIdentityChanging, roles, groups, groupTree, selectedGroup: hasCurrentSessionData ? selectedGroup : null, flatGroups, isSuperUser, isFirstLogin, userId, username, displayName, setSelectedGroup, refreshUserInfo }}>
+    <UserInfoContext.Provider value={{ loading: loading || isSessionIdentityChanging, roles, groups, groupTree, moduleGroupTree, selectedGroup: hasCurrentSessionData ? selectedGroup : null, flatGroups, isSuperUser, isFirstLogin, userId, username, displayName, setSelectedGroup, refreshUserInfo, includeChildren, setIncludeChildren, scopeKey, beginOrgSwitch }}>
       {children}
     </UserInfoContext.Provider>
   );

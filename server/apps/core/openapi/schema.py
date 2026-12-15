@@ -1,5 +1,6 @@
 """OpenAPI 暴露 Serializer 的 Draft 7 JSON Schema 投影。"""
 
+import copy
 import json
 
 from django.core.validators import RegexValidator
@@ -102,8 +103,12 @@ def _field_to_schema(field, path: str, *, allow_additional_properties: bool) -> 
             ),
         }
     elif isinstance(field, serializers.JSONField):
-        # JSONField 接受任意 JSON 值，空 schema 比伪造 object 字段更忠实。
-        schema = {} if field.allow_null else {"not": {"type": "null"}}
+        # 校验仍接受任意 JSON。published_schema 只写进对外文档，不收紧请求校验。
+        published = getattr(field, "published_schema", None)
+        if published is not None:
+            schema = copy.deepcopy(published)
+        else:
+            schema = {} if field.allow_null else {"not": {"type": "null"}}
     elif isinstance(field, serializers.ChoiceField):
         choices = list(field.choices)
         schema = {"enum": choices}
@@ -141,6 +146,8 @@ def _field_to_schema(field, path: str, *, allow_additional_properties: bool) -> 
 
     _apply_nullable(schema, field)
     _apply_default(schema, field)
+    _apply_description(schema, field)
+    _apply_examples(schema, field)
     return schema
 
 
@@ -206,6 +213,19 @@ def _apply_nullable(schema, field):
     enum = schema.get("enum")
     if enum is not None and None not in enum:
         enum.append(None)
+
+
+def _apply_description(schema, field):
+    text = getattr(field, "help_text", None)
+    if isinstance(text, str) and text.strip():
+        schema["description"] = text.strip()
+
+
+def _apply_examples(schema, field):
+    examples = getattr(type(field), "published_examples", None)
+    if not examples or not isinstance(field, serializers.BaseSerializer):
+        return
+    schema["examples"] = copy.deepcopy(list(examples))
 
 
 def _apply_default(schema, field):

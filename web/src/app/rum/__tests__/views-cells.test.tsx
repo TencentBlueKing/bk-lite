@@ -46,9 +46,15 @@ describe('rum views cells', () => {
     expect(screen.getByText('—')).toBeTruthy();
   });
 
+  it('DistributionBar keeps missing out of the percentage', () => {
+    render(<DistributionBar dist={{ good: 0, needsImprove: 0, poor: 0, missing: 4 }} />);
+    expect(screen.getByText('—')).toBeTruthy();
+    expect(screen.queryByText('0%')).toBeNull();
+  });
+
   it('DistributionBar shows good percentage', () => {
     render(<DistributionBar dist={{ good: 75, needsImprove: 15, poor: 5, missing: 5 }} />);
-    expect(screen.getByText('75%')).toBeTruthy();
+    expect(screen.getByText('79%')).toBeTruthy();
   });
 
   it('DeviceMixCell computes mobile/desktop percentages', () => {

@@ -65,6 +65,10 @@ export interface RequestConfig extends AxiosRequestConfig {
   blobMeta?: boolean;
   /** Skip the site-wide monitor query slot (internal retry / non-query calls). */
   skipMetricRequestSlot?: boolean;
+  /** How long this call may keep a site slot. Default remains 60 seconds. */
+  metricSlotHoldTimeoutMs?: number;
+  /** Fires when that hold ends while the request is still out. Caller aborts. */
+  onMetricSlotHoldTimeout?: () => void;
 }
 
 const metricSlotReleases = new WeakMap<object, () => void>();
@@ -118,9 +122,33 @@ const handleResponse = (response: AxiosResponse) => {
   return data;
 };
 
+/**
+ * Next.js redirects `/foo/` → `/foo` with 308 before the BFF route runs.
+ * `api/proxy/[...path]` adds Django's trailing slash when it forwards.
+ * The browser URL must not end with `/`, or the redirect becomes a second request.
+ */
+export function stripBrowserTrailingSlash(url: string): string {
+  if (!url || /^[a-z][a-z\d+\-.]*:\/\//i.test(url)) {
+    return url;
+  }
+  const hashIndex = url.indexOf('#');
+  const hash = hashIndex >= 0 ? url.slice(hashIndex) : '';
+  const withoutHash = hashIndex >= 0 ? url.slice(0, hashIndex) : url;
+  const queryIndex = withoutHash.indexOf('?');
+  const query = queryIndex >= 0 ? withoutHash.slice(queryIndex) : '';
+  const path = queryIndex >= 0 ? withoutHash.slice(0, queryIndex) : withoutHash;
+  if (path.length <= 1 || !path.endsWith('/')) {
+    return url;
+  }
+  return `${path.replace(/\/+$/, '')}${query}${hash}`;
+}
+
 // Register interceptors once at module level
 apiClient.interceptors.request.use(
   async (config: InternalAxiosRequestConfig) => {
+    if (typeof config.url === 'string') {
+      config.url = stripBrowserTrailingSlash(config.url);
+    }
     if (isScreenDisplayRequest(config.url)) {
       config.withCredentials = true;
       config.headers.delete('Authorization');
@@ -159,7 +187,13 @@ apiClient.interceptors.request.use(
       !requestConfig.skipMetricRequestSlot &&
       shouldLimitMonitorQueryUrl(config.url)
     ) {
-      const release = await acquireMetricRequestSlot({ signal: config.signal });
+      const release = await acquireMetricRequestSlot({
+        signal: config.signal,
+        holdTimeoutMs: requestConfig.metricSlotHoldTimeoutMs,
+        onHoldTimeout: () => {
+          requestConfig.onMetricSlotHoldTimeout?.();
+        },
+      });
       metricSlotReleases.set(config, release);
     }
     return prepareGmAxiosRequest(config);

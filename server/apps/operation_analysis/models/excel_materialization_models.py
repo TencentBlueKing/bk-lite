@@ -63,6 +63,8 @@ class ExcelMaterializationSlot(TimeInfo):
     transform_enabled = models.BooleanField(default=False, verbose_name="是否启用转换")
     script_snapshot = models.TextField(blank=True, default="", verbose_name="脚本快照")
     script_hash = models.CharField(max_length=64, blank=True, default="", verbose_name="脚本哈希")
+    query_snapshot = models.TextField(blank=True, default="", verbose_name="查询快照")
+    query_hash = models.CharField(max_length=64, blank=True, default="", verbose_name="查询哈希")
 
     row_count = models.PositiveIntegerField(default=0, verbose_name="行数")
     field_schema = JSONField(default=list, blank=True, verbose_name="字段定义")
@@ -85,11 +87,7 @@ class ExcelMaterializationSlot(TimeInfo):
 def delete_excel_slot_files_after_commit(sender, instance, **kwargs):
     """DB 删除提交后再删对象，避免事务回滚留下断裂引用。"""
     slot_id = instance.pk
-    files = [
-        (field.storage, field.name)
-        for field in (instance.source_file, instance.result_file)
-        if field and field.name
-    ]
+    files = [(field.storage, field.name) for field in (instance.source_file, instance.result_file) if field and field.name]
 
     def _delete_files():
         for storage, name in files:

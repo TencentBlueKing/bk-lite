@@ -113,6 +113,7 @@ class TestScriptCrud:
         s.refresh_from_db()
         assert s.name == "s1-edit"
 
+    @pytest.mark.django_db(transaction=True)
     @pytest.mark.parametrize("next_team", ([2], [1, 2]))
     def test_update_rejects_transfer_or_add_to_organization_with_same_name(self, su_client, next_team):
         moving = Script.objects.create(name="巡检模板", content="echo moving", script_type="shell", team=[1])
@@ -129,6 +130,7 @@ class TestScriptCrud:
         moving.refresh_from_db()
         assert moving.team == [1]
 
+    @pytest.mark.django_db(transaction=True)
     def test_update_rejects_rename_to_same_name_in_current_organization(self, su_client):
         current = Script.objects.create(name="原脚本", content="echo current", script_type="shell", team=[1])
         Script.objects.create(name="巡检模板", content="echo existing", script_type="shell", team=[1])
@@ -194,13 +196,14 @@ class TestScriptCrud:
         assert delete_resp.status_code in (200, 204)
         assert not Script.objects.filter(id=script.id).exists()
 
-    def test_export_returns_zip_and_strips_encrypted_defaults(self, su_client):
+    def test_export_returns_zip_and_strips_encrypted_defaults(self, su_client, mocker):
         from apps.job_mgmt.services.param_crypto import ParamCrypto
 
         params = [{"name": "pwd", "default": "secret", "is_encrypted": True}]
         ParamCrypto.encrypt_param_defaults(params)
         s = Script.objects.create(name="exp", content="echo hi", script_type="shell", params=params, team=[1])
 
+        mocker.patch("apps.core.utils.viewset_utils.get_permission_rules", return_value={"team": [1], "instance": []})
         resp = su_client.post(f"{URL}export/", {"ids": [s.id]}, format="json")
         assert resp.status_code == 200
         assert resp["Content-Type"] == "application/zip"

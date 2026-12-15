@@ -307,5 +307,5 @@ Celery soft time limit 45s
 
 - [完整需求与前后端规格](../../../docs/superpowers/specs/2026-07-21-incident-feishu-im-group-design.md)
 - [TDD 实施计划](../../../docs/superpowers/plans/2026-07-21-incident-feishu-im-group.md)
-- [最终验证报告](../../../docs/reviews/incident-feishu-group-validation-2026-07-21.md)
+- [最终验证报告](../../../server/apps/alerts/docs/notes/incident-feishu-group-validation-2026-07-21.md)
 - [真实飞书验证 Runbook](../../../docs/validation/incident-feishu-group-runbook.md)

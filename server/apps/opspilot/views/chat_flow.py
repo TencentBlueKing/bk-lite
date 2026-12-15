@@ -20,7 +20,7 @@ from apps.core.utils.team_utils import get_current_team
 from apps.opspilot.enum import WorkFlowTaskStatus
 from apps.opspilot.metis.llm.common.llm_client_factory import DEFAULT_CHAT_TEMPERATURE
 from apps.opspilot.models import Bot, BotChannel, BotWebChatSession, BotWorkFlow, LLMSkill, WorkFlowTaskResult
-from apps.opspilot.serializers.request_serializers import InterruptChatFlowRequestSerializer
+from apps.opspilot.serializers.request_serializers import InterruptChatFlowRequestSerializer, read_chat_choice_options
 from apps.opspilot.services.caller_identity import CALLER_IDENTITY_CONFIG_KEY, CallerIdentityError, capture_caller_identity, mark_api_secret_identity
 from apps.opspilot.services.chat_completion_service import ChatCompletionService
 from apps.opspilot.services.chat_service import ChatService
@@ -35,7 +35,7 @@ from apps.opspilot.utils.bot_utils import insert_skill_log
 from apps.opspilot.utils.chat_flow_utils.engine.factory import create_chat_flow_engine
 from apps.opspilot.utils.enterprise_wechat_aibot_chat_flow_utils import EnterpriseWechatAibotChatFlowUtils
 from apps.opspilot.utils.execution_interrupt import request_interrupt
-from apps.opspilot.utils.pending_question import consume_pending_question, resolve_conversation_key
+from apps.opspilot.utils.pending_question import job_confirmation_owner, peek_pending_question, resolve_conversation_key
 from apps.opspilot.utils.sse_chat import create_error_stream_response, generate_stream_error, stream_chat
 from apps.opspilot.utils.wechat_chat_flow_utils import WechatChatFlowUtils
 from apps.rpc.system_mgmt import SystemMgmt
@@ -248,7 +248,6 @@ def get_skill_and_params(kwargs, team, bot_id=None):
         "chat_history": chat_history,
         "user_message": chat_history[-1]["message"],
         "conversation_window_size": num,
-        "run_model_call_limit": int(getattr(skill_obj, "run_model_call_limit", 0) or 0),
         "show_think": False,
         "tools": skill_obj.tools,
         "skill_type": skill_obj.skill_type,
@@ -412,6 +411,30 @@ def get_skill_execute_result(bot_id, channel, chat_history, kwargs, request, sen
     return result
 
 
+def _parse_chat_flow_test_flag(value: object) -> bool | None:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        return {"true": True, "false": False}.get(value.strip().lower())
+    return None
+
+
+def _chat_flow_bot_query(bot_id, user, current_team: int, is_test: bool):
+    # 管理页测试只允许管理组织。正式对话沿用使用组织及顶级访客组。
+    if is_test:
+        return Bot.objects.filter(Q(id=bot_id) & Q(team__contains=[current_team]))
+
+    team_filter = Q(usage_team__contains=[current_team])
+    guest_group_ids = {
+        int(group["id"])
+        for group in getattr(user, "group_list", [])
+        if isinstance(group, dict) and group.get("name") == "OpsPilotGuest" and group.get("id") is not None
+    }
+    for group_id in guest_group_ids:
+        team_filter |= Q(team__contains=[group_id])
+    return Bot.objects.filter(Q(id=bot_id) & team_filter).filter(online=True)
+
+
 @api_exempt
 async def execute_chat_flow(request, bot_id, node_id):  # pragma: no cover
     """执行ChatFlow流程（支持流式响应）"""
@@ -423,9 +446,15 @@ async def execute_chat_flow(request, bot_id, node_id):  # pragma: no cover
     kwargs, parse_error = parse_json_body(request)
     if parse_error:
         return JsonResponse({"result": False, "message": parse_error}, status=400)
+    try:
+        choice_options = read_chat_choice_options(kwargs)
+    except ValueError as e:
+        return JsonResponse({"result": False, "message": str(e)}, status=400)
     message = kwargs.get("message", "") or kwargs.get("user_message", "")
     session_id = kwargs.get("session_id", "")
-    is_test = kwargs.get("is_test", False)
+    is_test = _parse_chat_flow_test_flag(kwargs.get("is_test", False))
+    if is_test is None:
+        return JsonResponse({"result": False, "message": loader.get("error.invalid_is_test", "is_test must be true or false")}, status=400)
 
     # 验证token
     token = extract_api_token(request)
@@ -440,27 +469,7 @@ async def execute_chat_flow(request, bot_id, node_id):  # pragma: no cover
         caller_snapshot = capture_caller_identity(request, user)
     except CallerIdentityError as e:
         return JsonResponse({"result": False, "message": str(e)}, status=e.status_code)
-    current_team = caller_snapshot["team_id"]
-    # 构建 team 过滤：
-    # - 测试(is_test=True，管理页测试)：仅【管理组织】可发起。测试会回填管理画布、占用"同 bot
-    #   同时仅一个测试"的槽位，属管理活动，使用组织不得触发(即便经 API)。
-    # - 正常对话(is_test=False)：【使用组织】即可对话(管理组织因 team ⊆ usage_team 已被包含)，
-    #   外加 OpsPilotGuest 顶级组(嵌入/访客对话，维持原行为)。
-    if is_test:
-        team_filter = Q(team__contains=[current_team])
-    else:
-        guest_group_ids = {
-            int(group["id"])
-            for group in getattr(user, "group_list", [])
-            if isinstance(group, dict) and group.get("name") == "OpsPilotGuest" and group.get("id") is not None
-        }
-        team_filter = Q(usage_team__contains=[current_team])
-        for gid in guest_group_ids:
-            team_filter |= Q(team__contains=[gid])
-
-    bot_query = Bot.objects.filter(Q(id=bot_id) & team_filter)
-    if not is_test:
-        bot_query = bot_query.filter(online=True)
+    bot_query = _chat_flow_bot_query(bot_id, user, caller_snapshot["team_id"], is_test)
     bot_obj = await sync_to_async(bot_query.first, thread_sensitive=False)()
     if not bot_obj:
         return JsonResponse({"result": False, "message": loader.get("error.bot_not_online", "No bot online")})
@@ -475,7 +484,7 @@ async def execute_chat_flow(request, bot_id, node_id):  # pragma: no cover
         return JsonResponse({"result": False, "message": loader.get("error.chat_flow_config_empty", "Chat flow configuration is empty.")})
 
     try:
-        # 续接上一轮终止式提问：读后即删，并把提问节点与证据交给本轮执行。
+        # 续接上一轮终止式提问：在此只读路由，由被选中的对话节点消费。
         conversation_key = resolve_conversation_key(bot_id=bot_id, session_id=session_id)
         pending_question = None
         if session_id and not is_test:
@@ -494,7 +503,10 @@ async def execute_chat_flow(request, bot_id, node_id):  # pragma: no cover
         node_type = node_obj.get("type") if node_obj else None
         engine.entry_type = node_type  # 设置入口类型
         if conversation_key and node_type not in {"celery", "nats", "restful"} and not parse_auto_command(message)[0]:
-            pending_question = await sync_to_async(consume_pending_question, thread_sensitive=False)(conversation_key)
+            pending_question = await sync_to_async(peek_pending_question, thread_sensitive=False)(conversation_key)
+            marker = (pending_question or {}).get("job_confirmation")
+            if marker and marker.get("owner") != job_confirmation_owner(caller_snapshot):
+                pending_question = None
 
         # 准备输入数据
         input_data = {
@@ -510,6 +522,13 @@ async def execute_chat_flow(request, bot_id, node_id):  # pragma: no cover
             "user_timezone": getattr(user, "timezone", "") or "",
             CALLER_IDENTITY_CONFIG_KEY: caller_snapshot,
         }
+        if "reply_to_choice_id" in kwargs:
+            input_data["reply_to_choice_id"] = kwargs["reply_to_choice_id"]
+        if kwargs.get("choice_id"):
+            input_data["choice_id"] = kwargs["choice_id"]
+            input_data["choice_option"] = kwargs.get("choice_option") or ""
+        if choice_options is not None:
+            input_data["choice_options"] = choice_options
         if isinstance(pending_question, dict):
             input_data["pending_question"] = pending_question
 
@@ -742,7 +761,7 @@ def execute_chat_flow_dingtalk(request, bot_id):  # pragma: no cover
         data = json.loads(request.body) if request.body else {}
         if data.get("action") == "start_stream":
             # 启动Stream客户端
-            success = start_dingtalk_stream_client(bot_id, bot_chat_flow, dingtalk_config)
+            success = start_dingtalk_stream_client(bot_id, dingtalk_config)
             if success:
                 return JsonResponse({"success": True, "message": "DingTalk Stream client started successfully", "mode": "stream"})
             else:

@@ -17,6 +17,7 @@ from apps.opspilot.services.wiki.chat_material_service import WIKI_MATERIAL_ACTO
 from apps.opspilot.utils.base_chat_flow_utils import BaseChatFlowUtils
 from apps.opspilot.utils.chat_flow_utils.engine.factory import create_chat_flow_engine
 from apps.opspilot.utils.flow_locale import WORKBENCH_DEFAULT_LOCALE
+from nats_client.utils import database_sync_to_async
 
 # 钉钉官方域名白名单
 DINGTALK_ALLOWED_DOMAINS = [
@@ -365,12 +366,24 @@ class DingTalkStreamEventHandler(dingtalk_stream.EventHandler):
 class DingTalkStreamCallbackHandler(dingtalk_stream.CallbackHandler):
     """钉钉Stream模式回调处理器"""
 
-    def __init__(self, bot_id, bot_chat_flow, dingtalk_config):
+    def __init__(self, bot_id, node_id, client_id):
         super().__init__()
         self.bot_id = bot_id
-        self.bot_chat_flow = bot_chat_flow
-        self.dingtalk_config = dingtalk_config
+        self.node_id = node_id
+        self.client_id = client_id
         self.utils = DingTalkChatFlowUtils(bot_id)
+
+    def _execute_online_workflow(self, message, sender_id):
+        workflow = BotWorkFlow.objects.select_related("bot").filter(bot_id=self.bot_id, bot__online=True).first()
+        if workflow is None:
+            return None
+
+        for node in workflow.flow_json.get("nodes", []):
+            if node.get("id") != self.node_id or node.get("type") != "dingtalk":
+                continue
+            if node.get("data", {}).get("config", {}).get("client_id") == self.client_id:
+                return self.utils.execute_chatflow_with_message(workflow, self.node_id, message, sender_id, is_third_party=True)
+        return None
 
     async def process(self, callback):
         """处理钉钉机器人消息回调
@@ -398,15 +411,9 @@ class DingTalkStreamCallbackHandler(dingtalk_stream.CallbackHandler):
                 logger.warning(f"钉钉Stream收到空消息，Bot {self.bot_id}")
                 return dingtalk_stream.AckMessage.STATUS_OK, "OK"
 
-            # 执行ChatFlow
-            node_id = self.dingtalk_config["node_id"]
-            reply_text = self.utils.execute_chatflow_with_message(
-                self.bot_chat_flow,
-                node_id,
-                text_content,
-                sender_id,
-                is_third_party=True,
-            )
+            reply_text = await database_sync_to_async(self._execute_online_workflow, thread_sensitive=False)(text_content, sender_id)
+            if reply_text is None:
+                return dingtalk_stream.AckMessage.STATUS_OK, "OK"
 
             logger.info(f"钉钉Stream处理完成，Bot {self.bot_id}")
 
@@ -422,12 +429,11 @@ class DingTalkStreamCallbackHandler(dingtalk_stream.CallbackHandler):
             return dingtalk_stream.AckMessage.STATUS_SYSTEM_EXCEPTION, str(e)
 
 
-def start_dingtalk_stream_client(bot_id, bot_chat_flow, dingtalk_config):
+def start_dingtalk_stream_client(bot_id, dingtalk_config):
     """启动钉钉Stream客户端（长连接模式）
 
     Args:
         bot_id: Bot ID
-        bot_chat_flow: Bot工作流对象
         dingtalk_config: 钉钉配置字典（需包含client_id和client_secret）
 
     Returns:
@@ -456,7 +462,7 @@ def start_dingtalk_stream_client(bot_id, bot_chat_flow, dingtalk_config):
             client = dingtalk_stream.DingTalkStreamClient(credential)
             client.register_all_event_handler(DingTalkStreamEventHandler(bot_id))
 
-            callback_handler = DingTalkStreamCallbackHandler(bot_id, bot_chat_flow, dingtalk_config)
+            callback_handler = DingTalkStreamCallbackHandler(bot_id, dingtalk_config["node_id"], client_id)
             client.register_callback_handler(dingtalk_stream.ChatbotMessage.TOPIC, callback_handler)
 
             def start_client():

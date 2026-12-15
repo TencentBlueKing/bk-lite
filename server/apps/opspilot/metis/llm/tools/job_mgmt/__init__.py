@@ -33,6 +33,8 @@ _JOB_TOOLS = (
     job_mgmt_query,
     job_mgmt_schedule_watch,
 )
+JOB_TOOL_NAMES = frozenset(tool.name for tool in _JOB_TOOLS)
+JOB_TARGET_ACTION_NAMES = frozenset(tool.name for tool in _JOB_TOOLS if (tool.metadata or {}).get("consumes_resource") == "job_mgmt.target")
 for _tool in _JOB_TOOLS:
     wrap_langchain_tool(_tool)
 del _tool, _JOB_TOOLS

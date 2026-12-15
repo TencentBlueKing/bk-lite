@@ -46,6 +46,21 @@ def _merge_notification_labels(labels, instance_labels):
     return merged
 
 
+def _policy_group_organization(policy):
+    """策略组规则上的组织。不是策略组策略时返回 None。"""
+    if policy is None:
+        return None
+    rule = getattr(policy, "group_rule", None)
+    group = getattr(rule, "group", None)
+    organization = getattr(group, "organization", None)
+    if organization is None:
+        return None
+    try:
+        return int(organization)
+    except (TypeError, ValueError):
+        return None
+
+
 _DISPLAY_FIELD_KEY = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
 
 
@@ -69,6 +84,7 @@ def _display_field_labels(instances) -> dict:
 
     from apps.monitor.models import Metric
     from apps.monitor.services.monitor_object import MonitorObjectService
+    from apps.monitor.services.script_attach import is_script_plugin
 
     labels = {}
     for bucket in grouped.values():
@@ -88,7 +104,8 @@ def _display_field_labels(instances) -> dict:
         ).select_related("monitor_plugin"):
             plugin_name = metric_obj.monitor_plugin.name if metric_obj.monitor_plugin_id else ""
             metric_by_plugin[(plugin_name, metric_obj.name)] = metric_obj
-            metric_by_name.setdefault(metric_obj.name, metric_obj)
+            if not is_script_plugin(metric_obj.monitor_plugin):
+                metric_by_name.setdefault(metric_obj.name, metric_obj)
         for binding in bindings:
             plugin_name = binding.get("plugin") or ""
             metric_obj = metric_by_plugin.get((plugin_name, binding["metric"])) if plugin_name else metric_by_name.get(binding["metric"])
@@ -321,6 +338,10 @@ class AlertLifecycleNotifier:
         if not_targeted_ids:
             self._reset_alert_center_flags_by_ids(not_targeted_ids)
 
+        from apps.monitor.services.notice_state import refresh_notice_states
+
+        refresh_notice_states([alert.id for alert in alerts])
+
     def _mark_alert_center_notified(self, alert_ids):
         if not alert_ids:
             return
@@ -414,6 +435,9 @@ class AlertLifecycleNotifier:
 
         if alerts_to_update:
             MonitorAlert.objects.bulk_update(alerts_to_update, fields=["notice_logs"])
+            from apps.monitor.services.notice_state import refresh_notice_states
+
+            refresh_notice_states([alert.id for alert in alerts_to_update])
 
     def _resolve_notice_type_ids(self, alert):
         if alert.notice_type_ids:
@@ -718,11 +742,14 @@ class AlertLifecycleNotifier:
         }
 
     def _resolve_alert_organizations(self, alert, instance_org_map, policy=None):
-        """实例组织优先；实例无组织时回退策略组织；都没有则为空。"""
+        """策略组告警只带策略组组织。其他告警仍是实例组织优先，没有再回退策略组织。"""
+        policy = policy or self.policy
+        group_organization = _policy_group_organization(policy)
+        if group_organization is not None:
+            return [group_organization]
         organizations = instance_org_map.get(alert.monitor_instance_id)
         if organizations:
             return organizations
-        policy = policy or self.policy
         if policy and getattr(policy, "organizations", None):
             return list(policy.organizations)
         return []
@@ -808,18 +835,24 @@ class AlertLifecycleNotifier:
             ),
         }
 
+    _CLOSE_RECOVERY_NOTICE_PREFIX = {
+        "closed": "【告警关闭】",
+        "recovered": "【告警恢复】",
+    }
+
     def _build_title(self, alert, action):
         action_labels = {
             "created": "告警产生",
             "upgraded": "告警升级",
-            "closed": "告警关闭",
-            "recovered": "告警恢复",
             "assigned": "告警分派",
             "reassigned": "告警转派",
         }
-        label = action_labels.get(action, "告警通知")
         policy = self.policies_by_id.get(alert.policy_id, self.policy)
         policy_label = _format_policy_display_label(policy)
+        prefix = self._CLOSE_RECOVERY_NOTICE_PREFIX.get(action)
+        if prefix:
+            return f"{prefix}{policy_label}" if policy_label else prefix
+        label = action_labels.get(action, "告警通知")
         return f"{label}：{policy_label}" if policy_label else label
 
     def _resolve_notice_timezone(self, notice_users):
@@ -883,4 +916,8 @@ class AlertLifecycleNotifier:
         if alert.start_event_time:
             parts.append(f"开始时间：{self._format_notice_time(alert.start_event_time, target_timezone)}")
 
-        return "\n".join(parts)
+        content = "\n".join(parts)
+        prefix = self._CLOSE_RECOVERY_NOTICE_PREFIX.get(action)
+        if prefix:
+            return f"{prefix}\n{content}"
+        return content

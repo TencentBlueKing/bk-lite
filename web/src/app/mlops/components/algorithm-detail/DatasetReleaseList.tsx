@@ -367,7 +367,7 @@ const DatasetReleaseList: React.FC<DatasetReleaseListProps> = ({ datasetType }) 
           loading={loading}
           pagination={pagination}
           onChange={handleTableChange}
-          scroll={{ x: '100%', y: 'calc(100vh - 265px)' }}
+          scroll={{ x: '100%', y: 'calc(100vh - 246px)' }}
         />
       </Drawer>
 

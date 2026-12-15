@@ -1,0 +1,161 @@
+{
+  "object_name": "OceanBase OCP",
+  "instance_type": "oceanbase_ocp",
+  "collect_type": "http",
+  "config_type": [
+    "oceanbase"
+  ],
+  "collector": "Telegraf",
+  "instance_id": "{{cloud_region}}_oceanbase_ocp_{{base_url}}",
+  "form_fields": [
+    {
+      "name": "base_url",
+      "label": "OCP 地址",
+      "type": "input",
+      "required": true,
+      "visible_in": "edit",
+      "editable": false,
+      "description": "OceanBase 云平台 OCP API 地址（含协议和端口，默认 8080）",
+      "widget_props": {
+        "placeholder": "https://ocp.example.com:8080",
+        "placeholder_en": "https://ocp.example.com:8080"
+      },
+      "transform_on_edit": {
+        "origin_path": "child.content.config.http_headers.base_url"
+      },
+      "label_en": "OCP URL",
+      "description_en": "OceanBase Cloud Platform API address (scheme and port, default 8080)"
+    },
+    {
+      "name": "username",
+      "label": "用户名",
+      "type": "input",
+      "required": true,
+      "editable": false,
+      "description": "OCP 只读账号用户名",
+      "widget_props": {
+        "placeholder": "用户名",
+        "placeholder_en": "Username"
+      },
+      "transform_on_edit": {
+        "origin_path": "child.content.config.http_headers.username"
+      },
+      "label_en": "Username",
+      "description_en": "OCP read-only username"
+    },
+    {
+      "name": "ENV_PASSWORD",
+      "label": "密码",
+      "type": "password",
+      "required": true,
+      "editable": false,
+      "encrypted": false,
+      "description": "对应的登录密码",
+      "widget_props": {
+        "placeholder": "密码",
+        "placeholder_en": "Password"
+      },
+      "transform_on_edit": {
+        "origin_path": "child.env_config.PASSWORD__{{config_id}}"
+      },
+      "label_en": "Password",
+      "description_en": "Corresponding login password"
+    },
+    {
+      "name": "verify_tls",
+      "label": "校验证书",
+      "type": "switch",
+      "required": false,
+      "default_value": true,
+      "description": "校验 OCP HTTPS 证书。仅在受信任管理网络使用自签名证书时关闭。",
+      "widget_props": {},
+      "transform_on_edit": {
+        "origin_path": "child.content.config.http_headers.verify_tls"
+      },
+      "label_en": "Verify TLS",
+      "description_en": "Verify the OCP HTTPS certificate. Disable only for self-signed certificates on a trusted management network."
+    },
+    {
+      "name": "interval",
+      "label": "采集周期",
+      "type": "inputNumber",
+      "required": true,
+      "default_value": 60,
+      "description": "单次采集预算与触发周期（单位：秒）。已压缩为官方推荐集，建议 60。",
+      "widget_props": {
+        "min": 30,
+        "precision": 0,
+        "placeholder": "采集周期",
+        "addonAfter": "s",
+        "placeholder_en": "Collection Period"
+      },
+      "transform_on_edit": {
+        "origin_path": "child.content.config.interval",
+        "to_form": {
+          "regex": "^(\\d+)s$"
+        },
+        "to_api": {
+          "suffix": "s"
+        }
+      },
+      "label_en": "Collection Period",
+      "description_en": "Collection interval and timeout in seconds. The compressed official set fits 60s."
+    }
+  ],
+  "table_columns": [
+    {
+      "name": "node_ids",
+      "label": "节点",
+      "type": "select",
+      "required": true,
+      "widget_props": {
+        "placeholder": "请选择节点",
+        "placeholder_en": "Please select node"
+      },
+      "enable_row_filter": false,
+      "label_en": "Node"
+    },
+    {
+      "name": "base_url",
+      "label": "OCP 地址",
+      "type": "input",
+      "required": true,
+      "widget_props": {
+        "placeholder": "https://ocp.example.com:8080",
+        "placeholder_en": "https://ocp.example.com:8080"
+      },
+      "change_handler": {
+        "type": "simple",
+        "source_fields": [
+          "base_url"
+        ],
+        "target_field": "instance_name"
+      },
+      "label_en": "OCP URL"
+    },
+    {
+      "name": "instance_name",
+      "label": "实例名称",
+      "type": "input",
+      "required": true,
+      "widget_props": {
+        "placeholder": "实例名称",
+        "disabled": false,
+        "placeholder_en": "Instance Name"
+      },
+      "label_en": "Instance Name"
+    },
+    {
+      "name": "group_ids",
+      "label": "组",
+      "type": "group_select",
+      "required": false,
+      "widget_props": {
+        "placeholder": "请选择组",
+        "placeholder_en": "Please select group"
+      },
+      "label_en": "Group"
+    }
+  ],
+  "extra_edit_fields": {}
+}

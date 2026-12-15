@@ -52,6 +52,11 @@ def _get(package: Any, key: str, default: Any = None) -> Any:
     return getattr(package, key, default)
 
 
+def skill_dir_name(package: Any) -> str:
+    """沙箱目录名。显示名称不参与，所有技能包都用 package_id，没有 id 时才用 name。"""
+    return sanitize_skill_name(_get(package, "package_id", None) or _get(package, "name", None))
+
+
 def sanitize_skill_name(raw: Any) -> str:
     """把任意字符串规整为合法的 skill name。
 
@@ -90,7 +95,7 @@ def _build_description(package: Any) -> str:
 
 def render_skill_md(package: Any) -> str:
     """渲染 SKILL.md 字符串（纯函数，无 IO）。"""
-    name = sanitize_skill_name(_get(package, "package_id", None) or _get(package, "name", None))
+    name = skill_dir_name(package)
     description = _build_description(package)
     body = str(_get(package, "skill_markdown", "") or "").strip()
 
@@ -188,7 +193,7 @@ def materialize_skill_package(package: Any, backend: Any, skills_root: str = SKI
         - **dict 路径（旧/后向兼容）**：package 含 ``scripts``/``references``/``assets``
           作为 ``{rel_path: content}`` dict，直接 backend.write。
     """
-    name = sanitize_skill_name(_get(package, "package_id", None) or _get(package, "name", None))
+    name = skill_dir_name(package)
     skill_dir = f"{skills_root.rstrip('/')}/{name}"
 
     written: list[str] = []

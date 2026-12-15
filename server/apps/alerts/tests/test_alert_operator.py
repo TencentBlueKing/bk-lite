@@ -249,6 +249,74 @@ def test_close_no_permission():
 
 
 @pytest.mark.django_db
+def test_manual_close_enqueues_source_writeback(django_capture_on_commit_callbacks, monkeypatch):
+    _make_alert(status=AlertStatus.PROCESSING, operator=["op1"])
+    dispatched = []
+    monkeypatch.setattr(
+        "apps.alerts.tasks.tasks.close_source_alerts_from_alert_center.apply_async",
+        lambda *args, **kwargs: dispatched.append((args, kwargs)),
+    )
+    op = AlertOperator(user="op1")
+
+    with django_capture_on_commit_callbacks(execute=True):
+        result = op.operate("close", "A1", {})
+
+    assert result["result"] is True
+    assert dispatched == [((), {"args": ("A1", "op1"), "retry": False})]
+
+
+@pytest.mark.django_db
+def test_manual_close_can_skip_source_writeback(django_capture_on_commit_callbacks, monkeypatch):
+    _make_alert(status=AlertStatus.PROCESSING, operator=["op1"])
+    dispatched = []
+    monkeypatch.setattr(
+        "apps.alerts.tasks.tasks.close_source_alerts_from_alert_center.apply_async",
+        lambda *args, **kwargs: dispatched.append((args, kwargs)),
+    )
+    op = AlertOperator(user="op1")
+
+    with django_capture_on_commit_callbacks(execute=True):
+        result = op.operate("close", "A1", {"close_source": False})
+
+    assert result["result"] is True
+    assert dispatched == []
+
+
+@pytest.mark.django_db
+def test_api_close_enqueues_source_writeback(django_capture_on_commit_callbacks, monkeypatch):
+    _make_alert(status=AlertStatus.PENDING, operator=["other"])
+    dispatched = []
+    monkeypatch.setattr(
+        "apps.alerts.tasks.tasks.close_source_alerts_from_alert_center.apply_async",
+        lambda *args, **kwargs: dispatched.append((args, kwargs)),
+    )
+    op = AlertOperator(user="api-user", api_close=True)
+
+    with django_capture_on_commit_callbacks(execute=True):
+        result = op.operate("close", "A1", {})
+
+    assert result["result"] is True
+    assert dispatched == [((), {"args": ("A1", "api-user"), "retry": False})]
+
+
+@pytest.mark.django_db
+def test_failed_close_does_not_enqueue_source_writeback(django_capture_on_commit_callbacks, monkeypatch):
+    _make_alert(status=AlertStatus.PENDING, operator=["other"])
+    dispatched = []
+    monkeypatch.setattr(
+        "apps.alerts.tasks.tasks.close_source_alerts_from_alert_center.apply_async",
+        lambda *args, **kwargs: dispatched.append((args, kwargs)),
+    )
+    op = AlertOperator(user="op1")
+
+    with django_capture_on_commit_callbacks(execute=True):
+        result = op.operate("close", "A1", {})
+
+    assert result["result"] is False
+    assert dispatched == []
+
+
+@pytest.mark.django_db
 def test_api_close_pending_without_assignee():
     _make_alert(status=AlertStatus.PENDING, operator=["other"])
     op = AlertOperator(user="api-user", api_close=True)

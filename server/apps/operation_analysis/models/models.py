@@ -12,8 +12,8 @@ from django.db import models
 from django.db.models import JSONField
 
 from apps.core.models.group_info import Groups
-from apps.core.models.maintainer_info import MaintainerInfo
 from apps.core.models.time_info import TimeInfo
+from apps.operation_analysis.models.maintainer import OperationAnalysisMaintainerInfo
 from apps.operation_analysis.services.user_messages import oa_message
 
 _NETWORK_TOPOLOGY_STATUS_DRAFT = "draft"
@@ -31,7 +31,7 @@ _INVALID_VIEW_SETS_ERROR = "view_sets 必须是 JSON 对象"
 NODE_OUTER_COLOR_UNKNOWN = "#64748b"
 
 
-class Directory(MaintainerInfo, TimeInfo, Groups):
+class Directory(OperationAnalysisMaintainerInfo, TimeInfo, Groups):
     name = models.CharField(max_length=128, verbose_name="目录名称")
     parent = models.ForeignKey("self", on_delete=models.CASCADE, related_name="sub_directories", null=True, blank=True, verbose_name="父目录")
     is_active = models.BooleanField(default=True, verbose_name="是否启用")
@@ -83,7 +83,7 @@ class Directory(MaintainerInfo, TimeInfo, Groups):
         return self.name
 
 
-class Dashboard(MaintainerInfo, TimeInfo, Groups):
+class Dashboard(OperationAnalysisMaintainerInfo, TimeInfo, Groups):
     name = models.CharField(max_length=128, verbose_name="仪表盘名称", unique=True)
     desc = models.TextField(verbose_name="描述", blank=True, null=True)
     directory = models.ForeignKey(Directory, on_delete=models.CASCADE, related_name="dashboards", verbose_name="所属目录", null=True, blank=True)
@@ -102,7 +102,7 @@ class Dashboard(MaintainerInfo, TimeInfo, Groups):
         return self.name
 
 
-class Topology(MaintainerInfo, TimeInfo, Groups):
+class Topology(OperationAnalysisMaintainerInfo, TimeInfo, Groups):
     name = models.CharField(max_length=128, verbose_name="拓扑图名称", unique=True)
     desc = models.TextField(verbose_name="描述", blank=True, null=True)
     directory = models.ForeignKey(Directory, on_delete=models.CASCADE, related_name="topology", verbose_name="所属目录", null=True, blank=True)
@@ -123,7 +123,7 @@ class Topology(MaintainerInfo, TimeInfo, Groups):
         return self.directory is not None
 
 
-class Architecture(MaintainerInfo, TimeInfo, Groups):
+class Architecture(OperationAnalysisMaintainerInfo, TimeInfo, Groups):
     name = models.CharField(max_length=128, verbose_name="架构图名称", unique=True)
     desc = models.TextField(verbose_name="描述", blank=True, null=True)
     directory = models.ForeignKey(Directory, on_delete=models.CASCADE, related_name="architecture", verbose_name="所属目录", null=True, blank=True)
@@ -144,7 +144,7 @@ class Architecture(MaintainerInfo, TimeInfo, Groups):
         return self.directory is not None
 
 
-class Screen(MaintainerInfo, TimeInfo, Groups):
+class Screen(OperationAnalysisMaintainerInfo, TimeInfo, Groups):
     name = models.CharField(max_length=128, verbose_name="大屏名称", unique=True)
     desc = models.TextField(verbose_name="描述", blank=True, null=True)
     directory = models.ForeignKey(Directory, on_delete=models.CASCADE, related_name="screen", verbose_name="所属目录", null=True, blank=True)
@@ -165,7 +165,7 @@ class Screen(MaintainerInfo, TimeInfo, Groups):
         return self.directory is not None
 
 
-class Report(MaintainerInfo, TimeInfo, Groups):
+class Report(OperationAnalysisMaintainerInfo, TimeInfo, Groups):
     name = models.CharField(max_length=128, verbose_name="报表名称", unique=True)
     desc = models.TextField(verbose_name="描述", blank=True, null=True)
     directory = models.ForeignKey(Directory, on_delete=models.CASCADE, related_name="report", verbose_name="所属目录", null=True, blank=True)
@@ -186,7 +186,7 @@ class Report(MaintainerInfo, TimeInfo, Groups):
         return self.directory is not None
 
 
-class NetworkTopology(MaintainerInfo, TimeInfo, Groups):
+class NetworkTopology(OperationAnalysisMaintainerInfo, TimeInfo, Groups):
     """网络拓扑大屏（P0 扁平 schema）。
 
     该模型是 design.md §6.3 中描述的 P0 形态：单行承载画布与 WeOps

@@ -165,7 +165,7 @@ func (receiver *replayReceiver) handleReplay(response http.ResponseWriter, reque
 		EventCount:        int64(decoded.envelope.EventCount),
 		UserFences: receiver.identityFences(
 			"user",
-			authority.UserIdentityMaterial(decoded.userID, decoded.envelope.SessionID),
+			authority.UserIdentityMaterial(authority.LoginIdentityMaterial(decoded.userID), decoded.envelope.SessionID),
 		),
 		SessionFences: receiver.identityFences("session", decoded.envelope.SessionID),
 	})
@@ -181,7 +181,10 @@ func (receiver *replayReceiver) handleReplay(response http.ResponseWriter, reque
 	metadata.credentialLookup = derivedCredentialLookup(decision.TenantID, metadata.application)
 
 	logs := replayCarrier(decoded, metadata)
-	ctx := trustedMetadataContext(request.Context(), metadata)
+	// Admission already passed. Persist even if the browser aborts, so a sampled
+	// segment reaches the exporter queue instead of dying with the request.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(trustedMetadataContext(request.Context(), metadata)), 12*time.Second)
+	defer cancel()
 	if err := receiver.next.ConsumeLogs(ctx, logs); err != nil {
 		writeRequestError(response, http.StatusServiceUnavailable)
 		return
@@ -313,7 +316,7 @@ func replayCarrier(decoded decodedReplay, metadata requestMetadata) plog.Logs {
 			metadata.identityHMACSecret,
 			"user",
 			metadata.tenantID,
-			authority.UserIdentityMaterial(decoded.userID, envelope.SessionID),
+			authority.UserIdentityMaterial(authority.LoginIdentityMaterial(decoded.userID), envelope.SessionID),
 		),
 	)
 	attrs.PutStr(

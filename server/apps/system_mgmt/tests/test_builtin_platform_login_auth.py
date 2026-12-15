@@ -3,6 +3,7 @@ from unittest.mock import patch
 import pytest
 
 from apps.system_mgmt.models import (
+    Group,
     IntegrationInstance,
     IntegrationInstanceStatusChoices,
     LoginAuthBinding,
@@ -759,8 +760,7 @@ def test_serializer_allows_feishu_create_with_empty_default_group():
 
 
 @pytest.mark.django_db
-def test_serializer_rejects_other_provider_create_with_empty_default_group():
-    """飞书、企微、蓝鲸、微信以外的提供方，创建时仍必须填写默认组织。"""
+def test_serializer_allows_other_provider_create_with_empty_default_group():
     from apps.system_mgmt.serializers.login_auth_binding_serializer import LoginAuthBindingSerializer
 
     instance = IntegrationInstance.objects.create(
@@ -778,21 +778,15 @@ def test_serializer_rejects_other_provider_create_with_empty_default_group():
             "external_field": "mail",
             "platform_field": LoginAuthBindingPlatformFieldChoices.EMAIL,
             "unmatched_user_action": LoginAuthBindingUnmatchedActionChoices.CREATE,
-            "default_group_name": "",
+            "default_group_id": None,
             "enabled": True,
         }
     )
-    assert not serializer.is_valid()
-    assert "default_group_name" in serializer.errors
+    assert serializer.is_valid(), serializer.errors
 
 
 @pytest.mark.django_db
-def test_serializer_rejects_non_wechat_update_clearing_default_group():
-    """其它提供方的 create binding 在 update 场景显式提交 default_group_name="" 必须被拒绝。
-
-    旧实现的 `attrs.get(...) or getattr(...)` 会把显式空字符串误回退为旧值,
-    让空值通过校验但仍以 "" 持久化。用 `in` 区分未提交和显式空。
-    """
+def test_serializer_allows_ad_update_clearing_default_group():
     from apps.system_mgmt.serializers.login_auth_binding_serializer import LoginAuthBindingSerializer
 
     instance = IntegrationInstance.objects.create(
@@ -803,6 +797,7 @@ def test_serializer_rejects_non_wechat_update_clearing_default_group():
         capability_status={"login_auth": IntegrationInstanceStatusChoices.READY},
         enabled=True,
     )
+    group = Group.objects.create(name="Ops", parent_id=0)
     binding = LoginAuthBinding.objects.create(
         name="ad-binding",
         integration_instance=instance,
@@ -810,7 +805,7 @@ def test_serializer_rejects_non_wechat_update_clearing_default_group():
         external_field="mail",
         platform_field=LoginAuthBindingPlatformFieldChoices.EMAIL,
         unmatched_user_action=LoginAuthBindingUnmatchedActionChoices.CREATE,
-        default_group_name="OpsGuests",
+        default_group_id=group.id,
     )
     serializer = LoginAuthBindingSerializer(
         binding,
@@ -820,10 +815,85 @@ def test_serializer_rejects_non_wechat_update_clearing_default_group():
             "external_field": binding.external_field,
             "platform_field": binding.platform_field,
             "unmatched_user_action": LoginAuthBindingUnmatchedActionChoices.CREATE,
-            "default_group_name": "",  # 显式清空,非 WeChat 应被拒绝
+            "default_group_id": None,
             "enabled": binding.enabled,
         },
         partial=True,
     )
-    assert not serializer.is_valid(), serializer.errors
-    assert "default_group_name" in serializer.errors
+    assert serializer.is_valid(), serializer.errors
+
+
+@pytest.mark.django_db
+def test_serializer_accepts_ad_create_with_default_group_id():
+    from apps.system_mgmt.serializers.login_auth_binding_serializer import LoginAuthBindingSerializer
+
+    instance = IntegrationInstance.objects.create(
+        name="ad-instance",
+        provider_key="ad",
+        config={},
+        status=IntegrationInstanceStatusChoices.READY,
+        capability_status={"login_auth": IntegrationInstanceStatusChoices.READY},
+        enabled=True,
+    )
+    group = Group.objects.create(name="Finance", parent_id=0)
+    serializer = LoginAuthBindingSerializer(
+        data={
+            "name": "AD登录",
+            "integration_instance": instance.id,
+            "external_field": "mail",
+            "platform_field": LoginAuthBindingPlatformFieldChoices.EMAIL,
+            "unmatched_user_action": LoginAuthBindingUnmatchedActionChoices.CREATE,
+            "default_group_id": group.id,
+            "enabled": True,
+        }
+    )
+    assert serializer.is_valid(), serializer.errors
+
+
+@pytest.mark.django_db
+def test_serializer_rejects_deleted_default_group_id():
+    from apps.system_mgmt.serializers.login_auth_binding_serializer import LoginAuthBindingSerializer
+
+    instance = IntegrationInstance.objects.create(
+        name="ad-instance",
+        provider_key="ad",
+        config={},
+        status=IntegrationInstanceStatusChoices.READY,
+        capability_status={"login_auth": IntegrationInstanceStatusChoices.READY},
+        enabled=True,
+    )
+    group = Group.objects.create(name="Archived", parent_id=0, is_delete=True)
+    serializer = LoginAuthBindingSerializer(
+        data={
+            "name": "AD登录",
+            "integration_instance": instance.id,
+            "external_field": "mail",
+            "platform_field": LoginAuthBindingPlatformFieldChoices.EMAIL,
+            "unmatched_user_action": LoginAuthBindingUnmatchedActionChoices.CREATE,
+            "default_group_id": group.id,
+            "enabled": True,
+        }
+    )
+    assert not serializer.is_valid()
+    assert "default_group_id" in serializer.errors
+
+
+@pytest.mark.django_db
+def test_serializer_rejects_builtin_unmatched_create():
+    from apps.system_mgmt.serializers.login_auth_binding_serializer import LoginAuthBindingSerializer
+
+    instance, _binding = create_builtin_platform_login_auth()
+    group = Group.objects.create(name="Ops", parent_id=0)
+    serializer = LoginAuthBindingSerializer(
+        data={
+            "name": "内置创建",
+            "integration_instance": instance.id,
+            "external_field": "username",
+            "platform_field": LoginAuthBindingPlatformFieldChoices.USERNAME,
+            "unmatched_user_action": LoginAuthBindingUnmatchedActionChoices.CREATE,
+            "default_group_id": group.id,
+            "enabled": True,
+        }
+    )
+    assert not serializer.is_valid()
+    assert "unmatched_user_action" in serializer.errors

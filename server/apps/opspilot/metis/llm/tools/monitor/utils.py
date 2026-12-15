@@ -5,9 +5,10 @@ from typing import Any, Dict, Optional, Tuple
 from langchain_core.runnables import RunnableConfig
 
 from apps.opspilot.metis.llm.common.tool_failure import wrap_tool_error_payload
-from apps.opspilot.metis.llm.tools.rpc_identity import configurable_from_config, format_caller_identity_required_error
+from apps.opspilot.metis.llm.tools.rpc_identity import configurable_from_config, format_caller_identity_required_error, rpc_user_info_from_caller
 from apps.opspilot.metis.llm.tools.user_clock import parse_user_wall_time
 from apps.opspilot.services.caller_identity import CALLER_IDENTITY_CONFIG_KEY
+from apps.opspilot.services.skill_channel_tool_organization import OrganizationChoiceRequired, resolve_skill_channel_tool_caller
 from apps.rpc.monitor import MonitorOperationAnaRpc
 
 _UNIX_SECONDS_MIN = 1_000_000_000
@@ -26,6 +27,9 @@ MONITOR_CALLER_IDENTITY_REQUIRED = format_monitor_caller_identity_required_error
 def resolve_monitor_user_info(config: Optional[RunnableConfig]) -> Dict[str, Any]:
     """Build Monitor RPC identity from the validated runtime snapshot only."""
 
+    stamped = resolve_skill_channel_tool_caller(config)
+    if stamped is not None:
+        return rpc_user_info_from_caller(stamped)
     configurable = configurable_from_config(config)
     if CALLER_IDENTITY_CONFIG_KEY not in configurable:
         raise ValueError(format_monitor_caller_identity_required_error(config))
@@ -129,5 +133,7 @@ def call_monitor_rpc(
         if isinstance(result, dict) and "data" in result:
             return wrap_success(result.get("data"))
         return wrap_success(result)
+    except OrganizationChoiceRequired:
+        raise
     except Exception as exc:
         return wrap_error(str(exc))

@@ -8,10 +8,19 @@ import { useTranslation } from '@/utils/i18n';
 import ToolConnectionStatusTag from '@/app/opspilot/components/opspilot-tool-editor/tool-connection-status-tag';
 import { ToolVariable } from '@/app/opspilot/types/tool';
 import { useSkillApi } from '@/app/opspilot/api/skill';
+import {
+  accountChoicePatch,
+  blankSlotFields,
+  incompleteVaultSlot,
+  readSlotFields,
+  sealConnectionRecord,
+  type SlotFields,
+} from '@/app/opspilot/utils/toolCredentialSlots';
+import { ConnectionAccountFields, useConnectionTargetLock } from './toolCredentialPicker';
 
 export type JenkinsTestStatus = 'untested' | 'success' | 'failed';
 
-export interface JenkinsInstanceFormValue {
+export interface JenkinsInstanceFormValue extends SlotFields {
   id: string;
   name: string;
   jenkins_url: string;
@@ -26,7 +35,7 @@ const AUTO_NAME_PREFIX = 'Jenkins - ';
 
 const createId = () => `jenkins-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 const getDefaultInstance = (name: string): JenkinsInstanceFormValue => ({
-  id: createId(), name, jenkins_url: '', jenkins_username: '', jenkins_password: '', testStatus: 'untested',
+  id: createId(), name, jenkins_url: '', jenkins_username: '', jenkins_password: '', ...blankSlotFields(), testStatus: 'untested',
 });
 const getNextName = (instances: JenkinsInstanceFormValue[]) => {
   const max = instances.reduce((m, inst) => { const match = inst.name.match(/^Jenkins - (\d+)$/); return match ? Math.max(m, Number(match[1])) : m; }, 0);
@@ -45,19 +54,20 @@ export const parseJenkinsToolConfig = (kwargs: ToolVariable[] = []): JenkinsInst
     return parsed.map((item, i) => ({
       id: String(item.id || `jenkins-${i + 1}`), name: String(item.name || `${AUTO_NAME_PREFIX}${i + 1}`),
       jenkins_url: String(item.jenkins_url || ''), jenkins_username: String(item.jenkins_username || ''),
-      jenkins_password: String(item.jenkins_password || ''), testStatus: 'untested',
+      jenkins_password: String(item.jenkins_password || ''), ...readSlotFields(item), testStatus: 'untested',
     }));
   }
   const hasLegacy = ['jenkins_url', 'jenkins_username', 'jenkins_password'].some((k) => map.has(k));
   if (hasLegacy) {
     return [{ id: 'jenkins-1', name: 'Jenkins - 1', jenkins_url: String(map.get('jenkins_url') || ''),
-      jenkins_username: String(map.get('jenkins_username') || ''), jenkins_password: String(map.get('jenkins_password') || ''), testStatus: 'untested' }];
+      jenkins_username: String(map.get('jenkins_username') || ''), jenkins_password: String(map.get('jenkins_password') || ''),
+      ...readSlotFields(Object.fromEntries(map) as Record<string, unknown>), testStatus: 'untested' }];
   }
   return [getDefaultInstance('Jenkins - 1')];
 };
 
 const serializeJenkinsToolConfig = (instances: JenkinsInstanceFormValue[]): ToolVariable[] => {
-  const normalized = instances.map((inst) => { const c = { ...inst } as Partial<JenkinsInstanceFormValue>; delete c.testStatus; return c; });
+  const normalized = instances.map((inst) => sealConnectionRecord('jenkins', inst));
   return [{ key: INSTANCES_KEY, value: JSON.stringify(normalized) }, { key: DEFAULT_INSTANCE_ID_KEY, value: normalized[0]?.id || '' }];
 };
 
@@ -74,6 +84,10 @@ const JenkinsToolEditor = forwardRef<JenkinsToolEditorHandle, JenkinsToolEditorP
   const [selectedId, setSelectedId] = useState<string | null>(() => parseJenkinsToolConfig(initialKwargs)[0]?.id ?? null);
   const [testing, setTesting] = useState(false);
   const selectedInstance = instances.find((inst) => inst.id === selectedId) ?? null;
+  const { locked, report } = useConnectionTargetLock(selectedId);
+  const applyPatch = (id: string, patch: Partial<JenkinsInstanceFormValue>) => {
+    setInstances((prev) => prev.map((inst) => (inst.id === id ? { ...inst, ...patch, testStatus: 'untested' } : inst)));
+  };
 
   const listRef = useRef<HTMLDivElement>(null);
   const prevLengthRef = useRef(instances.length);
@@ -89,6 +103,10 @@ const JenkinsToolEditor = forwardRef<JenkinsToolEditorHandle, JenkinsToolEditorP
       if (trimmedNames.length !== instances.length) { message.error(t('tool.jenkins.instanceNameRequired')); return false; }
       if (new Set(trimmedNames).size !== trimmedNames.length) { message.error(t('tool.jenkins.duplicateInstanceName')); return false; }
       if (instances.some((inst) => !inst.jenkins_url.trim())) { message.error(t('tool.jenkins.urlRequired')); return false; }
+      if (instances.some((inst) => incompleteVaultSlot('jenkins', inst))) {
+        message.error(t('tool.credential.required', '请选择凭据'));
+        return false;
+      }
       const trimmed = instances.map((inst) => ({ ...inst, name: inst.name.trim(), jenkins_url: inst.jenkins_url.trim() }));
       onSave(serializeJenkinsToolConfig(trimmed));
       return true;
@@ -106,8 +124,7 @@ const JenkinsToolEditor = forwardRef<JenkinsToolEditorHandle, JenkinsToolEditorP
     if (!selectedInstance) return;
     setTesting(true);
     try {
-      const payload = { ...selectedInstance } as Partial<JenkinsInstanceFormValue>; delete payload.testStatus;
-      await testJenkinsConnection(payload as Omit<JenkinsInstanceFormValue, 'testStatus'>);
+      await testJenkinsConnection(sealConnectionRecord('jenkins', selectedInstance) as Omit<JenkinsInstanceFormValue, 'testStatus'>);
       message.success(t('tool.jenkins.status.success'));
       setInstances((p) => p.map((inst) => (inst.id === selectedInstance.id ? { ...inst, testStatus: 'success' } : inst)));
     } catch {
@@ -157,18 +174,27 @@ const JenkinsToolEditor = forwardRef<JenkinsToolEditorHandle, JenkinsToolEditorP
             </div>
             <div>
               <div className="mb-1 text-sm text-[var(--color-text-2)]">{t('tool.jenkins.url')}</div>
-              <Input value={selectedInstance.jenkins_url} onChange={(e) => handleChange(selectedInstance.id, 'jenkins_url', e.target.value)} placeholder={t('tool.jenkins.urlPlaceholder')} />
+              <Input disabled={locked} value={selectedInstance.jenkins_url} onChange={(e) => handleChange(selectedInstance.id, 'jenkins_url', e.target.value)} placeholder={t('tool.jenkins.urlPlaceholder')} />
             </div>
-            <div className="grid grid-cols-2 gap-4">
-              <div>
-                <div className="mb-1 text-sm text-[var(--color-text-2)]">{t('tool.jenkins.username')}</div>
-                <Input value={selectedInstance.jenkins_username} onChange={(e) => handleChange(selectedInstance.id, 'jenkins_username', e.target.value)} placeholder={t('tool.jenkins.usernamePlaceholder')} />
+            <ConnectionAccountFields
+              tool="jenkins"
+              source={selectedInstance.credential_source}
+              credentialId={selectedInstance.credential_id}
+              credentialName={selectedInstance.credential_name}
+              onChoice={(choice) => applyPatch(selectedInstance.id, accountChoicePatch('jenkins', choice) as Partial<JenkinsInstanceFormValue>)}
+              onUnavailable={(value) => report('account', value)}
+            >
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <div className="mb-1 text-sm text-[var(--color-text-2)]">{t('tool.jenkins.username')}</div>
+                  <Input value={selectedInstance.jenkins_username} onChange={(e) => handleChange(selectedInstance.id, 'jenkins_username', e.target.value)} placeholder={t('tool.jenkins.usernamePlaceholder')} />
+                </div>
+                <div>
+                  <div className="mb-1 text-sm text-[var(--color-text-2)]">{t('tool.jenkins.password')}</div>
+                  <Input.Password value={selectedInstance.jenkins_password} onChange={(e) => handleChange(selectedInstance.id, 'jenkins_password', e.target.value)} placeholder={t('tool.jenkins.passwordPlaceholder')} />
+                </div>
               </div>
-              <div>
-                <div className="mb-1 text-sm text-[var(--color-text-2)]">{t('tool.jenkins.password')}</div>
-                <Input.Password value={selectedInstance.jenkins_password} onChange={(e) => handleChange(selectedInstance.id, 'jenkins_password', e.target.value)} placeholder={t('tool.jenkins.passwordPlaceholder')} />
-              </div>
-            </div>
+            </ConnectionAccountFields>
             <div className="flex justify-end">
               <Button loading={testing} onClick={handleTest}>{t('tool.jenkins.testConnection')}</Button>
             </div>

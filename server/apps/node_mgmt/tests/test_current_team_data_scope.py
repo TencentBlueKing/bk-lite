@@ -16,6 +16,13 @@ from apps.node_mgmt.utils.token_auth import generate_node_token
 from apps.node_mgmt.views import collector_configuration as collector_configuration_view
 from apps.node_mgmt.views import installer as installer_view
 from apps.node_mgmt.views import node as node_view
+from apps.system_mgmt.models import Group
+
+
+@pytest.fixture(autouse=True)
+def active_test_groups(db):
+    Group.objects.get_or_create(id=1, defaults={"name": "Team 1", "parent_id": 0})
+    Group.objects.get_or_create(id=2, defaults={"name": "Team 2", "parent_id": 0})
 
 
 class _ScopedSystemMgmt:
@@ -774,6 +781,7 @@ def test_installer_endpoints_reject_noncanonical_organizations_before_business_l
     ["controller_install", "controller_manual_install", "get_install_command"],
 )
 def test_installer_endpoints_accept_canonical_numeric_string_organization(monkeypatch, action):
+    CloudRegion.objects.get_or_create(id=1, defaults={"name": "manual-scope-region"})
     monkeypatch.setattr(current_team_scope, "SystemMgmt", _ScopedSystemMgmt)
     business_calls = []
     monkeypatch.setattr(

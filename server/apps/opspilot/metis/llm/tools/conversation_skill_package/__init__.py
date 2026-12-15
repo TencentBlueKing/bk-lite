@@ -1,4 +1,4 @@
-"""把当前对话整理成技能包成稿，用户点确认后才写入。智能体没有勾选本工具时不要调用。"""
+"""把对话内容或公开 GitHub 仓库做成可执行的技能包。"""
 
 from apps.opspilot.metis.llm.tools.conversation_skill_package_tool import build_prepare_conversation_skill_package_tool
 

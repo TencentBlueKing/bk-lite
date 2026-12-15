@@ -3,6 +3,7 @@ import json
 import logging
 
 import pytest
+from django.http import StreamingHttpResponse
 from django.utils import timezone
 from rest_framework import status
 
@@ -10,10 +11,24 @@ from apps.log.models import CollectInstance, CollectInstanceOrganization, Collec
 from apps.log.models.log_group import LogGroup, LogGroupOrganization, SearchCondition
 from apps.log.models.policy import Alert, AlertSnapshot, Event, EventRawData, Policy, PolicyOrganization
 from apps.log.serializers.policy import AlertSerializer
+from apps.log.utils.locale_text import log_text
 from apps.log.utils.log_group import LogGroupQueryBuilder
-from apps.log.utils.query_log import VictoriaMetricsAPI
+from apps.log.utils.query_log import LogScanTimeout, LogTimeRangeRejected, VictoriaMetricsAPI
 
 SECRET_SENTINEL = "Accepted-password-do-not-log"
+
+
+@pytest.fixture
+def snapshot_storage_stub(mocker):
+    stored = {}
+
+    def upload(_instance, data):
+        path = f"test/snapshot-{len(stored)}.json.gz"
+        stored[path] = data
+        return path
+
+    mocker.patch("apps.core.fields.s3_json_field.S3JSONField._upload_to_s3", side_effect=upload)
+    mocker.patch("apps.core.fields.s3_json_field.S3JSONField._load_from_s3", side_effect=lambda path: stored[path])
 
 
 class DummyResponse:
@@ -312,6 +327,31 @@ def test_tail_endpoint_requires_log_groups(api_client, authenticated_user, mocke
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST
     assert response.json()["message"] == "缺少日志分组"
+
+
+@pytest.mark.django_db
+def test_tail_endpoint_accepts_event_stream(api_client, authenticated_user, mocker):
+    """浏览器终端只发送 Accept: text/event-stream，协商失败时界面会一直空白。"""
+    LogGroup.objects.create(id="g-1", name="Group 1", rule={"mode": "AND", "conditions": [{"field": "app", "op": "==", "value": "demo"}]})
+    LogGroupOrganization.objects.create(log_group_id="g-1", organization=1)
+    _mock_group_permission(mocker, teams=[1])
+    mocker.patch(
+        "apps.log.views.search.SearchService.tail",
+        return_value=StreamingHttpResponse(
+            iter([b'data: {"message":"live-log"}\n\n']),
+            content_type="text/event-stream",
+        ),
+    )
+
+    api_client.cookies["current_team"] = "1"
+    response = api_client.get(
+        "/api/v1/log/search/tail/?query=*&log_groups=g-1",
+        HTTP_ACCEPT="text/event-stream",
+    )
+
+    assert response.status_code == status.HTTP_200_OK
+    assert response["Content-Type"].startswith("text/event-stream")
+    assert b"live-log" in b"".join(response.streaming_content)
 
 
 @pytest.mark.django_db
@@ -701,7 +741,9 @@ def test_search_endpoint_with_specific_group_does_not_expand_to_other_accessible
     assert response.status_code == status.HTTP_200_OK
     search_mock.assert_called_once()
     pos_args = search_mock.call_args.args
-    assert pos_args == ('instance_id:"uuid"', "", "", 10, ["g-1"])
+    assert pos_args[0] == 'instance_id:"uuid"'
+    assert pos_args[1] and pos_args[2] and pos_args[1] < pos_args[2]
+    assert pos_args[3:] == (10, ["g-1"])
     resolved = search_mock.call_args.kwargs["resolved_groups"]
     assert [g.id for g in resolved] == ["g-1"]
 
@@ -721,7 +763,8 @@ def test_field_values_endpoint_uses_explicit_log_groups(api_client, authenticate
     assert response.status_code == status.HTTP_200_OK
     field_values_mock.assert_called_once()
     fv_args = field_values_mock.call_args
-    assert fv_args.args == ("", "", "host", 100)
+    assert fv_args.args[0] and fv_args.args[1] and fv_args.args[0] < fv_args.args[1]
+    assert fv_args.args[2:] == ("host", 100)
     assert fv_args.kwargs["query"] == "level:error"
     assert fv_args.kwargs["log_groups"] == ["g-1"]
     assert [g.id for g in fv_args.kwargs["resolved_groups"]] == ["g-1"]
@@ -790,8 +833,52 @@ def test_hits_endpoint_uses_explicit_log_groups(api_client, authenticated_user, 
     assert response.status_code == status.HTTP_200_OK
     hits_mock.assert_called_once()
     hits_args = hits_mock.call_args
-    assert hits_args.args == ("*", "", "", "_stream", 5, "5m", ["g-1"])
+    query, start_time, end_time, field, fields_limit, step, log_groups = hits_args.args
+    assert query == "*"
+    assert start_time.endswith("Z") and end_time.endswith("Z")
+    assert start_time < end_time
+    assert field == "_stream"
+    assert fields_limit == 5
+    assert step == "5m"
+    assert log_groups == ["g-1"]
     assert [g.id for g in hits_args.kwargs["resolved_groups"]] == ["g-1"]
+
+
+@pytest.mark.django_db
+def test_hits_timeout_returns_scan_message_instead_of_system_error(api_client, authenticated_user, mocker):
+    LogGroup.objects.create(id="g-1", name="Group 1", rule={"mode": "AND", "conditions": [{"field": "app", "op": "==", "value": "demo"}]})
+    LogGroupOrganization.objects.create(log_group_id="g-1", organization=1)
+    _mock_group_permission(mocker, teams=[1])
+    mocker.patch("apps.log.views.search.SearchService.search_hits", side_effect=LogScanTimeout("hits"))
+
+    api_client.cookies["current_team"] = "1"
+    response = api_client.post(
+        "/api/v1/log/search/hits/",
+        data={"query": "*", "log_groups": ["g-1"], "start_time": "2026-04-22T00:00:00.000Z", "end_time": "2026-04-23T00:00:00.000Z"},
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_504_GATEWAY_TIMEOUT
+    assert response.json()["message"] == log_text(authenticated_user.locale, "error.scan_timeout")
+    assert "系统错误" not in response.json()["message"]
+
+
+@pytest.mark.django_db
+def test_hits_time_range_rejection_returns_limit_message(api_client, authenticated_user, mocker):
+    LogGroup.objects.create(id="g-1", name="Group 1", rule={"mode": "AND", "conditions": [{"field": "app", "op": "==", "value": "demo"}]})
+    LogGroupOrganization.objects.create(log_group_id="g-1", organization=1)
+    _mock_group_permission(mocker, teams=[1])
+    mocker.patch("apps.log.views.search.SearchService.search_hits", side_effect=LogTimeRangeRejected("hits"))
+
+    api_client.cookies["current_team"] = "1"
+    response = api_client.post(
+        "/api/v1/log/search/hits/",
+        data={"query": "*", "log_groups": ["g-1"], "start_time": "2026-04-22T00:00:00.000Z", "end_time": "2026-04-23T00:00:00.000Z"},
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert response.json()["message"] == log_text(authenticated_user.locale, "error.time_range_rejected")
 
 
 @pytest.mark.django_db
@@ -849,7 +936,7 @@ def test_event_retrieve_hides_unauthorized_policy_event(api_client, authenticate
 
 
 @pytest.mark.django_db
-def test_event_raw_data_retrieve_hides_unauthorized_policy_event(api_client, authenticated_user, mocker):
+def test_event_raw_data_retrieve_hides_unauthorized_policy_event(api_client, authenticated_user, mocker, snapshot_storage_stub):
     policy = _create_policy("denied-policy-raw-detail", organization=2)
     _, event = _create_alert_with_event(policy, "alert-raw-detail-denied", "event-raw-detail-denied")
     raw = EventRawData.objects.create(event=event, data={"message": "raw"})
@@ -875,7 +962,7 @@ def test_last_event_returns_404_without_policy_permission(api_client, authentica
 
 
 @pytest.mark.django_db
-def test_event_raw_data_by_event_id_returns_404_without_policy_permission(api_client, authenticated_user, mocker):
+def test_event_raw_data_by_event_id_returns_404_without_policy_permission(api_client, authenticated_user, mocker, snapshot_storage_stub):
     policy = _create_policy("denied-policy-raw", organization=2)
     _, event = _create_alert_with_event(policy, "alert-raw-denied", "event-raw-denied")
     EventRawData.objects.create(event=event, data={"message": "raw"})
@@ -889,7 +976,7 @@ def test_event_raw_data_by_event_id_returns_404_without_policy_permission(api_cl
 
 
 @pytest.mark.django_db
-def test_alert_snapshots_hides_unauthorized_policy_alert(api_client, authenticated_user, mocker):
+def test_alert_snapshots_hides_unauthorized_policy_alert(api_client, authenticated_user, mocker, snapshot_storage_stub):
     policy = _create_policy("denied-policy-snapshot", organization=2)
     alert, _ = _create_alert_with_event(policy, "alert-snapshot-denied", "event-snapshot-denied")
     AlertSnapshot.objects.create(alert=alert, policy=policy, source_id=alert.source_id, snapshots=[])
@@ -916,7 +1003,7 @@ def test_event_retrieve_allows_authorized_policy_event(api_client, authenticated
 
 
 @pytest.mark.django_db
-def test_alert_snapshots_returns_data_for_authorized_policy(api_client, authenticated_user, mocker):
+def test_alert_snapshots_returns_data_for_authorized_policy(api_client, authenticated_user, mocker, snapshot_storage_stub):
     policy = _create_policy("allowed-policy-snapshot", organization=1)
     alert, _ = _create_alert_with_event(policy, "alert-snapshot-allowed", "event-snapshot-allowed")
     AlertSnapshot.objects.create(alert=alert, policy=policy, source_id=alert.source_id, snapshots=[{"type": "event"}])
@@ -931,7 +1018,7 @@ def test_alert_snapshots_returns_data_for_authorized_policy(api_client, authenti
 
 
 @pytest.mark.django_db
-def test_alert_snapshots_returns_frozen_query_clue_not_live_policy(api_client, authenticated_user, mocker):
+def test_alert_snapshots_returns_frozen_query_clue_not_live_policy(api_client, authenticated_user, mocker, snapshot_storage_stub):
     policy = _create_policy("frozen-clue-policy", organization=1)
     alert, _ = _create_alert_with_event(policy, "alert-snapshot-clue", "event-snapshot-clue")
     frozen_clue = {
@@ -970,7 +1057,7 @@ def test_alert_snapshots_returns_frozen_query_clue_not_live_policy(api_client, a
 
 
 @pytest.mark.django_db
-def test_alert_snapshots_keeps_missing_query_clue_without_live_backfill(api_client, authenticated_user, mocker):
+def test_alert_snapshots_keeps_missing_query_clue_without_live_backfill(api_client, authenticated_user, mocker, snapshot_storage_stub):
     policy = _create_policy("legacy-clue-policy", organization=1)
     alert, _ = _create_alert_with_event(policy, "alert-snapshot-legacy", "event-snapshot-legacy")
     snapshots = [{"type": "event", "event_id": "event-snapshot-legacy", "raw_data": [{"_msg": "old"}]}]
@@ -1063,3 +1150,36 @@ async def test_tail_async_iter_lines_runs_in_thread_not_event_loop(mocker):
     # 修复后：iter_lines 在线程里阻塞，事件循环自由调度，counter 应已递增
     assert collected == ["line1", "line2", "line3"], f"收到的行不匹配: {collected}"
     assert counter > 0, "counter 未递增——iter_lines 仍在事件循环线程里阻塞，事件循环被冻结。" "这说明修复未生效（iter_lines 没有被卸载到线程池）。"
+
+
+class _TenLineStreamResponse:
+    status_code = 200
+    encoding = "utf-8"
+
+    def __init__(self, lines):
+        self._lines = lines
+
+    def raise_for_status(self):
+        pass
+
+    def iter_lines(self, chunk_size=None, decode_unicode=False):
+        yield from self._lines
+
+    def close(self):
+        pass
+
+
+@pytest.mark.asyncio
+async def test_tail_reader_sleeps_every_tenth_line(mocker):
+    lines = [f"line-{index}" for index in range(10)]
+    fake_resp = _TenLineStreamResponse(lines)
+    mocker.patch("apps.log.utils.query_log.requests.post", return_value=fake_resp)
+    delays = []
+    mocker.patch("apps.log.utils.query_log.time.sleep", side_effect=delays.append)
+
+    api = VictoriaMetricsAPI()
+    api.host = "http://victorialogs.local"
+    collected = [line async for line in api.tail_async("*")]
+
+    assert collected == lines
+    assert delays == [0.01]

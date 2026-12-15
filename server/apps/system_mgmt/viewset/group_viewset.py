@@ -1,15 +1,16 @@
+from dataclasses import asdict
+
 from django.core.cache import cache
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.http import JsonResponse
 from rest_framework.decorators import action
-from dataclasses import asdict
 
 from apps.core.decorators.api_permission import HasPermission
 from apps.core.logger import system_mgmt_logger as logger
-from apps.core.utils.platform_scope import has_unrestricted_org_scope
-from apps.core.utils.permission_cache import clear_users_permission_cache
 from apps.core.utils.loader import LanguageLoader
+from apps.core.utils.permission_cache import clear_users_permission_cache
+from apps.core.utils.platform_scope import has_unrestricted_org_scope
 from apps.core.utils.viewset_utils import LanguageViewSet
 from apps.rpc.cmdb import CMDB
 from apps.system_mgmt.models import Group, User, UserSyncSource
@@ -178,9 +179,7 @@ class GroupViewSet(LanguageViewSet, ViewSetUtils):
             message = self.loader.get("error.no_permission_create_group")
             return JsonResponse({"result": False, "message": message})
         if parent_id and Group.objects.filter(id=parent_id, is_delete=True).exists():
-            return JsonResponse(
-                {"result": False, "message": self._loader(request).get("error.cannot_create_under_archived_group")}
-            )
+            return JsonResponse({"result": False, "message": self._loader(request).get("error.cannot_create_under_archived_group")})
         if parent_id and Group.objects.filter(id=parent_id, sync_source__isnull=False).exists():
             return JsonResponse({"result": False, "message": self._loader(request).get("error.synced_group_child_creation_forbidden")})
 
@@ -193,7 +192,16 @@ class GroupViewSet(LanguageViewSet, ViewSetUtils):
         group = Group.objects.create(parent_id=parent_id, name=group_name, is_virtual=is_virtual)
 
         # 记录操作日志
-        log_operation(request, "create", "system-manager", f"新增组织: {group_name}")
+        log_operation(
+            request,
+            "create",
+            "system-manager",
+            f"新增组织: {group_name}",
+            target_type="group",
+            target_id=group.id,
+            target_name=group_name,
+            outcome="success",
+        )
 
         # 返回结果
         return JsonResponse(
@@ -276,10 +284,11 @@ class GroupViewSet(LanguageViewSet, ViewSetUtils):
         if error_response is not None:
             return error_response
         role_ids = request.data.get("role_ids", [])
+        from apps.core.utils.module_scope import module_builtin_role_ids
+
+        if isinstance(role_ids, list) and {str(role_id) for role_id in role_ids}.intersection(str(role_id) for role_id in module_builtin_role_ids()):
+            return JsonResponse({"result": False, "message": self._loader(request).get("error.module_role_locked")}, status=400)
         group_name = request.data.get("group_name")
-        if obj.name == "Default" and obj.parent_id == 0:
-            message = self.loader.get("error.default_group_cannot_modify")
-            return JsonResponse({"result": False, "message": message})
         if obj.sync_source_id and obj.parent_id != 0 and group_name != obj.name:
             return JsonResponse({"result": False, "message": self._loader(request).get("error.synced_child_group_name_immutable")})
         if not request.user.is_superuser:
@@ -287,6 +296,8 @@ class GroupViewSet(LanguageViewSet, ViewSetUtils):
             if request.data.get("group_id") not in groups:
                 message = self.loader.get("error.no_permission_edit_group")
                 return JsonResponse({"result": False, "message": message})
+        if group_name != obj.name and Group.objects.filter(parent_id=obj.parent_id, name=group_name).exclude(id=obj.id).exists():
+            return JsonResponse({"result": False, "message": self._loader(request).get("error.group_name_exists")})
 
         # 准备更新的字段
         update_fields = {"name": group_name}
@@ -299,26 +310,31 @@ class GroupViewSet(LanguageViewSet, ViewSetUtils):
         if "allow_inherit_roles" in request.data:
             update_fields["allow_inherit_roles"] = request.data.get("allow_inherit_roles", False)
 
-        with transaction.atomic():
-            Group.objects.filter(id=request.data.get("group_id")).update(**update_fields)
-            if obj.sync_source_id and obj.parent_id == 0 and group_name != obj.name:
-                UserSyncSource.objects.filter(id=obj.sync_source_id).update(root_group_name=group_name)
+        try:
+            with transaction.atomic():
+                Group.objects.filter(id=request.data.get("group_id")).update(**update_fields)
+                if obj.sync_source_id and obj.parent_id == 0 and group_name != obj.name:
+                    UserSyncSource.objects.filter(id=obj.sync_source_id).update(root_group_name=group_name)
 
-            # 更新组的角色
-            if isinstance(role_ids, list):
-                obj.roles.set(role_ids)
-                # 清除该组织及其后代组织中所有用户的权限缓存和菜单缓存
-                group_id = request.data.get("group_id")
-                affected_group_ids = GroupUtils.get_group_with_descendants(group_id)
-                affected_users_query = Q()
-                for affected_group_id in affected_group_ids:
-                    affected_users_query |= Q(group_list__contains=int(affected_group_id))
-                affected_users = User.objects.filter(affected_users_query).values("id", "username", "domain")
-                affected_users_list = list(affected_users)
-                if affected_users_list:
-                    clear_users_permission_cache(affected_users_list)
-                    menu_cache_keys = [f"menus-user:{user['id']}" for user in affected_users_list]
-                    transaction.on_commit(lambda: cache.delete_many(menu_cache_keys), robust=True)
+                # 更新组的角色
+                if isinstance(role_ids, list):
+                    obj.roles.set(role_ids)
+                    # 清除该组织及其后代组织中所有用户的权限缓存和菜单缓存
+                    group_id = request.data.get("group_id")
+                    affected_group_ids = GroupUtils.get_group_with_descendants(group_id)
+                    affected_users_query = Q()
+                    for affected_group_id in affected_group_ids:
+                        affected_users_query |= Q(group_list__contains=int(affected_group_id))
+                    affected_users = User.objects.filter(affected_users_query).values("id", "username", "domain")
+                    affected_users_list = list(affected_users)
+                    if affected_users_list:
+                        clear_users_permission_cache(affected_users_list)
+                        menu_cache_keys = [f"menus-user:{user['id']}" for user in affected_users_list]
+                        transaction.on_commit(lambda: cache.delete_many(menu_cache_keys), robust=True)
+        except IntegrityError as error:
+            if "system_mgmt_group_name_parent_id" not in str(error):
+                raise
+            return JsonResponse({"result": False, "message": self._loader(request).get("error.group_name_exists")})
 
         # 同步组织数据到CMDB
         try:
@@ -327,7 +343,16 @@ class GroupViewSet(LanguageViewSet, ViewSetUtils):
             logger.exception(e)
 
         # 记录操作日志
-        log_operation(request, "update", "system-manager", f"编辑组织: {group_name}")
+        log_operation(
+            request,
+            "update",
+            "system-manager",
+            f"编辑组织: {group_name}",
+            target_type="group",
+            target_id=request.data.get("group_id"),
+            target_name=group_name,
+            outcome="success",
+        )
 
         return JsonResponse({"result": True})
 
@@ -377,9 +402,7 @@ class GroupViewSet(LanguageViewSet, ViewSetUtils):
         group_id, error_response = self._require_group_id(request)
         if error_response is not None:
             return error_response
-        result = GroupArchiveService.restore_archived_root(
-            actor=request.user, group_id=group_id, request=request
-        )
+        result = GroupArchiveService.restore_archived_root(actor=request.user, group_id=group_id, request=request)
         return self._json_archive_result(result)
 
     @action(detail=False, methods=["POST"])
@@ -388,9 +411,7 @@ class GroupViewSet(LanguageViewSet, ViewSetUtils):
         group_id, error_response = self._require_group_id(request)
         if error_response is not None:
             return error_response
-        result = GroupArchiveService.permanently_delete_archived_root(
-            actor=request.user, group_id=group_id, request=request
-        )
+        result = GroupArchiveService.permanently_delete_archived_root(actor=request.user, group_id=group_id, request=request)
         return self._json_archive_result(result)
 
     @action(detail=False, methods=["POST"])
@@ -413,9 +434,7 @@ class GroupViewSet(LanguageViewSet, ViewSetUtils):
         inherited_role_source_map = {}
         if group.parent_id:
             # 与 NATS 继承链一致：归档父不进入角色继承投影
-            all_groups = {
-                g.id: g for g in GroupUtils.active_queryset().prefetch_related("roles")
-            }
+            all_groups = {g.id: g for g in GroupUtils.active_queryset().prefetch_related("roles")}
             visited = set()
             current_parent_id = group.parent_id
             while current_parent_id and current_parent_id not in visited:

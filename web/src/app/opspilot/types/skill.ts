@@ -1,3 +1,5 @@
+import type { SelectTool } from './tool';
+
 export interface Skill {
   id: number;
   name: string;
@@ -83,6 +85,8 @@ export interface SkillPackageVariableDecl {
   description?: string;
   /** 声明类型：text 单行明文、password 加密、textarea 多行明文。 */
   type?: 'text' | 'password' | 'textarea';
+  /** 脚本带的默认值。用户没保存过时配置页用它预填，保存后以用户填的值为准。 */
+  default?: string | number | boolean;
   /** 兼容旧声明；优先认 type。 */
   input?: 'text' | 'textarea';
   multiline?: boolean;
@@ -102,8 +106,7 @@ export interface SkillDetail extends Skill {
   enable_query_rewrite?: boolean;
   enable_conversation_history?: boolean;
   conversation_window_size?: number;
-  run_model_call_limit?: number;
-  tools?: unknown[];
+  tools?: SelectTool[];
   wiki_knowledge_bases?: number[];
   force_wiki_grounded?: boolean;
   allow_wiki_material_write?: boolean;
@@ -229,7 +232,6 @@ export type SkillTemplateSettings = Pick<SkillDetail,
   | 'guide'
   | 'enable_conversation_history'
   | 'conversation_window_size'
-  | 'run_model_call_limit'
   | 'temperature'
   | 'show_think'
   | 'enable_suggest'

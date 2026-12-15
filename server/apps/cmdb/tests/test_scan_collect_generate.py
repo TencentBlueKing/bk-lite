@@ -108,7 +108,7 @@ def _graph_row(inst_uuid):
         extra = {}
     elif inst_uuid in NGINX_UUIDS.values():
         model_id = "nginx"
-        inst_name = f"{host}-nginx-80"
+        inst_name = f"{host}-nginx"
         extra = {}
     else:
         model_id = "switch"

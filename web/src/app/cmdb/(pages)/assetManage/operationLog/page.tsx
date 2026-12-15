@@ -346,7 +346,7 @@ const OperationLog: React.FC = () => {
           dataSource={dataList}
           pagination={pagination}
           onChange={handleTableChange}
-          scroll={{ y: 'calc(100vh - 490px)' }}
+          scroll={{ y: 'calc(100vh - 471px)' }}
         />
       </div>
     </div>

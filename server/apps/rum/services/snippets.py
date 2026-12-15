@@ -4,14 +4,15 @@ import json
 import math
 
 from apps.rum.constants import (
-    BKLITE_RUM_SDK_VERSION,
     DEFAULT_REPLAY_SAMPLING_RATE,
     FARO_WEB_SDK_VERSION,
     GRAFANA_RRWEB_VERSION,
+    MAX_ORIGINS,
+    OTEL_CORE_VERSION,
     REPLAY_PRIVACY_BLOCK,
     REPLAY_PRIVACY_MASK_TEXT,
 )
-from apps.rum.services.validation import ValidationError, valid_application, valid_browser_key
+from apps.rum.services.validation import ValidationError, canonical_origin, valid_application, valid_browser_key
 
 
 def _quoted(value: str) -> str:
@@ -49,8 +50,10 @@ def apply_snippet_defaults(data: dict, sdk_cdn_url: str) -> dict:
         "collectUrl": (data.get("collectUrl") or "").strip(),
         "replayUrl": (data.get("replayUrl") or "").strip(),
         "sdkCdnUrl": (data.get("sdkCdnUrl") or "").strip() or sdk_cdn_url.strip(),
+        "sdkPackageUrl": (data.get("sdkPackageUrl") or "").strip(),
         "replay": dict(data.get("replay") or {}),
         "sessionSamplingRate": raw_session_rate,
+        "tracing": data.get("tracing") if isinstance(data.get("tracing"), dict) else {},
     }
     replay = out["replay"]
     replay["enabled"] = bool(replay.get("enabled"))
@@ -70,11 +73,15 @@ def validate_snippet_input(data: dict) -> None:
         value = data[key]
         if not (value.startswith("http://") or value.startswith("https://")):
             raise ValidationError("collectUrl and replayUrl must be absolute http(s) URLs")
+    package_url = data["sdkPackageUrl"]
+    if not (package_url.startswith("http://") or package_url.startswith("https://")) or any(char.isspace() for char in package_url):
+        raise ValidationError("sdkPackageUrl must be an absolute http(s) URL")
     if data["replay"]["enabled"]:
         rate = data["replay"]["samplingRate"]
         if rate <= 0 or rate > 1:
             raise ValidationError("replay samplingRate must be between 0 and 1")
     data["sessionSamplingRate"] = _coerce_session_sampling_rate(data["sessionSamplingRate"])
+    data["tracing"] = _normalize_tracing(data.get("tracing"))
 
 
 def build_snippet(data: dict, sdk_cdn_url: str) -> dict:
@@ -102,33 +109,85 @@ def _snippet_text(lines: list[str]) -> str:
 
 
 def _module_snippet(input_data: dict, *, react: bool) -> tuple[str, str]:
-    advanced = _version_pin_lines(input_data, react=react)
-    advanced.append("")
-    advanced.extend(_view_patch_lines(react=react))
-    return _snippet_text(_init_lines(input_data, react=react)), _snippet_text(advanced)
+    lines = [_install_line(input_data, react=react), ""]
+    lines.extend(_init_lines(input_data, react=react))
+    lines.append("")
+    lines.extend(_login_hint_lines())
+    lines.append("")
+    lines.extend(_view_patch_lines(react=react))
+    return _snippet_text(lines), _snippet_text(_advanced_lines(input_data, react=react))
 
 
-def _version_pin_lines(input_data: dict, *, react: bool) -> list[str]:
-    packages = [
-        f"bklite-rum-sdk@{BKLITE_RUM_SDK_VERSION}",
-        f"@grafana/faro-web-sdk@{FARO_WEB_SDK_VERSION}",
-        f"@grafana/faro-web-tracing@{FARO_WEB_SDK_VERSION}",
-    ]
+def _normalize_tracing(raw: object) -> dict:
+    if not isinstance(raw, dict):
+        raise ValidationError("tracing must be an object")
+    enabled = raw.get("enabled", False)
+    if not isinstance(enabled, bool):
+        raise ValidationError("tracing.enabled must be a boolean")
+    if not enabled:
+        return {"enabled": False, "propagateTraceHeaderCorsUrls": []}
+    urls = raw.get("propagateTraceHeaderCorsUrls") or []
+    if not isinstance(urls, list):
+        raise ValidationError("propagateTraceHeaderCorsUrls must be a list")
+    if len(urls) > MAX_ORIGINS:
+        raise ValidationError(f"at most {MAX_ORIGINS} trace origins are supported")
+    cleaned: list[str] = []
+    for item in urls:
+        if not isinstance(item, str) or any(char.isspace() for char in item):
+            raise ValidationError("trace origin must be an absolute http(s) origin")
+        cleaned.append(canonical_origin(item))
+    return {"enabled": True, "propagateTraceHeaderCorsUrls": cleaned}
+
+
+def _string_list(values: list[str]) -> str:
+    return "[" + ", ".join(_quoted(value) for value in values) + "]"
+
+
+def _peer_packages(*, react: bool, replay: bool, tracing: bool) -> list[str]:
+    packages = [f"@grafana/faro-web-sdk@{FARO_WEB_SDK_VERSION}"]
+    if tracing:
+        packages.extend(
+            [
+                f"@grafana/faro-web-tracing@{FARO_WEB_SDK_VERSION}",
+                f"@opentelemetry/core@{OTEL_CORE_VERSION}",
+            ]
+        )
     if react:
         packages.append(f"@grafana/faro-react@{FARO_WEB_SDK_VERSION}")
-    if input_data["replay"]["enabled"]:
+    if replay:
         packages.extend(
             [
                 f"@grafana/faro-instrumentation-replay@{FARO_WEB_SDK_VERSION}",
                 f"@grafana/rrweb@{GRAFANA_RRWEB_VERSION}",
             ]
         )
-    lines: list[str] = [f"bun add --exact {' '.join(packages)}", ""]
+    return packages
+
+
+def _install_line(input_data: dict, *, react: bool) -> str:
+    packages = [
+        input_data["sdkPackageUrl"],
+        *_peer_packages(
+            react=react,
+            replay=input_data["replay"]["enabled"],
+            tracing=input_data["tracing"]["enabled"],
+        ),
+    ]
+    return "// npm install " + " ".join(packages)
+
+
+def _advanced_lines(input_data: dict, *, react: bool) -> list[str]:
     overrides: list[tuple[str, str]] = [
         ("@grafana/faro-core", FARO_WEB_SDK_VERSION),
         ("@grafana/faro-web-sdk", FARO_WEB_SDK_VERSION),
-        ("@grafana/faro-web-tracing", FARO_WEB_SDK_VERSION),
     ]
+    if input_data["tracing"]["enabled"]:
+        overrides.extend(
+            [
+                ("@grafana/faro-web-tracing", FARO_WEB_SDK_VERSION),
+                ("@opentelemetry/core", OTEL_CORE_VERSION),
+            ]
+        )
     if react:
         overrides.append(("@grafana/faro-react", FARO_WEB_SDK_VERSION))
     if input_data["replay"]["enabled"]:
@@ -138,23 +197,34 @@ def _version_pin_lines(input_data: dict, *, react: bool) -> list[str]:
                 ("@grafana/rrweb", GRAFANA_RRWEB_VERSION),
             ]
         )
-    lines.append("// package.json overrides (pin the approved runtime line)")
-    lines.append("{")
-    lines.append('  "overrides": {')
+    lines = [
+        "// package.json overrides (pin the approved runtime line)",
+        "{",
+        '  "overrides": {',
+    ]
     for index, (key, version) in enumerate(overrides):
         suffix = "," if index < len(overrides) - 1 else ""
         lines.append(f"    {_quoted(key)}: {_quoted(version)}{suffix}")
-    lines.append("  }")
-    lines.append("}")
+    lines.extend(
+        [
+            "  }",
+            "}",
+            "",
+            "// Custom route names: change logicalViewNameForPathname in the main snippet",
+            "// to return a route template such as '/customers/:id'. The default is the pathname.",
+        ]
+    )
     return lines
 
 
 def _init_lines(input_data: dict, *, react: bool) -> list[str]:
     lines: list[str] = []
+    tracing = input_data["tracing"]["enabled"]
     imports = [
         "import { initializeFaro, getWebInstrumentations } from '@grafana/faro-web-sdk'",
-        "import { TracingInstrumentation } from '@grafana/faro-web-tracing'",
     ]
+    if tracing:
+        imports.append("import { createCoreRumTracing } from 'bklite-rum-sdk/tracing'")
     if react:
         imports.extend(
             [
@@ -170,7 +240,10 @@ def _init_lines(input_data: dict, *, react: bool) -> list[str]:
                 "import { takeFullSnapshot } from '@grafana/rrweb'",
             ]
         )
-    imports.append("import { CoreRumTransport, sanitizeReplayEvent } from 'bklite-rum-sdk'")
+    if input_data["replay"]["enabled"]:
+        imports.append("import { CoreRumTransport, sanitizeReplayEvent, installNamedClicks, withoutFaroUserAction } from 'bklite-rum-sdk'")
+    else:
+        imports.append("import { CoreRumTransport, installNamedClicks, withoutFaroUserAction } from 'bklite-rum-sdk'")
     lines.extend(imports)
     lines.append("")
 
@@ -195,6 +268,8 @@ def _init_lines(input_data: dict, *, react: bool) -> list[str]:
     lines.append(f"{indent}  }},")
     session_rate = _format_rate(input_data["sessionSamplingRate"])
     lines.append(f"{indent}  sessionTracking: {{ enabled: true, samplingRate: {session_rate} }},")
+    if tracing:
+        lines.append(f"{indent}  trackResources: false,")
     lines.append(f"{indent}  pageTracking: {{ generatePageId: () => crypto.randomUUID() }},")
     lines.append(f"{indent}  transports: [")
     lines.append(f"{indent}    new CoreRumTransport({{")
@@ -205,8 +280,10 @@ def _init_lines(input_data: dict, *, react: bool) -> list[str]:
     lines.append(f"{indent}    }}),")
     lines.append(f"{indent}  ],")
     lines.append(f"{indent}  instrumentations: [")
-    lines.append(f"{indent}    ...getWebInstrumentations(),")
-    lines.append(f"{indent}    new TracingInstrumentation(),")
+    lines.append(f"{indent}    ...withoutFaroUserAction(getWebInstrumentations()),")
+    if tracing:
+        origins = _string_list(input_data["tracing"]["propagateTraceHeaderCorsUrls"])
+        lines.append(f"{indent}    createCoreRumTracing({{ propagateTraceHeaderCorsUrls: {origins} }}),")
     if react:
         lines.append(f"{indent}    new ReactIntegration(),")
     if input_data["replay"]["enabled"]:
@@ -224,6 +301,7 @@ def _init_lines(input_data: dict, *, react: bool) -> list[str]:
         lines.append(f"{indent}    }}),")
     lines.append(f"{indent}  ],")
     lines.append(f"{indent}}})")
+    lines.append(f"{indent}if (faro) installNamedClicks(faro)")
 
     if react:
         if input_data["replay"]["enabled"]:
@@ -236,6 +314,13 @@ def _init_lines(input_data: dict, *, react: bool) -> list[str]:
         lines.append("")
         lines.extend(_replay_scope_coordinator(""))
     return lines
+
+
+def _login_hint_lines() -> list[str]:
+    return [
+        "// After login succeeds, report that account. Do not read it from cookie or localStorage.",
+        "// faro.api.setUser({ id: username })",
+    ]
 
 
 def _view_patch_lines(*, react: bool) -> list[str]:
@@ -261,24 +346,27 @@ def _view_patch_lines(*, react: bool) -> list[str]:
             "  return pathname || '/'",
             "}",
         ]
+    # Valid as both plain JS and strict TS: the generic tab is pasted into either.
     return [
         "if (faro) {",
-        "  function syncViewFromLocation() {",
-        "    faro?.api.setView({ name: logicalViewNameForPathname(location.pathname) })",
+        "  const syncViewFromLocation = () => {",
+        "    faro.api.setView({ name: logicalViewNameForPathname(location.pathname) })",
         "  }",
         "  syncViewFromLocation()",
-        "  ;['pushState', 'replaceState'].forEach((method) => {",
-        "    const original = history[method].bind(history)",
-        "    history[method] = (...args) => {",
-        "      const result = original(...args)",
-        "      syncViewFromLocation()",
-        "      return result",
-        "    }",
-        "  })",
+        "  const originalPushState = history.pushState",
+        "  history.pushState = (...args) => {",
+        "    originalPushState.apply(history, args)",
+        "    syncViewFromLocation()",
+        "  }",
+        "  const originalReplaceState = history.replaceState",
+        "  history.replaceState = (...args) => {",
+        "    originalReplaceState.apply(history, args)",
+        "    syncViewFromLocation()",
+        "  }",
         "  window.addEventListener('popstate', syncViewFromLocation)",
         "}",
         "",
-        "function logicalViewNameForPathname(pathname: string): string {",
+        "function logicalViewNameForPathname(pathname = '/') {",
         "  return pathname || '/'",
         "}",
     ]
@@ -300,13 +388,17 @@ def _replay_scope_coordinator(indent: str) -> list[str]:
     ]
 
 
-def _cdn_snippet(input_data: dict) -> tuple[str, str]:
-    sdk = input_data["sdkCdnUrl"]
-    replay_asset = sdk
+def _cdn_sibling(sdk: str, filename: str) -> str:
     for suffix in ("/bklite-rum-sdk.js", "/bklite-rum-sdk.cdn.js", "/core-rum-sdk.js", "/core-rum-sdk.cdn.js"):
         if sdk.endswith(suffix):
-            replay_asset = sdk[: -len(suffix)] + "/bklite-rum-replay.js"
-            break
+            return sdk[: -len(suffix)] + "/" + filename
+    return sdk
+
+
+def _cdn_snippet(input_data: dict) -> tuple[str, str]:
+    sdk = input_data["sdkCdnUrl"]
+    replay_asset = _cdn_sibling(sdk, "bklite-rum-replay.js")
+    tracing_asset = _cdn_sibling(sdk, "bklite-rum-tracing.js")
     replay_literal = "false"
     if input_data["replay"]["enabled"]:
         replay_literal = f"{{ samplingRate: {_format_rate(input_data['replay']['samplingRate'])} }}"
@@ -314,6 +406,8 @@ def _cdn_snippet(input_data: dict) -> tuple[str, str]:
     lines = [
         f'<script src="{sdk}" crossorigin="anonymous"></script>',
     ]
+    if input_data["tracing"]["enabled"]:
+        lines.append(f'<script src="{tracing_asset}" crossorigin="anonymous"></script>')
     if input_data["replay"]["enabled"]:
         lines.append(f'<script src="{replay_asset}" crossorigin="anonymous"></script>')
     lines.append("<script>")
@@ -328,8 +422,13 @@ def _cdn_snippet(input_data: dict) -> tuple[str, str]:
     lines.append(f"    endpoint: {_quoted(_cdn_endpoint_base(input_data['collectUrl'], input_data['replayUrl']))},")
     lines.append(f"    apiKey: {_quoted(input_data['browserKey'])},")
     lines.append(f"    sessionTracking: {{ enabled: true, samplingRate: {session_rate} }},")
+    if input_data["tracing"]["enabled"]:
+        origins = _string_list(input_data["tracing"]["propagateTraceHeaderCorsUrls"])
+        lines.append(f"    tracing: {{ propagateTraceHeaderCorsUrls: {origins} }},")
     lines.append(f"    replay: {replay_literal},")
     lines.append("  })")
+    lines.append("  // After login succeeds, report that account. Do not read it from cookie or localStorage.")
+    lines.append("  // initCoreRum's faro.api.setUser({ id: username })")
     lines.append("</script>")
     return _snippet_text(lines), ""
 

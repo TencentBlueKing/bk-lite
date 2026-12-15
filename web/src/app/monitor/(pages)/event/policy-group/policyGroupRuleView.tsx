@@ -1,6 +1,7 @@
 import React from 'react';
 import { Button, Tag } from 'antd';
 import { StatusToneBadge } from '@/app/monitor/utils/statusTone';
+import { ScanResultBadge } from '@/app/monitor/utils/scanResult';
 import { ColumnItem } from '@/app/monitor/types';
 
 export interface PolicyGroupRule {
@@ -16,6 +17,10 @@ export interface PolicyGroupRule {
   recovery_threshold?: { method?: string; value?: number | null };
   no_data_enabled?: boolean;
   policy_id?: number;
+  monitor_object?: number;
+  last_scan_result?: string | null;
+  last_scan_at?: string | null;
+  last_scan_detail?: Record<string, unknown>;
   open_alert_count?: number;
   unit?: string;
   source_template_id?: number | null;
@@ -251,6 +256,7 @@ export const buildPolicyGroupRuleColumns = ({
   plugins,
   pluginFilter,
   onEdit,
+  onScan,
   nameClassName,
 }: {
   t: (key: string) => string;
@@ -259,6 +265,7 @@ export const buildPolicyGroupRuleColumns = ({
   plugins: Array<{ name: string; count: number }>;
   pluginFilter: string;
   onEdit: (record: PolicyGroupRule) => void;
+  onScan?: (record: PolicyGroupRule) => void;
   nameClassName?: string;
 }): ColumnItem[] => [
   {
@@ -316,6 +323,17 @@ export const buildPolicyGroupRuleColumns = ({
         tone={record.no_data_enabled ? 'success' : 'neutral'}
         label={record.no_data_enabled ? '已开启' : '未开启'}
       />
+    ),
+  },
+  {
+    title: t('monitor.events.lastScan'),
+    dataIndex: 'last_scan_result',
+    key: 'last_scan_result',
+    width: 160,
+    render: (_, record) => (
+      <Button type="link" className="h-auto px-0" onClick={() => onScan?.(record as PolicyGroupRule)}>
+        <ScanResultBadge result={record.last_scan_result} t={t} />
+      </Button>
     ),
   },
   {

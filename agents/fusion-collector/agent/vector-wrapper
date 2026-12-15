@@ -1,4 +1,9 @@
 #!/bin/sh
 # Vector 0.34 unix_datagram 绑定前不会删除残留 sock，失败会直接 panic。
 rm -f /tmp/snmp_trap.sock
+# 无时区的 syslog 按进程本地时区解析。镜像没设 TZ 时本地是 UTC，东八区墙钟会被记成未来 8 小时。
+# 调用方已经设置 TZ 时保留原值。
+if [ -z "${TZ:-}" ]; then
+  export TZ=Asia/Shanghai
+fi
 exec /opt/fusion-collectors/bin/vector-real "$@"

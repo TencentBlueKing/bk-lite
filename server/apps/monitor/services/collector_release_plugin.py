@@ -95,6 +95,7 @@ class CollectorReleasePluginService:
         previous_fingerprint = ""
         try:
             with transaction.atomic():
+                MonitorPluginService.reject_conflicting_pack_plugin(metrics)
                 existing = MonitorPlugin.objects.filter(name=plugin_name).only("pack_content_sha256", "pack_version").first()
                 previous_fingerprint = (existing.pack_content_sha256 or "") if existing else ""
                 previous_version = (existing.pack_version or "") if existing else ""

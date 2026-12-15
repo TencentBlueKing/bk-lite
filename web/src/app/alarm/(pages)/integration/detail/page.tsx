@@ -7,9 +7,11 @@ import SearchFilter from '@/app/alarm/components/searchFilter';
 import EventTable from '@/app/alarm/components/eventTable';
 import K8sGuide from '@/app/alarm/components/k8sGuide';
 import SnmpTrapGuide from '@/app/alarm/components/snmpTrapGuide';
+import GuideShell from '@/app/alarm/components/guideShell';
 import TeamSecretsManager from '@/app/alarm/components/teamSecretsManager';
 import ExampleCopyBlock from '@/app/alarm/components/exampleCopyBlock';
 import ZabbixGuide from '@/app/alarm/components/zabbixGuide';
+import CloudEventGuide, { isCloudEventGuideSource } from '@/app/alarm/components/cloudEventGuide';
 import CustomBreadcrumb from '@/app/alarm/components/customBreadcrumb';
 import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
 import GroupTreeSelect from '@/components/group-tree-select';
@@ -26,7 +28,7 @@ import { useTranslation } from '@/utils/i18n';
 import { useLocalizedTime } from '@/hooks/useLocalizedTime';
 import { useCommon } from '@/app/alarm/context/common';
 import { createLatestRequestGuard } from '@/context/latestRequestGuard';
-import { useUserInfoContext } from '@/context/userInfo';
+import { useModuleReadOnly, useOperableFlatGroups } from '@/hooks/useOperableGroupTree';
 import {
   buildIntegrationEventSearchParams,
   buildMonitorSourceFilter,
@@ -60,7 +62,8 @@ const IntegrationDetail: FC = () => {
     revealTeamSecret,
     getPushSourceStats,
   } = useSourceApi();
-  const { flatGroups } = useUserInfoContext();
+  const flatGroups = useOperableFlatGroups();
+  const moduleReadOnly = useModuleReadOnly();
   const { getEventList } = useAlarmApi();
   const [loading, setLoading] = useState<boolean>(false);
   const [source, setSource] = useState<SourceItem>();
@@ -96,6 +99,7 @@ const IntegrationDetail: FC = () => {
   const isK8sSource = source?.source_id === 'k8s';
   const isSnmpTrapSource = source?.source_id === 'snmp_trap';
   const isZabbixSource = source?.source_type === 'zabbix' || source?.source_id === 'zabbix';
+  const isCloudEventSource = isCloudEventGuideSource(source?.source_id);
 
   const sourceItemId = searchParams.get('sourceItemId');
 
@@ -206,9 +210,9 @@ const IntegrationDetail: FC = () => {
   };
 
   const guideUsesDefaultRenderer =
-    !!source && !isK8sSource && !isSnmpTrapSource && !isZabbixSource;
+    !!source && !isK8sSource && !isSnmpTrapSource && !isZabbixSource && !isCloudEventSource;
   const guideHasTeamSecretSupport =
-    !!source && (guideUsesDefaultRenderer || isZabbixSource || isK8sSource);
+    !!source && (guideUsesDefaultRenderer || isZabbixSource || isK8sSource || isCloudEventSource);
 
   useEffect(() => {
     setSelectedGuideTeamId(undefined);
@@ -249,6 +253,7 @@ const IntegrationDetail: FC = () => {
   };
 
   const handleInlineAddTeamSecret = async () => {
+    if (moduleReadOnly) return;
     if (!source?.id || !inlineAddTeamId) {
       message.warning(t('incidents.teamRequired'));
       return;
@@ -355,12 +360,12 @@ const IntegrationDetail: FC = () => {
   }, [isK8sSource, k8sMeta, k8sMetaLoading, k8sMetaFailed]);
 
   useEffect(() => {
-    if (sourceItemId && isZabbixSource) {
+    if (sourceItemId && (isZabbixSource || isCloudEventSource)) {
       getIntegrationGuide(sourceItemId);
-    } else if (!isZabbixSource) {
+    } else if (!isZabbixSource && !isCloudEventSource) {
       setIntegrationGuide(undefined);
     }
-  }, [sourceItemId, isZabbixSource]);
+  }, [sourceItemId, isZabbixSource, isCloudEventSource]);
 
   const onFilterSearch = (condition: SearchFilterCondition) => {
     setSearchCondition(condition);
@@ -792,7 +797,7 @@ const IntegrationDetail: FC = () => {
                     type="primary"
                     size="small"
                     loading={inlineAddSubmitting}
-                    disabled={!inlineAddTeamId || availableTeams.length === 0}
+                    disabled={moduleReadOnly || !inlineAddTeamId || availableTeams.length === 0}
                     onClick={handleInlineAddTeamSecret}
                   >
                     {t('common.confirm')}
@@ -812,6 +817,7 @@ const IntegrationDetail: FC = () => {
                   type="link"
                   size="small"
                   icon={<PlusOutlined />}
+                  disabled={moduleReadOnly}
                   onClick={() => setShowInlineAddTeam(true)}
                 >
                   {t('integration.addTeamSecretInline')}
@@ -880,7 +886,7 @@ const IntegrationDetail: FC = () => {
   };
 
   const renderGuideTab = () => (
-    <div className="rounded-[20px] border border-[var(--color-border-1)] bg-[var(--color-fill-1)] p-4 max-h-[calc(100vh-330px)] overflow-y-auto">
+    <div className="guide-scroll rounded-[20px] border border-[var(--color-border-1)] bg-[var(--color-fill-1)] p-4 pr-10 max-h-[calc(100vh-330px)] overflow-y-auto">
       {renderCredentialsCard()}
       <h4 className="mb-2 font-medium pl-2 border-l-4 border-blue-400 inline-block leading-tight">
         {t('integration.baseInfo')}
@@ -1041,6 +1047,7 @@ const IntegrationDetail: FC = () => {
                         key: 'guide',
                         label: t('integration.guideTab'),
                         children: (
+                          <GuideShell>
                           <K8sGuide
                             source={source}
                             meta={k8sMeta}
@@ -1052,6 +1059,7 @@ const IntegrationDetail: FC = () => {
                             selectedTeamSecret={selectedGuideSecret}
                             credentialsSlot={renderTeamSecretSelector({ showSecretRow: true })}
                           />
+                          </GuideShell>
                         ),
                       },
                       {
@@ -1064,7 +1072,7 @@ const IntegrationDetail: FC = () => {
                               dataSource={eventList}
                               loading={eventLoading}
                               pagination={pagination}
-                              tableScrollY="calc(100vh - 540px)"
+                              tableScrollY="calc(100vh - 521px)"
                               onChange={(pag) =>
                                 setPagination({
                                   current: pag.current || 1,
@@ -1101,7 +1109,7 @@ const IntegrationDetail: FC = () => {
                         dataSource={eventList}
                         loading={eventLoading}
                         pagination={pagination}
-                        tableScrollY="calc(100vh - 490px)"
+                        tableScrollY="calc(100vh - 471px)"
                         onChange={(pag) =>
                           setPagination({
                             current: pag.current || 1,
@@ -1113,8 +1121,9 @@ const IntegrationDetail: FC = () => {
                     </Tabs.TabPane>
                     <Tabs.TabPane key="guide" tab={t('integration.guideTab')}>
                       {isSnmpTrapSource ? (
-                        <SnmpTrapGuide />
+                        <GuideShell><SnmpTrapGuide /></GuideShell>
                       ) : isZabbixSource ? (
+                        <GuideShell>
                         <Spin spinning={integrationGuideLoading}>
                           <ZabbixGuide
                             guide={integrationGuide}
@@ -1122,7 +1131,18 @@ const IntegrationDetail: FC = () => {
                             credentialsSlot={renderTeamSecretSelector({ showSecretRow: true })}
                           />
                         </Spin>
-                      ) : renderGuideTab()}
+                        </GuideShell>
+                      ) : isCloudEventSource ? (
+                        <GuideShell>
+                        <Spin spinning={integrationGuideLoading}>
+                          <CloudEventGuide
+                            guide={integrationGuide}
+                            selectedTeamSecret={selectedGuideSecret}
+                            credentialsSlot={renderTeamSecretSelector({ showSecretRow: true })}
+                          />
+                        </Spin>
+                        </GuideShell>
+                      ) : <GuideShell>{renderGuideTab()}</GuideShell>}
                     </Tabs.TabPane>
                     {isSnmpTrapSource ? null : (
                       <Tabs.TabPane key="teamSecrets" tab={t('integration.teamSecrets')}>

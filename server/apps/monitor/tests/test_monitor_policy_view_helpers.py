@@ -408,3 +408,43 @@ class TestUpdatePolicyOrganizations:
         _vs().update_policy_organizations(policy.id, [2, 3])
         orgs = set(PolicyOrganization.objects.filter(policy_id=policy.id).values_list("organization", flat=True))
         assert orgs == {2, 3}
+
+
+class TestSecondSchedule:
+    def test_reuses_oldest_interval(self):
+        from django_celery_beat.models import IntervalSchedule
+
+        first = IntervalSchedule.objects.create(every=15, period=IntervalSchedule.SECONDS)
+        IntervalSchedule.objects.create(every=15, period=IntervalSchedule.SECONDS)
+
+        interval = _vs().format_interval({"type": "sec", "value": 15})
+
+        assert interval.id == first.id
+        assert IntervalSchedule.objects.filter(every=15, period=IntervalSchedule.SECONDS).count() == 2
+
+    def test_seconds_task_has_only_interval_and_disabled_policy_stays_off(self):
+        from django_celery_beat.models import IntervalSchedule, PeriodicTask
+
+        obj = MonitorObject.objects.create(name="SecTaskObj", level="base")
+        policy = MonitorPolicy.objects.create(
+            monitor_object=obj,
+            name="p",
+            algorithm="max",
+            query_condition={},
+            source={"type": "instance", "values": ["h1"]},
+            group_by=[],
+            enable=False,
+        )
+        vs = _vs()
+        vs.update_or_create_task(policy.id, {"type": "sec", "value": 15})
+        task = PeriodicTask.objects.select_related("interval", "crontab").get(name=f"scan_policy_task_{policy.id}")
+        assert task.enabled is False
+        assert task.interval.every == 15
+        assert task.interval.period == IntervalSchedule.SECONDS
+        assert task.crontab_id is None
+
+        vs.update_or_create_task(policy.id, {"type": "min", "value": 5})
+        task = PeriodicTask.objects.select_related("interval", "crontab").get(name=f"scan_policy_task_{policy.id}")
+        assert task.enabled is False
+        assert task.interval_id is None
+        assert task.crontab.minute == "*/5"

@@ -27,6 +27,20 @@ import ReplayPlayer from '@/app/rum/sessions/ui/replay-player';
 import { useAuth } from '@/context/auth';
 import { useTranslation } from '@/utils/i18n';
 
+function replayStateLabel(state: string, t: (key: string, fallback?: string) => string): string {
+  if (state === 'not-recorded') return t('rum.sessions.replayStateNotRecorded', '未录制');
+  if (state === 'missing') return t('rum.sessions.replayStateMissing', '未找到');
+  if (state === 'ready') return t('rum.sessions.replayStateReady', '可播放');
+  // unavailable：索引读不了。pending：片段还在写入。两句都是还不能播。
+  return t('rum.sessions.replayStateUnavailable', '暂不可用');
+}
+
+function replayEmptyHint(state: string, t: (key: string, fallback?: string) => string): string {
+  if (state === 'missing') return t('rum.sessions.replayMissingHint', '录制索引还在，但片段已经找不到。');
+  if (state === 'not-recorded') return t('rum.sessions.replayNotRecordedHint', '当前会话未产生屏幕录像。');
+  return t('rum.sessions.replayPendingHint', '片段尚未就绪。');
+}
+
 export default function SessionReplayPage() {
   const { t } = useTranslation();
   const { token } = useAuth();
@@ -149,7 +163,7 @@ export default function SessionReplayPage() {
                     <div className="flex flex-wrap items-center gap-2">
                       <span>
                         {t('rum.sessions.replayState', '状态')}:{' '}
-                        <span className="font-medium text-[var(--color-text-1)]">{manifest.state}</span>
+                        <span className="font-medium text-[var(--color-text-1)]">{replayStateLabel(manifest.state, t)}</span>
                       </span>
                       <span>
                         {t('rum.sessions.replayPlayable', '本段可播')}:{' '}
@@ -183,7 +197,7 @@ export default function SessionReplayPage() {
                               {t('rum.sessions.replayEmpty', '暂无可用回放')}
                             </p>
                             <p className="mt-1 text-xs text-[var(--color-text-3)]">
-                              {t('rum.sessions.replayEmptyHint', '会话未录制，或片段尚未就绪。')}
+                              {replayEmptyHint(manifest.state, t)}
                             </p>
                           </div>
                         }

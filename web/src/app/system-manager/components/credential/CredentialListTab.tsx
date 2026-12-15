@@ -295,6 +295,9 @@ const CredentialListTab: React.FC<CredentialListTabProps> = ({ onGoTypes, active
             if (moduleName === 'job') {
               return t('system.credential.refJob', '作业 {count}', { count });
             }
+            if (moduleName === 'opspilot') {
+              return t('system.credential.refOpspilot', '智能体 {count}', { count });
+            }
             return `${moduleName} ${count}`;
           };
           return (

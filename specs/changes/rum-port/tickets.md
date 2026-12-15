@@ -13,8 +13,8 @@ Legend: `[ ]` pending · `[~]` in progress · `[x]` done · `[-]` cancelled
 - [x] T02 Seed `server/support-files/system_mgmt/menus/rum.json` + roles
 - [x] T03 Scaffold `web/src/app/rum` routes for all 15 pages + `constants/menu.json` + locales stubs
 - [x] T04 Register `app.rum` in `web/src/locales/{zh,en}.json` and public menus
-- [x] T05 Draft ADR: RUM public gateway (Browser Key + Origin) separate from APM ADR 0008 (`docs/adr/0009-rum-public-gateway.md`)
-- [x] T06 Draft ADR / decision: Redis hard dependency when RUM enabled (`docs/adr/0010-rum-requires-redis.md`)
+- [x] T05 Draft ADR: RUM public gateway (Browser Key + Origin) separate from APM ADR 0008 (`docs/adr/0014-rum-public-gateway.md`)
+- [x] T06 Draft ADR / decision: Redis hard dependency when RUM enabled (`docs/adr/0015-rum-requires-redis.md`)
 - [x] T07 Generate Django migration `0001_initial` for rum product tables and run focused import check
 - [x] T08 Confirm `apps.rum` auto-discovers under `/api/v1/rum/` when `INSTALL_APPS` includes `rum` (local `.env` currently omits it — operators must add `rum`)
 - [x] T09 Add `rum` to local/dev INSTALL_APPS docs (DEVELOP.md) without forcing unrelated apps
@@ -72,7 +72,7 @@ Legend: `[ ]` pending · `[~]` in progress · `[x]` done · `[-]` cancelled
     large `victoria_analytics.py`.
 - [x] T53 Mark `spec.md` Status: implemented with completion evidence
   - `spec.md` → Status: implemented + Completion evidence
-  - ADR 0009 / 0010 → Status: accepted
+  - ADR 0014 / 0015 → Status: accepted
   - Re-check: `pnpm test:rum` 16 passed; pytest `apps/rum/tests` 59 passed
     (2026-09-07)
 

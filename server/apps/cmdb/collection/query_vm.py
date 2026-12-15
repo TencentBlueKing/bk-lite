@@ -22,7 +22,6 @@ DEFAULT_LOOKBACK = "1h"
 # 轮次窗口相对 round_ts 的额外缓冲（秒），吸收时钟偏差与 flush 延迟。
 ROUND_LOOKBACK_BUFFER_SECONDS = 120
 MIN_ROUND_LOOKBACK_SECONDS = 60
-RAW_TIMESTAMP_METRIC_NAME_LABEL = "__cmdb_metric_name__"
 
 
 class Collection:
@@ -42,10 +41,11 @@ class Collection:
     ):
         """查询数据。
 
-        默认查询最近 1 小时内的最新样本（``last_over_time(...[1h:])``）。
+        默认查询最近 1 小时内的最新原始样本（``last_over_time(...[1h])``）。
         传入 ``min_timestamp``（轮次开始时间）时，通过 ``tlast_over_time`` 取得
         原始样本时间，只返回完整轮次范围内的原指标值。``max_timestamp`` 未提供时
-        以当前时间作为兼容上界。
+        以当前时间作为兼容上界。窗口不加冒号：冒号在 VictoriaMetrics 里是
+        5 分钟步长的子查询，会把原始时间改成网格时间。
         """
         if min_timestamp is not None:
             try:
@@ -142,21 +142,15 @@ class Collection:
             seconds = max(MIN_ROUND_LOOKBACK_SECONDS, int(lookback_seconds))
         except (TypeError, ValueError):
             seconds = MIN_ROUND_LOOKBACK_SECONDS
+        # keep_metric_names 让结果保留 __name__，才能和 last_over_time 的序列对齐。
+        # label_move 放进窗口后不再是原始序列，tlast 返回的是网格时间。
         payload = self._execute_query(
-            (f'tlast_over_time((label_move(({sql}), "__name__", ' f'"{RAW_TIMESTAMP_METRIC_NAME_LABEL}"))[{seconds}s:])'),
+            f"tlast_over_time(({sql})[{seconds}s]) keep_metric_names",
             timeout=timeout,
             retries=retries,
             retry_interval=retry_interval,
             evaluation_time=evaluation_time,
         )
-        rows = ((payload or {}).get("data") or {}).get("result") or []
-        for row in rows:
-            metric = row.get("metric") if isinstance(row, dict) else None
-            if not isinstance(metric, dict):
-                continue
-            metric_name = metric.pop(RAW_TIMESTAMP_METRIC_NAME_LABEL, None)
-            if metric_name not in (None, ""):
-                metric["__name__"] = metric_name
         return payload
 
     @staticmethod
@@ -169,7 +163,7 @@ class Collection:
             except (TypeError, ValueError):
                 seconds = 0
             lookback = f"{seconds}s" if seconds > 0 else DEFAULT_LOOKBACK
-        return f"last_over_time(({sql})[{lookback}:])"
+        return f"last_over_time(({sql})[{lookback}])"
 
     def _query_completed_round(
         self,
@@ -186,7 +180,7 @@ class Collection:
             math.ceil(completed_at - started_at + ROUND_LOOKBACK_BUFFER_SECONDS),
         )
         value_payload = self._execute_query(
-            f"last_over_time(({sql})[{lookback}s:])",
+            f"last_over_time(({sql})[{lookback}s])",
             timeout=timeout,
             retries=retries,
             retry_interval=retry_interval,
@@ -262,9 +256,9 @@ class Collection:
         try:
             round_ts = int(min_timestamp)
         except (TypeError, ValueError):
-            return f"last_over_time(({sql})[{DEFAULT_LOOKBACK}:])"
+            return f"last_over_time(({sql})[{DEFAULT_LOOKBACK}])"
         age = max(
             MIN_ROUND_LOOKBACK_SECONDS,
             int(time.time()) - round_ts + ROUND_LOOKBACK_BUFFER_SECONDS,
         )
-        return f"last_over_time(({sql})[{age}s:])"
+        return f"last_over_time(({sql})[{age}s])"

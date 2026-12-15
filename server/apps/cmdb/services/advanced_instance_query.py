@@ -87,6 +87,7 @@ def run_advanced_instance_query(
     order,
     order_type,
     case_sensitive=True,
+    order_clause=None,
     fields=None,
     include_count=True,
     label=INSTANCE,
@@ -134,5 +135,6 @@ def run_advanced_instance_query(
             order=order,
             order_type=order_type,
             fields=fields,
+            order_clause=order_clause,
             include_count=include_count,
         )

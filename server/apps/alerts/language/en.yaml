@@ -1,5 +1,6 @@
 error:
   source_names_must_be_json_array: "Integration sources must be a JSON array of names"
+  resource_names_must_be_json_array: "Alert objects must be a JSON array of at most 50 strings, each at most 128 characters"
   push_source_ids_must_be_json_array: "Monitor sources must be a JSON array of strings"
   team_outside_authorized_scope: "team must be within the currently authorized teams"
   action_config_must_be_object: "action_config must be an object"

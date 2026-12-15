@@ -104,6 +104,7 @@ export const useModelApi = () => {
     match_pairs: Array<{
       src_field_id: string;
       dst_field_id: string;
+      dst_tag_key?: string;
     }>;
   }) => post(`/cmdb/api/model/${modelId}/auto_association_rules/`, params);
 
@@ -112,6 +113,7 @@ export const useModelApi = () => {
     match_pairs: Array<{
       src_field_id: string;
       dst_field_id: string;
+      dst_tag_key?: string;
     }>;
   }) => put(`/cmdb/api/model/${modelId}/auto_association_rules/${modelAsstId}/${ruleId}/`, params);
 

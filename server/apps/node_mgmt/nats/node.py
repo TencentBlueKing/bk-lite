@@ -368,10 +368,24 @@ class NatsService:
         return encrypted_config
 
     @staticmethod
+    def _password_layers(aes_obj, value) -> list:
+        """拆开密码密文。明文返回空列表；一层密文返回 [明文]；套了两层返回 [外层明文, 内层明文]。"""
+        if value in (None, ""):
+            return []
+        outer = aes_obj.try_decode(str(value))
+        if outer is None:
+            return []
+        inner = aes_obj.try_decode(outer)
+        if inner is None:
+            return [outer]
+        return [outer, inner]
+
+    @staticmethod
     def _merge_and_encrypt_env_config(old_env_config: dict, new_env_config: dict) -> dict:
         """
-        合并并智能加密环境变量配置
-        只对变化的密码字段进行加密，未变化的保持原值
+        合并并加密环境变量。
+        密码没改（原密文，或同一明文的另一份密文）保持原值。
+        已经套了两层的，收成一层。只有新明文才加密。
 
         :param old_env_config: 数据库中的原配置（已加密）
         :param new_env_config: 前端传来的新配置（可能包含明文或未修改的加密值）
@@ -385,20 +399,29 @@ class NatsService:
         aes_obj = AESCryptor()
 
         for key, value in new_env_config.items():
-            # 如果不是密码字段，直接使用新值
             if EnvVariableConstants.SENSITIVE_FIELD_KEYWORD not in key.lower() or not value:
                 merged_config[key] = value
                 continue
 
-            # 对于密码字段：
             old_value = old_env_config.get(key)
+            new_layers = NatsService._password_layers(aes_obj, value)
+            old_layers = NatsService._password_layers(aes_obj, old_value) if old_value else []
+            new_plain = new_layers[-1] if new_layers else None
+            old_plain = old_layers[-1] if old_layers else None
+            same_secret = new_plain is not None and old_plain is not None and new_plain == old_plain
 
-            # 如果值未变化（前端未编辑），保持原加密值
-            if old_value and value == old_value:
-                merged_config[key] = old_value
-            else:
-                # 值发生变化，说明是新的明文密码，需要加密
-                merged_config[key] = aes_obj.encode(str(value))
+            if old_value and (value == old_value or same_secret):
+                if len(old_layers) > 1:
+                    merged_config[key] = aes_obj.encode(old_plain)
+                else:
+                    merged_config[key] = old_value
+                continue
+
+            if not old_value and new_layers:
+                merged_config[key] = value if len(new_layers) == 1 else aes_obj.encode(new_plain)
+                continue
+
+            merged_config[key] = aes_obj.encode(str(value))
 
         return merged_config
 
@@ -683,6 +706,24 @@ class NatsService:
             }
             for config in configs
         ]
+
+    def get_config_updated_at_by_ids(self, ids: list):
+        """只返回配置 id 与更新时间，供日志接收状态读取发布时间。"""
+        from apps.node_mgmt.services.collect_status_facts import get_config_updated_at_by_ids
+
+        return get_config_updated_at_by_ids(ids)
+
+    def get_collector_process_fact(self, node_id, collector_name):
+        """返回节点上指定采集器的展示状态和心跳是否过期。"""
+        from apps.node_mgmt.services.collect_status_facts import get_collector_process_fact
+
+        return get_collector_process_fact(node_id, collector_name)
+
+    def get_collector_process_facts(self, pairs: list):
+        """按节点一次返回本页采集器的展示状态，不返回配置正文。"""
+        from apps.node_mgmt.services.collect_status_facts import get_collector_process_facts
+
+        return get_collector_process_facts(pairs)
 
     def update_child_config_content(self, id, content, env_config=None, replace_env=False):
         """更新子配置内容"""
@@ -1009,6 +1050,14 @@ def collector_list(query_data: dict):
 
 
 @nats_client.register
+def get_collector_pack_status(collector_names: list):
+    """按采集器名称返回是否存在、是否已导入探针包。"""
+    from apps.node_mgmt.services.collector_pack_status import get_collector_pack_status as query_pack_status
+
+    return query_pack_status(collector_names)
+
+
+@nats_client.register
 def import_collectors(collectors: list):
     """导入采集器"""
     # logger.info(f"import_collectors: {collectors}")
@@ -1113,6 +1162,24 @@ def move_child_configs_to_node(config_ids: list, node_id: str, owner_config_ids:
 def get_configs_by_ids(ids: list):
     """根据ID获取配置"""
     return NatsService().get_configs_by_ids(ids)
+
+
+@nats_client.register
+def get_config_updated_at_by_ids(ids: list):
+    """按配置 ID 返回更新时间，不返回配置正文或环境变量。"""
+    return NatsService().get_config_updated_at_by_ids(ids)
+
+
+@nats_client.register
+def get_collector_process_fact(node_id, collector_name):
+    """返回节点上指定采集器的展示状态，以及心跳是否超出在线窗口。"""
+    return NatsService().get_collector_process_fact(node_id, collector_name)
+
+
+@nats_client.register
+def get_collector_process_facts(pairs: list):
+    """按节点一次返回本页采集器的展示状态，不返回配置正文。"""
+    return NatsService().get_collector_process_facts(pairs)
 
 
 @nats_client.register
@@ -1235,12 +1302,14 @@ def _install_controller_by_nats(data: dict, organization_ids):
 
     payload = serializer.validated_data
     _validate_controller_install_scope(payload["nodes"], authorized_orgs)
+    organization_id = next(iter(authorized_orgs)) if len(authorized_orgs) == 1 else None
     task_id = InstallerService.install_controller(
         payload["cloud_region_id"],
         payload["work_node"],
         payload["package_id"],
         payload["nodes"],
         payload["cpu_architecture"],
+        organization_id=organization_id,
     )
     install_controller_task.delay(task_id)
     logger.info("event=nats_install_controller_accepted task_id=%s", task_id)

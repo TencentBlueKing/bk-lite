@@ -1,9 +1,10 @@
 'use client';
 
-import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
-import {Input, message as antMessage, Select, Spin} from 'antd';
-import {ClockCircleOutlined, LoadingOutlined} from '@ant-design/icons';
+import React, {useCallback, useEffect, useId, useMemo, useRef, useState} from 'react';
+import {Input, message as antMessage, Select} from 'antd';
+import {ClockCircleOutlined, RightOutlined} from '@ant-design/icons';
 import {useTranslation} from './host';
+import {ChatMarkdown} from './Markdown';
 import {UserChoiceOption, UserChoiceRequest} from './types';
 import {isUserChoiceRequestClosed, normalizeUserChoiceOptions} from './userChoiceOptions';
 import { useImeEnterGuard } from './imeKeyboard';
@@ -11,20 +12,33 @@ import { useImeEnterGuard } from './imeKeyboard';
 interface UserChoiceCardProps {
   request: UserChoiceRequest;
   token: string;
-  onSubmit: (choiceId: string, status: 'pending' | 'submitted' | 'timeout', selected: string[]) => void;
-  onSendMessage?: (text: string, choice?: { choiceId: string; optionKey: string }) => void;
+  onSubmit?: (choiceId: string, status: 'pending' | 'submitted' | 'timeout', selected: string[]) => void;
+  onSendMessage?: (
+    text: string,
+    choice?: { choiceId: string; optionKey: string; selectedKeys?: string[] },
+  ) => void | boolean | Promise<void | boolean>;
   readOnly?: boolean;
+  locked?: boolean;
 }
 
-const UserChoiceCard: React.FC<UserChoiceCardProps> = ({ request, onSubmit, onSendMessage, readOnly = false }) => {
+const UserChoiceCard: React.FC<UserChoiceCardProps> = ({ request, onSubmit, onSendMessage, readOnly = false, locked = false }) => {
   const { t } = useTranslation();
   const imeEnterGuard = useImeEnterGuard();
   const a2uiComponent = request.a2ui?.component || 'user-choice';
   const a2uiVersion = request.a2ui?.version || 'legacy';
   const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
+  const [dropdownValue, setDropdownValue] = useState('');
   const [textInput, setTextInput] = useState('');
+  const [targetsExpanded, setTargetsExpanded] = useState(false);
+  const targetsId = useId();
+  const jobTargets = request.purpose === 'job_confirmation' ? request.job_targets : undefined;
+  const title = jobTargets?.length
+    ? request.title.replace(`\n已选目标：${jobTargets.join('、')}\n`, '\n')
+    : request.title;
   const [submitting, setSubmitting] = useState(false);
+  const [confirmed, setConfirmed] = useState(false);
   const submittingRef = useRef(false);
+  const confirmedRef = useRef(false);
   const [remainingSeconds, setRemainingSeconds] = useState(() => {
     if (!request.timeout_seconds) return 0;
     const elapsed = (Date.now() - request.received_at) / 1000;
@@ -55,24 +69,40 @@ const UserChoiceCard: React.FC<UserChoiceCardProps> = ({ request, onSubmit, onSe
     return () => clearInterval(timer);
   }, [request.received_at, request.timeout_seconds, request.status]);
 
-  const handleSubmit = useCallback(async (keys: string[]) => {
-    if (readOnly) return;
+  const handleSubmit = useCallback(async (keys: string[], freeText = false) => {
+    if (readOnly || locked || confirmedRef.current || submittingRef.current) return;
     if (keys.length < request.min_select) {
       antMessage.warning(t('chat.choiceMinSelect', undefined, { min: request.min_select }));
       return;
     }
-    if (submittingRef.current || request.status !== 'pending' || (request.timeout_seconds > 0 && remainingSeconds <= 0)) return;
+    if (request.status !== 'pending' || (request.timeout_seconds > 0 && remainingSeconds <= 0)) return;
+    confirmedRef.current = true;
     submittingRef.current = true;
+    setConfirmed(true);
     setSubmitting(true);
     const labels = keys.map((key) => choiceOptions.find((option) => option.key === key)?.label || key);
-    onSubmit(request.choice_id, 'submitted', keys);
-    onSendMessage?.(labels.join(', '), {
-      choiceId: request.choice_id,
-      optionKey: keys[0] || '',
-    });
-    submittingRef.current = false;
-    setSubmitting(false);
-  }, [choiceOptions, request, onSubmit, onSendMessage, t, readOnly, remainingSeconds]);
+    onSubmit?.(request.choice_id, 'submitted', keys);
+    let started = true;
+    try {
+      const accepted = await (freeText
+        ? onSendMessage?.(keys[0])
+        : onSendMessage?.(labels.join(', '), {
+          choiceId: request.choice_id,
+          optionKey: keys[0] || '',
+          ...(keys.length > 1 ? { selectedKeys: keys } : {}),
+        }));
+      if (accepted === false) started = false;
+    } catch {
+      started = true;
+    } finally {
+      submittingRef.current = false;
+      setSubmitting(false);
+      if (!started) {
+        confirmedRef.current = false;
+        setConfirmed(false);
+      }
+    }
+  }, [choiceOptions, request, onSubmit, onSendMessage, t, readOnly, locked, remainingSeconds]);
 
   const handleButtonClick = useCallback((key: string) => {
     handleSubmit([key]);
@@ -94,33 +124,40 @@ const UserChoiceCard: React.FC<UserChoiceCardProps> = ({ request, onSubmit, onSe
   }, [request.max_select, t]);
 
   const handleDropdownChange = useCallback((value: string) => {
-    handleSubmit([value]);
-  }, [handleSubmit]);
+    setDropdownValue(value);
+  }, []);
 
   const handleTextSubmit = useCallback(() => {
-    if (!textInput.trim()) return;
-    handleSubmit([textInput.trim()]);
-  }, [handleSubmit, textInput]);
+    const typed = textInput.trim();
+    if (typed) {
+      handleSubmit([typed], true);
+      return;
+    }
+    if (dropdownValue) handleSubmit([dropdownValue]);
+  }, [dropdownValue, handleSubmit, textInput]);
 
   const isPending = request.status === 'pending' && (!request.timeout_seconds || remainingSeconds > 0);
   const isCompleted = isUserChoiceRequestClosed(request.status);
   const selectedKeysOnCard = request.selected || [];
+  const isStandaloneAction = (option: UserChoiceOption) => request.purpose === 'job_target' &&
+    (option.key === '取消' || option.key === '指定其他主机');
 
   const renderOptionCard = (option: UserChoiceOption, isSelected: boolean, onClick: () => void) => (
     <button
       key={option.key}
       type="button"
-        disabled={option.disabled || submitting || readOnly || isCompleted}
+      aria-pressed={request.multiple && !isStandaloneAction(option) ? isSelected : undefined}
+      disabled={option.disabled || submitting || readOnly || locked || confirmed || isCompleted}
       onClick={onClick}
       className={[
         'flex w-full items-center gap-2 rounded-lg px-3.5 py-2 text-left text-[13px] text-[var(--color-text-1)] transition-all duration-150',
         isSelected
           ? 'border-[1.5px] border-[var(--color-primary)] bg-[var(--color-primary-light-1)]'
           : 'border border-[var(--color-border-1)] bg-[var(--color-bg-1)] hover:border-[var(--color-primary)] hover:bg-[var(--color-primary-light-1)]',
-        option.disabled || submitting || readOnly || isCompleted ? 'cursor-not-allowed opacity-50' : 'cursor-pointer',
+        option.disabled || submitting || readOnly || locked || confirmed || isCompleted ? 'cursor-not-allowed opacity-50' : 'cursor-pointer',
       ].join(' ')}
     >
-      {request.multiple && (
+      {request.multiple && !isStandaloneAction(option) && (
         <span className={[
           'flex h-4 w-4 shrink-0 items-center justify-center rounded transition-all duration-150',
           isSelected
@@ -161,9 +198,10 @@ const UserChoiceCard: React.FC<UserChoiceCardProps> = ({ request, onSubmit, onSe
 
   const renderCheckboxes = () => {
     const canConfirm = selectedKeys.length >= request.min_select;
+    const confirmDisabled = !canConfirm || submitting || locked || confirmed;
     return (
       <div className="flex flex-col gap-1.5">
-        {choiceOptions.map(option =>
+        {choiceOptions.filter(option => !isStandaloneAction(option)).map(option =>
           renderOptionCard(
             option,
             selectedKeys.includes(option.key),
@@ -172,30 +210,34 @@ const UserChoiceCard: React.FC<UserChoiceCardProps> = ({ request, onSubmit, onSe
         )}
         <button
           type="button"
-          disabled={!canConfirm || submitting}
+          disabled={confirmDisabled}
           onClick={handleConfirm}
           className={[
             'mt-1 self-start rounded-md px-5 py-[7px] text-[13px] font-medium transition-all duration-150',
-            canConfirm
-              ? 'cursor-pointer border-none bg-[var(--color-primary)] text-white'
-              : 'cursor-not-allowed border-none bg-[var(--color-fill-3)] text-[var(--color-text-3)]',
+            confirmDisabled
+              ? 'cursor-not-allowed border-none bg-[var(--color-fill-3)] text-[var(--color-text-3)]'
+              : 'cursor-pointer border-none bg-[var(--color-primary)] text-white',
           ].join(' ')}
         >
           {submitting ? (
             <span className="inline-flex items-center gap-1.5">
-              <LoadingOutlined />
+              <span aria-hidden="true" className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-t-transparent motion-reduce:animate-none" />
               {t('chat.choiceSubmitting', '正在提交选择...')}
             </span>
           ) : (
             t('chat.choiceConfirm')
           )}
         </button>
+        {choiceOptions.filter(isStandaloneAction).map(option =>
+          renderOptionCard(option, false, () => handleButtonClick(option.key))
+        )}
       </div>
     );
   };
 
   const renderTextInput = () => {
-    const canSubmit = !!textInput.trim();
+    const canSubmit = !!textInput.trim() || !!dropdownValue;
+    const confirmDisabled = !canSubmit || submitting || locked || confirmed;
     return (
       <div className="flex gap-2">
         <Input
@@ -210,21 +252,23 @@ const UserChoiceCard: React.FC<UserChoiceCardProps> = ({ request, onSubmit, onSe
             handleTextSubmit();
           }}
           placeholder={t('chat.choiceTextPlaceholder', '输入你的回答...')}
-          disabled={submitting}
+          disabled={submitting || locked || confirmed}
           className="flex-1 rounded-lg"
         />
         <button
           type="button"
-          disabled={!canSubmit || submitting}
+          disabled={confirmDisabled}
           onClick={handleTextSubmit}
           className={[
             'rounded-lg px-4 py-1 text-[13px] font-medium transition-all duration-150',
-            canSubmit
-              ? 'cursor-pointer border-none bg-[var(--color-primary)] text-white'
-              : 'cursor-not-allowed border-none bg-[var(--color-fill-3)] text-[var(--color-text-3)]',
+            confirmDisabled
+              ? 'cursor-not-allowed border-none bg-[var(--color-fill-3)] text-[var(--color-text-3)]'
+              : 'cursor-pointer border-none bg-[var(--color-primary)] text-white',
           ].join(' ')}
         >
-          {submitting ? <LoadingOutlined /> : t('chat.choiceConfirm', '确认')}
+          {submitting ? (
+            <span aria-hidden="true" className="inline-block h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-t-transparent motion-reduce:animate-none" />
+          ) : t('chat.choiceConfirm', '确认')}
         </button>
       </div>
     );
@@ -237,8 +281,8 @@ const UserChoiceCard: React.FC<UserChoiceCardProps> = ({ request, onSubmit, onSe
       optionFilterProp="label"
       placeholder={t('chat.choicePlaceholder')}
       className="w-full"
-      disabled={submitting}
-      loading={submitting}
+      disabled={submitting || locked || confirmed}
+      value={dropdownValue || undefined}
       onChange={handleDropdownChange}
       options={choiceOptions.map(option => ({
         value: option.key,
@@ -264,19 +308,47 @@ const UserChoiceCard: React.FC<UserChoiceCardProps> = ({ request, onSubmit, onSe
       ].join(' ')}
     >
       {submitting && (
-        <div className="absolute inset-0 z-[1] flex items-center justify-center rounded-xl bg-[rgba(255,255,255,0.55)]">
-          <Spin indicator={<LoadingOutlined className="text-lg" spin />} />
+        <div className="absolute inset-0 z-[1] flex items-center justify-center rounded-xl bg-[color-mix(in_srgb,var(--color-bg-1)_55%,transparent)]">
+          <span
+            role="status"
+            aria-label={t('chat.choiceSubmitting', '正在提交选择...')}
+            className="h-7 w-7 animate-spin rounded-full border-2 border-[var(--color-fill-3)] border-t-[var(--color-text-3)] motion-reduce:animate-none"
+          />
         </div>
       )}
 
       {/* Title */}
-      <div className="mb-2.5 text-[13px] font-semibold text-[var(--color-text-1)]">
-        {request.title}
-      </div>
+      {/^ {0,3}(?:`{3,}|~{3,})/m.test(title) ? (
+        <div className="mb-2.5 [&_pre]:max-h-48">
+          <ChatMarkdown content={title} />
+        </div>
+      ) : (
+        <div className="mb-2.5 whitespace-pre-wrap break-words text-[13px] font-semibold text-[var(--color-text-1)]">
+          {title}
+        </div>
+      )}
+
+      {!!jobTargets?.length && (
+        <div className="mb-2.5 text-xs text-[var(--color-text-2)]">
+          <button
+            type="button"
+            aria-controls={targetsId}
+            aria-expanded={targetsExpanded}
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded border-0 bg-transparent px-0 py-1 text-xs font-medium text-[var(--color-text-2)] hover:text-[var(--color-text-1)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-primary)]"
+            onClick={() => setTargetsExpanded((expanded) => !expanded)}
+          >
+            <RightOutlined aria-hidden="true" className={targetsExpanded ? 'rotate-90 text-[9px]' : 'text-[9px]'} />
+            {t('chat.choiceJobTargets', undefined, { count: jobTargets.length })}
+          </button>
+          <ol id={targetsId} hidden={!targetsExpanded} tabIndex={0} className="my-1 max-h-40 list-decimal space-y-1 overflow-y-auto pl-6 pr-2">
+            {jobTargets.map((target, index) => <li key={index} className="break-words">{target}</li>)}
+          </ol>
+        </div>
+      )}
 
       {/* Description */}
       {request.description && (
-        <div className="mb-2.5 text-xs text-[var(--color-text-3)]">
+        <div className="mb-2.5 whitespace-pre-wrap break-words text-xs text-[var(--color-text-3)]">
           {request.description}
         </div>
       )}

@@ -319,6 +319,21 @@ def test_feishu_operation_template_colors_level_only():
     assert "｜{{ alert.level }}" in dingtalk
 
 
+def test_operation_channel_accepts_teams_bot():
+    from types import SimpleNamespace
+
+    from apps.alerts.notification_templates.operation import is_supported_operation_channel
+    from apps.alerts.serializers.notification_template import NotificationTemplateContentSerializer
+    from apps.system_mgmt.models.channel import ChannelChoices
+
+    channel = SimpleNamespace(channel_type=ChannelChoices.TEAMS_BOT, config={})
+    assert is_supported_operation_channel(channel) is True
+    serializer = NotificationTemplateContentSerializer(
+        data={"channel_type": "teams_bot", "subject_template": "", "body_template": "{{ alert.title }}"}
+    )
+    assert serializer.is_valid(), serializer.errors
+
+
 def test_email_style_accepts_only_level_color_variable():
     from apps.alerts.notification_templates.renderer import TemplateValidationError, build_alert_context, render_source
 

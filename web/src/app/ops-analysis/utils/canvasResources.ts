@@ -6,15 +6,18 @@ import { collectNamespaceIdsFromLayout } from '@/app/ops-analysis/utils/namespac
 import { collectNamespaceIdsFromNodes } from '@/app/ops-analysis/(pages)/view/topology/utils/namespaceUtils';
 import type { Graph } from '@antv/x6';
 import { readDataVariables } from '@/app/ops-analysis/utils/dataVariable';
+import { readWidgetQuerySources } from '@/app/ops-analysis/composedLineBar/querySources';
 
 export const collectDashboardDataSourceIds = (items: LayoutItem[] = []) => {
   const ids = new Set<number>();
   items.forEach((item) => {
-    const rawId = item.valueConfig?.dataSource;
-    const normalizedId = typeof rawId === 'string' ? parseInt(rawId, 10) : rawId;
-    if (Number.isFinite(normalizedId)) {
-      ids.add(normalizedId as number);
-    }
+    readWidgetQuerySources(item.valueConfig).forEach((source) => {
+      const rawId = source.dataSource;
+      const normalizedId = typeof rawId === 'string' ? parseInt(rawId, 10) : rawId;
+      if (typeof normalizedId === 'number' && Number.isFinite(normalizedId)) {
+        ids.add(normalizedId);
+      }
+    });
   });
   return Array.from(ids);
 };

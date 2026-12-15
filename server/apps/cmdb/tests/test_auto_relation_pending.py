@@ -110,6 +110,7 @@ def test_drain_failure_restores_the_batch_and_logs_one_traceback(monkeypatch, ca
     def explode(cls, ids, schedule_incoming=True):
         raise RuntimeError("graph unavailable")
 
+    monkeypatch.setattr(mod, "ensure_auto_relation_query_indexes", lambda: None)
     monkeypatch.setattr(mod.AutoRelationRuleReconcileService, "reconcile_for_instances", classmethod(explode))
     schedule_instance_auto_relation_reconcile([4])
 

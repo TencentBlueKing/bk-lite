@@ -1,7 +1,6 @@
 import {
   getTransportBody,
   type Meta,
-  type TraceEvent,
   type TransportBody,
   type TransportItem,
   TransportItemType,
@@ -12,7 +11,6 @@ export interface ClassifiedItems {
   collect: TransportItem[];
   ordinary: TransportItem[];
   replay: TransportItem[];
-  traces: TransportItem[];
 }
 
 export interface CollectBatch {
@@ -43,15 +41,12 @@ export function classifyItems(items: TransportItem[]): ClassifiedItems {
     collect: [],
     ordinary: [],
     replay: [],
-    traces: [],
   };
 
   for (const item of items) {
+    if (item.type === TransportItemType.TRACE) continue;
     if (isReplayReservedEvent(item)) {
       result.replay.push(item);
-    } else if (item.type === TransportItemType.TRACE) {
-      result.collect.push(item);
-      result.traces.push(item);
     } else {
       result.collect.push(item);
       result.ordinary.push(item);
@@ -66,25 +61,14 @@ export function createCollectBatch(items: TransportItem[]): CollectBatch {
     throw new TypeError('collect batch cannot be empty');
   }
 
-  const sanitized = items.map((item) => ({
-    ...item,
-    meta: sanitizeMeta(item.meta),
-  }));
-  const traces = sanitized.filter(
-    (item) => item.type === TransportItemType.TRACE,
-  );
-  const ordinary = sanitized.filter(
-    (item) => item.type !== TransportItemType.TRACE,
-  );
-  const body = getTransportBody(
-    ordinary.length > 0 ? ordinary : traces.slice(0, 1),
-  );
-  if (traces.length > 0) {
-    body.traces = {
-      resourceSpans: traces.flatMap(
-        (item) => (item.payload as TraceEvent).resourceSpans ?? [],
-      ),
-    };
+  const ordinary = items
+    .filter((item) => item.type !== TransportItemType.TRACE)
+    .map((item) => ({
+      ...item,
+      meta: sanitizeMeta(item.meta),
+    }));
+  if (ordinary.length === 0) {
+    throw new TypeError('collect batch cannot be empty');
   }
-  return { body };
+  return { body: getTransportBody(ordinary) };
 }

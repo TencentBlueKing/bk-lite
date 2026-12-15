@@ -3,6 +3,7 @@
 import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import {
   Button,
+  Dropdown,
   Input,
   Select,
   Tag,
@@ -13,15 +14,21 @@ import {
   Alert,
   Upload,
   InputNumber,
+  Modal,
+  Typography,
 } from 'antd';
-import { PlusOutlined, InboxOutlined, CloseOutlined } from '@ant-design/icons';
+import { PlusOutlined, InboxOutlined, CloseOutlined, DownOutlined, CloudUploadOutlined, DownloadOutlined } from '@ant-design/icons';
 import CustomTable from '@/components/custom-table';
+import useBatchSelection from '@/app/job/components/use-batch-selection';
 import OperateModal from '@/components/operate-modal';
 import { useTranslation } from '@/utils/i18n';
 import useApiClient from '@/utils/request';
 import useJobApi from '@/app/job/api';
 import useCloudRegionApi from '@/app/node-manager/api/useCloudRegionApi';
-import type { UploadFile } from 'antd';
+import type { TablePaginationConfig, UploadFile } from 'antd';
+import { useUserInfoContext } from '@/context/userInfo';
+import usePermissions from '@/hooks/usePermissions';
+import AdjustOrganizationsModal from '@/app/job/components/adjust-organizations-modal';
 import type { Target, TargetFormData, WinRMScheme } from '@/app/job/types';
 import CredentialPicker from '@/components/credential-picker';
 import { ColumnItem } from '@/types';
@@ -31,9 +38,25 @@ import TopSection from '@/components/top-section';
 import Password from '@/components/password';
 import OrganizationTags, { getOrganizationColumnWidth } from '@/app/job/components/organization-tags';
 import Permission from '@/components/permission';
+import ImportFileModalShell from '@/components/import-file-modal-shell';
 
 const { Dragger } = Upload;
-const TARGET_DATA_COLUMN_COUNT = 7;
+const TARGET_DATA_COLUMN_COUNT = 8;
+const TARGET_IMPORT_HEADERS = [
+  '目标编号',
+  '目标名称',
+  '操作系统',
+  '云区域',
+  'IP',
+  '所属组织',
+  '执行驱动',
+  '凭据来源',
+  '凭据名称',
+  '协议',
+  '端口',
+  '用户名',
+  'SSH 凭据类型',
+];
 const MIN_TARGET_DATA_COLUMN_WIDTH = 120;
 const TARGET_ACTION_COLUMN_WIDTH = 120;
 const SAVED_SECRET = '********';
@@ -46,15 +69,24 @@ type TargetEditor = Omit<TargetFormData, 'credential_source' | 'credential_id' |
 };
 
 const TargetPage = () => {
+  const { userId, selectedGroup } = useUserInfoContext();
+  return <TargetWorkspace key={JSON.stringify([userId, selectedGroup?.id])} />;
+};
+
+const TargetWorkspace = () => {
   const { t } = useTranslation();
-  const { isLoading: isApiReady } = useApiClient();
+  const { isLoading: isApiLoading } = useApiClient();
   const {
     getTargetList,
+    getTargetSelectionIds,
     createTarget,
     updateTarget,
     deleteTarget,
+    batchDeleteTargets,
     testTargetConnection,
     testSavedTargetConnection,
+    downloadTargetImportTemplate,
+    importTargets,
   } = useJobApi();
   const { getCloudList } = useCloudRegionApi();
 
@@ -62,13 +94,40 @@ const TargetPage = () => {
   const [data, setData] = useState<Target[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchKey, setSearchKey] = useState('');
+  const [appliedSearch, setAppliedSearch] = useState('');
+  const [batchAction, setBatchAction] = useState<{ kind: 'adjust' | 'confirmDelete' | 'deleting'; ids: number[] } | null>(null);
+  const listVersion = useRef(0);
+  const { hasPermission } = usePermissions();
+  const canAdd = hasPermission(['Add']);
+  const canEdit = hasPermission(['Edit']);
+  const canDelete = hasPermission(['Delete']);
+  const canImport = canAdd || canEdit;
+  const canSelect = canEdit || canDelete;
   const [pagination, setPagination] = useState({
     current: 1,
     total: 0,
     pageSize: 20,
   });
 
+  const { selectedIds, selectingAll, selectionVersion, clearSelection, removeFromSelection, rowSelection } = useBatchSelection({
+    resource: 'target',
+    total: pagination.total,
+    pageSize: pagination.pageSize,
+    loading,
+    loadIds: () => getTargetSelectionIds(appliedSearch ? { name: appliedSearch } : {}),
+  });
+  const selectionWidth = rowSelection.columnWidth;
+  const batchDisabled = !canSelect || !selectedIds.length || loading || selectingAll;
+
   const [modalOpen, setModalOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+  const [importFile, setImportFile] = useState<File | null>(null);
+  const [importLoading, setImportLoading] = useState(false);
+  const [importResult, setImportResult] = useState<{
+    created: Array<{ row: number; id: number; name: string }>;
+    updated: Array<{ row: number; id: number; name: string }>;
+    failed: Array<{ row: number; reason: string; values?: string[] }>;
+  } | null>(null);
   const [modalType, setModalType] = useState<'add' | 'edit'>('add');
   const [editingTarget, setEditingTarget] = useState<Target | null>(null);
   const [confirmLoading, setConfirmLoading] = useState(false);
@@ -147,43 +206,37 @@ const TargetPage = () => {
     }
   }, []);
 
-  const fetchData = useCallback(
-    async (params: { keyword?: string; current?: number; pageSize?: number } = {}) => {
-      setLoading(true);
-      try {
-        const keyword = (params.keyword ?? searchKey).trim();
-        const queryParams: Record<string, unknown> = {
-          page: params.current ?? pagination.current,
-          page_size: params.pageSize ?? pagination.pageSize,
-        };
-        if (keyword) {
-          queryParams.name = keyword;
-        }
-        const res = await getTargetList(queryParams as any);
-        setData(res.items || []);
-        setPagination((prev) => ({
-          ...prev,
-          total: res.count || 0,
-        }));
-      } finally {
-        setLoading(false);
+  const fetchData = useCallback(async () => {
+    const version = ++listVersion.current;
+    setLoading(true);
+    try {
+      const res = await getTargetList({
+        page: pagination.current,
+        page_size: pagination.pageSize,
+        ...(appliedSearch && { name: appliedSearch }),
+      });
+      if (version !== listVersion.current) return;
+      setData(res.items);
+      setPagination(prev => ({ ...prev, total: res.count }));
+    } catch {
+      if (version === listVersion.current) {
+        setData([]);
+        setPagination(prev => ({ ...prev, total: 0 }));
       }
-    },
-    [searchKey, pagination.current, pagination.pageSize]
-  );
+    } finally {
+      if (version === listVersion.current) setLoading(false);
+    }
+  }, [getTargetList, appliedSearch, pagination.current, pagination.pageSize]);
 
   useEffect(() => {
-    if (!isApiReady) {
-      fetchData();
-      fetchCloudRegions();
-    }
-  }, [isApiReady]);
+    if (!isApiLoading) void fetchCloudRegions();
+  }, [isApiLoading, fetchCloudRegions]);
 
   useEffect(() => {
-    if (!isApiReady) {
-      fetchData();
-    }
-  }, [pagination.current, pagination.pageSize]);
+    if (!isApiLoading) void fetchData();
+    return () => { listVersion.current += 1; };
+  }, [isApiLoading, fetchData]);
+
 
   useEffect(() => {
     const container = tableContainerRef.current;
@@ -192,7 +245,7 @@ const TargetPage = () => {
     const updateTargetColumnWidth = () => {
       const tableBody = container.querySelector<HTMLElement>('.ant-table-body');
       const scrollbarWidth = tableBody ? tableBody.offsetWidth - tableBody.clientWidth : 0;
-      const availableWidth = container.clientWidth - TARGET_ACTION_COLUMN_WIDTH - scrollbarWidth;
+      const availableWidth = container.clientWidth - TARGET_ACTION_COLUMN_WIDTH - (canSelect ? selectionWidth : 0) - scrollbarWidth;
       const averageWidth = Math.floor(availableWidth / TARGET_DATA_COLUMN_COUNT);
       setTargetDataColumnWidth(Math.max(MIN_TARGET_DATA_COLUMN_WIDTH, averageWidth));
     };
@@ -205,16 +258,80 @@ const TargetPage = () => {
       window.cancelAnimationFrame(frameId);
       resizeObserver.disconnect();
     };
-  }, [data.length, loading]);
+  }, [canSelect, data.length, loading, selectionWidth]);
 
-  const handleSearch = useCallback((value: string) => {
+  const handleSearch = (value: string) => {
+    const name = value.trim();
     setSearchKey(value);
-    setPagination((prev) => ({ ...prev, current: 1 }));
-    fetchData({ keyword: value, current: 1 });
-  }, [fetchData]);
+    if (name === appliedSearch && pagination.current === 1) {
+      void fetchData();
+      return;
+    }
+    clearSelection();
+    setData([]);
+    setLoading(true);
+    setAppliedSearch(name);
+    setPagination(prev => ({ ...prev, current: 1 }));
+  };
 
-  const handleTableChange = (pag: any) => {
-    setPagination(pag);
+  const handleTableChange = (pag: TablePaginationConfig) => {
+    setPagination(prev => ({ ...prev, current: pag.current ?? 1, pageSize: pag.pageSize ?? prev.pageSize }));
+  };
+
+  const saveBlob = (blob: Blob, filename: string) => {
+    const url = window.URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.URL.revokeObjectURL(url);
+  };
+
+  const handleDownloadTemplate = async () => {
+    try {
+      const blob = await downloadTargetImportTemplate();
+      saveBlob(blob, '目标导入模板.xlsx');
+    } catch {
+      // error handled by interceptor
+    }
+  };
+
+  const handleImportTargets = async () => {
+    if (!importFile) return;
+    setImportLoading(true);
+    try {
+      const result = await importTargets(importFile);
+      setImportOpen(false);
+      setImportFile(null);
+      setImportResult(result);
+      if (result.created.length || result.updated.length) {
+        void fetchData();
+      }
+    } catch {
+      // error handled by interceptor
+    } finally {
+      setImportLoading(false);
+    }
+  };
+
+  const handleDownloadFailures = async () => {
+    if (!importResult?.failed.length) return;
+    const ExcelJS = await import('exceljs');
+    const workbook = new ExcelJS.Workbook();
+    const sheet = workbook.addWorksheet('目标');
+    sheet.addRow([...TARGET_IMPORT_HEADERS, '失败原因']);
+    importResult.failed.forEach((item) => {
+      const values = [...(item.values || [])];
+      while (values.length < TARGET_IMPORT_HEADERS.length) values.push('');
+      sheet.addRow([...values.slice(0, TARGET_IMPORT_HEADERS.length), item.reason]);
+    });
+    const buffer = await workbook.xlsx.writeBuffer();
+    saveBlob(
+      new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
+      '目标导入失败明细.xlsx',
+    );
   };
 
   const getDriverSelectOptions = () => {
@@ -223,8 +340,34 @@ const TargetPage = () => {
 
   const handleDelete = async (record: Target) => {
     await deleteTarget(record.id);
+    removeFromSelection(record.id);
     message.success(t('job.deleteTarget'));
     fetchData();
+  };
+
+  const finishBatchAction = () => {
+    setBatchAction(null);
+    clearSelection();
+    if (pagination.current === 1) {
+      void fetchData();
+    } else {
+      setPagination(prev => ({ ...prev, current: 1 }));
+    }
+  };
+
+  const confirmBatchDelete = async () => {
+    if (!canDelete || batchAction?.kind !== 'confirmDelete') return;
+    const version = selectionVersion.current;
+    setBatchAction({ kind: 'deleting', ids: batchAction.ids });
+    try {
+      const { deleted_count } = await batchDeleteTargets(batchAction.ids);
+      if (selectionVersion.current !== version) return;
+      message.success(t('job.batchDeleteTargetsSuccess', '', { count: deleted_count }));
+      finishBatchAction();
+    } catch {
+      // The request interceptor reports the error; retain the selection for retry.
+      if (selectionVersion.current === version) setBatchAction(batchAction);
+    }
   };
 
   const openAddModal = () => {
@@ -384,6 +527,13 @@ const TargetPage = () => {
 
   const columns: ColumnItem[] = [
     {
+      title: t('job.targetNumber'),
+      dataIndex: 'id',
+      key: 'id',
+      width: targetDataColumnWidth,
+      render: (value: number) => <Typography.Text copyable>{value}</Typography.Text>,
+    },
+    {
       title: t('job.targetName'),
       dataIndex: 'name',
       key: 'name',
@@ -504,15 +654,41 @@ const TargetPage = () => {
             onSearch: handleSearch,
           }}
           actions={(
-            <Permission requiredPermissions={['Add']}>
-              <Button
-                type="primary"
-                icon={<PlusOutlined />}
-                onClick={openAddModal}
+            <>
+              <Dropdown
+                trigger={['click']}
+                disabled={batchDisabled}
+                menu={{ items: [
+                  {
+                    key: 'adjust',
+                    label: t('job.targetOrganizations.title'),
+                    disabled: !canEdit,
+                    onClick: () => setBatchAction({ kind: 'adjust', ids: selectedIds }),
+                  },
+                  {
+                    key: 'delete',
+                    label: t('common.batchDelete'),
+                    disabled: !canDelete,
+                    danger: true,
+                    onClick: () => setBatchAction({ kind: 'confirmDelete', ids: selectedIds }),
+                  },
+                ] }}
               >
-                {t('common.new')}
-              </Button>
-            </Permission>
+                <Button disabled={batchDisabled} aria-label={t('common.batchOperation')}>
+                  {t('common.batchOperation')} <DownOutlined />
+                </Button>
+              </Dropdown>
+              {canImport && (
+                <Button onClick={() => { setImportFile(null); setImportOpen(true); }}>
+                  {t('job.importTargets')}
+                </Button>
+              )}
+              <Permission requiredPermissions={['Add']}>
+                <Button type="primary" icon={<PlusOutlined />} onClick={openAddModal}>
+                  {t('common.new')}
+                </Button>
+              </Permission>
+            </>
           )}
         />
 
@@ -523,11 +699,33 @@ const TargetPage = () => {
             dataSource={data}
             loading={loading}
             rowKey="id"
+            rowSelection={canSelect ? rowSelection : undefined}
             pagination={pagination}
             onChange={handleTableChange}
           />
         </div>
       </div>
+
+      {canEdit && batchAction?.kind === 'adjust' && (
+        <AdjustOrganizationsModal resource="target" ids={batchAction.ids} onCancel={() => setBatchAction(null)} onSuccess={finishBatchAction} />
+      )}
+      {canDelete && batchAction && batchAction.kind !== 'adjust' && (
+        <OperateModal
+          open
+          title={t('common.batchDelete')}
+          onOk={confirmBatchDelete}
+          okText={t('common.delete')}
+          okButtonProps={{ danger: true }}
+          confirmLoading={batchAction.kind === 'deleting'}
+          onCancel={() => setBatchAction(null)}
+          cancelText={t('common.cancel')}
+          cancelButtonProps={{ disabled: batchAction.kind === 'deleting' }}
+          closable={batchAction.kind !== 'deleting'}
+          keyboard={batchAction.kind !== 'deleting'}
+        >
+          {t('job.batchDeleteTargetsConfirm', '', { count: batchAction.ids.length })}
+        </OperateModal>
+      )}
 
       {/* Add/Edit Modal */}
       <OperateModal
@@ -828,6 +1026,89 @@ const TargetPage = () => {
           )}
         </Form>
       </OperateModal>
+      {importOpen && (
+        <ImportFileModalShell
+          title={t('job.importTargetsTitle')}
+          open={importOpen}
+          width={600}
+          confirmLoading={importLoading}
+          confirmText={t('common.confirm')}
+          cancelText={t('job.cancel')}
+          confirmDisabled={!importFile}
+          onConfirm={handleImportTargets}
+          onCancel={() => { setImportOpen(false); setImportFile(null); }}
+          uploadProps={{
+            accept: '.xlsx',
+            maxCount: 1,
+            fileList: importFile
+              ? [{ uid: '-1', name: importFile.name, status: 'done' as const }]
+              : [],
+            beforeUpload: (file) => {
+              if (!file.name.toLowerCase().endsWith('.xlsx')) {
+                message.error(t('job.onlyXlsxAllowed'));
+                return Upload.LIST_IGNORE;
+              }
+              setImportFile(file);
+              return false;
+            },
+            onRemove: () => {
+              setImportFile(null);
+            },
+            icon: <CloudUploadOutlined />,
+            uploadText: (
+              <span className="inline-flex items-center justify-center">
+                {t('job.importTargetsUpload')}
+                <Button type="link">{t('job.importTargetsClickUpload')}</Button>
+              </span>
+            ),
+          }}
+          afterUploadPanel={(
+            <div className="mt-[16px]">
+              <p className="text-[12px] text-[var(--color-text-3)]">
+                {t('job.importTargetsLimitHint')}
+              </p>
+              <Button
+                type="link"
+                className="p-0"
+                icon={<DownloadOutlined />}
+                onClick={handleDownloadTemplate}
+              >
+                {t('job.downloadTargetTemplate')}
+              </Button>
+            </div>
+          )}
+        />
+      )}
+      <Modal
+        title={t('job.importTargetsTitle')}
+        open={importResult !== null}
+        onCancel={() => setImportResult(null)}
+        footer={[
+          importResult?.failed.length ? (
+            <Button key="download" onClick={handleDownloadFailures}>
+              {t('job.downloadFailureDetails')}
+            </Button>
+          ) : null,
+          <Button key="ok" type="primary" onClick={() => setImportResult(null)}>
+            {t('job.confirm')}
+          </Button>,
+        ]}
+      >
+        {importResult && (
+          <div className="space-y-2">
+            <div>
+              {t('job.importTargetsResult', undefined, {
+                created: importResult.created.length,
+                updated: importResult.updated.length,
+                failed: importResult.failed.length,
+              })}
+            </div>
+            {importResult.failed.map((item) => (
+              <div key={item.row}>{t('job.importTargetsRow', undefined, { row: item.row, reason: item.reason })}</div>
+            ))}
+          </div>
+        )}
+      </Modal>
     </div>
   );
 };

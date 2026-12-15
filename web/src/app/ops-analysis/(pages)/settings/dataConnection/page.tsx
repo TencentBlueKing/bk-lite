@@ -318,7 +318,6 @@ const DataConnectionPage: React.FC = () => {
       rowKey="id"
       pagination={pagination}
       tableLoading={loading}
-      scroll={{ y: 'calc(100vh - 430px)' }}
       tableProps={{ onChange: handleTableChange }}
       modal={(
         <OperateModal

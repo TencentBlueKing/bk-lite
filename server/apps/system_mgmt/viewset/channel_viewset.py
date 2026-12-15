@@ -22,7 +22,14 @@ from apps.system_mgmt.services.notification_channel_pack import (
     notification_manifest,
     send_loaded_notification_channel,
 )
-from apps.system_mgmt.utils.channel_utils import send_by_custom_webhook, send_by_dingtalk_bot, send_by_feishu_bot, send_by_wecom_bot, send_email
+from apps.system_mgmt.utils.channel_utils import (
+    send_by_custom_webhook,
+    send_by_dingtalk_bot,
+    send_by_feishu_bot,
+    send_by_teams_bot,
+    send_by_wecom_bot,
+    send_email,
+)
 from apps.system_mgmt.utils.network_whitelist_error import NETWORK_WHITELIST_REQUIRED, build_network_whitelist_error_payload
 from apps.system_mgmt.utils.operation_log_utils import log_operation
 
@@ -258,7 +265,16 @@ class ChannelViewSet(viewsets.ModelViewSet, GenericViewSetFun):
         if response.status_code == 201:
             channel_name = response.data.get("name", "")
             channel_type = response.data.get("channel_type", "")
-            log_operation(request, "create", "channel", f"新增{channel_type}渠道: {channel_name}")
+            log_operation(
+                request,
+                "create",
+                "system-manager",
+                f"新增{channel_type}渠道: {channel_name}",
+                target_type="channel",
+                target_id=response.data.get("id"),
+                target_name=channel_name,
+                outcome="success",
+            )
 
         return response
 
@@ -282,7 +298,16 @@ class ChannelViewSet(viewsets.ModelViewSet, GenericViewSetFun):
         if response.status_code == 200:
             channel_name = response.data.get("name", "")
             channel_type = response.data.get("channel_type", "")
-            log_operation(request, "update", "channel", f"编辑{channel_type}渠道: {channel_name}")
+            log_operation(
+                request,
+                "update",
+                "system-manager",
+                f"编辑{channel_type}渠道: {channel_name}",
+                target_type="channel",
+                target_id=obj.id,
+                target_name=channel_name,
+                outcome="success",
+            )
 
         return response
 
@@ -304,7 +329,16 @@ class ChannelViewSet(viewsets.ModelViewSet, GenericViewSetFun):
 
         # 记录操作日志
         if response.status_code == 204:
-            log_operation(request, "delete", "channel", f"删除{channel_type}渠道: {channel_name}")
+            log_operation(
+                request,
+                "delete",
+                "system-manager",
+                f"删除{channel_type}渠道: {channel_name}",
+                target_type="channel",
+                target_id=obj.id,
+                target_name=channel_name,
+                outcome="success",
+            )
 
         return response
 
@@ -345,7 +379,16 @@ class ChannelViewSet(viewsets.ModelViewSet, GenericViewSetFun):
         obj.save()
 
         # 记录操作日志
-        log_operation(request, "update", "channel", f"编辑{obj.channel_type}渠道: {obj.name}")
+        log_operation(
+            request,
+            "update",
+            "system-manager",
+            f"编辑{obj.channel_type}渠道: {obj.name}",
+            target_type="channel",
+            target_id=obj.id,
+            target_name=obj.name,
+            outcome="success",
+        )
 
         return JsonResponse({"result": True})
 
@@ -407,6 +450,8 @@ class ChannelViewSet(viewsets.ModelViewSet, GenericViewSetFun):
         at_kwargs = {}
         if test_channel.channel_type == ChannelChoices.DINGTALK_BOT:
             at_kwargs = {"at_user_ids": at_user_ids, "at_mobiles": at_mobiles}
+        elif test_channel.channel_type == ChannelChoices.TEAMS_BOT:
+            at_kwargs = {"mention_targets": at_user_ids}
         return content, [], at_kwargs
 
     @staticmethod
@@ -498,6 +543,7 @@ class ChannelViewSet(viewsets.ModelViewSet, GenericViewSetFun):
             ChannelChoices.ENTERPRISE_WECHAT_BOT,
             ChannelChoices.FEISHU_BOT,
             ChannelChoices.DINGTALK_BOT,
+            ChannelChoices.TEAMS_BOT,
             ChannelChoices.CUSTOM_WEBHOOK,
         }
         if channel_type in {ChannelChoices.SMS, ChannelChoices.VOICE}:
@@ -535,6 +581,8 @@ class ChannelViewSet(viewsets.ModelViewSet, GenericViewSetFun):
             result = send_by_feishu_bot(test_channel, title, content, receivers)
         elif channel_type == ChannelChoices.CUSTOM_WEBHOOK:
             result = send_by_custom_webhook(test_channel, content, receivers)
+        elif channel_type == ChannelChoices.TEAMS_BOT:
+            result = send_by_teams_bot(test_channel, title, content, mention_targets=at_kwargs.get("mention_targets"))
         else:
             result = send_by_dingtalk_bot(test_channel, title, content, receivers, **at_kwargs)
 

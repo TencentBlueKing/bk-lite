@@ -88,6 +88,10 @@ test('line/bar empty envelopes are not renderable; categories still are', () => 
     hasRenderableChartData('line', { categories: [], values: [] }),
     false,
   );
+  assert.equal(
+    hasRenderableChartData('composedLineBar', { payloads: [{ rows: [{ day: 'a' }] }, { failed: true }] }),
+    false,
+  );
   assert.equal(hasRenderableChartData('bar', { series: [] }), false);
   assert.equal(
     hasRenderableChartData('line', [{ name: '周一', value: 0 }]),

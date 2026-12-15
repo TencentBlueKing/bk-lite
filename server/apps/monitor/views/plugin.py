@@ -15,6 +15,7 @@ from apps.monitor.models.monitor_object import MonitorObject
 from apps.monitor.serializers.plugin import MonitorPluginListSerializer, MonitorPluginSerializer
 from apps.monitor.services.aliyun_regions import AliyunRegionService
 from apps.monitor.services.collect_config_update import CollectConfigUpdateService
+from apps.monitor.services.collector_pack_status import CollectorPackStatusService
 from apps.monitor.services.custom_snmp_plugin import CustomSnmpPluginService
 from apps.monitor.services.plugin import MonitorPluginService
 from apps.monitor.services.plugin_guide import PluginGuideService
@@ -356,6 +357,13 @@ class MonitorPluginViewSet(viewsets.ModelViewSet):
         plugin = self.get_object()
         locale = getattr(request.user, "locale", None) or request.query_params.get("locale")
         data = PluginGuideService.get_guide(plugin, locale=locale)
+        return WebUtils.response_success(data)
+
+    @action(methods=["get"], detail=True, url_path="collector_pack_status")
+    def collector_pack_status(self, request, pk=None):
+        """Exporter 插件查询节点管理是否已导入对应采集器包；RPC 失败返回 unknown。"""
+        plugin = self.get_object()
+        data = CollectorPackStatusService.get_status(plugin)
         return WebUtils.response_success(data)
 
     @action(methods=["post"], detail=False, url_path="import")

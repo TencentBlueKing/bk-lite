@@ -156,9 +156,7 @@ class Command(BaseCommand):
                 type(error).__name__,
                 exc_info=safe_exception_info(error),
             )
-            self.stdout.write(
-                self.style.WARNING(f"默认域 admin 运行时账号初始化跳过（{type(error).__name__}），首次登录后仍可自动补齐")
-            )
+            self.stdout.write(self.style.WARNING(f"默认域 admin 运行时账号初始化跳过（{type(error).__name__}），首次登录后仍可自动补齐"))
 
     @staticmethod
     def _create_admin_runtime_user() -> None:
@@ -192,7 +190,8 @@ class Command(BaseCommand):
         user_model = django_apps.get_model("system_mgmt", "User")
         # create_user 历史上对任意域的同名用户均 no-op；这里保持同一存量判定，
         # 避免仅有外域 admin 的合法升级环境被新 Secret 门禁意外阻断。
-        return user_model.objects.select_for_update().filter(username="admin").exists()
+        # 不用 exists()：它带 LIMIT 1，达梦不支持 FOR UPDATE 与 LIMIT 同用。
+        return bool(user_model.objects.select_for_update().filter(username="admin").values_list("pk", flat=True))
 
     @staticmethod
     def _has_managed_admin_password() -> bool:
@@ -232,18 +231,65 @@ class Command(BaseCommand):
         raise CommandError("BK_INIT_ADMIN_PASSWORD_MIGRATE_EXISTING 仅支持 true/false")
 
     def _init_cmdb(self):
-        """CMDB资源初始化"""
+        """CMDB资源初始化。种子哈希没变、一次性阶段已完成时不再执行对应命令。"""
+        from apps.cmdb.services.startup_seed import (
+            SEED_MODEL,
+            SEED_OID,
+            SEED_PORT,
+            SEED_PROCESS,
+            STAGE_COLLECT_TASK_TEAM,
+            STAGE_FIELD_CONSTRAINTS,
+            STAGE_FIELD_GROUPS,
+            STAGE_MODEL_ORGANIZATION,
+            mark_seed,
+            mark_stage_complete,
+            model_config_fingerprint,
+            oid_fingerprint,
+            port_catalog_fingerprint,
+            process_catalog_fingerprint,
+            repair_model_organization,
+            seed_is_current,
+            stage_completed,
+            startup_step_succeeded,
+        )
+
         self.stdout.write("CMDB资源初始化...")
-        call_command("model_init")
-        call_command("init_oid")
-        call_command("init_port_fingerprint")
-        call_command("init_process_fingerprint")
-        call_command("update_collect_task_data")
-        call_command("init_field_groups")
-        call_command("init_display_fields", models_only=True)
+        model_fingerprint = model_config_fingerprint()
+        if not seed_is_current(SEED_MODEL, model_fingerprint):
+            call_command("model_init", skip_seed_record=True)
+            display_ready = call_command("init_display_fields", models_only=True)
+            if startup_step_succeeded(display_ready):
+                mark_seed(SEED_MODEL, model_fingerprint)
+            else:
+                self.stdout.write(self.style.WARNING("CMDB 展示字段定义未完成，下次启动会再导入模型种子"))
+        if not stage_completed(STAGE_FIELD_GROUPS):
+            if startup_step_succeeded(call_command("init_field_groups", missing_only=True)):
+                mark_stage_complete(STAGE_FIELD_GROUPS)
+        if not stage_completed(STAGE_FIELD_CONSTRAINTS):
+            if startup_step_succeeded(call_command("migrate_field_constraints")):
+                mark_stage_complete(STAGE_FIELD_CONSTRAINTS)
+        if not stage_completed(STAGE_MODEL_ORGANIZATION):
+            if repair_model_organization():
+                mark_stage_complete(STAGE_MODEL_ORGANIZATION)
+            else:
+                self.stdout.write(self.style.WARNING("CMDB 模型组织修补未完成，下次启动会再执行"))
+        if not stage_completed(STAGE_COLLECT_TASK_TEAM):
+            call_command("update_collect_task_data")
+            mark_stage_complete(STAGE_COLLECT_TASK_TEAM)
+        oid_hash = oid_fingerprint()
+        if not seed_is_current(SEED_OID, oid_hash):
+            call_command("init_oid")
+            mark_seed(SEED_OID, oid_hash)
+        port_hash = port_catalog_fingerprint()
+        if not seed_is_current(SEED_PORT, port_hash):
+            call_command("init_port_fingerprint")
+            mark_seed(SEED_PORT, port_hash)
+        process_hash = process_catalog_fingerprint()
+        if not seed_is_current(SEED_PROCESS, process_hash):
+            call_command("init_process_fingerprint")
+            mark_seed(SEED_PROCESS, process_hash)
         self._schedule_display_field_backfill()
         self._schedule_instance_shape_repair()
-        call_command("migrate_field_constraints")
         call_command("reconcile_node_mgmt_sync")
         self._schedule_ci_context_rebuild()
         # UUID 存量清洗改为手工 manage.py；启动只拆除历史周期任务，禁止同步 --apply。
@@ -257,11 +303,18 @@ class Command(BaseCommand):
             self.stdout.write(self.style.WARNING(f"CMDB UUID 周期任务拆除跳过: {exc}"))
 
     def _schedule_display_field_backfill(self) -> None:
-        """实例 _display 回填是可重建派生数据，启动期只入队，不扫描实例。"""
+        """实例 _display 回填是可重建派生数据。启动期不扫实例；做完后不再投递。"""
         try:
-            from apps.cmdb.tasks.display_field_backfill import backfill_cmdb_display_fields, ensure_display_field_backfill_periodic_task
+            from apps.cmdb.tasks.display_field_backfill import (
+                backfill_cmdb_display_fields,
+                disable_display_field_backfill_periodic_task,
+                display_backfill_pending,
+            )
 
-            ensure_display_field_backfill_periodic_task()
+            disable_display_field_backfill_periodic_task()
+            if not display_backfill_pending():
+                self.stdout.write("CMDB 显示字段已回填，跳过投递")
+                return
             try:
                 backfill_cmdb_display_fields.delay(force=False)
             except Exception as exc:
@@ -270,9 +323,9 @@ class Command(BaseCommand):
                     type(exc).__name__,
                     exc_info=safe_exception_info(exc),
                 )
-                self.stdout.write(self.style.WARNING(f"CMDB 显示字段回填投递跳过（{type(exc).__name__}），周期任务会重试"))
+                self.stdout.write(self.style.WARNING(f"CMDB 显示字段回填投递跳过（{type(exc).__name__}），下次启动会再投递"))
             else:
-                self.stdout.write("已注册 CMDB 显示字段回填任务（异步收敛，不阻断启动）")
+                self.stdout.write("已投递 CMDB 显示字段回填（一次性，不阻断启动）")
         except Exception as exc:
             logger.warning(
                 "event=display_backfill_register_failed failed_stage=register error_type=%s",
@@ -392,6 +445,10 @@ class Command(BaseCommand):
         call_command("init_skill_templates")
         call_command("parse_tools_yml")
         try:
+            call_command("init_opspilot_credential_types")
+        except Exception as error:  # noqa: BLE001 - 非关键可重建数据不得阻断启动
+            self.stdout.write(self.style.WARNING(f"OpsPilot 凭据类型初始化跳过（{type(error).__name__}）: {error}"))
+        try:
             call_command("init_skill_packages")
         except Exception as error:  # noqa: BLE001 - 非关键可重建数据不得阻断启动
             self.stdout.write(self.style.WARNING(f"内置技能包同步跳过（{type(error).__name__}）: {error}"))
@@ -415,6 +472,16 @@ class Command(BaseCommand):
                 exc_info=safe_exception_info(error),
             )
             self.stdout.write(self.style.WARNING(f"预置时序发布初始化跳过（{type(error).__name__}），可运行 init_builtin_timeseries 重试"))
+        try:
+            call_command("init_builtin_log_clustering")
+        except Exception as error:  # noqa: BLE001 - 非关键可重建数据不得阻断启动
+            logger.warning(
+                "event=builtin_log_clustering_init_failed failed_stage=init_builtin_log_clustering error_type=%s error=%s",
+                type(error).__name__,
+                str(error),
+                exc_info=safe_exception_info(error),
+            )
+            self.stdout.write(self.style.WARNING(f"预置日志聚类发布初始化跳过（{type(error).__name__}），可运行 init_builtin_log_clustering 重试"))
 
     def _init_patch_mgmt(self):
         """补丁管理本地内置数据初始化。"""

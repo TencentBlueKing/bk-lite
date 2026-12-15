@@ -6,7 +6,7 @@ interface UseMessageHandlersProps {
   messages: Message[];
   setMessages: React.Dispatch<React.SetStateAction<Message[]>>;
   sessionManagerRef: React.MutableRefObject<SessionManager | null>;
-  handleSendMessage: (content: string, extra?: { replayMessage: Message }) => Promise<void>;
+  handleSendMessage: (content: string, extra?: { replayMessage: Message }) => Promise<boolean>;
 }
 
 export const useMessageHandlers = ({

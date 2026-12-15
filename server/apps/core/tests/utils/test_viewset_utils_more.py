@@ -235,6 +235,7 @@ class TestGetQuerysetByPermission:
         req = SimpleNamespace(user=user, COOKIES={"include_children": "0"})
         rules = {"instance": [{"id": g1.id}], "team": []}
         with (
+            patch.object(AuthViewSet, "ORGANIZATION_FIELD", "id"),
             patch("apps.core.utils.viewset_utils.get_current_team", return_value=str(g1.id)),
             patch("apps.core.utils.viewset_utils.get_permission_rules", return_value=rules),
         ):
@@ -279,6 +280,7 @@ class TestGetQuerysetByPermission:
         req = SimpleNamespace(user=user, COOKIES={"include_children": "0"})
         rules = {"instance": [], "team": []}
         with (
+            patch.object(AuthViewSet, "ORGANIZATION_FIELD", "id"),
             patch("apps.core.utils.viewset_utils.get_current_team", return_value=str(g1.id)),
             patch("apps.core.utils.viewset_utils.get_permission_rules", return_value=rules),
         ):

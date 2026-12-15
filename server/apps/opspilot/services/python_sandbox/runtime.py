@@ -96,11 +96,11 @@ class PythonSandbox:
             return str(self._root)
 
     def _file_path(self, path: str) -> Path:
-        root = Path(self.workspace)
-        if not isinstance(path, str):
-            raise ValueError("文件路径必须位于当前任务工作目录")
-        target = Path(path)
-        if not target.is_absolute() or ".." in target.parts or target == root or not target.is_relative_to(root):
+        from apps.opspilot.services.python_sandbox.virtual_paths import resolve_workspace_path
+
+        root = Path(self.workspace).resolve()
+        target = resolve_workspace_path(path, root)
+        if target == root or not target.is_relative_to(root):
             raise ValueError("文件路径必须位于当前任务工作目录")
         if not target.resolve().is_relative_to(root) or target.is_symlink():
             raise ValueError("文件路径不能通过链接离开当前任务工作目录")

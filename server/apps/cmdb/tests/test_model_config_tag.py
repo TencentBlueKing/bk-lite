@@ -3,7 +3,7 @@ CMDB model_config.xlsx 默认 tag 字段回归测试
 
 业务背景:
 - 4 大目标分类(应用主机/中间件/数据库/物理设备)下的内置模型应统一开启 tag 标签属性
-- 192 个 tag 模型:attr_type='tag', option 含 mode=free, attr_group='基本信息',
+- 193 个 tag 模型:attr_type='tag', option 含 mode=free, attr_group='基本信息',
   is_required=False, editable=True, is_only=False
 - 6 个 Azure 已有 tag 模型保持 attr_type='str'
 - 腾讯云相关内置模型统一为 attr_type='tag' 且 mode=free
@@ -81,16 +81,16 @@ def _list_target_models(sheets: dict) -> list:
 
 @pytest.mark.unit
 def test_target_categories_yield_190_models():
-    """4 大目标分类下应为 198 个内置模型(含存储口、Redfish 控制器/电源、TKE/VPN/NAT，不含已下线 BMC)。"""
+    """4 大目标分类下应为 199 个内置模型(含 PolarDB、存储口、Redfish 控制器/电源、TKE/VPN/NAT，不含已下线 BMC)。"""
     sheets = _load_sheets()
     target_models = _list_target_models(sheets)
-    assert len(target_models) == 198, f"4 类目标分类下应为 198 个内置模型,实际 {len(target_models)}"
+    assert len(target_models) == 199, f"4 类目标分类下应为 199 个内置模型,实际 {len(target_models)}"
 
 
 @pytest.mark.unit
 def test_target_models_have_attr_sheets_with_tag_attribute():
     """
-    198 个目标模型在 model_config.xlsx 中都应有 attr-{model_id} sheet,
+    199 个目标模型在 model_config.xlsx 中都应有 attr-{model_id} sheet,
     且含 attr_id='tag' 的属性。
     """
     sheets = _load_sheets()
@@ -118,7 +118,7 @@ def test_target_models_have_attr_sheets_with_tag_attribute():
 @pytest.mark.unit
 def test_new_tag_attributes_use_tag_type_and_free_mode():
     """
-    192 个 tag 模型（含从 str 迁来的腾讯云模型）:
+    193 个 tag 模型（含 PolarDB 与从 str 迁来的腾讯云模型）:
     - attr_type='tag'(专用类型,非 str)
     - option 含 mode=free
     - attr_group='基本信息'
@@ -126,7 +126,7 @@ def test_new_tag_attributes_use_tag_type_and_free_mode():
     sheets = _load_sheets()
     target_models = _list_target_models(sheets)
     new_models = [m for m in target_models if m not in AZURE_STR_TAG_MODELS]
-    assert len(new_models) == 192, f"应为 192 个 tag 模型,实际 {len(new_models)}"
+    assert len(new_models) == 193, f"应为 193 个 tag 模型,实际 {len(new_models)}"
 
     wrong_type = []
     wrong_group = []
@@ -275,6 +275,23 @@ def test_tag_attribute_positioned_in_basic_info_group_end():
             misplaced.append((model_id, f"tag 所在分组为 {groups[idx]}"))
 
     assert not misplaced, f"新增 tag 不在「基本信息」组: {misplaced}"
+
+
+@pytest.mark.unit
+def test_k8s_child_models_have_free_tag_field():
+    """K8S 子对象用和云资源一样的 tag 字段承接 Label 覆盖同步。"""
+    sheets = _load_sheets()
+    for model_id in ("k8s_namespace", "k8s_workload", "k8s_pod", "k8s_node"):
+        tag_row = sheets[f"attr-{model_id}"]
+        tag_row = tag_row[tag_row["attr_id"].astype(str) == "tag"].iloc[0]
+        assert str(tag_row["attr_type"]) == "tag"
+        assert str(tag_row["attr_group"]).strip() == "基本信息"
+        option = json.loads(str(tag_row["option"]).replace("'", '"'))
+        assert option.get("mode") == "free"
+        assert bool(tag_row["is_required"]) is False
+        assert bool(tag_row["editable"]) is True
+    cluster = sheets["attr-k8s_cluster"]
+    assert not (cluster["attr_id"].astype(str) == "tag").any()
 
 
 @pytest.mark.unit

@@ -41,6 +41,8 @@ export interface LayeredColumn {
   filteredValue?: string[] | null;
   /** 导出用的可读文本。缺省时跟 label / 单位格式化，不含色点和迷你条。 */
   csvValue?: (row: EntityTableRow) => string;
+  /** 单元格附加属性。不传时跟以前一样，不合并列。 */
+  onCell?: (row: EntityTableRow) => { colSpan?: number };
 }
 
 const USAGE_BAR_WARN = 80;
@@ -84,7 +86,10 @@ export default function LayeredEntityTable({
   title,
   alertLevel,
   scrollY = 280,
-  onChange
+  onChange,
+  rowMark,
+  summaryRow,
+  summaryFullWidth = false
 }: {
   rows: EntityTableRow[];
   columns: LayeredColumn[];
@@ -107,6 +112,12 @@ export default function LayeredEntityTable({
    */
   scrollY?: number | false;
   onChange?: TableProps<EntityTableRow>['onChange'];
+  /** 追加到行上的类名。不传时仍只有选中 / 未选中两态。 */
+  rowMark?: (row: EntityTableRow) => string;
+  /** 固定在表体可视区底部的合计行。不传时表格没有 summary。 */
+  summaryRow?: EntityTableRow;
+  /** 合计行通栏。说明文字不再挤在首列里折行。普通合计仍按列对齐。 */
+  summaryFullWidth?: boolean;
 }) {
   const tableColumns: ColumnsType<EntityTableRow> = columns.map((column) => ({
     title: column.title,
@@ -116,6 +127,7 @@ export default function LayeredEntityTable({
     align: column.align,
     fixed: column.fixed,
     ellipsis: column.ellipsis !== false,
+    onCell: column.onCell,
     defaultSortOrder: column.defaultSortOrder,
     ...(column.sortOrder !== undefined ? { sortOrder: column.sortOrder } : {}),
     ...(column.filters?.length
@@ -197,10 +209,39 @@ export default function LayeredEntityTable({
             </div>
           ) : emptyText
         }}
-        rowClassName={(row) => (row.key === selectedKey ? styles.rowActive : styles.rowIdle)}
+        rowClassName={(row) => {
+          const base = row.key === selectedKey ? styles.rowActive : styles.rowIdle;
+          const mark = rowMark?.(row) || '';
+          return mark ? `${base} ${mark}` : base;
+        }}
         onRow={(row) => ({ onClick: () => onSelect(row.key) })}
         onChange={onChange}
         expandable={expandable}
+        summary={summaryRow && rows.length > 0 ? () => (
+          <Table.Summary fixed="bottom">
+            <Table.Summary.Row className={rowMark?.(summaryRow) || undefined}>
+              {summaryFullWidth ? (
+                <Table.Summary.Cell
+                  index={0}
+                  colSpan={columns.length}
+                  className="whitespace-nowrap"
+                >
+                  <span data-summary-span="all">
+                    {columns[0]?.render
+                      ? columns[0].render(summaryRow, 0)
+                      : (summaryRow.labels[columns[0]?.labelKey || columns[0]?.key || ''] || '--')}
+                  </span>
+                </Table.Summary.Cell>
+              ) : columns.map((column, index) => (
+                <Table.Summary.Cell key={column.key} index={index} align={column.align}>
+                  {column.render
+                    ? column.render(summaryRow, index)
+                    : (summaryRow.labels[column.labelKey || column.key] || '--')}
+                </Table.Summary.Cell>
+              ))}
+            </Table.Summary.Row>
+          </Table.Summary>
+        ) : undefined}
       />
     </div>
   );

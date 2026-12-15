@@ -113,6 +113,8 @@ export interface TableColumnConfigItem {
   valueMappings?: ValueMapping[];
   /** 列级数值阈值配色 */
   cellThresholdColors?: ThresholdColorConfig[];
+  /** 只在仪表盘方案里表示删除该列。应用后不会留在画布上。 */
+  removed?: boolean;
 }
 
 /** 表格组件配置 */
@@ -123,6 +125,8 @@ export interface TableConfig {
 
 export interface ValueConfig {
   chartType?: string;
+  /** 折线柱状合成图的两路来源。普通图表没有这个字段。 */
+  sources?: unknown[];
   sceneWidgetType?: SceneWidgetType;
   networkStatusTopology?: NetworkStatusTopologyConfig;
   relatedTopology?: RelatedTopologyConfig;
@@ -152,12 +156,34 @@ export interface ValueConfig {
   displayLimit?: number;
   /** 饼图和柱状图按数值降序。只存 true，缺省为关闭。 */
   sortByValue?: boolean;
+  /** 柱状图堆叠。只存 true，缺省为并排。 */
+  stackBars?: true;
+  /** 柱状图和折线图的水平参考线。name 是线上画出的文字。color 缺省时用主题告警色。 */
+  referenceLines?: Array<{ name: string; value: number; color?: string }>;
+  /** 大屏已取行自动滚动。只存 true。 */
+  autoScroll?: true;
+  /** 自动滚动时一行用掉的秒数。缺省 2。 */
+  scrollSeconds?: number;
   dimensionField?: string;
   valueField?: string;
   /** 折线/柱状多选数值。有值时优先于 valueField；只选一个时与 valueField 同时写入。 */
   valueFields?: string[];
   /** 折线/柱状按该字段取值拆系列。与两个及以上数值字段不能同时使用。 */
   seriesField?: string;
+  /**
+   * 与主图共用分类轴的另一组数值列，画成另一种形状。
+   * 可以和主图数值重复。空数组与缺省相同。
+   */
+  overlayFields?: string[];
+  /** 叠加按该字段取值拆成同一种形状。缺席表示不拆系列。不能等于分类字段。 */
+  overlaySeriesField?: string;
+  /** 叠加系列使用右侧纵轴。只存 true，缺省为与主系列共用左轴。 */
+  overlayRightAxis?: true;
+  /** 右轴打开后，叠加系列自己的单位。右轴关闭时忽略。 */
+  overlayUnit?: string;
+  overlayUnitId?: string;
+  overlayConversionFactor?: number;
+  overlayDecimalPlaces?: number;
   /** 从标量对象取两个及以上字段合成饼图；已有数组饼图不受影响。 */
   pieScalarFields?: Array<{ field: string; label?: string }>;
   multiValueLabelField?: string;
@@ -176,6 +202,8 @@ export interface ValueConfig {
   conversionFactor?: number;
   decimalPlaces?: number;
   thresholdColors?: ThresholdColorConfig[];
+  /** 未设置时仍读取第一条选定字段。计数不使用 field。最新值使用 timeField。 */
+  scalarCalc?: import('@/app/ops-analysis/utils/scalarReduction').ScalarCalcConfig;
   gaugeMin?: number;
   gaugeMax?: number;
   gaugeShape?: 'semicircle' | 'circle';
@@ -390,8 +418,9 @@ export interface WidgetDefinition {
 
 /** 时间范围值 */
 export interface TimeRangeValue {
-  start: string; // ISO 8601 格式
-  end: string;
+  /** 自定义区间才有。快捷项只留 selectValue，避免把点选时的起止写死。 */
+  start?: string;
+  end?: string;
   selectValue?: number; // 快捷选择的分钟数，0表示自定义时间
 }
 

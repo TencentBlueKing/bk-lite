@@ -399,8 +399,7 @@ def test_long_connection_without_association_still_runs(monkeypatch):
 
     async def fake_stream(params, *args, **kwargs):
         captured["username"] = params.get("username")
-        if False:
-            yield ""
+        yield 'data: {"type":"RUN_FINISHED"}\n\n'
 
     monkeypatch.setattr("apps.opspilot.utils.agui_chat._generate_agui_stream", fake_stream)
     monkeypatch.setattr(
@@ -427,8 +426,8 @@ def test_long_connection_without_association_still_runs(monkeypatch):
         user_message="hi",
         cancelled=False,
         publish=lambda text: None,
-        finish=lambda: None,
-        fail=lambda message=None: None,
+        finish=lambda: captured.update(finished=True),
+        fail=lambda message=None: captured.update(failure=message),
     )
     _run(request)
-    assert captured["username"] == "zhangsan"
+    assert captured == {"username": "zhangsan", "finished": True}

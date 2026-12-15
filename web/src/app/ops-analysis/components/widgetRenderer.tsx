@@ -1,6 +1,6 @@
 import React from 'react';
 import type { OpsAnalysisWidgetSurface } from '@/app/ops-analysis/utils/chartTypeSurface';
-import type { DatasourceItem } from '@/app/ops-analysis/types/dataSource';
+import type { DatasourceItem, ResponseFieldDefinition } from '@/app/ops-analysis/types/dataSource';
 import type {
   FilterValue,
   ScreenRenderContext,
@@ -20,6 +20,7 @@ interface WidgetRendererProps {
   refreshKey?: string | number;
   refreshCause?: CanvasRuntimeRefreshCause;
   dataSource?: DatasourceItem;
+  sourceSchemas?: [ResponseFieldDefinition[] | undefined, ResponseFieldDefinition[] | undefined];
   screenRenderContext?: ScreenRenderContext;
   onReady?: (ready?: boolean) => void;
   onError?: (message: string) => void;
@@ -50,6 +51,7 @@ const WidgetRenderer: React.FC<WidgetRendererProps> = ({
   refreshKey,
   refreshCause,
   dataSource,
+  sourceSchemas,
   screenRenderContext,
   onReady,
   onError,
@@ -82,6 +84,7 @@ const WidgetRenderer: React.FC<WidgetRendererProps> = ({
       refreshKey={refreshKey}
       refreshCause={refreshCause}
       dataSource={dataSource}
+      {...(chartType === 'composedLineBar' ? { sourceSchemas } : {})}
       screenRenderContext={screenRenderContext}
       surface={surface}
       onReady={onReady}

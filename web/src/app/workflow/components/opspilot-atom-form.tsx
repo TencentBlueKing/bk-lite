@@ -262,6 +262,7 @@ const NOTIFICATION_CHANNEL_TYPE: Record<string, string> = {
   WECOM_BOT: 'enterprise_wechat_bot',
   FEISHU_BOT: 'feishu_bot',
   DINGTALK_BOT: 'dingtalk_bot',
+  TEAMS_BOT: 'teams_bot',
   CUSTOM_WEBHOOK: 'custom_webhook',
 };
 
@@ -270,6 +271,7 @@ const NOTIFICATION_TYPE_TEXT: Record<string, { id: string; defaultMessage: strin
   WECOM_BOT: { id: 'workflowOrchestration.editor.notificationTypeWecomBot', defaultMessage: '企业微信机器人' },
   FEISHU_BOT: { id: 'workflowOrchestration.editor.notificationTypeFeishuBot', defaultMessage: '飞书机器人' },
   DINGTALK_BOT: { id: 'workflowOrchestration.editor.notificationTypeDingtalkBot', defaultMessage: '钉钉机器人' },
+  TEAMS_BOT: { id: 'workflowOrchestration.editor.notificationTypeTeamsBot', defaultMessage: 'Teams 机器人' },
   CUSTOM_WEBHOOK: { id: 'workflowOrchestration.editor.notificationTypeCustomWebhook', defaultMessage: '自定义 Webhook' },
 };
 
@@ -307,7 +309,7 @@ function NotificationFields({ schema, value, references, readOnly, onChange }: P
     onChange(inputs);
   };
   const notificationType = String(value.notification_type || typeSchema.default || 'EMAIL');
-  const typeOptions = (typeSchema.enum || ['EMAIL', 'WECOM_BOT', 'FEISHU_BOT', 'DINGTALK_BOT', 'CUSTOM_WEBHOOK']).map((item) => {
+  const typeOptions = (typeSchema.enum || ['EMAIL', 'WECOM_BOT', 'FEISHU_BOT', 'DINGTALK_BOT', 'TEAMS_BOT', 'CUSTOM_WEBHOOK']).map((item) => {
     const code = String(item);
     const known = NOTIFICATION_TYPE_TEXT[code];
     return {

@@ -241,16 +241,8 @@ def test_dingtalk_http_message_dispatches_celery_once():
 
 @pytest.mark.asyncio
 async def test_dingtalk_stream_callback_returns_text_reply():
-    handler = dingtalk.DingTalkStreamCallbackHandler(
-        7,
-        NS(),
-        {"node_id": "ding-1"},
-    )
-    with patch.object(
-        handler.utils,
-        "execute_chatflow_with_message",
-        return_value="all healthy",
-    ) as execute:
+    handler = dingtalk.DingTalkStreamCallbackHandler(7, "ding-1", "cid")
+    with patch.object(handler, "_execute_online_workflow", return_value="all healthy") as execute:
         status, reply = await handler.process(
             NS(
                 data={
@@ -266,13 +258,7 @@ async def test_dingtalk_stream_callback_returns_text_reply():
         "msgtype": "text",
         "text": {"content": "all healthy"},
     }
-    execute.assert_called_once_with(
-        handler.bot_chat_flow,
-        "ding-1",
-        "inspect",
-        "user-1",
-        is_third_party=True,
-    )
+    execute.assert_called_once_with("inspect", "user-1")
 
 
 class ExternalWechatClient:

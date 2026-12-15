@@ -3,9 +3,11 @@
 import json
 
 import pytest
+from django.db import connection
 from rest_framework import status
 from rest_framework.test import APIRequestFactory, force_authenticate
 
+from apps.base.models import User
 from apps.operation_analysis.models.homepage import HomepagePreference
 from apps.operation_analysis.models.models import Dashboard, Directory
 from apps.operation_analysis.services.directory_service import DictDirectoryService
@@ -483,3 +485,62 @@ def test_forged_team_cookie_cannot_bind_or_read_foreign_dashboard(authenticated_
 
     shortcut = _render(HomepageViewSet.as_view({"get": "shortcut"})(_request("get", "/homepage/shortcut/", user, team="99")))["data"]
     assert shortcut == {"dashboard_id": None}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("length", [100, 101, 150])
+def test_global_homepage_survives_operator_username_longer_than_audit_column(length):
+    """全局首页不因操作日志 username 只有 100 而回滚。
+
+    不超过 100 时日志照常写入。101～150 时首页仍保存，日志可以缺席。
+    """
+    username = "g" * length
+    user = User.objects.create_user(
+        username=username,
+        password="testpass123",
+        domain="domain.com",
+        locale="en",
+        group_list=[{"id": 1, "name": "Default"}],
+        roles=["admin"],
+    )
+    _viewer(user, roles=["admin"], superuser=False, permission={"ops-analysis": {"view-View"}})
+    dashboard = _dashboard(name=f"全局盘{length}")
+    logs_before = OperationLog.objects.count()
+
+    created = HomepageViewSet.as_view({"post": "global_setting"})(
+        _request("post", "/homepage/global/", user, data={"action": "set", "dashboard_id": dashboard.id})
+    )
+    assert created.status_code == status.HTTP_200_OK
+    created_data = _render(created)["data"]
+    assert created_data["global_mode"] == "dashboard"
+    assert created_data["global_dashboard_id"] == dashboard.id
+    saved = HomepagePreference.objects.get(scope=HomepagePreference.SCOPE_GLOBAL, username="", domain="")
+    assert saved.mode == HomepagePreference.MODE_DASHBOARD
+    assert saved.dashboard_id == dashboard.id
+
+    set_logs = OperationLog.objects.filter(username=username, summary="设置全局默认登录首页")
+    # PostgreSQL 拒绝超过 100 的操作日志用户名；SQLite 不强制 varchar 长度，日志仍会写入。
+    audit_username_rejected = length > 100 and connection.vendor == "postgresql"
+    if audit_username_rejected:
+        assert set_logs.count() == 0
+        assert OperationLog.objects.count() == logs_before
+    else:
+        assert set_logs.count() == 1
+        assert set_logs.get().action_type == "update"
+        assert set_logs.get().username == username
+
+    restored = HomepageViewSet.as_view({"post": "global_setting"})(
+        _request("post", "/homepage/global/", user, data={"action": "restore"})
+    )
+    assert restored.status_code == status.HTTP_200_OK
+    assert _render(restored)["data"]["global_mode"] == "workbench"
+    saved.refresh_from_db()
+    assert saved.mode == HomepagePreference.MODE_WORKBENCH
+    assert saved.dashboard_id is None
+
+    restore_logs = OperationLog.objects.filter(username=username, summary="还原全局默认登录首页")
+    if audit_username_rejected:
+        assert restore_logs.count() == 0
+    else:
+        assert restore_logs.count() == 1
+        assert restore_logs.get().username == username

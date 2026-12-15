@@ -252,6 +252,8 @@ def test_metrics_reports_adoption_funnel(superuser_client):
 
 @pytest.mark.django_db
 def test_create_rejects_team_outside_current_scope(superuser_client):
+    from apps.alerts.models.enrichment import EnrichmentRule
+
     response = superuser_client.post(
         "/api/v1/alerts/api/enrichment/",
         {"name": "越权规则", "provider_type": "cmdb", "team": [2]},
@@ -259,7 +261,8 @@ def test_create_rejects_team_outside_current_scope(superuser_client):
     )
 
     assert response.status_code == 400
-    assert "team 必须位于当前授权团队范围内" in response.json()["message"]
+    assert response.json()["message"].startswith("team:")
+    assert not EnrichmentRule.objects.filter(name="越权规则").exists()
 
 
 @pytest.mark.django_db
@@ -280,7 +283,8 @@ def test_create_rejects_namespace_collision_in_current_team(superuser_client):
     )
 
     assert response.status_code == 400
-    assert "唯一命名空间" in response.json()["message"]
+    assert response.json()["message"].startswith("namespace:")
+    assert list(EnrichmentRule.objects.filter(namespace="asset_owner").values_list("name", flat=True)) == ["existing"]
 
 
 @pytest.mark.django_db

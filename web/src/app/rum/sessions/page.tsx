@@ -77,6 +77,7 @@ export default function RumSessionsPage() {
   const [sort, setSort] = useState<SortKey>('impact');
   const [sessionId, setSessionId] = useState(searchParams.get('sessionId') || '');
   const [userId, setUserId] = useState(searchParams.get('userId') || '');
+  const [clientIp, setClientIp] = useState(searchParams.get('clientIp') || '');
   const [page, setPage] = useState<RumSessionListPage | null>(null);
   const [trend, setTrend] = useState<RumSessionTrendPoint[]>([]);
   const [apps, setApps] = useState<string[]>([]);
@@ -98,11 +99,12 @@ export default function RumSessionsPage() {
         application,
         sessionId,
         userId,
+        clientIp,
         hasError,
         hasReplay,
         route,
       }),
-    [range, sort, pageNo, pageSize, traffic, application, sessionId, userId, hasError, hasReplay, route],
+    [range, sort, pageNo, pageSize, traffic, application, sessionId, userId, clientIp, hasError, hasReplay, route],
   );
 
   const load = useCallback(async () => {
@@ -194,7 +196,7 @@ export default function RumSessionsPage() {
               {landing}
             </Link>
             <span className="truncate text-xs tabular-nums text-[var(--color-text-3)]" title={s.sessionId}>
-              {truncateMiddle(s.sessionId, 18)}
+              {t('rum.sessions.session', '会话')} {truncateMiddle(s.sessionId, 18)}
             </span>
           </div>
         );
@@ -214,7 +216,7 @@ export default function RumSessionsPage() {
         ),
     },
     {
-      title: t('rum.sessions.viewsCount', '浏览'),
+      title: t('rum.sessions.viewsCount', '打开次数'),
       key: 'views',
       width: 72,
       render: (_, s) => <span className="tabular-nums">{s.viewCount}</span>,
@@ -238,19 +240,28 @@ export default function RumSessionsPage() {
     {
       title: t('rum.sessions.environment', '环境'),
       key: 'environment',
+      width: 96,
+      ellipsis: true,
+      render: (_, s) => (
+        <span className="truncate" title={s.environment || undefined}>
+          {s.environment || '—'}
+        </span>
+      ),
+    },
+    {
+      title: t('rum.sessions.browser', '浏览器'),
+      key: 'browser',
       width: 120,
       render: (_, s) => {
         const ua = s.userAgent || '';
         const device = parseDevice(ua);
         const Icon =
           device === 'mobile' ? MobileOutlined : device === 'tablet' ? TabletOutlined : DesktopOutlined;
+        const browser = parseBrowser(ua);
         return (
-          <span
-            className="inline-flex items-center gap-1.5"
-            title={`${device} · ${parseBrowser(ua)}`}
-          >
+          <span className="inline-flex items-center gap-1.5" title={ua || browser}>
             <Icon />
-            <span>{parseBrowser(ua)}</span>
+            <span className="truncate">{browser || '—'}</span>
           </span>
         );
       },
@@ -264,9 +275,9 @@ export default function RumSessionsPage() {
       ),
     },
     {
-      title: t('rum.common.actions', '操作'),
+      title: t('rum.sessions.replayAction', '回放'),
       key: 'actions',
-      width: 80,
+      width: 96,
       fixed: 'right',
       render: (_, s) =>
         s.hasReplay ? (
@@ -280,7 +291,7 @@ export default function RumSessionsPage() {
             }}
           />
         ) : (
-          <span className="text-[var(--color-text-4)]">—</span>
+          <span className="text-[var(--color-text-4)]">{t('rum.sessions.notRecorded', '未录制')}</span>
         ),
     },
   ];
@@ -332,6 +343,20 @@ export default function RumSessionsPage() {
                 onChange={(e) => setUserId(e.target.value)}
                 onPressEnter={() => {
                   setParams({ userId: userId.trim() || null, page: null });
+                  void load();
+                }}
+              />
+            </RumFilterBlock>
+            <RumFilterBlock title={t('rum.sessions.clientIp', '客户端 IP')}>
+              <Input
+                allowClear
+                size="small"
+                className="w-full"
+                placeholder={t('rum.sessions.clientIp', '客户端 IP')}
+                value={clientIp}
+                onChange={(e) => setClientIp(e.target.value)}
+                onPressEnter={() => {
+                  setParams({ clientIp: clientIp.trim() || null, page: null });
                   void load();
                 }}
               />
@@ -402,7 +427,7 @@ export default function RumSessionsPage() {
                     hideTitle
                     emptyText={
                       analyticsEmpty
-                        ? t('rum.pipeline.emptyAnalytics', '分析数据面暂不可用，列表暂时为空。')
+                        ? t('rum.pipeline.emptyAnalytics', '分析不可用，列表暂时为空。')
                         : undefined
                     }
                   />

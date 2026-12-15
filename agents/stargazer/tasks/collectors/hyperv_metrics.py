@@ -65,6 +65,46 @@ def _labels(pairs: Mapping[str, Any]) -> str:
     return ",".join(f'{key}="{_escape(value)}"' for key, value in pairs.items() if value is not None)
 
 
+def _group_metric_exposition(lines: list[str]) -> list[str]:
+    """同一个指标名只写一次 HELP/TYPE，再写全部样本。"""
+    order: list[str] = []
+    grouped: dict[str, dict[str, Any]] = {}
+
+    def slot(name: str) -> dict[str, Any]:
+        found = grouped.get(name)
+        if found is None:
+            found = {"help": None, "type": None, "samples": []}
+            grouped[name] = found
+            order.append(name)
+        return found
+
+    for line in lines:
+        if line.startswith("# HELP "):
+            name, _, _text = line[7:].partition(" ")
+            item = slot(name)
+            if item["help"] is None:
+                item["help"] = line
+            continue
+        if line.startswith("# TYPE "):
+            name, _, _text = line[7:].partition(" ")
+            item = slot(name)
+            if item["type"] is None:
+                item["type"] = line
+            continue
+        if not line:
+            continue
+        name = line.split("{", 1)[0].split(" ", 1)[0]
+        slot(name)["samples"].append(line)
+
+    out: list[str] = []
+    for name in order:
+        item = grouped[name]
+        out.append(item["help"] or f"# HELP {name} {name}")
+        out.append(item["type"] or f"# TYPE {name} gauge")
+        out.extend(item["samples"])
+    return out
+
+
 def _gauge(name: str, labels: str, value: Any, help_text: str) -> list[str]:
     if value in (None, ""):
         return []
@@ -127,6 +167,7 @@ def parse_hyperv_metrics_to_prometheus(payload: Mapping[str, Any], tags: Mapping
         )
         lines.extend(_disk_latency_lines(vm.get("disks") or [], vm_labels))
 
+    lines = _group_metric_exposition(lines)
     return "\n".join(lines) + ("\n" if lines else "")
 
 

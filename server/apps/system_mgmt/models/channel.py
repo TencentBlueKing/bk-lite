@@ -11,6 +11,7 @@ class ChannelChoices(models.TextChoices):
     NATS = "nats", "NATS"
     FEISHU_BOT = "feishu_bot", "Feishu Bot"
     DINGTALK_BOT = "dingtalk_bot", "DingTalk Bot"
+    TEAMS_BOT = "teams_bot", "Teams Bot"
     CUSTOM_WEBHOOK = "custom_webhook", "Custom Webhook"
     SMS = "sms", "SMS"
     VOICE = "voice", "Voice"

@@ -607,10 +607,6 @@
 .collectionTaskTable {
   height: 100%;
   min-height: 0;
-
-  :global(.ant-pagination) {
-    transform: translateY(-10px);
-  }
 }
 
 .credentialRequiredMark {

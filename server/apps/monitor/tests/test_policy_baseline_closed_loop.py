@@ -59,7 +59,15 @@ def _vm_payload(rows):
     return {"status": "success", "data": {"result": result}}
 
 
-def test_long_disk_no_data_loop_uses_fingerprint_without_parsing_it():
+def test_long_disk_no_data_loop_uses_fingerprint_without_parsing_it(mocker):
+    mocker.patch(
+        "apps.core.fields.s3_json_field.S3JSONField._upload_to_s3",
+        return_value="baseline-closed-loop.json.gz",
+    )
+    mocker.patch(
+        "apps.core.fields.s3_json_field.S3JSONField._load_from_s3",
+        return_value=[],
+    )
     monitor_object = MonitorObject.objects.create(name="UTLoopHost", level="base", instance_id_keys=["instance_id"])
     monitor_ids = []
     instances = []

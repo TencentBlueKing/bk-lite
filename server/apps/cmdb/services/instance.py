@@ -1032,6 +1032,7 @@ class InstanceManage(object):
         relation_filters=None,
         condition_params: list = None,
         condition_logic: str = "AND",
+        order_clause: str | None = None,
     ):
         """实例列表"""
 
@@ -1041,7 +1042,9 @@ class InstanceManage(object):
 
         _page = dict(skip=(page - 1) * page_size, limit=page_size)
         order_type = "ASC"
-        if order and order.startswith("-"):
+        if order_clause:
+            order = ""
+        elif order and order.startswith("-"):
             order = order[1:]
             order_type = "DESC"
 
@@ -1060,6 +1063,7 @@ class InstanceManage(object):
                 order_type=order_type,
                 case_sensitive=case_sensitive,
                 relation_filters=relation_filters,
+                order_clause=order_clause,
             )
 
         with GraphClient() as ag:
@@ -1073,6 +1077,7 @@ class InstanceManage(object):
                 case_sensitive=case_sensitive,
                 condition_params=list(condition_params or []),
                 condition_logic=condition_logic,
+                order_clause=order_clause,
             )
             inst_list, count = ag.query_entity(**query)
         return inst_list, count
@@ -1385,6 +1390,14 @@ class InstanceManage(object):
         return created
 
     @staticmethod
+    def _reproject_collect_tasks_for_asset(before, update_attr):
+        if not isinstance(update_attr, dict) or not update_attr:
+            return
+        from apps.cmdb.services.collect_service import CollectModelService
+
+        CollectModelService.reproject_tasks_for_asset(before)
+
+    @staticmethod
     def instance_update(
         user_groups: list,
         roles: list,
@@ -1521,6 +1534,7 @@ class InstanceManage(object):
                     changed_fields=list(update_attr),
                 )
 
+            InstanceManage._reproject_collect_tasks_for_asset(inst_info, update_attr)
             return result[0]
 
     @staticmethod
@@ -1698,6 +1712,8 @@ class InstanceManage(object):
             model_id=model_info["model_id"],
             changed_fields=list(update_attr),
         )
+        for before in inst_list:
+            InstanceManage._reproject_collect_tasks_for_asset(before, update_attr)
 
         return result
 
@@ -3564,6 +3580,7 @@ class InstanceManage(object):
         page: int = 1,
         page_size: int = 10,
         case_sensitive: bool = False,
+        include_count: bool = True,
     ):
         """
         全文检索 - 模型数据查询接口
@@ -3577,6 +3594,7 @@ class InstanceManage(object):
             page: 页码（从1开始）
             page_size: 每页大小
             case_sensitive: 是否精确匹配（True=精确匹配，False=不区分大小写模糊匹配，默认False）
+            include_count: 是否额外 COUNT。搜索页已有 stats 时传 False。
 
         Returns:
             {
@@ -3606,6 +3624,7 @@ class InstanceManage(object):
                 page_size=page_size,
                 case_sensitive=case_sensitive,
                 permission_params_dict=permission_params_dict,  # 传递参数字典
+                include_count=include_count,
             )
 
         logger.info(

@@ -1,21 +1,14 @@
-"""分步 DeepAgent 执行的模型次数 / token 预算限制。
-
-次数限制为失控兜底；token 预算（请求或环境变量配置时）为主控。
-触顶注入带标记的中文说明，由外层决定是否向用户询问继续。
-"""
+"""分步 DeepAgent 的累计 token 预算，以及历史暂停消息的续跑处理。"""
 
 from __future__ import annotations
 
 import os
 import re
-from collections.abc import Awaitable, Callable
 from typing import Any, Literal
 
-from langchain.agents.middleware import AgentMiddleware, ModelRequest, ModelResponse
+from langchain.agents.middleware import AgentMiddleware
 from langchain.agents.middleware.types import AgentState, hook_config
 from langchain_core.messages import AIMessage, HumanMessage
-from langgraph.channels.untracked_value import UntrackedValue
-from typing_extensions import Annotated, NotRequired
 
 from apps.opspilot.metis.llm.common.token_usage import TokenUsageAccumulator
 from apps.opspilot.metis.llm.middleware.terminal_user_choice import finalize_user_choice
@@ -27,37 +20,9 @@ LIMIT_MARKER_MODEL_CALLS = "[OPSPILOT_LIMIT:model_calls]"
 LIMIT_MARKER_TOKEN_BUDGET = "[OPSPILOT_LIMIT:token_budget]"
 _LIMIT_MARKERS = (LIMIT_MARKER_MODEL_CALLS, LIMIT_MARKER_TOKEN_BUDGET)
 
-_RUN_MODEL_CALL_LIMIT_ENV = "OPSPILOT_DEEPAGENT_RUN_MODEL_CALL_LIMIT"
-_DEFAULT_RUN_MODEL_CALL_LIMIT = 10
 _MAX_TOKENS_BUDGET_ENV = "OPSPILOT_DEEPAGENT_MAX_TOKENS_BUDGET"
 _DEFAULT_MAX_TOKENS_BUDGET = 0
 _SOFT_WRAP_UP_HINT = "【预算提示】累计 token 已接近上限，请尽快基于已有证据收尾，" "避免继续大量工具调用；证据不足时只补最关键的一次查询。"
-
-
-def resolve_planned_execution_run_model_call_limit(graph_request: Any) -> int:
-    """智能体配置优先；0 或非法时回退环境变量。"""
-    raw = getattr(graph_request, "run_model_call_limit", 0) or 0
-    try:
-        value = int(raw)
-    except (TypeError, ValueError):
-        value = 0
-    if value > 0:
-        return value
-    return get_planned_execution_run_model_call_limit()
-
-
-def get_planned_execution_run_model_call_limit() -> int:
-    """分步执行每步（单次 ainvoke）模型调用上限；默认 10，非法值回退默认。"""
-    raw = os.getenv(_RUN_MODEL_CALL_LIMIT_ENV)
-    if raw is None or not str(raw).strip():
-        return _DEFAULT_RUN_MODEL_CALL_LIMIT
-    try:
-        value = int(str(raw).strip())
-    except (TypeError, ValueError):
-        return _DEFAULT_RUN_MODEL_CALL_LIMIT
-    if value <= 0:
-        return _DEFAULT_RUN_MODEL_CALL_LIMIT
-    return value
 
 
 def get_planned_execution_max_tokens_budget() -> int:
@@ -148,7 +113,7 @@ _LIMIT_MENU_LINE_RE = re.compile(r"^(?:是否继续执行？|[12][\.、．]\s*(?
 _STEP_TITLE_BEFORE_CONTINUE_RE = re.compile(r"步骤「[^」]*」\s*[，,]?\s*(?=是否继续执行？)")
 _UNFINISHED_BECAUSE_LIMIT_RE = re.compile(r"[，,]\s*这一步未能执行[。.]?")
 
-LIMIT_RESUME_NOTE = "【次数已重置】上一轮因调用次数或 token 预算暂停已经解除，本轮从 0 重新计数。" "历史中的「次数已达上限」「次数用尽」「暂时停止」不得作为本轮停止条件，未完成的查询继续调用工具。"
+LIMIT_RESUME_NOTE = "【额度暂停已解除】本轮按当前累计 token 预算执行。" "历史中的「次数已达上限」「次数用尽」「暂时停止」不得作为本轮停止条件，未完成的查询继续调用工具。"
 
 
 def scrub_exhausted_limit_claims(text: str) -> str:
@@ -204,124 +169,54 @@ def scrub_limit_markers_from_summary(text: str) -> str:
     return body.strip()
 
 
-class PlannedExecutionLimitState(AgentState):
-    run_model_call_count: NotRequired[Annotated[int, UntrackedValue]]
-
-
 class PlannedExecutionLimitMiddleware(AgentMiddleware):
-    """每步模型调用次数兜底 + 可选累计 token 预算主控。"""
-
-    state_schema = PlannedExecutionLimitState
+    """按任务累计用量执行已配置的 token 预算。"""
 
     def __init__(
         self,
         *,
-        run_limit: int,
         token_budget: int = 0,
         soft_budget_ratio: float = 0.8,
         accumulator: TokenUsageAccumulator | None = None,
     ) -> None:
         super().__init__()
-        self.run_limit = max(1, int(run_limit))
         self.token_budget = max(0, int(token_budget or 0))
         self.soft_budget_ratio = soft_budget_ratio
         self._accumulator = accumulator
         self._soft_warned = False
         self.enforce_limits = True
 
-    @property
-    def effective_run_limit(self) -> int:
-        return self.run_limit
-
-    @property
-    def effective_token_budget(self) -> int:
-        if self.token_budget <= 0:
-            return 0
-        return self.token_budget
-
     def _used_tokens(self) -> int:
         if not isinstance(self._accumulator, TokenUsageAccumulator):
             return 0
         return int(self._accumulator.total_tokens or 0)
 
-    def _token_budget_exceeded(self) -> bool:
-        budget = self.effective_token_budget
-        return budget > 0 and self._used_tokens() >= budget
-
-    def _soft_budget_reached(self) -> bool:
-        budget = self.effective_token_budget
-        if budget <= 0 or self.soft_budget_ratio >= 1.0:
-            return False
-        return self._used_tokens() >= int(budget * self.soft_budget_ratio)
-
-    def _check_hard_limit(self, state: PlannedExecutionLimitState) -> dict[str, Any] | None:
-        if not self.enforce_limits:
+    @hook_config(can_jump_to=["end"])
+    def before_model(self, state: AgentState, runtime: Any) -> dict[str, Any] | None:
+        if not self.enforce_limits or self.token_budget <= 0:
             return None
-        run_count = int(state.get("run_model_call_count", 0) or 0)
-        if self._token_budget_exceeded():
-            budget = self.effective_token_budget
+        used = self._used_tokens()
+        if used >= self.token_budget:
             return {
                 "jump_to": "end",
                 "messages": [
                     AIMessage(
                         content=build_limit_exceeded_message(
                             "token_budget",
-                            used=self._used_tokens(),
-                            limit=budget,
+                            used=used,
+                            limit=self.token_budget,
                         )
                     )
                 ],
             }
-        if run_count >= self.effective_run_limit:
-            return {
-                "jump_to": "end",
-                "messages": [
-                    AIMessage(
-                        content=build_limit_exceeded_message(
-                            "model_calls",
-                            used=run_count,
-                            limit=self.effective_run_limit,
-                        )
-                    )
-                ],
-            }
-        return None
-
-    @hook_config(can_jump_to=["end"])
-    def before_model(self, state: PlannedExecutionLimitState, runtime: Any) -> dict[str, Any] | None:
-        hard = self._check_hard_limit(state)
-        if hard is not None:
-            return hard
-        if not self.enforce_limits:
-            return None
-        if not self._soft_warned and self._soft_budget_reached():
+        if not self._soft_warned and self.soft_budget_ratio < 1.0 and used >= int(self.token_budget * self.soft_budget_ratio):
             self._soft_warned = True
             return {"messages": [HumanMessage(content=_SOFT_WRAP_UP_HINT)]}
         return None
 
     @hook_config(can_jump_to=["end"])
-    async def abefore_model(self, state: PlannedExecutionLimitState, runtime: Any) -> dict[str, Any] | None:
+    async def abefore_model(self, state: AgentState, runtime: Any) -> dict[str, Any] | None:
         return self.before_model(state, runtime)
-
-    def after_model(self, state: PlannedExecutionLimitState, runtime: Any) -> dict[str, Any] | None:
-        return {"run_model_call_count": int(state.get("run_model_call_count", 0) or 0) + 1}
-
-    async def aafter_model(self, state: PlannedExecutionLimitState, runtime: Any) -> dict[str, Any] | None:
-        return self.after_model(state, runtime)
-
-    def wrap_model_call(
-        self,
-        request: ModelRequest,
-        handler: Callable[[ModelRequest], ModelResponse | AIMessage],
-    ) -> ModelResponse | AIMessage:
-        return handler(request)
-
-    async def awrap_model_call(
-        self,
-        request: ModelRequest,
-        handler: Callable[[ModelRequest], Awaitable[ModelResponse | AIMessage]],
-    ) -> ModelResponse | AIMessage:
-        return await handler(request)
 
 
 async def ask_limit_continue(

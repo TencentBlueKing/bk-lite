@@ -361,11 +361,13 @@ def test_formula_config_is_stored_portably_and_resolved_for_runtime():
 
 
 def test_old_template_gets_new_field_defaults():
-    portable = PolicyService.portable_config({
-        "name": "old",
-        "algorithm": "avg_over_time",
-        "threshold": [{"method": ">", "value": 80, "level": "warning"}],
-    })
+    portable = PolicyService.portable_config(
+        {
+            "name": "old",
+            "algorithm": "avg_over_time",
+            "threshold": [{"method": ">", "value": 80, "level": "warning"}],
+        }
+    )
     assert portable["compare_mode"] == "absolute"
     assert portable["compare_value_kind"] == ""
     assert portable["count_predicate"] == {}
@@ -378,16 +380,36 @@ def test_old_template_gets_new_field_defaults():
     assert portable["compare_baseline_weeks"] is None
 
 
+def test_ensure_group_by_falls_back_to_instance_id_without_object_keys():
+    portable = {}
+    PolicyService._ensure_group_by(
+        portable,
+        monitor_object=SimpleNamespace(instance_id_keys=["instance_id", "resource_id"]),
+    )
+    assert portable["group_by"] == ["instance_id"]
+
+
+def test_ensure_group_by_keeps_explicit_group_by():
+    portable = {"group_by": ["instance_id"]}
+    PolicyService._ensure_group_by(
+        portable,
+        monitor_object=SimpleNamespace(instance_id_keys=["instance_id", "resource_id"]),
+    )
+    assert portable["group_by"] == ["instance_id"]
+
+
 def test_portable_config_keeps_new_fields():
-    portable = PolicyService.portable_config({
-        "compare_mode": "previous_window",
-        "compare_value_kind": "percent",
-        "recovery_threshold": {"method": "<", "value": 70},
-        "count_predicate": {"method": ">", "value": 3},
-        "forecast_target": 90,
-        "forecast_target_unit": "gibibytes",
-        "forecast_lookback": {"type": "hour", "value": 4},
-    })
+    portable = PolicyService.portable_config(
+        {
+            "compare_mode": "previous_window",
+            "compare_value_kind": "percent",
+            "recovery_threshold": {"method": "<", "value": 70},
+            "count_predicate": {"method": ">", "value": 3},
+            "forecast_target": 90,
+            "forecast_target_unit": "gibibytes",
+            "forecast_lookback": {"type": "hour", "value": 4},
+        }
+    )
     assert portable["compare_mode"] == "previous_window"
     assert portable["compare_value_kind"] == "percent"
     assert portable["recovery_threshold"] == {"method": "<", "value": 70}

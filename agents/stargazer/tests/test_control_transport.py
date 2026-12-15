@@ -74,3 +74,21 @@ async def test_control_transport_publishes_scan_credential_result():
             },
         )
     ]
+
+
+@pytest.mark.asyncio
+async def test_control_transport_publishes_collection_progress():
+    published = []
+
+    async def publish(subject, payload):
+        published.append((subject, payload))
+
+    transport = NatsControlTransport(namespace="bklite", publish=publish)
+
+    await transport.publish_collection_callback(
+        "receive_collection_progress",
+        {"collect_task_id": 54, "stage": "collect", "result": "succeeded"},
+    )
+
+    assert published[0][0] == "bklite.receive_collection_progress"
+    assert published[0][1]["kwargs"]["data"]["stage"] == "collect"

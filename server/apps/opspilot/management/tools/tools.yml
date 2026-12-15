@@ -1208,7 +1208,7 @@ toolkits:
   description: 用当前用户身份检索运营分析数据源，并把校验通过的方案应用到当前仪表盘。
   tools:
   - name: search_data_sources
-    description: 检索当前组织可用于搭建运营分析仪表盘的数据源。返回的 candidates[].id 是唯一合法的 dataSource，fields[].name 是唯一合法字段名，禁止编造。组件标题用 fields[].title，说明用 fields[].description。chart_type 是该数据源允许的图表。一张盘要混用目录里实际支持的类型，不要全部做成 single。概览源最多两个 single 或 gauge，其余改用 pie、topN、line、table 的其他数据源。检索后的下一步只能调用 prepare_dashboard_proposal，不要只回复文字，也不要让用户手工添加。
+    description: 检索当前组织可用于搭建运营分析仪表盘的数据源。返回的 candidates[].id 是唯一合法的 dataSource，fields[].name 是唯一合法字段名，禁止编造。组件标题用 fields[].title，说明用 fields[].description。chart_type 是该数据源允许的图表。一张盘要混用目录里实际支持的类型，不要全部做成 single。概览源最多两个 single 或 gauge，其余改用 pie、topN、line、table 的其他数据源。没有点名地址、SQL、接口或全名时不要调用 resolve_dashboard_data_origin，有候选就调用 prepare_dashboard_proposal。一个能用的都没有时说明没有适配并询问是否新增。用户已经给出地址、SQL 或接口时再调用 resolve_dashboard_data_origin 核对。指定了来源且有多条对得上时，先列出名称和 query，等用户选定，选定前不要写入画布。不要只回复文字，也不要让用户手工添加。
     parameters:
       requirements:
         type: array
@@ -1224,4 +1224,15 @@ toolkits:
       dashboard_id:
         type: string
         description: 当前打开的仪表盘用 current。目录节点 id（如 dashboard_426）也表示这张盘。
+        required: false
+  - name: resolve_dashboard_data_origin
+    description: 决定仪表盘组件的数据从哪来。能复用已有数据源就复用。模糊搭盘没有定位信息时不要调用本工具，去检索再配置，不要追问类型。给出了地址、SQL 或接口但当前组织没有对应源时，先问是否新增，同意且必填项齐了再确认保存。确认不能代替是否新增。缺什么只问什么，端口不要默认。不新建命名空间，不修改内置数据源。
+    parameters:
+      intent:
+        type: object
+        description: source_type、address 和 queries。选定后带 selected_source_id。是否新建以用户原话为准，只传 force_new 不会新建。取不到数带 fetch_failed_source_id。
+        required: true
+      ledger:
+        type: string
+        description: 上一轮返回的 ledger，原样传回。不要读给用户。
         required: false

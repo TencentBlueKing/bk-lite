@@ -5,7 +5,6 @@
   "skill_type": 1,
   "enable_conversation_history": true,
   "conversation_window_size": 10,
-  "run_model_call_limit": 100,
   "temperature": 1.0,
   "show_think": false,
   "enable_suggest": false,

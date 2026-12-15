@@ -3,8 +3,8 @@
 import base64
 import hashlib
 import json
-import struct
 from pathlib import Path
+from xml.etree import ElementTree
 
 import yaml
 
@@ -128,7 +128,7 @@ def test_ops_overview_yaml_binds_organization_time_and_reusable_widgets():
     node = by_id["ops-kpi-nodes"]
     assert node["name"] == "应用总数"
     assert "description" not in node
-    assert (node["x"], node["y"], node["w"], node["h"]) == (10, 0, 4, 5)
+    assert (node["x"], node["y"], node["w"], node["h"]) == (20, 0, 4, 5)
     assert node["valueConfig"]["dataSource"] == "关联告警汇总::monitor/get_cmdb_relation_alert_aggregation"
     assert node["valueConfig"]["selectedFields"] == ["total_count"]
     assert set(node["valueConfig"]["singleStyle"]) == {"showIcon", "iconSource", "iconImage"}
@@ -154,7 +154,7 @@ def test_ops_overview_yaml_binds_organization_time_and_reusable_widgets():
             "ops-kpi-open-alerts",
             "ops-kpi-severe",
         )
-    ] == [(0, 5, 5), (5, 5, 5), (10, 4, 5), (14, 5, 5), (19, 5, 5)]
+    ] == [(0, 5, 5), (5, 5, 5), (20, 4, 5), (10, 5, 5), (15, 5, 5)]
     assert (by_id["ops-resource-types"]["x"], by_id["ops-resource-types"]["w"], by_id["ops-resource-types"]["h"]) == (12, 12, 8)
     assert (by_id["ops-app-top"]["x"], by_id["ops-app-top"]["w"], by_id["ops-app-top"]["h"]) == (0, 12, 8)
     assert by_id["ops-monitor-ring"]["valueConfig"]["pieScalarFields"][0]["field"] == "monitor_instance_active"
@@ -298,9 +298,9 @@ OVERVIEW_NODE_IDS = (
     "group-kpi",
     "ops-kpi-resources",
     "ops-kpi-monitor",
-    "ops-kpi-nodes",
     "ops-kpi-open-alerts",
     "ops-kpi-severe",
+    "ops-kpi-nodes",
     "group-resource",
     "ops-app-top",
     "ops-resource-types",
@@ -339,21 +339,21 @@ def _description_paths(value, path=""):
 KPI_ROW_ORDER = (
     "ops-kpi-resources",
     "ops-kpi-monitor",
-    "ops-kpi-nodes",
     "ops-kpi-open-alerts",
     "ops-kpi-severe",
+    "ops-kpi-nodes",
 )
 KPI_ROW_BOXES = {
     "ops-kpi-resources": (0, 0, 5, 5),
     "ops-kpi-monitor": (5, 0, 5, 5),
-    "ops-kpi-nodes": (10, 0, 4, 5),
-    "ops-kpi-open-alerts": (14, 0, 5, 5),
-    "ops-kpi-severe": (19, 0, 5, 5),
+    "ops-kpi-nodes": (20, 0, 4, 5),
+    "ops-kpi-open-alerts": (10, 0, 5, 5),
+    "ops-kpi-severe": (15, 0, 5, 5),
 }
 KPI_EXCEPT_X_SHA256 = {
     "ops-kpi-resources": "804e7a1e344d7203d9a60e3d119eb570a7bac88bda0738b633c891b036c7dc64",
     "ops-kpi-monitor": "588a5d6a057a24e343c02c2487e7364a74975cfd0045396a500e5c340965467e",
-    "ops-kpi-nodes": "4cc2216e150f4c92e184b46158e8e1c995a9d6cf7669903ca4fa64d5409360f9",
+    "ops-kpi-nodes": "d036e51d3c60981eb3a89a0ce0ac3ace48f7ba2caa57c0414fd1acaa90787c0f",
     "ops-kpi-open-alerts": "e9d9c107f376e06c6ccd826f73c4851811f3874c53995db0423ebba79152a823",
     "ops-kpi-severe": "81a159c901d335c4672c5e8b40d6fa4c277e05b1ab2da1ef5d5081937cda50ab",
 }
@@ -364,7 +364,7 @@ UNCHANGED_WIDGET_SHA256 = {
     "ops-alert-trend": "f38d458fc1fc1f6aa5e54b5f2b77b4cc24fcd0eadef4ce7d8dad2650820e22fd",
     "ops-alert-level": "7e56f6c0990b344d992983319a05470a992f18c805a8ea709b2421287c964ab1",
 }
-DASHBOARD_META_SHA256 = "eb851050246b16a7dcf4ce7f0450b25ec87e853c757156762b7a22ddf0b88ff7"
+DASHBOARD_META_SHA256 = "86b6aacb46dfe474d119f427304f578ef0360d83d92e7d26a59db9789c56d6aa"
 MONITOR_ALERTS_VALUE_CONFIG_SHA256 = "6d3a383ff7cd3cee3e3e79d239c8c85872851399e57d26d7b244b48bd019b84d"
 ALERT_TOP_VALUE_CONFIG_SHA256 = "83ef2e80e7a83ac44b9aca591b0943989a919964ad00a2a0ead90068b6c15eae"
 
@@ -409,14 +409,10 @@ def test_ops_overview_syncs_dashboard80_display_without_touching_other_widgets()
         "iconSource": "upload",
         **{"iconImage": style["iconImage"]},
     }
-    prefix = "data:image/png;base64,"
+    prefix = "data:image/svg+xml;base64,"
     assert style["iconImage"].startswith(prefix)
     raw = base64.b64decode(style["iconImage"][len(prefix) :], validate=True)
-    assert len(raw) == 7375
-    assert raw.startswith(b"\x89PNG\r\n\x1a\n")
-    width, height, bit_depth, color_type = struct.unpack(">IIBB", raw[16:26])
-    assert raw[12:16] == b"IHDR"
-    assert (width, height, bit_depth, color_type) == (256, 256, 8, 6)
+    assert ElementTree.fromstring(raw).attrib["viewBox"] == "0 0 128 128"
     assert node["valueConfig"]["dataSource"] == "关联告警汇总::monitor/get_cmdb_relation_alert_aggregation"
 
     host = by_id["ops-host-key-metrics"]
@@ -434,7 +430,7 @@ def test_ops_overview_syncs_dashboard80_display_without_touching_other_widgets()
     assert instance_ids["alias_name"] == "主机"
     assert instance_ids["value"] is None
     source_ref = instance_ids["inputConfig"]["optionsSource"]["sourceRef"]
-    assert source_ref == {"type": "rest_api", "value": "monitor/get_host_instance_list"}
+    assert source_ref == {"type": "rest_api", "value": "监控主机列表::monitor/get_host_instance_list"}
     assert "id" not in source_ref
     assert not str(source_ref["value"]).isdigit()
 
@@ -479,7 +475,7 @@ def test_ops_overview_syncs_dashboard80_display_without_touching_other_widgets()
         for item in overlaid_by_id.values():
             assert _description_paths(item) == []
         assert overlaid_by_id["ops-host-key-metrics"]["valueConfig"]["filterBindings"]["instance_ids__string"] is False
-        assert overlaid_by_id["ops-kpi-nodes"]["valueConfig"]["singleStyle"]["iconImage"].startswith("data:image/png;base64,")
+        assert overlaid_by_id["ops-kpi-nodes"]["valueConfig"]["singleStyle"]["iconImage"].startswith("data:image/svg+xml;base64,")
         stored_null = {
             "name": "应用总数",
             "description": None,

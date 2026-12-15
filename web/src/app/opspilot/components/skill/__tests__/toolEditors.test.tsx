@@ -34,6 +34,10 @@ const { skillApiMocks } = vi.hoisted(() => ({
 
 vi.mock('@/app/opspilot/api/skill', () => ({ useSkillApi: () => skillApiMocks }));
 
+vi.mock('@/components/credential-picker', () => ({
+  default: () => <div data-testid="credential-picker" />,
+}));
+
 vi.mock('@/app/opspilot/components/opspilot-tool-editor/tool-connection-status-tag', () => ({
   default: ({ status }: { status: string }) => <span data-testid="connection-status">{status}</span>,
 }));
@@ -364,6 +368,211 @@ describe('Active Directory 单次查询上限', () => {
     ) as Record<string, unknown>[];
     expect(migrated[0]).toMatchObject({ fetch_limit: 25000 });
     expect(legacySave.mock.calls[0][0].some(({ key }) => key === 'ad_fetch_limit')).toBe(false);
+  });
+});
+
+describe('凭据选择与手填互斥', () => {
+  it('保存库中凭据时不提交账号密码和操作者', () => {
+    const ref = createRef<SaveHandle>();
+    const onSave = vi.fn<(kwargs: ToolVariable[]) => void>();
+    render(
+      <MysqlToolEditor
+        ref={ref}
+        initialKwargs={[{
+          key: 'mysql_instances',
+          value: JSON.stringify([{
+            id: 'mysql-1',
+            name: 'Prod',
+            host: 'db.local',
+            user: 'root',
+            password: 'secret',
+            credential_source: 'vault',
+            credential_id: 'crd-1',
+            credential_name: '生产库',
+            credential_actor: 'editor-1',
+          }]),
+        }]}
+        onSave={onSave}
+      />,
+    );
+
+    act(() => { ref.current?.save(); });
+    const saved = JSON.parse(String(onSave.mock.calls[0][0].find(({ key }) => key === 'mysql_instances')?.value))[0];
+    expect(saved).toMatchObject({
+      credential_source: 'vault',
+      credential_id: 'crd-1',
+      credential_name: '生产库',
+    });
+    expect(saved).not.toHaveProperty('user');
+    expect(saved).not.toHaveProperty('password');
+    expect(saved).not.toHaveProperty('credential_actor');
+  });
+
+  it('保存手填时保留密码，不提交凭据 ID 和操作者', () => {
+    const ref = createRef<SaveHandle>();
+    const onSave = vi.fn<(kwargs: ToolVariable[]) => void>();
+    render(
+      <MysqlToolEditor
+        ref={ref}
+        initialKwargs={[{
+          key: 'mysql_instances',
+          value: JSON.stringify([{
+            id: 'mysql-1',
+            name: 'Prod',
+            host: 'db.local',
+            user: 'root',
+            password: 'secret',
+            credential_source: 'manual',
+            credential_id: 'crd-1',
+            credential_name: '生产库',
+            credential_actor: 'editor-1',
+          }]),
+        }]}
+        onSave={onSave}
+      />,
+    );
+
+    act(() => { ref.current?.save(); });
+    const saved = JSON.parse(String(onSave.mock.calls[0][0].find(({ key }) => key === 'mysql_instances')?.value))[0];
+    expect(saved.password).toBe('secret');
+    expect(saved.user).toBe('root');
+    expect(saved.credential_source).toBe('manual');
+    expect(saved).not.toHaveProperty('credential_id');
+    expect(saved).not.toHaveProperty('credential_name');
+    expect(saved).not.toHaveProperty('credential_actor');
+  });
+
+  it('切换 Redis 账号方式时丢掉账号引用并保留证书引用', () => {
+    const ref = createRef<SaveHandle>();
+    const onSave = vi.fn<(kwargs: ToolVariable[]) => void>();
+    render(
+      <RedisToolEditor
+        ref={ref}
+        initialKwargs={[{
+          key: 'redis_instances',
+          value: JSON.stringify([{
+            id: 'redis-1',
+            name: 'Redis',
+            url: 'redis://localhost:6379',
+            account_mode: 'sql',
+            username: 'alice',
+            password: 'secret',
+            credential_source: 'vault',
+            credential_id: 'acct-1',
+            credential_name: 'Redis 账号',
+            credential_actor: 'editor-1',
+            tls_credential_source: 'vault',
+            tls_credential_id: 'tls-1',
+            tls_credential_name: 'Redis 证书',
+          }]),
+        }]}
+        onSave={onSave}
+      />,
+    );
+
+    fireEvent.click(screen.getByText('tool.credential.passwordOnly'));
+    act(() => { ref.current?.save(); });
+    const saved = JSON.parse(String(onSave.mock.calls[0][0].find(({ key }) => key === 'redis_instances')?.value))[0];
+    expect(saved.account_mode).toBe('token');
+    expect(saved.credential_source).toBe('manual');
+    expect(saved.password).toBe('secret');
+    expect(saved.tls_credential_id).toBe('tls-1');
+    expect(saved).not.toHaveProperty('credential_id');
+    expect(saved).not.toHaveProperty('username');
+    expect(saved).not.toHaveProperty('credential_actor');
+    expect(saved).not.toHaveProperty('tls_credential_actor');
+  });
+});
+
+describe('MySQL 证书槽', () => {
+  it('关闭 SSL 时只显示账号凭据，打开后才出现证书', () => {
+    render(
+      <MysqlToolEditor
+        ref={createRef<SaveHandle>()}
+        initialKwargs={[{
+          key: 'mysql_instances',
+          value: JSON.stringify([{ id: 'mysql-1', name: 'Prod', host: 'db.local' }]),
+        }]}
+        onSave={vi.fn()}
+      />,
+    );
+
+    expect(screen.getAllByText('tool.credential.source')).toHaveLength(1);
+    expect(screen.queryByText('tool.credential.certificateSource')).toBeNull();
+    expect(screen.queryByText('tool.credential.certificate')).toBeNull();
+    expect(screen.queryByText('tool.mysql.sslCa')).toBeNull();
+
+    fireEvent.click(screen.getByRole('switch'));
+
+    expect(screen.getAllByText('tool.credential.source')).toHaveLength(1);
+    expect(screen.getAllByText('tool.credential.certificateSource')).toHaveLength(1);
+    expect(screen.getByText('tool.mysql.sslCa')).toBeTruthy();
+    expect(screen.queryByText('tool.credential.certificate')).toBeNull();
+  });
+
+  it('打开 SSL 并引用证书时，单独标成证书', () => {
+    render(
+      <MysqlToolEditor
+        ref={createRef<SaveHandle>()}
+        initialKwargs={[{
+          key: 'mysql_instances',
+          value: JSON.stringify([{
+            id: 'mysql-1',
+            name: 'Prod',
+            host: 'db.local',
+            ssl: true,
+            tls_credential_source: 'vault',
+            tls_credential_id: 'tls-1',
+            tls_credential_name: '客户端证书',
+          }]),
+        }]}
+        onSave={vi.fn()}
+      />,
+    );
+
+    expect(screen.getAllByText('tool.credential.source')).toHaveLength(1);
+    expect(screen.getByText('tool.credential.certificateSource')).toBeTruthy();
+    expect(screen.getByText('tool.credential.certificate')).toBeTruthy();
+  });
+});
+
+describe('凭据栏间距', () => {
+  it.each(editorCases)('$name 的凭据类型和凭据与其它表单项使用同一段间距', ({
+    name, Component, instancesKey, instance,
+  }) => {
+    render(
+      <Component
+        ref={createRef<SaveHandle>()}
+        initialKwargs={[{
+          key: instancesKey,
+          value: JSON.stringify([{
+            ...instance,
+            ...(name === 'MySQL' ? { ssl: true } : {}),
+            credential_source: 'vault',
+            credential_id: 'crd-1',
+            credential_name: '库账号',
+            tls_credential_source: 'vault',
+            tls_credential_id: 'tls-1',
+            tls_credential_name: '库证书',
+          }]),
+        }]}
+        onSave={vi.fn()}
+      />,
+    );
+
+    const typeLabels = [
+      ...screen.queryAllByText('tool.credential.source'),
+      ...screen.queryAllByText('tool.credential.certificateSource'),
+    ];
+    expect(typeLabels.length).toBeGreaterThan(0);
+    for (const typeLabel of typeLabels) {
+      expect(typeLabel.className).toContain('mb-1');
+      const field = typeLabel.parentElement;
+      expect(field?.className ?? '').not.toMatch(/space-y-/);
+      expect(field?.parentElement?.className).toContain('space-y-4');
+      const credentialLabel = field?.nextElementSibling?.querySelector('.mb-1');
+      expect(credentialLabel?.textContent).toMatch(/^tool\.credential\.(label|certificate)$/);
+    }
   });
 });
 

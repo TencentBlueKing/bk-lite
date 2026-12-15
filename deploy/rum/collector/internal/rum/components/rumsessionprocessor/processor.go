@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 	"time"
 
@@ -29,8 +30,12 @@ type assignment struct {
 	ViewDelta         int64
 	ErrorDelta        int64
 	Route             string
+	ViewAt            time.Time
 	Version           string
 	User              string
+	UserLogin         string
+	UserAgent         string
+	ClientIP          string
 	Environment       string
 	ErasureUserKey    string
 	ErasureSessionKey string
@@ -112,13 +117,26 @@ func (processor *sessionizer) processLogs(ctx context.Context, logs plog.Logs) (
 				if err != nil {
 					return logs, fmt.Errorf("create authoritative RUM session key: %w", err)
 				}
-				eventDelta, viewDelta, errorDelta := sessionDeltas(accumulate, attributeString(attrs, "rum.event.type"))
-				route, version, user, environment := "", "", "", ""
+				eventType := attributeString(attrs, "rum.event.type")
+				eventDelta, viewDelta, errorDelta := sessionDeltas(accumulate, eventType)
+				route, version, user, login, userAgent, environment, clientIP := "", "", "", "", "", "", ""
+				var viewAt time.Time
 				if accumulate {
-					route = attributeString(attrs, "rum.view.name")
+					if eventType == "view" {
+						route = landingRoute(attributeString(attrs, "rum.view.name"), attributeString(attrs, "rum.page.url"))
+						// An unset OTEL timestamp is the Unix epoch, whose UnixMilli is 0.
+						if record.Timestamp() == 0 {
+							viewAt = observed
+						} else {
+							viewAt = record.Timestamp().AsTime()
+						}
+					}
 					version = attributeString(attrs, "rum.release")
 					user = attributeString(attrs, "rum.user.id")
+					login = attributeString(attrs, "rum.user.login")
+					userAgent = attributeString(resourceAttrs, "user_agent.original")
 					environment = attributeString(attrs, "rum.environment")
+					clientIP = attributeString(attrs, "rum.client.ip")
 				}
 				assigned, err := processor.store.assign(ctx, assignment{
 					StateKey:          stateKey(tenant, application, erasureKey),
@@ -129,8 +147,12 @@ func (processor *sessionizer) processLogs(ctx context.Context, logs plog.Logs) (
 					ViewDelta:         viewDelta,
 					ErrorDelta:        errorDelta,
 					Route:             route,
+					ViewAt:            viewAt,
 					Version:           version,
 					User:              user,
+					UserLogin:         login,
+					UserAgent:         userAgent,
+					ClientIP:          clientIP,
 					Environment:       environment,
 					ErasureUserKey:    attributeString(attrs, "rum.erasure.user_key"),
 					ErasureSessionKey: erasureKey,
@@ -147,6 +169,33 @@ func (processor *sessionizer) processLogs(ctx context.Context, logs plog.Logs) (
 		resourceAttrs.PutStr("rum.traffic.class", traffic)
 	}
 	return logs, nil
+}
+
+func landingRoute(viewName, pageURL string) string {
+	name := strings.TrimSpace(viewName)
+	if name != "" {
+		return name
+	}
+	return pagePath(pageURL)
+}
+
+func pagePath(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil || (parsed.IsAbs() && parsed.Scheme != "http" && parsed.Scheme != "https") {
+		return ""
+	}
+	path := parsed.EscapedPath()
+	if path == "" {
+		if parsed.IsAbs() {
+			return "/"
+		}
+		return ""
+	}
+	return path
 }
 
 func sessionDeltas(accumulate bool, eventType string) (events, views, errorCount int64) {

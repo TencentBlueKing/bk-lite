@@ -959,6 +959,8 @@ def receive_alert_events(*args, **kwargs) -> Dict[str, Any]:
         trusted_internal = pusher in TRUSTED_INTERNAL_PUSHERS
         adapter_class = AlertSourceAdapterFactory.get_adapter(event_source)
         adapter = adapter_class(alert_source=event_source, secret=secret, events=normalized_events, trusted_internal=trusted_internal)
+        if authenticated_internal and pusher in {"lite-monitor", "lite-log"}:
+            adapter.verified_source_close_pusher = pusher
         if secret:
             try:
                 adapter.authenticate()
@@ -985,6 +987,8 @@ def receive_alert_events(*args, **kwargs) -> Dict[str, Any]:
                     events=[normalized_event],
                     trusted_internal=trusted_internal,
                 )
+                if authenticated_internal and pusher in {"lite-monitor", "lite-log"}:
+                    single_adapter.verified_source_close_pusher = pusher
                 single_ingestion = single_adapter.main() or {
                     "received": 1,
                     "accepted": 0,

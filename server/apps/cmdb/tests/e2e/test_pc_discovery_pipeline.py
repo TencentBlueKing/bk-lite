@@ -357,7 +357,7 @@ def test_macos_vm_query_writes_pc_software_and_install_on(load_fixture, graph, m
     assert query.startswith("last_over_time((pc_info_gauge{")
     assert f"instance_id='cmdb_{task.id}'" in query
     assert "pc_software_info_gauge" in query
-    assert query.endswith(")[1h:])")
+    assert query.endswith(")[1h])")
 
     assert expected["pc_inst_name"] in graph.store
     assert expected["software_inst_name"] in graph.store

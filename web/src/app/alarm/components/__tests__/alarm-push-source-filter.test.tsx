@@ -14,6 +14,7 @@ const emptyFilters: FiltersConfig = {
   state: [],
   alarm_source: [],
   push_source_ids: [],
+  resource_names: [],
 };
 
 afterEach(cleanup);
@@ -74,4 +75,22 @@ it('监控源与级别状态一样勾选目录项，并允许手输自定义值'
   fireEvent.change(input, { target: { value: 'k8s-new' } });
   fireEvent.keyDown(input, { key: 'Enter', keyCode: 13 });
   expect(onFilterChange).toHaveBeenLastCalledWith(['prod', 'k8s-new'], 'push_source_ids');
+});
+
+it('告警对象按输入的名称多选', async () => {
+  const onFilterChange = vi.fn();
+  render(
+    <AlarmFilters
+      filters={emptyFilters}
+      stateOptions={[]}
+      onFilterChange={onFilterChange}
+      clearFilters={vi.fn()}
+    />
+  );
+
+  const input = screen.getByRole('combobox', { name: 'alarms.alertObject' });
+  fireEvent.change(input, { target: { value: 'host-ecom-web-01' } });
+  fireEvent.keyDown(input, { key: 'Enter', keyCode: 13 });
+  expect(onFilterChange).toHaveBeenLastCalledWith(['host-ecom-web-01'], 'resource_names');
+  await waitFor(() => expect(api.getAlertSourceOptions).toHaveBeenCalled());
 });

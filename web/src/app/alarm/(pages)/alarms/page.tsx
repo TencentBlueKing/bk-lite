@@ -9,6 +9,7 @@ import TimeSelector from '@/components/time-selector';
 import StackedBarChart from '@/app/alarm/components/stackedBarChart';
 import alertStyle from './index.module.scss';
 import AlarmFilters from '@/app/alarm/components/alarmFilters';
+import ResizableSidebar from '@/components/resizable-sidebar';
 import AlarmTable from '@/app/alarm/(pages)/alarms/components/alarmTable';
 import SearchFilter from '../../components/searchFilter';
 import AlarmAction from './components/alarmAction';
@@ -24,7 +25,6 @@ import { baseStates, allStates } from '@/app/alarm/constants/alarm';
 import { withAlarmSearchCondition } from './alarmListQuery';
 import { applyAlarmLocateParams } from './alarmDetailLink';
 import { Checkbox, Tabs, Spin, Tooltip, Switch, message } from 'antd';
-import ToolbarSplitShell from '@/components/toolbar-split-shell';
 import { processDataForStackedBarChart } from '@/app/alarm/utils/alarmChart';
 import {
   Pagination,
@@ -147,6 +147,7 @@ const Alert: React.FC = () => {
         : stateFilters || ['pending', 'processing'],
       alarm_source: [],
       push_source_ids: [],
+      resource_names: [],
     };
   });
 
@@ -190,6 +191,7 @@ const Alert: React.FC = () => {
     filters.state,
     filters.alarm_source,
     filters.push_source_ids,
+    filters.resource_names,
     pagination.current,
     pagination.pageSize,
     myAlarms,
@@ -208,6 +210,7 @@ const Alert: React.FC = () => {
     filters.state,
     filters.alarm_source,
     filters.push_source_ids,
+    filters.resource_names,
     pagination.current,
     pagination.pageSize,
     myAlarms,
@@ -225,6 +228,7 @@ const Alert: React.FC = () => {
     filters.level,
     filters.alarm_source,
     filters.push_source_ids,
+    filters.resource_names,
     myAlarms,
     searchCondition,
     locatingAlert,
@@ -252,6 +256,7 @@ const Alert: React.FC = () => {
       level: filters.level.join(','),
       source_names: filters.alarm_source.length ? JSON.stringify(filters.alarm_source) : undefined,
       push_source_ids: filters.push_source_ids.length ? JSON.stringify(filters.push_source_ids) : undefined,
+      resource_names: filters.resource_names.length ? JSON.stringify(filters.resource_names) : undefined,
       page: pagination.current,
       page_size: pagination.pageSize,
       created_at_after: queryTimeRange[0]
@@ -419,6 +424,12 @@ const Alert: React.FC = () => {
       option: [],
     },
     {
+      attr_id: 'resource_name',
+      attr_name: t('alarms.alertObject'),
+      attr_type: 'str',
+      option: [],
+    },
+    {
       attr_id: 'owner',
       attr_name: t('alarms.owners'),
       attr_type: 'str',
@@ -440,12 +451,20 @@ const Alert: React.FC = () => {
   return (
     <div className="flex h-full min-h-0 min-w-0 w-full flex-1 flex-col">
       <div className={alertStyle.alert}>
-        <AlarmFilters
-          filters={filters}
-          onFilterChange={onFilterChange}
-          clearFilters={clearFilters}
-          stateOptions={stateOptions}
-        />
+        <ResizableSidebar
+          storageKey="alarm.filters.width"
+          collapseStorageKey="alarm.filters.collapsed"
+          defaultWidth={210}
+          minWidth={180}
+          maxWidth={420}
+        >
+          <AlarmFilters
+            filters={filters}
+            onFilterChange={onFilterChange}
+            clearFilters={clearFilters}
+            stateOptions={stateOptions}
+          />
+        </ResizableSidebar>
         <div className={alertStyle.alertContent}>
           <Spin spinning={chartLoading}>
             <div className={alertStyle.chartWrapper}>
@@ -497,39 +516,45 @@ const Alert: React.FC = () => {
             </div>
           </Spin>
           <div className={alertStyle.table}>
-            <Tabs className="shrink-0" activeKey={activeTab} items={tabList} onChange={changeTab} />
-            <ToolbarSplitShell
-              trailing={(
-                <>
-                  {isActiveAlarms && (
-                    <Checkbox
-                      checked={myAlarms}
-                      onChange={(e) => {
-                        const checked = e.target.checked;
-                        setMyAlarms(checked);
-                        saveSettings({ myAlarms: checked });
-                      }}
-                    >
-                      {t('alarms.myAlarms')}
-                    </Checkbox>
-                  )}
-                  <SearchFilter
-                    attrList={alarmAttrList}
-                    condition={searchCondition || undefined}
-                    onSearch={onFilterSearch}
-                  />
-                  <DeclareIncident
-                    rowData={selectedRowData}
-                    onSuccess={onRefresh}
-                  />
-                  <AlarmAction
-                    rowData={selectedRowData}
-                    displayMode="dropdown"
-                    showAll
-                    onAction={onRefresh}
-                  />
-                </>
-              )}
+            <Tabs
+              className={`${alertStyle.listTabs} shrink-0`}
+              activeKey={activeTab}
+              items={tabList}
+              onChange={changeTab}
+              tabBarExtraContent={{
+                right: (
+                  <div className="flex flex-nowrap items-center gap-2">
+                    {isActiveAlarms && (
+                      <Checkbox
+                        checked={myAlarms}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          setMyAlarms(checked);
+                          saveSettings({ myAlarms: checked });
+                        }}
+                      >
+                        {t('alarms.myAlarms')}
+                      </Checkbox>
+                    )}
+                    <SearchFilter
+                      attrList={alarmAttrList}
+                      condition={searchCondition || undefined}
+                      fieldStorageKey="alarm.list.searchField"
+                      onSearch={onFilterSearch}
+                    />
+                    <DeclareIncident
+                      rowData={selectedRowData}
+                      onSuccess={onRefresh}
+                    />
+                    <AlarmAction
+                      rowData={selectedRowData}
+                      displayMode="dropdown"
+                      showAll
+                      onAction={onRefresh}
+                    />
+                  </div>
+                ),
+              }}
             />
             <div className="min-h-0 flex-1 overflow-hidden">
             <AlarmTable

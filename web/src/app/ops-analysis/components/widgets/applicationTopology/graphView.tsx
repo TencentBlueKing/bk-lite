@@ -26,9 +26,13 @@ import {
 import { relatedTopologyCanvasStyle } from '@/app/ops-analysis/components/widgets/relatedTopology/visual';
 import {
   APPLICATION_TOPOLOGY_NODE,
+  applicationTopologyProcessOverflow,
   buildApplicationTopologyLayout,
   resolveApplicationTopologyHover,
+  resolveApplicationTopologyTone,
+  visibleApplicationTopologyProcesses,
   type ApplicationTopologyBandNode,
+  type ApplicationTopologyProcess,
   type ApplicationTopologyEdge,
   type ApplicationTopologyHover,
   type ApplicationTopologySourceLink,
@@ -36,6 +40,14 @@ import {
   type ApplicationTopologyTone,
 } from './bandModel';
 import ApplicationTopologyDetailPanel from './detailPanel';
+import { relationArrowMarker } from './relationArrow';
+import {
+  measuredRelationLabelBox,
+  paintedRelationLabel,
+  relationLabelBox,
+  relationLabelBoxesEqual,
+  type RelationLabelBox,
+} from './relationLabelBox';
 import {
   APPLICATION_TOPOLOGY_LABEL_GAP,
   APPLICATION_TOPOLOGY_LEGEND_FONT,
@@ -150,18 +162,6 @@ const resolveApplicationTopologyNodePalette = (
   mode === 'screen-dark' ? SCREEN_DARK_NODE_PALETTE : ADAPTIVE_NODE_PALETTE
 );
 
-const CATEGORY_LABEL_KEY: Record<string, string> = {
-  application: 'dashboard.applicationTopologyGroupApplication',
-  host: 'dashboard.applicationTopologyGroupHost',
-  database: 'dashboard.applicationTopologyGroupDatabase',
-  middleware: 'dashboard.applicationTopologyGroupMiddleware',
-  cache: 'dashboard.applicationTopologyGroupCache',
-  message_queue: 'dashboard.applicationTopologyGroupMessageQueue',
-  hardware: 'dashboard.applicationTopologyGroupHardware',
-  rack_room: 'dashboard.applicationTopologyGroupRackRoom',
-  other: 'dashboard.applicationTopologyGroupOther',
-};
-
 /** 图例和节点角标。正常、告警、未接入都用实心圆，不用整块染色。 */
 const STATUS_MARK: Record<ApplicationTopologyTone, string> = {
   normal: '#22C55E',
@@ -233,8 +233,11 @@ const ApplicationTopologyGraphView = ({
     visualHeight: 480,
   }));
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedProcessId, setSelectedProcessId] = useState<string | null>(null);
   const [view, setView] = useState({ scale: 1, x: 0, y: 0 });
   const [hover, setHover] = useState<ApplicationTopologyHover>(null);
+  const labelNodes = useRef(new Map<string, SVGTextElement>());
+  const [measuredLabels, setMeasuredLabels] = useState<Record<string, RelationLabelBox>>({});
   const {
     active: dataLinkActive,
     link: dataLink,
@@ -303,12 +306,35 @@ const ApplicationTopologyGraphView = ({
     userAdjustedRef.current = false;
   }
   const selected = layout.nodes.find((node) => node.id === selectedId) || null;
+  const selectedProcess = selected?.processes.find((item) => item.id === selectedProcessId) || null;
   const hoverFocus = useMemo(
     () => resolveApplicationTopologyHover(hover, layout.edges),
     [hover, layout.edges],
   );
   const activeEdges = layout.edges.filter((edge) => hoverFocus.edgeIds.has(edge.id));
   const muteRest = hover !== null;
+
+  useLayoutEffect(() => {
+    const next: Record<string, RelationLabelBox> = {};
+    labelNodes.current.forEach((node, id) => {
+      if (!node.isConnected) return;
+      let box: DOMRect;
+      try {
+        box = node.getBBox();
+      } catch {
+        return;
+      }
+      if (box.width <= 0 || box.height <= 0) return;
+      const round = (value: number) => Math.round(value);
+      next[id] = measuredRelationLabelBox({
+        x: round(box.x),
+        y: round(box.y),
+        width: round(box.width),
+        height: round(box.height),
+      });
+    });
+    setMeasuredLabels((current) => (relationLabelBoxesEqual(current, next) ? current : next));
+  });
 
   const fitView = useCallback(() => {
     let rail = applicationTopologyLabelRailWidth(1);
@@ -383,6 +409,7 @@ const ApplicationTopologyGraphView = ({
   useEffect(() => {
     if (selectedId && !layout.nodes.some((node) => node.id === selectedId)) {
       setSelectedId(null);
+      setSelectedProcessId(null);
     }
   }, [layout.nodes, selectedId]);
 
@@ -570,7 +597,8 @@ const ApplicationTopologyGraphView = ({
           style={{
             width: layout.width,
             height: layout.height,
-            zoom: view.scale,
+            transform: `scale(${view.scale})`,
+            transformOrigin: 'top left',
           }}
         >
           {layout.bands.map((band) => (
@@ -596,7 +624,13 @@ const ApplicationTopologyGraphView = ({
               markerId={markerId}
               color={nodePalette.edgeStroke}
             />
-            <LineGapMask markerId={markerId} edges={layout.edges} width={layout.width} height={layout.height} />
+            <LineGapMask
+              markerId={markerId}
+              edges={layout.edges}
+              width={layout.width}
+              height={layout.height}
+              measured={measuredLabels}
+            />
             {layout.edges.map((edge) => {
               const active = hoverFocus.edgeIds.has(edge.id);
               const path = edgePath(edge);
@@ -642,6 +676,10 @@ const ApplicationTopologyGraphView = ({
                   mid={mid}
                   active={false}
                   muted={muteRest}
+                  textRef={(node) => {
+                    if (node) labelNodes.current.set(edge.id, node);
+                    else labelNodes.current.delete(edge.id);
+                  }}
                 />
               );
             })}
@@ -676,17 +714,25 @@ const ApplicationTopologyGraphView = ({
             const pressed = node.id === selectedId;
             const highlighted = hoverFocus.nodeIds.has(node.id);
             const muted = muteRest && !highlighted;
+            const processDots = visibleApplicationTopologyProcesses(
+              node.processes,
+              node.processOverflow,
+            );
+            const processOverflow = applicationTopologyProcessOverflow(
+              node.processes,
+              node.processOverflow,
+            );
             return (
               <button
                 key={node.id}
                 type="button"
                 aria-pressed={pressed}
-                className="absolute flex cursor-pointer rounded-md border-2 text-left shadow-sm transition-[border-color,box-shadow] hover:shadow-md focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
+                className="absolute flex items-start cursor-pointer rounded-md border-2 text-left shadow-sm transition-[border-color,box-shadow] hover:shadow-md focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
                 style={{
                   left: node.x,
                   top: node.y,
                   width: APPLICATION_TOPOLOGY_NODE.width,
-                  height: APPLICATION_TOPOLOGY_NODE.height,
+                  height: node.boxHeight,
                   zIndex: highlighted ? 3 : 1,
                   opacity: muted ? HOVER_MUTE_OPACITY : 1,
                   outlineWidth: highlighted ? 2 : undefined,
@@ -708,7 +754,10 @@ const ApplicationTopologyGraphView = ({
                     current?.kind === 'node' && current.id === node.id ? null : current
                   ));
                 }}
-                onClick={() => setSelectedId(node.id)}
+                onClick={() => {
+                  setSelectedId(node.id);
+                  setSelectedProcessId(null);
+                }}
                 onContextMenu={(event) => {
                   event.preventDefault();
                   event.stopPropagation();
@@ -727,14 +776,14 @@ const ApplicationTopologyGraphView = ({
                   });
                 }}
               >
-                <span className="flex w-10 shrink-0 items-center justify-center">
+                <span className="flex h-[68px] w-10 shrink-0 items-center justify-center">
                   <img
                     src={getIconUrl({ icn: '', model_id: node.modelId })}
                     alt=""
                     className="h-[34px] w-[34px]"
                   />
                 </span>
-                <span className="flex min-w-0 flex-1 flex-col justify-center pr-3 pl-1">
+                <span className="flex h-[68px] min-w-0 flex-1 flex-col justify-center pr-3 pl-1">
                   <span
                     className="block truncate text-base font-semibold"
                     style={{ color: nodePalette.title }}
@@ -745,10 +794,33 @@ const ApplicationTopologyGraphView = ({
                     className="block truncate text-sm"
                     style={{ color: nodePalette.meta }}
                   >
-                    {node.modelId} · {t(CATEGORY_LABEL_KEY[node.category] || CATEGORY_LABEL_KEY.other)}
+                    {node.modelId} · {node.modelName || node.modelId}
                   </span>
                 </span>
                 <StatusMark tone={node.tone} badge={node.badge} />
+                {processDots.length || processOverflow ? (
+                  <span className="absolute right-3 bottom-2 left-10 flex items-center gap-1.5">
+                    {processDots.map((process) => (
+                      <Tooltip key={process.id} title={process.name} mouseEnterDelay={0.1}>
+                        <span className="inline-flex">
+                          <ProcessDot
+                            process={process}
+                            active={selectedId === node.id && selectedProcessId === process.id}
+                            onSelect={() => {
+                              setSelectedId(node.id);
+                              setSelectedProcessId(process.id);
+                            }}
+                          />
+                        </span>
+                      </Tooltip>
+                    ))}
+                    {processOverflow > 0 ? (
+                      <span className="text-xs" style={{ color: nodePalette.meta }}>
+                        +{processOverflow}
+                      </span>
+                    ) : null}
+                  </span>
+                ) : null}
               </button>
             );
           })}
@@ -769,13 +841,52 @@ const ApplicationTopologyGraphView = ({
       {selected ? (
         <ApplicationTopologyDetailPanel
           node={selected}
+          process={selectedProcess}
           statusLabel={statusLabel(selected)}
           shareMode={shareMode}
           chartThemeMode={chartThemeMode}
-          onClose={() => setSelectedId(null)}
+          onClose={() => {
+            setSelectedId(null);
+            setSelectedProcessId(null);
+          }}
         />
       ) : null}
     </div>
+  );
+};
+
+const ProcessDot = ({
+  process,
+  active,
+  onSelect,
+}: {
+  process: ApplicationTopologyProcess;
+  active: boolean;
+  onSelect: () => void;
+}) => {
+  const tone = resolveApplicationTopologyTone(process.alert_count, process.max_level);
+  return (
+    <span
+      role="button"
+      tabIndex={0}
+      aria-label={process.name}
+      className="inline-block h-2.5 w-2.5 shrink-0 rounded-full"
+      style={{
+        background: STATUS_MARK[tone],
+        outline: active ? `1px solid ${STATUS_MARK[tone]}` : undefined,
+        outlineOffset: active ? 2 : undefined,
+      }}
+      onClick={(event) => {
+        event.stopPropagation();
+        onSelect();
+      }}
+      onKeyDown={(event) => {
+        if (event.key !== 'Enter' && event.key !== ' ') return;
+        event.preventDefault();
+        event.stopPropagation();
+        onSelect();
+      }}
+    />
   );
 };
 
@@ -815,61 +926,36 @@ const roundedPolyline = (
   return `${path} L${last.x} ${last.y}`;
 };
 
-const EdgeMarkers = ({ markerId, color }: { markerId: string; color: string }) => (
-  <defs>
-    <marker
-      id={`${markerId}-end`}
-      markerWidth="6"
-      markerHeight="6"
-      refX="5"
-      refY="3"
-      orient="auto"
-    >
-      <path d="M0,0 L6,3 L0,6 Z" fill={color} />
-    </marker>
-    <marker
-      id={`${markerId}-start`}
-      markerWidth="6"
-      markerHeight="6"
-      refX="1"
-      refY="3"
-      orient="auto-start-reverse"
-    >
-      <path d="M0,0 L6,3 L0,6 Z" fill={color} />
-    </marker>
-  </defs>
-);
+const EdgeMarkers = ({ markerId, color }: { markerId: string; color: string }) => {
+  const end = relationArrowMarker('end');
+  const start = relationArrowMarker('start');
+  return (
+    <defs>
+      <marker id={`${markerId}-end`} {...end}>
+        <path d="M0,0 L6,3 L0,6 Z" fill={color} />
+      </marker>
+      <marker id={`${markerId}-start`} {...start}>
+        <path d="M0,0 L6,3 L0,6 Z" fill={color} />
+      </marker>
+    </defs>
+  );
+};
 
 const RELATION_LABEL_FONT = 14;
 const RELATION_LABEL_HOVER_FONT = 16;
-
-const relationLabelGap = (
-  label: string,
-  mid: { x: number; y: number },
-  fontSize: number,
-) => {
-  const lines = label.split('\n');
-  const longest = lines.reduce((max, line) => Math.max(max, line.length), 0);
-  const width = Math.min(240, Math.max(24, longest * fontSize * 0.62 + 10));
-  const height = lines.length * (fontSize + 3) + 2;
-  return {
-    x: mid.x - width / 2,
-    y: mid.y - height / 2,
-    width,
-    height,
-  };
-};
 
 const LineGapMask = ({
   markerId,
   edges,
   width,
   height,
+  measured,
 }: {
   markerId: string;
   edges: ApplicationTopologyEdge[];
   width: number;
   height: number;
+  measured: Record<string, RelationLabelBox>;
 }) => (
   <mask
     id={`${markerId}-line-gap`}
@@ -883,7 +969,7 @@ const LineGapMask = ({
     {edges.map((edge) => {
       const mid = edge.label ? polylineMidpoint(edge.points) : null;
       if (!edge.label || !mid) return null;
-      const gap = relationLabelGap(edge.label, mid, RELATION_LABEL_FONT);
+      const gap = measured[edge.id] ?? relationLabelBox(edge.label, mid, RELATION_LABEL_FONT);
       return <rect key={edge.id} {...gap} fill="#000" />;
     })}
   </mask>
@@ -894,16 +980,20 @@ const EdgeLabel = ({
   mid,
   active,
   muted = false,
+  textRef,
 }: {
   edge: ApplicationTopologyEdge;
   mid: { x: number; y: number };
   active: boolean;
   muted?: boolean;
+  textRef?: (node: SVGTextElement | null) => void;
 }) => {
   if (!edge.label) return null;
+  const painted = paintedRelationLabel(edge.label);
   if (!active) {
     return (
       <text
+        ref={textRef}
         x={mid.x}
         y={mid.y}
         textAnchor="middle"
@@ -912,19 +1002,18 @@ const EdgeLabel = ({
         fill="var(--color-text-2)"
         fillOpacity={muted ? HOVER_MUTE_OPACITY : 1}
       >
-        {edge.label}
+        {painted}
       </text>
     );
   }
-  const width = Math.min(220, Math.max(56, edge.label.length * 9.2 + 22));
-  const height = 26;
+  const plate = relationLabelBox(edge.label, mid, RELATION_LABEL_HOVER_FONT);
   return (
     <g>
       <rect
-        x={mid.x - width / 2}
-        y={mid.y - height / 2}
-        width={width}
-        height={height}
+        x={plate.x}
+        y={plate.y}
+        width={plate.width}
+        height={plate.height}
         rx={5}
         fill="color-mix(in srgb, var(--color-primary) 78%, white)"
       />
@@ -937,7 +1026,7 @@ const EdgeLabel = ({
         fontWeight={700}
         fill="var(--color-primary-foreground)"
       >
-        {edge.label}
+        {painted}
       </text>
     </g>
   );

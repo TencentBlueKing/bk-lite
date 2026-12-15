@@ -4,6 +4,7 @@ import { formatPeriodCompare, validateGaugeData } from '../compareQuery';
 import { ChartDataTransformer } from '../chartDataTransform';
 import {
   buildLineBarValueFieldOptions,
+  implicitNameValueSeriesMapping,
   recommendLineBarFields,
 } from '../lineBarFieldMapping';
 
@@ -38,6 +39,38 @@ test('unmapped line chart still reads name and count', () => {
 
   assert.deepEqual(chart.categories, ['a']);
   assert.deepEqual(chart.values, [3]);
+});
+
+test('unmapped name/value/series with two series uses long mapping', () => {
+  const rows = [
+    { name: '10:00', value: 1, series: 'cpu' },
+    { name: '10:00', value: 2, series: 'mem' },
+    { name: '11:00', value: 3, series: 'cpu' },
+  ];
+  const chart = ChartDataTransformer.transformToLineBarData(rows);
+
+  assert.deepEqual(implicitNameValueSeriesMapping(rows), {
+    dimensionField: 'name',
+    valueField: 'value',
+    valueFields: ['value'],
+    seriesField: 'series',
+  });
+  assert.deepEqual(chart.series?.map((series) => series.name), ['cpu', 'mem']);
+  assert.deepEqual(chart.series?.[0]?.data, [1, 3]);
+  assert.deepEqual(chart.series?.[1]?.data, [2, null]);
+});
+
+test('unmapped name/value stays a single line when series is the same', () => {
+  const rows = [
+    { name: 'a', value: 2, series: 'cpu' },
+    { name: 'b', value: 3, series: 'cpu' },
+  ];
+  const chart = ChartDataTransformer.transformToLineBarData(rows);
+
+  assert.equal(implicitNameValueSeriesMapping(rows), undefined);
+  assert.deepEqual(chart.categories, ['a', 'b']);
+  assert.deepEqual(chart.values, [2, 3]);
+  assert.equal(chart.series, undefined);
 });
 
 test('mapped single series prefers valueFields and matches the row-wise chart', () => {

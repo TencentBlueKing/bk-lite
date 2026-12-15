@@ -201,6 +201,78 @@ def test_build_application_topology_uses_stored_model_app_topo_layer(monkeypatch
 
 
 @pytest.mark.unit
+def test_build_application_topology_uses_catalog_model_display_name(monkeypatch):
+    monkeypatch.setattr(
+        "apps.cmdb.services.application_resource_overview.ModelManage.search_model_info",
+        lambda model_id: {
+            "system": {"model_name": "应用", "app_topo_layer": "system"},
+            "application": {"model_name": "应用", "app_topo_layer": "service"},
+            "host": {"model_name": "主机", "app_topo_layer": "host", "model_name_customized": True},
+        }.get(model_id, {"model_name": model_id}),
+    )
+    monkeypatch.setattr(
+        "apps.cmdb.services.application_resource_overview.InstanceManage.query_entity_by_id",
+        lambda inst_id: {
+            "_id": inst_id,
+            "inst_uuid": f"uuid-{inst_id}",
+            "model_id": "system",
+            "inst_name": "app",
+        },
+    )
+    monkeypatch.setattr(
+        "apps.cmdb.services.application_resource_overview.InstanceManage.instance_association_instance_list",
+        lambda model_id, inst_id: (
+            [
+                {
+                    "src_model_id": "system",
+                    "dst_model_id": "application",
+                    "asst_id": "contains",
+                    "model_asst_id": "system_contains_application",
+                    "inst_list": [
+                        {"_id": 11, "inst_uuid": "uuid-11", "model_id": "application", "inst_name": "ops-portal"},
+                    ],
+                },
+                {
+                    "src_model_id": "system",
+                    "dst_model_id": "host",
+                    "asst_id": "run",
+                    "model_asst_id": "system_run_host",
+                    "inst_list": [
+                        {"_id": 21, "inst_uuid": "uuid-21", "model_id": "host", "inst_name": "host-a"},
+                    ],
+                },
+            ]
+            if (model_id, inst_id) == ("system", 1)
+            else []
+        ),
+    )
+
+    result = ApplicationResourceOverviewService.build_application_topology(
+        inst_id=1,
+        model_id="system",
+        depth=1,
+        language="zh-Hans",
+    )
+
+    name_by_id = {node["id"]: node["model_name"] for node in result["nodes"]}
+    assert name_by_id["uuid-1"] == "应用系统"
+    assert name_by_id["uuid-11"] == "应用"
+    assert name_by_id["uuid-21"] == "主机"
+    assert result["center"]["model_name"] == "应用系统"
+
+    english = ApplicationResourceOverviewService.build_application_topology(
+        inst_id=1,
+        model_id="system",
+        depth=1,
+        language="en",
+    )
+    english_names = {node["id"]: node["model_name"] for node in english["nodes"]}
+    assert english_names["uuid-1"] == "System"
+    assert english_names["uuid-11"] == "Application"
+    assert english_names["uuid-21"] == "主机"
+
+
+@pytest.mark.unit
 def test_build_application_resources_groups_by_category(monkeypatch):
     monkeypatch.setattr(
         ApplicationResourceOverviewService,

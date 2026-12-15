@@ -174,7 +174,14 @@ class ToolsLoader:
 
     @staticmethod
     def _apply_extra_prompts(func, extra_tools_prompt: str, extra_param_prompt: dict):
-        """为工具函数应用额外提示"""
+        """为工具函数应用额外提示。MLOps 按工具名只追加一句，不再走包说明和参数模板。"""
+        prompts = extra_param_prompt.get("prompts_by_tool") if isinstance(extra_param_prompt, dict) else None
+        if isinstance(prompts, dict):
+            sentence = prompts.get(getattr(func, "name", ""))
+            if isinstance(sentence, str) and sentence:
+                func.description += "\n" + sentence
+            return
+
         if extra_tools_prompt:
             func.description += f"\n{extra_tools_prompt}"
 

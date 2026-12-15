@@ -205,15 +205,16 @@ def test_route_command_dry_run_apply_and_restore_preserve_beat_schedule(monkeypa
 @pytest.mark.django_db
 def test_strict_report_accepts_and_validates_existing_dedicated_capacity(monkeypatch):
     from apps.core.celery_runtime.config import DEDICATED_QUEUES, POOL_QUEUES, RuntimeConfig
-    from apps.core.celery_runtime.routing import QUEUE_NAMES
+    from apps.core.celery_runtime.routing import QUEUE_NAMES, TASK_ROUTES
 
     configure_env(monkeypatch)
     app = Celery("complete_report", broker="memory://", set_as_current=False, fixups=[])
     configure_routes(app)
     monkeypatch.setattr(app.loader, "import_default_modules", lambda: None)
     monkeypatch.setattr(celery_runtime_report, "current_app", app)
+    monkeypatch.setattr(celery_runtime_report, "inspect_registry", lambda _: list(TASK_ROUTES))
     config = RuntimeConfig.from_env()
-    registered = [name for name in app.tasks if not name.startswith("celery.")]
+    registered = list(TASK_ROUTES)
     workers = {}
     for pool in (*config.pools, *config.dedicated):
         workers[pool.name + "@test"] = {

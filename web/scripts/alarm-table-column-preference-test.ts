@@ -15,6 +15,7 @@ import {
   isAlarmDetailTriggerColumn,
   parseAlarmSettings,
   readAlarmDisplayFieldKeys,
+  moveAlarmObjectBeforeContent,
   resolveAlarmTableColumns,
   saveAlarmDisplayFieldKeys,
 } from '../src/app/alarm/utils/alarmTableColumns';
@@ -33,13 +34,14 @@ const columns = [
   { key: 'level' },
   { key: 'title' },
   { key: 'content' },
+  { key: 'resource_name' },
   { key: 'incident_name' },
   { key: ALARM_TABLE_ACTION_COLUMN_KEY },
 ];
 
 assert.deepEqual(
   getAlarmTableChoosableColumns(columns).map((column) => column.key),
-  ['level', 'title', 'content', 'incident_name'],
+  ['level', 'title', 'content', 'resource_name', 'incident_name'],
   '操作列不进入可配置候选'
 );
 
@@ -54,15 +56,35 @@ assert.deepEqual(
     'event_count',
     'status',
     'operator_user',
+    'owners',
     'notify_status',
   ],
-  '未保存过列配置时默认展示级别、首次事件时间、持续时间、名称、内容、事件数量、状态、处理人和通知情况'
+  '未保存过列配置时默认展示级别、首次事件时间、持续时间、名称、内容、事件数量、状态、处理人、责任人和通知情况'
+);
+assert.equal(
+  (DEFAULT_ALARM_TABLE_FIELD_KEYS as readonly string[]).includes('resource_name'),
+  false,
+  '告警对象列默认不展示'
 );
 
 assert.deepEqual(
   resolveAlarmTableColumns(columns, null).map((column) => column.key),
   ['level', 'title', 'content', 'action'],
-  '未保存过列配置时按默认列顺序展示，并隐藏 incident_name 等非默认列'
+  '未保存过列配置时按默认列顺序展示，并隐藏告警对象、incident_name 等非默认列'
+);
+assert.deepEqual(
+  resolveAlarmTableColumns(columns, ['title', 'resource_name']).map((column) => column.key),
+  ['title', 'resource_name', 'action'],
+  '列配置打开告警对象后才展示该列'
+);
+assert.deepEqual(
+  resolveAlarmTableColumns(columns, ['level', 'content', 'resource_name']).map((column) => column.key),
+  ['level', 'resource_name', 'content', 'action'],
+  '已保存的列配置里，告警对象也排在告警内容前'
+);
+assert.deepEqual(
+  moveAlarmObjectBeforeContent(['level', 'content', 'operator_user', 'resource_name', 'owners']),
+  ['level', 'resource_name', 'content', 'operator_user', 'owners']
 );
 
 assert.deepEqual(
@@ -166,6 +188,12 @@ assert.match(tableSource, /resolveAlarmTableColumns\(columns, displayFieldKeys\)
 assert.match(tableSource, /saveAlarmDisplayFieldKeys/);
 assert.match(tableSource, /ALARM_TABLE_ACTION_COLUMN_KEY/);
 assert.match(tableSource, /DEFAULT_ALARM_TABLE_FIELD_KEYS/);
+assert.match(tableSource, /key:\s*'resource_name'/);
+assert.ok(
+  tableSource.indexOf("key: 'resource_name'") < tableSource.indexOf("key: 'content'"),
+  '告警对象列定义在告警内容之前'
+);
+assert.match(pageSource, /resource_names/);
 assert.match(tableSource, /getAlarmDetailTriggerCellProps/);
 assert.match(
   tableSource,

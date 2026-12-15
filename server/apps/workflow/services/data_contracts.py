@@ -8,7 +8,8 @@ from jsonschema import Draft202012Validator, SchemaError
 
 from apps.core.mixinx import EncryptMixin
 from apps.workflow.services.capability_profiles import CapabilityProfileError, resolve_capability_input_schema
-from apps.workflow.services.definitions import DefinitionValidationError
+from apps.workflow.services.definitions import JOB_INPUT_FIELDS_WITHOUT_INLINE_REFERENCES, DefinitionValidationError, validate_job_input_field
+from apps.workflow.services.job_execution_inputs import JOB_EXECUTE_ATOM, PARAM_BINDINGS_FIELD
 
 PARAMETER_KEY = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 FULL_REFERENCE = re.compile(r"^\$\{([^{}]+)}$")
@@ -43,11 +44,14 @@ def _nullable(schema: dict[str, Any] | None) -> bool:
     return isinstance(value, list) and "null" in value
 
 
-def _schema_at_path(schema: dict[str, Any] | None, path: list[str]) -> dict[str, Any] | None:
+def _schema_at_path(schema: dict[str, Any] | None, path: list[str], *, inherit_sensitive: bool = False) -> dict[str, Any] | None:
     current = schema
+    inherited_sensitive = False
     for part in path:
         if not isinstance(current, dict):
             return None
+        if inherit_sensitive:
+            inherited_sensitive |= bool(current.get("sensitive"))
         properties = current.get("properties")
         if isinstance(properties, dict) and isinstance(properties.get(part), dict):
             current = properties[part]
@@ -57,6 +61,8 @@ def _schema_at_path(schema: dict[str, Any] | None, path: list[str]) -> dict[str,
             current = additional
             continue
         return None
+    if isinstance(current, dict) and inherited_sensitive:
+        return {**current, "sensitive": True}
     return current
 
 
@@ -196,6 +202,7 @@ def _reference_schema(
     atom_catalog: dict[str, dict[str, Any]],
     current_reference: str | None,
     reachable: dict[str, set[str]],
+    inherit_sensitive: bool = False,
 ) -> tuple[dict[str, Any], bool]:
     parts = expression.split(".")
     inputs = {item["key"]: item for item in contract["inputs"]}
@@ -206,7 +213,7 @@ def _reference_schema(
         return schema, False
     if len(parts) >= 3 and parts[:2] == ["workflow", "input"] and parts[2] in inputs:
         item = inputs[parts[2]]
-        schema = _schema_at_path(item["schema"], parts[3:])
+        schema = _schema_at_path(item["schema"], parts[3:], inherit_sensitive=inherit_sensitive)
         if schema is None:
             raise DefinitionValidationError(f"数据引用不存在: {expression}")
         return schema, bool(item.get("sensitive") or schema.get("sensitive"))
@@ -218,7 +225,7 @@ def _reference_schema(
             raise DefinitionValidationError(f"节点 {current_reference} 引用了当前路径不保证可用的输出: {source}")
         task = task_map[source]
         output_schema = (atom_catalog.get(task.get("name")) or {}).get("output_schema") or {}
-        schema = _schema_at_path(output_schema, parts[2:])
+        schema = _schema_at_path(output_schema, parts[2:], inherit_sensitive=inherit_sensitive)
         if schema is None:
             raise DefinitionValidationError(f"数据引用不存在: {expression}")
         return schema, bool(schema.get("sensitive"))
@@ -327,13 +334,101 @@ def _validate_binding(
         )
 
 
-def _replace_system_references(value: Any) -> Any:
+def _schema_contains_sensitive_value(schema: Any) -> bool:
+    if not isinstance(schema, dict):
+        return False
+    if schema.get("sensitive"):
+        return True
+    for field in ("properties", "patternProperties", "$defs", "definitions", "dependentSchemas"):
+        children = schema.get(field)
+        if isinstance(children, dict) and any(_schema_contains_sensitive_value(item) for item in children.values()):
+            return True
+    for field in ("allOf", "anyOf", "oneOf", "prefixItems"):
+        children = schema.get(field)
+        if isinstance(children, list) and any(_schema_contains_sensitive_value(item) for item in children):
+            return True
+    return any(
+        _schema_contains_sensitive_value(schema.get(field))
+        for field in ("items", "additionalProperties", "contains", "then", "else", "unevaluatedItems", "unevaluatedProperties")
+    )
+
+
+def _job_trigger_reference_is_sensitive(expression: str, metadata: dict[str, Any]) -> bool:
+    if not expression.startswith("workflow.input."):
+        return False
+    path = expression.removeprefix("workflow.input.").split(".")
+    return any(
+        _schema_contains_sensitive_value(_schema_at_path(trigger.get("input_schema"), path, inherit_sensitive=True))
+        for trigger in metadata.get("trigger_nodes") or []
+        if isinstance(trigger, dict)
+    )
+
+
+def _validate_job_param_bindings(
+    task: dict[str, Any],
+    inputs: dict[str, Any],
+    metadata: dict[str, Any],
+    *,
+    task_map: dict[str, dict[str, Any]],
+    reachable: dict[str, set[str]],
+    atom_catalog: dict[str, dict[str, Any]],
+) -> None:
+    if PARAM_BINDINGS_FIELD not in inputs:
+        return
+    bindings = inputs[PARAM_BINDINGS_FIELD]
+    schema = (atom_catalog.get(JOB_EXECUTE_ATOM, {}).get("input_schema", {}).get("properties") or {}).get(PARAM_BINDINGS_FIELD, False)
+    validate_job_input_field(task, PARAM_BINDINGS_FIELD, bindings, schema)
+    reference = task["taskReferenceName"]
+    for binding in bindings:
+        if binding["kind"] != "reference":
+            continue
+        match = FULL_REFERENCE.fullmatch(binding["expression"])
+        if match is None:
+            raise DefinitionValidationError(f"节点 {reference} 的执行参数必须使用完整的数据引用")
+        expression = match.group(1)
+        source_schema, sensitive = _reference_schema(
+            expression,
+            contract=metadata["data_contract"],
+            task_map=task_map,
+            atom_catalog=atom_catalog,
+            current_reference=reference,
+            reachable=reachable,
+            inherit_sensitive=True,
+        )
+        if sensitive or _schema_contains_sensitive_value(source_schema) or _job_trigger_reference_is_sensitive(expression, metadata):
+            raise DefinitionValidationError(f"节点 {reference} 的目标字段不允许接收敏感值")
+        if _schema_type(source_schema) not in {"string", "integer", "number", "boolean", "array", "object"}:
+            raise DefinitionValidationError(f"节点 {reference} 的执行参数引用了不支持的类型")
+
+
+def validate_job_execution_param_bindings(
+    definition: dict[str, Any],
+    canvas_metadata: Any,
+    atom_catalog: dict[str, dict[str, Any]],
+    *,
+    task_reference: str,
+) -> None:
+    """Validate the original job bindings before single-node debug substitutes values."""
+    metadata, explicit = normalize_workflow_data_contract(canvas_metadata)
+    task_map: dict[str, dict[str, Any]] = {}
+    reachable: dict[str, set[str]] = {}
+    _collect_tasks(definition.get("tasks") or [], [], task_map, reachable)
+    task = task_map.get(task_reference) or {}
+    inputs = task.get("inputParameters")
+    if task.get("name") == JOB_EXECUTE_ATOM and task.get("type") == "SIMPLE" and isinstance(inputs, dict) and PARAM_BINDINGS_FIELD in inputs:
+        if explicit:
+            _validate_contract_shape(metadata["data_contract"])
+        _validate_job_param_bindings(task, inputs, metadata, task_map=task_map, reachable=reachable, atom_catalog=atom_catalog)
+
+
+def _replace_system_references(value: Any, *, job_inputs: set[int]) -> Any:
     if isinstance(value, str):
         return re.sub(r"\$\{system\.([a-z_]+)}", r"${workflow.input.__system.\1}", value)
     if isinstance(value, list):
-        return [_replace_system_references(item) for item in value]
+        return [_replace_system_references(item, job_inputs=job_inputs) for item in value]
     if isinstance(value, dict):
-        return {key: _replace_system_references(item) for key, item in value.items()}
+        literal_fields = JOB_INPUT_FIELDS_WITHOUT_INLINE_REFERENCES if id(value) in job_inputs else ()
+        return {key: item if key in literal_fields else _replace_system_references(item, job_inputs=job_inputs) for key, item in value.items()}
     return value
 
 
@@ -461,17 +556,23 @@ def validate_and_compile_workflow_data_contract(
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     metadata, explicit = normalize_workflow_data_contract(canvas_metadata)
     contract = metadata["data_contract"]
-    if not explicit:
-        return copy.deepcopy(definition), metadata
     if not strict:
         return copy.deepcopy(definition), metadata
-    _validate_contract_shape(contract)
+    if explicit:
+        _validate_contract_shape(contract)
     compiled = copy.deepcopy(definition)
     task_map: dict[str, dict[str, Any]] = {}
     reachable: dict[str, set[str]] = {}
+    job_inputs: set[int] = set()
     _collect_tasks(compiled.get("tasks") or [], [], task_map, reachable)
     for reference, task in task_map.items():
         inputs = task.get("inputParameters") if isinstance(task.get("inputParameters"), dict) else {}
+        is_job = task.get("name") == JOB_EXECUTE_ATOM and task.get("type") == "SIMPLE"
+        if is_job:
+            _validate_job_param_bindings(task, inputs, metadata, task_map=task_map, reachable=reachable, atom_catalog=atom_catalog)
+            job_inputs.add(id(inputs))
+        if not explicit:
+            continue
         if task.get("type") != "SIMPLE":
             if _contains_sensitive_reference(
                 inputs,
@@ -512,6 +613,8 @@ def validate_and_compile_workflow_data_contract(
                 field_keys=missing,
             )
         for field, value in inputs.items():
+            if is_job and field in JOB_INPUT_FIELDS_WITHOUT_INLINE_REFERENCES:
+                continue
             target_schema = properties.get(field)
             if isinstance(target_schema, dict):
                 _validate_binding(
@@ -532,11 +635,12 @@ def validate_and_compile_workflow_data_contract(
                 reachable=reachable,
             ):
                 raise DefinitionValidationError(f"节点 {reference} 的未声明字段 {field} 不能接收敏感值")
-    metadata["input_schema"] = workflow_input_schema(contract)
-    compiled["inputParameters"] = [*[item["key"] for item in contract["inputs"]], "execution_id", "team", "__system"]
-    compiled["variables"] = {}
-    compiled["outputParameters"] = {}
-    compiled = _replace_system_references(compiled)
+    if explicit:
+        metadata["input_schema"] = workflow_input_schema(contract)
+        compiled["inputParameters"] = [*[item["key"] for item in contract["inputs"]], "execution_id", "team", "__system"]
+        compiled["variables"] = {}
+        compiled["outputParameters"] = {}
+        compiled = _replace_system_references(compiled, job_inputs=job_inputs)
     return compiled, metadata
 
 

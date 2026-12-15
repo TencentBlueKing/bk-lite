@@ -1,6 +1,8 @@
 import json
 
+from django.db import transaction
 from django.http import HttpResponse, JsonResponse
+from django.views.decorators.http import require_POST
 
 from apps.core.logger import opspilot_logger as logger
 from apps.core.logger import safe_log_value
@@ -9,7 +11,8 @@ from apps.core.utils.loader import LanguageLoader
 from apps.core.utils.team_utils import get_current_team
 from apps.opspilot.enum import SkillChannelChoices
 from apps.opspilot.memory.identity import resolve_system_user_uuid
-from apps.opspilot.models import SkillChannel, UserWebchatPreference
+from apps.opspilot.models import SkillChannel, SkillConversationMessage, UserWebchatPreference
+from apps.opspilot.serializers.request_serializers import read_chat_choice_options
 from apps.opspilot.services.caller_identity import CALLER_IDENTITY_CONFIG_KEY, CallerIdentityError, capture_caller_identity, mark_api_secret_identity
 from apps.opspilot.services.job_tool_service import skill_has_job_mgmt
 from apps.opspilot.services.session_context_usage import summarize_skill_session_usage
@@ -25,6 +28,7 @@ from apps.opspilot.services.skill_channel_chat_service import (
     get_skill_session_history,
     list_skill_conversations_for_user,
     normalize_client_chat_history,
+    persistable_user_message_text,
     saas_external_user_id,
     split_user_message_and_history,
     stream_skill_channel_chat,
@@ -36,6 +40,7 @@ from apps.opspilot.services.skill_channel_service import (
     published_web_skills_for_team,
     web_chat_channels_for_team,
 )
+from apps.opspilot.services.user_text_limit import refusal_for_user_text
 from apps.opspilot.utils.agui_chat import stream_agui_chat
 from apps.opspilot.utils.returned_messages import localize_returned_text
 from apps.opspilot.utils.sse_chat import create_error_stream_response
@@ -174,6 +179,10 @@ def execute_published_web_skill_chat(request, skill_id):
             (kwargs or {}).get("user_message") or (kwargs or {}).get("message"),
             history,
         )
+        counted = user_message if isinstance(user_message, str) else persistable_user_message_text(user_message)
+        refusal = refusal_for_user_text(counted)
+        if refusal:
+            return create_error_stream_response(_shown(request, refusal))
         window = skill.conversation_window_size or 10
         history = truncate_chat_history(history, window)
         params = build_skill_chat_params(skill, user_message, request.user)
@@ -224,6 +233,59 @@ def list_skill_channel_conversations(request):
         channel_id=channel.id,
     )
     return JsonResponse({"result": True, "data": data})
+
+
+@require_POST
+def set_platform_answer_feedback(request, message_id):
+    channel, error = _require_login_and_web_channel(request)
+    if error:
+        return error
+    if channel.channel_type != SkillChannelChoices.PLATFORM:
+        return JsonResponse({"result": False, "message": "渠道类型不匹配"}, status=400)
+    body, error = parse_json_body(request)
+    if error or not isinstance(body, dict) or not isinstance(body.get("session_id"), str) or not body["session_id"]:
+        return JsonResponse({"result": False, "message": "session_id 必填"}, status=400)
+    feedback = body.get("feedback")
+    if "feedback" not in body or (feedback is not None and feedback not in SkillConversationMessage.Feedback.values):
+        return JsonResponse({"result": False, "message": "评价无效"}, status=400)
+    answers = SkillConversationMessage.objects.filter(
+        pk=message_id,
+        role=SkillConversationMessage.ROLE_ASSISTANT,
+        conversation__session_id=body["session_id"],
+        conversation__is_active=True,
+        conversation__channel=channel,
+        conversation__external_user_id=saas_external_user_id(request.user),
+    )
+    result = {"feedback": feedback}
+    if "feedback_detail" in body:
+        detail = body["feedback_detail"]
+        if feedback is None or not isinstance(detail, dict):
+            return JsonResponse({"result": False, "message": "请先评价回复"}, status=400)
+        # 0095 版窗口只发送单个 reason。
+        reasons = detail.get("reasons", [detail["reason"]] if detail.get("reason") else [])
+        allowed = SkillConversationMessage.FEEDBACK_REASONS[feedback]
+        comment = detail.get("comment", "")
+        if (
+            not isinstance(reasons, list)
+            or len(reasons) > len(allowed)
+            or any(reason not in allowed for reason in reasons)
+            or len(set(reasons)) != len(reasons)
+            or not isinstance(comment, str)
+            or len(comment) > 500
+        ):
+            return JsonResponse({"result": False, "message": "评价标签或说明无效"}, status=400)
+        comment = comment.strip()
+        if not answers.filter(feedback=feedback).update(feedback_reasons=reasons, feedback_comment=comment):
+            return JsonResponse({"result": False, "message": "回复不存在或评价已更改"}, status=404)
+        result["feedback_detail"] = {"reasons": reasons, "reason": reasons[0] if reasons else "", "comment": comment}
+    else:
+        with transaction.atomic():
+            answer = answers.select_for_update().only("feedback").first()
+            if answer is None:
+                return JsonResponse({"result": False, "message": "回答不存在"}, status=404)
+            if answer.feedback != feedback:
+                answers.update(feedback=feedback, feedback_reasons=[], feedback_comment="")
+    return JsonResponse({"result": True, "data": result})
 
 
 def list_skill_channel_session_messages(request):
@@ -283,6 +345,10 @@ def execute_skill_channel_chat(request, channel_id):
     kwargs, parse_error = parse_json_body(request)
     if parse_error:
         return create_error_stream_response(_shown(request, parse_error))
+    try:
+        choice_options = read_chat_choice_options(kwargs)
+    except ValueError as e:
+        return create_error_stream_response(_shown(request, str(e)))
     message = kwargs.get("message", "") or kwargs.get("user_message", "")
     attachment_ids = kwargs.get("attachment_ids") or []
     distribute_file_ids = kwargs.get("distribute_file_ids") or []
@@ -304,8 +370,11 @@ def execute_skill_channel_chat(request, channel_id):
             page_context=page_context,
             attachment_ids=attachment_ids,
             distribute_file_ids=distribute_file_ids,
+            include_message_receipt=channel.channel_type == SkillChannelChoices.PLATFORM and kwargs.get("include_message_receipt") is True,
             choice_id=str(kwargs.get("choice_id") or "") or None,
             choice_option=str(kwargs.get("choice_option") or "") or None,
+            choice_options=choice_options,
+            reply_to_choice_id=str(kwargs.get("reply_to_choice_id") or "") if "reply_to_choice_id" in kwargs else None,
         )
     except SkillChannelChatError as e:
         return create_error_stream_response(_shown(request, e.message))
@@ -318,6 +387,10 @@ def execute_skill_embedded_chat(request, skill_id, channel_id=None, public_id=No
     kwargs, parse_error = parse_json_body(request)
     if parse_error:
         return JsonResponse({"result": False, "message": parse_error}, status=400)
+    try:
+        choice_options = read_chat_choice_options(kwargs)
+    except ValueError as e:
+        return JsonResponse({"result": False, "message": str(e)}, status=400)
     message = (kwargs or {}).get("message", "") or (kwargs or {}).get("user_message", "")
     attachment_ids = (kwargs or {}).get("attachment_ids") or []
     if not message and not attachment_ids:
@@ -340,6 +413,10 @@ def execute_skill_embedded_chat(request, skill_id, channel_id=None, public_id=No
             session_id=session_id or None,
             identity_user=user_secret,
             attachment_ids=attachment_ids,
+            choice_id=str(kwargs.get("choice_id") or "") or None,
+            choice_option=str(kwargs.get("choice_option") or "") or None,
+            choice_options=choice_options,
+            reply_to_choice_id=str(kwargs.get("reply_to_choice_id") or "") if "reply_to_choice_id" in kwargs else None,
         )
     except SkillChannelChatError as e:
         return create_error_stream_response(_shown(request, e.message))

@@ -184,6 +184,11 @@
         name = "wlan_ap"
         inherit_tags = ["source"]
         index_as_tag = true
+    # hwWlanApName（HUAWEI-WLAN-AP-MIB，OCTET STRING）。只作标签，不改已有字段。
+    [[inputs.snmp.table.field]]
+        oid = "1.3.6.1.4.1.2011.6.139.13.3.3.1.4"
+        name = "ap_name"
+        is_tag = true
     [[inputs.snmp.table.field]]
         oid = "1.3.6.1.4.1.2011.6.139.13.3.3.1.6"
         name = "run_state"
@@ -258,6 +263,17 @@ def apply(metric):
         value = metric.fields.get(field)
         if value == 255 or value == 255.0 or value == "255":
             metric.fields.pop(field)
+    # standby(11) 行留给 AC 上的原指标，不打 resource 标签，因此不进入 AP 子对象。
+    state = metric.fields.get("run_state")
+    if state == 11 or state == 11.0 or state == "11":
+        return metric
+    index = metric.tags.get("index") or ""
+    if index == "":
+        return metric
+    name = metric.tags.get("ap_name") or ""
+    metric.tags["resource_type"] = "wireless_ap"
+    metric.tags["resource_id"] = index
+    metric.tags["resource_name"] = name if name != "" else index
     return metric
 '''
     [processors.starlark.tagpass]

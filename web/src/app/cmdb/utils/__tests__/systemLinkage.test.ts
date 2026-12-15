@@ -4,8 +4,11 @@ import {
   canSyncMonitor,
   canOpenMonitorLink,
   canOpenCmdbLink,
+  hasMonitorObject,
   builtinCmdbModelId,
   buildLinkFollowUpOffer,
+  cmdbToMonitorFollowUpTitleKey,
+  monitorToCmdbFollowUpTitleKey,
   buildCmdbToMonitorFollowUp,
   buildMonitorToCmdbFollowUp,
   resolveImportFollowUpOffer,
@@ -103,6 +106,29 @@ describe('systemLinkage', () => {
     expect(canOpenMonitorLink([{ name: 'cmdb' }, { name: 'monitor' }] as never, false, 'k8s_cluster')).toBe(false);
     expect(canOpenMonitorLink([{ name: 'cmdb' }, { name: 'monitor' }] as never, false, 'host')).toBe(true);
     expect(canOpenMonitorLink([{ name: 'cmdb' }, { name: 'monitor' }] as never, false, 'weblogic')).toBe(true);
+  });
+
+  it('hides the monitor-link entry for models without a monitor counterpart', () => {
+    const licensed = [{ name: 'cmdb' }, { name: 'monitor' }] as never;
+    // 监控中心没有对端对象：应用系统 / 应用 / 模块 / 台账类模型
+    expect(canOpenMonitorLink(licensed, false, 'system')).toBe(false);
+    expect(canOpenMonitorLink(licensed, false, 'application')).toBe(false);
+    expect(canOpenMonitorLink(licensed, false, 'biz')).toBe(false);
+    expect(canOpenMonitorLink(licensed, false, 'module')).toBe(false);
+    expect(canOpenMonitorLink(licensed, false, 'rack')).toBe(false);
+    expect(canOpenMonitorLink(licensed, false, 'memcached')).toBe(false);
+    expect(hasMonitorObject('system')).toBe(false);
+    expect(hasMonitorObject('application')).toBe(false);
+    expect(hasMonitorObject('weblogic')).toBe(true);
+    expect(hasMonitorObject('host')).toBe(true);
+  });
+
+  it('keeps the entry when the backend says the model has a monitor counterpart', () => {
+    const licensed = [{ name: 'cmdb' }, { name: 'monitor' }] as never;
+    // 团队已配置模型→监控对象映射（后端模型列表下发的能力位）
+    expect(canOpenMonitorLink(licensed, false, 'system', { monitorSyncable: true })).toBe(true);
+    expect(canOpenMonitorLink(licensed, false, 'system', { monitorSyncable: false })).toBe(false);
+    expect(canOpenMonitorLink(licensed, false, 'host', { monitorSyncable: false })).toBe(false);
   });
 
   it('hides the cmdb-link entry unless both apps are licensed and the object is mapped', () => {
@@ -231,6 +257,16 @@ describe('systemLinkage', () => {
     });
   });
 
+  it('uses created copy for follow-up and selection copy for list sync', () => {
+    expect(cmdbToMonitorFollowUpTitleKey('selection', false)).toBe('Model.systemLinkageBatchConfirm');
+    expect(cmdbToMonitorFollowUpTitleKey('selection', true)).toBe('Model.systemLinkageBatchConfirm');
+    expect(cmdbToMonitorFollowUpTitleKey('created', false)).toBe('Model.systemLinkageFollowUpConfirm');
+    expect(cmdbToMonitorFollowUpTitleKey('created', true)).toBe('Model.systemLinkageFollowUpOverflow');
+    expect(monitorToCmdbFollowUpTitleKey('selection', false)).toBe('monitor.integrations.syncToCmdbConfirm');
+    expect(monitorToCmdbFollowUpTitleKey('created', false)).toBe('monitor.integrations.syncToCmdbFollowUpConfirm');
+    expect(monitorToCmdbFollowUpTitleKey('created', true)).toBe('monitor.integrations.syncToCmdbFollowUpOverflow');
+  });
+
   it('hides cmdb-to-monitor follow-up unless the list entry would show', () => {
     const licensed = [{ name: 'cmdb' }, { name: 'monitor' }] as never;
     expect(buildCmdbToMonitorFollowUp(licensed, false, 'host', ['u-1'])).toEqual({
@@ -240,6 +276,12 @@ describe('systemLinkage', () => {
     expect(buildCmdbToMonitorFollowUp(licensed, true, 'host', ['u-1'])).toBeNull();
     expect(buildCmdbToMonitorFollowUp(licensed, false, 'k8s_cluster', ['u-1'])).toBeNull();
     expect(buildCmdbToMonitorFollowUp([{ name: 'cmdb' }] as never, false, 'host', ['u-1'])).toBeNull();
+    // 监控中心没有对端对象的模型：新建后不弹「要不要同步到监控」
+    expect(buildCmdbToMonitorFollowUp(licensed, false, 'system', ['u-1'])).toBeNull();
+    expect(buildCmdbToMonitorFollowUp(licensed, false, 'application', ['u-1'])).toBeNull();
+    expect(
+      buildCmdbToMonitorFollowUp(licensed, false, 'system', ['u-1'], undefined, { monitorSyncable: true }),
+    ).toEqual({ ids: ['u-1'], overflow: 0 });
   });
 
   it('hides monitor-to-cmdb follow-up unless the object is mapped and licensed', () => {

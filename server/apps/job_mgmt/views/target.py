@@ -2,33 +2,42 @@
 
 import time
 import uuid
+from urllib.parse import quote
 
+from django.http import HttpResponse
 from rest_framework import status
 from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied
+from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.response import Response
 
 from apps.core.decorators.api_permission import HasPermission
 from apps.core.exceptions.base_app_exception import BaseAppException
 from apps.core.logger import job_logger as logger
 from apps.core.logger import safe_exception_info
+from apps.core.utils.module_scope import client_id_from_request
 from apps.core.utils.platform_scope import has_unrestricted_org_scope
 from apps.core.utils.team_utils import get_current_team
 from apps.core.utils.viewset_utils import AuthViewSet
 from apps.job_mgmt.constants import CredentialSource, OSType, SSHCredentialType, WinRMTransport
 from apps.job_mgmt.filters.target import TargetFilter
 from apps.job_mgmt.models import Target, TargetTeamConcurrentUpdateError
-from apps.job_mgmt.serializers.target import TargetBatchDeleteSerializer, TargetSerializer, TargetTestConnectionSerializer
+from apps.job_mgmt.serializers.organization_batch import OrganizationAdjustmentSerializer
+from apps.job_mgmt.serializers.target import TargetSerializer, TargetTestConnectionSerializer
 from apps.job_mgmt.services.error_response import exception_to_response
 from apps.job_mgmt.services.execution_base_service import ExecutionTaskBaseService
+from apps.job_mgmt.services.manual_target_secret import is_unconfigured_manual_message, manual_secret_ready, manual_unconfigured_message
+from apps.job_mgmt.services.target_import import TargetImportRowError, import_target_workbook
+from apps.job_mgmt.services.target_import_excel import TEMPLATE_FILENAME, TargetImportFileError, build_target_import_template
 from apps.job_mgmt.services.target_vault import request_credential_actor
 from apps.job_mgmt.utils.i18n import job_message
-from apps.job_mgmt.views.mixins import BatchDeleteMixin
+from apps.job_mgmt.views.organization_batch import OrganizationBatchMixin
 from apps.node_mgmt.models import CloudRegion
 from apps.rpc.ansible import AnsibleExecutor
 from apps.rpc.executor import Executor
 from apps.rpc.node_mgmt import NodeMgmt
 from apps.rpc.system_mgmt import SystemMgmt
+from apps.system_mgmt.services.instance_rule_cleanup import remove_organization_instance_rules
 from apps.system_mgmt.utils.operation_log_utils import log_operation
 
 
@@ -102,12 +111,13 @@ def _build_actor_context(request):
         "username": request.user.username,
         "domain": request.user.domain,
         "current_team": current_team,
+        "app": client_id_from_request(request),
         "include_children": request.COOKIES.get("include_children", "0") == "1",
         "is_superuser": request.user.is_superuser,
     }
 
 
-class TargetViewSet(BatchDeleteMixin, AuthViewSet):
+class TargetViewSet(OrganizationBatchMixin, AuthViewSet):
     """目标管理视图集"""
 
     queryset = Target.objects.all()
@@ -117,12 +127,14 @@ class TargetViewSet(BatchDeleteMixin, AuthViewSet):
     ORGANIZATION_FIELD = "team"
     permission_key = "job"
 
-    batch_delete_serializer_class = TargetBatchDeleteSerializer
+    normalize_membership_for_edit = True
     batch_delete_log_label = "目标"
 
     def get_serializer_class(self):
         if self.action == "batch_delete":
-            return TargetBatchDeleteSerializer
+            return self.batch_delete_serializer_class
+        elif self.action == "adjust_organizations":
+            return OrganizationAdjustmentSerializer
         elif self.action == "test_connection":
             return TargetTestConnectionSerializer
         return TargetSerializer
@@ -153,6 +165,21 @@ class TargetViewSet(BatchDeleteMixin, AuthViewSet):
             target_name = response.data.get("name") if isinstance(response.data, dict) else request.data.get("name", "")
             log_operation(request, "create", "job", f"新增目标: {target_name}")
         return response
+
+    @action(detail=False, methods=["get"])
+    @HasPermission("target-View")
+    def selection_ids(self, request):
+        return self.get_selection_ids(request)
+
+    @action(detail=False, methods=["post"])
+    @HasPermission("target-Edit")
+    def adjust_organizations(self, request):
+        return self.perform_organization_adjustment(request)
+
+    def write_changed_organizations(self, changed, operation, organization, user):
+        super().write_changed_organizations(changed, operation, organization, user)
+        if operation == "remove":
+            remove_organization_instance_rules(app="job", module="job", organization=organization, instance_ids=[target.pk for target in changed])
 
     @action(detail=False, methods=["get"])
     @HasPermission("target-View")
@@ -300,6 +327,47 @@ class TargetViewSet(BatchDeleteMixin, AuthViewSet):
                 request=request,
             )
 
+    @action(detail=False, methods=["get"], url_path="import_template")
+    @HasPermission("target-View,target-Add,target-Edit")
+    def import_template(self, request):
+        """下载目标导入模板。表头固定中文，不随界面语言切换。"""
+        content = build_target_import_template()
+        response = HttpResponse(
+            content,
+            content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+        response["Content-Disposition"] = f"attachment; filename=\"target-import-template.xlsx\"; filename*=UTF-8''{quote(TEMPLATE_FILENAME)}"
+        return response
+
+    @action(detail=False, methods=["post"], url_path="import", parser_classes=[MultiPartParser, FormParser])
+    @HasPermission("target-Add,target-Edit")
+    def import_targets(self, request):
+        """按行导入目标。整文件错误返回 4xx；行级失败仍返回 200 和 failed 列表。"""
+        self._validate_current_team_permission(request)
+
+        def assert_can_update(target, org_ids):
+            access_error = self._validate_update_access(request, target, {"team": org_ids})
+            if access_error is not None:
+                raise TargetImportRowError("无权修改该目标")
+
+        try:
+            result = import_target_workbook(
+                request.FILES.get("file"),
+                request,
+                can_add=True,
+                can_edit=True,
+                assert_can_update=assert_can_update,
+            )
+        except TargetImportFileError as exc:
+            return Response({"message": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        created_count = len(result["created"])
+        updated_count = len(result["updated"])
+        if created_count or updated_count:
+            log_operation(
+                request, "create" if created_count and not updated_count else "update", "job", f"导入目标: 新增{created_count}条，更新{updated_count}条"
+            )
+        return Response(result)
+
     @action(detail=False, methods=["post"])
     @HasPermission("target-Delete")
     def batch_delete(self, request):
@@ -320,13 +388,17 @@ class TargetViewSet(BatchDeleteMixin, AuthViewSet):
         target = self.get_object()
         user = request.user
         team = self._validate_current_team_permission(request)
-        if not has_unrestricted_org_scope(user):
+        from apps.core.utils.module_scope import client_id_from_module
+
+        if not has_unrestricted_org_scope(user, client_id_from_module(self.__class__.__module__)):
             include_children = request.COOKIES.get("include_children") == "1"
             if not self.get_has_permission(user, target, team, is_check=True, include_children=include_children):
                 raise PermissionDenied()
 
         serializer = TargetTestConnectionSerializer(data=request.data, context={"saved_target": target, "request": request}, partial=True)
         serializer.is_valid(raise_exception=True)
+        if getattr(serializer, "manual_secret_blocked", False):
+            return Response({"success": False, "message": serializer.manual_secret_message})
         draft = serializer.validated_data
         if serializer.changes_connection(target):
             return self._test_edited_connection(request, draft, target)
@@ -360,12 +432,29 @@ class TargetViewSet(BatchDeleteMixin, AuthViewSet):
             if os_type == OSType.LINUX:
                 secret_key = "ssh_password" if draft["ssh_credential_type"] == SSHCredentialType.PASSWORD else "ssh_key_file"
             if not draft.get(secret_key):
-                credentials = ExecutionTaskBaseService._build_host_credentials([saved_target])
+                if not manual_secret_ready(saved_target):
+                    return Response({"success": False, "message": manual_unconfigured_message(saved_target.name)})
+                try:
+                    credentials = ExecutionTaskBaseService._build_host_credentials([saved_target])
+                except ValueError as exc:
+                    if is_unconfigured_manual_message(str(exc)):
+                        return Response({"success": False, "message": str(exc)})
+                    raise
                 if not credentials:
                     return Response(
                         {"success": False, "message": job_message(None, "error.target_credentials_missing", "Target has no usable credentials")}
                     )
                 stored = credentials[0]
+
+        if not vault and saved_target is not None:
+            if os_type == OSType.WINDOWS:
+                secret_ready = bool((draft.get("winrm_user") or "") and (draft.get("winrm_password") or stored.get("password")))
+            elif draft.get("ssh_credential_type", SSHCredentialType.PASSWORD) == SSHCredentialType.KEY:
+                secret_ready = bool((draft.get("ssh_user") or "") and (draft.get("ssh_key_file") or stored.get("private_key_content")))
+            else:
+                secret_ready = bool((draft.get("ssh_user") or "") and (draft.get("ssh_password") or stored.get("password")))
+            if not secret_ready:
+                return Response({"success": False, "message": manual_unconfigured_message(saved_target.name)})
 
         if os_type == OSType.WINDOWS:
             return TargetViewSet._perform_windows_connection_test(draft, stored, vault)

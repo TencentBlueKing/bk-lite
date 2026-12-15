@@ -1,6 +1,7 @@
 'use client';
 import './register-alert-pilot';
 import React, { useEffect, useState, useRef, useMemo, useCallback } from 'react';
+import { usePathname, useRouter } from 'next/navigation';
 import {
   Button,
   Select,
@@ -15,6 +16,9 @@ import useApiClient from '@/utils/request';
 import { useTranslation } from '@/utils/i18n';
 import Icon from '@/components/icon';
 import { getRecentTimeRange } from '@/app/monitor/utils/common';
+import { readAlertCreatedRange } from '@/app/monitor/utils/alertCreatedRange';
+import { buildMonitorAlertListParams } from './alertListParams';
+import { AlertCreatedRangeTag, formatAlertCreatedStamp, stripAlertCreatedRange } from './createdRangeTag';
 import {
   ColumnItem,
   ModalRef,
@@ -77,7 +81,7 @@ const alertStatusTone = (status: string): StatusTone => {
 };
 
 const Alert: React.FC = () => {
-  const { isLoading } = useApiClient();
+  const { isLoading, get } = useApiClient();
   const { getMonitorAlert, getMonitorObject } =
     useMonitorApi();
   const { getUserHabit, saveUserHabit } = useMonitorUserHabitApi();
@@ -102,14 +106,24 @@ const Alert: React.FC = () => {
     pageSize: 20
   });
   const [frequence, setFrequence] = useState<number>(0);
-  const [timeValues, setTimeValues] = useState<TimeValuesProps>({
-    timeRange: [],
-    originValue: 10080
-  });
-  const timeDefaultValue = (useRef<TimeSelectorDefaultValue>({
-    selectValue: 10080,
-    rangePickerVaule: null
-  })?.current || {}) as any;
+  const router = useRouter();
+  const pathname = usePathname();
+  const { syncObjectId, searchParams } = useMonitorObjectQuery();
+  const [dismissedCreatedRange, setDismissedCreatedRange] = useState(false);
+  const createdFromUrl = dismissedCreatedRange ? null : readAlertCreatedRange(searchParams);
+  const [timeValues, setTimeValues] = useState<TimeValuesProps>(() => (
+    createdFromUrl
+      ? { timeRange: [createdFromUrl.startMs, createdFromUrl.endMs], originValue: null }
+      : { timeRange: [], originValue: 10080 }
+  ));
+  const timeDefaultValue = (useRef<TimeSelectorDefaultValue>(
+    createdFromUrl
+      ? {
+        selectValue: 0,
+        rangePickerVaule: [dayjs(createdFromUrl.startMs), dayjs(createdFromUrl.endMs)]
+      }
+      : { selectValue: 10080, rangePickerVaule: null }
+  )?.current || {}) as any;
   const alertAbortControllerRef = useRef<AbortController | null>(null);
   const alertRequestIdRef = useRef<number>(0);
   const chartAbortControllerRef = useRef<AbortController | null>(null);
@@ -140,7 +154,8 @@ const Alert: React.FC = () => {
   const [objectId, setObjectId] = useState<React.Key>('');
   const [defaultSelectObj, setDefaultSelectObj] = useState<React.Key>('');
   const [myAlert, setMyAlert] = useState(false);
-  const { syncObjectId, searchParams } = useMonitorObjectQuery();
+  const [noticeFailedOnly, setNoticeFailedOnly] = useState(false);
+  const noticeFailedRef = useRef(false);
   const instanceIdFilter = String(searchParams.get('instanceId') || '').trim();
 
   const columns: ColumnItem[] = [
@@ -180,7 +195,24 @@ const Alert: React.FC = () => {
     {
       title: t('monitor.asset'),
       dataIndex: 'monitor_instance_name',
-      key: 'monitor_instance_name'
+      key: 'monitor_instance_name',
+      render: (_, record) => (
+        <Button
+          type="link"
+          className="h-auto px-0"
+          onClick={() => {
+            const params = new URLSearchParams({
+              object_id: String(record.policy?.monitor_object || ''),
+              chain_instance: String(record.monitor_instance_id || ''),
+              chain_hop: 'notice',
+              alert_id: String(record.id || '')
+            });
+            router.push(`/monitor/view?${params.toString()}`);
+          }}
+        >
+          {record.monitor_instance_name || '--'}
+        </Button>
+      )
     },
     {
       title: t('monitor.events.assetType'),
@@ -197,7 +229,7 @@ const Alert: React.FC = () => {
       )
     },
     {
-      title: t('monitor.events.notify'),
+      title: t('monitor.events.noticeSetting'),
       dataIndex: 'notify',
       key: 'notify',
       render: (_, record) => (
@@ -209,6 +241,32 @@ const Alert: React.FC = () => {
           )}
         </>
       )
+    },
+    {
+      title: t('monitor.events.noticeResult'),
+      dataIndex: 'notice_result',
+      key: 'notice_result',
+      render: (_, record) => {
+        const result = record.notice_result as
+          | { state?: string; failed?: number; total?: number; failed_channels?: string[] }
+          | undefined;
+        if (!result?.state) return <>--</>;
+        const total = result.total ?? 0;
+        const failed = result.failed ?? 0;
+        if (result.state === 'partial_failed') {
+          const channels = result.failed_channels?.length ? ` · ${result.failed_channels.join('、')}` : '';
+          return <StatusToneBadge tone="warning" label={`${failed}/${total}${channels}`} />;
+        }
+        if (result.state === 'all_failed' || result.state === 'all_success') {
+          return (
+            <StatusToneBadge
+              tone={result.state === 'all_failed' ? 'fail' : 'success'}
+              label={`${t(`monitor.events.noticeState.${result.state}`)} ${result.state === 'all_failed' ? failed : total}/${total}`}
+            />
+          );
+        }
+        return <StatusToneBadge tone="neutral" label={t(`monitor.events.noticeState.${result.state}`)} />;
+      }
     },
     {
       title: t('monitor.events.handler'),
@@ -282,7 +340,8 @@ const Alert: React.FC = () => {
     searchText,
     pagination.current,
     pagination.pageSize,
-    instanceIdFilter
+    instanceIdFilter,
+    dismissedCreatedRange
   ]);
 
   useEffect(() => {
@@ -294,13 +353,14 @@ const Alert: React.FC = () => {
     objectId,
     pagination.current,
     pagination.pageSize,
-    instanceIdFilter
+    instanceIdFilter,
+    dismissedCreatedRange
   ]);
 
   useEffect(() => {
     if (isLoading || !objectId) return;
     getChartData('refresh');
-  }, [isLoading, timeValues, objectId, instanceIdFilter]);
+  }, [isLoading, timeValues, objectId, instanceIdFilter, dismissedCreatedRange]);
 
   useEffect(() => {
     if (isLoading) return;
@@ -374,25 +434,21 @@ const Alert: React.FC = () => {
     timerRef.current = null;
   };
 
-  const getParams = (tab: string, filtersMap: FiltersConfig, mine = myAlert) => {
-    const recentTimeRange = getRecentTimeRange(timeValues);
-    const isActive = tab === 'activeAlarms';
-    const params = {
-      status_in: isActive
-        ? 'new'
-        : filtersMap.state.join(',') || 'recovered,closed',
-      level_in: filtersMap.level.join(','),
-      monitor_object_id: objectId === 'all' ? '' : objectId,
-      content: searchText || '',
+  const getParams = (tab: string, filtersMap: FiltersConfig, mine = myAlert) => (
+    buildMonitorAlertListParams({
+      tab,
+      filters: filtersMap,
+      mine: mine ?? myAlert,
+      recentTimeRange: getRecentTimeRange(timeValues),
+      objectId,
+      searchText,
       page: pagination.current,
-      page_size: pagination.pageSize,
-      created_at_after: isActive ? '' : dayjs(recentTimeRange[0]).toISOString(),
-      created_at_before: isActive ? '' : dayjs(recentTimeRange[1]).toISOString(),
-      ...(mine ? { my_alert: 1 } : {}),
-      ...(instanceIdFilter ? { monitor_instance_id: instanceIdFilter } : {})
-    };
-    return params;
-  };
+      pageSize: pagination.pageSize,
+      instanceId: instanceIdFilter,
+      createdFromUrl: Boolean(createdFromUrl),
+      noticeFailed: noticeFailedRef.current
+    })
+  );
 
   const showObjName = (row: TableDataItem) => {
     return (
@@ -493,12 +549,21 @@ const Alert: React.FC = () => {
     getChartData('refresh');
   };
 
-  const openAlertDetail = (row: TableDataItem) => {
+  const openAlertDetail = async (row: TableDataItem) => {
+    let detail = row;
+    try {
+      const loaded = await get(`/monitor/api/monitor_alert/${String(row.id)}/`);
+      if (loaded && typeof loaded === 'object') {
+        detail = { ...row, ...loaded };
+      }
+    } catch {
+      detail = row;
+    }
     detailRef.current?.showModal({
       title: t('monitor.events.alertDetail'),
       type: 'add',
       form: {
-        ...row,
+        ...detail,
         alertTitle: showObjName(row)
       }
     });
@@ -584,6 +649,16 @@ const Alert: React.FC = () => {
     getChartData('refresh', { filtersConfig });
   };
 
+  const clearCreatedRange = () => {
+    setDismissedCreatedRange(true);
+    timeDefaultValue.selectValue = 10080;
+    timeDefaultValue.rangePickerVaule = null;
+    setTimeValues({ timeRange: [], originValue: 10080 });
+    const next = stripAlertCreatedRange(searchParams);
+    const query = next.toString();
+    router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false });
+  };
+
   const handleSearch = (text: string) => {
     setSearchText(text);
     getAssetInsts('refresh', { text: text || 'clear' });
@@ -654,7 +729,7 @@ const Alert: React.FC = () => {
                     ))}
                   </Select>
                 </li>
-                <li>
+                <li className="mr-[8px]">
                   <span className="mr-[8px] text-[12px] text-[var(--color-text-3)]">
                     {t('monitor.events.state')}
                   </span>
@@ -670,6 +745,31 @@ const Alert: React.FC = () => {
                     options={activeStateList}
                   ></Select>
                 </li>
+                <li className="mr-[8px] flex items-center">
+                  <Checkbox
+                    checked={noticeFailedOnly}
+                    onChange={(event) => {
+                      noticeFailedRef.current = event.target.checked;
+                      setNoticeFailedOnly(event.target.checked);
+                      getAssetInsts('refresh');
+                      getChartData('refresh');
+                    }}
+                  >
+                    {t('monitor.events.noticeFailedOnly')}
+                  </Checkbox>
+                </li>
+                {createdFromUrl ? (
+                  <li className="flex items-center">
+                    <AlertCreatedRangeTag
+                      window={createdFromUrl}
+                      text={t('monitor.events.createdRangeTag', '时间范围：{start} 至 {end}', {
+                        start: formatAlertCreatedStamp(createdFromUrl.startMs),
+                        end: formatAlertCreatedStamp(createdFromUrl.endMs)
+                      })}
+                      onClear={clearCreatedRange}
+                    />
+                  </li>
+                ) : null}
               </ul>
               <TimeSelector
                 defaultValue={timeDefaultValue}

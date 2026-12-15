@@ -52,7 +52,7 @@ clean-migrate:
 	find . -path "*/migrations/*.pyc"  -delete
 
 init-buckets:
-	python manage.py initialize_buckets
+	uv run python manage.py initialize_buckets
 
 celery:
 	uv run python -m apps.core.celery_runtime.launcher --worker $(POOL)

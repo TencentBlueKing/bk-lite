@@ -4,13 +4,14 @@ from io import BytesIO
 
 import openpyxl
 from openpyxl.cell import WriteOnlyCell
-from openpyxl.styles import PatternFill
+from openpyxl.styles import Alignment, PatternFill
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.datavalidation import DataValidation
 
 from apps.cmdb.constants.constants import ASSOCIATION_TYPE, ATTR_TYPE_MAP, ENUM, ORGANIZATION, USER
 from apps.cmdb.model_ops.extensions import is_file_attr_type
 from apps.cmdb.services.model import ModelManage
+from apps.cmdb.utils.excel_template import FIELD_DESCRIPTION_HEADER, field_note
 
 
 def serialize_tag_values_for_export(values: list[str]) -> str:
@@ -98,10 +99,11 @@ class Export:
         sheet.title = self.model_id
         sheet.sheet_format.defaultColWidth = 20
         sheet.sheet_format.defaultRowHeight = 15
-        attrs_name, attrs_type, attrs_id, index = (
+        attrs_name, attrs_type, attrs_id, attrs_note, index = (
             ["字段名(请勿编辑)"],
             ["字段类型(请勿编辑)"],
             ["字段标识(请勿编辑)"],
+            [FIELD_DESCRIPTION_HEADER],
             0,
         )
 
@@ -115,6 +117,7 @@ class Export:
             attr_name = f"{attr_info['attr_name']}(必填)" if attr_info.get("is_required") else attr_info["attr_name"]
             attrs_name.append(attr_name)
             attrs_id.append(attr_info["attr_id"])
+            attrs_note.append(field_note(attr_info.get("user_prompt")))
             index += 1
             if attr_info["attr_type"] in {ENUM}:
                 # 修复：Excel列索引需要+1，因为第一列是"字段名(请勿编辑)"
@@ -137,29 +140,44 @@ class Export:
             attrs_name.append(asso_name)
             attrs_type.append("关联")
             attrs_id.append(model_asst_id)
+            attrs_note.append(None)
             self.model_asso_id_map[model_asst_id] = {_asst_model: model_asst_id}
 
+        note_alignment = Alignment(wrap_text=True, vertical="center")
         if write_only:
-            for values, color in ((attrs_name, "92D050"), (attrs_type, "C6EFCE"), (attrs_id, "C6EFCE")):
+            for values, color, wrap in (
+                (attrs_name, "92D050", False),
+                (attrs_type, "C6EFCE", False),
+                (attrs_id, "C6EFCE", False),
+                (attrs_note, "C6EFCE", True),
+            ):
                 cells = []
                 for column, value in enumerate(values):
                     cell = self._literal_cell(sheet, value)
                     fill_color = color if column else "FFA500"
                     cell.fill = PatternFill(start_color=fill_color, end_color=fill_color, fill_type="solid")
+                    if wrap:
+                        cell.alignment = note_alignment
                     cells.append(cell)
                 sheet.append(cells)
+            sheet.row_dimensions[4].height = 32
             return workbook
 
-        sheet.append(attrs_name)
-        sheet.append(attrs_type)
-        sheet.append(attrs_id)
+        for values in (attrs_name, attrs_type, attrs_id, attrs_note):
+            sheet.append(values)
+            self._mark_text_cells(sheet)
         self.set_row_color(sheet, 1, "92D050")
         self.set_row_color(sheet, 2, "C6EFCE")
         self.set_row_color(sheet, 3, "C6EFCE")
-        # 给第一第二第三行的第一列添加橘黄色
+        self.set_row_color(sheet, 4, "C6EFCE")
+        # 给表头四行的第一列添加橘黄色
         self.set_cell_color(sheet, 1, 1, "FFA500")  # A1
         self.set_cell_color(sheet, 2, 1, "FFA500")  # A2
         self.set_cell_color(sheet, 3, 1, "FFA500")  # A3
+        self.set_cell_color(sheet, 4, 1, "FFA500")  # A4
+        for cell in sheet[4]:
+            cell.alignment = note_alignment
+        sheet.row_dimensions[4].height = 32
 
         return workbook
 
@@ -185,7 +203,7 @@ class Export:
         last_row = max(1, len(value_list))
         quoted_title = filed_sheet.title.replace("'", "''")
         dv = DataValidation(type="list", formula1=f"='{quoted_title}'!$A$1:$A{last_row}")
-        dv.sqref = f"{col}4:{col}999"
+        dv.sqref = f"{col}5:{col}999"
 
         return dv
 
@@ -321,6 +339,13 @@ class Export:
         if value is None or isinstance(value, str):
             return value
         return str(value)
+
+    @staticmethod
+    def _mark_text_cells(sheet):
+        """普通工作簿的 append 会把以 = 开头的文本写成公式。表头说明按原文保存。"""
+        for cell in sheet[sheet.max_row]:
+            if isinstance(cell.value, str):
+                cell.data_type = "s"
 
     @staticmethod
     def _literal_cell(sheet, value):

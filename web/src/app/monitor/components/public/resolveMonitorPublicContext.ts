@@ -8,6 +8,12 @@ export interface MonitorPublicContext {
   monitorObject: Key;
   monitorName: string;
   plugins: ViewPluginOption[];
+  /**
+   * Raw plugin name and collect_type, kept beside the formatted view tabs.
+   * formatMonitorViewPluginTabs drops collect_type, which the professional
+   * dashboard route needs.
+   */
+  linkPlugins: Array<{ collect_type?: string; name?: string }>;
   form: ChartProps;
   objects: ObjectItem[];
 }
@@ -38,7 +44,23 @@ interface MonitorPublicApis {
   getEffectivePlugins: (
     objectId?: Key,
     params?: { instance_id?: string },
-  ) => Promise<Array<{ id?: Key; name?: string; display_name?: string }>>;
+  ) => Promise<
+    Array<{ id?: Key; name?: string; display_name?: string; collect_type?: string }>
+  >;
+}
+
+function readLinkPlugins(
+  plugins: Array<{ collect_type?: string; name?: string }> | undefined,
+): Array<{ collect_type?: string; name?: string }> {
+  return (plugins || []).flatMap((item) => {
+    if (!item || typeof item !== 'object') return [];
+    const plugin: { collect_type?: string; name?: string } = {};
+    if (typeof item.collect_type === 'string' && item.collect_type) {
+      plugin.collect_type = item.collect_type;
+    }
+    if (typeof item.name === 'string' && item.name) plugin.name = item.name;
+    return Object.keys(plugin).length ? [plugin] : [];
+  });
 }
 
 export function objectsFromMonitorLookup(
@@ -146,6 +168,7 @@ async function resolveMonitorPublicContextOnce(
     plugins: formatMonitorViewPluginTabs(plugins, {
       objectDisplayName: object.display_name || object.name || '',
     }),
+    linkPlugins: readLinkPlugins(plugins),
     objects: objectsFromMonitorLookup(object),
     form: {
       instance_id: id,

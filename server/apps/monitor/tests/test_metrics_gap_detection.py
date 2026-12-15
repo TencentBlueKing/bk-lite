@@ -644,3 +644,73 @@ def test_get_metrics_range_detects_one_minute_gaps_for_thirty_day_window(monkeyp
             ],
         },
     ]
+
+
+def test_fill_missing_points_keeps_slot_nulls_when_step_matches_collection_interval():
+    data = [{"metric": {}, "values": [[0, "1"], [120, "3"]]}]
+
+    Metrics.fill_missing_points(0, 120, 60, data, collection_interval_seconds=60)
+
+    assert [item[1] for item in data[0]["values"] if item[0] == 60.0] == [None]
+
+
+def test_coarse_step_does_not_fill_misaligned_slots_with_null():
+    """7 天 / step=6048 会铺出 101 个起点对齐槽。VM 点落在另一套网格上时，这些槽不是断采。"""
+    start = 100
+    end = start + 7 * 24 * 60 * 60
+    step = 6048
+    points = []
+    timestamp = step
+    while timestamp <= end:
+        points.append([timestamp, "0.13"])
+        timestamp += step
+    data = [{"metric": {"__name__": "nginx_requests"}, "values": points}]
+
+    Metrics.fill_missing_points(start, end, step, data, collection_interval_seconds=60)
+
+    values = data[0]["values"]
+    assert len(points) == 100
+    assert len(values) == len(points)
+    assert all(item[1] is not None for item in values)
+    assert values[-1][1] == "0.13"
+
+
+def test_coarse_step_still_inserts_null_for_a_real_collection_gap():
+    data = [{"metric": {}, "values": [[0, "3"], [6048, "2"], [6048 * 4, "1"]]}]
+
+    Metrics.fill_missing_points(0, 6048 * 4, 6048, data, collection_interval_seconds=60)
+
+    values = data[0]["values"]
+    assert [item[1] for item in values] == ["3", "2", None, "1"]
+    assert values[-1][1] == "1"
+
+
+def test_get_metrics_range_coarse_step_does_not_append_null_tail(monkeypatch):
+    class StubVictoriaMetricsAPI:
+        def query_range(self, query, start, end, step):
+            return {
+                "status": "success",
+                "data": {
+                    "result": [
+                        {
+                            "metric": {"instance_id": "nginx-1"},
+                            "values": [[6048, "0.13"], [12096, "3"], [18144, "2"]],
+                        }
+                    ]
+                },
+            }
+
+    monkeypatch.setattr("apps.monitor.services.metrics.VictoriaMetricsAPI", StubVictoriaMetricsAPI)
+
+    response = Metrics.get_metrics_range(
+        "nginx_requests",
+        100 * 1000,
+        20000 * 1000,
+        "6048s",
+        detect_gaps=True,
+        collection_interval_seconds=60,
+    )
+
+    values = response["data"]["result"][0]["values"]
+    assert [item[1] for item in values] == ["0.13", "3", "2"]
+    assert response["data"]["gap_detection"]["status"] == "ok"

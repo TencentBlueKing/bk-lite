@@ -1,6 +1,7 @@
 """定时任务视图"""
 
 from django.db import DatabaseError, transaction
+from django.db.models import OuterRef, Subquery
 from rest_framework import serializers, status
 from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied
@@ -25,6 +26,7 @@ from apps.job_mgmt.serializers.scheduled_task import (
 )
 from apps.job_mgmt.services.celery_dispatch import dispatch_celery_task
 from apps.job_mgmt.services.dangerous_checker import DangerousChecker
+from apps.job_mgmt.services.manual_target_secret import unconfigured_manual_message_for
 from apps.job_mgmt.services.scheduled_task_authz import ScheduledTaskTeamBoundaryError, validate_scheduled_task_resource_boundary
 from apps.job_mgmt.services.scheduled_task_service import ScheduledTaskService
 from apps.job_mgmt.services.script_params_service import ScriptParamsService
@@ -44,6 +46,16 @@ class ScheduledTaskViewSet(AuthViewSet):
     search_fields = ["name", "description"]
     ORGANIZATION_FIELD = "team"
     permission_key = "job"
+
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        if getattr(self, "action", None) != "list":
+            return queryset
+        latest_execution = JobExecution.objects.filter(scheduled_task_id=OuterRef("pk")).order_by("-created_at", "-id")
+        return queryset.annotate(
+            last_execution_status=Subquery(latest_execution.values("status")[:1]),
+            last_execution_at=Subquery(latest_execution.values("created_at")[:1]),
+        )
 
     @staticmethod
     def _validate_resource_boundary(attrs, *, instance=None, lock_resources=False):
@@ -220,6 +232,9 @@ class ScheduledTaskViewSet(AuthViewSet):
                     {"error": job_message(request, "error.no_execution_targets", "No execution targets configured")},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
+            blocked = unconfigured_manual_message_for(instance.target_source, target_list)
+            if blocked:
+                return Response({"error": blocked, "message": blocked}, status=status.HTTP_400_BAD_REQUEST)
 
             # 处理参数：解析 is_modified=False 的参数并转换为字符串
             params = instance.params if isinstance(instance.params, list) else []

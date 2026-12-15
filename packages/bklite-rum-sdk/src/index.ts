@@ -1,4 +1,5 @@
 import { TransportQueueDroppedError, TransportQueueFullError } from './queue';
+import { installNamedClicks, withoutFaroUserAction } from './user-action';
 import {
   FARO_REPLAY_EVENT,
   FARO_REPLAY_RESUMED_EVENT,
@@ -17,6 +18,8 @@ export {
   TransportQueueDroppedError,
   TransportQueueFullError,
   TransportRequestError,
+  installNamedClicks,
+  withoutFaroUserAction,
 };
 export type {
   CoreRumDebugEvent,

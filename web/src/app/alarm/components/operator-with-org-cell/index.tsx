@@ -1,9 +1,10 @@
 'use client';
 
 import React, { useContext, useMemo } from 'react';
-import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
-import UserAvatar from '@/components/user-avatar';
+import { usePathname } from 'next/navigation';
+import { Tooltip } from 'antd';
 import { UserInfoContext } from '@/context/userInfo';
+import { resolveOperableGroupTree } from '@/app/system-manager/utils/moduleRoles';
 import {
   buildOrganizationPathMap,
   formatAlertOrganizationPath,
@@ -19,28 +20,31 @@ const OperatorWithOrgCell: React.FC<OperatorWithOrgCellProps> = ({
   operatorUser,
 }) => {
   const userInfo = useContext(UserInfoContext);
+  const pathname = usePathname();
   const organizationPath = useMemo(() => {
-    const pathById = buildOrganizationPathMap(userInfo?.groupTree);
+    const pathById = buildOrganizationPathMap(
+      resolveOperableGroupTree(userInfo?.groupTree, userInfo?.moduleGroupTree, userInfo?.roles, pathname),
+    );
     const nameById = new Map(
       (userInfo?.flatGroups || []).map(
         (group) => [String(group.id), group.name] as const
       )
     );
     return formatAlertOrganizationPath(team, pathById, nameById);
-  }, [team, userInfo?.flatGroups, userInfo?.groupTree]);
+  }, [team, userInfo?.flatGroups, userInfo?.groupTree, userInfo?.moduleGroupTree, userInfo?.roles, pathname]);
+
+  const name = operatorUser || '--';
+  const tooltip = (
+    <div className="max-w-[320px] whitespace-normal break-words">
+      {organizationPath ? <div>{organizationPath}</div> : null}
+      <div>{name}</div>
+    </div>
+  );
 
   return (
-    <div className="flex min-w-0 flex-col gap-0.5">
-      <EllipsisWithTooltip
-        className="min-w-0 truncate text-xs leading-4 text-[var(--color-text-3)]"
-        text={organizationPath || '--'}
-      />
-      {operatorUser ? (
-        <UserAvatar userName={operatorUser} size="small" />
-      ) : (
-        <span className="leading-5 text-[var(--color-text-3)]">--</span>
-      )}
-    </div>
+    <Tooltip title={organizationPath || operatorUser ? tooltip : undefined}>
+      <div className="block w-full truncate whitespace-nowrap">{name}</div>
+    </Tooltip>
   );
 };
 

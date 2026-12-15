@@ -134,8 +134,9 @@ class _OwnedLarkClient(lark.ws.Client):
 
     def _remember_current_task(self) -> None:
         task = asyncio.current_task()
-        if task is not None:
+        if task is not None and task not in self._owned_tasks:
             self._owned_tasks.add(task)
+            task.add_done_callback(self._owned_tasks.discard)
 
     async def _receive_message_loop(self):
         self._remember_current_task()
@@ -366,8 +367,21 @@ def _reject(response, stage: str) -> None:
     raise FeishuDeliveryError(stage, code=str(code if code is not None else "-"), detail=detail)
 
 
+_FEISHU_COMMANDS = ("/切换组织", "/取消")
+
+
+def _keep_feishu_commands_tight(text: str) -> str:
+    """飞书会在半角斜杠和汉字之间插空格。放进行内代码后不再改写。"""
+    for command in _FEISHU_COMMANDS:
+        wrapped = f"`{command}`"
+        text = text.replace(wrapped, command)
+        text = text.replace(command, wrapped)
+    return text
+
+
 def _markdown_body(text: str) -> str:
     text = re.sub(r"<(?=/?at(?:\s|>))", "&lt;", text, flags=re.IGNORECASE)
+    text = _keep_feishu_commands_tight(text)
     return json.dumps({"zh_cn": {"content": [[{"tag": "md", "text": text}]]}}, ensure_ascii=False)
 
 

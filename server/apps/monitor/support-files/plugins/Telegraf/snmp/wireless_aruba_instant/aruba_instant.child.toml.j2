@@ -72,6 +72,12 @@ def child(metric, name):
     return m
 
 def apply(metric):
+    index = metric.tags.get("index") or ""
+    if index != "":
+        name = metric.tags.get("ap_name") or ""
+        metric.tags["resource_type"] = "wireless_ap"
+        metric.tags["resource_id"] = index
+        metric.tags["resource_name"] = name if name != "" else index
     out = []
     f = metric.fields
     if f.get("cpu_usage") != None:

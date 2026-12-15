@@ -5,6 +5,7 @@ from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 
 from apps.core.utils.time_util import format_rfc3339_utc
+from apps.opspilot.metis.llm.common.tool_input import user_input_artifact
 from apps.opspilot.metis.llm.tools.mlops.monitor_store import record_monitor_metric_query
 from apps.opspilot.metis.llm.tools.monitor.utils import call_monitor_rpc, resolve_metric_window, wrap_error, wrap_success
 from apps.opspilot.metis.llm.tools.search_terms import accepted_model_keyword, user_message_from_config
@@ -138,61 +139,62 @@ def _metric_query_hint(items: list, keyword: Optional[str], catalog: Optional[li
         if not catalog:
             return f"无名称/展示名包含「{needle}」的指标，该对象也没有指标定义。不要换 keyword 再试。"
         return (
-            f"无名称/展示名包含「{needle}」的指标。立刻 request_user_choice（question_type=single_select），options 原样使用本结果 choices。"
+            f"无名称/展示名包含「{needle}」的指标。工具提供目录中的候选指标，等待用户选择。"
             "不要逐个试指标。可以换 keyword 再查。"
             "用户选定后，monitor_query_metric_data 的 metric 用括号里的 name。禁止使用目录里没有的指标名。"
         )
     if len(names) == 1:
         return f"只命中 {names[0]}。直接用这个 name 查时序，不要 request_user_choice，也不要再列指标。禁止使用目录里没有的指标名。"
     if len(names) > 1:
-        return (
-            f"已按「{needle}」命中 {len(_metric_choice_options(items))} 个指标。不要逐个查询。"
-            "立刻 request_user_choice（question_type=single_select），options 原样使用本结果 choices。"
-            "用户选定后只用对应 name 查一次时序。禁止使用目录里没有的指标名。"
-        )
+        return f"已按「{needle}」命中 {len(_metric_choice_options(items))} 个指标。不要逐个查询。" "工具提供匹配的候选指标，等待用户选择。" "用户选定后只用对应 name 查一次时序。禁止使用目录里没有的指标名。"
     return "必须传 keyword：用户原文里的指标名，或用户用来指这个指标的说法。禁止使用目录里没有的指标名。"
 
 
 @tool(
+    response_format="content_and_artifact",
     description=(
         "列出该对象指标定义。keyword 用用户原文里的指标名或指标说法，筛选 name/display_name。"
         "keyword 必须原样出现在用户原话里。状态、时间和查询口头语不要当 keyword，中英文都一样。服务端不会从整句另拆关键字。"
         "用户原文已经写出指标名时传该指标名，不要改成类别词。"
         "只命中一个 name 时直接用它查时序。"
-        "没命中或命中多个时调用 request_user_choice，options 用返回的 choices，让用户选指标。"
+        "没命中或命中多个且有候选项时，工具会询问用户要查询的指标。"
         "可以换 keyword 再查，但不要逐个试指标。"
         "禁止使用目录里没有的指标名。"
-    )
+    ),
 )
 def monitor_list_object_metrics(
     monitor_obj_id: str,
     keyword: Optional[str] = None,
     config: RunnableConfig = None,
-) -> Dict[str, Any]:
+) -> tuple[Dict[str, Any], dict | None]:
     if not monitor_obj_id:
-        return wrap_error("monitor_obj_id is required")
+        return wrap_error("monitor_obj_id is required"), None
     result = call_monitor_rpc(
         "monitor_metrics",
         config,
         monitor_obj_id=monitor_obj_id,
     )
     if not result.get("success"):
-        return result
+        return result, None
     summarized = _summarize_monitor_metrics(result.get("data"))
     named = _metrics_named_in_text(summarized, user_message_from_config(config))
     needle = accepted_model_keyword(keyword, user_message_from_config(config))
     filtered = named or _filter_metrics_by_keyword(summarized, needle or None)
     payload = wrap_success(filtered)
     ask_user = bool(needle or named) and (not filtered or len(_metric_choice_options(filtered)) > 1)
-    if ask_user:
-        payload["choices"] = _metric_choice_options(summarized if not filtered else filtered)
     hint_keyword = needle
     if not needle and named:
         hint_keyword = " ".join(str(item.get("name") or "") for item in named)
     payload["_next_step_hint"] = _metric_query_hint(filtered, hint_keyword, summarized)
     if needle and summarized and not filtered:
-        payload["message"] = f"无名称/展示名包含「{needle}」的指标。请让用户从 choices 里选择。可以换 keyword，不要逐个试指标。"
-    return payload
+        payload["message"] = f"无名称/展示名包含「{needle}」的指标。可以选择目录里的指标或更换 keyword。"
+    if ask_user:
+        choices = _metric_choice_options(filtered or summarized)
+        payload["choices"] = choices
+        if choices:
+            question = f"「{hint_keyword}」匹配到多个指标，要查询哪一项？" if filtered else f"未找到与「{hint_keyword}」匹配的指标，要查询目录里的哪一项？"
+            return payload, user_input_artifact(question, choices)
+    return payload, None
 
 
 @tool(description=("可选：列出某实例已采集指标，确认该实例是否有目标指标数据。" "参数 monitor_obj_id+instance_id；可 only_with_data 过滤。"))

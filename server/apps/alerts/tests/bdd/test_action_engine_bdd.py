@@ -4,7 +4,6 @@
 场景 1: 创建告警命中规则 → running 执行记录 → 回调翻转 success
 场景 2: 相同幂等键重复手动触发 → 单条 manual 执行记录
 """
-import json
 from pathlib import Path
 from unittest.mock import patch
 
@@ -134,7 +133,9 @@ def _then_execution_running(s1_ctx):
 
 
 @when("job_mgmt回调该作业为成功")
-def _when_callback_success(s1_ctx, api_client):
+def _when_callback_success(s1_ctx):
+    from apps.alerts.nats.job_result import alert_job_result
+
     body = {
         "task_id": s1_ctx["task_id"],
         "status": "success",
@@ -143,13 +144,8 @@ def _when_callback_success(s1_ctx, api_client):
         "failed_count": 0,
         "finished_at": "2026-06-23T10:00:00Z",
     }
-    with patch("apps.alerts.views.action.verify_job_signature", return_value=True):
-        resp = api_client.post(
-            "/api/v1/alerts/api/action_callback/",
-            data=json.dumps(body),
-            content_type="application/json",
-        )
-    assert resp.status_code == 200, f"回调返回 {resp.status_code}: {resp.content}"
+    result = alert_job_result(body)
+    assert result["outcome"] == "updated", result
 
 
 @then("执行记录状态变为成功")

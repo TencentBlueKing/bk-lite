@@ -5,8 +5,15 @@ import { Button, Spin } from 'antd';
 import { useTranslation } from '@/utils/i18n';
 import CompactEmptyState from '@/components/compact-empty-state';
 import { useModelApi, useInstanceApi } from '@/app/cmdb/api';
-import { useCmdbUserList } from '@/app/cmdb/context/common';
+import { useCmdbUserList, useCommon } from '@/app/cmdb/context/common';
 import { resolveCmdbInstUuid } from '@/app/cmdb/utils/instUuid';
+import {
+  buildCmdbDetailOpenHref,
+  mergeCmdbOpenFields,
+  modelOpenFieldsFromCatalog,
+  readCmdbInstanceOpenFields,
+  type CmdbDetailOpenFields,
+} from '@/app/cmdb/utils/detailOpenHref';
 import InfoList from '@/app/cmdb/(pages)/assetData/detail/baseInfo/list';
 import type { AttrFieldType, InstDetail, UserItem } from '@/app/cmdb/types/assetManage';
 import { publicWidgetErrorMessage } from './publicWidgetError';
@@ -23,9 +30,11 @@ const BaseInfoWidget = ({ instUuid, onHeaderAction }: BaseInfoWidgetProps) => {
   const apisRef = useRef({ getInstanceDetail, getModelAttrGroupsFullInfo });
   apisRef.current = { getInstanceDetail, getModelAttrGroupsFullInfo };
   const userList: UserItem[] = useCmdbUserList();
+  const modelList = useCommon()?.modelList;
   const uuid = resolveCmdbInstUuid(instUuid) || '';
   const [propertyList, setPropertyList] = useState<AttrFieldType[]>([]);
   const [instDetail, setInstDetail] = useState<InstDetail>({});
+  const [modelMeta, setModelMeta] = useState<CmdbDetailOpenFields>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
@@ -39,6 +48,8 @@ const BaseInfoWidget = ({ instUuid, onHeaderAction }: BaseInfoWidgetProps) => {
     }
     setLoading(true);
     setError(null);
+    setInstDetail({});
+    setModelMeta({});
     const { getInstanceDetail: fetchDetail, getModelAttrGroupsFullInfo: fetchGroups } =
       apisRef.current;
     fetchDetail(uuid)
@@ -48,7 +59,12 @@ const BaseInfoWidget = ({ instUuid, onHeaderAction }: BaseInfoWidgetProps) => {
           ? await fetchGroups(modelId)
           : { groups: [] };
         if (cancelled) return;
+        const modelName = groups && typeof groups === 'object' && 'model_name' in groups
+          && typeof groups.model_name === 'string'
+          ? groups.model_name.trim()
+          : '';
         setInstDetail(detail);
+        setModelMeta({ modelName });
         setPropertyList(groups.groups || []);
       })
       .catch((requestError) => {
@@ -70,38 +86,49 @@ const BaseInfoWidget = ({ instUuid, onHeaderAction }: BaseInfoWidgetProps) => {
     };
   }, [reloadKey, uuid]);
 
-  const modelId = String(instDetail.model_id || '');
-  const instName = String(instDetail.inst_name || instDetail.name || uuid);
-  const hasData = Boolean(propertyList.length || Object.keys(instDetail).length);
-  const openHref = hasData && uuid
-    ? `/cmdb/assetData/detail/baseInfo?model_id=${encodeURIComponent(modelId)}&inst_uuid=${encodeURIComponent(uuid)}&inst_name=${encodeURIComponent(instName)}`
-    : '';
+  const instanceFields = readCmdbInstanceOpenFields(instDetail);
+  const openHref = buildCmdbDetailOpenHref(
+    'baseInfo',
+    uuid,
+    mergeCmdbOpenFields(
+      instanceFields,
+      modelMeta,
+      modelOpenFieldsFromCatalog(modelList, instanceFields.modelId || ''),
+    ),
+  );
+  const openLink = !onHeaderAction && openHref ? (
+    <div className="flex shrink-0 justify-end">
+      <Button type="link" href={openHref} target="_blank" rel="noopener noreferrer">
+        {t('Model.openInCmdb')}
+      </Button>
+    </div>
+  ) : null;
 
   useEffect(() => {
     if (!onHeaderAction) return;
-    if (loading || error || !openHref) {
+    if (!openHref) {
       onHeaderAction(null);
       return;
     }
     onHeaderAction(
-      <Button type="link" href={openHref}>
+      <Button type="link" href={openHref} target="_blank" rel="noopener noreferrer">
         {t('Model.openInCmdb')}
       </Button>,
     );
     return () => {
       onHeaderAction(null);
     };
-  }, [error, loading, onHeaderAction, openHref, t]);
+  }, [onHeaderAction, openHref, t]);
 
+  let body: React.ReactNode;
   if (loading) {
-    return (
+    body = (
       <div className="flex min-h-[280px] items-center justify-center">
         <Spin />
       </div>
     );
-  }
-  if (error) {
-    return (
+  } else if (error) {
+    body = (
       <div className="flex min-h-[280px] flex-col items-center justify-center gap-3">
         <CompactEmptyState description={error} />
         <Button onClick={() => setReloadKey((current) => current + 1)}>
@@ -109,30 +136,27 @@ const BaseInfoWidget = ({ instUuid, onHeaderAction }: BaseInfoWidgetProps) => {
         </Button>
       </div>
     );
-  }
-  if (!propertyList.length && !Object.keys(instDetail).length) {
-    return (
+  } else if (!propertyList.length && !Object.keys(instDetail).length) {
+    body = (
       <div className="flex min-h-[280px] items-center justify-center">
         <CompactEmptyState description={t('common.noData')} />
       </div>
     );
-  }
-
-  return (
-    <div className="flex min-h-0 min-w-0 w-full flex-col gap-3">
-      {!onHeaderAction && (
-        <div className="flex justify-end">
-          <Button type="link" href={openHref}>
-            {t('Model.openInCmdb')}
-          </Button>
-        </div>
-      )}
+  } else {
+    body = (
       <InfoList
         readOnly
         instDetail={instDetail}
         propertyList={propertyList}
         userList={userList}
       />
+    );
+  }
+
+  return (
+    <div className="flex min-h-0 min-w-0 w-full flex-col gap-3">
+      {openLink}
+      {body}
     </div>
   );
 };

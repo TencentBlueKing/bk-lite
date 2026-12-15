@@ -1,5 +1,5 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { Alert, Button, Form, Input,  InputNumber, Switch } from 'antd';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { Alert, Button, Form, Input, InputNumber, Switch } from 'antd';
 import CompactEmptyState from '@/components/compact-empty-state';
 
 const { TextArea } = Input;
@@ -26,6 +26,96 @@ import JenkinsToolEditor, { JenkinsToolEditorHandle } from './jenkinsToolEditor'
 import KubernetesToolEditor, { KubernetesToolEditorHandle } from './kubernetesToolEditor';
 import ActiveDirectoryToolEditor, { ActiveDirectoryToolEditorHandle } from './activeDirectoryToolEditor';
 import MlopsToolEditor, { MlopsToolEditorHandle } from './mlopsToolEditor';
+import { ToolCredentialPicker } from './toolCredentialPicker';
+import {
+  accountPicker,
+  kwargSlotPlan,
+  kwargValueHidden,
+  sealKwargList,
+  type AccountSlot,
+} from '@/app/opspilot/utils/toolCredentialSlots';
+
+function KwargValueField({
+  name,
+  fieldKey,
+  restField,
+}: {
+  name: number;
+  fieldKey?: number;
+  restField: Record<string, unknown>;
+}) {
+  const { t } = useTranslation();
+  const form = Form.useFormInstance();
+  const kwargs = (Form.useWatch('kwargs', form) || []) as Array<{
+    key?: string;
+    type?: string;
+    isRequired?: boolean;
+    credential_source?: string;
+    credential_id?: string;
+    credential_name?: string;
+  }>;
+  const fieldType = kwargs[name]?.type;
+  const fieldLabel = kwargs[name]?.key || '';
+  const isRequired = Boolean(kwargs[name]?.isRequired);
+  const hidden = kwargValueHidden(kwargs, name);
+  const slot = kwargSlotPlan(kwargs)[name];
+  const source = kwargs[name]?.credential_source === 'vault' ? 'vault' : 'manual';
+
+  const choose = (choice: AccountSlot) => {
+    form.setFieldValue(['kwargs', name, 'credential_source'], choice.source);
+    form.setFieldValue(['kwargs', name, 'credential_id'], choice.source === 'vault' ? choice.credentialId : undefined);
+    form.setFieldValue(['kwargs', name, 'credential_name'], choice.source === 'vault' ? choice.credentialName : undefined);
+    if (choice.source === 'vault' && slot) {
+      slot.secretIndexes.forEach((index) => form.setFieldValue(['kwargs', index, 'value'], ''));
+    }
+  };
+
+  if (hidden && !slot) return null;
+
+  const control = (() => {
+    switch (fieldType) {
+      case 'text':
+        return <Input />;
+      case 'textarea':
+        return <TextArea rows={4} />;
+      case 'password':
+        return <EditablePasswordField />;
+      case 'number':
+        return <InputNumber style={{ width: '100%' }} />;
+      case 'checkbox':
+        return <Switch />;
+      default:
+        return <Input />;
+    }
+  })();
+
+  return (
+    <div className="space-y-3">
+      {slot ? (
+        <ToolCredentialPicker
+          picker={slot.picker}
+          source={source}
+          credentialId={String(kwargs[name]?.credential_id || '')}
+          credentialName={String(kwargs[name]?.credential_name || '')}
+          onChoice={choose}
+          label={fieldLabel}
+        />
+      ) : null}
+      {hidden ? null : (
+        <Form.Item
+          {...restField}
+          name={[name, 'value']}
+          fieldKey={[fieldKey ?? '', 'value']}
+          label={slot ? undefined : fieldLabel}
+          rules={[{ required: isRequired, message: `${t('common.inputMsg')}${fieldLabel}` }]}
+          valuePropName={fieldType === 'checkbox' ? 'checked' : 'value'}
+        >
+          {control}
+        </Form.Item>
+      )}
+    </div>
+  );
+}
 
 // ── tool type guards ──────────────────────────────────────────────────────────
 const REDIS_TOOL_NAME = 'redis';
@@ -37,7 +127,7 @@ const ES_TOOL_NAME = 'elasticsearch';
 const JENKINS_TOOL_NAME = 'jenkins';
 const AD_TOOL_NAME = 'activedirectory';
 const MLOPS_TOOL_NAME = 'mlops';
-const KUBERNETES_TOOL_NAMES = new Set(['kubernetes', 'kubernetes_data_collection']);
+const KUBERNETES_TOOL_NAMES = new Set(['kubernetes']);
 
 const isRedisTool = (tool?: SelectTool | null) => (tool?.rawName || tool?.name) === REDIS_TOOL_NAME;
 const isMysqlTool = (tool?: SelectTool | null) => (tool?.rawName || tool?.name) === MYSQL_TOOL_NAME;
@@ -52,6 +142,7 @@ const isKubernetesTool = (tool?: SelectTool | null) => {
   const toolName = tool?.rawName || tool?.name;
   return toolName ? KUBERNETES_TOOL_NAMES.has(toolName) : false;
 };
+const isSshTool = (tool?: SelectTool | null) => (tool?.rawName || tool?.name) === 'ssh';
 const isDbTool = (tool?: SelectTool | null) =>
   isRedisTool(tool) || isMysqlTool(tool) || isOracleTool(tool) || isMssqlTool(tool) ||
   isPostgresTool(tool) || isEsTool(tool) || isJenkinsTool(tool) || isKubernetesTool(tool) ||
@@ -60,14 +151,20 @@ const isDbTool = (tool?: SelectTool | null) =>
 /** 连接类工具自带配置表单；其余工具只有声明了 kwargs 才需要打开配置。 */
 export const toolHasConfigurableFields = (tool?: SelectTool | null) => {
   if (!tool || isMonitorToolConfig(tool)) return false;
-  if (isMlopsTool(tool) || isDbTool(tool)) return true;
-  return (tool.kwargs || []).some((item) => Boolean(String(item?.key || '').trim()));
+  if (isSshTool(tool) || isMlopsTool(tool) || isDbTool(tool)) return true;
+  const kwargs = Array.isArray(tool.kwargs) ? tool.kwargs : [];
+  return kwargs.some((item) => Boolean(String(item?.key || '').trim()));
 };
 
-const isSameToolVariant = (tool?: SelectTool | null, defaultTool?: SelectTool | null) => {
-  if (!tool || !defaultTool) return false;
-  return (tool.rawName || tool.name) === (defaultTool.rawName || defaultTool.name);
-};
+type CatalogTool = SelectTool & { id: number; rawName: string };
+
+function matchCatalogTool(binding: SelectTool, catalog: CatalogTool[]) {
+  const name = binding.rawName || binding.name;
+  const sameId = catalog.find(tool => tool.id === binding.id);
+  if (sameId && (sameId.rawName === name || sameId.name === name)) return sameId;
+  // Built-in names are portable across installations. External MCP bindings require their original identity.
+  if (binding.isBuildIn !== false) return catalog.find(tool => tool.isBuildIn && tool.rawName === name);
+}
 
 // ── component ─────────────────────────────────────────────────────────────────
 interface ToolSelectorProps {
@@ -81,11 +178,25 @@ const ToolSelector: React.FC<ToolSelectorProps> = ({ defaultTools, onChange }) =
   const [loading, setLoading] = useState<boolean>(false);
   const [modalVisible, setModalVisible] = useState(false);
   const [pickerKind, setPickerKind] = useState<'tool' | 'mcp'>('tool');
-  const [tools, setTools] = useState<SelectTool[]>([]);
-  const [selectedTools, setSelectedTools] = useState<SelectTool[]>([]);
+  const [tools, setTools] = useState<CatalogTool[]>([]);
   const [editModalVisible, setEditModalVisible] = useState(false);
-  const [editingTool, setEditingTool] = useState<SelectTool | null>(null);
+  const [editingBinding, setEditingBinding] = useState<SelectTool | null>(null);
+  const selections = useMemo(() => defaultTools.map(binding => {
+    const catalog = matchCatalogTool(binding, tools);
+    const display = catalog ? {
+      ...catalog,
+      kwargs: binding.kwargs?.length ? binding.kwargs : catalog.kwargs,
+      ...(binding.credential_source ? {
+        credential_source: binding.credential_source,
+        credential_id: binding.credential_id,
+        credential_name: binding.credential_name,
+      } : {}),
+    } : binding;
+    return { binding, catalog, display };
+  }), [defaultTools, tools]);
+  const editingTool = selections.find(item => item.binding === editingBinding)?.display;
   const [form] = Form.useForm();
+  const [sshSlot, setSshSlot] = useState({ source: 'manual', credentialId: '', credentialName: '' });
 
   // refs to each DB editor's imperative save handle
   const redisRef = useRef<RedisToolEditorHandle>(null);
@@ -99,86 +210,30 @@ const ToolSelector: React.FC<ToolSelectorProps> = ({ defaultTools, onChange }) =
   const adRef = useRef<ActiveDirectoryToolEditorHandle>(null);
   const mlopsRef = useRef<MlopsToolEditorHandle>(null);
 
-  const commitSelectedTools = (nextTools: SelectTool[]) => {
-    const normalizedTools = normalizeMonitorToolConfigs(nextTools);
-    setSelectedTools(normalizedTools);
-    onChange(normalizedTools);
-  };
-
   useEffect(() => {
-    fetchData();
+    let active = true;
+    setLoading(true);
+    fetchSkillTools().then(data => {
+      if (active) setTools(data.map(tool => ({
+        id: tool.id,
+        name: tool.display_name || tool.name,
+        rawName: tool.name,
+        icon: tool.icon || 'gongjuji',
+        description: tool.description_tr || tool.description || '',
+        isBuildIn: tool.is_build_in !== false,
+        systemTags: tool.system_tags || [],
+        userTags: tool.user_tags || [],
+        kwargs: (tool.params?.kwargs || []).filter(kwarg => kwarg.key),
+      })));
+    }).catch(error => {
+      console.error(t('common.fetchFailed'), error);
+    }).finally(() => {
+      if (active) setLoading(false);
+    });
+    return () => { active = false; };
   }, []);
 
-  const fetchData = async () => {
-    setLoading(true);
-    try {
-      const data = await fetchSkillTools();
-      const normalizedDefaultTools = normalizeMonitorToolConfigs(defaultTools);
-      const defaultToolMap = new Map(normalizedDefaultTools.map((tool) => [tool.id, tool]));
-      const defaultRedisTool = normalizedDefaultTools.find((tool) => isRedisTool(tool));
-      const defaultMysqlTool = normalizedDefaultTools.find((tool) => isMysqlTool(tool));
-      const defaultOracleTool = normalizedDefaultTools.find((tool) => isOracleTool(tool));
-      const defaultMssqlTool = normalizedDefaultTools.find((tool) => isMssqlTool(tool));
-      const defaultPostgresTool = normalizedDefaultTools.find((tool) => isPostgresTool(tool));
-      const defaultEsTool = normalizedDefaultTools.find((tool) => isEsTool(tool));
-      const defaultJenkinsTool = normalizedDefaultTools.find((tool) => isJenkinsTool(tool));
-      const defaultKubernetesTool = normalizedDefaultTools.find((tool) => isKubernetesTool(tool));
-      const defaultAdTool = normalizedDefaultTools.find((tool) => isActiveDirectoryTool(tool));
-      const fetchedTools = data.map((tool) => {
-        const defaultTool = defaultToolMap.get(tool.id);
-        const kwargs = (tool.params.kwargs || [])
-          .filter((kwarg) => kwarg.key)
-          .map((kwarg) => ({
-            ...kwarg,
-            value: (defaultTool?.kwargs ?? []).find((dk) => dk.key === kwarg.key)?.value ?? kwarg.value,
-          }));
-        return normalizeMonitorToolConfig({
-          id: tool.id,
-          name: tool.display_name || tool.name,
-          rawName: tool.name,
-          icon: tool.icon || 'gongjuji',
-          description: tool.description_tr || tool.description || '',
-          isBuildIn: tool.is_build_in !== false,
-          systemTags: tool.system_tags || [],
-          userTags: tool.user_tags || [],
-          kwargs,
-        });
-      });
-      setTools(fetchedTools);
-
-      const initialSelectedTools = fetchedTools
-        .filter((tool) => defaultToolMap.has(tool.id)
-          || (isRedisTool(tool) && !!defaultRedisTool)
-          || (isMysqlTool(tool) && !!defaultMysqlTool)
-          || (isOracleTool(tool) && !!defaultOracleTool)
-          || (isMssqlTool(tool) && !!defaultMssqlTool)
-          || (isPostgresTool(tool) && !!defaultPostgresTool)
-          || (isEsTool(tool) && !!defaultEsTool)
-          || (isJenkinsTool(tool) && !!defaultJenkinsTool)
-          || (isKubernetesTool(tool) && !!defaultKubernetesTool && isSameToolVariant(tool, defaultKubernetesTool))
-          || (isActiveDirectoryTool(tool) && !!defaultAdTool))
-        .map((tool) => {
-          const matchedDefaultTool = defaultToolMap.get(tool.id)
-            || (isRedisTool(tool) ? defaultRedisTool : undefined)
-            || (isMysqlTool(tool) ? defaultMysqlTool : undefined)
-            || (isOracleTool(tool) ? defaultOracleTool : undefined)
-            || (isMssqlTool(tool) ? defaultMssqlTool : undefined)
-            || (isPostgresTool(tool) ? defaultPostgresTool : undefined)
-            || (isEsTool(tool) ? defaultEsTool : undefined)
-            || (isJenkinsTool(tool) ? defaultJenkinsTool : undefined)
-            || (isKubernetesTool(tool) && isSameToolVariant(tool, defaultKubernetesTool) ? defaultKubernetesTool : undefined)
-            || (isActiveDirectoryTool(tool) ? defaultAdTool : undefined);
-          if (!matchedDefaultTool) return tool;
-          return { ...tool, kwargs: matchedDefaultTool.kwargs?.length ? matchedDefaultTool.kwargs : tool.kwargs };
-        });
-      commitSelectedTools(initialSelectedTools);
-    } catch (error) {
-      console.error(t('common.fetchFailed'), error);
-    } finally {
-      setLoading(false);
-    }
-  };
-
+  const commitSelectedTools = (next: SelectTool[]) => onChange(normalizeMonitorToolConfigs(next));
   const isMcpTool = (tool?: SelectTool | null) => tool?.isBuildIn === false;
 
   const openModal = (kind: 'tool' | 'mcp') => {
@@ -188,55 +243,72 @@ const ToolSelector: React.FC<ToolSelectorProps> = ({ defaultTools, onChange }) =
 
   const handleModalConfirm = (selectedIds: number[]) => {
     const pickingMcp = pickerKind === 'mcp';
-    const kept = selectedTools.filter((tool) => isMcpTool(tool) !== pickingMcp);
-    const picked = tools
-      .filter((tool) => selectedIds.includes(tool.id) && isMcpTool(tool) === pickingMcp)
-      .map((tool) => selectedTools.find((selected) => selected.id === tool.id) ?? tool);
-    commitSelectedTools([...kept, ...picked]);
+    const kept = selections.filter(({ catalog }) =>
+      !catalog || isMcpTool(catalog) !== pickingMcp || selectedIds.includes(catalog.id)
+    );
+    const alreadySelected = new Set(kept.map(({ catalog, binding }) => catalog?.id ?? binding.id));
+    const added = tools.filter(tool => isMcpTool(tool) === pickingMcp && selectedIds.includes(tool.id) && !alreadySelected.has(tool.id));
+    if (kept.length !== selections.length || added.length) {
+      commitSelectedTools([...kept.map(item => item.binding), ...added]);
+    }
     setModalVisible(false);
   };
 
   const handleModalCancel = () => setModalVisible(false);
 
-  const removeSelectedTool = (toolId: number) => {
-    const updatedSelectedTools = selectedTools.filter((tool) => tool.id !== toolId);
-    commitSelectedTools(updatedSelectedTools);
-  };
-
-  const openEditModal = (tool: SelectTool) => {
-    const normalizedTool = normalizeMonitorToolConfig(tool);
-    setEditingTool(normalizedTool);
+  const openEditModal = (binding: SelectTool, display: SelectTool) => {
+    const normalizedTool = normalizeMonitorToolConfig(display);
+    setEditingBinding(binding);
     if (isMonitorToolConfig(normalizedTool)) {
       form.setFieldsValue({ kwargs: [] });
     } else if (!isDbTool(normalizedTool)) {
       form.setFieldsValue({
-        kwargs: normalizedTool.kwargs?.map((item) => ({ key: item.key, value: item.value, type: item.type, isRequired: item.isRequired })) || [],
+        kwargs: normalizedTool.kwargs?.map((item) => ({
+          key: item.key,
+          value: item.value,
+          type: item.type,
+          isRequired: item.isRequired,
+          credential_source: item.credential_source,
+          credential_id: item.credential_id,
+          credential_name: item.credential_name,
+        })) || [],
+        ssh_credential_source: normalizedTool.credential_source === 'vault' ? 'vault' : 'manual',
+        ssh_credential_id: normalizedTool.credential_id || '',
+        ssh_credential_name: normalizedTool.credential_name || '',
+      });
+      setSshSlot({
+        source: normalizedTool.credential_source === 'vault' ? 'vault' : 'manual',
+        credentialId: normalizedTool.credential_id || '',
+        credentialName: normalizedTool.credential_name || '',
       });
     }
     setEditModalVisible(true);
   };
 
-  /** Called by each DB editor via onSave callback — updates selectedTools and closes modal */
-  const handleDbToolSaved = (kwargs: ToolVariable[]) => {
+  const saveToolConfig = (kwargs: ToolVariable[]) => {
     if (editingTool) {
-      const updatedTool = { ...editingTool, kwargs };
-      const updatedSelectedTools = selectedTools.map((tool) => (tool.id === editingTool.id ? updatedTool : tool));
-      commitSelectedTools(updatedSelectedTools);
+      const next: SelectTool = { ...editingTool, kwargs };
+      if (isSshTool(editingTool)) {
+        const credentialId = String(form.getFieldValue('ssh_credential_id') || '');
+        if (form.getFieldValue('ssh_credential_source') === 'vault' && credentialId) {
+          next.credential_source = 'vault';
+          next.credential_id = credentialId;
+          next.credential_name = String(form.getFieldValue('ssh_credential_name') || '');
+        } else {
+          delete next.credential_source;
+          delete next.credential_id;
+          delete next.credential_name;
+        }
+      }
+      commitSelectedTools(defaultTools.map(tool => tool === editingBinding ? next : tool));
     }
     setEditModalVisible(false);
-    setEditingTool(null);
+    setEditingBinding(null);
   };
 
   const handleEditModalOk = () => {
     if (isMonitorToolConfig(editingTool)) {
-      if (editingTool) {
-        const updatedSelectedTools = selectedTools.map((tool) => (
-          tool.id === editingTool.id ? normalizeMonitorToolConfig(editingTool) : tool
-        ));
-        commitSelectedTools(updatedSelectedTools);
-      }
-      setEditModalVisible(false);
-      setEditingTool(null);
+      saveToolConfig([]);
       return;
     }
 
@@ -253,25 +325,19 @@ const ToolSelector: React.FC<ToolSelectorProps> = ({ defaultTools, onChange }) =
     if (isMlopsTool(editingTool)) { mlopsRef.current?.save(); return; }
 
     // Generic form-based tool
-    form.validateFields().then((values) => {
-      if (editingTool) {
-        const updatedTool = { ...editingTool, kwargs: values.kwargs };
-        const updatedSelectedTools = selectedTools.map((tool) => (tool.id === editingTool.id ? updatedTool : tool));
-        commitSelectedTools(updatedSelectedTools);
-      }
-      setEditModalVisible(false);
-      setEditingTool(null);
+    form.validateFields().then(() => {
+      saveToolConfig(sealKwargList(form.getFieldValue('kwargs') || []));
     });
   };
 
   const handleEditModalCancel = () => {
     setEditModalVisible(false);
-    setEditingTool(null);
+    setEditingBinding(null);
   };
 
   const renderToolGroup = (kind: 'tool' | 'mcp') => {
     const mcp = kind === 'mcp';
-    const groupTools = selectedTools.filter((tool) => isMcpTool(tool) === mcp);
+    const groupTools = selections.filter(({ display }) => isMcpTool(display) === mcp);
     return (
       <div className={mcp ? 'mt-4 border-t border-[var(--color-border-1)] pt-4' : undefined}>
         <div className="mb-1 flex items-center justify-between gap-2">
@@ -298,9 +364,9 @@ const ToolSelector: React.FC<ToolSelectorProps> = ({ defaultTools, onChange }) =
           </div>
         ) : (
           <div className="grid grid-cols-1 gap-2 pt-1">
-            {groupTools.map((tool) => (
+            {groupTools.map(({ binding, catalog, display: tool }) => (
               <div
-                key={tool.id}
+                key={JSON.stringify([binding.id, binding.rawName || binding.name])}
                 className="flex flex-col rounded-lg p-2.5 transition-all bg-[var(--color-fill-1)]/70 hover:bg-[var(--color-fill-2)]"
               >
                 <div className="flex w-full items-center justify-between">
@@ -311,6 +377,11 @@ const ToolSelector: React.FC<ToolSelectorProps> = ({ defaultTools, onChange }) =
                     <span className="truncate text-xs font-medium text-[var(--color-text-1)]" title={tool.name}>
                       {tool.name}
                     </span>
+                    {!loading && !catalog && (
+                      <span className="text-xs text-[var(--color-text-3)]">
+                        {t('skill.toolOutsideCatalog', '当前目录不可见')}
+                      </span>
+                    )}
                   </div>
                   <div className="ml-2 flex shrink-0 items-center gap-1">
                     {toolHasConfigurableFields(tool) && (
@@ -318,15 +389,16 @@ const ToolSelector: React.FC<ToolSelectorProps> = ({ defaultTools, onChange }) =
                         type="link"
                         size="small"
                         className="h-6 px-1 text-[11px]"
-                        onClick={() => openEditModal(tool)}
+                        aria-label={t('skill.configureTool')}
+                        onClick={() => openEditModal(binding, tool)}
                       >
                         <EditOutlined className="text-xs" />
-                        <span className="ml-0.5">{t('skill.configureTool')}</span>
                       </Button>
                     )}
                     <DeleteOutlined
                       className="cursor-pointer p-1 text-xs text-[var(--color-text-4)] transition-colors hover:text-red-500"
-                      onClick={() => removeSelectedTool(tool.id)}
+                      aria-label={t('common.delete', '删除') + ' ' + tool.name}
+                      onClick={() => commitSelectedTools(defaultTools.filter(item => item !== binding))}
                     />
                   </div>
                 </div>
@@ -339,7 +411,8 @@ const ToolSelector: React.FC<ToolSelectorProps> = ({ defaultTools, onChange }) =
   };
 
   const pickerMcp = pickerKind === 'mcp';
-  const pickerTools = tools.filter((tool) => isMcpTool(tool) === pickerMcp);
+  const unavailableIds = new Set(selections.filter(item => !item.catalog).map(item => item.binding.id));
+  const pickerTools = tools.filter(tool => isMcpTool(tool) === pickerMcp && !unavailableIds.has(tool.id));
 
   return (
     <div>
@@ -355,7 +428,7 @@ const ToolSelector: React.FC<ToolSelectorProps> = ({ defaultTools, onChange }) =
         options={pickerTools}
         isNeedGuide={false}
         showToolDetail={true}
-        selectedOptions={selectedTools.filter((tool) => isMcpTool(tool) === pickerMcp).map((tool) => tool.id)}
+        selectedOptions={selections.flatMap(({ catalog }) => catalog && isMcpTool(catalog) === pickerMcp ? [catalog.id] : [])}
         onOk={handleModalConfirm}
         onCancel={handleModalCancel}
       />
@@ -378,71 +451,60 @@ const ToolSelector: React.FC<ToolSelectorProps> = ({ defaultTools, onChange }) =
               description={t('tool.monitor.callerIdentityDescription')}
             />
           ) : isRedisTool(editingTool) ? (
-            <RedisToolEditor ref={redisRef} initialKwargs={editingTool?.kwargs ?? []} onSave={handleDbToolSaved} />
+            <RedisToolEditor ref={redisRef} initialKwargs={editingTool?.kwargs ?? []} onSave={saveToolConfig} />
           ) : isMysqlTool(editingTool) ? (
-            <MysqlToolEditor ref={mysqlRef} initialKwargs={editingTool?.kwargs ?? []} onSave={handleDbToolSaved} />
+            <MysqlToolEditor ref={mysqlRef} initialKwargs={editingTool?.kwargs ?? []} onSave={saveToolConfig} />
           ) : isOracleTool(editingTool) ? (
-            <OracleToolEditor ref={oracleRef} initialKwargs={editingTool?.kwargs ?? []} onSave={handleDbToolSaved} />
+            <OracleToolEditor ref={oracleRef} initialKwargs={editingTool?.kwargs ?? []} onSave={saveToolConfig} />
           ) : isMssqlTool(editingTool) ? (
-            <MssqlToolEditor ref={mssqlRef} initialKwargs={editingTool?.kwargs ?? []} onSave={handleDbToolSaved} />
+            <MssqlToolEditor ref={mssqlRef} initialKwargs={editingTool?.kwargs ?? []} onSave={saveToolConfig} />
           ) : isPostgresTool(editingTool) ? (
-            <PostgresToolEditor ref={postgresRef} initialKwargs={editingTool?.kwargs ?? []} onSave={handleDbToolSaved} />
+            <PostgresToolEditor ref={postgresRef} initialKwargs={editingTool?.kwargs ?? []} onSave={saveToolConfig} />
           ) : isEsTool(editingTool) ? (
-            <ElasticsearchToolEditor ref={esRef} initialKwargs={editingTool?.kwargs ?? []} onSave={handleDbToolSaved} />
+            <ElasticsearchToolEditor ref={esRef} initialKwargs={editingTool?.kwargs ?? []} onSave={saveToolConfig} />
           ) : isJenkinsTool(editingTool) ? (
-            <JenkinsToolEditor ref={jenkinsRef} initialKwargs={editingTool?.kwargs ?? []} onSave={handleDbToolSaved} />
+            <JenkinsToolEditor ref={jenkinsRef} initialKwargs={editingTool?.kwargs ?? []} onSave={saveToolConfig} />
           ) : isKubernetesTool(editingTool) ? (
-            <KubernetesToolEditor ref={kubernetesRef} initialKwargs={editingTool?.kwargs ?? []} onSave={handleDbToolSaved} />
+            <KubernetesToolEditor ref={kubernetesRef} initialKwargs={editingTool?.kwargs ?? []} onSave={saveToolConfig} />
           ) : isActiveDirectoryTool(editingTool) ? (
-            <ActiveDirectoryToolEditor ref={adRef} initialKwargs={editingTool?.kwargs ?? []} onSave={handleDbToolSaved} />
+            <ActiveDirectoryToolEditor ref={adRef} initialKwargs={editingTool?.kwargs ?? []} onSave={saveToolConfig} />
           ) : isMlopsTool(editingTool) ? (
-            <MlopsToolEditor ref={mlopsRef} initialKwargs={editingTool?.kwargs ?? []} onSave={handleDbToolSaved} />
+            <MlopsToolEditor ref={mlopsRef} initialKwargs={editingTool?.kwargs ?? []} onSave={saveToolConfig} />
           ) : (
-            <Form.List name="kwargs">
-              {(fields) => (
-                <>
-                  {fields.length === 0 && (
-                    <CompactEmptyState description={t('common.noData')} />
-                  )}
-                  {fields.map(({ key, name, fieldKey, ...restField }) => {
-                    const fieldType = form.getFieldValue(['kwargs', name, 'type']);
-                    const fieldLabel = form.getFieldValue(['kwargs', name, 'key']);
-                    const isRequired = form.getFieldValue(['kwargs', name, 'isRequired']);
-
-                    const renderInput = () => {
-                      switch (fieldType) {
-                        case 'text':
-                          return <Input />;
-                        case 'textarea':
-                          return <TextArea rows={4} />;
-                        case 'password':
-                          return <EditablePasswordField />;
-                        case 'number':
-                          return <InputNumber style={{ width: '100%' }} />;
-                        case 'checkbox':
-                          return <Switch />;
-                        default:
-                          return <Input />;
-                      }
-                    };
-
-                    return (
-                      <Form.Item
-                        key={key}
-                        {...restField}
-                        name={[name, 'value']}
-                        fieldKey={[fieldKey ?? '', 'value']}
-                        label={fieldLabel}
-                        rules={[{ required: isRequired, message: `${t('common.inputMsg')}${fieldLabel}` }]}
-                        valuePropName={fieldType === 'checkbox' ? 'checked' : 'value'}
-                      >
-                        {renderInput()}
-                      </Form.Item>
-                    );
-                  })}
-                </>
-              )}
-            </Form.List>
+            <>
+              {isSshTool(editingTool) ? (
+                <ToolCredentialPicker
+                  picker={accountPicker('ssh')}
+                source={sshSlot.source === 'vault' ? 'vault' : 'manual'}
+                credentialId={sshSlot.credentialId}
+                credentialName={sshSlot.credentialName}
+                onChoice={(choice) => {
+                  setSshSlot({
+                    source: choice.source,
+                    credentialId: choice.credentialId,
+                    credentialName: choice.credentialName,
+                  });
+                  form.setFieldsValue({
+                    ssh_credential_source: choice.source,
+                    ssh_credential_id: choice.credentialId,
+                    ssh_credential_name: choice.credentialName,
+                  });
+                }}
+                />
+              ) : null}
+              <Form.List name="kwargs">
+                {(fields) => (
+                  <>
+                    {fields.length === 0 && !isSshTool(editingTool) && (
+                      <CompactEmptyState description={t('common.noData')} />
+                    )}
+                    {fields.map(({ key, name, fieldKey, ...restField }) => (
+                      <KwargValueField key={key} name={name} fieldKey={fieldKey} restField={restField} />
+                    ))}
+                  </>
+                )}
+              </Form.List>
+            </>
           )}
         </Form>
       </OperateModal>
