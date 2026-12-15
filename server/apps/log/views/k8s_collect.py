@@ -3,9 +3,11 @@ from rest_framework.decorators import action
 
 from apps.core.utils.k8s_daemonset_tolerations import TOLERATIONS_UNSET, extract_request_tolerations
 from apps.core.utils.web_utils import WebUtils
+from apps.log.operation_log import log_log
 from apps.log.services.k8s_collect import K8sLogCollectService
 from apps.log.views.collect_config import CollectInstanceViewSet
 from apps.rpc.node_mgmt import NodeMgmt
+from apps.system_mgmt.models.operation_log import OperationLog
 
 
 class K8sCollectViewSet(viewsets.ViewSet):
@@ -47,6 +49,16 @@ class K8sCollectViewSet(viewsets.ViewSet):
         if error_response:
             return error_response
         data = K8sLogCollectService.create_k8s_collect_instance({**request.data, "organizations": organizations})
+        instance_id = data.get("instance_id") or data.get("id") if isinstance(data, dict) else ""
+        log_log(
+            request,
+            OperationLog.ACTION_CREATE,
+            "新建日志 Kubernetes 采集实例",
+            target_type="collect_instance",
+            target_id=instance_id or "",
+            target_name=request.data.get("name") or "",
+            detail={"instance_id": instance_id, "collect_type_id": request.data.get("collect_type_id")},
+        )
         return WebUtils.response_success(data)
 
     @action(methods=["post"], detail=False, url_path="generate_install_command")
@@ -61,6 +73,18 @@ class K8sCollectViewSet(viewsets.ViewSet):
             instances[0].id,
             request.data.get("cloud_region_id"),
             request.data.get("image_registry_prefix"),
+        )
+        log_log(
+            request,
+            OperationLog.ACTION_EXECUTE,
+            "生成日志采集安装命令",
+            target_type="collect_instance",
+            target_id=instances[0].id,
+            detail={
+                "instance_id": instances[0].id,
+                "cloud_region_id": request.data.get("cloud_region_id"),
+                "tolerations_updated": requested is not TOLERATIONS_UNSET,
+            },
         )
         return WebUtils.response_success(command)
 
@@ -90,6 +114,14 @@ class K8sCollectViewSet(viewsets.ViewSet):
             instances[0].id,
             cloud_region_id,
             request.data.get("image_registry_prefix"),
+        )
+        log_log(
+            request,
+            OperationLog.ACTION_UPDATE,
+            "保存日志 Kubernetes 采集范围",
+            target_type="collect_instance",
+            target_id=instances[0].id,
+            detail={"instance_id": instances[0].id, "cloud_region_id": cloud_region_id},
         )
         return WebUtils.response_success({**setting, "command": command})
 

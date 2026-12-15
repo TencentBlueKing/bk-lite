@@ -7,10 +7,12 @@ from apps.core.utils.team_utils import get_current_team
 from apps.core.utils.web_utils import WebUtils
 from apps.log.filters.log_group import SearchConditionFilter
 from apps.log.models.log_group import SearchCondition
+from apps.log.operation_log import log_log
 from apps.log.serializers.log_group import SearchConditionSerializer
 from apps.log.serializers.search import LogFieldValuesSerializer, LogHitsSerializer, LogSearchSerializer, LogTopStatsSerializer
 from apps.log.services.access_scope import LogAccessScopeService
 from apps.log.services.search import SearchService, respond_log_scan
+from apps.system_mgmt.models.operation_log import OperationLog
 from config.drf.renderers import CustomRenderer, EventStreamRenderer
 
 
@@ -229,7 +231,15 @@ class SearchConditionViewSet(ModelViewSet):
         serializer.validated_data["organization"] = int(current_team)
 
         search_condition = serializer.save()
-
+        log_log(
+            request,
+            OperationLog.ACTION_CREATE,
+            "新增搜索条件",
+            target_type="search_condition",
+            target_id=search_condition.id,
+            target_name=search_condition.name,
+            detail={"id": search_condition.id},
+        )
         return WebUtils.response_success(
             {
                 "id": search_condition.id,
@@ -280,7 +290,15 @@ class SearchConditionViewSet(ModelViewSet):
         serializer.validated_data["updated_by"] = request.user.username
 
         search_condition = serializer.save()
-
+        log_log(
+            request,
+            OperationLog.ACTION_UPDATE,
+            "编辑搜索条件",
+            target_type="search_condition",
+            target_id=search_condition.id,
+            target_name=search_condition.name,
+            detail={"id": search_condition.id},
+        )
         return WebUtils.response_success(
             {
                 "id": search_condition.id,
@@ -302,6 +320,15 @@ class SearchConditionViewSet(ModelViewSet):
 
         instance = self.get_object()
         search_condition_name = instance.name
+        search_condition_id = instance.id
         instance.delete()
-
+        log_log(
+            request,
+            OperationLog.ACTION_DELETE,
+            "删除搜索条件",
+            target_type="search_condition",
+            target_id=search_condition_id,
+            target_name=search_condition_name,
+            detail={"id": search_condition_id},
+        )
         return WebUtils.response_success({"message": f"搜索条件 '{search_condition_name}' 删除成功"})
