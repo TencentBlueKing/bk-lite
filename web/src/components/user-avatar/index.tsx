@@ -10,7 +10,7 @@ interface UserAvatarProps {
   userId?: string | number;
   avatarUrl?: string;
   className?: string;
-  /** 表格人员头像固定 22px，此参数只保留给已有调用。 */
+  /** 表格人员头像固定 20px，此参数只保留给已有调用。 */
   size?: 'small' | 'default';
   /** 名称本身可点时使用，例如用户名打开详情。头像不响应这次点击。 */
   onNameClick?: () => void;

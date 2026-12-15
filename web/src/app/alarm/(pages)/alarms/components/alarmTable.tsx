@@ -138,7 +138,7 @@ const AlarmTable: React.FC<AlarmTableProps> = ({
       title: t('alarms.alertContent'),
       dataIndex: 'content',
       key: 'content',
-      width: 250,
+      width: 310,
       onCell: (record) => getAlarmDetailTriggerCellProps(record, 'content', onOpenDetail),
       render: (content: unknown) => {
         const text = typeof content === 'string' && content.trim() ? content : '--';
@@ -183,7 +183,7 @@ const AlarmTable: React.FC<AlarmTableProps> = ({
       title: t('alarms.duration'),
       dataIndex: 'duration',
       key: 'duration',
-      width: 170,
+      width: 140,
     },
     {
       title: t('alarmCommon.operator'),

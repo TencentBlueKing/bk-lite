@@ -32,12 +32,12 @@ export const createAntdTheme = (
       cellFontSize: 14,
       cellFontSizeMD: 14,
       cellFontSizeSM: 13,
-      // 行框 22px。单元格 small、middle 上下 6，large 上下 10。表头另加 1px，见 globals.css。
-      cellPaddingBlockSM: 6,
+      // 行框 20px，行内控件 24px。small 上下 3，行 31；middle 上下 5，行 35；large 上下 9，行 43。
+      cellPaddingBlockSM: 3,
       cellPaddingInlineSM: 8,
-      cellPaddingBlockMD: 6,
+      cellPaddingBlockMD: 5,
       cellPaddingInlineMD: 8,
-      cellPaddingBlock: 10,
+      cellPaddingBlock: 9,
       cellPaddingInline: 12,
       headerBg: tokens.fillSubtle,
       headerColor: mode === 'dark' ? 'rgba(255,255,255, 0.5)' : '#667085',
