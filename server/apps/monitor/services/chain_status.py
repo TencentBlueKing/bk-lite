@@ -13,6 +13,7 @@ from apps.monitor.models.monitor_policy import PolicyGroupMembership
 from apps.monitor.services.collection_query import _configured_plugin_ids, _plugins_by_object, _report_maps
 from apps.monitor.services.generic_query import GenericQueryError
 from apps.monitor.services.generic_query_limits import INSTANCE_LIST_MAX
+from apps.monitor.services.vault_credential.errors import CLEARED_SYNC_ERRORS
 from apps.monitor.utils.instance import list_reporting_status
 from apps.node_mgmt.models.sidecar import ChildConfig, CollectorConfiguration, Node, NodeCollectorConfiguration
 from apps.node_mgmt.services.node_status_filter import ACTIVE_WINDOW_SECONDS, COLLECTOR_STATUS_NORMAL, apply_display_collector_status
@@ -31,6 +32,13 @@ COLLECTOR_STATUS_LABELS = {
     10: "安装中",
     11: "未启动",
     12: "安装失败",
+}
+# 口令已从节点配置清掉的三种。下发失败仍留着旧口令，不在这里停。
+_CREDENTIAL_STOP_ORDER = ("forbidden", "disabled", "not_found")
+_CREDENTIAL_BLOCKER = {
+    "forbidden": ("collector_credential_forbidden", "没有凭据权限"),
+    "disabled": ("collector_credential_disabled", "凭据已停用"),
+    "not_found": ("collector_credential_not_found", "凭据找不到"),
 }
 
 
@@ -63,6 +71,7 @@ def load_chain_statuses(instances, *, vm_seconds=PAGE_VM_SECONDS):
             "missing": instance.id in config_facts["missing"],
             "node_lost": instance.id in config_facts["node_lost"],
             "abnormal_label": config_facts["abnormal"].get(instance.id),
+            "credential_code": config_facts["credential"].get(instance.id, ""),
             "vm_available": metrics["available"],
             "report_status": metric.get("report_status"),
             "collect_status": metric.get("collect_status"),
@@ -90,6 +99,10 @@ def decide_blocker(facts):
         return _blocker("collector_node_lost", "collector", "停在 采集器 · 节点失联")
     if facts["has_config"] and facts["abnormal_label"]:
         return _blocker("collector_abnormal", "collector", f"停在 采集器 · {facts['abnormal_label']}")
+    credential = credential_stop(facts.get("credential_code"))
+    if facts["has_config"] and credential:
+        blocker_code, label = credential
+        return _blocker(blocker_code, "collector", f"停在 采集器 · {label}")
     if not facts["vm_available"]:
         return None
     if facts["report_status"] == "normal" and facts["collect_status"] == "lost":
@@ -100,6 +113,11 @@ def decide_blocker(facts):
         label = "未入组 · 加入失败" if facts["membership_state"] == PolicyGroupMembership.STATE_FAILED else "未入组"
         return _blocker("not_in_group", "scan", label)
     return _blocker("ok", "ok", "采集正常")
+
+
+def credential_stop(code):
+    """口令已清掉时返回 (blocker code, 短结论)。下发失败和空码返回 None。"""
+    return _CREDENTIAL_BLOCKER.get(code or "")
 
 
 def _blocker(code, hop, label):
@@ -159,9 +177,11 @@ def _config_facts(instance_ids):
     missing = set()
     node_ids_by_instance = defaultdict(set)
     configured = set()
+    credential = {}
     child_ids = []
     parent_ids = []
     for config in configs:
+        _remember_credential(credential, config)
         configured.add(config.monitor_instance_id)
         if config.executor_node_removed:
             removed.add(config.monitor_instance_id)
@@ -226,8 +246,18 @@ def _config_facts(instance_ids):
         "missing": missing,
         "node_lost": node_lost,
         "abnormal": abnormal,
+        "credential": credential,
         "node_ids": {instance_id: sorted(node_ids) for instance_id, node_ids in node_ids_by_instance.items() if instance_id not in missing},
     }
+
+
+def _remember_credential(credential, config):
+    code = config.vault_sync_error or ""
+    if code not in CLEARED_SYNC_ERRORS or code not in _CREDENTIAL_BLOCKER:
+        return
+    current = credential.get(config.monitor_instance_id)
+    if current is None or _CREDENTIAL_STOP_ORDER.index(code) < _CREDENTIAL_STOP_ORDER.index(current):
+        credential[config.monitor_instance_id] = code
 
 
 def _node_alive(node, now):

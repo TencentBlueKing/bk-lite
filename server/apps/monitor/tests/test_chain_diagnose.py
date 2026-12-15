@@ -188,7 +188,9 @@ def test_identity_mismatch_beats_an_empty_plugin_and_uses_agent_id(monkeypatch):
     hop = hops["data"]
 
     assert hop["state"] == "stop"
-    assert hop["summary"] == "身份不一致：节点上报的是 ('10.9.9.9',)，本实例是 ('10.0.0.8',)"
+    assert hop["summary"] == "身份不一致：节点上报的标识和本实例「10.0.0.8」对不上"
+    assert "('10.0.0.8',)" not in hop["summary"]
+    assert "('10.9.9.9',)" not in hop["summary"]
     assert hops["scan"]["state"] == "unchecked"
     assert hops["notice"]["state"] == "unchecked"
     assert hop["advice_kind"] == "action"
@@ -197,6 +199,33 @@ def test_identity_mismatch_beats_an_empty_plugin_and_uses_agent_id(monkeypatch):
     assert hop["advice_links"][0]["instance_id"] == instance.id
     assert seen
     assert all('agent_id="10.1.1.8-7"' in query and query.startswith("count by (instance_id) (") for query in seen)
+
+
+def test_identity_mismatch_uses_instance_names_not_storage_ids():
+    from apps.monitor.services.chain_diagnose import _identity_mismatch_summary
+
+    monitor_object = _object(name="NameHost")
+    own = _instance(monitor_object, "本机")
+    reported = MonitorInstance.objects.create(
+        id="('MjI3NzI3N2E0Y2Zh',)",
+        name="fusion-collector",
+        monitor_object=monitor_object,
+    )
+    summary = _identity_mismatch_summary(own, ["MjI3NzI3N2E0Y2Zh", reported.id])
+    assert summary == "身份不一致：节点上报的是 fusion-collector，本实例是 本机"
+    assert "MjI3NzI3N2E0Y2Zh" not in summary
+    assert reported.id not in summary
+
+    blank = MonitorInstance.objects.create(id="('blank',)", name="('blank',)", monitor_object=monitor_object)
+    hidden = _identity_mismatch_summary(blank, ["not-a-known-instance"])
+    assert hidden == "身份不一致：节点上报的标识和本实例对不上"
+    assert "not-a-known-instance" not in hidden
+    assert "('blank',)" not in hidden
+
+    host = MonitorInstance.objects.create(id="('10.0.0.8',)", name="主机A", monitor_object=monitor_object)
+    MonitorInstance.objects.create(id="('10.0.0.8', 'eth0')", name="网卡A", monitor_object=monitor_object)
+    mixed = _identity_mismatch_summary(own, ["10.0.0.8", host.id, "('10.0.0.8', 'eth0')"])
+    assert mixed == "身份不一致：节点上报的是 主机A、网卡A，本实例是 本机"
 
 
 def test_identity_found_on_the_node_is_not_reported_as_missing_data(monkeypatch):
@@ -393,6 +422,7 @@ def test_scan_and_notice_hops_follow_the_latest_records(monkeypatch):
         monitor_instance_name=instance.name,
         status="new",
         level="warning",
+        content="磁盘空间不足",
         notice_state="all_failed",
         notice_logs=[{"channel_id": wecom.id, "channel_name": "企业微信", "success": False, "error": "invalid"}],
     )
@@ -407,6 +437,8 @@ def test_scan_and_notice_hops_follow_the_latest_records(monkeypatch):
     assert "组规则：被锁跳过，已连续跳过 2 轮" in hops["scan"]["summary"]
     assert hops["notice"]["state"] == "warn"
     assert hops["notice"]["evidence"]["alerts"][0]["notice_result"]["failed_channels"] == ["企业微信"]
+    assert hops["notice"]["evidence"]["alerts"][0]["title"] == "磁盘空间不足"
+    assert str(instance.id) not in hops["notice"]["evidence"]["alerts"][0]["title"]
 
     MonitorAlert.objects.filter(monitor_instance_id=instance.id).delete()
     quiet = {hop["key"]: hop for hop in chain_payload(instance, diagnose=True)["hops"]}
@@ -639,6 +671,10 @@ def test_access_and_collector_stops_carry_one_next_step(monkeypatch):
         (base(abnormal={"inst": "安装中"}), "collector", "wait", ["等安装完成后再看"]),
         (base(abnormal={"inst": "未知的"}), "collector", "check", ["刷新节点状态", "仍是未知就看采集器日志"]),
         (base(abnormal={"inst": "其他"}), "collector", "action", ["到节点管理查看该采集器状态"]),
+        (base(credential={"inst": "forbidden"}), "collector", "action", ["重新绑定凭据并下发"]),
+        (base(credential={"inst": "disabled"}), "collector", "action", ["重新绑定凭据并下发"]),
+        (base(credential={"inst": "not_found"}), "collector", "action", ["重新绑定凭据并下发"]),
+        (base(abnormal={"inst": "停止"}, credential={"inst": "disabled"}), "collector", "action", ["到节点管理启动 Telegraf"]),
     ]
     for facts, key, kind, items in cases:
         install(facts)
@@ -655,11 +691,21 @@ def test_access_and_collector_stops_carry_one_next_step(monkeypatch):
             assert kinds == ["asset_reassign"]
             assert hop["advice_links"][0]["instance_id"] == "inst"
             assert "url" not in hop["advice_links"][0]
-        elif facts["missing"]:
-            assert kinds == ["asset_config"]
-            assert hop["advice_links"][0]["instance_id"] == "inst"
+        elif facts["missing"] or (facts.get("credential") or {}).get("inst"):
+            if facts["abnormal"]:
+                assert kinds == []
+            else:
+                assert kinds == ["asset_config"]
+                assert hop["advice_links"][0]["instance_id"] == "inst"
+                if (facts.get("credential") or {}).get("inst") == "disabled":
+                    assert hop["summary"] == "停在 采集器 · 凭据已停用"
         else:
             assert kinds == []
+
+    install(base(credential={"inst": "apply_failed"}))
+    access, collector, stopped = _access_hops(instance)
+    assert stopped is False
+    assert collector["summary"] == "节点在线，Telegraf 正常"
 
     install(base())
     access, collector, stopped = _access_hops(instance)

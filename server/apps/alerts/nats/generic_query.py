@@ -148,6 +148,9 @@ def _run_center(
     order_dir,
     page,
     page_size,
+    title,
+    resource_name,
+    content,
 ):
     return _ok(
         run_alert_center_query(
@@ -164,6 +167,9 @@ def _run_center(
             order_dir=order_dir,
             page=page,
             page_size=page_size,
+            title=title,
+            resource_name=resource_name,
+            content=content,
         )
     )
 
@@ -183,6 +189,9 @@ def query_alert_center(
     order_dir=None,
     page=None,
     page_size=None,
+    title=None,
+    resource_name=None,
+    content=None,
     user_info=None,
     **kwargs,
 ):
@@ -205,6 +214,9 @@ def query_alert_center(
         order_dir=order_dir,
         page=page,
         page_size=page_size,
+        title=title,
+        resource_name=resource_name,
+        content=content,
     )
 
 
@@ -223,6 +235,9 @@ def query_alert_center_counts(
     order_dir=None,
     page=None,
     page_size=None,
+    title=None,
+    resource_name=None,
+    content=None,
     user_info=None,
     **kwargs,
 ):
@@ -249,6 +264,9 @@ def query_alert_center_counts(
         order_dir=None,
         page=None,
         page_size=None,
+        title=title,
+        resource_name=resource_name,
+        content=content,
     )
     return _ok([payload["data"]])
 
@@ -268,6 +286,9 @@ def query_alert_center_distribution(
     order_dir=None,
     page=None,
     page_size=None,
+    title=None,
+    resource_name=None,
+    content=None,
     user_info=None,
     **kwargs,
 ):
@@ -290,6 +311,9 @@ def query_alert_center_distribution(
         order_dir=order_dir,
         page=page,
         page_size=page_size,
+        title=title,
+        resource_name=resource_name,
+        content=content,
     )
 
 

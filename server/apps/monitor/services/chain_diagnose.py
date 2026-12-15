@@ -12,7 +12,7 @@ from django.utils import timezone
 
 from apps.core.logger import monitor_logger as logger
 from apps.monitor.filters.monitor_policy import policy_instance_id_candidates
-from apps.monitor.models.monitor_object import MonitorInstanceOrganization
+from apps.monitor.models.monitor_object import MonitorInstance, MonitorInstanceOrganization
 from apps.monitor.models.monitor_policy import MonitorAlert, MonitorPolicy
 from apps.monitor.models.plugin import MonitorPlugin
 from apps.monitor.services.chain_status import (
@@ -22,6 +22,7 @@ from apps.monitor.services.chain_status import (
     _metric_facts,
     _node_alive,
     _telegraf_abnormal_code,
+    credential_stop,
     load_chain_statuses,
 )
 from apps.monitor.services.notice_state import NEXT_CHECK_ALERT_CENTER, NEXT_CHECK_CHANNEL, notice_result_for_alert
@@ -239,6 +240,20 @@ def _access_hops(instance):
             ),
             True,
         )
+    credential = credential_stop((facts.get("credential") or {}).get(instance.id))
+    if credential:
+        label = credential[1]
+        return (
+            _hop("access", "pass", "配置已在节点上"),
+            _hop(
+                "collector",
+                "stop",
+                f"停在 采集器 · {label}",
+                advice=("action", "重新绑定凭据并下发"),
+                links=[_link(instance, kind="asset_config")],
+            ),
+            True,
+        )
     return (
         _hop("access", "pass", "配置已在节点上"),
         _hop("collector", "pass", "节点在线，Telegraf 正常"),
@@ -360,7 +375,7 @@ def _identity_hop(instance, nodes):
             _hop(
                 "data",
                 "stop",
-                f"身份不一致：节点上报的是 {'、'.join(shown)}，本实例是 {instance.id}",
+                _identity_mismatch_summary(instance, shown),
                 advice=("action", "把采集配置里的实例标识改成和上报一致"),
                 evidence={"reported_instance_ids": shown},
                 links=[_link(instance, kind="asset_config")],
@@ -441,7 +456,14 @@ def _notice_hop(instance):
     results = []
     for alert in alerts:
         result = notice_result_for_alert(alert, include_channels=True)
-        results.append({"alert_id": alert.id, "notice_state": result["state"], "notice_result": result})
+        results.append(
+            {
+                "alert_id": alert.id,
+                "title": _alert_title(alert),
+                "notice_state": result["state"],
+                "notice_result": result,
+            }
+        )
     active = {item["notice_state"] for item in results} - {"disabled"}
     if not active:
         state = "na"
@@ -488,6 +510,70 @@ def _identity_aliases(instance_id):
         if value not in (None, ""):
             aliases.add(str(value))
     return aliases
+
+
+def _visible_name(name, raw_id=""):
+    text = str(name or "").strip()
+    raw = str(raw_id or "").strip()
+    if not text or text == raw:
+        return ""
+    return text
+
+
+def _storage_candidates(value):
+    """按精确程度排列：原文、解析后的存储键、第一段拼成的存储键。"""
+    text = str(value)
+    parsed = parse_instance_id(text)
+    ordered = []
+    for item in (text, str(parsed)):
+        if item not in ordered:
+            ordered.append(item)
+    if parsed and parsed[0] not in (None, ""):
+        parent = str((parsed[0],))
+        if parent not in ordered:
+            ordered.append(parent)
+    return ordered
+
+
+def _reported_instance_names(reported_ids):
+    candidates = []
+    for item in reported_ids:
+        for key in _storage_candidates(item):
+            if key not in candidates:
+                candidates.append(key)
+    rows = {inst.id: _visible_name(inst.name, inst.id) for inst in MonitorInstance.objects.filter(id__in=candidates).only("id", "name")}
+    names = []
+    for item in reported_ids:
+        name = ""
+        for key in _storage_candidates(item):
+            visible = rows.get(key) or ""
+            if visible:
+                name = visible
+                break
+        if name and name not in names:
+            names.append(name)
+        if len(names) == MAX_REPORTED_IDS:
+            break
+    return names
+
+
+def _identity_mismatch_summary(instance, reported_ids):
+    reported_names = _reported_instance_names(reported_ids)
+    own = _visible_name(getattr(instance, "name", ""), getattr(instance, "id", ""))
+    if reported_names and own:
+        return f"身份不一致：节点上报的是 {'、'.join(reported_names)}，本实例是 {own}"
+    if reported_names:
+        return f"身份不一致：节点上报的是 {'、'.join(reported_names)}，不是本实例"
+    if own:
+        return f"身份不一致：节点上报的标识和本实例「{own}」对不上"
+    return "身份不一致：节点上报的标识和本实例对不上"
+
+
+def _alert_title(alert):
+    content = " ".join(str(getattr(alert, "content", "") or "").split())
+    if content:
+        return content[:80]
+    return _visible_name(getattr(alert, "monitor_instance_name", ""), getattr(alert, "monitor_instance_id", ""))
 
 
 def _instance_ids_from_payload(payload):

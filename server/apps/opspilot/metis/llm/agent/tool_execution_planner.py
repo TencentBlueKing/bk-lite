@@ -172,9 +172,18 @@ _MONITOR_CATALOG_HINT = (
 )
 
 
+_POLICY_ADMIN_HINT = (
+    "修改监控策略时：先 monitor_list_condition_metrics，并查看 monitor_list_policy_groups 或 monitor_list_standalone_policies。"
+    "策略组规则用 update_group_rule 等组动作，单策略用 create_standalone、update_standalone、delete_standalone。"
+    "组内规则不要走单策略接口。告警条件只能用已有指标，不要写查询语句。"
+    "保存前先 monitor_preview_policy_change，再规划 request_user_choice（question_type=confirm）。"
+    "用户确认后才能 monitor_apply_policy_change，action、payload、confirm_token 必须与预览一致。未确认不要说已经保存。"
+)
+
+
 def _monitor_catalog_hint(unattended: bool) -> str:
     if not unattended:
-        return _MONITOR_CATALOG_HINT
+        return _MONITOR_CATALOG_HINT + _POLICY_ADMIN_HINT
     return (
         _MONITOR_CATALOG_HINT.replace(
             "用户只给名称、未说明是主机/Pod/中间件时：先 monitor_list_objects，再规划 request_user_choice；",
