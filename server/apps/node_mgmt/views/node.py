@@ -21,6 +21,7 @@ from apps.node_mgmt.models.action import CollectorActionTaskNode
 from apps.node_mgmt.models.cloud_region import CloudRegion
 from apps.node_mgmt.models.installer import NodeCollectorInstallStatus
 from apps.node_mgmt.models.sidecar import Collector, CollectorDispatchHold, Node, NodeOrganization
+from apps.node_mgmt.operation_log import batch_summary, log_node
 from apps.node_mgmt.serializers.node import (
     BatchBindingNodeConfigurationSerializer,
     BatchOperateNodeCollectorSerializer,
@@ -60,6 +61,7 @@ from apps.node_mgmt.utils.permission import (
     get_node_permission,
 )
 from apps.node_mgmt.utils.task_result_schema import normalize_task_result_for_read, project_task_status_from_summary
+from apps.system_mgmt.models.operation_log import OperationLog
 from config.drf.pagination import CustomPageNumberPagination
 
 
@@ -487,7 +489,18 @@ class NodeViewSet(mixins.DestroyModelMixin, GenericViewSet):
             log_collection_exit_failure(instance.id, "apply", exc)
         actor_scope = build_module_push_actor_scope(request)
         ModulePushService.best_effort_unlink_cmdb(instance, actor_scope=actor_scope)
+        node_id = instance.id
+        node_name = instance.name
         self.perform_destroy(instance)
+        log_node(
+            request,
+            OperationLog.ACTION_DELETE,
+            "删除节点",
+            target_type="node",
+            target_id=node_id,
+            target_name=node_name,
+            detail={"node_id": node_id},
+        )
         return WebUtils.response_success()
 
     @action(methods=["patch"], detail=True, url_path="update")
@@ -519,6 +532,15 @@ class NodeViewSet(mixins.DestroyModelMixin, GenericViewSet):
         if name is not None or organizations is not None:
             sync_node_properties_to_sidecar.delay(node_id=node.id, name=name, organizations=organizations)
 
+        log_node(
+            request,
+            OperationLog.ACTION_UPDATE,
+            "编辑节点",
+            target_type="node",
+            target_id=node.id,
+            target_name=node.name,
+            detail={"node_id": node.id},
+        )
         return WebUtils.response_success()
 
     @action(methods=["get"], detail=True, url_path="probe_log")
@@ -562,6 +584,13 @@ class NodeViewSet(mixins.DestroyModelMixin, GenericViewSet):
             NodeOrganization.objects.bulk_create(
                 [NodeOrganization(node=node, organization=organization_id) for node in nodes for organization_id in organizations]
             )
+            log_node(
+                request,
+                OperationLog.ACTION_UPDATE,
+                batch_summary("批量修改节点组织", len(nodes)),
+                target_type="node",
+                detail={"node_ids": [str(node.id) for node in nodes], "total": len(nodes)},
+            )
 
             def enqueue_sidecar_sync():
                 sync_nodes_organizations_to_sidecar.delay(
@@ -591,6 +620,15 @@ class NodeViewSet(mixins.DestroyModelMixin, GenericViewSet):
             nodes[0].id,
             targets=targets,
             actor_scope=actor_scope,
+        )
+        log_node(
+            request,
+            OperationLog.ACTION_EXECUTE,
+            "下发节点模块",
+            target_type="node",
+            target_id=nodes[0].id,
+            target_name=nodes[0].name,
+            detail={"node_id": nodes[0].id, "targets": list(targets)},
         )
         return WebUtils.response_success(
             {
@@ -665,6 +703,18 @@ class NodeViewSet(mixins.DestroyModelMixin, GenericViewSet):
         result, message = NodeService.batch_binding_node_configuration(node_ids, collector_configuration_id)
 
         if result:
+            log_node(
+                request,
+                OperationLog.ACTION_EXECUTE,
+                "绑定采集配置",
+                target_type="collector_configuration",
+                target_id=collector_configuration_id if len(node_ids) == 1 else "",
+                detail={
+                    "collector_configuration_id": collector_configuration_id,
+                    "node_ids": [str(item) for item in node_ids],
+                    "total": len(node_ids),
+                },
+            )
             return WebUtils.response_success(message)
         else:
             return WebUtils.response_error(error_message=message)
@@ -688,7 +738,20 @@ class NodeViewSet(mixins.DestroyModelMixin, GenericViewSet):
             domain=getattr(request.user, "domain", "domain.com"),
             updated_by_domain=getattr(request.user, "domain", "domain.com"),
         )
-
+        log_node(
+            request,
+            OperationLog.ACTION_EXECUTE,
+            "操作采集器",
+            target_type="collector_task",
+            target_id="" if len(node_ids) != 1 else task_id,
+            detail={
+                "task_id": task_id,
+                "collector_id": collector_id,
+                "operation": operation,
+                "node_ids": [str(item) for item in node_ids],
+                "total": len(node_ids),
+            },
+        )
         return WebUtils.response_success(dict(task_id=task_id))
 
     @action(
