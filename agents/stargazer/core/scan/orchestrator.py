@@ -7,6 +7,7 @@ from core.collection.enums import WorkloadClass
 from core.logger import logger, safe_exception_info
 from core.scan.events import scan_done_event, scan_event
 from core.scan.ips import expand_scan_hosts
+from core.scan.process_list import ScanNodeLookupError, load_agent_nodes
 from core.scan.process_match import match_process_fingerprints
 from core.scan.tcp_probe import probe_tcp
 
@@ -85,12 +86,17 @@ class ScanOrchestrator:
         self._list_processes = list_processes
         self._collect_plugin = collect_plugin
         self._login_hosts = login_hosts
+        self._login_nodes: dict[str, Mapping[str, Any]] = {}
 
     async def run(self, request: ScanDiscoverRequest) -> dict[str, Any]:
         status = "success"
         error_code = ""
         try:
             return await self._run_stages(request)
+        except ScanNodeLookupError:
+            status = "failed"
+            error_code = "node_lookup_failed"
+            raise
         except Exception:
             status = "failed"
             error_code = "scan_failed"
@@ -159,7 +165,7 @@ class ScanOrchestrator:
                 if host in listed_hosts:
                     return host
                 listed_hosts.add(host)
-                command_lines = await _maybe_await(self._list_processes(host))
+                command_lines = await self._list_host_processes(host)
                 if command_lines:
                     logged_in_hosts.add(host)
                 matches = match_process_fingerprints(command_lines or [], request.process_fingerprints)
@@ -235,13 +241,20 @@ class ScanOrchestrator:
 
         return {"hosts": hosts, "hits": hits, "workload_class": request.workload_class}
 
+    async def _list_host_processes(self, host: str) -> list[str]:
+        node = self._login_nodes.get(host)
+        if node is None:
+            return await _maybe_await(self._list_processes(host))
+        return await _maybe_await(self._list_processes(host, node))
+
     async def _resolve_login_hosts(self, hosts: Sequence[str], host_login: Mapping[str, Any] | None) -> list[str]:
+        self._login_nodes = {}
         if self._login_hosts is not None:
             resolved = await _maybe_await(self._login_hosts(hosts))
             return [str(host).strip() for host in (resolved or []) if str(host).strip()]
-        from core.scan.process_list import login_capable_hosts
-
-        return await login_capable_hosts(hosts, host_login)
+        nodes = await load_agent_nodes(hosts, host_login)
+        self._login_nodes = nodes
+        return list(nodes)
 
 
 def _skip_set(skip_hosts) -> set[str]:
