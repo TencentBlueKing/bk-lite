@@ -1405,6 +1405,7 @@ export default function ApplicationResourceOverview({
                           centerId={topology.center.id}
                           nodeMovable={false}
                           minimap={{ width: 160, height: 96 }}
+                          disableMinimap={topology.nodes.length > 150}
                           fitViewKey={`app-topology-${graphData.nodes.length}-${graphData.edges.length}-${laneWidth}`}
                           fitViewOptions={{ padding: 48, maxScale: 1, minScale: 0.5, align: 'start' }}
                           onGraphReady={setGraphInstance}

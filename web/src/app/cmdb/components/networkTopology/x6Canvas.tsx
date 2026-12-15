@@ -69,6 +69,8 @@ interface NetworkTopologyX6CanvasProps {
     height: number;
     style?: React.CSSProperties;
   };
+  /** 大图时可关闭小地图，避免整图缩略复制带来的重绘开销 */
+  disableMinimap?: boolean;
   fitViewOptions?: FitViewOptions;
   fitViewKey?: string | number;
   toolbar?: NetworkTopologyToolbarConfig;
@@ -856,6 +858,7 @@ const NetworkTopologyX6Canvas: React.FC<NetworkTopologyX6CanvasProps> = ({
     height: 120,
     style: NETWORK_TOPO_VISUAL.minimap,
   },
+  disableMinimap = false,
   ...loaderProps
 }) => {
   const internalGraphRef = useRef<Graph | null>(null);
@@ -1019,11 +1022,13 @@ const NetworkTopologyX6Canvas: React.FC<NetworkTopologyX6CanvasProps> = ({
             thickness: NETWORK_TOPO_VISUAL.grid.thickness,
           }}
         />
-        <Minimap
-          width={minimap.width}
-          height={minimap.height}
-          style={minimap.style || NETWORK_TOPO_VISUAL.minimap}
-        />
+        {!disableMinimap && (
+          <Minimap
+            width={minimap.width}
+            height={minimap.height}
+            style={minimap.style || NETWORK_TOPO_VISUAL.minimap}
+          />
+        )}
         <GraphLoader
           data={data}
           minimap={minimap}
