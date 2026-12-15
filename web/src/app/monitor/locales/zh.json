@@ -1621,7 +1621,12 @@
       "clearQuery": "清空查询",
       "batchSelect": "批量选择",
       "batchSelectTitle": "批量选择资产",
-      "batchSelectKeyword": "搜索名称或实例 ID"
+      "batchSelectKeyword": "搜索名称或实例 ID",
+      "batchSelectPageSelected": "已选择本页 {count} 个。",
+      "batchSelectAllResults": "全选全部 {count} 个搜索结果",
+      "batchSelectOverLimit": "命中 {hitCount} 个，全选后共 {total} 个，超过单次查询上限 {limit}，请缩小关键词",
+      "batchSelectAllResultsSelected": "已选择全部 {count} 个搜索结果。",
+      "batchSelectClearResults": "取消选择这些结果"
     },
     "monitorObject": "对象",
     "object": {

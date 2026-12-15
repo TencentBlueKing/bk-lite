@@ -185,6 +185,32 @@ describe('搜索页资产批量选择', () => {
     expect(screen.getByText('coredns-bbb')).toBeTruthy();
   });
 
+  it('弹框展示实例名称，不展示存储 ID', async () => {
+    const user = userEvent.setup();
+    installPodApi([
+      {
+        instance_id: "('MTVmOTFiYTM5ODZk',)",
+        instance_name: '10.10.41.149',
+        instance_id_values: ['MTVmOTFiYTM5ODZk'],
+      },
+      {
+        instance_id: "('bk-lite-737-cluster', 'orders-7f9')",
+        instance_name: 'orders-7f9',
+        instance_id_values: ['bk-lite-737-cluster', 'orders-7f9'],
+      },
+    ]);
+    const { container } = render(<QueryPanel onSearch={vi.fn()} />);
+    const dialog = await openBatchDialog(user, container);
+
+    expect(within(dialog).getByText('10.10.41.149')).toBeTruthy();
+    expect(within(dialog).getByText('orders-7f9')).toBeTruthy();
+    expect(within(dialog).queryByText("('MTVmOTFiYTM5ODZk',)")).toBeNull();
+    expect(
+      within(dialog).queryByText("('bk-lite-737-cluster', 'orders-7f9')")
+    ).toBeNull();
+    expect(within(dialog).queryByText('monitor.instance')).toBeNull();
+  });
+
   it('打开弹框带入已选，确认替换该组资产，取消不改', async () => {
     const user = userEvent.setup();
     installPodApi(segmentPods);
@@ -291,5 +317,344 @@ describe('搜索页资产批量选择', () => {
     const secondGroup = await screen.findByRole('dialog');
     expectChecked(rowCheckbox(secondGroup, 'nginx-7db6d8ff4-zzzzz'), true);
     expectChecked(rowCheckbox(secondGroup, 'coredns-7db6d8ff4-abcde'), false);
+  });
+});
+
+function headerCheckbox(dialog: HTMLElement) {
+  const box = dialog.querySelector('thead .ant-checkbox-input');
+  if (!(box instanceof HTMLInputElement)) {
+    throw new Error('missing header checkbox');
+  }
+  return box;
+}
+
+function selectedCount(dialog: HTMLElement) {
+  const match = dialog.textContent?.match(
+    /common\.checked\s+(\d+)\s+common\.items/
+  );
+  if (!match) {
+    throw new Error('missing selected count');
+  }
+  return Number(match[1]);
+}
+
+function keywordInput(dialog: HTMLElement) {
+  return within(dialog).getByRole('textbox', {
+    name: 'monitor.search.batchSelectKeyword',
+  }) as HTMLInputElement;
+}
+
+async function openBatchDialog(
+  user: ReturnType<typeof userEvent.setup>,
+  container: HTMLElement,
+  groupIndex = 0
+) {
+  await chooseObject(user, container, groupIndex);
+  await waitFor(() => expect(monitorApi.getInstanceList).toHaveBeenCalled());
+  if (groupIndex > 0) {
+    await waitFor(() => {
+      expect((batchButtons()[groupIndex] as HTMLButtonElement).disabled).toBe(
+        false
+      );
+    });
+  }
+  await user.click(batchButtons()[groupIndex]);
+  return screen.findByRole('dialog');
+}
+
+async function selectCurrentPage(user: ReturnType<typeof userEvent.setup>, dialog: HTMLElement) {
+  await user.click(headerCheckbox(dialog));
+}
+
+const pageHostHits = Array.from({ length: 22 }, (_, index) => ({
+  instance_id: `host-${index}`,
+  instance_name: `web-${index}`,
+  instance_id_values: [`web-${index}`],
+}));
+const keptHost = {
+  instance_id: 'host-kept',
+  instance_name: 'db-kept',
+  instance_id_values: ['db-kept'],
+};
+
+const pagePodHits = Array.from({ length: 22 }, (_, index) => ({
+  instance_id: `inst-${index}`,
+  instance_name: `pod-${index}`,
+  instance_id_values: ['cluster-1', 'checkout-app', `pod-${index}`],
+}));
+const keptPod = {
+  instance_id: 'inst-kept',
+  instance_name: 'redis-kept',
+  instance_id_values: ['cluster-1', 'other-app', 'redis-kept'],
+};
+
+describe('批量选择全选搜索结果', () => {
+  it('无关键词时表头只选当前页，没有全选入口', async () => {
+    const user = userEvent.setup();
+    const instances = Array.from({ length: 21 }, (_, index) => ({
+      instance_id: `host-${index}`,
+      instance_name: `name-${index}`,
+      instance_id_values: [`name-${index}`],
+    }));
+    installPodApi(instances);
+    const { container } = render(<QueryPanel onSearch={vi.fn()} />);
+    const dialog = await openBatchDialog(user, container);
+
+    expect(
+      within(dialog).queryByText('monitor.search.batchSelectAllResults')
+    ).toBeNull();
+    expect(
+      within(dialog).queryByText('monitor.search.batchSelectOverLimit')
+    ).toBeNull();
+    expect(selectedCount(dialog)).toBe(0);
+
+    await selectCurrentPage(user, dialog);
+    expectChecked(rowCheckbox(dialog, 'name-0'), true);
+    expect(selectedCount(dialog)).toBe(20);
+    expect(
+      within(dialog).queryByRole('button', {
+        name: 'monitor.search.batchSelectAllResults',
+      })
+    ).toBeNull();
+    expect(within(dialog).queryByRole('alert')).toBeNull();
+
+    await user.click(within(dialog).getByTitle('2'));
+    expectChecked(rowCheckbox(dialog, 'name-20'), false);
+    expect(keywordInput(dialog).value).toBe('');
+  });
+
+  it.each([
+    {
+      shape: '主机',
+      instances: [keptHost, ...pageHostHits],
+      keyword: 'web',
+      keptLabel: 'db-kept',
+      firstHit: 'web-0',
+      laterHit: 'web-20',
+    },
+    {
+      shape: 'Pod',
+      instances: [keptPod, ...pagePodHits],
+      keyword: 'checkout-app',
+      keptLabel: 'redis-kept',
+      firstHit: 'pod-0',
+      laterHit: 'pod-20',
+    },
+  ])(
+    '$shape：选满本页后可全选命中，取消只去掉命中',
+    async ({ instances, keyword, keptLabel, firstHit, laterHit }) => {
+      const user = userEvent.setup();
+      installPodApi(instances);
+      const { container } = render(<QueryPanel onSearch={vi.fn()} />);
+
+      await chooseObject(user, container);
+      await waitFor(() => expect(monitorApi.getInstanceList).toHaveBeenCalled());
+      await user.click(instanceSearchInput(container));
+      await user.click(await screen.findByText(keptLabel));
+      await user.keyboard('{Escape}');
+      await user.click(batchButtons()[0]);
+      const dialog = await screen.findByRole('dialog');
+      expectChecked(rowCheckbox(dialog, keptLabel), true);
+
+      const keywordBox = keywordInput(dialog);
+      await user.type(keywordBox, keyword);
+      expect(within(dialog).queryByText(keptLabel)).toBeNull();
+      await selectCurrentPage(user, dialog);
+      expect(
+        within(dialog).getByRole('button', {
+          name: 'monitor.search.batchSelectAllResults',
+        })
+      ).toBeTruthy();
+      expect(
+        within(dialog).getByText('monitor.search.batchSelectPageSelected')
+      ).toBeTruthy();
+
+      await user.click(
+        within(dialog).getByRole('button', {
+          name: 'monitor.search.batchSelectAllResults',
+        })
+      );
+      expect(keywordBox.value).toBe(keyword);
+      expect(selectedCount(dialog)).toBe(23);
+      expect(
+        within(dialog).getByText('monitor.search.batchSelectAllResultsSelected')
+      ).toBeTruthy();
+      await user.click(within(dialog).getByTitle('2'));
+      expectChecked(rowCheckbox(dialog, laterHit), true);
+      expect(keywordBox.value).toBe(keyword);
+
+      await user.click(
+        within(dialog).getByRole('button', {
+          name: 'monitor.search.batchSelectClearResults',
+        })
+      );
+      expect(keywordBox.value).toBe(keyword);
+      expect(selectedCount(dialog)).toBe(1);
+      expectChecked(rowCheckbox(dialog, laterHit), false);
+      await user.clear(keywordBox);
+      expectChecked(rowCheckbox(dialog, keptLabel), true);
+      expectChecked(rowCheckbox(dialog, firstHit), false);
+    }
+  );
+
+  it('并入后超过 2000 时只说明原因，不提供全选', async () => {
+    const user = userEvent.setup();
+    const instances = Array.from({ length: 2001 }, (_, index) => ({
+      instance_id: `inst-${index}`,
+      instance_name: `batch-${index}`,
+      instance_id_values: [`batch-${index}`],
+    }));
+    installPodApi(instances);
+    const { container } = render(<QueryPanel onSearch={vi.fn()} />);
+    const dialog = await openBatchDialog(user, container);
+    const keywordBox = keywordInput(dialog);
+    await user.type(keywordBox, 'batch');
+    await selectCurrentPage(user, dialog);
+
+    expect(
+      within(dialog).getByText('monitor.search.batchSelectOverLimit')
+    ).toBeTruthy();
+    expect(
+      within(dialog).queryByRole('button', {
+        name: 'monitor.search.batchSelectAllResults',
+      })
+    ).toBeNull();
+    expect(selectedCount(dialog)).toBe(20);
+    expect(keywordBox.value).toBe('batch');
+    await user.click(within(dialog).getByTitle('2'));
+    expectChecked(rowCheckbox(dialog, 'batch-20'), false);
+    expect(keywordBox.value).toBe('batch');
+  });
+
+  it('确定只替换当前组，底部取消不写回', async () => {
+    const user = userEvent.setup();
+    installPodApi([keptPod, ...pagePodHits]);
+    const { container } = render(<QueryPanel onSearch={vi.fn()} />);
+
+    await chooseObject(user, container);
+    await waitFor(() => expect(monitorApi.getInstanceList).toHaveBeenCalled());
+    await user.click(instanceSearchInput(container));
+    await user.click(await screen.findByText('redis-kept'));
+    await user.keyboard('{Escape}');
+    await user.click(screen.getByRole('button', { name: /monitor\.search\.addQuery/ }));
+
+    await chooseObject(user, container, 1);
+    await waitFor(() => {
+      expect((batchButtons()[1] as HTMLButtonElement).disabled).toBe(false);
+    });
+
+    await user.click(batchButtons()[0]);
+    const cancelled = await screen.findByRole('dialog');
+    await user.type(keywordInput(cancelled), 'checkout-app');
+    await selectCurrentPage(user, cancelled);
+    await user.click(
+      within(cancelled).getByRole('button', {
+        name: 'monitor.search.batchSelectAllResults',
+      })
+    );
+    await user.click(
+      within(cancelled).getByRole('button', { name: 'common.cancel' })
+    );
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+    await user.click(batchButtons()[0]);
+    const reopened = await screen.findByRole('dialog');
+    expectChecked(rowCheckbox(reopened, 'redis-kept'), true);
+    expectChecked(rowCheckbox(reopened, 'pod-0'), false);
+    await user.type(keywordInput(reopened), 'checkout-app');
+    await selectCurrentPage(user, reopened);
+    await user.click(
+      within(reopened).getByRole('button', {
+        name: 'monitor.search.batchSelectAllResults',
+      })
+    );
+    await user.click(
+      within(reopened).getByRole('button', { name: 'common.confirm' })
+    );
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+    await user.click(batchButtons()[0]);
+    const confirmed = await screen.findByRole('dialog');
+    expectChecked(rowCheckbox(confirmed, 'redis-kept'), true);
+    await user.type(keywordInput(confirmed), 'checkout-app');
+    await user.click(within(confirmed).getByTitle('2'));
+    expectChecked(rowCheckbox(confirmed, 'pod-20'), true);
+    await user.click(
+      within(confirmed).getByRole('button', { name: 'common.cancel' })
+    );
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+    await user.click(batchButtons()[1]);
+    const secondGroup = await screen.findByRole('dialog');
+    expectChecked(rowCheckbox(secondGroup, 'redis-kept'), false);
+    expectChecked(rowCheckbox(secondGroup, 'pod-0'), false);
+  }, 15000);
+
+  it('已选 25 个实例时条件值最多请求前 20 个', async () => {
+    const user = userEvent.setup();
+    const instances = Array.from({ length: 25 }, (_, index) => ({
+      instance_id: `inst-${index}`,
+      instance_name: `pod-${index}`,
+      instance_id_values: ['shared-app', `pod-${index}`],
+    }));
+    installPodApi(instances);
+    monitorApi.getMetricsGroup.mockResolvedValue({
+      count: 1,
+      items: [{ id: 7, name: 'basic', display_name: 'Basic' }],
+    });
+    monitorApi.getMonitorMetrics.mockResolvedValue({
+      count: 1,
+      items: [
+        {
+          id: 501,
+          metric_group: 7,
+          name: 'cpu_usage',
+          display_name: 'CPU',
+          dimensions: ['mode'],
+          unit: '%',
+        },
+      ],
+    });
+    viewApi.getMetricsInstanceQuery.mockResolvedValue({ data: { result: [] } });
+    const { container } = render(<QueryPanel onSearch={vi.fn()} />);
+    const dialog = await openBatchDialog(user, container);
+    await user.type(keywordInput(dialog), 'shared-app');
+    await selectCurrentPage(user, dialog);
+    await user.click(
+      within(dialog).getByRole('button', {
+        name: 'monitor.search.batchSelectAllResults',
+      })
+    );
+    await user.click(within(dialog).getByRole('button', { name: 'common.confirm' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+    const metricSelect = selectsByLabel(container, 'monitor.metric')[0];
+    await user.click(metricSelect.querySelector('.ant-select-selector') as HTMLElement);
+    await user.click(await screen.findByText('CPU'));
+    const addCondition = screen.getByRole('button', {
+      name: 'monitor.addCondition',
+    }) as HTMLButtonElement;
+    await waitFor(() => expect(addCondition.disabled).toBe(false));
+    await user.click(addCondition);
+    const labelSelect = screen
+      .getByText('monitor.label')
+      .closest('.ant-select');
+    if (!labelSelect) throw new Error('missing label select');
+    await user.click(labelSelect.querySelector('.ant-select-selector') as HTMLElement);
+    await user.click(await screen.findByText('mode'));
+
+    await waitFor(() => {
+      expect(viewApi.getMetricsInstanceQuery).toHaveBeenCalledTimes(20);
+    });
+    const requested = viewApi.getMetricsInstanceQuery.mock.calls.map(
+      (call) => call[0].instance_id
+    );
+    expect([...requested].sort()).toEqual(
+      instances
+        .slice(0, 20)
+        .map((item) => item.instance_id)
+        .sort()
+    );
+    expect(requested).not.toContain('inst-20');
   });
 });
