@@ -20,6 +20,7 @@ import {
   discoverFollowedFilterParams,
 } from './widgetDataTransform';
 import { rewriteParamQueryRefs } from './optionsQueryParamRefs';
+import { datasourceSourceHandle } from './filterSourceIdentity';
 import { sanitizeComponentSwitchParams } from './componentParamSwitch';
 import { logStringParamMigrationWarnings } from './stringParamMultipleMigrate';
 
@@ -248,8 +249,10 @@ export const buildFiltersFromReportSections = (
         : undefined;
       return {
         params: resolveSectionBindableParams(section.valueConfig, dataSource),
+        filterBindings: section.valueConfig.filterBindings,
         sourceLabel: dataSource?.name || dataSource?.rest_api,
         dataSourceId,
+        sourceHandle: datasourceSourceHandle(dataSource ?? {}),
         catalogParams: dataSource?.params,
       };
     }),
@@ -324,7 +327,12 @@ export const syncReportFiltersFromSections = (
     const dataSource = resolveSectionDataSource(section.valueConfig.dataSource, dataSources);
     const params = resolveSectionBindableParams(section.valueConfig, dataSource);
     const nextBindings = Object.entries(
-      buildDefaultFilterBindings(params, filters, section.valueConfig.filterBindings) || {},
+      buildDefaultFilterBindings(
+        params,
+        filters,
+        section.valueConfig.filterBindings,
+        datasourceSourceHandle(dataSource ?? {}),
+      ) || {},
     ).reduce<FilterBindings>((bindings, [filterId, enabled]) => {
       if (allowedIds.has(filterId)) {
         bindings[filterId] = enabled;

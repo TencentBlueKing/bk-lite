@@ -13,6 +13,7 @@ import type {
 } from '@/app/ops-analysis/types/dashBoard';
 import type { DatasourceItem, InputControlConfig, ParamItem } from '@/app/ops-analysis/types/dataSource';
 import type { ScreenViewSets } from '@/app/ops-analysis/types/screen';
+import { datasourceFilterId } from '@/app/ops-analysis/utils/filterSourceIdentity';
 
 const FILTER_ID = 'organization__string';
 
@@ -458,5 +459,47 @@ describe('same data source filter discovery', () => {
       ? storedConfig.optionsSource.queryParams?.object_id
       : undefined;
     expect(storedRef).toEqual({ ref: 'object_id__string' });
+  });
+
+  it('rewrites a legacy upstream ref when the filter id splits by datasource', () => {
+    const object = filterParam(
+      'monitor_object_id',
+      '监控对象',
+      dynamicSource('demo/objects'),
+    );
+    const instance = filterParam(
+      'instance_ids',
+      '实例范围',
+      dynamicSource('demo/instances', { monitor_object_id: { ref: 'monitor_object_id' } }),
+    );
+    const layout = chartLayout([{ dataSource: 7, params: [object, instance] }]);
+    const folded = buildFiltersFromDashboardLayout({
+      layout,
+      previousDefinitions: [],
+      dataSources: [chartSource(7, '监控实例查询', [object, instance])],
+    });
+    expect(folded.map((item) => item.id).sort()).toEqual([
+      'instance_ids__string',
+      'monitor_object_id__string',
+    ]);
+    expect(queryRef(folded.find((item) => item.key === 'instance_ids'), 'monitor_object_id'))
+      .toBe('monitor_object_id__string');
+
+    const handle = 'portable::b4168df5-6b54-469e-a753-94e919e5f866';
+    const objectId = datasourceFilterId(handle, 'monitor_object_id', 'string');
+    const instanceId = datasourceFilterId(handle, 'instance_ids', 'string');
+    const upgraded = buildFiltersFromDashboardLayout({
+      layout,
+      previousDefinitions: folded,
+      dataSources: [{
+        ...chartSource(7, '监控实例查询', [object, instance]),
+        portable_key: 'b4168df5-6b54-469e-a753-94e919e5f866',
+      }],
+    });
+    expect(upgraded.map((item) => item.id).sort()).toEqual([instanceId, objectId].sort());
+    expect(queryRef(upgraded.find((item) => item.key === 'instance_ids'), 'monitor_object_id'))
+      .toBe(objectId);
+    expect(queryRef(upgraded.find((item) => item.key === 'monitor_object_id'), 'monitor_object_id'))
+      .toBeUndefined();
   });
 });

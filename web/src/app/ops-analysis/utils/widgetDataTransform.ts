@@ -40,6 +40,11 @@ import {
   type FilterParamScanInput,
 } from '@/app/ops-analysis/utils/scanUnifiedFilterParams';
 import {
+  datasourceSourceHandle,
+  legacyFilterId,
+  parseDatasourceFilterId,
+} from '@/app/ops-analysis/utils/filterSourceIdentity';
+import {
   collectVariableIds,
   DataVariableBlocked,
   isDataVariableRef,
@@ -212,6 +217,7 @@ export const discoverFollowedFilterParams = (
     filterBindings?: FilterBindings | null;
     sourceLabel?: string;
     dataSourceId?: number;
+    sourceHandle?: string;
     catalogParams?: ParamItem[];
   }>,
   previousDefinitions: Array<Pick<
@@ -244,6 +250,7 @@ export const discoverFollowedFilterParams = (
     filterBindings?: FilterBindings | null;
     sourceLabel?: string;
     dataSourceId?: number;
+    sourceHandle?: string;
   }> = [];
   widgets.forEach((widget) => {
     const hasSource = widget.dataSourceId != null && Number.isFinite(widget.dataSourceId);
@@ -257,6 +264,7 @@ export const discoverFollowedFilterParams = (
         filterBindings: widget.filterBindings,
         sourceLabel: widget.sourceLabel,
         dataSourceId: hasSource ? widget.dataSourceId : undefined,
+        sourceHandle: widget.sourceHandle,
       });
     });
   });
@@ -267,6 +275,7 @@ export const discoverFollowedFilterParams = (
       type: item.param.type,
       inputConfig: item.identityConfig,
       inputMode: item.param.inputMode,
+      sourceHandle: item.sourceHandle,
     });
     if (item.dataSourceId != null) {
       const list = sourcesByMergeKey.get(mergeKey) ?? [];
@@ -281,6 +290,7 @@ export const discoverFollowedFilterParams = (
       inputConfig: item.identityConfig,
       inputMode: item.param.inputMode,
       dataSourceLabel: item.sourceLabel,
+      sourceHandle: item.sourceHandle,
     };
   });
   const assigned = assignFilterDefinitionIds(groupFilterParams(inputs), previousDefinitions);
@@ -290,11 +300,27 @@ export const discoverFollowedFilterParams = (
     type: item.param.type,
     inputConfig: item.identityConfig,
     inputMode: item.param.inputMode,
+    sourceHandle: item.sourceHandle,
   });
+  const followsSplitFilter = (
+    bindings: FilterBindings | null | undefined,
+    targetId: string,
+    paramName: string,
+    paramType: string,
+  ) => {
+    if (bindings && targetId in bindings) return bindings[targetId] !== false;
+    const previousId = legacyFilterId(paramName, paramType);
+    if (targetId !== previousId && bindings && previousId in bindings) {
+      return bindings[previousId] !== false;
+    }
+    return widgetFollowsCanvasFilter(bindings, targetId);
+  };
   occurrences.forEach((item) => {
     const target = assigned.find((candidate) => candidate.mergeKey === mergeKeyOf(item));
     if (!target) return;
-    if (widgetFollowsCanvasFilter(item.filterBindings, target.id)) followed.add(target.id);
+    if (followsSplitFilter(item.filterBindings, target.id, item.param.name, item.param.type)) {
+      followed.add(target.id);
+    }
   });
 
   const discovered = new Map<string, DiscoveredFilterParam>();
@@ -347,8 +373,11 @@ export const preserveUnfollowedFilterBindings = (
   );
   const preserved: FilterBindings = { ...(nextBindings || {}) };
   Object.entries(migratedExisting || {}).forEach(([filterId, enabled]) => {
+    const parsed = parseDatasourceFilterId(filterId);
     const matchesParam = prefixes.some((prefix) =>
-      filterId === prefix || filterId.startsWith(`${prefix}__`));
+      filterId === prefix
+      || filterId.startsWith(`${prefix}__`)
+      || parsed?.legacyId === prefix);
     if (enabled === false && matchesParam && !(filterId in preserved)) {
       preserved[filterId] = false;
     }
@@ -360,6 +389,7 @@ export const buildDefaultFilterBindings = (
   params: ParamItem[] | undefined,
   definitions: UnifiedFilterDefinition[],
   existingBindings?: FilterBindings,
+  sourceHandle?: string,
 ): FilterBindings | undefined => {
   const migratedExisting = existingBindings
     ? migrateFilterBindings(existingBindings)
@@ -371,29 +401,37 @@ export const buildDefaultFilterBindings = (
 
   const autoBindings = definitions.reduce<FilterBindings>((acc, definition) => {
     const matched = bindableParams.some((param) =>
-      matchFilterDefinitionForParam(definitions, param)?.id === definition.id);
-    if (matched) {
-      acc[definition.id] = true;
+      matchFilterDefinitionForParam(definitions, param, sourceHandle)?.id === definition.id);
+    if (!matched) return acc;
+    const previousId = legacyFilterId(definition.key, definition.type);
+    if (migratedExisting && definition.id in migratedExisting) {
+      acc[definition.id] = migratedExisting[definition.id] !== false;
+      return acc;
     }
+    if (migratedExisting && previousId in migratedExisting) {
+      acc[definition.id] = migratedExisting[previousId] !== false;
+      return acc;
+    }
+    acc[definition.id] = true;
     return acc;
   }, {});
 
-  if (!Object.keys(autoBindings).length) {
-    return migratedExisting ?? existingBindings;
-  }
+  const merged = !Object.keys(autoBindings).length
+    ? (migratedExisting ?? existingBindings)
+    : {
+      ...autoBindings,
+      ...Object.entries(migratedExisting || {}).reduce<FilterBindings>(
+        (bindings, [filterId, enabled]) => {
+          if (filterId in autoBindings) bindings[filterId] = enabled;
+          return bindings;
+        },
+        {},
+      ),
+    };
 
-  const retainedBindings = Object.entries(migratedExisting || {}).reduce<FilterBindings>(
-    (bindings, [filterId, enabled]) => {
-      if (filterId in autoBindings) bindings[filterId] = enabled;
-      return bindings;
-    },
-    {},
-  );
-
-  return {
-    ...autoBindings,
-    ...retainedBindings,
-  };
+  // 全局行已经消失时，显式 false 不在 autoBindings 里。打开配置要留住它，
+  // 否则面板把缺省当成跟随。没有明确关过的参数不补 false。
+  return preserveUnfollowedFilterBindings(existingBindings, params, merged) ?? merged;
 };
 
 /**
@@ -941,7 +979,15 @@ export const buildDataVariableRequestParams = ({
 
 export const dataVariableFilterSources = (
   variables: DataVariable[],
-  dataSources: Array<{ id: number; name?: string; rest_api?: string; params?: ParamItem[] }>,
+  dataSources: Array<{
+    id: number;
+    name?: string;
+    rest_api?: string;
+    params?: ParamItem[];
+    is_build_in?: boolean;
+    build_in_key?: string | null;
+    portable_key?: string | null;
+  }>,
 ) => variables.flatMap((variable) => {
   const dataSource = dataSources.find((source) => source.id === variable.dataSourceId);
   if (!dataSource) return [];
@@ -950,6 +996,7 @@ export const dataVariableFilterSources = (
     filterBindings: variable.filterBindings,
     sourceLabel: dataSource.name || dataSource.rest_api,
     dataSourceId: variable.dataSourceId,
+    sourceHandle: datasourceSourceHandle(dataSource),
     catalogParams: dataSource.params,
   }];
 });

@@ -3,7 +3,8 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { Dropdown, Input } from 'antd';
 
-import { useFilterTemplateVariables } from '@/app/ops-analysis/context/filterTemplate';
+import { useFilterDataSources, useFilterTemplateVariables } from '@/app/ops-analysis/context/filterTemplate';
+import { filterSourceColumn } from '@/app/ops-analysis/utils/filterSourceIdentity';
 import type { UnifiedFilterDefinition } from '@/app/ops-analysis/types/dashBoard';
 import {
   filterDropdownType,
@@ -102,8 +103,14 @@ export const FilterTokenInput: React.FC<FilterTokenInputProps> = ({
   hint,
 }) => {
   const contextDefinitions = useFilterTemplateVariables();
+  const dataSources = useFilterDataSources();
   const source = definitions ?? contextDefinitions;
-  const filterVariables = useMemo(() => listFilterTemplateVariables(source), [source]);
+  const filterVariables = useMemo(() => listFilterTemplateVariables(source, (definition) => (
+    filterSourceColumn(definition, source, dataSources, {
+      room: t('dataSource.room3D'),
+      topology: t('dashboard.applicationTopology'),
+    }).label
+  )), [dataSources, source, t]);
   const menuItems = useMemo(() => {
     if (variableSource) {
       return variableSource.map((item) => ({
@@ -118,7 +125,9 @@ export const FilterTokenInput: React.FC<FilterTokenInputProps> = ({
     return filterVariables.map((item) => ({
       key: item.definition.id,
       token: item.token,
-      label: item.definition.name || item.definition.key,
+      label: item.sourceLabel
+        ? `${item.definition.name || item.definition.key} (${item.sourceLabel})`
+        : (item.definition.name || item.definition.key),
       group: '',
       example: undefined as string | undefined,
       valueType: filterDropdownType(item.definition.type),

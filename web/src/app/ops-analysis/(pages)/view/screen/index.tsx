@@ -1516,6 +1516,7 @@ const Screen = forwardRef<ScreenRef, ScreenProps>(({
         screenId={selectedScreen?.data_id}
         dataSourceResolver={dataSourceResolver}
         filterDefinitions={queryState.definitions}
+        dataSources={dataSources}
         unifiedFilterValues={queryState.appliedFilterValues}
         filterSearchVersion={queryState.filterSearchVersion}
         namespaceSearchVersion={queryState.namespaceSearchVersion}
@@ -1719,6 +1720,7 @@ const Screen = forwardRef<ScreenRef, ScreenProps>(({
       appliedValues={queryState.appliedFilterValues}
       resolveEnabled={false}
       canvasId={selectedScreen?.data_id}
+      dataSources={dataSources}
     >
     <InteractionSurfaceProvider editing={editMode && !shareMode}>
     <>

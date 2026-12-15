@@ -34,6 +34,7 @@ const translate = (key: string) => {
     'dashboard.unifiedFilterConfig': '全局筛选',
     'dashboard.filterKey': '参数名',
     'dashboard.filterName': '显示名称',
+    'dashboard.filterSource': '数据源',
     'dashboard.defaultValue': '默认值',
     'dashboard.enabled': '启用',
     'dashboard.configure': '配置',
@@ -231,6 +232,9 @@ describe('room3D canvas filter UI', () => {
 
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).queryByText('暂未配置筛选项')).toBeNull();
+    expect(
+      within(dialog).getAllByRole('columnheader').map((cell) => cell.textContent),
+    ).toEqual(['', '参数名', '显示名称', '数据源', '控件类型', '默认值', '启用']);
     expect(within(dialog).getByDisplayValue('机房')).not.toBeNull();
     expect(within(dialog).getByText('server_room_id')).not.toBeNull();
 
@@ -267,5 +271,34 @@ describe('room3D canvas filter UI', () => {
 
     expect(await screen.findByText('暂未配置筛选项')).not.toBeNull();
     expect(screen.queryByDisplayValue('机房')).toBeNull();
+  });
+
+  it('keeps the filter columns inside the dialog', async () => {
+    render(
+      <UnifiedFilterConfigModal
+        open
+        onCancel={vi.fn()}
+        onConfirm={vi.fn()}
+        definitions={[]}
+        layoutItems={[roomLayout()]}
+        dataSources={[]}
+      />,
+    );
+
+    const dialog = await screen.findByRole('dialog');
+    const modal = dialog.closest('.ant-modal') as HTMLElement;
+    const modalWidth = Number.parseInt(modal.style.width, 10);
+    const columns = [...dialog.querySelectorAll('col')];
+    const columnWidth = columns.reduce(
+      (total, column) => total + Number.parseInt((column as HTMLElement).style.width || '0', 10),
+      0,
+    );
+
+    expect(modalWidth).toBe(1040);
+    expect(columnWidth).toBeGreaterThan(0);
+    expect(columnWidth).toBeLessThanOrEqual(modalWidth - 48);
+    const body = dialog.querySelector('.ant-modal-body') as HTMLElement;
+    expect(body.style.maxHeight).toBe('calc(100vh - 280px)');
+    expect(body.style.overflowY).toBe('auto');
   });
 });

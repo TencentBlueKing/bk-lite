@@ -1103,16 +1103,20 @@ export const listInteractionVariables = ({
   filterGroup,
   timeStartLabel,
   timeEndLabel,
+  sourceLabel,
 }: {
   definitions: UnifiedFilterDefinition[];
   dataVariables: InteractionVariable[];
   filterGroup: string;
   timeStartLabel: (name: string) => string;
   timeEndLabel: (name: string) => string;
+  sourceLabel?: (definition: UnifiedFilterDefinition) => string | undefined;
 }): InteractionVariable[] => {
   const filters: InteractionVariable[] = [];
-  listFilterTemplateVariables(definitions).forEach((item) => {
-    const name = item.definition.name?.trim() || item.definition.key;
+  listFilterTemplateVariables(definitions, sourceLabel).forEach((item) => {
+    const name = item.sourceLabel
+      ? `${item.definition.name?.trim() || item.definition.key} (${item.sourceLabel})`
+      : (item.definition.name?.trim() || item.definition.key);
     const valueType = filterDropdownType(item.definition.type);
     filters.push({ token: item.token, label: name, group: filterGroup, valueType });
     if (item.definition.type !== 'timeRange' && item.definition.type !== 'dateRange') return;
