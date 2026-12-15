@@ -566,6 +566,8 @@
         "custom": "Custom",
         "visible": "Visible",
         "hidden": "Hidden",
+        "showAll": "Show all",
+        "hideAll": "Hide all",
         "discardLayoutConfirm": "Unsaved changes will be discarded. Continue?",
         "exportSelectAtLeastOne": "Select at least one model",
         "fieldBehavior": "Field behavior",
