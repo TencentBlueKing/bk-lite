@@ -167,6 +167,11 @@ class ScanOrchestrator:
                         port=port,
                         target_type=match["target_type"],
                         stage="process",
+                        snapshot={
+                            "host": host,
+                            "port": port,
+                            "process": str(match.get("process") or ""),
+                        },
                     )
                     await self._publisher.publish(event)
                     hits.append({"host": host, "port": port, "target_type": match["target_type"]})

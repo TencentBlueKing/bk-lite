@@ -2,14 +2,7 @@ import hashlib
 
 from django.db import transaction
 
-from apps.cmdb.models.scan_model import (
-    SCAN_DATABASE_TYPES,
-    ScanExecution,
-    ScanFamilyRun,
-    ScanFamilyRunProgress,
-    ScanHit,
-    scan_driver_type_for_model,
-)
+from apps.cmdb.models.scan_model import SCAN_DATABASE_TYPES, ScanExecution, ScanFamilyRun, ScanFamilyRunProgress, ScanHit, scan_driver_type_for_model
 from apps.core.logger import cmdb_logger as logger
 
 _STATUS_MAP = {
@@ -116,6 +109,66 @@ def _merge_evidence(current, token: str) -> list:
     if marker and marker not in items:
         items.append(marker)
     return items
+
+
+def _positive_port(value) -> int:
+    try:
+        port = int(value)
+    except (TypeError, ValueError):
+        return 0
+    return port if port > 0 else 0
+
+
+def _merge_discovery_snapshot(existing, incoming, *, preserve_identity: bool) -> dict:
+    merged = dict(existing or {})
+    for key, value in (incoming or {}).items():
+        if value in (None, ""):
+            continue
+        if preserve_identity and key == "inst_name" and str(merged.get("inst_name") or "").strip():
+            continue
+        if preserve_identity and key == "port" and not _positive_port(value) and _positive_port(merged.get("port")):
+            continue
+        merged[key] = value
+    return merged
+
+
+def _upgrade_discovery_hit(
+    hit,
+    *,
+    snapshot,
+    credential_id,
+    soid,
+    model_id,
+    incoming_confidence,
+    incoming_evidence,
+    preserve_identity,
+):
+    hit.status = ScanHit.STATUS_SUCCESS
+    hit.soid = soid or hit.soid
+    hit.error_code = ""
+    hit.snapshot = _merge_discovery_snapshot(hit.snapshot, snapshot, preserve_identity=preserve_identity)
+    if credential_id and not hit.credential_id:
+        hit.credential_id = credential_id
+    if model_id and not hit.cmdb_model_id:
+        hit.cmdb_model_id = model_id
+    if incoming_confidence:
+        hit.confidence = _merge_confidence(hit.confidence, incoming_confidence)
+    if incoming_evidence:
+        hit.evidence = _merge_evidence(hit.evidence, incoming_evidence)
+    hit.save(
+        update_fields=[
+            "status",
+            "soid",
+            "error_code",
+            "snapshot",
+            "cmdb_model_id",
+            "credential_id",
+            "confidence",
+            "evidence",
+            "updated_at",
+        ]
+    )
+    return hit.id
 
 
 def _resolve_family_run(task_id, *, stage: str, target_type: str):
@@ -302,9 +355,7 @@ class ScanCredentialResultService:
             if created:
                 family_run.received_count += 1
                 family_run.save(update_fields=["received_count", "updated_at"])
-                execution.received_count = (
-                    ScanFamilyRunProgress.objects.filter(family_run__execution=execution).values("host").distinct().count()
-                )
+                execution.received_count = ScanFamilyRunProgress.objects.filter(family_run__execution=execution).values("host").distinct().count()
                 execution.save(update_fields=["received_count", "updated_at"])
 
             # 大网段×多凭据场景下失败/不可达默认不进清单；三库鉴权失败例外写入一条空凭据占位。
@@ -375,10 +426,26 @@ class ScanCredentialResultService:
 
     @staticmethod
     def _upsert_success_hit(*, family_run, host, port, credential_id, soid, snapshot, target_type, stage):
+        incoming_confidence = _STAGE_CONFIDENCE.get(stage, "")
+        incoming_evidence = _STAGE_EVIDENCE.get(stage, "")
+        model_id = target_type or family_run.model_id
+        if stage in _DISCOVERY_STAGES and stage == "process" and not port:
+            existing = list(ScanHit.objects.filter(family_run=family_run, host=host).exclude(port=0).order_by("id"))
+            if existing:
+                for hit in existing:
+                    _upgrade_discovery_hit(
+                        hit,
+                        snapshot=snapshot,
+                        credential_id=credential_id,
+                        soid=soid,
+                        model_id=model_id,
+                        incoming_confidence=incoming_confidence,
+                        incoming_evidence=incoming_evidence,
+                        preserve_identity=True,
+                    )
+                return existing[0].id
         if stage in _DISCOVERY_STAGES:
             hit = ScanHit.objects.filter(family_run=family_run, host=host, port=port).order_by("id").first()
-            if hit is None and stage == "process" and not port:
-                hit = ScanHit.objects.filter(family_run=family_run, host=host).order_by("id").first()
         else:
             hit = ScanHit.objects.filter(
                 family_run=family_run,
@@ -386,9 +453,6 @@ class ScanCredentialResultService:
                 port=port,
                 credential_id=credential_id,
             ).first()
-        incoming_confidence = _STAGE_CONFIDENCE.get(stage, "")
-        incoming_evidence = _STAGE_EVIDENCE.get(stage, "")
-        model_id = target_type or family_run.model_id
         if hit is None:
             hit = ScanHit.objects.create(
                 execution=family_run.execution,
@@ -406,34 +470,16 @@ class ScanCredentialResultService:
                 evidence=_merge_evidence([], incoming_evidence),
             )
             return hit.id
-        merged_snapshot = dict(hit.snapshot or {})
-        merged_snapshot.update(snapshot or {})
-        hit.status = ScanHit.STATUS_SUCCESS
-        hit.soid = soid or hit.soid
-        hit.error_code = ""
-        hit.snapshot = merged_snapshot
-        if credential_id and not hit.credential_id:
-            hit.credential_id = credential_id
-        if model_id and not hit.cmdb_model_id:
-            hit.cmdb_model_id = model_id
-        if incoming_confidence:
-            hit.confidence = _merge_confidence(hit.confidence, incoming_confidence)
-        if incoming_evidence:
-            hit.evidence = _merge_evidence(hit.evidence, incoming_evidence)
-        hit.save(
-            update_fields=[
-                "status",
-                "soid",
-                "error_code",
-                "snapshot",
-                "cmdb_model_id",
-                "credential_id",
-                "confidence",
-                "evidence",
-                "updated_at",
-            ]
+        return _upgrade_discovery_hit(
+            hit,
+            snapshot=snapshot,
+            credential_id=credential_id,
+            soid=soid,
+            model_id=model_id,
+            incoming_confidence=incoming_confidence,
+            incoming_evidence=incoming_evidence,
+            preserve_identity=stage in _DISCOVERY_STAGES,
         )
-        return hit.id
 
     @staticmethod
     def _parse_port(value):

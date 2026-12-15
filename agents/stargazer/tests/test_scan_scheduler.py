@@ -146,6 +146,7 @@ async def test_process_stage_lists_once_and_emits_upgrade():
     assert stages == ["port", "process", "done"]
     process_event = next(event for event in publisher.events if event["stage"] == "process")
     assert process_event["port"] == 3306
+    assert process_event["snapshot"]["process"] == "/usr/sbin/mysqld --datadir=/var/lib/mysql"
     await scheduler.shutdown()
 
 
@@ -345,4 +346,10 @@ def test_process_match_uses_regex():
         ["java kafka.Kafka /opt/kafka"],
         [{"target_type": "kafka", "linux_process": r"kafka\.Kafka"}],
     )
-    assert hits == [{"target_type": "kafka", "linux_process": r"kafka\.Kafka"}]
+    assert hits == [
+        {
+            "target_type": "kafka",
+            "linux_process": r"kafka\.Kafka",
+            "process": "java kafka.Kafka /opt/kafka",
+        }
+    ]

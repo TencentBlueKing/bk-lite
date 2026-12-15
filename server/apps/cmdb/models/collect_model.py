@@ -436,3 +436,15 @@ class ProcessFingerprint(MaintainerInfo, TimeInfo):
         verbose_name = "进程指纹"
         verbose_name_plural = verbose_name
         unique_together = (("target_type", "linux_process", "windows_image"),)
+
+
+class ScanFingerprintBinding(TimeInfo):
+    """一个模型一份扫描字段映射和实例名模板。"""
+
+    model_id = models.CharField(max_length=128, unique=True, help_text="CMDB 模型 ID")
+    attr_map = JSONField(default=dict, help_text="host/port/process 到属性 ID")
+    inst_name_template = models.CharField(max_length=256, blank=True, default="", help_text="实例名模板")
+
+    class Meta:
+        verbose_name = "扫描指纹映射"
+        verbose_name_plural = verbose_name
