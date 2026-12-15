@@ -8,6 +8,7 @@ from datetime import timedelta
 
 from django.conf import settings
 from django.core.cache import cache
+from django.db.models import Q
 from django.utils import timezone
 from rest_framework.exceptions import Throttled
 
@@ -643,12 +644,12 @@ class CollectDetectService:
     def _get_child_templates(plugin, config_types=None):
         config_types = [item for item in (config_types or []) if item]
         if config_types:
+            # 导入文件名是 {type}.child.toml.j2：指标名在 type，config_type 固定为 child。
+            # 同时保留 config_type 等于指标名的行，避免漏掉按旧形状写入的模板。
             templates = list(
-                MonitorPluginConfigTemplate.objects.filter(
-                    plugin=plugin,
-                    config_type__in=config_types,
-                    file_type="toml",
-                ).order_by("id")
+                MonitorPluginConfigTemplate.objects.filter(plugin=plugin, file_type="toml")
+                .filter(Q(type__in=config_types, config_type="child") | Q(config_type__in=config_types))
+                .order_by("id")
             )
             if templates:
                 return templates
