@@ -1050,6 +1050,14 @@ def collector_list(query_data: dict):
 
 
 @nats_client.register
+def get_collector_pack_status(collector_names: list):
+    """按采集器名称返回是否存在、是否已导入探针包。"""
+    from apps.node_mgmt.services.collector_pack_status import get_collector_pack_status as query_pack_status
+
+    return query_pack_status(collector_names)
+
+
+@nats_client.register
 def import_collectors(collectors: list):
     """导入采集器"""
     # logger.info(f"import_collectors: {collectors}")
