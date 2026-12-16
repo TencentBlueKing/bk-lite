@@ -15,6 +15,10 @@ from core.logger import safe_log_value
 _FAILURE_SAMPLE_LIMIT = 3
 _FAILURE_CODE_LIMIT = 8
 _TIMEOUT_NOTE = re.compile(r"^(?:远程脚本|采集调用)在[1-9][0-9]{0,4}秒内没有返回$")
+_SCRIPT_NOTE = re.compile(
+    r"^(?:脚本输出不符合解析条件，无法解析(?:。脚本输出：\S.{0,100})?"
+    r"|脚本退出码为 [1-9][0-9]{0,4}(?:。脚本输出：\S.{0,100})?)$"
+)
 
 
 @dataclass(frozen=True)
@@ -222,7 +226,9 @@ class RunResultSink:
 
 def _timeout_note(detail: str) -> str:
     text = " ".join(str(detail or "").split())
-    return text if _TIMEOUT_NOTE.fullmatch(text) else ""
+    if _TIMEOUT_NOTE.fullmatch(text) or _SCRIPT_NOTE.fullmatch(text):
+        return text
+    return ""
 
 
 def _timeout_sentence(notes: list[tuple[str, str]]) -> str:
@@ -231,9 +237,10 @@ def _timeout_sentence(notes: list[tuple[str, str]]) -> str:
     _target, note = notes[0]
     if len({item[1] for item in notes}) != 1:
         return ""
+    limit = 160 if note.startswith("脚本") else 80
     if len(notes) == 1:
-        return f"{notes[0][0]} 的{note}"[:80]
-    return note[:80]
+        return f"{notes[0][0]} 的{note}"[:limit]
+    return note[:limit]
 
 
 def _single_failure_code(failure_counts: Counter[str]) -> str:

@@ -131,6 +131,7 @@ const ImmediateCollectionRunPage: React.FC = () => {
   const [run, setRun] = useState<ImmediateRun | null>(null);
   const [missing, setMissing] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [rerunning, setRerunning] = useState(false);
   const refreshRef = useRef<(() => Promise<void>) | null>(null);
 
   useEffect(() => {
@@ -226,6 +227,20 @@ const ImmediateCollectionRunPage: React.FC = () => {
     return () => window.clearInterval(timer);
   }, [taskId, missing, runOpen]);
 
+  const rerunCollection = async () => {
+    if (!taskId || missing || kubernetes || runOpen || rerunning) return;
+    setRerunning(true);
+    try {
+      await collectApiRef.current.collectNow(taskId);
+      const payload = await collectApiRef.current.getCollectRun(taskId, { suppressErrorNotification: true });
+      setRun(unwrapImmediateRun(payload));
+      message.success(tRef.current('Collection.immediateRun.rerunSuccess'));
+    } catch {
+      message.error(tRef.current('Collection.immediateRun.rerunFailed'));
+    } finally {
+      setRerunning(false);
+    }
+  };
   const dependencies = useCollectionDependencies(kubernetes ? null : task, kubernetes ? null : run);
   const openDependency = (href: string) => {
     router.push(href);
@@ -251,6 +266,16 @@ const ImmediateCollectionRunPage: React.FC = () => {
           {task?.name || '—'}
         </h1>
         <div className="ml-auto flex items-center gap-3">
+          <Button
+            type="primary"
+            loading={rerunning}
+            disabled={!taskId || missing || kubernetes || runOpen}
+            onClick={() => {
+              void rerunCollection();
+            }}
+          >
+            {t('Collection.immediateRun.rerun')}
+          </Button>
           <Button
             icon={<ReloadOutlined />}
             loading={refreshing}

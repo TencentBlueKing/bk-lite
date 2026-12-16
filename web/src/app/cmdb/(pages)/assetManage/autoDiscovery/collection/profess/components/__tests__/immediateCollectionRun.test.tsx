@@ -6,6 +6,7 @@ const api = vi.hoisted(() => ({
   getCollectDetail: vi.fn(),
   getCollectRun: vi.fn(),
   getCollectModelTree: vi.fn(),
+  collectNow: vi.fn(),
 }));
 
 vi.mock('antd', async () => {
@@ -90,6 +91,7 @@ beforeEach(() => {
   api.getCollectDetail.mockResolvedValue(detail);
   api.getCollectRun.mockResolvedValue(run('collect'));
   api.getCollectModelTree.mockResolvedValue([]);
+  api.collectNow.mockResolvedValue({});
   request.post.mockResolvedValue({ items: [] });
   request.get.mockResolvedValue({ services: [] });
 });
@@ -177,6 +179,29 @@ describe('immediate collection refresh', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('starts another collection from a finished run without leaving the page', async () => {
+    api.getCollectRun.mockResolvedValue({ ...run('failed'), finished_at: '2026-12-03T10:02:00+08:00' });
+    render(<ImmediateCollectionRunPage />);
+    const rerun = await screen.findByRole('button', { name: 'Collection.immediateRun.rerun' });
+    expect(rerun.hasAttribute('disabled')).toBe(false);
+
+    api.getCollectRun.mockResolvedValue(run('dispatch'));
+    fireEvent.click(rerun);
+
+    await waitFor(() => {
+      expect(api.collectNow).toHaveBeenCalledWith('task-1');
+    });
+    expect(api.getCollectRun).toHaveBeenLastCalledWith('task-1', { suppressErrorNotification: true });
+    expect(message.success).toHaveBeenCalledWith('Collection.immediateRun.rerunSuccess');
+    expect(router.push).not.toHaveBeenCalled();
+    expect(await screen.findByText('Collection.immediateRun.status.running')).toBeTruthy();
+  });
+
+  it('keeps rerun disabled while a collection is still open', async () => {
+    await openPage();
+    expect(screen.getByRole('button', { name: 'Collection.immediateRun.rerun' }).hasAttribute('disabled')).toBe(true);
   });
 
   it('shows Telegraf and Stargazer with their own links after a dispatch failure', async () => {

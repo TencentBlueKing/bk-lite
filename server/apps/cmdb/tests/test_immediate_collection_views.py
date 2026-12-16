@@ -454,6 +454,33 @@ def test_plugin_timeout_keeps_the_budget_sentence(superuser, monkeypatch, mocker
 
 
 @pytest.mark.django_db
+def test_script_exit_code_is_shown_on_the_collect_stage(superuser, monkeypatch, mocker):
+    _bypass_permission(monkeypatch)
+    task = _mysql(name="docker-exit")
+    _accepted_node(mocker, task)
+    CollectModelViewSet.as_view({"post": "collect_now"})(_request("post", superuser), pk=task.id)
+    from apps.cmdb.nats.nats import receive_collection_progress
+
+    receive_collection_progress(
+        {
+            "collect_task_id": task.id,
+            "round_key": "round-15",
+            "stage": "collect",
+            "result": "failed",
+            "error_code": "collection_failed",
+            "channel": "device",
+            "done": 0,
+            "failed": 1,
+            "total": 1,
+            "detail": "10.11.27.147 的脚本退出码为 7。脚本输出：docker script failed on purpose",
+        }
+    )
+    progress = _body(CollectModelViewSet.as_view({"get": "collect_run"})(_request("get", superuser), pk=task.id))
+
+    assert progress["data"]["logs"][-1]["result"] == ("目标资源没有采集成功，成功 0，未完成 1。" "10.11.27.147 的脚本退出码为 7。脚本输出：docker script failed on purpose")
+
+
+@pytest.mark.django_db
 def test_collect_now_without_permission_is_forbidden(superuser, monkeypatch, mocker):
     _bypass_permission(monkeypatch)
     task = _mysql()

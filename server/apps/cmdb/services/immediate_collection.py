@@ -62,6 +62,10 @@ _DECISION_TEXT = {
 }
 _CODE_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 _TIMEOUT_DETAIL_RE = re.compile(r"^(?:\S{1,64} 的)?(?:远程脚本|采集调用)在[1-9][0-9]{0,4}秒内没有返回$")
+_SCRIPT_DETAIL_RE = re.compile(
+    r"^(?:\S{1,64} 的)?(?:脚本输出不符合解析条件，无法解析(?:。脚本输出：\S.{0,100})?"
+    r"|脚本退出码为 [1-9][0-9]{0,4}(?:。脚本输出：\S.{0,100})?)$"
+)
 _TIMEOUT_GUIDE = "可先调大超时时间；调大后仍超时，就是目标上的采集命令卡住了。"
 _DISPATCH_DETAIL_RE = re.compile(
     r"^(?:采集器访问 https?://[A-Za-z0-9._:-]{1,80}(?::[0-9]{1,5})?"
@@ -254,7 +258,7 @@ def _collect_result_text(message, *, failed: bool, error_code: str) -> str:
 
 def _with_timeout_detail(text: str, message) -> str:
     detail = str((message or {}).get("detail") or "").strip()
-    if not _TIMEOUT_DETAIL_RE.fullmatch(detail) or detail in text:
+    if not (_TIMEOUT_DETAIL_RE.fullmatch(detail) or _SCRIPT_DETAIL_RE.fullmatch(detail)) or detail in text:
         return text
     return f"{text}。{detail}"
 
