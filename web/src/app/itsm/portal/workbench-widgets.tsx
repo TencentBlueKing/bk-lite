@@ -6,6 +6,7 @@ import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
 import Link from 'next/link';
 import { useEffect, useState, type MouseEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { StatusChip } from '../components/status-chip';
 import { useItsmApi } from '../api/useItsmApi';
 import { useTranslation } from '@/utils/i18n';
 import type { PortalData, PortalService } from '../types';
@@ -45,26 +46,6 @@ function ServiceGlyph({ portal, item, large = false, unified = false }: { portal
   const glyph = resolveGlyph(portal, item);
   if (unified) return <span aria-hidden className="portal-glyph portal-service-glyph">{glyph.icon}</span>;
   return <span aria-hidden className={`flex shrink-0 items-center justify-center ${large ? 'size-8 rounded-lg text-base' : 'size-6 rounded-md text-[13px]'}`} style={{ color: glyph.hue, background: glyph.hue.includes('warning') ? '#FFF4DE' : glyph.hue.includes('primary') ? '#EAF0FF' : glyph.hue.includes('count') ? '#D1FAF4' : '#F4F6FC' }}>{glyph.icon}</span>;
-}
-
-function statusHue(status: string) {
-  if (/(?<!未)(完成|关闭|解决)/.test(status) || /\b(completed|closed|resolved)\b/i.test(status)) return 'var(--color-success)';
-  if (/终止|失败|拒绝|驳回/.test(status) || /\b(terminated|failed|rejected|declined)\b/i.test(status)) return 'var(--color-fail)';
-  if (/挂起|暂停/.test(status) || /\b(suspended|paused)\b/i.test(status)) return 'var(--color-text-2)';
-  if (/处理|进行|审批/.test(status) || /\b(processing|in progress|approval|approving)\b/i.test(status)) return 'var(--color-warning)';
-  if (/新|草稿/.test(status) || /\b(new|draft)\b/i.test(status)) return 'var(--color-primary)';
-  if (/撤回|取消/.test(status) || /\b(withdrawn|cancelled|canceled)\b/i.test(status)) return 'var(--color-text-3)';
-  return 'var(--color-text-2)';
-}
-
-function StatusPill({ status }: { status: string }) {
-  const hue = statusHue(status);
-  const tone = hue.includes('success') ? { key: 'success', ink: '#16A36A', wash: '#E5F5ED' }
-    : hue.includes('warning') ? { key: 'warning', ink: '#E69500', wash: '#FFF4DE' }
-    : hue.includes('primary') ? { key: 'primary', ink: '#2563EB', wash: '#EAF0FF' }
-    : hue.includes('fail') ? { key: 'fail', ink: '#C2410C', wash: '#FFF1EB' }
-    : { key: 'neutral', ink: '#64748B', wash: '#F4F6FC' };
-  return <span className="portal-pill" data-tone={tone.key} style={{ color: tone.ink, background: tone.wash }}>{status}</span>;
 }
 
 interface ServiceActions {
@@ -179,7 +160,7 @@ function DirectorySkeleton({ tiles, label }: { tiles: boolean; label: string }) 
 
 function CatalogFilter({ portal, value, onChange }: { portal: PortalData; value?: number; onChange: (value?: number) => void }) {
   const { t } = useTranslation();
-  return <TreeSelect aria-label={t('itsm.serviceBrowser.filter')} className="portal-catalog-filter w-48" popupClassName="portal-catalog-dropdown" virtual={false} allowClear showSearch treeNodeFilterProp="title" treeDataSimpleMode placeholder={t('itsm.serviceBrowser.allCatalogs')} value={value} onChange={next => onChange(typeof next === 'number' ? next : undefined)} treeData={[{ id: 0, pId: null, value: 0, title: t('itsm.serviceBrowser.uncategorized') }, ...portal.catalogs.map(item => ({ id: item.id, pId: item.parent_id, value: item.id, title: item.name }))]} />;
+  return <TreeSelect aria-label={t('itsm.serviceBrowser.filter')} className="portal-catalog-filter w-48" classNames={{ popup: { root: 'portal-catalog-dropdown' } }} virtual={false} allowClear showSearch treeNodeFilterProp="title" treeDataSimpleMode placeholder={t('itsm.serviceBrowser.allCatalogs')} value={value} onChange={next => onChange(typeof next === 'number' ? next : undefined)} treeData={[{ id: 0, pId: null, value: 0, title: t('itsm.serviceBrowser.uncategorized') }, ...portal.catalogs.map(item => ({ id: item.id, pId: item.parent_id, value: item.id, title: item.name }))]} />;
 }
 
 export function ServiceBrowser({ portal, search, onFavorite, pending, fromTicketCenter, onNavigate, filterSlot = null, promptSlot = null, hideInlineFilter = false, compact = false, tiles = false }: ServiceActions & { search: string; filterSlot?: HTMLElement | null; promptSlot?: HTMLElement | null; hideInlineFilter?: boolean; compact?: boolean; tiles?: boolean }) {
@@ -260,7 +241,7 @@ export function TicketRows({ items, allowed }: { items: PortalTicket[]; allowed?
     return <Link key={item.id} href={`/itsp/tickets/${item.id}`} className="portal-row group flex min-w-0 flex-col gap-1 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--color-primary)]">
       <span className="flex min-w-0 items-center gap-3">
         <EllipsisWithTooltip text={item.title} className="portal-name min-w-0 flex-1 truncate group-hover:text-[var(--color-primary)]" />
-        <StatusPill status={item.status} />
+        <StatusChip status={item.status} />
       </span>
       <span className="flex min-w-0 items-center gap-2">
         <span className="portal-meta min-w-0 truncate tabular-nums">{item.sn}</span>

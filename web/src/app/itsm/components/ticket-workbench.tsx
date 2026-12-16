@@ -1,6 +1,7 @@
 'use client';
 
 import { ItsmListEntry } from '@/app/itsm/components/list-entry';
+import { StatusChip } from '@/app/itsm/components/status-chip';
 import { getItsmInlineError, showItsmError } from './error-feedback';
 import { ItsmModal as Modal } from '@/app/itsm/components/interaction-surfaces';
 
@@ -259,9 +260,9 @@ export function TicketWorkbench({ initialTab = 'all', initialStatus = '', restor
     render: (value: unknown, record: TicketListItem) => {
       if (key === 'sn') return <ItsmListEntry href={`/itsp/tickets/${record.id}?from=tickets`} onNavigate={saveReturnView}>{String(value || '--')}</ItsmListEntry>;
       if (key === 'title') return <EllipsisWithTooltip text={String(value || '--')} />;
-      if (key === 'status') { const status = statuses.find(item => item.value === value); return <Tag bordered={false} color={status?.color}>{status?.label || String(value || '--')}</Tag>; }
+      if (key === 'status') { const status = statuses.find(item => item.value === value); const label = status?.label || String(value || '--'); return label === '--' ? label : <StatusChip status={label} color={status?.color} />; }
       if (key === 'creator') return <UserNames names={typeof value === 'string' && value ? [value] : []} />;
-      if (key === 'node') return <EllipsisWithTooltip text={(record.tasks ?? []).map(task => task.node_name || task.node_id).filter(Boolean).join('、') || '--'} />;
+      if (key === 'node') return <EllipsisWithTooltip text={[...new Map((record.tasks ?? []).map(task => [task.node_id || task.node_name, task.node_name || task.node_id])).values()].filter(Boolean).join('、') || '--'} />;
       if (key === 'assignees') return <UserNames names={[...new Set((record.tasks ?? []).flatMap(task => task.assignee ? [task.assignee] : []))]} />;
       if (key.endsWith('_at')) return value ? dayjs(String(value)).format('YYYY-MM-DD HH:mm') : '--';
       if (key === 'sla') return record.sla_due_at ? <Tag bordered={false} color={record.sla_breached ? 'error' : 'default'}>{dayjs(record.sla_due_at).format('MM-DD HH:mm')}{record.sla_breached ? ` ${t('itsm.ticket.overdue')}` : ''}</Tag> : '--';

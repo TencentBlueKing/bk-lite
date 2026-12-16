@@ -194,7 +194,10 @@ function TicketContent({ ticketId, serviceId, fromTicketCenter }: { ticketId: nu
     }
   };
 
-  if (serviceId && draft.error) return <Alert type="error" message={draft.error} action={<Button onClick={() => void draft.load()}>{t('itsm.common.retry')}</Button>} />;
+  if (serviceId && draft.error) return <Alert type="error" message={draft.error} action={<div className="flex gap-2">
+    <ItsmBackButton href={fromTicketCenter ? TICKET_LIST_RETURN : '/itsp/portal'} label={t(fromTicketCenter ? 'itsm.ticket.backToList' : 'itsm.ticket.backToPortal')} />
+    <Button onClick={() => void draft.load()}>{t('itsm.common.retry')}</Button>
+  </div>} />;
 
   if (loadError && !serviceId) return <Alert type="error" message={loadError} action={<div className="flex gap-2">
     <ItsmBackButton href={fromTicketCenter ? TICKET_LIST_RETURN : '/itsp/tickets'} label={t('itsm.ticket.backToList')} />
@@ -207,6 +210,7 @@ function TicketContent({ ticketId, serviceId, fromTicketCenter }: { ticketId: nu
 
   const selectedTask = ticket.tasks.find(task => task.id === ticket.selected_task_id && task.can_operate);
   const titleField = serviceId && ticket.fields.find(field => field.key === 'title' && field.type === 'input');
+  const draftHeading = typeof draftTitle === 'string' ? draftTitle.trim() : '';
   const draftTitleEditable = titleField && (!titleField.state || titleField.state === 'default')
     && !titleField.fetch && !titleField.visibleWhen && !ticket.form_rules?.some(rule => rule.field === 'title' && rule.type !== 'required')
     && ['edit', 'editable', 'required'].includes(draft.fieldPerm.title || draft.fieldPerm['*'] || 'edit');
@@ -245,8 +249,8 @@ function TicketContent({ ticketId, serviceId, fromTicketCenter }: { ticketId: nu
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-3">
             <ItsmBackButton href={backToPortal ? "/itsp/portal" : fromTicketCenter ? TICKET_LIST_RETURN : "/itsp/tickets"} label={t(backToPortal ? "itsm.ticket.backToPortal" : "itsm.ticket.backToList")} />
             {(serviceId ? draftTitleEditable : ticket.can_rename) ? (
-              <EditableDesignerName name={serviceId ? (typeof draftTitle === 'string' ? draftTitle : '') : ticket.title}
-                fallback={ticket.title} label={t('itsm.ticket.ticketTitle')} maxLength={200} prominent disabled={busy}
+              <EditableDesignerName name={serviceId ? draftHeading : ticket.title}
+                fallback={serviceId && !draftHeading ? t('itsm.ticket.untitledDraft') : ticket.title} label={t('itsm.ticket.ticketTitle')} maxLength={200} prominent disabled={busy}
                 onSave={async title => {
                   if (serviceId) {
                     form.setFieldValue('title', title);
@@ -266,9 +270,9 @@ function TicketContent({ ticketId, serviceId, fromTicketCenter }: { ticketId: nu
           <span>{t('itsm.ticketDetail.creator')}<span className="text-[var(--color-text-1)]">{ticket.creator}</span></span>
           {!serviceId && <span>{t('itsm.ticketDetail.createdAt')}<span className="text-[var(--color-text-1)]">{formatTicketTime(ticket.created_at)}</span></span>}
           <span>{t('itsm.ticketDetail.workflow')}<span className="text-[var(--color-text-1)]">{ticket.workflow_name || '—'}</span></span>
-          <span>{t('itsm.ticketDetail.currentNode')}<span className="text-[var(--color-text-1)]">{currentNodeNames}</span></span>
+          {!(['finished', 'terminated', 'cancelled'].includes(ticket.status) && currentNodeNames === '—') && <span>{t('itsm.ticketDetail.currentNode')}<span className="text-[var(--color-text-1)]">{currentNodeNames}</span></span>}
           {selectedTask && !ticket.nodes.some(node => node.id === selectedTask.node_id && node.state === 'current') && <span>{t('itsm.ticketDetail.currentTask')}<span className="text-[var(--color-text-1)]">{selectedTask.node_name}</span></span>}
-          <span>{t('itsm.ticketDetail.currentHandler')}<span className="text-[var(--color-text-1)]">{serviceId ? ticket.creator : currentAssignees}</span></span>
+          {!(['finished', 'terminated', 'cancelled'].includes(ticket.status) && !serviceId && currentAssignees === '—') && <span>{t('itsm.ticketDetail.currentHandler')}<span className="text-[var(--color-text-1)]">{serviceId ? ticket.creator : currentAssignees}</span></span>}
         </div>
       </header>
 

@@ -68,7 +68,7 @@ it('英文后端工单状态使用对应色彩', async () => {
   });
   render(<App><PortalPage /></App>, { locale: 'en' });
   const status = await screen.findByText('In Progress');
-  expect(status.closest('[data-tone="warning"]')).toBeTruthy();
+  expect(status.closest('.ant-tag-warning')).toBeTruthy();
 });
 it('编辑布局取消不会保存，发布提交新标题', async () => {
   api.savePortalLayout.mockImplementation(async value => value);
@@ -131,8 +131,9 @@ it('工作台展示真实工单、公告与趋势，移除目录后仍能搜索�
   expect(screen.getByRole('link', { name: /^已完成\s+9$/ }).getAttribute('href')).toBe('/itsp/tickets?status=finished');
   expect(screen.getByLabelText('工单统计').parentElement?.className).toContain('lg:col-span-6');
   expect(screen.getByRole('link', { name: /完成的申请/ }).getAttribute('href')).toBe('/itsp/tickets/4');
-  expect(screen.getAllByText('已完成').some(node => node.closest('[data-tone="success"]'))).toBe(true);
-  expect(screen.getByText('未完成').closest('[data-tone="neutral"]')).toBeTruthy();
+  expect(screen.getAllByText('已完成').some(node => node.closest('.ant-tag-success'))).toBe(true);
+  expect(screen.getByText('未完成').closest('.ant-tag')).toBeTruthy();
+  expect(screen.getByText('未完成').closest('.ant-tag-success')).toBeNull();
   expect(screen.getByRole('img', { name: '近 14 天新建与完成工单趋势' })).toBeTruthy();
   fireEvent.click(screen.getByText('维护公告'));
   expect(screen.getByText('请提前保存工作')).toBeTruthy();

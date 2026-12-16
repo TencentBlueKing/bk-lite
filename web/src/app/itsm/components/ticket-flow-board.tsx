@@ -1,6 +1,6 @@
 'use client';
 
-import { Background, MiniMap, useReactFlow, Handle, Position, ReactFlow, ReactFlowProvider, type Node, type NodeProps } from '@xyflow/react';
+import { Background, useReactFlow, Handle, Position, ReactFlow, ReactFlowProvider, type Node, type NodeProps } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import dagre from 'dagre';
 import { Button, Modal, Popover, Select, Tag, Tooltip } from 'antd';
@@ -53,6 +53,7 @@ export function ProgressNode({ data }: NodeProps<Node<FlowNodeData, 'progress'>>
   const progress = data.job_progress && jobProgressLabel(data.job_progress, data.job_records || [], t);
   const type = data.nodeType === 'handle' ? 'manual' : data.nodeType;
   const typeLabel = t(nodeLabelId(type), t('itsm.ticketFlow.nodeType'));
+  const idleLabel = typeLabel !== data.label ? typeLabel : data.state === 'waiting' ? t(STATE_LABEL_KEYS.waiting) : '';
   return (
     <Popover trigger={data.job_progress ? ['click', 'focus'] : ['hover', 'focus']} title={data.label} content={
       <div className="flex max-w-xs flex-col gap-2 text-xs">
@@ -68,16 +69,14 @@ export function ProgressNode({ data }: NodeProps<Node<FlowNodeData, 'progress'>>
         <Handle type="target" position={Position.Left} className="!h-2.5 !w-2.5 !rounded-full !border-2 !border-[var(--color-bg)] !bg-[var(--color-primary)]" />
         <NodeGlyph type={data.nodeType} />
         <div className="flex min-w-0 flex-1 flex-col justify-center">
-          <span className="flex min-w-0 items-center gap-1">
-            <span className="truncate text-xs font-semibold text-[var(--color-text-1)]">{data.label}</span>
-            {currentMark ? <span className="shrink-0 text-[11px] font-normal text-[var(--color-warning)]">{t('itsm.ticketFlow.currentNode')}</span> : null}
-          </span>
+          <span className="truncate text-xs font-semibold text-[var(--color-text-1)]">{data.label}</span>
           <span className="flex min-w-0 items-center gap-1 truncate text-[11px] text-[var(--color-text-3)]">
+            {currentMark ? <span className="shrink-0 text-[10px] font-normal text-[var(--color-warning)]">{t('itsm.ticketFlow.currentNode')}</span> : null}
             {marker ? <span className={`shrink-0 ${data.state === 'failed' ? 'text-[var(--color-fail)]' : 'text-[var(--color-warning)]'}`}>{marker}</span> : null}
             {progress ? <span className="truncate">{progress}</span> : data.assignees.length ? <>
               <span className="truncate">{data.assignees[0]}</span>
               {data.assignees.length > 1 ? <span className="shrink-0">+{data.assignees.length - 1}</span> : null}
-            </> : marker ? null : <span className="truncate">{typeLabel}</span>}
+            </> : marker || !idleLabel ? null : <span className="truncate">{idleLabel}</span>}
           </span>
         </div>
         <Handle type="source" position={Position.Right} className="!h-2.5 !w-2.5 !rounded-full !border-2 !border-[var(--color-bg)] !bg-[var(--color-primary)]" />
@@ -211,7 +210,7 @@ export function TicketFlowBoard({ nodes, edges, open: openProp, onOpenChange }: 
     nodes={flowNodes} edges={flowEdges} nodeTypes={NODE_TYPES}
     minZoom={OVERVIEW.minZoom} fitView fitViewOptions={focusIds.length ? focusOptions(focusIds) : OVERVIEW}
     nodesDraggable={false} nodesConnectable={false} elementsSelectable={false} proOptions={{ hideAttribution: true }}
-  ><Background /><FlowCanvasTools fullscreen={fullscreen} onToggle={() => setFullscreen(value => !value)} /><MiniMap pannable zoomable style={{ width: 112, height: 72 }} nodeColor="var(--color-primary)" maskColor="var(--color-fill-2)" bgColor="var(--color-bg)" className="!right-2.5 !bottom-2.5 !m-0 overflow-hidden rounded-md !border-[1px] !border-solid !border-[var(--color-border)]" /></ReactFlow></div></div></ReactFlowProvider>;
+  ><Background /><FlowCanvasTools fullscreen={fullscreen} onToggle={() => setFullscreen(value => !value)} /></ReactFlow></div></div></ReactFlowProvider>;
   return (
     <div className={openProp === undefined ? undefined : 'h-full'}>
       {openProp === undefined ? <div className="mb-3 flex justify-center">

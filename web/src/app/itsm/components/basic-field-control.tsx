@@ -104,7 +104,7 @@ function CascadeField({ field, treeData = field.source?.options || [], ...props 
   const nodes = cascadeNodes(treeData, Boolean(field.cascadeAnyLevel));
   return <TreeSelect {...props} treeData={nodes} treeNodeLabelProp={field.showCascadePath === false ? 'label' : 'path'}
     fieldNames={{ label: 'label', value: 'value', children: 'children' }} multiple={field.type === 'multiCascade'}
-    showSearch treeNodeFilterProp="label" placeholder={field.placeholder || t('itsm.common.pleaseSelect')} />;
+    showSearch treeNodeFilterProp="label" placeholder={props.disabled ? '—' : (field.placeholder || t('itsm.common.pleaseSelect'))} />;
 }
 
 export function basicFieldControl(field: FormFieldSchema, disabled: boolean, placeholder = '') {
@@ -135,14 +135,14 @@ export function basicFieldControl(field: FormFieldSchema, disabled: boolean, pla
     return <DatePicker.RangePicker className="w-full" disabled={disabled} />;
   }
   if (field.type === 'user' || field.type === 'multiUser') {
-    return <UserSelector multiple={field.type === 'multiUser'} disabled={disabled} placeholder={field.placeholder || placeholder} />;
+    return <UserSelector multiple={field.type === 'multiUser'} disabled={disabled} placeholder={disabled ? '—' : (field.placeholder || placeholder)} />;
   }
   if (field.type === 'cascade' || field.type === 'multiCascade') {
     return <CascadeField field={field} disabled={disabled} />;
   }
   if (field.type === 'select' || field.type === 'multiselect') {
     const multiple = field.type === 'multiselect';
-    return <Select mode={multiple ? 'multiple' : undefined} disabled={disabled} options={field.source?.options || []} placeholder={field.placeholder || placeholder} />;
+    return <Select mode={multiple ? 'multiple' : undefined} disabled={disabled} options={field.source?.options || []} placeholder={disabled ? '—' : (field.placeholder || placeholder)} />;
   }
   if (field.type === 'richtext') {
     return <RichTextField disabled={disabled} placeholder={field.placeholder} />;

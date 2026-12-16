@@ -36,6 +36,25 @@ beforeEach(() => {
   api.batchOptions.mockResolvedValue({ actions: ['follow', 'unfollow'], reason: '' });
   api.batchTickets.mockResolvedValue({ items: [{ id: 1, ok: false, error: '当前节点不支持' }] });
 });
+it('同一节点的并行任务在列表里只显示一次', async () => {
+  api.centerSettings.mockResolvedValue({ columns: ['sn', 'node'], views: [] });
+  api.listTickets.mockResolvedValue({ count: 1, can_operate: true, items: [{ id: 1, sn: 'REQ1', title: '测试工单', tasks: [
+    { id: 11, node_id: 'dispatch', node_name: '分派', assignee: 'admin', status: 'pending' },
+    { id: 12, node_id: 'dispatch', node_name: '分派', assignee: 'eqwe', status: 'pending' },
+    { id: 13, node_id: 'handle', node_name: '处理', assignee: 'admin', status: 'pending' },
+  ] }] });
+  render(<TicketWorkbench />);
+  await screen.findByRole('button', { name: '测试工单' });
+  const nodeColumn = tableProps.current.columns.find(column => column.key === 'node');
+  const record = { id: 1, sn: 'REQ1', title: '测试工单', tasks: [
+    { node_id: 'dispatch', node_name: '分派' },
+    { node_id: 'dispatch', node_name: '分派' },
+    { node_id: 'handle', node_name: '处理' },
+  ] };
+  renderNode(<>{nodeColumn?.render?.(undefined, record)}</>);
+  expect(screen.getByText('分派、处理')).toBeTruthy();
+  expect(screen.queryByText('分派、分派、处理')).toBeNull();
+});
 it('从门户带入的状态会作为列表筛选', async () => {
   render(<TicketWorkbench initialStatus="new,processing,suspended" />);
   await screen.findByRole('button', { name: '测试工单' });

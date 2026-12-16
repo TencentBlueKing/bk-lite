@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 from django.utils import timezone
 
-from apps.itsm.models import TicketAttachment, TicketComment, TicketStatus
+from apps.itsm.models import TicketAttachment, TicketComment, TicketLog, TicketStatus
 from apps.itsm.services.ticket.service import TicketService
 from apps.itsm.tests import test_review_regressions as review
 from apps.itsm.tests.test_review_regressions import request
@@ -76,6 +76,15 @@ def test_flow_history_has_real_step_and_time(sample):
     assert step["name"] == "主管审批"
     assert step["operator"] == "handler"
     assert step["finished_at"]
+
+
+def test_reopen_history_keeps_opinion(sample):
+    ticket, _ = sample
+    TicketLog.objects.create(ticket=ticket, action="reopen", operator="owner", detail={"opinion": "再次申请"}, message="再次申请")
+    data = json.loads(ticket_detail(request(username="owner"), ticket.id).content)["data"]
+    row = next(item for item in data["history"] if item["action"] == "reopen")
+    assert row["opinion"] == "再次申请"
+    assert row["name"] == "重新打开"
 
 
 def test_finished_ticket_history_shows_end_node_once(sample):
