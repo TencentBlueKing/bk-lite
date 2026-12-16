@@ -212,15 +212,15 @@ def send_loaded_notification_channel(channel, title, content, receivers, templat
     send_config = retain_pack_config(config, manifest)
     send_config.pop("parameters", None)
     if capability.delivery == "body":
-        return _send_body(channel, manifest, send_config, title, content)
+        return _send_body(channel, manifest, send_config, title, content, receivers)
     return _send_template(channel, manifest, send_config, receivers, template_params)
 
 
-def _send_body(channel, manifest, config, title, content):
+def _send_body(channel, manifest, config, title, content, receivers):
     if not isinstance(title, str) or not isinstance(content, str) or not content.strip():
         return _stopped("error.notification_channel_content_invalid")
     try:
-        raw = _invoke_send(manifest, config, title, content)
+        raw = _invoke_send(manifest, config, title, content, _body_receivers(receivers))
     except Exception as error:
         logger.error(_FAILED, channel.id, "call_pack", type(error).__name__, exc_info=safe_exception_info(error))
         return _result([_recipient(None, "unknown", reason=system_mgmt_message(None, "error.notification_channel_send_unknown"))])
@@ -350,6 +350,24 @@ def _secrets_unreadable(channel, manifest, config) -> bool:
         if isinstance(raw, str) and raw.startswith("gAAAA") and config.get(field.key) == raw:
             return True
     return False
+
+
+def _body_receivers(receivers) -> list[dict]:
+    """正文类只收到查到的用户。对不上的标识不出现，空名单仍交给包。"""
+    rows = []
+    for _label, user in _receiver_users(receivers):
+        if user is None:
+            continue
+        rows.append(
+            {
+                "id": user.id,
+                "username": user.username,
+                "display_name": user.display_name or "",
+                "email": user.email or "",
+                "phone": user.phone or "",
+            }
+        )
+    return rows
 
 
 def _receiver_users(receivers):
