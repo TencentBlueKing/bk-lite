@@ -497,8 +497,9 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  min-width: 0;
-  flex: 1;
+  // 基线给身份区留宽。再窄时整块换到下一行，不再把元信息压成 0 宽竖排。
+  flex: 1 1 16rem;
+  min-width: min(100%, 16rem);
 }
 
 .instanceIcon {

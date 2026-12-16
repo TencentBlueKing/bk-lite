@@ -2290,7 +2290,10 @@ class ToolsNodes(
         extra = getattr(graph_request, "extra_config", None) or {}
         can_ask = allows_user_questions(extra)
         if not can_ask:
-            tools = [tool for tool in tools if getattr(tool, "name", "") != "request_user_choice"]
+            from apps.opspilot.metis.llm.tools.monitor.policies import MONITOR_POLICY_WRITE_TOOLS
+
+            hidden = MONITOR_POLICY_WRITE_TOOLS | {"request_user_choice"}
+            tools = [tool for tool in tools if getattr(tool, "name", "") not in hidden]
         kb_tool = self._build_knowledge_retrieve_tool(graph_request)
         if kb_tool is not None:
             tools.append(kb_tool)
@@ -2618,6 +2621,7 @@ class ToolsNodes(
                 ToolExecutionPlan,
                 ToolExecutionPlanner,
                 ToolExecutionStep,
+                ToolPlanningError,
                 attachment_step_produced_file,
                 collect_generated_attachment_filenames,
                 drop_alternative_inventory_followups,
@@ -2630,6 +2634,7 @@ class ToolsNodes(
                 is_non_replanable_tool_failure,
                 is_substitute_plan_message,
                 is_tool_result_failure,
+                is_undelivered_slice,
                 llm_upstream_user_message,
                 merge_replanned_pending_steps,
                 requested_attachment_file_type,
@@ -3194,7 +3199,7 @@ class ToolsNodes(
                     with isolated_child_callback_context():
                         result = await deep_agent.ainvoke({"messages": deep_input_messages}, config=deep_config)
                 except Exception as _await_exc:
-                    if is_llm_upstream_error(_await_exc) or provider_llm_failure(_await_exc):
+                    if is_llm_upstream_error(_await_exc):
                         return _llm_upstream_failure_result(_await_exc, failed_stage="legacy_deepagent")
                     try:
                         err_prompt = tool_graph_failure_user_prompt(_await_exc)
@@ -3302,7 +3307,7 @@ class ToolsNodes(
                     plan = scope_target_job_plan(plan, registered_tools, initial=explicit_target_operation or plan.target_operation)
             except Exception as planning_exc:
                 # 上游模型不可用时与步骤失败同一收口，禁止落入零工具直答编造「正在获取…」。
-                if is_llm_upstream_error(planning_exc) or provider_llm_failure(planning_exc):
+                if is_llm_upstream_error(planning_exc) or (not isinstance(planning_exc, ToolPlanningError) and provider_llm_failure(planning_exc)):
                     await _emit_planned_execution_status("idle", reason="planning_failed_upstream")
                     return _llm_upstream_failure_result(planning_exc, failed_stage="tool_execution_planning")
                 # 规划失败时保持零工具可见，仍允许模型直接回答，绝不退回全量工具。
@@ -3804,11 +3809,7 @@ class ToolsNodes(
                             if isinstance(item, dict) and item.get("chartType")
                         ]
                         step_guidance += (
-                            "\n本轮已经按用户确认保存数据源。dataSource 只能用 "
-                            + "、".join(saved_ids)
-                            + "。图表只用 "
-                            + "、".join(saved_charts)
-                            + "。不要改用更早披露的旧数据源。"
+                            "\n本轮已经按用户确认保存数据源。dataSource 只能用 " + "、".join(saved_ids) + "。图表只用 " + "、".join(saved_charts) + "。不要改用更早披露的旧数据源。"
                         )
                     if "alerts_list_alerts" in step.tools:
                         step_guidance += "\n查询活跃或未关闭的告警，调用 alerts_list_alerts 时明确传 status='active'。" "空参数查询会包含已恢复与关闭的工单，其 count 不能作为活跃数。按查询返回的数据汇总。"
@@ -4015,7 +4016,7 @@ class ToolsNodes(
                                 notice = f"请按作业 #{task_id} 核对实际状态。" if task_id else "已提交的作业请按原作业号核对。"
                                 return await _end_step_with_notice([], f"执行图达到运行保护，当前步骤尚未完成。{notice}")
                             failure = f"步骤“{step.objective}”执行异常 {exception_content(step_exc) or type(step_exc).__name__}"
-                            if is_llm_upstream_error(step_exc) or (provider_llm_failure(step_exc) and not is_context_size_error(step_exc)):
+                            if is_llm_upstream_error(step_exc):
                                 raise
                             if graph_protection:
                                 ppt_recursion_nudged = True
@@ -4375,6 +4376,8 @@ class ToolsNodes(
                         if not artifact_ready:
                             for arguments, receipt in step_receipts:
                                 content = receipt.content
+                                if is_undelivered_slice(content):
+                                    continue
                                 unrecoverable = is_non_replanable_tool_failure(content, receipt.status)
                                 if unrecoverable or is_tool_result_failure(content, receipt.status):
                                     failures.append((arguments, receipt))
@@ -4725,7 +4728,7 @@ class ToolsNodes(
                 # deepagent 框架层异常(典型:execute 工具撞 sandbox 命令白名单)会把整
                 # 个 graph 标 ERROR,LLM 没机会拿到 ToolMessage 写 follow-up。
                 # 模型网关 500 / 上下文不足时不要再喂同一上游“解释失败”，避免二次浪费。
-                if is_llm_upstream_error(_await_exc) or (provider_llm_failure(_await_exc) and not is_context_size_error(_await_exc)):
+                if is_llm_upstream_error(_await_exc):
                     return _llm_upstream_failure_result(_await_exc, failed_stage="planned_execution")
                 if is_context_size_error(_await_exc):
                     logger.warning(

@@ -368,7 +368,7 @@ BUILTIN_ALERT_SOURCES = [
         "access_type": AlertAccessType.BUILT_IN,
         "is_active": True,
         "is_effective": True,
-        "description": "内置腾讯云事件总线集成源。默认只收 CVM。不能加请求头时，把组织密钥放在查询参数 secret。",
+        "description": "内置腾讯云事件总线集成源。CloudEvent 按产品缩写识别资源。不能加请求头时，把组织密钥放在查询参数 secret。",
         "logo": "/assets/icons/cc-cloud-server_云服务器.svg",
     },
 ]

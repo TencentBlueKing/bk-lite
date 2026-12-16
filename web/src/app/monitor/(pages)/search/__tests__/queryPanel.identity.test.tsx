@@ -122,7 +122,7 @@ describe('监控搜索实体 ID 与下拉选项保持同一类型', () => {
     expect(group.metric).toEqual([301]);
   });
 
-  it('资产下拉对长 Pod 身份展示末段名称，悬停可见完整 ID', async () => {
+  it('资产下拉对长 Pod 身份展示末段名称，悬停展示拆开的身份段', async () => {
     const user = userEvent.setup();
     monitorApi.getMonitorObject.mockResolvedValue([
       { id: 8, name: 'Pod', display_name: 'Pod', description: '', type: 'k8s' },
@@ -156,9 +156,11 @@ describe('监控搜索实体 ID 与下拉选项保持同一类型', () => {
     expect(option.textContent).toBe('coredns-7db6d8ff4-abcde');
     await user.hover(option);
     await waitFor(() => {
-      expect(screen.getByRole('tooltip').textContent).toContain(
-        "('af28df4ad8ef4fdea63abfa5bab49f54', 'coredns-7db6d8ff4-abcde')"
+      const tooltip = screen.getByRole('tooltip').textContent || '';
+      expect(tooltip).toContain(
+        'af28df4ad8ef4fdea63abfa5bab49f54 / coredns-7db6d8ff4-abcde'
       );
+      expect(tooltip).not.toContain("('");
     });
   });
 });

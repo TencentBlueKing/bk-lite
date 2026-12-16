@@ -12,6 +12,7 @@ import { TrendChartPanel } from '../../shared/widgets';
 import { getBrandLabel } from '@/app/monitor/utils/common';
 import { resolveCapability, isMetricVisible } from '../../shared/capability-matrix';
 import { SWITCH_DASHBOARD_CONFIG } from './config';
+import InterfaceBoard from '../common/interface-board';
 import styles from './index.module.scss';
 
 // 通用交换机始终展示的面板（所有品牌都采集 IF-MIB 接口 / 运行时长 / 流量）
@@ -139,6 +140,7 @@ export default function SwitchDashboardPage() {
           )}
         </>
       }
+      interfaceContent={<InterfaceBoard dashboard={dashboard} styles={styles} />}
     />
   );
 }

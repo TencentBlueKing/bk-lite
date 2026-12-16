@@ -12,6 +12,7 @@ from apps.cmdb.views.config_file import ConfigFileVersionViewSet
 from apps.cmdb.views.custom_collect_plugin import CustomCollectPluginViewSet
 from apps.cmdb.views.custom_reporting import CustomReportingIngestViewSet, CustomReportingTaskViewSet
 from apps.cmdb.views.field_group import FieldGroupViewSet
+from apps.cmdb.views.fingerprint_binding import FingerprintBindingViewSet
 from apps.cmdb.views.instance import InstanceViewSet
 from apps.cmdb.views.k8s_setup import K8sSetupOpenViewSet, K8sSetupViewSet
 from apps.cmdb.views.model import ModelViewSet
@@ -52,6 +53,7 @@ router.register(r"api/scene_views", SceneViewViewSet, basename="scene_views")
 router.register(r"api/service_tree", ServiceTreeViewSet, basename="service_tree")
 router.register(r"api/config_file_versions", ConfigFileVersionViewSet, basename="config_file_versions")
 router.register(r"api/oid", OidModelViewSet, basename="oid")
+router.register(r"api/fingerprint_binding", FingerprintBindingViewSet, basename="fingerprint_binding")
 router.register(r"api/port_fingerprint", PortFingerprintViewSet, basename="port_fingerprint")
 router.register(r"api/process_fingerprint", ProcessFingerprintViewSet, basename="process_fingerprint")
 router.register(r"api/field_groups", FieldGroupViewSet, basename="field_groups")

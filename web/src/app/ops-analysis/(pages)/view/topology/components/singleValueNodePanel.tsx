@@ -32,6 +32,7 @@ import {
   buildDefaultFilterBindings,
   getBindableFilterParams,
 } from '@/app/ops-analysis/utils/widgetDataTransform';
+import { datasourceSourceHandle } from '@/app/ops-analysis/utils/filterSourceIdentity';
 import { computePreviewDefinitions } from '@/app/ops-analysis/components/widgetConfig/utils/widgetConfigFormState';
 import {
   Form,
@@ -225,6 +226,7 @@ const SingleValueNodePanel: React.FC<NodeConfPanelProps> = ({
                 : selectedSource.params,
               previewDefs,
               valueConfig.filterBindings,
+              datasourceSourceHandle(selectedSource),
             ) || {},
           );
         } else {
@@ -318,7 +320,12 @@ const SingleValueNodePanel: React.FC<NodeConfPanelProps> = ({
           selectedSource,
         );
         setFilterBindings(
-          buildDefaultFilterBindings(selectedSource.params, previewDefs) || {},
+          buildDefaultFilterBindings(
+            selectedSource.params,
+            previewDefs,
+            undefined,
+            datasourceSourceHandle(selectedSource),
+          ) || {},
         );
       } else {
         setFilterBindings({});
@@ -472,6 +479,7 @@ const SingleValueNodePanel: React.FC<NodeConfPanelProps> = ({
               definitions={previewFilterDefinitions}
               dataSourceParams={selectedDataSource?.params || []}
               filterBindings={filterBindings}
+              sourceHandle={selectedDataSource ? datasourceSourceHandle(selectedDataSource) : undefined}
               onChange={setFilterBindings}
             />
           </div>

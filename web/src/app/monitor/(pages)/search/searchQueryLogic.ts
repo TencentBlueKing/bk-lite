@@ -70,15 +70,19 @@ export const getInstanceSelectLabel = (
   return String(item.instance_name || item.instance_id || '--');
 };
 
-/** 选项和已选标签的完整身份，悬停才能看清长 ID。 */
+/** 悬停展示名称和拆开的身份段。存储用的元组字符串不出现在界面上。 */
 export const getInstanceSelectTooltip = (
   item: Pick<InstanceItem, 'instance_id' | 'instance_name' | 'instance_id_values'>
-): string =>
-  uniqueNonEmptyTexts([
-    getInstanceSelectLabel(item),
-    item.instance_name,
-    item.instance_id,
-  ]).join('\n');
+): string => {
+  const segments = uniqueNonEmptyTexts(item.instance_id_values || []);
+  const name = String(item.instance_name ?? '').trim();
+  const storageKey = String(item.instance_id ?? '').trim();
+  const friendlyName =
+    name && name !== storageKey && !segments.includes(name) ? name : '';
+  const identity =
+    segments.join(' / ') || (name && name !== storageKey ? name : '');
+  return uniqueNonEmptyTexts([friendlyName, identity]).join('\n');
+};
 
 export const matchInstanceSelectOption = (
   input: string,
@@ -91,6 +95,33 @@ export const matchInstanceSelectOption = (
       .toLowerCase()
       .includes(query)
   );
+};
+
+/** 与服务端范围查询默认序列上限对齐。服务端仍是最终裁决者。 */
+export const SEARCH_INSTANCE_SELECTION_LIMIT = 2000;
+
+/** 保持已有顺序，新 id 按筛选结果顺序追加，并去掉重复。未命中的已选留在原位。 */
+export const mergeInstanceSelection = (
+  draftIds: string[],
+  hitIds: string[]
+): string[] => {
+  const seen = new Set(draftIds);
+  const next = [...draftIds];
+  for (const id of hitIds) {
+    if (seen.has(id)) continue;
+    seen.add(id);
+    next.push(id);
+  }
+  return next;
+};
+
+/** 只删除命中集里的 id，其余已选保持原顺序。 */
+export const removeInstanceSelection = (
+  draftIds: string[],
+  hitIds: string[]
+): string[] => {
+  const hits = new Set(hitIds);
+  return draftIds.filter((id) => !hits.has(id));
 };
 
 /** 弹框筛选：下拉已覆盖的展示名、悬停全文、实例 id，再加上身份路径每一段。 */

@@ -180,6 +180,23 @@ def test_alert_center_detail_returns_all_rows_until_the_cap(monkeypatch):
     assert ALERT_CENTER_LIST_MAX == 500
 
 
+def test_unpaged_alert_rows_stop_before_the_next_page_when_the_reply_budget_is_full(monkeypatch):
+    from apps.alerts.services.generic_query import _collect_presented_batches
+
+    monkeypatch.setattr("apps.alerts.services.generic_query.DETAIL_PAGE_SIZE_MAX", 1)
+    monkeypatch.setattr("apps.core.utils.nats_reply_budget.NATS_REPLY_BODY_MAX_BYTES", 20)
+    calls = []
+
+    def fetch(offset, limit):
+        calls.append((offset, limit))
+        return [{"id": offset, "blob": "x" * 40}]
+
+    with pytest.raises(GenericQueryError, match="结果超出单条消息上限，请缩小范围"):
+        _collect_presented_batches(3, fetch)
+
+    assert calls == [(0, 1)]
+
+
 def test_alert_center_page_group_and_empty_results():
     with pytest.raises(GenericQueryError, match=str(DETAIL_PAGE_SIZE_MAX)):
         query_alert_center(

@@ -38,6 +38,7 @@ export interface DateRangeSelectorProps {
   allowClear?: boolean;
   status?: 'error' | 'warning';
   className?: string;
+  size?: 'small' | 'middle' | 'large';
 }
 
 const DateRangeSelector: React.FC<DateRangeSelectorProps> = ({
@@ -47,6 +48,7 @@ const DateRangeSelector: React.FC<DateRangeSelectorProps> = ({
   allowClear = true,
   status,
   className,
+  size,
 }) => {
   const { t } = useTranslation();
   const effectiveValue = getDateRangeSelectorValue(value);
@@ -113,6 +115,7 @@ const DateRangeSelector: React.FC<DateRangeSelectorProps> = ({
     <div className={`relative min-w-0 w-full ${className ?? ''}`}>
       <div ref={selectRef} className="relative w-full">
         <Select<DateRangeType>
+          size={size}
           value={customOpen ? 'custom' : effectiveValue?.rangeType}
           options={options}
           open={dropdownOpen}
@@ -130,6 +133,7 @@ const DateRangeSelector: React.FC<DateRangeSelectorProps> = ({
           }}
         />
         <RangePicker
+          size={size}
           style={{
             position: 'absolute',
             inset: 0,

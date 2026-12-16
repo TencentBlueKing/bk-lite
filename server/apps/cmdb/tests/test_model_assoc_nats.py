@@ -101,9 +101,28 @@ def test_search_model_attrs_missing_model_id_raises(mock_mm):
 
 @patch("apps.cmdb.nats.nats.ModelManage")
 def test_search_models_all(mock_mm):
-    mock_mm.search_model.return_value = [{"model_id": "host"}]
+    mock_mm.search_model.return_value = [
+        {
+            "model_id": "host",
+            "model_name": "主机",
+            "classification_id": "compute",
+            "icn": "cc-host",
+            "attrs": '[{"attr_id": "inst_name"}]',
+            "unique_rules": "[]",
+            "_id": 1,
+            "_labels": ["model"],
+            "permission": {"view": True},
+        }
+    ]
 
-    assert N.search_models() == [{"model_id": "host"}]
+    assert N.search_models() == [
+        {
+            "model_id": "host",
+            "model_name": "主机",
+            "classification_id": "compute",
+            "icn": "cc-host",
+        }
+    ]
     mock_mm.search_model.assert_called_once_with(classification_ids=None, include_hidden=False)
 
 

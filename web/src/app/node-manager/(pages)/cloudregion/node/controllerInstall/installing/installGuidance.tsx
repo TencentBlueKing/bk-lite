@@ -21,6 +21,7 @@ import {
   deriveControllerInstallPhases,
   getControllerInstallDisplayLabel,
   getControllerInstallPhaseLabel,
+  asControllerInstallInstant,
   getInstallerFailureGuidance,
   getInstallerFailureSuggestion,
   getInstallerProgressPercent,
@@ -54,6 +55,14 @@ const InstallGuidance = forwardRef<ModalRef, InstallGuidanceProps>(
       useState<InstallerEventSummary | undefined>();
     const [displayMode, setDisplayMode] =
       useState<InstallGuidanceDisplayMode | undefined>();
+    const localizeInstallTime = (value: string) =>
+      convertToLocalizedTime(
+        displayMode === 'controllerInstall' ? asControllerInstallInstant(value) : value
+      );
+    const failureTimeOptions =
+      displayMode === 'controllerInstall'
+        ? { formatTime: localizeInstallTime }
+        : undefined;
     const [nodeInfo, setNodeInfo] = useState({ ip: '', nodeName: '' });
 
     useImperativeHandle(ref, () => ({
@@ -293,7 +302,8 @@ const InstallGuidance = forwardRef<ModalRef, InstallGuidanceProps>(
                         ? installerDetailSteps
                         : logs
                     }
-                    : { steps: log ? [log] : [] }
+                    : { steps: log ? [log] : [] },
+                  failureTimeOptions
                 );
                 const isFailureLog =
                   phase.status === 'error' ||
@@ -325,7 +335,7 @@ const InstallGuidance = forwardRef<ModalRef, InstallGuidanceProps>(
                         <div className="text-[12px] text-[var(--color-text-3)] mb-[4px]">
                           [
                           {log?.timestamp
-                            ? convertToLocalizedTime(log.timestamp)
+                            ? localizeInstallTime(log.timestamp)
                             : '--'}
                           ]
                         </div>
@@ -466,9 +476,11 @@ const InstallGuidance = forwardRef<ModalRef, InstallGuidanceProps>(
                     log.details?.step_index,
                     log.details?.step_total
                   );
-                  const failureGuidance = getInstallerFailureGuidance(t, {
-                    steps: [log]
-                  });
+                  const failureGuidance = getInstallerFailureGuidance(
+                    t,
+                    { steps: [log] },
+                    failureTimeOptions
+                  );
                   const isFailureLog = ['error', 'timeout'].includes(log.status);
                   return {
                     status: statusConfig.stepStatus,
@@ -500,7 +512,7 @@ const InstallGuidance = forwardRef<ModalRef, InstallGuidanceProps>(
                           <div className="text-[12px] text-[var(--color-text-3)] mb-[4px]">
                             [
                             {log.timestamp
-                              ? convertToLocalizedTime(log.timestamp)
+                              ? localizeInstallTime(log.timestamp)
                               : '--'}
                             ]
                           </div>

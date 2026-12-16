@@ -10,6 +10,7 @@ from typing import AbstractSet, Any, NewType
 
 from apps.opspilot.enum import SkillTypeChoices
 from apps.opspilot.metis.llm.chain.entity import ToolsServer
+from apps.opspilot.metis.llm.tools.date.current_time import CURRENT_TIME_USAGE_PROMPT
 from apps.opspilot.services.workflow_attachment_service import ATTACHMENT_FILE_TYPE_CONFIG
 
 CatalogName = NewType("CatalogName", str)
@@ -83,9 +84,9 @@ _CLOCK_EN_RE = re.compile(
     re.IGNORECASE,
 )
 
-_CLOCK_GUIDANCE = "\n\n【当前时间】只有用户在问现在的时刻、今天的日期或星期几时，才调用 get_current_time。" "问候、闲聊和运维查询不要调用。不要凭记忆编造当前时间。"
-_CLOCK_CATALOG_HINT = "能力导读：目录含 get_current_time。仅当用户本轮在问现在的时刻、今天的日期或星期几时，" "才规划 get_current_time。问候和无关的运维问题不要为了报时规划该工具。"
-_CLOCK_PLANNER_RULE = "若目录含 get_current_time，仅当用户本轮在问现在的时刻、今天的日期或星期几时才规划该步骤。" "问候、排查、监控、日志和告警查询不要规划 get_current_time。没有调用该工具时，禁止编造当前时间。"
+_CLOCK_GUIDANCE = f"\n\n【当前时间】{CURRENT_TIME_USAGE_PROMPT}问候和闲聊不要调用。不要凭记忆编造当前时间。"
+_CLOCK_CATALOG_HINT = f"能力导读：目录含 get_current_time。{CURRENT_TIME_USAGE_PROMPT}问候和闲聊不要为了报时规划该工具。没有调用该工具时，禁止编造当前时间。"
+_CLOCK_PLANNER_RULE = f"若目录含 get_current_time，{CURRENT_TIME_USAGE_PROMPT}问候和闲聊不要规划该工具。没有调用该工具时，禁止编造当前时间。"
 
 _ATTACHMENT_GUIDANCE = (
     "\n\n【附件生成】仅当用户本轮明确要求生成、导出、保存或写入一份新的文件、报告或附件时，"

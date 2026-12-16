@@ -603,7 +603,7 @@ def validate_probe_configuration(
         if e.status == 404:
             logger.debug(_PROBE_NOT_FOUND_TEMPLATE, kind, namespace, name)
             kind_label = _PROBE_KIND_LABELS.get(kind, kind)
-            return json.dumps({"error": f"{kind_label}不存在: {namespace}/{name}", "status_code": 404})
+            return json.dumps({"error": f"{kind_label}不存在: {namespace}/{name}", "status_code": 404}, ensure_ascii=False)
         logger.error(
             _PROBE_FAILED_TEMPLATE,
             "read_probe_containers",

@@ -8,12 +8,16 @@ TBD - created by syncing change workflow-auto-send-generated-attachments. Update
 工作流系统 SHALL 根据 Agent 节点所选智能体的工具列表自动识别该节点是否具备附件生成能力，而不是依赖额外的附件配置字段。
 
 #### Scenario: 智能体包含附件工具
-- **WHEN** Agent 节点所选 `LLMSkill` 的工具列表中包含内置 `attachment_file` 工具
+- **WHEN** Agent 节点所选 `LLMSkill` 的工具列表中包含内置 `attachment_file` 工具，或该智能体不是知识库型因而会常驻装入附件工具
 - **THEN** 系统将该节点视为可在运行时生成附件的节点
 
-#### Scenario: 智能体不包含附件工具
-- **WHEN** Agent 节点所选 `LLMSkill` 的工具列表中不包含内置 `attachment_file` 工具
+#### Scenario: 知识库型智能体不包含附件工具
+- **WHEN** Agent 节点所选 `LLMSkill` 是知识库型，且工具列表中不包含内置 `attachment_file` 工具
 - **THEN** 系统 SHALL 按普通 Agent 节点执行，且不会为该节点启用附件生成语义
+
+#### Scenario: 运维类智能体未勾选附件工具
+- **WHEN** 非流式 Agent 节点所选智能体不是知识库型，工具列表中没有 `attachment_file`，但本次执行已经生成附件
+- **THEN** 系统 SHALL 把该附件的下载链接写入节点输出
 
 ---
 

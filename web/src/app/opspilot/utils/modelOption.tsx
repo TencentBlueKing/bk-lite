@@ -1,28 +1,19 @@
 import type { ReactNode } from 'react';
+import type { LlmModel } from '@/app/opspilot/types/skill';
 
 interface ModelOptionLike {
   name: string;
   vendor_name?: string | null;
 }
 
-interface SelectableLlmModel {
-  enabled?: boolean;
-  vendor_enabled?: boolean;
-}
-
-export const selectableLlmModels = <T extends SelectableLlmModel>(models: T[]): T[] => {
-  return models.filter((model) => model.enabled !== false && model.vendor_enabled !== false);
-};
+export const isSelectableLlmModel = (model: LlmModel) =>
+  model.enabled !== false && model.vendor_enabled !== false;
 
 export interface BoundModelHint {
   id: number;
   name?: string;
   vendor_name?: string | null;
-}
-
-export interface LlmModelChoice<T extends { id: number; name: string }> {
-  model: T;
-  disabled: boolean;
+  available?: boolean | null;
 }
 
 const boundModelId = (value: unknown): number | null => {
@@ -33,30 +24,6 @@ const boundModelId = (value: unknown): number | null => {
     return Number(value);
   }
   return null;
-};
-
-export const withBoundUnavailableModels = <T extends { id: number; name: string; vendor_name?: string | null }>(
-  models: readonly T[],
-  current: unknown,
-  hints: readonly BoundModelHint[] = [],
-): LlmModelChoice<T>[] => {
-  const choices: LlmModelChoice<T>[] = models.map((model) => ({ model, disabled: false }));
-  const present = new Set(models.map((model) => model.id));
-  const values = Array.isArray(current) ? current : [current];
-  values.forEach((value) => {
-    const id = boundModelId(value);
-    if (id == null || present.has(id)) {
-      return;
-    }
-    present.add(id);
-    const hint = hints.find((item) => item.id === id);
-    const name = hint?.name?.trim() || String(id);
-    choices.push({
-      model: { id, name, vendor_name: hint?.vendor_name ?? null } as T,
-      disabled: true,
-    });
-  });
-  return choices;
 };
 
 export const getModelOptionText = (model: ModelOptionLike, unavailableMark?: string): string => {
@@ -76,4 +43,38 @@ export const renderModelOptionLabel = (model: ModelOptionLike, unavailableMark?:
 
 export const filterModelOption = (input: string, option?: { title?: string | number | null }): boolean => {
   return String(option?.title || '').toLowerCase().includes(input.toLowerCase());
+};
+
+const modelOption = (model: ModelOptionLike & { id: number }, disabled: boolean, mark?: string) => ({
+  value: model.id,
+  disabled,
+  title: getModelOptionText(model, mark),
+  label: renderModelOptionLabel(model, mark),
+});
+
+// 列表决定可选范围。已绑定模型的名称和启停状态可由详情提供，不能从列表缺失推断停用。
+export const getLlmModelOptions = (
+  models: readonly LlmModel[] | null | undefined,
+  current: unknown,
+  t: (key: string, fallback: string) => string,
+  hints: readonly BoundModelHint[] = [],
+) => {
+  const options = (models ?? []).filter(isSelectableLlmModel).map((model) => modelOption(model, false));
+  const present = new Set(options.map((option) => option.value));
+  for (const value of Array.isArray(current) ? current : [current]) {
+    const id = boundModelId(value);
+    if (id == null || present.has(id)) continue;
+    present.add(id);
+    const row = models?.find((item) => item.id === id);
+    const hint = hints.find((item) => item.id === id);
+    const model = row ?? { id, name: hint?.name?.trim() || String(id), vendor_name: hint?.vendor_name };
+    let mark: string | undefined;
+    if (row || hint?.available === false) {
+      mark = t('modelOption.disabled', '已停用');
+    } else if (models === null) {
+      mark = t('modelOption.loadFailed', '模型列表加载失败');
+    }
+    options.push(modelOption(model, true, mark));
+  }
+  return options;
 };

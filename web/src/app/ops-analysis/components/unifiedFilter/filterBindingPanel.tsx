@@ -13,12 +13,18 @@ import {
   getFilterDefinitionId,
   getBindableFilterParams,
 } from '@/app/ops-analysis/utils/widgetDataTransform';
+import {
+  datasourceFilterId,
+  isSceneFilterId,
+  parseDatasourceFilterId,
+} from '@/app/ops-analysis/utils/filterSourceIdentity';
 import { matchFilterDefinitionForParam } from '@/app/ops-analysis/utils/scanUnifiedFilterParams';
 
 interface FilterBindingPanelProps {
   definitions: UnifiedFilterDefinition[];
   dataSourceParams: ParamItem[];
   filterBindings: FilterBindings;
+  sourceHandle?: string;
   onChange?: (bindings: FilterBindings) => void;
 }
 
@@ -33,6 +39,7 @@ const FilterBindingPanel: React.FC<FilterBindingPanelProps> = ({
   definitions,
   dataSourceParams,
   filterBindings,
+  sourceHandle,
   onChange,
 }) => {
   const { t } = useTranslation();
@@ -42,9 +49,32 @@ const FilterBindingPanel: React.FC<FilterBindingPanelProps> = ({
     const filterParams = getBindableFilterParams(dataSourceParams);
 
     return filterParams.map((param) => {
-      const matchedDefinition = matchFilterDefinitionForParam(definitions, param);
-      const filterId = matchedDefinition?.id || getFilterDefinitionId(param.name, param.type);
-      const canBind = matchedDefinition?.enabled === true;
+      const matchedByIdentity = matchFilterDefinitionForParam(definitions, param, sourceHandle);
+      // 临时补的旧写法和别的数据源的拆开行，都不是这一源自己的行。
+      // 3D 机房、应用拓扑的场景 id 也不是。自己的行还不存在时开关仍可拨。
+      // 自己的行，或未拆开且不是场景筛选的旧行，启用被关掉时继续锁住。
+      const legacyRows = sourceHandle
+        ? definitions.filter((definition) =>
+          definition.key === param.name
+          && definition.type === param.type
+          && !parseDatasourceFilterId(definition.id)
+          && !isSceneFilterId(definition.id))
+        : [];
+      const disabledLegacy = !matchedByIdentity
+        && legacyRows.some((definition) => definition.enabled === false);
+      const legacyPreview = legacyRows.length === 1 && !disabledLegacy
+        ? legacyRows[0]
+        : undefined;
+      const matchedDefinition = matchedByIdentity ?? legacyPreview;
+      const filterId = matchedByIdentity?.id
+        || (sourceHandle
+          ? datasourceFilterId(sourceHandle, param.name, param.type)
+          : (matchedDefinition?.id || getFilterDefinitionId(param.name, param.type)));
+      const canBind = disabledLegacy
+        ? false
+        : matchedByIdentity
+          ? matchedByIdentity.enabled === true
+          : true;
 
       return {
         param,
@@ -53,7 +83,7 @@ const FilterBindingPanel: React.FC<FilterBindingPanelProps> = ({
         filterId,
       };
     });
-  }, [dataSourceParams, definitions]);
+  }, [dataSourceParams, definitions, sourceHandle]);
 
   if (bindableParams.length === 0) {
     return (
@@ -77,7 +107,10 @@ const FilterBindingPanel: React.FC<FilterBindingPanelProps> = ({
   return (
     <div className="divide-y divide-(--color-border-1) rounded-md border border-(--color-border-1) bg-(--color-bg)">
       {bindableParams.map(({ param, matchedDefinition, canBind, filterId }) => {
-        const followsFilter = safeFilterBindings[filterId] !== false;
+        const legacyId = `${param.name}__${param.type}`;
+        const followsFilter = filterId in safeFilterBindings
+          ? safeFilterBindings[filterId] !== false
+          : safeFilterBindings[legacyId] !== false;
         const displayName = matchedDefinition?.name || param.alias_name || param.name;
         const hasCustomName = Boolean(displayName && displayName !== param.name);
 

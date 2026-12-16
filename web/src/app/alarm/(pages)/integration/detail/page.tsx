@@ -7,6 +7,7 @@ import SearchFilter from '@/app/alarm/components/searchFilter';
 import EventTable from '@/app/alarm/components/eventTable';
 import K8sGuide from '@/app/alarm/components/k8sGuide';
 import SnmpTrapGuide from '@/app/alarm/components/snmpTrapGuide';
+import GuideShell from '@/app/alarm/components/guideShell';
 import TeamSecretsManager from '@/app/alarm/components/teamSecretsManager';
 import ExampleCopyBlock from '@/app/alarm/components/exampleCopyBlock';
 import ZabbixGuide from '@/app/alarm/components/zabbixGuide';
@@ -885,7 +886,7 @@ const IntegrationDetail: FC = () => {
   };
 
   const renderGuideTab = () => (
-    <div className="rounded-[20px] border border-[var(--color-border-1)] bg-[var(--color-fill-1)] p-4 max-h-[calc(100vh-330px)] overflow-y-auto">
+    <div className="guide-scroll rounded-[20px] border border-[var(--color-border-1)] bg-[var(--color-fill-1)] p-4 pr-10 max-h-[calc(100vh-330px)] overflow-y-auto">
       {renderCredentialsCard()}
       <h4 className="mb-2 font-medium pl-2 border-l-4 border-blue-400 inline-block leading-tight">
         {t('integration.baseInfo')}
@@ -1046,6 +1047,7 @@ const IntegrationDetail: FC = () => {
                         key: 'guide',
                         label: t('integration.guideTab'),
                         children: (
+                          <GuideShell>
                           <K8sGuide
                             source={source}
                             meta={k8sMeta}
@@ -1057,6 +1059,7 @@ const IntegrationDetail: FC = () => {
                             selectedTeamSecret={selectedGuideSecret}
                             credentialsSlot={renderTeamSecretSelector({ showSecretRow: true })}
                           />
+                          </GuideShell>
                         ),
                       },
                       {
@@ -1118,8 +1121,9 @@ const IntegrationDetail: FC = () => {
                     </Tabs.TabPane>
                     <Tabs.TabPane key="guide" tab={t('integration.guideTab')}>
                       {isSnmpTrapSource ? (
-                        <SnmpTrapGuide />
+                        <GuideShell><SnmpTrapGuide /></GuideShell>
                       ) : isZabbixSource ? (
+                        <GuideShell>
                         <Spin spinning={integrationGuideLoading}>
                           <ZabbixGuide
                             guide={integrationGuide}
@@ -1127,7 +1131,9 @@ const IntegrationDetail: FC = () => {
                             credentialsSlot={renderTeamSecretSelector({ showSecretRow: true })}
                           />
                         </Spin>
+                        </GuideShell>
                       ) : isCloudEventSource ? (
+                        <GuideShell>
                         <Spin spinning={integrationGuideLoading}>
                           <CloudEventGuide
                             guide={integrationGuide}
@@ -1135,7 +1141,8 @@ const IntegrationDetail: FC = () => {
                             credentialsSlot={renderTeamSecretSelector({ showSecretRow: true })}
                           />
                         </Spin>
-                      ) : renderGuideTab()}
+                        </GuideShell>
+                      ) : <GuideShell>{renderGuideTab()}</GuideShell>}
                     </Tabs.TabPane>
                     {isSnmpTrapSource ? null : (
                       <Tabs.TabPane key="teamSecrets" tab={t('integration.teamSecrets')}>

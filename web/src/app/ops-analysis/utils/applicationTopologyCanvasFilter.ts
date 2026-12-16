@@ -64,12 +64,10 @@ export const isApplicationTopologyCarrier = (item: TopologyCarrier) =>
   || item.valueConfig?.sceneWidgetType === 'applicationTopology';
 
 const isSystemFilterDefinition = (definition: UnifiedFilterDefinition) =>
-  definition.id === APPLICATION_TOPOLOGY_FILTER_ID
-  || (definition.key === APPLICATION_TOPOLOGY_FILTER_KEY && definition.type === 'string');
+  definition.id === APPLICATION_TOPOLOGY_FILTER_ID;
 
 const isDepthFilterDefinition = (definition: UnifiedFilterDefinition) =>
-  definition.id === APPLICATION_TOPOLOGY_DEPTH_FILTER_ID
-  || (definition.key === APPLICATION_TOPOLOGY_DEPTH_FILTER_KEY && definition.type === 'string');
+  definition.id === APPLICATION_TOPOLOGY_DEPTH_FILTER_ID;
 
 const nextFilterOrder = (definitions: UnifiedFilterDefinition[]) =>
   definitions.reduce(

@@ -114,6 +114,15 @@ export const filterMetricGroupsByIds = (
     .filter((group) => (group.child || []).length > 0);
 };
 
+/**
+ * 搜索已经把目录收成关键字结果。清空已选时这份结果不是全量，
+ * 必须丢掉关键字再请求。没有关键字时，本地用原目录恢复即可。
+ */
+export const selectionClearNeedsFullCatalog = (
+  nextIds: readonly number[],
+  keyword: string,
+): boolean => nextIds.length === 0 && keyword.trim().length > 0;
+
 /** 指标筛选 Select：管理搜索词并生成已过滤 options（单选/多选均可）。 */
 export const useMetricSelectOptions = (
   groups: MetricSelectGroup[],

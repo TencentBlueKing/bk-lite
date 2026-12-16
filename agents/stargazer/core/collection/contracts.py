@@ -165,6 +165,7 @@ class RunSummary:
     round_complete_marker_published: int = 0
     round_complete_marker_failed: int = 0
     collection_error_code: str = ""
+    collection_error_detail: str = ""
 
     @property
     def succeeded(self) -> int:

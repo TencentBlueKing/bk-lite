@@ -2,6 +2,7 @@
   display: flex;
   overflow: hidden;
   flex-direction: row;
+  gap: 12px;
   width: 100%;
   min-width: 0;
   height: 100%;
@@ -33,9 +34,23 @@
       flex-direction: column;
       padding: 0 20px 12px;
       background-color: var(--color-bg-1);
+    }
 
+    .listTabs {
       :global(.ant-tabs-nav) {
-        margin-bottom: 12px !important;
+        flex-wrap: nowrap;
+        margin-bottom: 8px;
+      }
+
+      :global(.ant-tabs-nav-wrap) {
+        flex: none;
+      }
+
+      :global(.ant-tabs-extra-content) {
+        flex: 1 1 auto;
+        min-width: 0;
+        display: flex;
+        justify-content: flex-end;
       }
     }
   }

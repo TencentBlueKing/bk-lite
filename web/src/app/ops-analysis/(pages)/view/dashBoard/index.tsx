@@ -439,7 +439,50 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
       setDefinitions,
       setFilterValues,
       dataVariables,
+      preserveStoredIdentity: renderMode,
     });
+    const filterSplitGuard = useRef('');
+    const dataSourceIdentity = dataSourceManager.dataSources
+      .map((source) => `${source.id}:${source.portable_key ?? ''}:${source.build_in_key ?? ''}`)
+      .sort()
+      .join('|');
+    useEffect(() => {
+      if (renderMode || loading || !dataSourceIdentity) return;
+      const nextDefinitions = buildFiltersFromLayout(layout, definitions);
+      const nextIds = nextDefinitions.map((item) => item.id).join('\n');
+      const currentIds = definitions.map((item) => item.id).join('\n');
+      const token = `${dataSourceIdentity}\n${currentIds}`;
+      if (filterSplitGuard.current === token || nextIds === currentIds) {
+        filterSplitGuard.current = token;
+        return;
+      }
+      const nextValues = syncFilterValuesWithDefinitions(nextDefinitions, filterValues);
+      const nextApplied = syncFilterValuesWithDefinitions(nextDefinitions, appliedFilterValues);
+      const nextLayout = syncLayoutFilterBindings(layout, nextDefinitions);
+      const clean = JSON.stringify(definitions) === JSON.stringify(originalDefinitions);
+      setDefinitions(nextDefinitions);
+      setFilterValues(nextValues);
+      setAppliedFilterDefinitions(nextDefinitions);
+      setAppliedFilterValues(nextApplied);
+      setLayout(nextLayout);
+      if (clean) {
+        setOriginalDefinitions([...nextDefinitions]);
+        setOriginalLayout(nextLayout);
+      }
+      filterSplitGuard.current = `${dataSourceIdentity}\n${nextIds}`;
+    }, [
+      appliedFilterValues,
+      buildFiltersFromLayout,
+      dataSourceIdentity,
+      definitions,
+      filterValues,
+      layout,
+      loading,
+      originalDefinitions,
+      renderMode,
+      syncFilterValuesWithDefinitions,
+      syncLayoutFilterBindings,
+    ]);
 
     const dashboardDraftResourceId = toCanvasDraftResourceId(
       selectedDashboard?.data_id,
@@ -2455,6 +2498,7 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
         appliedValues={appliedFilterValues}
         resolveEnabled={!isEditMode || isFullscreen || exporting || renderMode}
         canvasId={selectedDashboard?.data_id}
+        dataSources={dataSourceManager.dataSources}
       >
       <InteractionSurfaceProvider editing={isEditMode && !shareMode}>
       <FilterTemplateTitleGate

@@ -3,11 +3,15 @@ from __future__ import annotations
 import re
 from typing import Any, cast
 
-from apps.node_mgmt.constants.installer import InstallerConstants
-from apps.node_mgmt.utils.step_tracker import now_iso
+from django.utils import timezone
 
+from apps.node_mgmt.constants.installer import InstallerConstants
 
 """Canonical write-path schema helpers for installer task results."""
+
+
+def _aware_now_iso() -> str:
+    return timezone.now().isoformat()
 
 
 INSTALLER_ACTION_MESSAGES = {
@@ -56,9 +60,7 @@ FAILURE_CONTEXT_FIELDS = (
     "max_clock_skew_seconds",
 )
 
-SENSITIVE_QUERY_VALUE_PATTERN = re.compile(
-    r"(?i)([?&](?:token|access_token|password|secret)=)[^&\s\"'<>]+"
-)
+SENSITIVE_QUERY_VALUE_PATTERN = re.compile(r"(?i)([?&](?:token|access_token|password|secret)=)[^&\s\"'<>]+")
 
 
 def _coerce_number(value: Any) -> float | None:
@@ -242,8 +244,7 @@ def _infer_failure_type(message: str | None, error: str | None, details: dict[st
 
     return (
         explicit_error_type
-        if explicit_error_type
-        in {"connection", "certificate", "winrm_busy", "timeout", "manual_recovery_required", "clock_skew"}
+        if explicit_error_type in {"connection", "certificate", "winrm_busy", "timeout", "manual_recovery_required", "clock_skew"}
         else "unknown"
     )
 
@@ -393,19 +394,14 @@ def _installer_event_position(event: dict[str, Any], action: str) -> tuple[int |
         return step_index, step_total
 
     sequence = (
-        InstallerConstants.INSTALLER_STEP_SEQUENCE
-        if action in {"clock_check", "stop_service"}
-        else InstallerConstants.LEGACY_INSTALLER_STEP_SEQUENCE
+        InstallerConstants.INSTALLER_STEP_SEQUENCE if action in {"clock_check", "stop_service"} else InstallerConstants.LEGACY_INSTALLER_STEP_SEQUENCE
     )
     return installer_step_index(action, sequence), len(sequence)
 
 
 def build_installer_event_details(event: dict[str, Any]) -> dict:
     """Build canonical details payload for one installer event line."""
-    safe_event = {
-        key: _redact_sensitive_text(value) if isinstance(value, str) else value
-        for key, value in event.items()
-    }
+    safe_event = {key: _redact_sensitive_text(value) if isinstance(value, str) else value for key, value in event.items()}
     action = normalize_installer_action(safe_event.get("step"))
     progress = normalize_progress(
         percent=safe_event.get("progress"),
@@ -425,7 +421,7 @@ def build_installer_event_details(event: dict[str, Any]) -> dict:
         "step_index": step_index,
         "step_total": step_total,
         "progress": progress,
-        "timestamp": _clean_text(safe_event.get("timestamp")) or now_iso(),
+        "timestamp": _clean_text(safe_event.get("timestamp")) or _aware_now_iso(),
         "error": _clean_text(safe_event.get("error")),
         "installer_message": _clean_text(safe_event.get("message")),
         "failure": failure,
@@ -462,7 +458,7 @@ def build_installer_event_record(event: dict[str, Any]) -> dict:
         "action": action,
         "status": status,
         "message": message,
-        "timestamp": details.get("timestamp") or now_iso(),
+        "timestamp": details.get("timestamp") or _aware_now_iso(),
         "details": details,
     }
 

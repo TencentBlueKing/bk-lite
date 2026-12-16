@@ -17,9 +17,8 @@ export const useNodeConfigData = () => {
   const [skills, setSkills] = useState<any[]>([]);
   const [loadingSkills, setLoadingSkills] = useState(false);
   const [skillsLoaded, setSkillsLoaded] = useState(false);
-  const [llmModels, setLlmModels] = useState<LlmModel[]>([]);
+  const [llmModels, setLlmModels] = useState<LlmModel[] | null>();
   const [loadingLlmModels, setLoadingLlmModels] = useState(false);
-  const [llmModelsLoaded, setLlmModelsLoaded] = useState(false);
   const [notificationChannels, setNotificationChannels] = useState<any[]>([]);
   const [loadingChannels, setLoadingChannels] = useState(false);
   const [allUsers, setAllUsers] = useState<any[]>([]);
@@ -47,20 +46,19 @@ export const useNodeConfigData = () => {
   }, [fetchSkill, skillsLoaded, t]);
 
   const loadLlmModels = useCallback(async () => {
-    if (llmModelsLoaded) return;
+    if (llmModels || loadingLlmModels) return;
     try {
       setLoadingLlmModels(true);
-      const data = await fetchLlmModels();
-      setLlmModels(data || []);
-      setLlmModelsLoaded(true);
+      setLlmModels(undefined);
+      setLlmModels(await fetchLlmModels());
     } catch (error) {
       console.error('Failed to load llm models:', error);
       message.error(t('chatflow.fetchLlmModelsFailed'));
-      setLlmModels([]);
+      setLlmModels(null);
     } finally {
       setLoadingLlmModels(false);
     }
-  }, [fetchLlmModels, llmModelsLoaded, t]);
+  }, [fetchLlmModels, llmModels, loadingLlmModels, t]);
 
   const loadChannels = useCallback(async (channelType: string) => {
     try {

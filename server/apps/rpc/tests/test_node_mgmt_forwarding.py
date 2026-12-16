@@ -151,6 +151,15 @@ def test_get_collector_process_facts_转发(node):
     assert _last(node.client) == ("get_collector_process_facts", (pairs,), {})
 
 
+def test_get_collector_pack_status_转发collector_names(node):
+    node.get_collector_pack_status(["Oracle-Exporter", "Telegraf"])
+    assert _last(node.client) == (
+        "get_collector_pack_status",
+        (["Oracle-Exporter", "Telegraf"],),
+        {},
+    )
+
+
 def test_get_authorized_nodes_by_ids_默认permission_data为空字典(node):
     node.get_authorized_nodes_by_ids(["n1"])
     assert _last(node.client) == ("get_authorized_nodes_by_ids", (["n1"], {}), {})

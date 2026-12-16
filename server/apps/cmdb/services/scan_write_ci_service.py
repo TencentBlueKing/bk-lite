@@ -187,7 +187,37 @@ def mapping_row_from_hit(hit: ScanHit) -> tuple[str, dict] | None:
         return _map_database_row(hit, snapshot, host, cmdb_model)
     if cmdb_model in SCAN_WRITE_MIDDLEWARE_TYPES:
         return _map_middleware_row(hit, snapshot, host, cmdb_model)
-    return None
+    return _map_bound_model_row(hit, snapshot, host, cmdb_model or family)
+
+
+def _map_bound_model_row(hit: ScanHit, snapshot: dict, host: str, model_id: str) -> tuple[str, dict] | None:
+    from apps.cmdb.models.collect_model import ScanFingerprintBinding
+    from apps.cmdb.services.fingerprint_binding import render_scan_inst_name
+    from apps.cmdb.services.process_fingerprint import FINGERPRINT_TARGET_TYPES
+
+    model_id = str(model_id or "").strip()
+    if not model_id or model_id in FINGERPRINT_TARGET_TYPES:
+        return None
+    binding = ScanFingerprintBinding.objects.filter(model_id=model_id).first()
+    if binding is None:
+        return None
+    port = hit.port or snapshot.get("port") or 0
+    process = str(snapshot.get("process") or "")
+    values = {"host": host, "port": port, "process": process}
+    row = {}
+    for key, attr in (binding.attr_map or {}).items():
+        if not attr or key not in values:
+            continue
+        row[str(attr)] = values[key]
+    existing_name = str(snapshot.get("inst_name") or "").strip()
+    row["inst_name"] = existing_name or render_scan_inst_name(
+        binding.inst_name_template,
+        host=host,
+        port=port,
+        process=process,
+        model_label=model_id,
+    )
+    return model_id, row
 
 
 def _lookup_host_by_ip(host: str) -> dict | None:

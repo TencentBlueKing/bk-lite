@@ -263,7 +263,7 @@ tools:
       monitor_list_objects:
         description: List managed monitor object types.
       monitor_list_object_instances:
-        description: List monitor instances for an object type (name, IP, etc.).
+        description: List monitor instances for an object type one page at a time (name, IP). At most 100 per page; keyword is applied before paging.
       monitor_list_object_metrics:
         description: List metric definitions for an object type.
       monitor_list_instance_metrics:
@@ -280,6 +280,22 @@ tools:
         description: Query host CPU/memory/disk avg and max snapshot.
       monitor_get_host_resource_top_by_time:
         description: Rank all hosts by CPU/memory/disk usage within a time window (Top N). Times without a timezone use the current user's timezone.
+      monitor_list_policy_groups:
+        description: List monitor policy groups visible to the current organization.
+      monitor_get_policy_group:
+        description: Show a policy group's rules, check interval, and notification.
+      monitor_list_standalone_policies:
+        description: List standalone policies. Rules inside a policy group are excluded.
+      monitor_get_standalone_policy:
+        description: Show one standalone policy's alert condition.
+      monitor_get_instance_policy:
+        description: Show the policy group and standalone policies covering an instance.
+      monitor_list_condition_metrics:
+        description: List metrics that can be used to write an alert condition.
+      monitor_preview_policy_change:
+        description: Preview a monitor policy change without saving it.
+      monitor_apply_policy_change:
+        description: Save a monitor policy change that matches a confirmed preview.
   mlops:
     name: MLOps
     description: |
@@ -323,7 +339,7 @@ tools:
       Query and change BK-Lite CMDB assets with caller identity: models, instance CRUD, associations, topology, and full-text search. Permissions are enforced server-side.
     tools:
       cmdb_list_models:
-        description: List accessible CMDB models.
+        description: List accessible CMDB models without attribute definitions.
       cmdb_get_model_info:
         description: Get model details by model_id.
       cmdb_list_model_attrs:
@@ -358,12 +374,10 @@ tools:
         description: Create an instance association.
       cmdb_delete_instance_association:
         description: Delete an instance association.
-      cmdb_fulltext_search:
-        description: Full-text search instances.
       cmdb_fulltext_search_stats:
-        description: Full-text search stats.
+        description: Cross-model full-text stats. Returns the total and per-model counts, not instances.
       cmdb_fulltext_search_by_model:
-        description: Full-text search instances by model.
+        description: Paged full-text search within one model. model_id comes from stats or the user, at most 100 instances per page.
   alerts:
     name: Alert Center
     description: |
@@ -383,9 +397,9 @@ tools:
       log_list_groups:
         description: List accessible log groups.
       log_search_structured:
-        description: Search logs by content keywords. Content keywords must appear verbatim in the user text. Pass Chinese content in the keyword. Status, time, and query phrasing, such as current, which, active, or hours, are not keywords. Ordinary words and output formats are not keywords. error, hostnames, IPs, and metric names still count. Times without a timezone use the current user's timezone, for example 2026-10-22 14:28:00. Z or ±HH:MM keeps that offset. Omit both to search the last 24 hours.
+        description: Search logs by content keywords. At most 100 rows, default 10. Content keywords must appear verbatim in the user text. Pass Chinese content in the keyword. Status, time, and query phrasing, such as current, which, active, or hours, are not keywords. Ordinary words and output formats are not keywords. error, hostnames, IPs, and metric names still count. Times without a timezone use the current user's timezone, for example 2026-10-22 14:28:00. Z or ±HH:MM keeps that offset. Omit both to search the last 24 hours.
       log_search_raw:
-        description: Search logs with native LogsQL. Times without a timezone use the current user's timezone, for example 2026-10-22 14:28:00. Z or ±HH:MM keeps that offset. Omit both to search the last 24 hours.
+        description: Search logs with native LogsQL. At most 100 rows, default 10. Times without a timezone use the current user's timezone, for example 2026-10-22 14:28:00. Z or ±HH:MM keeps that offset. Omit both to search the last 24 hours.
   ops_analysis_dashboard:
     name: Operations Analytics Dashboard
     description: |
@@ -634,7 +648,7 @@ tools:
       - get_current_time: Get the current time in the current user's timezone
     tools:
       get_current_time:
-        description: Get the current time in the current user's timezone. Falls back to Asia/Shanghai when the timezone is missing or invalid.
+        description: Get the current time in the current user's timezone. Falls back to Asia/Shanghai when the timezone is missing or invalid. When the question depends on time, call get_current_time and calculate from that result instead of recalling the clock.
   duckduckgo:
     name: DuckDuckGo Search
     description: |

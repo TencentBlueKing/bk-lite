@@ -7,10 +7,12 @@ from core.collection.enums import WorkloadClass
 from core.logger import logger, safe_exception_info
 from core.scan.events import scan_done_event, scan_event
 from core.scan.ips import expand_scan_hosts
+from core.scan.process_list import ScanNodeLookupError, load_agent_nodes
 from core.scan.process_match import match_process_fingerprints
 from core.scan.tcp_probe import probe_tcp
 
 ListProcessesFn = Callable[[str], Awaitable[list[str]] | list[str]]
+LoginHostsFn = Callable[[Sequence[str]], Awaitable[Sequence[str]] | Sequence[str]]
 CollectFn = Callable[[dict[str, Any], Sequence[Mapping[str, Any]]], Awaitable[dict[str, Any]] | dict[str, Any]]
 ProbeFn = Callable[..., Awaitable[bool]]
 
@@ -76,18 +78,25 @@ class ScanOrchestrator:
         probe: ProbeFn = probe_tcp,
         list_processes: ListProcessesFn | None = None,
         collect_plugin: CollectFn | None = None,
+        login_hosts: LoginHostsFn | None = None,
     ) -> None:
         self._scheduler = scheduler
         self._publisher = publisher
         self._probe = probe
         self._list_processes = list_processes
         self._collect_plugin = collect_plugin
+        self._login_hosts = login_hosts
+        self._login_nodes: dict[str, Mapping[str, Any]] = {}
 
     async def run(self, request: ScanDiscoverRequest) -> dict[str, Any]:
         status = "success"
         error_code = ""
         try:
             return await self._run_stages(request)
+        except ScanNodeLookupError:
+            status = "failed"
+            error_code = "node_lookup_failed"
+            raise
         except Exception:
             status = "failed"
             error_code = "scan_failed"
@@ -149,13 +158,14 @@ class ScanOrchestrator:
         logged_in_hosts: set[str] = set()
         if request.host_login and request.process_fingerprints and self._list_processes is not None:
             listed_hosts: set[str] = set()
-            process_hosts = _process_hosts(hits, request.skip_hosts)
+            login_hosts = await self._resolve_login_hosts(request.hosts, request.host_login)
+            process_hosts = _process_hosts(hits, request.skip_hosts, login_hosts, request.hosts)
 
             async def match_host(host: str) -> str:
                 if host in listed_hosts:
                     return host
                 listed_hosts.add(host)
-                command_lines = await _maybe_await(self._list_processes(host))
+                command_lines = await self._list_host_processes(host)
                 if command_lines:
                     logged_in_hosts.add(host)
                 matches = match_process_fingerprints(command_lines or [], request.process_fingerprints)
@@ -167,6 +177,11 @@ class ScanOrchestrator:
                         port=port,
                         target_type=match["target_type"],
                         stage="process",
+                        snapshot={
+                            "host": host,
+                            "port": port,
+                            "process": str(match.get("process") or ""),
+                        },
                     )
                     await self._publisher.publish(event)
                     hits.append({"host": host, "port": port, "target_type": match["target_type"]})
@@ -220,32 +235,64 @@ class ScanOrchestrator:
                 await self._publisher.publish(event)
                 return hit
 
-            await self._scheduler.execute(
-                f"scan-collect:{request.execution_id}",
-                unique_hits,
-                collect_hit,
-                workload=WorkloadClass.SCAN,
-                capacity_group="scan",
-            )
+            if unique_hits:
+                await self._scheduler.execute(
+                    f"scan-collect:{request.execution_id}",
+                    unique_hits,
+                    collect_hit,
+                    workload=WorkloadClass.SCAN,
+                    capacity_group="scan",
+                )
 
         return {"hosts": hosts, "hits": hits, "workload_class": request.workload_class}
+
+    async def _list_host_processes(self, host: str) -> list[str]:
+        node = self._login_nodes.get(host)
+        if node is None:
+            return await _maybe_await(self._list_processes(host))
+        return await _maybe_await(self._list_processes(host, node))
+
+    async def _resolve_login_hosts(self, hosts: Sequence[str], host_login: Mapping[str, Any] | None) -> list[str]:
+        self._login_nodes = {}
+        if self._login_hosts is not None:
+            resolved = await _maybe_await(self._login_hosts(hosts))
+            return [str(host).strip() for host in (resolved or []) if str(host).strip()]
+        nodes = await load_agent_nodes(hosts, host_login)
+        self._login_nodes = nodes
+        return list(nodes)
 
 
 def _skip_set(skip_hosts) -> set[str]:
     return {str(host).strip() for host in (skip_hosts or []) if str(host).strip()}
 
 
-def _process_hosts(hits: list[dict[str, Any]], skip_hosts) -> list[str]:
+def _process_hosts(
+    hits: list[dict[str, Any]],
+    skip_hosts,
+    login_hosts: Sequence[str] = (),
+    ordered_hosts: Sequence[str] = (),
+) -> list[str]:
+    """进程发现候选：端口有命中的地址，加上不看端口也能登录的地址。"""
     skip = _skip_set(skip_hosts)
-    hosts: list[str] = []
-    seen: set[str] = set()
+    selected: set[str] = set()
     for hit in hits:
         host = str(hit.get("host") or "").strip()
-        if not host or host in skip or host in seen:
-            continue
-        seen.add(host)
-        hosts.append(host)
-    return hosts
+        if host and host not in skip:
+            selected.add(host)
+    for host in login_hosts or []:
+        value = str(host or "").strip()
+        if value and value not in skip:
+            selected.add(value)
+    if not selected:
+        return []
+    ordered: list[str] = []
+    seen: set[str] = set()
+    for host in list(ordered_hosts or []) + sorted(selected):
+        value = str(host or "").strip()
+        if value in selected and value not in seen:
+            seen.add(value)
+            ordered.append(value)
+    return ordered
 
 
 def _append_host_collect_targets(hits: list[dict[str, Any]], logged_in_hosts: set[str], skip_hosts) -> None:

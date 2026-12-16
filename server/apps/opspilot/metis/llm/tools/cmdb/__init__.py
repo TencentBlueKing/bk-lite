@@ -27,7 +27,7 @@ from apps.opspilot.metis.llm.tools.cmdb.instances import (
     cmdb_update_instance,
 )
 from apps.opspilot.metis.llm.tools.cmdb.models import cmdb_get_model_info, cmdb_list_model_attrs, cmdb_list_models
-from apps.opspilot.metis.llm.tools.cmdb.search import cmdb_fulltext_search, cmdb_fulltext_search_by_model, cmdb_fulltext_search_stats
+from apps.opspilot.metis.llm.tools.cmdb.search import cmdb_fulltext_search_by_model, cmdb_fulltext_search_stats
 from apps.opspilot.utils.db_cleanup import wrap_langchain_tool
 
 _CMDB_TOOLS = (
@@ -49,7 +49,6 @@ _CMDB_TOOLS = (
     cmdb_list_associated_instances,
     cmdb_create_instance_association,
     cmdb_delete_instance_association,
-    cmdb_fulltext_search,
     cmdb_fulltext_search_stats,
     cmdb_fulltext_search_by_model,
 )
@@ -79,7 +78,6 @@ __all__ = [
     "cmdb_list_associated_instances",
     "cmdb_create_instance_association",
     "cmdb_delete_instance_association",
-    "cmdb_fulltext_search",
     "cmdb_fulltext_search_stats",
     "cmdb_fulltext_search_by_model",
 ]

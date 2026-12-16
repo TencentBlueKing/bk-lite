@@ -41,6 +41,13 @@ interface FilterTemplateContextValue {
   resolveEnabled: boolean;
   labels: FilterTemplateLabels;
   canvasId: string;
+  dataSources: Array<{
+    name?: string;
+    rest_api?: string;
+    is_build_in?: boolean;
+    build_in_key?: string | null;
+    portable_key?: string | null;
+  }>;
 }
 
 interface FilterLabelScope {
@@ -68,6 +75,7 @@ export const FilterTemplateProvider = ({
   appliedValues,
   resolveEnabled,
   canvasId = '',
+  dataSources = [],
   children,
 }: {
   definitions: UnifiedFilterDefinition[];
@@ -75,6 +83,7 @@ export const FilterTemplateProvider = ({
   appliedValues: Record<string, FilterValue>;
   resolveEnabled: boolean;
   canvasId?: string;
+  dataSources?: FilterTemplateContextValue['dataSources'];
   children: ReactNode;
 }) => {
   const source = resolveDefinitions ?? definitions;
@@ -116,7 +125,8 @@ export const FilterTemplateProvider = ({
     resolveEnabled,
     labels,
     canvasId,
-  }), [appliedValues, canvasId, definitions, labels, resolveEnabled, source]);
+    dataSources,
+  }), [appliedValues, canvasId, dataSources, definitions, labels, resolveEnabled, source]);
 
   return (
     <FilterOptionLabelStoreContext.Provider value={store}>
@@ -137,6 +147,11 @@ export const FilterTemplateProvider = ({
 export const useFilterTemplateVariables = () => {
   const context = useContext(FilterTemplateContext);
   return context?.definitions ?? [];
+};
+
+export const useFilterDataSources = () => {
+  const context = useContext(FilterTemplateContext);
+  return context?.dataSources ?? [];
 };
 
 export const useFilterTemplateSnapshot = () => {

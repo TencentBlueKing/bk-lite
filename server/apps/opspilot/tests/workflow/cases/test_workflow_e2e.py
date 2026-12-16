@@ -10,7 +10,7 @@ Real database, fake node executors (no LLM calls).
 import pytest
 from django.utils import timezone
 
-from apps.opspilot.enum import WorkFlowTaskStatus
+from apps.opspilot.enum import SkillTypeChoices, WorkFlowTaskStatus
 from apps.opspilot.models import LLMSkill, WorkflowAttachmentAsset
 from apps.opspilot.models.bot_mgmt import WorkFlowConversationHistory, WorkFlowTaskNodeResult, WorkFlowTaskResult
 from apps.opspilot.services import builtin_tools
@@ -254,6 +254,63 @@ def test_agent_node_sets_attachment_link_variable(mocker):
     assert resolve_signed_attachment_token(_token_of(result["agent_node"])).id == asset.id
     assert resolve_signed_attachment_token(_token_of(variable_manager.get_variable("agent_node"))).id == asset.id
     assert result["generated_attachment"]["filename"] == "report.md"
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize(
+    ("skill_type", "passes_link"),
+    [
+        (SkillTypeChoices.BASIC_TOOL, True),
+        (SkillTypeChoices.KNOWLEDGE_TOOL, False),
+    ],
+)
+def test_agent_node_passes_resident_attachment_without_listing_the_tool(mocker, skill_type, passes_link):
+    variable_manager = VariableManager()
+    variable_manager.set_variable("flow_id", "flow-1")
+    variable_manager.set_variable(
+        "flow_input",
+        {
+            "execution_id": f"exec-resident-{skill_type}",
+            "user_id": "tester",
+            "node_id": "agent_node",
+            "locale": "zh-Hans",
+        },
+    )
+    skill = LLMSkill.objects.create(
+        name=f"resident-attachment-{skill_type}",
+        team=[1],
+        created_by="tester",
+        domain="test.com",
+        skill_prompt="system",
+        skill_type=skill_type,
+        tools=[{"name": "monitor", "kwargs": []}],
+    )
+    mocker.patch(
+        "apps.opspilot.services.workflow_attachment_service._upload_workflow_attachment_bytes",
+        return_value="workflow/report.md",
+    )
+
+    def invoke_chat_side_effect(params, *, execution_timeout_seconds=None):
+        create_workflow_attachment_asset(
+            execution_id=params["execution_id"],
+            attachment_id="agent_node",
+            filename="report.md",
+            content_bytes=b"# workflow report",
+            mime_type="text/markdown",
+            source_node_id="agent_node",
+            flow_id="flow-1",
+            created_by="tester",
+        )
+        return ({"message": "attachment generated", "success": True, "browser_steps": []}, {}, {})
+
+    mocker.patch("apps.opspilot.utils.chat_flow_utils.nodes.agent.agent.ChatService.invoke_chat", side_effect=invoke_chat_side_effect)
+    result = AgentNode(variable_manager).execute(
+        "agent_node",
+        {"data": {"config": {"inputParams": "last_message", "outputParams": "last_message", "agent": skill.id}}},
+        {"last_message": "generate report"},
+    )
+
+    assert ("generated_attachment" in result) is passes_link
 
 
 @pytest.mark.django_db(transaction=True)

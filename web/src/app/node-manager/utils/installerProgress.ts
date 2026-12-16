@@ -37,6 +37,16 @@ const normalizeNumber = (value?: number) => {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
 };
 
+const OFFSET_SUFFIX = /(?:Z|[+-]\d{2}:?\d{2})$/i;
+
+export const asControllerInstallInstant = (value: string) => {
+  const trimmed = value.trim();
+  if (!trimmed || OFFSET_SUFFIX.test(trimmed)) {
+    return trimmed;
+  }
+  return `${trimmed}Z`;
+};
+
 const normalizeText = (value?: string | null) => {
   if (typeof value !== 'string') {
     return null;
@@ -668,9 +678,12 @@ export const getInstallerSummaryGuidance = (
   return null;
 };
 
+const INSTALLER_FAILURE_TIME_CONTEXT_KEYS = new Set(['node_time', 'server_time']);
+
 const getInstallerFailureContextEntries = (
   t: TranslationFunction,
-  context?: InstallerFailureContext
+  context?: InstallerFailureContext,
+  formatTime?: (value: string) => string
 ) => {
   if (!context) {
     return [];
@@ -684,7 +697,13 @@ const getInstallerFailureContextEntries = (
 
       const labelKey = INSTALLER_FAILURE_CONTEXT_LABEL_KEYS[key as keyof InstallerFailureContext];
       const label = labelKey ? t(labelKey) : key;
-      return `${label}: ${value}`;
+      const rendered =
+        formatTime &&
+        INSTALLER_FAILURE_TIME_CONTEXT_KEYS.has(key) &&
+        typeof value === 'string'
+          ? formatTime(value)
+          : `${value}`;
+      return `${label}: ${rendered}`;
     })
     .filter((entry): entry is string => Boolean(entry));
 };
@@ -701,7 +720,8 @@ export const getFailedInstallerStep = (steps?: LogStep[]) => {
 
 export const getInstallerFailureGuidance = (
   t: TranslationFunction,
-  result?: OperationTaskResult | null
+  result?: OperationTaskResult | null,
+  options?: { formatTime?: (value: string) => string }
 ) => {
   const failedStep = getFailedInstallerStep(result?.steps);
   const rawStep = failedStep?.details?.raw_step || failedStep?.action;
@@ -731,7 +751,11 @@ export const getInstallerFailureGuidance = (
       null
   );
 
-  const contextEntries = getInstallerFailureContextEntries(t, failure?.context);
+  const contextEntries = getInstallerFailureContextEntries(
+    t,
+    failure?.context,
+    options?.formatTime
+  );
 
   return {
     reason,
