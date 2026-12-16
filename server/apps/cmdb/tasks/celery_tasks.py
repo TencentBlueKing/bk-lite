@@ -578,6 +578,9 @@ def sync_collect_task(  # noqa: C901
         node_config_version,
     ):
         logger.info("[CollectTask] 节点同步配置已变化，跳过旧版本任务 task_id=%s", instance_id)
+        from apps.cmdb.services.immediate_collection import settle_synced_run
+
+        settle_synced_run(instance_id, CollectRunStatusType.ERROR, {"decision": "config_version_changed"})
         return
     # 领取前保留游标：对账失败时不得丢失 last_synced_round，否则守门会误判进兼容路径。
     prev_digest = CollectModels._default_manager.filter(id=instance_id).values_list("collect_digest", flat=True).first()

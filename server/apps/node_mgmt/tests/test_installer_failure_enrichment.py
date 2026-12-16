@@ -854,3 +854,10 @@ def test_normalize_task_result_for_read_reports_incomplete_installer_events():
     assert display["state"] == "installer_failed"
     assert display["phase"] == "installer_execution"
     assert display["severity"] == "error"
+
+
+def test_build_installer_event_record_without_timestamp_uses_aware_utc():
+    record = build_installer_event_record({"step": "download_package", "status": "running"})
+
+    assert record["timestamp"].endswith("+00:00")
+    assert record["details"]["timestamp"] == record["timestamp"]

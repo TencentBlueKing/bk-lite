@@ -1,0 +1,553 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>特征库 · 自定义模型指纹</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&family=Source+Serif+4:opsz,wght@8..60,560&display=swap" rel="stylesheet" />
+<style>
+  :root {
+    --ink: #1b2430;
+    --muted: #5c6b7a;
+    --line: #d5dce3;
+    --paper: #eef1f4;
+    --card: #ffffff;
+    --copper: #b85c38;
+    --copper-soft: #f8ebe3;
+    --teal: #1f6f62;
+    --teal-soft: #e5f3ef;
+    --lock: #8b97a3;
+    --danger: #9b3b32;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--paper);
+    color: var(--ink);
+    font-family: "IBM Plex Sans", "PingFang SC", sans-serif;
+    font-size: 14px;
+    line-height: 1.45;
+  }
+  button, select, input { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--copper); outline-offset: 2px; }
+  .app { min-height: 100vh; display: grid; grid-template-rows: auto auto 1fr; }
+  header {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 18px 28px 8px;
+  }
+  header h1 {
+    margin: 0;
+    font-size: 18px;
+    font-weight: 600;
+    letter-spacing: 0;
+  }
+  header p { margin: 4px 0 0; color: var(--muted); font-size: 12px; }
+  .crumb { color: var(--muted); font-size: 12px; }
+  .tabs { display: flex; gap: 0; padding: 0 28px; border-bottom: 1px solid var(--line); }
+  .tabs button {
+    background: none;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    padding: 10px 16px;
+    color: var(--muted);
+  }
+  .tabs button[aria-selected="true"] {
+    color: var(--ink);
+    border-bottom-color: var(--copper);
+    font-weight: 600;
+  }
+  main {
+    display: grid;
+    grid-template-columns: 280px minmax(0, 1fr) 320px;
+    gap: 16px;
+    padding: 16px 28px 28px;
+    align-items: start;
+  }
+  .panel {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+  }
+  .list { overflow: hidden; }
+  .list header, .editor header, .slip header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 12px 14px;
+    border-bottom: 1px solid var(--line);
+  }
+  .list header strong, .editor header strong { font-weight: 600; }
+  .row {
+    width: 100%;
+    text-align: left;
+    background: none;
+    border: 0;
+    border-bottom: 1px solid var(--line);
+    padding: 12px 14px;
+  }
+  .row[aria-current="true"] { background: var(--copper-soft); }
+  .row .name { display: block; font-weight: 550; }
+  .row .meta { display: block; margin-top: 2px; color: var(--muted); font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 12px; }
+  .tag {
+    display: inline-block;
+    margin-top: 6px;
+    padding: 1px 6px;
+    border-radius: 999px;
+    font-size: 11px;
+    letter-spacing: 0.02em;
+  }
+  .tag.lock { background: #eef1f4; color: var(--lock); }
+  .tag.diy { background: var(--copper-soft); color: var(--copper); }
+  .editor { padding-bottom: 14px; }
+  .form { padding: 14px 16px 0; display: grid; gap: 12px; }
+  label.field { display: grid; gap: 6px; }
+  label.field span { font-size: 12px; color: var(--muted); }
+  input[type="text"], select {
+    width: 100%;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: #fff;
+    padding: 8px 10px;
+  }
+  input:disabled, select:disabled { background: #f4f6f8; color: var(--muted); }
+  .map {
+    margin: 4px 16px 0;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    overflow: hidden;
+  }
+  .map h2 {
+    margin: 0;
+    padding: 10px 12px;
+    font-size: 13px;
+    font-weight: 600;
+    background: #f7f8fa;
+    border-bottom: 1px solid var(--line);
+  }
+  .map-row {
+    display: grid;
+    grid-template-columns: 148px 28px 1fr;
+    gap: 8px;
+    align-items: center;
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--line);
+  }
+  .map-row:last-child { border-bottom: 0; }
+  .key {
+    font-family: "IBM Plex Mono", ui-monospace, monospace;
+    font-size: 12px;
+  }
+  .key small { display: block; color: var(--muted); font-family: "IBM Plex Sans", sans-serif; }
+  .arrow { color: var(--copper); text-align: center; }
+  .hint { margin: 8px 16px 0; color: var(--muted); font-size: 12px; }
+  .error { margin: 8px 16px 0; color: var(--danger); font-size: 12px; min-height: 1.2em; }
+  .actions { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 16px 0; }
+  .btn {
+    border-radius: 8px;
+    border: 1px solid var(--line);
+    background: #fff;
+    padding: 8px 12px;
+  }
+  .btn.primary { background: var(--ink); color: #fff; border-color: var(--ink); }
+  .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  .slip header { align-items: flex-start; }
+  .slip header em {
+    font-family: "Source Serif 4", "Iowan Old Style", serif;
+    font-style: normal;
+    font-size: 16px;
+  }
+  .slip .body { padding: 12px 14px 16px; }
+  .sample {
+    font-family: "IBM Plex Mono", ui-monospace, monospace;
+    font-size: 12px;
+    background: #1b2430;
+    color: #f4efe8;
+    border-radius: 8px;
+    padding: 10px 12px;
+    margin-bottom: 12px;
+  }
+  .sample span { color: #e7b59a; }
+  .ci { display: grid; gap: 8px; }
+  .ci div {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    padding-bottom: 8px;
+    border-bottom: 1px dashed var(--line);
+  }
+  .ci dt { color: var(--muted); }
+  .ci dd { margin: 0; font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 12px; text-align: right; }
+  .empty-write { color: var(--lock); }
+  .toast {
+    position: fixed;
+    right: 20px;
+    bottom: 20px;
+    background: var(--teal);
+    color: #fff;
+    padding: 10px 14px;
+    border-radius: 8px;
+    opacity: 0;
+    transform: translateY(6px);
+    transition: opacity 160ms ease, transform 160ms ease;
+  }
+  .toast.show { opacity: 1; transform: none; }
+  @media (max-width: 980px) {
+    main { grid-template-columns: 1fr; padding: 12px; }
+    header { padding: 16px 12px 8px; }
+    .tabs { padding: 0 12px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .toast { transition: none; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <div>
+      <div class="crumb">资产 / 自动发现 / 特征库</div>
+      <h1>指纹写入自定义模型</h1>
+      <p>命中只带 IP、端口和进程命令行。写进哪个属性，在这条指纹上指定。</p>
+    </div>
+  </header>
+  <nav class="tabs" role="tablist">
+    <button type="button" id="tab-port" role="tab" aria-selected="true">端口指纹</button>
+    <button type="button" id="tab-process" role="tab" aria-selected="false">进程指纹</button>
+  </nav>
+  <main>
+    <section class="panel list" aria-label="指纹列表">
+      <header><strong id="list-title">端口指纹</strong></header>
+      <div id="list"></div>
+    </section>
+    <section class="panel editor" aria-label="指纹编辑">
+      <header>
+        <strong id="editor-title">编辑指纹</strong>
+        <span class="tag" id="origin-tag"></span>
+      </header>
+      <div class="form">
+        <label class="field"><span>模型</span>
+          <select id="model"></select>
+        </label>
+        <label class="field" id="rule-port"><span>端口</span>
+          <input id="port" type="text" inputmode="numeric" />
+        </label>
+        <label class="field" id="rule-process" hidden><span>Linux 进程正则</span>
+          <input id="process" type="text" />
+        </label>
+      </div>
+      <div class="map">
+        <h2>命中字段 → 模型属性</h2>
+        <div id="maps"></div>
+      </div>
+      <label class="field" style="padding: 12px 16px 0">
+        <span>实例名模板，可留空</span>
+        <input id="template" type="text" />
+      </label>
+      <div class="hint" id="lock-hint"></div>
+      <div class="error" id="form-error" role="alert"></div>
+      <div class="actions">
+        <button class="btn" type="button" id="reset">恢复</button>
+        <button class="btn primary" type="button" id="save">保存指纹</button>
+      </div>
+    </section>
+    <aside class="panel slip" aria-label="写入预览">
+      <header>
+        <div>
+          <div class="crumb">一次命中会写成</div>
+          <em>证据条</em>
+        </div>
+      </header>
+      <div class="body">
+        <div class="sample" id="sample"></div>
+        <dl class="ci" id="preview"></dl>
+      </div>
+    </aside>
+  </main>
+</div>
+<div class="toast" id="toast" role="status"></div>
+<script>
+const MODELS = {
+  mysql: {
+    label: "MySQL",
+    builtin: true,
+    attrs: [
+      ["ip_addr", "IP"],
+      ["port", "端口"],
+      ["version", "版本"],
+      ["inst_name", "实例名"]
+    ]
+  },
+  pos_terminal: {
+    label: "门店收银",
+    builtin: false,
+    template: "{host}-{port}",
+    attrs: [
+      ["ip_addr", "门店终端 IP"],
+      ["listen_port", "监听端口"],
+      ["process_cmd", "进程命令"],
+      ["shop_code", "门店编号"],
+      ["inst_name", "实例名"]
+    ]
+  }
+};
+
+const SEED = {
+  port: [
+    {
+      id: "p-mysql",
+      model: "mysql",
+      port: "3306",
+      builtin: true,
+      map: { host: "ip_addr", port: "port" },
+      template: ""
+    },
+    {
+      id: "p-pos",
+      model: "pos_terminal",
+      port: "9088",
+      builtin: false,
+      map: { host: "ip_addr", port: "listen_port" },
+      template: ""
+    }
+  ],
+  process: [
+    {
+      id: "c-mysql",
+      model: "mysql",
+      process: "mysqld|mariadbd",
+      builtin: true,
+      map: { host: "ip_addr", port: "port", process: "" },
+      template: ""
+    },
+    {
+      id: "c-pos",
+      model: "pos_terminal",
+      process: "pos-agent",
+      builtin: false,
+      map: { host: "ip_addr", port: "", process: "process_cmd" },
+      template: ""
+    }
+  ]
+};
+
+const KEYS = {
+  port: [
+    ["host", "命中 IP"],
+    ["port", "探测到的端口"]
+  ],
+  process: [
+    ["host", "命中 IP"],
+    ["port", "解析到的监听口，可能为 0"],
+    ["process", "匹配到的命令行"]
+  ]
+};
+
+const state = {
+  tab: "port",
+  items: structuredClone(SEED),
+  selected: "p-pos",
+  draft: null
+};
+
+const $ = (id) => document.getElementById(id);
+
+function current() {
+  return state.items[state.tab].find((item) => item.id === state.selected);
+}
+
+function openDraft() {
+  state.draft = structuredClone(current());
+  render();
+}
+
+function keysFor(tab) {
+  return KEYS[tab];
+}
+
+function renderList() {
+  $("list-title").textContent = state.tab === "port" ? "端口指纹" : "进程指纹";
+  $("list").innerHTML = state.items[state.tab].map((item) => {
+    const model = MODELS[item.model];
+    const meta = state.tab === "port" ? item.port : item.process;
+    return `<button class="row" type="button" data-id="${item.id}" aria-current="${item.id === state.selected}">
+      <span class="name">${model.label}</span>
+      <span class="meta">${meta}</span>
+      <span class="tag ${item.builtin ? "lock" : "diy"}">${item.builtin ? "内置映射" : "自定义映射"}</span>
+    </button>`;
+  }).join("");
+  $("list").querySelectorAll(".row").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.selected = btn.dataset.id;
+      openDraft();
+    });
+  });
+}
+
+function renderEditor() {
+  const draft = state.draft;
+  const model = MODELS[draft.model];
+  $("editor-title").textContent = model.label;
+  const tag = $("origin-tag");
+  tag.textContent = draft.builtin ? "内置 · 只读" : "用户指纹";
+  tag.className = "tag " + (draft.builtin ? "lock" : "diy");
+  $("rule-port").hidden = state.tab !== "port";
+  $("rule-process").hidden = state.tab !== "process";
+  $("port").value = draft.port || "";
+  $("process").value = draft.process || "";
+  $("port").disabled = draft.builtin;
+  $("process").disabled = draft.builtin;
+  $("template").value = modelTemplate(draft);
+  $("template").disabled = draft.builtin;
+  $("model").innerHTML = Object.entries(MODELS).map(([id, item]) =>
+    `<option value="${id}">${item.label}${item.builtin ? " · 内置" : ""}</option>`
+  ).join("");
+  $("model").value = draft.model;
+  $("model").disabled = draft.builtin;
+  $("save").disabled = draft.builtin;
+  $("lock-hint").textContent = draft.builtin
+    ? "内置指纹继续用系统原来的写入字段，这里不能改映射。"
+    : "没选择的字段不会写入。同一个属性不能接两个扫描字段。";
+  const attrs = model.attrs;
+  $("maps").innerHTML = keysFor(state.tab).map(([key, help]) => {
+    const options = [`<option value="">不写入</option>`].concat(
+      attrs.filter(([id]) => id !== "inst_name").map(([id, label]) =>
+        `<option value="${id}">${label} · ${id}</option>`
+      )
+    ).join("");
+    return `<div class="map-row">
+      <div class="key">${key}<small>${help}</small></div>
+      <div class="arrow">→</div>
+      <select data-key="${key}" ${draft.builtin ? "disabled" : ""}>${options}</select>
+    </div>`;
+  }).join("");
+  $("maps").querySelectorAll("select").forEach((sel) => {
+    sel.value = draft.map[sel.dataset.key] || "";
+    sel.addEventListener("change", () => {
+      draft.map[sel.dataset.key] = sel.value;
+      validate();
+      renderPreview();
+    });
+  });
+  validate();
+  renderPreview();
+}
+
+function validate() {
+  const draft = state.draft;
+  const used = {};
+  let message = "";
+  Object.entries(draft.map).forEach(([key, attr]) => {
+    if (!attr) return;
+    if (used[attr]) message = `「${used[attr]}」和「${key}」都写到了 ${attr}`;
+    used[attr] = key;
+  });
+  $("form-error").textContent = message;
+  if (!draft.builtin) $("save").disabled = Boolean(message);
+  return !message;
+}
+
+function sampleFor(draft) {
+  if (state.tab === "port") {
+    return { host: "10.8.21.16", port: draft.port || "9088", process: "" };
+  }
+  return {
+    host: "10.8.21.16",
+    port: "0",
+    process: "./pos-agent --store SH021"
+  };
+}
+
+function modelTemplate(draft) {
+  if (draft.builtin) return draft.template || "";
+  return MODELS[draft.model].template || "";
+}
+
+function instName(draft, sample) {
+  const template = modelTemplate(draft).trim();
+  if (template) {
+    return template
+      .replaceAll("{host}", sample.host)
+      .replaceAll("{port}", sample.port)
+      .replaceAll("{process}", sample.process);
+  }
+  const model = MODELS[draft.model].label;
+  if (sample.port && sample.port !== "0") return `${sample.host}-${model}-${sample.port}`;
+  return `${sample.host}-${model}`;
+}
+
+function renderPreview() {
+  const draft = state.draft;
+  const sample = sampleFor(draft);
+  const model = MODELS[draft.model];
+  const attrName = Object.fromEntries(model.attrs);
+  $("sample").innerHTML = state.tab === "port"
+    ? `<span>port</span> ${sample.host}:${sample.port}`
+    : `<span>process</span> ${sample.host}<br>${sample.process}`;
+  const rows = [];
+  keysFor(state.tab).forEach(([key]) => {
+    const attr = draft.map[key];
+    if (!attr) return;
+    rows.push([attrName[attr] || attr, sample[key] || "—"]);
+  });
+  rows.push(["实例名", instName(draft, sample)]);
+  $("preview").innerHTML = rows.map(([label, value]) =>
+    `<div><dt>${label}</dt><dd>${value}</dd></div>`
+  ).join("") || `<div class="empty-write">这条命中没有要写入的属性</div>`;
+}
+
+function render() {
+  $("tab-port").setAttribute("aria-selected", String(state.tab === "port"));
+  $("tab-process").setAttribute("aria-selected", String(state.tab === "process"));
+  renderList();
+  renderEditor();
+}
+
+$("tab-port").addEventListener("click", () => {
+  state.tab = "port";
+  state.selected = "p-pos";
+  openDraft();
+});
+$("tab-process").addEventListener("click", () => {
+  state.tab = "process";
+  state.selected = "c-pos";
+  openDraft();
+});
+$("model").addEventListener("change", () => {
+  const draft = state.draft;
+  if (draft.builtin) return;
+  draft.model = $("model").value;
+  draft.builtin = MODELS[draft.model].builtin;
+  Object.keys(draft.map).forEach((key) => { draft.map[key] = ""; });
+  renderEditor();
+});
+$("port").addEventListener("input", () => { state.draft.port = $("port").value.trim(); renderPreview(); });
+$("process").addEventListener("input", () => { state.draft.process = $("process").value.trim(); renderPreview(); });
+$("template").addEventListener("input", () => {
+  const value = $("template").value;
+  if (state.draft.builtin) return;
+  MODELS[state.draft.model].template = value;
+  renderPreview();
+});
+$("reset").addEventListener("click", openDraft);
+$("save").addEventListener("click", () => {
+  if (!validate()) return;
+  const list = state.items[state.tab];
+  const index = list.findIndex((item) => item.id === state.selected);
+  list[index] = structuredClone(state.draft);
+  const toast = $("toast");
+  toast.textContent = "指纹已保存";
+  toast.classList.add("show");
+  setTimeout(() => toast.classList.remove("show"), 1600);
+  renderList();
+});
+
+openDraft();
+</script>
+</body>
+</html>

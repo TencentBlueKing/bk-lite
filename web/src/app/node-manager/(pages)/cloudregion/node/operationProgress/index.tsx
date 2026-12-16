@@ -1,5 +1,5 @@
 'use client';
-import React, { useEffect, useState, useRef, useMemo } from 'react';
+import React, { useCallback, useEffect, useState, useRef, useMemo } from 'react';
 import { Button, Tag, notification, Modal, Alert, Progress, Tooltip } from 'antd';
 import type { TableColumnsType } from 'antd';
 import {
@@ -12,6 +12,7 @@ import {
 } from '@ant-design/icons';
 import useApiClient from '@/utils/request';
 import { useTranslation } from '@/utils/i18n';
+import { useLocalizedTime } from '@/hooks/useLocalizedTime';
 import { ModalRef, Pagination, TableDataItem } from '@/app/node-manager/types';
 import { OPERATE_SYSTEMS } from '@/app/node-manager/constants/cloudregion';
 import { useGroupNames } from '@/app/node-manager/hooks/node';
@@ -28,6 +29,7 @@ import {
   ControllerManualInstallStatusItem
 } from '@/app/node-manager/types/controller';
 import {
+  asControllerInstallInstant,
   deriveControllerInstallDisplay,
   getControllerInstallDisplayLabel,
   getInstallerFailureGuidance,
@@ -140,6 +142,11 @@ const OperationProgress: React.FC<OperationProgressProps> = ({
   cancel
 }) => {
   const { t } = useTranslation();
+  const { convertToLocalizedTime } = useLocalizedTime();
+  const localizeInstallTime = useCallback(
+    (value: string) => convertToLocalizedTime(asControllerInstallInstant(value)),
+    [convertToLocalizedTime]
+  );
   const { isLoading } = useApiClient();
   const { copyCommand, commandCopyDialog } = useCommandCopyDialog();
   const {
@@ -483,7 +490,11 @@ const OperationProgress: React.FC<OperationProgressProps> = ({
         const progressPercent = summaryProgressInfo?.percent ?? getInstallerProgressPercent(
           installerProgress?.progress
         );
-        const failureGuidance = getInstallerFailureGuidance(t, row.result);
+        const failureGuidance = getInstallerFailureGuidance(
+          t,
+          row.result,
+          isInstallController ? { formatTime: localizeInstallTime } : undefined
+        );
         const summaryGuidance = getInstallerSummaryGuidance(
           t,
           normalizedResult?.installer_summary,
@@ -637,6 +648,7 @@ const OperationProgress: React.FC<OperationProgressProps> = ({
     operationType,
     collectorId,
     collectorPackageId,
+    localizeInstallTime,
     mergedTextConfig.statusColumn,
     statusMap
   ]);
