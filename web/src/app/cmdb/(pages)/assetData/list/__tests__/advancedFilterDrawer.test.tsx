@@ -168,6 +168,7 @@ describe('高级筛选已选条件', () => {
       />,
     );
 
+    expect(screen.getAllByText('AdvancedFilter.chipAnd')).toHaveLength(4);
     expect(screen.getByText('操作系统类型 属于 Linux')).toBeTruthy();
     expect(screen.getByText('负责人 属于 Ada(ada)')).toBeTruthy();
     expect(screen.getByText('组织 属于 总部 / 研发')).toBeTruthy();

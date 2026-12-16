@@ -75,25 +75,30 @@ const RelationQuickFilters: React.FC<RelationQuickFiltersProps> = ({ slots, onCh
   };
 
   return (
-    <span className="inline-flex shrink-0 items-center gap-2">
+    <span data-toolbar-cluster="true" className="flex min-w-0 shrink items-center gap-2 @max-[1200px]/asset-toolbar:gap-1.5">
       {slots.map((slot) => (
         <Select
           key={slot.modelAsstId}
-          className="shrink-0"
-          style={{ width: 168 }}
+          className="min-w-[140px] w-[168px] max-w-[168px] shrink"
+          style={{ width: 168, minWidth: 140, maxWidth: 168, flex: '0 1 168px' }}
           mode="multiple"
           allowClear
           showSearch
           filterOption={false}
-          maxTagCount={1}
+          maxTagCount="responsive"
           placeholder={t('AdvancedFilter.belongsTo', '所属{name}', { name: slot.labelName })}
           value={selected[slot.modelAsstId] || []}
           options={withSelectedLabels(options[slot.modelAsstId] || [], selected[slot.modelAsstId] || [], labels.current)}
           notFoundContent={loadingId === slot.modelAsstId ? <Spin size="small" /> : null}
           open={openId === slot.modelAsstId}
           onOpenChange={(open) => {
-            setOpenId(open ? slot.modelAsstId : '');
-            if (open) void loadOptions(slot, '');
+            if (open) {
+              setOpenId(slot.modelAsstId);
+              void loadOptions(slot, '');
+            } else {
+              // 切换下拉框时，前一个框的关闭事件可能晚于新框的打开事件。
+              setOpenId((current) => current === slot.modelAsstId ? '' : current);
+            }
           }}
           onSearch={(keyword) => {
             window.clearTimeout(timers.current[slot.modelAsstId]);
@@ -106,7 +111,6 @@ const RelationQuickFilters: React.FC<RelationQuickFiltersProps> = ({ slots, onCh
               labels.current[value] = labels.current[value] || value;
             });
             emit({ ...selected, [slot.modelAsstId]: values });
-            setOpenId('');
           }}
         />
       ))}

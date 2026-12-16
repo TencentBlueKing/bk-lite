@@ -75,6 +75,16 @@
   --table-text: #344054;
   --table-text-secondary: #667085;
   --table-text-placeholder: #98a2b3;
+  --table-action-bar-border: #DDE2E9;
+  /* 批量条用实色炭黑，避免中灰叠在白表格上发灰发白。阴影只托住底边。 */
+  --table-selection-bg: #2C3340;
+  --table-selection-fg: #FFFFFF;
+  --table-selection-muted: #C8CDD4;
+  --table-selection-line: rgba(255, 255, 255, 0.18);
+  --table-selection-hover: rgba(255, 255, 255, 0.1);
+  --table-selection-danger: #FF7B72;
+  --table-selection-danger-hover: rgba(255, 123, 114, 0.16);
+  --table-selection-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
 }
 
 html.dark {
@@ -89,6 +99,9 @@ html.dark {
   --table-text: rgba(255, 255, 255, 0.88);
   --table-text-secondary: rgba(255, 255, 255, 0.55);
   --table-text-placeholder: rgba(255, 255, 255, 0.38);
+  --table-action-bar-border: var(--color-border);
+  --table-selection-bg: #3A4250;
+  --table-selection-shadow: 0 2px 6px rgba(0, 0, 0, 0.5);
 }
 
 /* 行框 20px。small 字号 13px，middle、large 14px。行高按 24px 控件锁定，按钮不再把行撑高。 */

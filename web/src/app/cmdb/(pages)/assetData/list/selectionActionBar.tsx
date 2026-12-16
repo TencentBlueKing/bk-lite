@@ -26,7 +26,13 @@ export interface SelectionActionBarProps {
 }
 
 const actionButtonClassName =
-  'flex shrink-0 flex-col items-center gap-1 rounded-md px-3 py-1 hover:bg-[color-mix(in_srgb,var(--color-bg)_14%,transparent)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-primary)] disabled:cursor-not-allowed disabled:opacity-40';
+  'inline-flex h-8 shrink-0 cursor-pointer flex-row items-center gap-1 rounded-md px-2.5 text-[13px] leading-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-primary)] disabled:cursor-not-allowed disabled:opacity-40';
+
+const quietButtonClassName =
+  ' text-[var(--table-selection-fg)] hover:bg-[var(--table-selection-hover)]';
+
+const dangerButtonClassName =
+  ' text-[var(--table-selection-danger)] hover:bg-[var(--table-selection-danger-hover)]';
 
 const ActionButton = ({
   label,
@@ -43,17 +49,13 @@ const ActionButton = ({
 }) => (
   <button
     type="button"
-    className={`${actionButtonClassName}${danger ? ' text-[var(--color-fail)]' : ''}`}
+    className={`${actionButtonClassName}${danger ? dangerButtonClassName : quietButtonClassName}`}
     disabled={disabled}
     onClick={onClick}
   >
-    <span className="text-[16px] leading-none" aria-hidden="true">{icon}</span>
-    <span className="whitespace-nowrap text-[12px] leading-none">{label}</span>
+    <span className="inline-flex text-[14px] leading-none" aria-hidden="true">{icon}</span>
+    <span className="whitespace-nowrap text-[13px] leading-none">{label}</span>
   </button>
-);
-
-const Divider = () => (
-  <span aria-hidden="true" className="my-1 w-px shrink-0 self-stretch bg-current opacity-25" />
 );
 
 const SelectionActionBar = ({
@@ -77,10 +79,14 @@ const SelectionActionBar = ({
     <div
       role="toolbar"
       aria-label={summary}
-      className="absolute bottom-16 left-1/2 z-20 flex w-max max-w-[calc(100%-2rem)] -translate-x-1/2 items-center gap-1 overflow-x-auto rounded-full bg-[var(--color-text-1)] px-2 py-1.5 text-[var(--color-bg)] shadow-[0_4px_12px_rgba(0,0,0,0.15)]"
+      className="absolute bottom-16 left-1/2 z-20 inline-flex h-10 w-max max-w-[calc(100%-2rem)] -translate-x-1/2 flex-row items-center gap-0.5 overflow-x-auto rounded-full bg-[var(--table-selection-bg)] px-1.5 text-[13px] leading-none text-[var(--table-selection-fg)] shadow-[var(--table-selection-shadow)]"
     >
-      <span className="shrink-0 px-3 text-[12px] font-medium tabular-nums">{summary}</span>
-      <Divider />
+      <span className="shrink-0 px-2 text-[var(--table-selection-muted)]">
+        {t('common.checked')}{' '}
+        <span className="font-medium tabular-nums text-[var(--table-selection-fg)]">{count}</span>
+        {' '}{t('common.items')}
+      </span>
+      <span aria-hidden="true" className="mx-0.5 h-3.5 w-px shrink-0 bg-[var(--table-selection-line)]" />
       <PermissionWrapper requiredPermissions={['Edit']}>
         <ActionButton
           label={t('batchEdit')}
@@ -108,11 +114,11 @@ const SelectionActionBar = ({
           onClick={onDelete}
         />
       </PermissionWrapper>
-      <Divider />
+      <span aria-hidden="true" className="mx-0.5 h-3.5 w-px shrink-0 bg-[var(--table-selection-line)]" />
       <button
         type="button"
         aria-label={t('selectionBarClear')}
-        className="flex size-8 shrink-0 items-center justify-center rounded-full text-[16px] text-[var(--color-bg)] hover:bg-[color-mix(in_srgb,var(--color-bg)_14%,transparent)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-primary)]"
+        className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-full text-[14px] leading-none text-[var(--table-selection-muted)] hover:bg-[var(--table-selection-hover)] hover:text-[var(--table-selection-fg)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-primary)]"
         onClick={onClear}
       >
         <CloseOutlined aria-hidden="true" />
