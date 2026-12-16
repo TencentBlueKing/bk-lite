@@ -863,6 +863,11 @@ export const DashboardShell = ({
       onFrequenceChange={dashboard.setFrequence}
       onRefresh={dashboard.onRefresh}
       showTimeSelector={false}
+      viewSwitchSlot={
+        showProtocolBar && activeMode === 'dashboard' ? (
+          <DashboardProtocolBarSlot className={styles.protocolBarSlot} />
+        ) : null
+      }
       styles={styles}
     />
   );
@@ -919,7 +924,6 @@ export const DashboardShell = ({
       styles={styles}
     />
   );
-  const protocolBar = showProtocolBar && showsDashboardChrome ? <DashboardProtocolBarSlot /> : null;
   const layouts = (
     <>
       {renderLayout('dashboard', dashboardContent)}
@@ -939,7 +943,6 @@ export const DashboardShell = ({
             <div className={styles.unifiedHostBar}>{instanceCard}</div>
           </div>
           <div className={styles.unifiedBelow}>
-            {protocolBar}
             {layouts}
           </div>
         </>
@@ -949,7 +952,6 @@ export const DashboardShell = ({
             {pageHeader}
             {instanceCard}
           </div>
-          {protocolBar}
           {layouts}
         </>
       )}
