@@ -429,7 +429,6 @@ export const normalizeParams = (params: ParamItem[]) =>
       filterType: param.filterType,
       value: param.value,
       required: param.required,
-      ...(param.inputConfig ? { inputConfig: param.inputConfig } : {}),
     }));
 
 export const resolvePreviewParams = (

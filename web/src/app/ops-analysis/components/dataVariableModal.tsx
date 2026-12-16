@@ -30,7 +30,6 @@ import {
   buildDefaultFilterBindings,
   getBindableFilterParams,
 } from '@/app/ops-analysis/utils/widgetDataTransform';
-import { datasourceSourceHandle } from '@/app/ops-analysis/utils/filterSourceIdentity';
 import { useTranslation } from '@/utils/i18n';
 
 interface DataVariableModalProps {
@@ -279,7 +278,6 @@ const DataVariableModal: React.FC<DataVariableModalProps> = ({
       selectedSource?.params,
       filters,
       current.filterBindings,
-      selectedSource ? datasourceSourceHandle(selectedSource) : undefined,
     ) ?? current.filterBindings;
     const next = currentDrafts.map((item) => item.id === current.id
       ? {
@@ -298,12 +296,7 @@ const DataVariableModal: React.FC<DataVariableModalProps> = ({
     if (typeof source.id === 'number') {
       setPickedSources((current) => ({ ...current, [source.id as number]: source }));
     }
-    const filterBindings = buildDefaultFilterBindings(
-      source.params,
-      filters,
-      undefined,
-      datasourceSourceHandle(source),
-    );
+    const filterBindings = buildDefaultFilterBindings(source.params, filters);
     const next = draftsRef.current.map((entry) => (
       entry.id === selectedId
         ? {
@@ -675,7 +668,6 @@ const DataVariableModal: React.FC<DataVariableModalProps> = ({
                       definitions={filters}
                       dataSourceParams={selectedSource?.params ?? []}
                       filterBindings={selected.filterBindings ?? {}}
-                      sourceHandle={selectedSource ? datasourceSourceHandle(selectedSource) : undefined}
                       onChange={(filterBindings) => {
                         markDirty();
                         const next = rememberCurrent().map((item) => (

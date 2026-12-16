@@ -145,19 +145,15 @@ interface ParamInputConfigEditorProps {
   dataVariables?: Array<{ id: string; name: string }>;
   /** 打开新建数据变量。保存后这条会出现在下拉里并被选中。 */
   onCreateDataVariable?: (variable: DataVariable) => void;
-  /** 内置数据源只展示已有配置，确认不会写回。 */
-  readOnly?: boolean;
 }
 
 interface SortableStaticTableRowProps extends React.HTMLAttributes<HTMLTableRowElement> {
   'data-row-key'?: string;
-  dragDisabled?: boolean;
 }
 
 interface StaticDragHandleContextValue {
   attributes: Record<string, any>;
   listeners?: Record<string, any>;
-  disabled: boolean;
 }
 
 const StaticDragHandleContext = React.createContext<StaticDragHandleContextValue | null>(null);
@@ -329,10 +325,7 @@ export const describeQueryIssue = (
   if (issue.code === 'depth') return t('paramInput.dynamic.depth', undefined, { path });
   return t('paramInput.dynamic.invalidValue');
 };
-const SortableStaticTableRow: React.FC<SortableStaticTableRowProps> = ({
-  dragDisabled = false,
-  ...props
-}) => {
+const SortableStaticTableRow: React.FC<SortableStaticTableRowProps> = (props) => {
   const {
     attributes,
     listeners,
@@ -340,10 +333,7 @@ const SortableStaticTableRow: React.FC<SortableStaticTableRowProps> = ({
     transform,
     transition,
     isDragging,
-  } = useSortable({
-    id: String(props['data-row-key'] ?? 'static-measure-row'),
-    disabled: dragDisabled,
-  });
+  } = useSortable({ id: String(props['data-row-key'] ?? 'static-measure-row') });
 
   const style: React.CSSProperties = {
     ...props.style,
@@ -354,8 +344,8 @@ const SortableStaticTableRow: React.FC<SortableStaticTableRowProps> = ({
       : {}),
   };
   const contextValue = useMemo(
-    () => ({ attributes, listeners, disabled: dragDisabled }),
-    [attributes, listeners, dragDisabled],
+    () => ({ attributes, listeners }),
+    [attributes, listeners],
   );
 
   return (
@@ -367,14 +357,8 @@ const SortableStaticTableRow: React.FC<SortableStaticTableRowProps> = ({
 
 const StaticDragHandle: React.FC<{ label: string }> = ({ label }) => {
   const context = React.useContext(StaticDragHandleContext);
-  if (!context || context.disabled) {
-    return (
-      <HolderOutlined
-        aria-label={label}
-        aria-disabled="true"
-        className="cursor-not-allowed text-(--color-text-4)"
-      />
-    );
+  if (!context) {
+    return <HolderOutlined aria-label={label} className="text-(--color-text-3)" />;
   }
   return (
     <HolderOutlined
@@ -418,7 +402,7 @@ const ToggleRow: React.FC<{
   disabledReason?: string;
   alignClassName: string;
   onChange: (checked: boolean) => void;
-}> = ({ title, checked, disabled, disabledReason, alignClassName, onChange }) => {
+}> = ({ title, checked, disabled = false, disabledReason, alignClassName, onChange }) => {
   const toggle = (
     <Switch
       aria-label={title}
@@ -452,7 +436,6 @@ export const ParamInputConfigEditor: React.FC<ParamInputConfigEditorProps> = ({
   optionsQueryContext,
   dataVariables,
   onCreateDataVariable,
-  readOnly = false,
 }) => {
   const { t } = useTranslation();
   const { getDataSourceList, getSourceDataByApiId, resolveOptionSource } = useDataSourceApi();
@@ -1046,7 +1029,6 @@ export const ParamInputConfigEditor: React.FC<ParamInputConfigEditorProps> = ({
   };
 
   const handleStaticDragEnd = (event: DragEndEvent) => {
-    if (readOnly) return;
     const { active, over } = event;
     if (!over || active.id === over.id) return;
 
@@ -1343,10 +1325,9 @@ export const ParamInputConfigEditor: React.FC<ParamInputConfigEditorProps> = ({
       )}
       open={open}
       onCancel={onCancel}
-      onOk={readOnly ? onCancel : handleConfirm}
+      onOk={handleConfirm}
       okText={t('common.confirm')}
-      okButtonProps={readOnly ? { style: { display: 'none' } } : undefined}
-      cancelText={readOnly ? t('common.close') : t('common.cancel')}
+      cancelText={t('common.cancel')}
       width={760}
       centered
       destroyOnHidden
@@ -1359,7 +1340,6 @@ export const ParamInputConfigEditor: React.FC<ParamInputConfigEditorProps> = ({
     >
       <Form
         form={form}
-        disabled={readOnly}
         layout={horizontal ? 'horizontal' : 'vertical'}
         colon={false}
         labelAlign="left"
@@ -1487,7 +1467,6 @@ export const ParamInputConfigEditor: React.FC<ParamInputConfigEditorProps> = ({
                 title={t('paramInput.multiple')}
                 alignClassName={fieldClass}
                 checked={multiple}
-                disabled={readOnly}
                 onChange={setMultiple}
               />
             )}
@@ -1496,7 +1475,7 @@ export const ParamInputConfigEditor: React.FC<ParamInputConfigEditorProps> = ({
                 title={t('dashboard.componentSwitch')}
                 alignClassName={fieldClass}
                 checked={componentSwitch}
-                disabled={readOnly || Boolean(
+                disabled={Boolean(
                   componentSwitchOwner &&
                     componentSwitchOwner.name !== editingParamName,
                 )}
@@ -1756,7 +1735,7 @@ export const ParamInputConfigEditor: React.FC<ParamInputConfigEditorProps> = ({
                               </td>
                             </tr>
                           ) : staticRows.map((row) => (
-                            <SortableStaticTableRow key={row.uid} data-row-key={row.uid} dragDisabled={readOnly}>
+                            <SortableStaticTableRow key={row.uid} data-row-key={row.uid}>
                               <td className="border-b border-(--color-border-1) px-3 py-2">
                                 <div className="flex items-center gap-2">
                                   <StaticDragHandle label={t('paramInput.static.drag')} />
@@ -1856,7 +1835,7 @@ export const ParamInputConfigEditor: React.FC<ParamInputConfigEditorProps> = ({
                     <Button
                       icon={<ReloadOutlined />}
                       aria-label={t('paramInput.dynamic.preview')}
-                      disabled={readOnly || !dynamicSourceId}
+                      disabled={!dynamicSourceId}
                       loading={dynamicPreviewLoading}
                       title={t('paramInput.dynamic.preview')}
                       className="shrink-0"

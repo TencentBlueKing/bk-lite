@@ -26,7 +26,6 @@ import {
   preserveUnfollowedFilterBindings,
 } from "@/app/ops-analysis/utils/widgetDataTransform";
 import { findReusableFilterDefinition } from "@/app/ops-analysis/utils/scanUnifiedFilterParams";
-import { datasourceSourceHandle } from "@/app/ops-analysis/utils/filterSourceIdentity";
 import { rewriteParamQueryRefs } from "@/app/ops-analysis/utils/optionsQueryParamRefs";
 import { readDataVariables } from "@/app/ops-analysis/utils/dataVariable";
 import { validateDateRangeValue } from "@/app/ops-analysis/utils/dateRange";
@@ -136,7 +135,6 @@ export const buildFiltersFromScreenItems = ({
           filterBindings: item.valueConfig?.filterBindings,
           sourceLabel: dataSource?.name || dataSource?.rest_api,
           dataSourceId,
-          sourceHandle: datasourceSourceHandle(dataSource ?? {}),
           catalogParams: dataSource?.params,
         }];
       }),
@@ -267,7 +265,6 @@ export const syncScreenFilterBindings = (
               params,
               definitions,
               item.valueConfig?.filterBindings,
-              datasourceSourceHandle(dataSource ?? {}),
             ),
             params,
             definitions,

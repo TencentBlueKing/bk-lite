@@ -3,7 +3,6 @@ import type {
   TimeRangeValue,
   UnifiedFilterDefinition,
 } from '@/app/ops-analysis/types/dashBoard';
-import { inheritSplitFilterValues } from '@/app/ops-analysis/utils/filterSourceIdentity';
 import { normalizeTimeRangeFilterValue, persistedTimeRangeFilterValue } from '@/app/ops-analysis/utils/filterValue';
 import { validateDateRangeValue } from '@/app/ops-analysis/utils/dateRange';
 import type { DateRangeValue } from '@/app/ops-analysis/types/dateRange';
@@ -116,8 +115,7 @@ export const syncFilterValuesWithDefinitions = (
   currentValues: Record<string, FilterValue>,
 ): Record<string, FilterValue> => {
   const allowedIds = new Set(nextDefinitions.map((definition) => definition.id));
-  const seededValues = inheritSplitFilterValues(nextDefinitions, currentValues);
-  const updatedValues = Object.entries(seededValues).reduce<
+  const updatedValues = Object.entries(currentValues).reduce<
     Record<string, FilterValue>
   >((acc, [filterId, value]) => {
     if (allowedIds.has(filterId)) {

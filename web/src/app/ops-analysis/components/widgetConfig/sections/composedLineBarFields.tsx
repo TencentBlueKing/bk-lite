@@ -6,7 +6,6 @@ import type { NamePath } from 'antd/es/form/interface';
 import DataSourceParamsConfig from '@/app/ops-analysis/components/paramsConfig';
 import { ValueFormatConfigSection } from '@/app/ops-analysis/components/ops-analysis-config-sections';
 import { FilterBindingPanel } from '@/app/ops-analysis/components/unifiedFilter';
-import { datasourceSourceHandle } from '@/app/ops-analysis/utils/filterSourceIdentity';
 import type {
   FilterBindings,
   FilterValue,
@@ -198,7 +197,6 @@ export const ComposedLineBarFields: React.FC<{
                 definitions={definitions}
                 dataSourceParams={dataSource.params}
                 filterBindings={bindings}
-                sourceHandle={datasourceSourceHandle(dataSource)}
                 onChange={(next) => form.setFieldValue([...prefix, 'filterBindings'], next)}
               />
             ) : null}

@@ -31,7 +31,6 @@ import {
   type ColumnResult,
   type DataVariable,
 } from '@/app/ops-analysis/utils/dataVariable';
-import { datasourceSourceHandle } from '@/app/ops-analysis/utils/filterSourceIdentity';
 import { readComponentOptionsQueryUpstream } from '@/app/ops-analysis/utils/optionsQueryCandidates';
 import {
   dynamicQueryParamsOf,
@@ -161,7 +160,6 @@ const resolveParamOptionsQuery = ({
   filterBindings,
   globalFilterValues,
   dataVariableColumns,
-  sourceHandle,
 }: {
   inputConfig?: InputControlConfig;
   enabled: boolean;
@@ -171,7 +169,6 @@ const resolveParamOptionsQuery = ({
   filterBindings?: FilterBindings | null;
   globalFilterValues?: Record<string, FilterValue>;
   dataVariableColumns?: Record<string, ColumnResult>;
-  sourceHandle?: string;
 }): { resolution: ResolvedOptionsQuery; signature: string } | undefined => {
   if (!enabled) return undefined;
   const resolution = resolveOptionsQueryParams(
@@ -188,7 +185,6 @@ const resolveParamOptionsQuery = ({
       })),
       definitions: globalFilters ?? [],
       filterBindings,
-      sourceHandle,
       readFilterValue: (id) => (
         globalFilterValues && Object.prototype.hasOwnProperty.call(globalFilterValues, id)
           ? globalFilterValues[id]
@@ -349,7 +345,6 @@ const DataSourceParamsConfig: React.FC<DataSourceParamsConfigProps> = ({
           filterBindings,
           globalFilterValues,
           dataVariableColumns,
-          sourceHandle: datasourceSourceHandle(selectedDataSource ?? {}),
         })
         : undefined;
       return (
@@ -385,7 +380,6 @@ const DataSourceParamsConfig: React.FC<DataSourceParamsConfigProps> = ({
       filterBindings,
       globalFilterValues,
       dataVariableColumns,
-      sourceHandle: datasourceSourceHandle(selectedDataSource ?? {}),
     });
 
     return (

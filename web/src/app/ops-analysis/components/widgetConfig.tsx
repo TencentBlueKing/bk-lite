@@ -43,7 +43,6 @@ import {
   buildDataVariableRequestParams,
   processDataSourceParams,
 } from '@/app/ops-analysis/utils/widgetDataTransform';
-import { datasourceSourceHandle } from '@/app/ops-analysis/utils/filterSourceIdentity';
 import { getDateRangeTimezone } from '@/app/ops-analysis/utils/dateRange';
 import { DataVariableRuntimeProvider, withDatasourceNamespace } from '@/app/ops-analysis/context/dataVariableRuntime';
 import {
@@ -636,7 +635,7 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
           fullItem,
         );
         setFilterBindings(
-          buildDefaultFilterBindings(fullItem.params, previewDefs, undefined, datasourceSourceHandle(fullItem)),
+          buildDefaultFilterBindings(fullItem.params, previewDefs),
         );
       }
 
@@ -1081,7 +1080,6 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
               : targetDataSource.params,
             previewDefs,
             valueConfig?.filterBindings,
-            datasourceSourceHandle(targetDataSource),
           ),
         );
       } else {

@@ -4,7 +4,6 @@ import {
   buildDefaultFilterBindings,
   preserveUnfollowedFilterBindings,
 } from '@/app/ops-analysis/utils/widgetDataTransform';
-import { datasourceSourceHandle } from '@/app/ops-analysis/utils/filterSourceIdentity';
 import type { DatasourceItem } from '@/app/ops-analysis/types/dataSource';
 import type {
   FilterValue,
@@ -194,7 +193,6 @@ export const useNodeConfigFlow = ({
                     bindingParams,
                     newDefinitions,
                     result.valueConfig.filterBindings,
-                    dataSource ? datasourceSourceHandle(dataSource) : undefined,
                   ),
                 ),
               };
