@@ -1051,12 +1051,6 @@ tools:
       Elasticsearch 操作工具模块
 
       提供 Elasticsearch 连接管理、索引查看与检索查询能力，便于 Agent 查看和操作 Elasticsearch 集群。
-  kubernetes_data_collection:
-    name: Kubernetes 数据采集
-    description: |
-      Kubernetes 数据采集工具模块
-
-      采集 Kubernetes 集群资源、指标与事件，用于巡检、可观测性与分析场景。
   agent_browser:
     name: 智能浏览器
     description: |
