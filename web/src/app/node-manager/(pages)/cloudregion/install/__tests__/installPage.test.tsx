@@ -30,6 +30,13 @@ const permissions = vi.hoisted(() => ({
   granted: new Set<string>(['View', 'Edit', 'InstallController'])
 }));
 
+vi.mock('@/hooks/useLocalizedTime', () => ({
+  useLocalizedTime: () => ({
+    convertToLocalizedTime: (value: string) => `tz:${value}`,
+    timeZone: 'Asia/Shanghai'
+  })
+}));
+
 vi.mock('@/utils/i18n', () => ({
   useTranslation: () => ({
     t: (key: string) =>
@@ -332,6 +339,7 @@ describe('cloud region install page', () => {
     render(<InstallPage />);
 
     expect(await screen.findAllByText('remote-owner')).toHaveLength(2);
+    expect(screen.getAllByText('tz:2026-12-01T00:00:00Z')).toHaveLength(2);
     expect(screen.getAllByRole('cell', { name: '1' })).toHaveLength(2);
     expect(screen.getAllByText('成功 0 / 失败 1 / 进行中 0')).toHaveLength(2);
     expect(screen.getByRole('tab', { name: '远程任务' }).getAttribute('aria-selected')).toBe('true');
