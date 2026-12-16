@@ -27,10 +27,17 @@ def match_process_fingerprints(
         pattern = str(fingerprint.get("linux_process") or "").strip()
         if not target_type or not pattern:
             continue
-        if any(linux_process_matches(pattern, line) for line in lines):
+        matched_line = next((line for line in lines if linux_process_matches(pattern, line)), "")
+        if matched_line:
             key = (target_type, pattern)
             if key in seen:
                 continue
             seen.add(key)
-            hits.append({"target_type": target_type, "linux_process": pattern})
+            hits.append(
+                {
+                    "target_type": target_type,
+                    "linux_process": pattern,
+                    "process": matched_line,
+                }
+            )
     return hits
