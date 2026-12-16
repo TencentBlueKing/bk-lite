@@ -514,6 +514,7 @@ const UnifiedFilterConfigModal: React.FC<UnifiedFilterConfigModalProps> = ({
                 <Button
                   icon={<ProfileOutlined />}
                   aria-label={t('dashboard.configOptions')}
+                  className="!h-8"
                   onClick={onConfigure}
                 />
               </Tooltip>
