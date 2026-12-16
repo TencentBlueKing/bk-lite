@@ -1,7 +1,8 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { Segmented } from 'antd';
+import { Dropdown } from 'antd';
+import { DownOutlined } from '@ant-design/icons';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import useApiClient from '@/utils/request';
 import useMonitorApi from '@/app/monitor/api';
@@ -18,7 +19,6 @@ import {
   getAvailableFlowViews,
   isFlowViewSwitchContext,
   resolveCurrentFlowView,
-  shouldShowFlowViewSwitch,
   type FlowViewKind,
 } from '../utils/flow-view-navigation';
 import { normalizeDashboardKey } from '../utils';
@@ -30,13 +30,17 @@ export interface CollectProtocolBarProps {
   monitorObjectId?: React.Key | null;
   instanceId?: React.Key | null;
   styles: {
-    protocolSegmented?: string;
     protocolBar?: string;
-    protocolBarLabel?: string;
+    protocolPill?: string;
+    protocolPillText?: string;
+    protocolPillSizer?: string;
+    protocolCaret?: string;
   };
 }
 
-/** 内容区顶部的一级导航：SNMP / NetFlow / sFlow 采集视图切换（替代分区标题的第一层）。 */
+const FLOW_VIEW_ORDER: readonly FlowViewKind[] = ['snmp', 'netflow', 'sflow'];
+
+/** 标题行里的采集切换：一个胶囊，菜单固定 SNMP / NetFlow / sFlow。 */
 export function CollectProtocolBar({
   routeKey = '',
   monitorObjectName,
@@ -135,44 +139,25 @@ export function CollectProtocolBar({
   const currentView = resolveCurrentFlowView(activeRouteKey);
   const inFlowContext = isFlowViewSwitchContext(activeRouteKey, resolvedObjectName);
 
-  const visible = useMemo(
-    () =>
-      shouldShowFlowViewSwitch({
-        routeKey: activeRouteKey,
-        monitorObjectName: resolvedObjectName,
-        availableViews,
-      }),
-    [activeRouteKey, availableViews, resolvedObjectName],
-  );
-
-  const options = useMemo(
-    () => availableViews.map((view) => ({ label: dt(FLOW_VIEW_LABELS[view]), value: view })),
-    [availableViews, dt],
-  );
-
   const awaitingPlugins =
     Boolean(pluginCacheKey)
     && (plugins === null || pluginsLoading);
-  const shouldRenderBar =
-    isDashboardMode &&
-    inFlowContext &&
-    currentView &&
-    (visible || awaitingPlugins);
+  const available = useMemo(() => new Set(availableViews), [availableViews]);
+  const options = useMemo(
+    () => FLOW_VIEW_ORDER.map((view) => ({
+      value: view,
+      label: dt(FLOW_VIEW_LABELS[view]),
+      disabled: view !== currentView && (awaitingPlugins || !available.has(view)),
+    })),
+    [available, awaitingPlugins, currentView, dt],
+  );
 
-  if (!shouldRenderBar) return null;
-
-  const segmentedOptions =
-    options.length >= 2
-      ? options
-      : ([currentView] as FlowViewKind[]).map((view) => ({
-        label: dt(FLOW_VIEW_LABELS[view]),
-        value: view,
-      }));
-
-  const interactionBlocked = pluginsLoading && options.length < 2;
+  const shouldRenderBar = isDashboardMode && inFlowContext && Boolean(currentView);
+  if (!shouldRenderBar || !currentView) return null;
 
   const onChange = (value: FlowViewKind) => {
-    if (value === currentView || interactionBlocked) return;
+    if (value === currentView) return;
+    if (options.some((item) => item.value === value && item.disabled)) return;
     const url = buildFlowViewSwitchUrl(value, {
       monitorObjectName: resolvedObjectName,
       searchParams,
@@ -187,16 +172,36 @@ export function CollectProtocolBar({
       aria-label={dt('采集视图切换')}
       aria-busy={pluginsLoading}
     >
-      <span className={styles.protocolBarLabel}>{dt('采集视图')}</span>
-      <Segmented
-        size="middle"
-        className={styles.protocolSegmented}
-        value={currentView}
-        options={segmentedOptions}
-        disabled={interactionBlocked}
-        onChange={(value) => onChange(value as FlowViewKind)}
-        aria-label={dt('采集协议')}
-      />
+      <Dropdown
+        trigger={['click']}
+        menu={{
+          selectable: true,
+          selectedKeys: [currentView],
+          items: options.map((item) => ({
+            key: item.value,
+            label: item.label,
+            disabled: item.disabled,
+          })),
+          onClick: ({ key }) => onChange(key as FlowViewKind),
+        }}
+      >
+        <button
+          type="button"
+          className={styles.protocolPill}
+          aria-haspopup="menu"
+          aria-label={dt('采集协议')}
+        >
+          <span className={styles.protocolPillText}>
+            <span>{dt(FLOW_VIEW_LABELS[currentView])}</span>
+            {FLOW_VIEW_ORDER.map((view) => (
+              <span key={view} className={styles.protocolPillSizer} aria-hidden="true">
+                {dt(FLOW_VIEW_LABELS[view])}
+              </span>
+            ))}
+          </span>
+          <DownOutlined className={styles.protocolCaret} aria-hidden="true" />
+        </button>
+      </Dropdown>
     </div>
   );
 }

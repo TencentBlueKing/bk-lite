@@ -55,8 +55,8 @@ export default function SwitchDashboardPage() {
     ? (['cpu', 'memory', 'temperature'] as const).some((cap) => resolved.capabilities.has(cap))
     : hasHealthData;
 
-  // 健康场景：运行时长 + CPU/内存/温度 + 入向 = 5 张 + 采集状态卡 = 6（kpiCols=6 正好一行）
-  // 通用场景：运行时长 + 入向 + 出向 = 3 张 + 采集状态卡 = 4
+  // 健康场景：运行时长 + CPU/内存/温度 + 入向 = 5 张 + 采集状态卡 = 6，正好一行。
+  // 通用场景或健康指标尚未到达：运行时长 + 入向 + 出向 + 采集状态 = 4，按实际张数铺满，不留空列。
   const kpiTitles = hasHealthCapability
     ? ['运行时长', ...HEALTH_KPI, '入向总流量']
     : UNIVERSAL_KPI;
@@ -110,7 +110,7 @@ export default function SwitchDashboardPage() {
       dashboardContent={
         <>
           <DashboardSectionLabel styles={styles}>健康概览</DashboardSectionLabel>
-          <KpiSection dashboard={dashboard} summaryCards={summaryCards} kpiCols={6} styles={styles} />
+          <KpiSection dashboard={dashboard} summaryCards={summaryCards} styles={styles} />
 
           {hasHealthCapability ? (
             <>
