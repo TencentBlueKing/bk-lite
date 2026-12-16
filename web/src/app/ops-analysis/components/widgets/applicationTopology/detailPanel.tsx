@@ -2,7 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import type { CSSProperties } from 'react';
-import { Button, ConfigProvider, Spin, Tabs } from 'antd';
+import { Button, ConfigProvider, Select, Spin, Tabs } from 'antd';
 import type { ThemeConfig } from 'antd/es/config-provider/context';
 import CompactEmptyState from '@/components/compact-empty-state';
 import OperateDrawer from '@/components/operate-drawer';
@@ -108,20 +108,42 @@ export function resolveApplicationTopologyDetailChrome(input: {
   };
 }
 
-export type ApplicationTopologyDetailTabKey = 'cmdb' | 'monitor' | 'alerts';
+export type ApplicationTopologyDetailTabKey = 'cmdb' | 'monitor' | 'alerts' | 'processAlerts';
 
 export function resolveApplicationTopologyDetailTabs(input: {
   shareMode: boolean;
   baseInfoDeclared: boolean;
   monitorViewDeclared: boolean;
   alertListDeclared: boolean;
+  processAlertsAvailable: boolean;
 }): ApplicationTopologyDetailTabKey[] {
   if (input.shareMode) return [];
   const tabs: ApplicationTopologyDetailTabKey[] = [];
   if (input.baseInfoDeclared) tabs.push('cmdb');
   if (input.monitorViewDeclared) tabs.push('monitor');
   if (input.alertListDeclared) tabs.push('alerts');
+  if (input.alertListDeclared && input.processAlertsAvailable) tabs.push('processAlerts');
   return tabs;
+}
+
+export function hostHasProcessAlerts(node: {
+  layer: string;
+  monitorId: string;
+  processes: ReadonlyArray<unknown>;
+  processOverflow: number;
+}): boolean {
+  return node.layer === 'host'
+    && Boolean(node.monitorId)
+    && (node.processes.length > 0 || node.processOverflow > 0);
+}
+
+export function resolveProcessAlertTarget(input: {
+  hostMonitorId: string;
+  processId: string;
+}): { monitorId: string; processHostId: string } {
+  const processId = input.processId.trim();
+  if (processId) return { monitorId: processId, processHostId: '' };
+  return { monitorId: input.hostMonitorId, processHostId: input.hostMonitorId };
 }
 
 export function resolveApplicationTopologyDetailTab(input: {
@@ -144,7 +166,8 @@ interface ApplicationTopologyDetailPanelProps {
 const TAB_LABEL_KEY: Record<ApplicationTopologyDetailTabKey, string> = {
   cmdb: 'dashboard.applicationTopologyCmdbTab',
   monitor: 'dashboard.applicationTopologyMonitorTab',
-  alerts: 'dashboard.applicationTopologyAlertTab',
+  alerts: 'dashboard.applicationTopologyHostAlertTab',
+  processAlerts: 'dashboard.applicationTopologyProcessAlertTab',
 };
 
 const ApplicationTopologyDetailPanel = ({
@@ -187,11 +210,13 @@ const ApplicationTopologyDetailPanel = ({
   const baseInfo = useAppWidget('cmdb.baseInfo');
   const monitorView = useAppWidget('monitor.monitorView');
   const alertList = useAppWidget('monitor.alertList');
+  const [processAlertId, setProcessAlertId] = useState(process?.id || '');
   const tabs = resolveApplicationTopologyDetailTabs({
     shareMode,
     baseInfoDeclared: baseInfo.declared,
     monitorViewDeclared: monitorView.declared,
     alertListDeclared: alertList.declared,
+    processAlertsAvailable: hostHasProcessAlerts(node),
   });
   const waiting = tabs.length === 0 && [baseInfo, monitorView, alertList].some(
     (widget) => widget.status === 'loading',
@@ -212,7 +237,7 @@ const ApplicationTopologyDetailPanel = ({
   });
   const alertWidget = useLazyAppWidget({
     loadWidget: monitorReady ? alertList.loadWidget : null,
-    active: monitorReady && activeTab === 'alerts',
+    active: monitorReady && (activeTab === 'alerts' || activeTab === 'processAlerts'),
   });
 
   const [nodeScope, setNodeScope] = useState(node.id);
@@ -222,9 +247,13 @@ const ApplicationTopologyDetailPanel = ({
     setHeaderAction(null);
     setTab(process ? 'monitor' : 'cmdb');
     setProcessScope(process?.id || '');
+    setProcessAlertId(process?.id || '');
   } else if ((process?.id || '') !== processScope) {
     setProcessScope(process?.id || '');
-    if (process) setTab('monitor');
+    if (process) {
+      setTab('monitor');
+      setProcessAlertId(process.id);
+    }
   }
 
   const BaseInfo = baseWidget.Widget as React.ComponentType<{
@@ -238,8 +267,13 @@ const ApplicationTopologyDetailPanel = ({
   }> | null;
   const AlertList = alertWidget.Widget as React.ComponentType<{
     monitorId: string;
+    processHostId?: string;
     onHeaderAction?: (action: React.ReactNode) => void;
   }> | null;
+  const processAlertTarget = resolveProcessAlertTarget({
+    hostMonitorId: node.monitorId,
+    processId: processAlertId,
+  });
   const alertFallbackHref = !headerAction && activeTab === 'alerts'
     ? buildEmbeddedAlarmHref(node.monitorId)
     : '';
@@ -315,7 +349,7 @@ const ApplicationTopologyDetailPanel = ({
               setTab(value as ApplicationTopologyDetailTabKey);
             }}
             tabBarExtraContent={
-              activeTab === 'cmdb' || activeTab === 'monitor' || activeTab === 'alerts'
+              activeTab === 'cmdb' || activeTab === 'monitor' || activeTab === 'alerts' || activeTab === 'processAlerts'
                 ? (headerAction || monitorFallback)
                 : null
             }
@@ -336,7 +370,7 @@ const ApplicationTopologyDetailPanel = ({
                 ) : null}
               </WidgetSlot>
             ) : null}
-            {activeTab === 'monitor' || activeTab === 'alerts' ? (
+            {activeTab === 'monitor' || activeTab === 'alerts' || activeTab === 'processAlerts' ? (
               node.monitorId ? (
                 <WidgetSlot
                   declared={activeTab === 'monitor' ? monitorView.declared : alertList.declared}
@@ -358,6 +392,30 @@ const ApplicationTopologyDetailPanel = ({
                   ) : null}
                   {activeTab === 'alerts' && AlertList ? (
                     <AlertList monitorId={node.monitorId} onHeaderAction={setHeaderAction} />
+                  ) : null}
+                  {activeTab === 'processAlerts' && AlertList ? (
+                    <div className="flex h-full min-h-[280px] flex-col">
+                      <Select
+                        className="mb-3 w-56"
+                        value={processAlertId || 'all'}
+                        options={[
+                          { value: 'all', label: t('dashboard.applicationTopologyAllProcesses') },
+                          ...node.processes.map((item) => ({ value: item.id, label: item.name })),
+                        ]}
+                        onChange={(value) => {
+                          setHeaderAction(null);
+                          setProcessAlertId(value === 'all' ? '' : value);
+                        }}
+                      />
+                      <div className="min-h-0 flex-1">
+                        <AlertList
+                          key={processAlertTarget.processHostId || processAlertTarget.monitorId}
+                          monitorId={processAlertTarget.monitorId}
+                          processHostId={processAlertTarget.processHostId || undefined}
+                          onHeaderAction={setHeaderAction}
+                        />
+                      </div>
+                    </div>
                   ) : null}
                 </WidgetSlot>
               ) : (
