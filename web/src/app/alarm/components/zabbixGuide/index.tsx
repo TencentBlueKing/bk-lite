@@ -31,34 +31,34 @@ const cardClassName = 'rounded-[16px] border border-[var(--color-border-1)] bg-[
 const zabbixStepFigures: { match: RegExp; items: { src: string; alt: string; place?: 'parameters' | 'script' }[] }[] = [
   {
     match: /绑定|bind the media/i,
-    items: [{ src: '/alarm/zabbix/08-user-media.png', alt: '用户的报警媒介里选择这条 Webhook' }],
+    items: [{ src: '/guide-assets/zabbix/08-user-media.png', alt: '用户的报警媒介里选择这条 Webhook' }],
   },
   {
     match: /消息模板|message template/i,
     items: [
-      { src: '/alarm/zabbix/03-message-templates.png', alt: '媒介的消息模板：问题、问题恢复、问题更新' },
-      { src: '/alarm/zabbix/04-problem-template.png', alt: '问题消息模板' },
-      { src: '/alarm/zabbix/05-recovery-template.png', alt: '问题恢复消息模板' },
+      { src: '/guide-assets/zabbix/03-message-templates.png', alt: '媒介的消息模板：问题、问题恢复、问题更新' },
+      { src: '/guide-assets/zabbix/04-problem-template.png', alt: '问题消息模板' },
+      { src: '/guide-assets/zabbix/05-recovery-template.png', alt: '问题恢复消息模板' },
     ],
   },
   {
     match: /参数|parameter/i,
     items: [
-      { src: '/alarm/zabbix/02-media-type.png', alt: 'Webhook 媒介的参数表', place: 'parameters' },
-      { src: '/alarm/zabbix/06-script.png', alt: '脚本用 ProblemId 组装事件', place: 'script' },
-      { src: '/alarm/zabbix/07-script-request.png', alt: '脚本 POST 到回调地址并带上 SECRET', place: 'script' },
+      { src: '/guide-assets/zabbix/02-media-type.png', alt: 'Webhook 媒介的参数表', place: 'parameters' },
+      { src: '/guide-assets/zabbix/06-script.png', alt: '脚本用 ProblemId 组装事件', place: 'script' },
+      { src: '/guide-assets/zabbix/07-script-request.png', alt: '脚本 POST 到回调地址并带上 SECRET', place: 'script' },
     ],
   },
   {
     match: /action|动作/i,
     items: [
-      { src: '/alarm/zabbix/09-trigger-actions.png', alt: '触发器动作列表' },
-      { src: '/alarm/zabbix/10-action-operations.png', alt: '操作和恢复操作都通过这条媒介发送' },
+      { src: '/guide-assets/zabbix/09-trigger-actions.png', alt: '触发器动作列表' },
+      { src: '/guide-assets/zabbix/10-action-operations.png', alt: '操作和恢复操作都通过这条媒介发送' },
     ],
   },
   {
     match: /media type|媒介/i,
-    items: [{ src: '/alarm/zabbix/01-media-list.png', alt: '告警、媒介，类型为 Webhook' }],
+    items: [{ src: '/guide-assets/zabbix/01-media-list.png', alt: '告警、媒介，类型为 Webhook' }],
   },
 ];
 
