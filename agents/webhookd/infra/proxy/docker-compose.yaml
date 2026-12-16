@@ -32,6 +32,11 @@ services:
       - ./conf/certs:/etc/nats/certs:ro
 
   fusion-collector:
+    # Telegraf secrets use locked memory; inherit this limit in child processes.
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
     image: ${DOCKER_IMAGE_FUSION_COLLECTOR}
     hostname: ${SIDECAR_NODE_NAME}
     environment:
