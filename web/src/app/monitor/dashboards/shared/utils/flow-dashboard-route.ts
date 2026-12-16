@@ -57,3 +57,17 @@ export const resolveDashboardUrl = (options: {
     ) || ''
   );
 };
+
+const SNMP_INTERFACE_DASHBOARD_KEYS = new Set(['switch', 'router', 'firewall', 'loadbalance']);
+
+/** 交换机、路由器、防火墙、负载均衡先打开 SNMP 盘，接口视图在这张盘上。Flow 仍从采集视图切过去。 */
+export const resolveEntryDashboardUrl = (options: Parameters<typeof resolveDashboardUrl>[0]) => {
+  const snmpUrl = getProfessionalDashboardUrl(
+    options.monitorObjectName,
+    options.monitorObjectDisplayName,
+    options.queryString,
+  );
+  const snmpKey = snmpUrl.match(/\/dashboard\/([^?]+)/)?.[1] || '';
+  if (SNMP_INTERFACE_DASHBOARD_KEYS.has(snmpKey)) return snmpUrl;
+  return resolveDashboardUrl(options);
+};

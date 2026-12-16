@@ -12,6 +12,7 @@ import { TrendChartPanel } from '../../shared/widgets';
 import { getBrandLabel } from '@/app/monitor/utils/common';
 import { resolveCapability, isMetricVisible } from '../../shared/capability-matrix';
 import { LOADBALANCE_DASHBOARD_CONFIG } from './config';
+import InterfaceBoard from '../common/interface-board';
 import styles from './index.module.scss';
 
 // 所有负载均衡品牌都采集 CPU / 连接 / 接口流量 / 运行时长，故健康面板恒显示。
@@ -91,6 +92,7 @@ export default function LoadbalanceDashboardPage() {
           </FlexiblePanelSection>
         </>
       }
+      interfaceContent={<InterfaceBoard dashboard={dashboard} styles={styles} />}
     />
   );
 }
