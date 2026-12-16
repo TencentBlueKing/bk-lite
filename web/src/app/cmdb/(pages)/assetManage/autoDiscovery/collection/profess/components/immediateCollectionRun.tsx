@@ -10,6 +10,7 @@ import type { TreeNode } from '@/app/cmdb/types/autoDiscovery';
 import { useScreenAwareRouter } from '@/console-layout';
 import { useTranslation } from '@/utils/i18n';
 import { cleanPluginName, resolveCollectPlugin } from '../pluginCatalog';
+import { useCollectionDependencies, type DependencyView } from '../useCollectionDependencies';
 import {
   collectNodeLabel,
   collectTargetLabel,
@@ -45,10 +46,60 @@ const STATUS_COLOR: Record<string, string> = {
   empty: 'var(--color-text-3)',
 };
 
+const OPEN_RUN_POLL_MS = 3000;
+
+const DEPENDENCY_COLOR: Record<DependencyView['tone'], string> = {
+  normal: 'var(--color-success)',
+  abnormal: 'var(--color-fail)',
+  warning: 'var(--color-warning)',
+  muted: 'var(--color-text-3)',
+};
+
+function DependencyStatus({
+  name,
+  item,
+  loading,
+  statusLabel,
+  linkLabel,
+  onOpen,
+}: {
+  name: string;
+  item: DependencyView;
+  loading: boolean;
+  statusLabel: string;
+  linkLabel: string;
+  onOpen: (href: string) => void;
+}) {
+  return (
+    <span className="inline-flex items-center gap-2">
+      <span className="font-medium text-[var(--color-text-1)]">{name}</span>
+      <span className="inline-flex items-center gap-1" style={{ color: DEPENDENCY_COLOR[item.tone] }}>
+        <span className="inline-block h-1.5 w-1.5 rounded-full" style={{ background: DEPENDENCY_COLOR[item.tone] }} />
+        {loading ? '…' : statusLabel}
+      </span>
+      {item.href ? (
+        <button
+          type="button"
+          className="cursor-pointer border-0 bg-transparent p-0 text-[var(--color-primary)]"
+          onClick={() => onOpen(item.href)}
+        >
+          {linkLabel}
+        </button>
+      ) : null}
+    </span>
+  );
+}
+
 function formatRunClock(value: string) {
   if (!value) return '—';
   const parsed = dayjs(value);
-  return parsed.isValid() ? parsed.format('HH:mm:ss') : value;
+  return parsed.isValid() ? parsed.format('MM-DD HH:mm:ss') : value;
+}
+
+function runIsOpen(run: ImmediateRun | null) {
+  if (!run?.id) return false;
+  if (run.finished_at) return false;
+  return run.stage !== 'finished' && run.stage !== 'failed';
 }
 
 function RecordMark({ visual }: { visual: ImmediateStepVisual }) {
@@ -80,6 +131,7 @@ const ImmediateCollectionRunPage: React.FC = () => {
   const [run, setRun] = useState<ImmediateRun | null>(null);
   const [missing, setMissing] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [rerunning, setRerunning] = useState(false);
   const refreshRef = useRef<(() => Promise<void>) | null>(null);
 
   useEffect(() => {
@@ -161,6 +213,38 @@ const ImmediateCollectionRunPage: React.FC = () => {
   }, [taskId]);
 
   const kubernetes = isKubernetesTask(task);
+  const runOpen = !kubernetes && runIsOpen(run);
+  useEffect(() => {
+    if (!taskId || missing || !runOpen) return undefined;
+    const timer = window.setInterval(() => {
+      void collectApiRef.current
+        .getCollectRun(taskId, { suppressErrorNotification: true })
+        .then((payload) => {
+          setRun(unwrapImmediateRun(payload));
+        })
+        .catch(() => undefined);
+    }, OPEN_RUN_POLL_MS);
+    return () => window.clearInterval(timer);
+  }, [taskId, missing, runOpen]);
+
+  const rerunCollection = async () => {
+    if (!taskId || missing || kubernetes || runOpen || rerunning) return;
+    setRerunning(true);
+    try {
+      await collectApiRef.current.collectNow(taskId);
+      const payload = await collectApiRef.current.getCollectRun(taskId, { suppressErrorNotification: true });
+      setRun(unwrapImmediateRun(payload));
+      message.success(tRef.current('Collection.immediateRun.rerunSuccess'));
+    } catch {
+      message.error(tRef.current('Collection.immediateRun.rerunFailed'));
+    } finally {
+      setRerunning(false);
+    }
+  };
+  const dependencies = useCollectionDependencies(kubernetes ? null : task, kubernetes ? null : run);
+  const openDependency = (href: string) => {
+    router.push(href);
+  };
   const status = kubernetes ? 'empty' : progressStatus(run);
   const steps = progressSteps(kubernetes ? null : run);
   const records = executionRecords(kubernetes ? null : run);
@@ -182,6 +266,16 @@ const ImmediateCollectionRunPage: React.FC = () => {
           {task?.name || '—'}
         </h1>
         <div className="ml-auto flex items-center gap-3">
+          <Button
+            type="primary"
+            loading={rerunning}
+            disabled={!taskId || missing || kubernetes || runOpen}
+            onClick={() => {
+              void rerunCollection();
+            }}
+          >
+            {t('Collection.immediateRun.rerun')}
+          </Button>
           <Button
             icon={<ReloadOutlined />}
             loading={refreshing}
@@ -229,10 +323,12 @@ const ImmediateCollectionRunPage: React.FC = () => {
             </section>
 
             <div className="rounded-lg border border-[var(--color-border-1)] bg-[color-mix(in_srgb,var(--color-primary)_8%,var(--color-bg))] px-4 py-3 text-sm text-[var(--color-text-2)]">
-              <div className="font-medium text-[var(--color-text-1)]">
-                {t(`Collection.immediateRun.notes.${noteKey}`)}
-              </div>
-              <div className="mt-1 text-xs text-[var(--color-text-3)]">
+              {noteKey === 'failed' ? null : (
+                <div className="font-medium text-[var(--color-text-1)]">
+                  {t(`Collection.immediateRun.notes.${noteKey}`)}
+                </div>
+              )}
+              <div className={`${noteKey === 'failed' ? '' : 'mt-1 '}text-xs text-[var(--color-text-3)]`}>
                 {t('Collection.immediateRun.operator')}
                 {' '}
                 {run?.operator || '—'}
@@ -249,8 +345,9 @@ const ImmediateCollectionRunPage: React.FC = () => {
                   {t('Collection.immediateRun.progress')}
                 </h2>
               </div>
-              <div className="px-6 py-6">
+              <div className="px-4 py-2 [&_.ant-steps-item-description]:text-[11px] [&_.ant-steps-item-description]:leading-4 [&_.ant-steps-item-icon]:!h-6 [&_.ant-steps-item-icon]:!w-6 [&_.ant-steps-item-icon]:!text-xs [&_.ant-steps-item-icon]:!leading-6 [&_.ant-steps-item-title]:text-[13px] [&_.ant-steps-item-title]:leading-5">
                 <Steps
+                  size="small"
                   items={steps.map((step) => ({
                     title: t(`Collection.immediateRun.stages.${step.id}`),
                     description: t(`Collection.immediateRun.captions.${step.visual}`),
@@ -266,6 +363,28 @@ const ImmediateCollectionRunPage: React.FC = () => {
                 />
               </div>
             </section>
+
+            {dependencies.visible ? (
+              <section className="flex flex-wrap items-center gap-x-5 gap-y-1 rounded-lg border border-[var(--color-border-1)] bg-[var(--color-bg)] px-3 py-2 text-xs">
+                <span className="font-medium text-[var(--color-text-3)]">{t('Collection.immediateRun.dependencies')}</span>
+                <DependencyStatus
+                  name="Telegraf"
+                  item={dependencies.telegraf}
+                  loading={dependencies.loading}
+                  statusLabel={t(dependencies.telegraf.labelKey)}
+                  linkLabel={t('Collection.immediateRun.openNode')}
+                  onOpen={openDependency}
+                />
+                <DependencyStatus
+                  name="Stargazer"
+                  item={dependencies.stargazer}
+                  loading={dependencies.loading}
+                  statusLabel={t(dependencies.stargazer.labelKey)}
+                  linkLabel={t('Collection.immediateRun.openEnvironment')}
+                  onOpen={openDependency}
+                />
+              </section>
+            ) : null}
 
             <section className="overflow-hidden rounded-lg border border-[var(--color-border-1)] bg-[var(--color-bg)] shadow-[0_1px_3px_rgba(0,0,0,0.03)]">
               <div className="border-b border-[var(--color-border-1)] bg-[var(--color-fill-1)]/35 px-4 py-2.5">

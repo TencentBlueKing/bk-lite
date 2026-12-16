@@ -1014,6 +1014,9 @@
             "refresh": "刷新",
             "refreshSuccess": "刷新成功",
             "refreshFailed": "刷新失败",
+            "rerun": "重新执行采集",
+            "rerunSuccess": "已重新开始采集",
+            "rerunFailed": "重新执行失败",
             "title": "立即采集",
             "open": "查看立即采集进度",
             "target": "采集目标",
@@ -1080,11 +1083,14 @@
                 "uploadReady": "数据已上报，等待同步进 CMDB。",
                 "sync": "正在把这一轮写入 CMDB。",
                 "finished": "这一轮已经结束。",
-                "failed": "这一轮停在当前阶段，执行记录里有原因。",
+                "failed": "",
                 "periodic": "周期任务正在采集，本次手动执行已终止。",
                 "configUpload": "结果已送达 CMDB。",
                 "k8s": "K8s 不支持立即采集。"
-            }
+            },
+            "dependencies": "相关状态",
+            "openNode": "节点管理",
+            "openEnvironment": "环境状态"
         },
         "accessCheck": {
             "action": "测试",

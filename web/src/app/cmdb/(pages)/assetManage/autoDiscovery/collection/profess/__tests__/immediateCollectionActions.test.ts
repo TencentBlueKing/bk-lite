@@ -27,5 +27,10 @@ describe('immediate collection actions', () => {
     expect(actions.testEnabled).toBe(false);
     expect(actions.viewEnabled).toBe(true);
     expect(actions.collectNowEnabled).toBe(true);
+    expect(actions.editEnabled).toBe(false);
+  });
+
+  it('allows edit when no run is open', () => {
+    expect(collectionActions(row).editEnabled).toBe(true);
   });
 });

@@ -1014,6 +1014,9 @@
             "refresh": "Refresh",
             "refreshSuccess": "Refresh succeeded",
             "refreshFailed": "Refresh failed",
+            "rerun": "Run collection again",
+            "rerunSuccess": "Collection started again",
+            "rerunFailed": "Could not start collection again",
             "title": "Collect now",
             "open": "View collection progress",
             "target": "Target",
@@ -1080,11 +1083,14 @@
                 "uploadReady": "Data has been uploaded and is waiting to sync into CMDB.",
                 "sync": "Writing this round into CMDB.",
                 "finished": "This round has finished.",
-                "failed": "This round stopped at the current stage. The log has the reason.",
+                "failed": "",
                 "periodic": "A scheduled collection is running, so this manual run has stopped.",
                 "configUpload": "The result has reached CMDB.",
                 "k8s": "Kubernetes does not support immediate collection."
-            }
+            },
+            "dependencies": "Related status",
+            "openNode": "Node management",
+            "openEnvironment": "Environment"
         },
         "accessCheck": {
             "action": "Test",
