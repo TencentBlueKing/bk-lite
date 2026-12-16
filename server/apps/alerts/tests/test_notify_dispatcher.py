@@ -153,3 +153,38 @@ def test_sync_notify_records_exception_and_continues_with_next_notification(mock
     assert failed_row.failure_reason == "通知服务调用异常"
     assert "provider unavailable" not in failed_row.failure_reason
     assert success_row.notify_result == NotifyResultStatus.SUCCESS
+
+
+@pytest.mark.django_db
+def test_template_params_are_sent_and_mismatch_skips_channel():
+    from apps.alerts.models.models import Alert
+    from apps.alerts.models.notification_template import NotificationTemplate, NotificationTemplateContent
+    from apps.system_mgmt.models.channel import Channel
+
+    channel = Channel.objects.create(
+        name="短信",
+        channel_type="sms",
+        config={"provider": "aliyun", "parameters": [{"name": "title"}]},
+        description="test",
+        team=[1],
+    )
+    template = NotificationTemplate.objects.create(name="短信模板", team=[1])
+    NotificationTemplateContent.objects.create(
+        template=template,
+        channel_type="sms",
+        subject_template="",
+        body_template="",
+        parameter_templates={"mode": "named", "values": {"title": "{{ alert.title }}"}},
+    )
+    alert = Alert(alert_id="ALERT-SMS", level="1", title="CPU 高", content="95%", fingerprint="sms-fp", team=[1])
+    channels = [{"id": channel.id, "channel_type": "sms", "notification_templates": {"assignment": template.id}}]
+    params = build_channel_params(["u1"], channels, [alert], "ALERT-SMS")
+
+    assert len(params) == 1
+    assert params[0]["template_params"] == {"title": "CPU 高"}
+    assert params[0]["content"] == ""
+
+    channel.config = {"provider": "aliyun", "parameters": [{"name": "title"}, {"name": "level"}]}
+    channel.save(update_fields=["config"])
+    skipped = build_channel_params(["u1"], channels, [alert], "ALERT-SMS")
+    assert skipped == []

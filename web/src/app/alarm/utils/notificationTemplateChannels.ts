@@ -15,6 +15,7 @@ export const NOTIFICATION_TEMPLATE_CHANNELS: NotificationTemplateChannelFormat[]
   { key: 'im_notification', labelKey: 'settings.notificationTemplate.imNotification', editorMode: 'markdown', previewMode: 'markdown', hasSubject: true },
   { key: 'custom_webhook', labelKey: 'settings.notificationTemplate.webhook', editorMode: 'text', previewMode: 'text', hasSubject: false },
   { key: 'nats', labelKey: 'settings.notificationTemplate.opspilot', editorMode: 'text', previewMode: 'text', hasSubject: false },
+  { key: 'generic_text', labelKey: 'settings.notificationTemplate.genericText', editorMode: 'text', previewMode: 'text', hasSubject: false },
 ];
 
 // 通知渠道页已经不能新建 enterprise_wechat。保留格式只为打开历史模板内容。

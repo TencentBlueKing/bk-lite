@@ -33,5 +33,10 @@ describe('notification template channel formats', () => {
     });
     expect(getNotificationTemplateChannel('custom_webhook')?.editorMode).toBe('text');
     expect(getNotificationTemplateChannel('nats')?.editorMode).toBe('text');
+    expect(getNotificationTemplateChannel('generic_text')).toMatchObject({
+      editorMode: 'text',
+      hasSubject: false,
+      labelKey: 'settings.notificationTemplate.genericText',
+    });
   });
 });
