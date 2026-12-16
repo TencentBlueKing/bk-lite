@@ -269,6 +269,7 @@ class MonitorPluginViewSet(viewsets.ModelViewSet):
                 row.setdefault("stale_instance_count", 0)
         return results
 
+    @HasPermission("view_list-View,integration_list-View")
     @with_user_query_slot()
     def list(self, request, *args, **kwargs):
         queryset = self._filter_visible_entry_plugins(self.filter_queryset(self.get_queryset())).order_by("id")

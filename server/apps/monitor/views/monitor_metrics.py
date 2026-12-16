@@ -496,6 +496,7 @@ class MetricGroupViewSet(viewsets.ModelViewSet):
         self._ensure_modifiable(self.get_object())
         return super().destroy(request, *args, **kwargs)
 
+    @HasPermission("view_list-View,integration_metric-View")
     def list(self, request, *args, **kwargs):
         monitor_object_id = get_optional_query_param_id(request, "monitor_object_id")
         vendor_groups = self.filter_queryset(self.get_queryset()).order_by()
@@ -736,6 +737,7 @@ class MetricViewSet(viewsets.ModelViewSet):
         )
         return WebUtils.response_success(result)
 
+    @HasPermission("view_list-View,strategy_list-View,integration_metric-View")
     @with_user_query_slot()
     def list(self, request, *args, **kwargs):
         # Do not union a select_related queryset: joins would make the two SELECT
