@@ -73,28 +73,41 @@ function ExecutionReview({ item, onClose, onSubmit }: {
   </ItsmModal>;
 }
 
+function eventTime(item: TicketHistoryItem) {
+  return item.finished_at || item.started_at || '';
+}
+
 export function TicketHistory({ items, nodes, retry, reconcile, busy }: TicketHistoryProps) {
   const { t, locale } = useTranslation();
   const [review, setReview] = useState<TicketHistoryItem>();
   const nodeTypes = new Map(nodes.map((node) => [node.id, node.type === 'handle' ? 'manual' : node.type]));
+  const latestRecorded = items.reduce((latest, item) => {
+    if (item.state === 'current') return latest;
+    const time = eventTime(item);
+    return time > latest ? time : latest;
+  }, '');
   return <><Timeline className="!pl-2 !pt-3" items={items.map((item) => {
     const type = nodeTypes.get(item.node_id) || 'unknown';
     const label = type === 'unknown' ? t('itsm.ticketHistory.workflowOperation') : t(nodeLabelId(type), t('itsm.ticketHistory.workflowOperation'));
     const executionId = item.execution_id;
     const note = item.action === 'auto' ? item.message : item.action === 'auto_reconcile' ? [item.message, item.opinion].filter(Boolean).join(' · ') : item.opinion;
+    const time = eventTime(item);
+    const shownTime = !time ? '' : item.state === 'current' && latestRecorded && time < latestRecorded
+      ? t('itsm.ticketHistory.arrivedAt', undefined, { time: formatTicketTime(time, locale) })
+      : formatTicketTime(time, locale);
     return {
       key: item.id,
       dot: <span aria-label={label} className="inline-flex rounded-lg bg-[var(--color-bg)]"><NodeGlyph type={type} compact /></span>,
       children: <div className="ml-2 flex flex-col gap-1.5 pb-2">
         <div className="flex flex-col gap-0.5">
-          {(item.started_at || item.finished_at) && <span className="text-xs leading-4 text-[var(--color-text-3)]">{formatTicketTime(item.finished_at || item.started_at, locale)}</span>}
+          {shownTime ? <span className="text-xs leading-4 text-[var(--color-text-3)]">{shownTime}</span> : null}
           <span className="text-sm font-medium leading-5 text-[var(--color-text-1)]">{item.name}</span>
         </div>
         <div className="flex flex-wrap gap-1">
           {(item.operator || !item.executing) && <Tag icon={<UserOutlined />}>{item.operator === '系统' ? t('itsm.ticketHistory.system') : item.operator || t('itsm.ticket.unassigned')}</Tag>}
           {item.state === 'current' ? <Tag color="processing" icon={item.executing ? <LoadingOutlined /> : undefined}>{item.executing ? runningNodeLabel(type, t) : item.action === 'auto' ? historyActionLabel(item, t) : t('itsm.ticketHistory.pending')}</Tag> : null}
           {item.state === 'failed' ? <Tag color={item.action_label === '待核对' ? 'warning' : 'error'}>{item.action_label === '待核对' ? t('itsm.ticketHistory.pendingReview') : t('itsm.ticketHistory.executionFailed')}</Tag> : null}
-          {item.action === 'auto_retry' || item.action === 'return' || item.action === 'auto_reconcile' ? <Tag>{historyActionLabel(item, t)}</Tag> : null}
+          {['auto_retry', 'return', 'auto_reconcile', 'claim', 'transfer'].includes(item.action) ? <Tag>{historyActionLabel(item, t)}</Tag> : null}
         </div>
         {note ? <span className="whitespace-pre-wrap break-words text-xs text-[var(--color-text-2)]">{note}</span> : null}
         {item.job_progress && !!item.job_progress.total ? <details className="max-w-sm text-xs">

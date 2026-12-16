@@ -5,7 +5,7 @@ from apps.itsm.utils.i18n import localize_itsm_exception
 from apps.job_mgmt.constants import ExecutionStatus
 
 JOB_STATUSES = frozenset(status for status, _ in ExecutionStatus.CHOICES)
-OPINION_ACTIONS = TASK_ACTIONS | SIDE_OPINION_ACTIONS | {"resume", "auto_reconcile"}
+OPINION_ACTIONS = TASK_ACTIONS | SIDE_OPINION_ACTIONS | {"resume", "auto_reconcile", "reopen"}
 
 ACTION_LABELS = {
     "create": "发起工单",

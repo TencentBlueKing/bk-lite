@@ -6,8 +6,17 @@ import TicketDetailPage from './ticket-detail-page';
 import { renderItsm as render } from '../test-utils';
 
 const api = vi.hoisted(() => ({ ready: true, getTicket: vi.fn(), recoverStart: vi.fn(), recoverOperation: vi.fn(), operateTicket: vi.fn() }));
+const draftState = vi.hoisted(() => ({
+  ticket: null as null | Record<string, unknown>,
+  fieldPerm: {} as Record<string, string>,
+  error: '',
+  busy: false,
+  load: vi.fn(),
+  save: vi.fn(),
+}));
 vi.mock('next/navigation', () => ({ useParams: () => ({ id: '9' }), useRouter: () => ({}) }));
 vi.mock('../api/useItsmApi', () => ({ useItsmApi: () => api }));
+vi.mock('./use-service-draft', () => ({ useServiceDraft: () => draftState }));
 vi.mock('../settings/runtime-settings', () => ({ useItsmRuntimeSettings: () => ({ settings: {} }) }));
 vi.mock('./ticket-social', () => ({ TicketHeaderSocial: () => null, TicketRelations: () => null }));
 vi.mock('./ticket-collaboration', () => ({ TicketCollaboration: () => null, formatTicketTime: () => '' }));
@@ -21,12 +30,35 @@ vi.mock('@/components/group-tree-select', () => ({ default: () => null }));
 vi.mock('./user-selector', () => ({ UserSelector: () => null }));
 vi.mock('./subprocess-field', () => ({ SubProcessField: () => null }));
 Object.defineProperty(window, 'matchMedia', { writable: true, value: () => ({ matches: false, addListener() {}, removeListener() {} }) });
-afterEach(() => { cleanup(); vi.resetAllMocks(); });
+afterEach(() => { cleanup(); draftState.ticket = null; draftState.fieldPerm = {}; vi.resetAllMocks(); });
 const detail = (id: number) => ({
   id: 9, status: 'processing', title: '并行审批', nodes: [], creator: 'tester', selected_task_id: id,
   fields: [{ key: 'node' + id, type: 'input', label: '节点字段' + id, required: true }], form_data: { ['node' + id]: '原值' },
   tasks: [1, 2].map(key => ({ id: key, node_id: 'node' + key, node_name: '处理' + key, can_operate: true, allowed_actions: ['save'] })),
 });
+it('新建申请未填标题时页头不拿服务名充当标题', async () => {
+  draftState.ticket = {
+    id: 0, sn: '', status: 'new', title: '邮箱申请', creator: 'admin', workflow_name: '问题管理',
+    form_data: {}, fields: [{ key: 'title', type: 'input', label: '标题', required: true }],
+    tasks: [], nodes: [], logs: [],
+  };
+  draftState.fieldPerm = { title: 'edit' };
+  render(<App><TicketDetailPage serviceId={18} /></App>);
+  const heading = await screen.findByRole('button', { name: '修改工单标题' });
+  expect(heading.textContent).toContain('未填写标题');
+  expect(heading.textContent).not.toContain('邮箱申请');
+  fireEvent.change(screen.getByRole('textbox', { name: '标题' }), { target: { value: '驳回抽检' } });
+  await waitFor(() => expect(heading.textContent).toContain('驳回抽检'));
+});
+
+it('办结后不再展示空的当前节点和处理人', async () => {
+  api.getTicket.mockResolvedValue({ ...detail(1), status: 'finished', tasks: [], nodes: [{ id: 'end', name: '结束', type: 'end', state: 'done' }] });
+  render(<App><TicketDetailPage /></App>);
+  await screen.findByText('已完成');
+  expect(screen.queryByText(/当前节点/)).toBeNull();
+  expect(screen.queryByText(/当前处理人/)).toBeNull();
+});
+
 it('展开流程图时占满一行，拖拽只改当次高度', async () => {
   api.getTicket.mockResolvedValue({ ...detail(1), nodes: [{ id: 'a', name: '处理', type: 'manual', state: 'current' }] });
   render(<App><TicketDetailPage /></App>);

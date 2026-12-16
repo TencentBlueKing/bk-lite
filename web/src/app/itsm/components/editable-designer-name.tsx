@@ -41,7 +41,7 @@ export function EditableDesignerName({ name, fallback, label, disabled, maxLengt
   };
   return editName === null ? (
     <button type="button" aria-label={t('itsm.designerName.rename', undefined, { label })} title={name}
-      className={`inline-flex max-w-[min(50vw,28rem)] cursor-pointer items-center gap-2 text-[var(--color-text-1)] hover:text-[var(--color-primary)] disabled:cursor-not-allowed ${prominent ? 'text-base font-semibold' : 'text-sm font-medium'}`}
+      className={`inline-flex max-w-[min(50vw,28rem)] cursor-pointer items-center gap-2 hover:text-[var(--color-primary)] disabled:cursor-not-allowed ${name ? 'text-[var(--color-text-1)]' : 'text-[var(--color-text-3)]'} ${prominent ? 'text-base font-semibold' : 'text-sm font-medium'}`}
       disabled={disabled} onClick={() => setEditName(name)}>
       <span className="truncate">{name || fallback}</span>
       <EditOutlined className={prominent ? 'text-sm' : undefined} />

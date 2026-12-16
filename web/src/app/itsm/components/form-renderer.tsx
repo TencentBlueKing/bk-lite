@@ -59,11 +59,11 @@ const control = (field: FormFieldSchema, disabled: boolean, t: ReturnType<typeof
   }
   if (field.type === 'organization' || field.type === 'userGroup' || field.type === 'multiUserGroup' || field.type === 'group') {
     const multiple = field.type === 'multiUserGroup' || field.type === 'group';
-    return <GroupTreeSelect multiple={multiple} showSearch disabled={disabled} placeholder={field.placeholder || t('itsm.renderer.selectOrganization')} />;
+    return <GroupTreeSelect multiple={multiple} showSearch disabled={disabled} placeholder={disabled ? '—' : (field.placeholder || t('itsm.renderer.selectOrganization'))} />;
   }
   if (field.type === 'cmdb' || field.type === 'multiCmdb' || field.type === 'singleAssociateConfig' || field.type === 'associateConfig') {
     const multiple = field.type === 'multiCmdb' || field.type === 'associateConfig';
-    return <Select mode={multiple ? 'multiple' : undefined} disabled={disabled} options={field.source?.options || []} placeholder={field.placeholder || t('itsm.renderer.select')} />;
+    return <Select mode={multiple ? 'multiple' : undefined} disabled={disabled} options={field.source?.options || []} placeholder={disabled ? '—' : (field.placeholder || t('itsm.renderer.select'))} />;
   }
   if (field.type === 'description') {
     return <div>{field.hint || field.label}</div>;

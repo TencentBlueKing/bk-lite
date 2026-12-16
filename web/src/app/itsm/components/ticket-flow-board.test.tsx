@@ -69,8 +69,8 @@ it('当前节点有可见定位标识，离开节点后移除', () => {
   const props = { data: { label: '提单', nodeType: 'submit', state: 'current', assignees: ['张三'] } } as ComponentProps<typeof ProgressNode>;
   const { rerender } = renderItsm(<ProgressNode {...props} />);
   const mark = screen.getByText('当前节点');
-  expect(mark.parentElement).toBe(screen.getByText('提单').parentElement);
-  expect(screen.getByText('张三').parentElement).not.toBe(mark.parentElement);
+  expect(mark.parentElement).not.toBe(screen.getByText('提单').parentElement);
+  expect(screen.getByText('张三').parentElement).toBe(mark.parentElement);
   const current = screen.getByLabelText('提单，待处理');
   expect(current.getAttribute('aria-current')).toBe('step');
   expect(current.className).toContain('color-mix(in_srgb,var(--color-warning)_6%,var(--color-bg))');
@@ -78,6 +78,16 @@ it('当前节点有可见定位标识，离开节点后移除', () => {
   rerender(<ProgressNode {...props} data={{ ...props.data, state: 'done', outcome: 'passed' }} />);
   expect(screen.queryByText('当前节点')).toBeNull();
   expect(screen.getByLabelText('提单，已流转').className).toContain('color-mix(in_srgb,var(--color-primary)_6%,var(--color-bg))');
+});
+
+it('节点名和类型相同时不再重复，未到达的分支改标状态', () => {
+  renderItsm(<ProgressNode {...{ data: { label: '手动节点', nodeType: 'manual', state: 'waiting', assignees: [] } } as ComponentProps<typeof ProgressNode>} />);
+  expect(screen.getAllByText('手动节点')).toHaveLength(1);
+  expect(screen.getByText('未到达')).toBeTruthy();
+  cleanup();
+  renderItsm(<ProgressNode {...{ data: { label: '结束', nodeType: 'end', state: 'done', outcome: 'passed', assignees: ['系统'] } } as ComponentProps<typeof ProgressNode>} />);
+  expect(screen.getAllByText('结束')).toHaveLength(1);
+  expect(screen.getByText('系统')).toBeTruthy();
 });
 
 it('系统执行期间标明实际节点，结果返回后移除旋转标识', () => {

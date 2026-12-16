@@ -108,6 +108,27 @@ it('回退选择已有完成记录的节点，权限刷新后不再允许确认'
   }));
 });
 
+it('重新打开确认说明会从提单再走一轮', async () => {
+  render(<TicketActions ticket={{ ...ticket, tasks: [], allowed_actions: ['reopen'] }} busy={false} operate={vi.fn()} />);
+  fireEvent.mouseEnter(screen.getByRole('button', { name: '更多操作' }));
+  fireEvent.click(await screen.findByRole('menuitem', { name: '重新打开' }));
+  expect(await screen.findByText('重新打开会从提单再走一轮，原来的流转记录仍保留。')).toBeTruthy();
+});
+
+it('撤回确认说明工单会变为撤销', async () => {
+  render(<TicketActions ticket={{ ...ticket, allowed_actions: ['withdraw'] }} busy={false} operate={vi.fn()} />);
+  fireEvent.mouseEnter(screen.getByRole('button', { name: '更多操作' }));
+  fireEvent.click(await screen.findByRole('menuitem', { name: '撤回' }));
+  expect(await screen.findByText('撤回后工单变为撤销，未完成的流程会停止。')).toBeTruthy();
+});
+
+it('驳回确认说明不会自动退回', () => {
+  const task = { ...ticket.tasks[0], allowed_actions: ['approve', 'reject'] };
+  render(<TicketActions ticket={{ ...ticket, tasks: [task] }} busy={false} operate={vi.fn()} />);
+  fireEvent.click(screen.getByRole('button', { name: /驳\s*回/ }));
+  expect(screen.getByText('驳回只记录这个节点的结果，流程仍按设计继续，不会自动退回。要退回上一节点，请使用「回退」。')).toBeTruthy();
+});
+
 it('处理操作在前，驳回紧挨同意', () => {
   const task = {
     ...ticket.tasks[0],

@@ -1,7 +1,7 @@
 'use client';
 
 import { DownOutlined, UpOutlined } from '@ant-design/icons';
-import { Button, Dropdown, Input, Select } from 'antd';
+import { Alert, Button, Dropdown, Input, Select } from 'antd';
 import dayjs from 'dayjs';
 import { useId, useState } from 'react';
 import { ItsmModal as Modal } from '@/app/itsm/components/interaction-surfaces';
@@ -123,6 +123,11 @@ export function TicketActions({ ticket, busy, operate, onTaskChange }: Props) {
         {pending && !canOperate && <span role="alert">{t('itsm.ticketActions.unavailable')}</span>}
         {pending && pending.label !== ticketActionLabel(action, t) && <div className="text-sm text-[var(--color-text-3)]">{t('itsm.ticketActions.operationType', undefined, { action: ticketActionLabel(action, t) })}</div>}
         {canOperate && confirmationTask && <div className="text-sm text-[var(--color-text-3)]">{t('itsm.ticketActions.currentStep', undefined, { name: confirmationTask.node_name || confirmationTask.node_id })}</div>}
+        {canOperate && action === 'reject' && <Alert type="info" showIcon message={t('itsm.ticketActions.rejectContinues')} />}
+        {canOperate && action === 'withdraw' && <Alert type="warning" showIcon message={t('itsm.ticketActions.withdrawEnds')} />}
+        {canOperate && action === 'close' && <Alert type="warning" showIcon message={t('itsm.ticketActions.closeEnds')} />}
+        {canOperate && action === 'terminate' && <Alert type="warning" showIcon message={t('itsm.ticketActions.terminateEnds')} />}
+        {canOperate && action === 'reopen' && <Alert type="info" showIcon message={t('itsm.ticketActions.reopenStarts')} />}
         {canOperate && action === 'transfer' && confirmationTask && <div className="flex flex-col gap-2">
           <label htmlFor={recipientInputId}>{t('itsm.ticketActions.recipient')}</label>
           <UserSelector key={`${ticket.id}:${confirmationTask.id}`} id={recipientInputId} ariaLabel={t('itsm.ticketActions.recipient')}

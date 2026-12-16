@@ -785,18 +785,6 @@ main.main-content:has(.itsm-portal) {
   font-size: 12px;
 }
 
-.itsm-portal .portal-pill {
-  display: inline-flex;
-  height: 22px;
-  flex: none;
-  align-items: center;
-  border-radius: 999px;
-  padding: 0 8px;
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 22px;
-}
-
 .itsm-portal .portal-fav.ant-btn {
   width: 28px;
   height: 28px;
@@ -1076,26 +1064,6 @@ html.dark .itsm-portal .portal-stat[data-tone="active"] .portal-stat-glyph {
 
 html.dark .itsm-portal .portal-stat[data-tone="finished"] .portal-stat-glyph {
   background: color-mix(in srgb, #16a36a 22%, var(--color-portal-preview-shell)) !important;
-}
-
-html.dark .itsm-portal .portal-pill[data-tone="success"] {
-  background: color-mix(in srgb, #16a36a 22%, var(--color-portal-preview-shell)) !important;
-}
-
-html.dark .itsm-portal .portal-pill[data-tone="warning"] {
-  background: color-mix(in srgb, #e69500 22%, var(--color-portal-preview-shell)) !important;
-}
-
-html.dark .itsm-portal .portal-pill[data-tone="primary"] {
-  background: color-mix(in srgb, #2563eb 22%, var(--color-portal-preview-shell)) !important;
-}
-
-html.dark .itsm-portal .portal-pill[data-tone="fail"] {
-  background: color-mix(in srgb, #c2410c 22%, var(--color-portal-preview-shell)) !important;
-}
-
-html.dark .itsm-portal .portal-pill[data-tone="neutral"] {
-  background: color-mix(in srgb, #64748b 22%, var(--color-portal-preview-shell)) !important;
 }
 
 html.dark .itsm-portal .portal-tile {

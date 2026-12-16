@@ -18,6 +18,16 @@ it('日志按关联节点展示类型图标，保留用户标签和待处理状�
   expect(screen.getByText('2026-11-12 10:00')).toBeTruthy();
 });
 
+it('待办早于后续记录时标出到达时间', () => {
+  render(<TicketHistory nodes={[]} items={[
+    { id: 'urge', node_id: '', name: '催办', operator: 'admin', state: 'done', action: 'urge', action_label: '催办', started_at: '', finished_at: '2026-12-15 11:58', message: '' },
+    { id: 'task', node_id: 'dispatch', name: '分派', operator: 'admin', state: 'current', started_at: '2026-12-15 11:49', finished_at: '', message: '' },
+  ] as TicketHistoryItem[]} />);
+  expect(screen.getByText('2026-12-15 11:58')).toBeTruthy();
+  expect(screen.getByText('到达 2026-12-15 11:49')).toBeTruthy();
+  expect(screen.getByText('待处理')).toBeTruthy();
+});
+
 it('回退日志标出实际回退节点和处理意见', () => {
   render(<TicketHistory nodes={[]} items={[{
     id: 'return-1', node_id: 'approval', name: '主管审批', operator: '张三', state: 'done',
@@ -26,6 +36,20 @@ it('回退日志标出实际回退节点和处理意见', () => {
   }]} />);
   expect(screen.getByText('回退至 提单').closest('.ant-tag')).toBeTruthy();
   expect(screen.getByText('补充申请材料')).toBeTruthy();
+});
+
+it('认领和转交在流转记录里标出动作', () => {
+  const base = {
+    node_id: 'dispatch', name: '分派', operator: 'admin', state: 'done',
+    started_at: '', finished_at: '2026-12-15 11:59', message: '',
+  };
+  render(<TicketHistory nodes={[]} items={[
+    { ...base, id: 'claim-1', action: 'claim', action_label: '认领' },
+    { ...base, id: 'transfer-1', action: 'transfer', action_label: '转交', opinion: '转交给 holly 抽检' },
+  ]} />);
+  expect(screen.getByText('认领').closest('.ant-tag')).toBeTruthy();
+  expect(screen.getByText('转交').closest('.ant-tag')).toBeTruthy();
+  expect(screen.getByText('转交给 holly 抽检')).toBeTruthy();
 });
 
 it('流转日志显示人工处理意见，系统提示和其他操作名称保持隐藏', () => {
