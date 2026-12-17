@@ -4,7 +4,6 @@ import {
   buildDefaultFilterBindings,
   preserveUnfollowedFilterBindings,
 } from '@/app/ops-analysis/utils/widgetDataTransform';
-import { datasourceSourceHandle } from '@/app/ops-analysis/utils/filterSourceIdentity';
 import type { DatasourceItem } from '@/app/ops-analysis/types/dataSource';
 import type {
   FilterValue,
@@ -77,6 +76,7 @@ interface UseTopologyNodeConfigControllerParams {
   ) => void;
   scheduleTopologyPostMutation: (
     callback?: (payload: PostMutationPayload) => void,
+    confirmedNodeId?: string,
   ) => void;
   updateSingleNodeData: (
     nodeConfig: TopologyNodeData,
@@ -194,7 +194,6 @@ export const useNodeConfigFlow = ({
                     bindingParams,
                     newDefinitions,
                     result.valueConfig.filterBindings,
-                    dataSource ? datasourceSourceHandle(dataSource) : undefined,
                   ),
                 ),
               };
@@ -221,6 +220,7 @@ export const useNodeConfigFlow = ({
               );
             }
           },
+          result?.nodeId,
         );
       } else {
         await handleViewConfigConfirm(
@@ -230,7 +230,7 @@ export const useNodeConfigFlow = ({
           dataSources,
           appliedNamespaceId,
         );
-        scheduleTopologyPostMutation();
+        scheduleTopologyPostMutation(undefined, state.editingNodeData.id);
       }
     },
     [
@@ -330,6 +330,7 @@ export const useNodeConfigFlow = ({
               );
             }
           },
+          nodeId ?? undefined,
         );
       } else {
         await handleNodeUpdate(
@@ -338,7 +339,7 @@ export const useNodeConfigFlow = ({
           definitions,
           appliedNamespaceId,
         );
-        scheduleTopologyPostMutation();
+        scheduleTopologyPostMutation(undefined, state.editingNodeData?.id);
       }
       handleNodeEditClose();
     },

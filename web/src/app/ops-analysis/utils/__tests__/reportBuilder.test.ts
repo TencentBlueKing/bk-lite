@@ -233,3 +233,35 @@ test('existing disabled report filter stays disabled when another matching table
   assert.equal(draft.sections[0].valueConfig.filterBindings?.env__string, false);
   assert.equal(draft.sections[1].valueConfig.filterBindings?.env__string, true);
 });
+
+test('an independent report section never creates a global filter when the layout is synchronized', () => {
+  const input = appendReportSection(normalizeReportViewSets({}), {
+    id: 'local',
+    valueConfig: {
+      chartType: 'table', name: '独立表格', dataSource: 7,
+      filterBindings: { host__string: false },
+      dataSourceParams: [
+        { name: 'host', alias_name: '主机', type: 'string', filterType: 'filter', value: 'web-01' },
+      ],
+    },
+  });
+  const synced = syncReportFiltersFromSections(syncReportFiltersFromSections(input, []), []);
+  assert.deepEqual(synced.filters, []);
+  assert.deepEqual(synced.sections[0].valueConfig.filterBindings, { host__string: false });
+});
+
+test('新增全局项使用本次确认的报表区块值，后续确认保留全局默认值', () => {
+  const draft = ['old', 'current'].reduce((view, id) => appendReportSection(view, {
+    id,
+    valueConfig: {
+      chartType: 'table', name: id, dataSource: 7,
+      filterBindings: { host__string: true },
+      dataSourceParams: [
+        { name: 'host', alias_name: '主机', type: 'string', filterType: 'filter', value: id },
+      ],
+    },
+  }), normalizeReportViewSets({}));
+  const synced = syncReportFiltersFromSections(draft, [], 'current');
+  assert.equal(synced.filters[0].defaultValue, 'current');
+  assert.equal(syncReportFiltersFromSections(synced, [], 'old').filters[0].defaultValue, 'current');
+});

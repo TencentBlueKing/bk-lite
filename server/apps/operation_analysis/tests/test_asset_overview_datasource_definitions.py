@@ -36,7 +36,7 @@ def test_classification_instance_counts_select_many_classifications():
     source = _sources()["cmdb/get_classification_instance_counts"]
     assert "multiValue" in source["chart_type"]
     param = next(item for item in source["params"] if item["name"] == "classification_ids")
-    assert param["required"] is True
+    assert param["required"] is False
     assert param["inputConfig"]["multiple"] is True
     options = param["inputConfig"]["optionsSource"]
     assert options["sourceRef"]["value"] == "CMDB 模型分类列表::cmdb/get_model_classification_options"

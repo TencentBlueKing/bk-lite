@@ -18,9 +18,8 @@ import { DatasourceItem, type ResponseFieldDefinition } from "@/app/ops-analysis
 import type { InteractionSampleTicket } from "@/app/ops-analysis/utils/interactionSample";
 import {
   buildWidgetExtraParams,
-  buildWidgetRequestParams,
+  resolveWidgetRequest,
   buildWidgetRequestSignatureParams,
-  widgetDataVariableBlockReason,
   createWidgetRequestHistory,
   decideWidgetRequest,
   hasActiveWidgetRuntimeParams,
@@ -51,6 +50,7 @@ import ComposedSlotSwitch, {
 import { isMultipleSelectInputConfig } from "@/app/ops-analysis/utils/stringParamMultipleMigrate";
 import { useParamInputOptions } from "@/app/ops-analysis/hooks/useParamInputOptions";
 import { fetchCompareData, validateSingleOrGaugeData } from "@/app/ops-analysis/utils/compareQuery";
+import { requiredParamsMessage } from "@/app/ops-analysis/utils/requiredParams";
 import { useDataSourceApi, withRuntimeSourceDataErrorSuppression } from "@/app/ops-analysis/api/dataSource";
 import { ChartDataTransformer } from "@/app/ops-analysis/utils/chartDataTransform";
 import { toLineBarFieldMapping } from "@/app/ops-analysis/utils/lineBarFieldMapping";
@@ -116,7 +116,6 @@ import {
   preferComponentSwitchLiveValue,
   readComponentOptionsQueryUpstream,
 } from "@/app/ops-analysis/utils/optionsQueryCandidates";
-import { datasourceSourceHandle } from "@/app/ops-analysis/utils/filterSourceIdentity";
 import { localizeOptionLoadError } from "@/app/ops-analysis/utils/paramInputOptionsLoader";
 
 const validateTopNData = (
@@ -494,7 +493,6 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
           componentParams: effectiveComponentParams,
           definitions: filterDefinitions || [],
           filterBindings: config?.filterBindings,
-          sourceHandle: datasourceSourceHandle(dataSource ?? {}),
           readFilterValue: (id) => (
             unifiedFilterValues && Object.prototype.hasOwnProperty.call(unifiedFilterValues, id)
               ? unifiedFilterValues[id]
@@ -509,7 +507,6 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
   }, [
     componentSwitchParam,
     config?.filterBindings,
-    dataSource,
     effectiveComponentParams,
     filterDefinitions,
     runtimeParamValue,
@@ -801,35 +798,7 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
   const variableColumns = usesDataVariables && variableRuntime?.ready
     ? variableRuntime.columns
     : undefined;
-  const variableBlockReason = useMemo(
-    () => widgetDataVariableBlockReason({
-      config,
-      dataSource,
-      extraParams: requestExtraParams,
-      dataVariableColumns: variableColumns,
-      unifiedFilterValues,
-      filterBindings: config?.filterBindings,
-      filterDefinitions,
-      resolutionContext: dateRangeResolutionContext,
-      chartType,
-      t,
-    }),
-    [
-      config,
-      dataSource,
-      requestExtraParams,
-      variableColumns,
-      unifiedFilterValues,
-      filterDefinitions,
-      dateRangeResolutionContext,
-      chartType,
-      t,
-    ],
-  );
-  const variableBlockMessage = variableBlockReason
-    ? t(columnBlockReasonKey(variableBlockReason))
-    : t("dashboard.noData");
-  const requestParams = useMemo(() => {
+  const requestResult = useMemo(() => {
     if (!requestEnabled) {
       return null;
     }
@@ -837,7 +806,7 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
       return null;
     }
 
-    return buildWidgetRequestParams({
+    return resolveWidgetRequest({
       config,
       dataSource,
       extraParams: requestExtraParams,
@@ -864,6 +833,7 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
     variableColumns,
   ]);
 
+  const requestParams = requestResult?.params ?? null;
   const requestSignatureParams = useMemo(() => {
     if (!requestEnabled) {
       return null;
@@ -928,66 +898,51 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
       ));
       const report = slotSwitches[slot];
       const gate = expectsSwitch ? report.gate : "ready" as const;
-      return {
-        source,
-        denied: record?.hasAuth === false,
-        gate,
-        runtimeParams: expectsSwitch && gate === "ready" ? report.runtimeParams : {},
-      };
+      const runtimeParams = expectsSwitch && gate === "ready" ? report.runtimeParams : {};
+      const denied = record?.hasAuth === false;
+      const result = denied || gate !== "ready" ? undefined : resolveWidgetRequest({
+        config: source,
+        dataSource: record,
+        extraParams: buildWidgetExtraParams({
+          namespaceId: namespaceForSource(source),
+          isTableLikeChart: false,
+          tableQueryParams: {},
+          runtimeParams,
+          dataSourceParams: source.dataSourceParams,
+        }),
+        unifiedFilterValues,
+        filterDefinitions,
+        resolutionContext: dateRangeResolutionContext,
+        dataVariableColumns: variableColumns,
+        t,
+      }, true);
+      return { source, denied, gate, runtimeParams, result };
     });
-  }, [composedChart, dataSources, querySources, slotSwitches]);
+  }, [
+    composedChart, dataSources, querySources, slotSwitches, unifiedFilterValues,
+    filterDefinitions, dateRangeResolutionContext, variableColumns, builtinNamespaceId, t,
+  ]);
   const composedRequestSignature = useMemo(() => {
     if (!composedChart || !composedSourcesReady || !composedSlotPlan) return null;
     if (!isCanvasDataSourceLookupDecided(canvasDataSourceLookupStatus)) return null;
-    if (composedSlotPlan.every((slot) => slot.denied)) return null;
     if (composedSlotPlan.every((slot) => slot.denied || slot.gate === "pending")) return null;
     const parts = composedSlotPlan.map((slot) => {
       if (slot.denied) return { skip: "denied" as const };
       if (slot.gate !== "ready") return { skip: slot.gate };
-      const dataSourceId = typeof slot.source.dataSource === "string"
-        ? parseInt(slot.source.dataSource, 10)
-        : slot.source.dataSource;
-      const requestParams = buildWidgetRequestSignatureParams({
-        config: {
-          chartType: slot.source.chartType,
-          dataSource: slot.source.dataSource,
-          dataSourceParams: slot.source.dataSourceParams,
-          filterBindings: slot.source.filterBindings,
-        },
-        extraParams: buildWidgetExtraParams({
-          namespaceId: namespaceForSource(slot.source),
-          isTableLikeChart: false,
-          tableQueryParams: {},
-          runtimeParams: slot.runtimeParams,
-          dataSourceParams: slot.source.dataSourceParams,
-        }),
-        unifiedFilterValues,
-        filterBindings: slot.source.filterBindings,
-        filterDefinitions,
-        resolutionContext: dateRangeResolutionContext,
-        chartType: slot.source.chartType,
-        dataVariableColumns: usesDataVariables ? variableColumns : undefined,
-        t,
-      });
-      if (requestParams == null) return null;
-      return { dataSourceId, requestParams };
+      if (!slot.result?.params) return null;
+      return { dataSourceId: Number(slot.source.dataSource), requestParams: slot.result.params };
     });
-    if (parts.some((part) => part == null)) return null;
-    return JSON.stringify(parts);
-  }, [
-    canvasDataSourceLookupStatus,
-    composedChart,
-    composedSlotPlan,
-    composedSourcesReady,
-    dateRangeResolutionContext,
-    filterDefinitions,
-    dataSources,
-    builtinNamespaceId,
-    t,
-    unifiedFilterValues,
-    usesDataVariables,
-    variableColumns,
-  ]);
+    return parts.some((part) => part == null) ? null : JSON.stringify(parts);
+  }, [canvasDataSourceLookupStatus, composedChart, composedSlotPlan, composedSourcesReady]);
+  const missingMessage = composedSlotPlan
+    ? composedSlotPlan.flatMap(({ result, source }) => result?.missing.length
+      ? [requiredParamsMessage(result.missing, t, filterDefinitions, source.filterBindings)] : []).join(" ")
+    : requiredParamsMessage(requestResult?.missing ?? [], t, filterDefinitions, config?.filterBindings);
+  const variableBlockReason = composedSlotPlan?.find((slot) => slot.result?.reason)?.result?.reason
+    ?? requestResult?.reason;
+  const blockMessage = missingMessage || (variableBlockReason
+    ? t(columnBlockReasonKey(variableBlockReason))
+    : t("dashboard.noData"));
   const requestSignature = composedChart ? composedRequestSignature : singleRequestSignature;
 
   const hasEnabledFilterBindings = useMemo(() => {
@@ -1236,28 +1191,7 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
           const dataSourceId = typeof slot.source.dataSource === "string"
             ? parseInt(slot.source.dataSource, 10)
             : slot.source.dataSource;
-          const requestParams = buildWidgetRequestSignatureParams({
-            config: {
-              chartType: slot.source.chartType,
-              dataSource: slot.source.dataSource,
-              dataSourceParams: slot.source.dataSourceParams,
-              filterBindings: slot.source.filterBindings,
-            },
-            extraParams: buildWidgetExtraParams({
-              namespaceId: namespaceForSource(slot.source),
-              isTableLikeChart: false,
-              tableQueryParams: {},
-              runtimeParams: slot.runtimeParams,
-              dataSourceParams: slot.source.dataSourceParams,
-            }),
-            unifiedFilterValues,
-            filterBindings: slot.source.filterBindings,
-            filterDefinitions,
-            resolutionContext: dateRangeResolutionContext,
-            chartType: slot.source.chartType,
-            dataVariableColumns: usesDataVariables ? variableColumns : undefined,
-            t,
-          });
+          const requestParams = slot.result?.params;
           return {
             source: slot.source,
             requestSignature: JSON.stringify({ dataSourceId, requestParams }),
@@ -1281,6 +1215,7 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
             dataSourceId,
             getSourceDataByApiId: scheduledSourceData,
             config: sourceConfig,
+            dataSource: sourceRecord(source),
             extraParams: buildWidgetExtraParams({
               namespaceId: namespaceForSource(source),
               isTableLikeChart: false,
@@ -1707,13 +1642,17 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
   const hasActiveRuntimeControl =
     hasActiveWidgetRuntimeParams(chartType, runtimeParams);
   const variablePending = usesDataVariables && Boolean(variableRuntime) && !variableRuntime?.ready;
-  const variableBlocked = usesDataVariables && requestEnabled && !variablePending && requestParams === null;
+  const requestBlocked = requestEnabled && !variablePending && (
+    Boolean(missingMessage) || (usesDataVariables && (requestParams === null || Boolean(variableBlockReason)))
+  );
   useEffect(() => {
-    if (variablePending || !variableBlocked) return;
+    if (variablePending || !requestBlocked) return;
+    setRawData(null);
+    setBaselineData(null);
     setLoading(false);
     setTableLoading(false);
-  }, [variableBlocked, variablePending]);
-  const isWaitingForInitialData = variablePending || (!variableBlocked && shouldWaitForInitialWidgetData({
+  }, [requestBlocked, variablePending]);
+  const isWaitingForInitialData = variablePending || (!requestBlocked && shouldWaitForInitialWidgetData({
     isSceneWidget,
     isTableLikeChart,
     hasDataSourceId: Boolean(normalizedDataSourceId) || composedFetchReady,
@@ -1734,10 +1673,10 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
     });
 
   useEffect(() => {
-    if (variableBlocked) {
+    if (requestBlocked) {
       emitWidgetRenderStatus(variableBlockReason === "request"
-        ? { status: "failed", error: variableBlockMessage }
-        : { status: "empty", error: variableBlockMessage });
+        ? { status: "failed", error: blockMessage }
+        : { status: "empty", error: blockMessage });
       return;
     }
     if (
@@ -1774,8 +1713,8 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
     isTableLikeChart,
     isWaitingForInitialData,
     isWaitingForSwitchOptions,
-    variableBlocked,
-    variableBlockMessage,
+    requestBlocked,
+    blockMessage,
     variableBlockReason,
     t,
     tableLoading,
@@ -1887,11 +1826,11 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
         />
       </div>
     );
-  } else if (variableBlocked) {
+  } else if (requestBlocked) {
     body = (
       <WidgetState
         kind={variableBlockReason === "request" ? "error" : "empty"}
-        description={variableBlockMessage}
+        description={blockMessage}
       />
     );
   } else if (isInitialNonTableLoading || isWaitingForInitialData || isWaitingForSwitchOptions) {

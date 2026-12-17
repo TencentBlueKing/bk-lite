@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import type { Node, Graph as X6Graph } from '@antv/x6';
 import { v4 as uuidv4 } from 'uuid';
-import { resolveEffectiveFilterBindings } from '@/app/ops-analysis/utils/widgetDataTransform';
+import { requiredParamsMessage } from '@/app/ops-analysis/utils/requiredParams';
+import { resolveWidgetRequest, resolveEffectiveFilterBindings } from '@/app/ops-analysis/utils/widgetDataTransform';
 import { useDataSourceApi, withRuntimeSourceDataErrorSuppression } from '@/app/ops-analysis/api/dataSource';
 import type { DatasourceItem } from '@/app/ops-analysis/types/dataSource';
 import type {
@@ -182,6 +183,7 @@ export const useGraphNodeOperations = ({
       filterDefinitions?: UnifiedFilterDefinition[],
       namespaceId?: number,
       options?: { silent?: boolean },
+      dataSource?: DatasourceItem,
     ) => {
       if (!nodeConfig || !graphInstance || !nodeConfig.id) return;
 
@@ -236,12 +238,9 @@ export const useGraphNodeOperations = ({
           valueConfig.filterBindings,
         );
 
-        const compareResult = await fetchCompareData({
-          dataSourceId: Number(valueConfig.dataSource),
-          getSourceDataByApiId: (sourceId, params) =>
-            getRuntimeSourceDataByApiId(sourceId, params, controller.signal),
+        const request = {
           config: valueConfig,
-          dataSource: { params: valueConfig.dataSourceParams || [] },
+          dataSource: dataSource ?? { params: valueConfig.dataSourceParams || [] },
           extraParams:
             namespaceId !== undefined
               ? { namespace_id: namespaceId }
@@ -250,6 +249,19 @@ export const useGraphNodeOperations = ({
           filterBindings: effectiveFilterBindings,
           filterDefinitions,
           chartType: valueConfig.chartType || 'single',
+        };
+        const { missing } = resolveWidgetRequest(request);
+        if (missing.length) {
+          showSingleValueFetchError(
+            node as Node, requiredParamsMessage(missing, t, filterDefinitions, effectiveFilterBindings),
+          );
+          return;
+        }
+        const compareResult = await fetchCompareData({
+          ...request,
+          dataSourceId: Number(valueConfig.dataSource),
+          getSourceDataByApiId: (sourceId, params) =>
+            getRuntimeSourceDataByApiId(sourceId, params, controller.signal),
         });
         if (!isCurrent()) return;
 
@@ -709,6 +721,7 @@ export const useGraphNodeOperations = ({
             filterDefinitions,
             namespaceId,
             options,
+            dataSource,
           );
         }
       });

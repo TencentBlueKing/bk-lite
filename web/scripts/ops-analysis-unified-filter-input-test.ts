@@ -108,20 +108,19 @@ const controlSource = readFileSync(
   new URL('../src/app/ops-analysis/components/paramInputControl.tsx', import.meta.url),
   'utf8',
 );
-const filterBindingPanelSource = readFileSync(
-  new URL('../src/app/ops-analysis/components/unifiedFilter/filterBindingPanel.tsx', import.meta.url),
-  'utf8',
-);
-
-assert.match(
-  filterBindingPanelSource,
-  /<Switch[\s\S]{0,160}checked=\{canBind && isEnabled\}[\s\S]{0,80}disabled/,
-  'filter 类型参数应仅展示当前画布联动状态，开关不可关闭',
-);
-assert.doesNotMatch(
-  filterBindingPanelSource,
-  /onChange=\{\(checked\).*handleBindingChange/,
-  'filter 联动开关不应再向组件层暴露关闭交互',
+assert.deepEqual(
+  buildWidgetRequestParams({
+    config: {
+      dataSourceParams: [
+        { name: 'department', alias_name: '部门', type: 'string', filterType: 'filter', value: '研发部' },
+      ],
+      filterBindings: { [departmentFilter.id]: false },
+    },
+    unifiedFilterValues: { [departmentFilter.id]: '数据部' },
+    filterDefinitions: [departmentFilter],
+  }),
+  { department: '研发部' },
+  '关闭联动后查询使用组件独立值',
 );
 
 assert.match(
@@ -701,8 +700,8 @@ assert.deepEqual(
     filterBindings: { [orgFilter.id]: false },
     filterDefinitions: [orgFilter],
   }),
-  {},
-  '绑定被禁用时不得发组织参数或标记',
+  { org_id: '12', organization_param: 'org_id' },
+  '关闭联动后使用组件自己的组织参数和标记',
 );
 
 assert.equal(

@@ -399,6 +399,32 @@ describe('topology chart node owner requests', () => {
 describe('topology single-value node owner requests', () => {
   const dummyState = {} as never;
 
+  it('shows which parameter is missing before either node can issue a query', async () => {
+    const chart = createFakeNode({ type: 'chart' });
+    const single = createFakeNode({ type: 'single-value' });
+    const graph = createFakeGraph({ 'chart-1': chart, 'sv-1': single });
+    const dataSourceParams = [
+      { name: 'host', alias_name: '主机', type: 'string', filterType: 'params', required: true, value: ' ' },
+    ] as ValueConfig['dataSourceParams'];
+    const { result } = renderHook(() =>
+      useGraphNodeOperations({ graphInstance: graph as never, state: dummyState, handleSave: vi.fn() }),
+    );
+    const chartHook = renderHook(() => useGraphData(graph as never, vi.fn()));
+    await act(async () => {
+      await result.current.updateSingleNodeData({
+        ...singleValueNode, valueConfig: { ...singleValueNode.valueConfig, dataSourceParams },
+      });
+      await chartHook.result.current.loadChartNodeData('chart-1', { ...chartValueConfig, dataSourceParams });
+    });
+    expect(testState.fetchCompareData).not.toHaveBeenCalled();
+    expect(testState.fetchWidgetData).not.toHaveBeenCalled();
+    for (const node of [chart, single]) {
+      expect(node.getData()).toMatchObject({
+        isLoading: false, errorMessage: 'dataSource.missingRequiredParams',
+      });
+    }
+  });
+
   it('skips a silent tick while a manual single-value request is in flight and still accepts the manual success', async () => {
     const node = createFakeNode({ type: 'single-value' });
     const graph = createFakeGraph({ 'sv-1': node });

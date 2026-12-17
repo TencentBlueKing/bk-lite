@@ -47,7 +47,6 @@ import {
   useShareOrganizationSeed,
 } from '@/app/ops-analysis/context/shareOrganization';
 import { getUnifiedFilterTimeSelectorDefaultValue, timeRangeValueFromSelector } from '@/app/ops-analysis/utils/filterValue';
-import { groupFiltersForDisplay } from '@/app/ops-analysis/utils/filterSourceIdentity';
 
 function CanvasConditionFieldFilter({ source }: { source: ConditionFieldSource }) {
   const [value, setValue] = useState<ConditionFilterValue | undefined>(undefined);
@@ -200,24 +199,19 @@ const UnifiedFilterBar: React.FC<UnifiedFilterBarProps> = ({
     }
     : undefined;
 
-  const displayGroups = groupFiltersForDisplay(enabledDefinitions);
-
-  const handleLocalValueChange = (filterIds: string[], value: FilterValue) => {
-    setLocalValues((prev) => {
-      const next = { ...prev };
-      filterIds.forEach((filterId) => {
-        next[filterId] = value;
-      });
-      return next;
-    });
+  const handleLocalValueChange = (filterId: string, value: FilterValue) => {
+    setLocalValues((prev) => ({
+      ...prev,
+      [filterId]: value,
+    }));
   };
 
   const handleTimeRangeChange = (
-    filterIds: string[],
+    filterId: string,
     range: number[],
     originValue: number | null,
   ) => {
-    handleLocalValueChange(filterIds, timeRangeValueFromSelector(range, originValue));
+    handleLocalValueChange(filterId, timeRangeValueFromSelector(range, originValue));
   };
 
   const publishValues = (
@@ -251,23 +245,20 @@ const UnifiedFilterBar: React.FC<UnifiedFilterBarProps> = ({
     const firstResolve = !initialReconciledRef.current.has(filterId);
     if (firstResolve) initialReconciledRef.current.add(filterId);
     if (nextValue === undefined) return;
-    const memberIds = groupFiltersForDisplay(
-      definitionsRef.current.filter((item) => item.enabled),
-    ).find((group) => group.ids.includes(filterId))?.ids ?? [filterId];
     if (firstResolve) {
       const base = { ...(initialAppliedRef.current ?? valuesRef.current) };
-      const changed = memberIds.some((id) => !areFilterValuesEqual(base[id], nextValue));
-      memberIds.forEach((id) => {
-        base[id] = nextValue;
-      });
-      initialAppliedRef.current = base;
-      if (changed) onApplyInitialRef.current?.(base);
+      if (!areFilterValuesEqual(base[filterId], nextValue)) {
+        base[filterId] = nextValue;
+        initialAppliedRef.current = base;
+        onApplyInitialRef.current?.(base);
+      } else {
+        initialAppliedRef.current = base;
+      }
     }
-    const draft = { ...localValuesRef.current };
-    memberIds.forEach((id) => {
-      draft[id] = nextValue;
+    writeDraftValues({
+      ...localValuesRef.current,
+      [filterId]: nextValue,
     });
-    writeDraftValues(draft);
   };
 
   const handleReset = () => {
@@ -326,7 +317,7 @@ const UnifiedFilterBar: React.FC<UnifiedFilterBarProps> = ({
     return undefined;
   };
 
-  const renderFilterControl = (definition: UnifiedFilterDefinition, memberIds: string[]) => {
+  const renderFilterControl = (definition: UnifiedFilterDefinition) => {
     const value = localValues[definition.id];
 
     switch (definition.type) {
@@ -340,7 +331,7 @@ const UnifiedFilterBar: React.FC<UnifiedFilterBarProps> = ({
             clearable
             defaultValue={defaultValue}
             onChange={(range, originValue) =>
-              handleTimeRangeChange(memberIds, range, originValue)
+              handleTimeRangeChange(definition.id, range, originValue)
             }
           />
         );
@@ -350,7 +341,7 @@ const UnifiedFilterBar: React.FC<UnifiedFilterBarProps> = ({
           <DateRangeSelector
             value={value as DateRangeValue | null | undefined}
             onChange={(nextValue) =>
-              handleLocalValueChange(memberIds, nextValue)
+              handleLocalValueChange(definition.id, nextValue)
             }
           />
         );
@@ -360,7 +351,7 @@ const UnifiedFilterBar: React.FC<UnifiedFilterBarProps> = ({
           <InputNumber
             value={typeof value === 'number' ? value : null}
             onChange={(nextValue) =>
-              handleLocalValueChange(memberIds, toNumberFilterValue(nextValue))
+              handleLocalValueChange(definition.id, toNumberFilterValue(nextValue))
             }
             placeholder={definition.name}
             className="min-w-40"
@@ -374,7 +365,7 @@ const UnifiedFilterBar: React.FC<UnifiedFilterBarProps> = ({
             <GroupTreeSelect
               treeData={organizationTreeData}
               value={toSingleOrganizationValue(value)}
-              onChange={(val) => handleLocalValueChange(memberIds, toFilterValue(val))}
+              onChange={(val) => handleLocalValueChange(definition.id, toFilterValue(val))}
               multiple={false}
               mode="ownership"
               allowClear={false}
@@ -396,7 +387,6 @@ const UnifiedFilterBar: React.FC<UnifiedFilterBarProps> = ({
               ref,
               enabledDefinitions,
               (id) => optionsQueryValues[id],
-              definition.id,
             );
             if (upstream.found === false) return undefined;
             return valueOfFoundOptionsQueryUpstream(upstream);
@@ -412,7 +402,7 @@ const UnifiedFilterBar: React.FC<UnifiedFilterBarProps> = ({
           <Input
             value={(typeof value === 'string' || typeof value === 'number') ? String(value) : ''}
             onChange={(e) =>
-              handleLocalValueChange(memberIds, e.target.value)
+              handleLocalValueChange(definition.id, e.target.value)
             }
             placeholder={definition.name}
             allowClear
@@ -455,17 +445,17 @@ const UnifiedFilterBar: React.FC<UnifiedFilterBarProps> = ({
             onChange={(nextValue) => {
               if (isMultiple) {
                 if (Array.isArray(nextValue)) {
-                  handleLocalValueChange(memberIds, nextValue);
+                  handleLocalValueChange(definition.id, nextValue);
                   return;
                 }
                 if (typeof nextValue === 'string' || typeof nextValue === 'number') {
-                  handleLocalValueChange(memberIds, [nextValue]);
+                  handleLocalValueChange(definition.id, [nextValue]);
                   return;
                 }
-                handleLocalValueChange(memberIds, null);
+                handleLocalValueChange(definition.id, null);
                 return;
               }
-              handleLocalValueChange(memberIds, nextValue ?? null);
+              handleLocalValueChange(definition.id, nextValue ?? null);
             }}
             placeholder={definition.name}
             allowClear
@@ -493,9 +483,9 @@ const UnifiedFilterBar: React.FC<UnifiedFilterBarProps> = ({
           className={`flex flex-wrap items-center ${isEmbedded ? 'gap-x-4 gap-y-2' : 'gap-x-3 gap-y-2.5'}`}
         >
           {prefixContent}
-          {displayGroups.map((group) => (
+          {enabledDefinitions.map((definition) => (
             <div
-              key={group.ids.join('|')}
+              key={definition.id}
               className={
                 isEmbedded
                   ? 'flex items-center gap-2'
@@ -503,9 +493,9 @@ const UnifiedFilterBar: React.FC<UnifiedFilterBarProps> = ({
               }
             >
               <span className="text-xs font-medium tracking-[0.02em] text-(--color-text-2) whitespace-nowrap">
-                {group.definition.name}:
+                {definition.name}:
               </span>
-              {renderFilterControl(group.definition, group.ids)}
+              {renderFilterControl(definition)}
             </div>
           ))}
           <div
