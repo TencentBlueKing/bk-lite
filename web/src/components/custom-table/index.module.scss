@@ -270,10 +270,12 @@
   transform: translateY(-50%);
   width: 1px;
   height: 1.4em;
-  background: var(--color-border);
-  transition: background 0.2s;
+  background: var(--table-header-split);
+  opacity: 0.6;
+  transition: background 0.2s, opacity 0.2s;
 }
 
 .customTable :global(.react-resizable-handle):hover::after {
+  opacity: 1;
   background: var(--color-primary);
 }
