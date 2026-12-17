@@ -13,6 +13,7 @@ import {
   healthLabel,
   healthTone,
   heapBand,
+  isEsSourceTime,
   type AlignedSample,
   type CollectionFace,
   type EsFormat,
@@ -191,7 +192,8 @@ export const readingParts = (value: number, format: EsFormat, anchor = value): {
   if (format === 'counts') {
     const shown = Math.abs(value - Math.round(value)) < 0.05 ? Math.round(value) : value;
     if (shown === 0) return { text: '0', unit: '' };
-    return { text: formatMetricValue(shown, 'counts').value, unit: '' };
+    const formatted = formatMetricValue(shown, 'counts');
+    return { text: formatted.value, unit: formatted.unit };
   }
   if (format === 'bytes' || format === 'byteps') {
     const table = format === 'bytes' ? BYTE_SCALE : RATE_SCALE;
@@ -326,6 +328,40 @@ const gaugeNodes = (bag: EsBag, id: EsMetricId, how: 'max' | 'min'): NodePoint[]
       stale: true
     }))
   ].filter((row) => row.label);
+};
+
+/** 集群级分片计数。Telegraf cluster_health 只有集群名 name，没有 node_name，不能按节点丢掉。 */
+const clusterCountRows = (bag: EsBag, id: EsMetricId): NodePoint[] => {
+  const aligned = alignedGauge(bag, id);
+  const by = new Map<string, NodePoint>();
+  aligned.forEach((row) => {
+    if (row.value == null || !Number.isFinite(row.value)) return;
+    const label = row.labels.node_name || row.labels.name || '集群';
+    const source = row.sourceTime;
+    const fresh = source != null
+      && isEsSourceTime(source, bag.nowSeconds)
+      && bag.nowSeconds - source <= bag.freshSeconds;
+    const next: NodePoint = {
+      label,
+      value: row.value,
+      sourceTime: source,
+      stale: !fresh
+    };
+    const prev = by.get(label);
+    if (!prev) {
+      by.set(label, next);
+      return;
+    }
+    if (prev.stale && !next.stale) {
+      by.set(label, next);
+      return;
+    }
+    if (prev.stale !== next.stale) return;
+    if (next.value > prev.value || (next.value === prev.value && (next.sourceTime ?? 0) > (prev.sourceTime ?? 0))) {
+      by.set(label, next);
+    }
+  });
+  return [...by.values()];
 };
 
 const sortNodes = (rows: readonly NodePoint[], direction: 'desc' | 'asc'): NodePoint[] => {
@@ -525,9 +561,11 @@ const heapTone = (value: number): EsTone => {
   return 'fail';
 };
 
-const countText = (value: number | null): string => (
-  value == null || !Number.isFinite(value) ? ES_MISSING : readingParts(value, 'counts').text
-);
+const countText = (value: number | null): string => {
+  if (value == null || !Number.isFinite(value)) return ES_MISSING;
+  const parts = readingParts(value, 'counts');
+  return parts.unit ? `${parts.text} ${parts.unit}` : parts.text;
+};
 
 export const wallClockSeconds = (instants: Record<string, InstantOutcome>, fallbackNow: number): number => {
   const samples: InstantPoint[] = [];
@@ -560,8 +598,8 @@ export const assembleElasticsearch = (bag: EsBag): EsView => {
   const diskRows = sortNodes(gaugeNodes(bag, 'disk', 'min'), 'asc');
   const fdRows = sortNodes(gaugeNodes(bag, 'fd', 'max'), 'desc');
   const deletedRows = sortNodes(gaugeNodes(bag, 'deleted', 'max'), 'desc');
-  const unassignedRows = gaugeNodes(bag, 'unassigned', 'max');
-  const primaryRows = gaugeNodes(bag, 'primary', 'max');
+  const unassignedRows = clusterCountRows(bag, 'unassigned');
+  const primaryRows = clusterCountRows(bag, 'primary');
   const writeRows = sortNodes(gaugeNodes(bag, 'writeQueue', 'max'), 'desc');
   const searchRows = sortNodes(gaugeNodes(bag, 'searchQueue', 'max'), 'desc');
   const cpu = sortNodes(cpuNodes(bag), 'desc');

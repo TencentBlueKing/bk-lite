@@ -1,7 +1,9 @@
 import dayjs from 'dayjs';
 import type { EChartsOption } from 'echarts';
 import type { MetricUnit } from '@/app/monitor/dashboards/shared/types';
+import { readingParts } from './assemble';
 import { ES_LINE_COLORS } from './palette';
+import type { EsFormat } from './model';
 
 export interface EsPlotPoint {
   time: number;
@@ -50,6 +52,23 @@ export const formatEsAxisTick = (value: number, integer: boolean): string => {
   const tidy = Number(value.toPrecision(12));
   if (Number.isInteger(tidy)) return String(tidy);
   return String(tidy);
+};
+
+const axisFormatOf = (unit: MetricUnit): EsFormat | null => {
+  if (unit === 'counts') return 'counts';
+  if (unit === 'bytes') return 'bytes';
+  if (unit === 'byteps') return 'byteps';
+  return null;
+};
+
+/** 纵轴刻度和悬浮读数与排行用同一套单位。缩放后的计数带上 K/Mil/Bil，字节按峰值换成 KiB/MiB。 */
+export const formatEsAxisReading = (value: number, unit: MetricUnit, anchor: number, integer: boolean): string => {
+  if (!Number.isFinite(value)) return '';
+  const format = axisFormatOf(unit);
+  if (!format) return formatEsAxisTick(value, integer);
+  const parts = readingParts(value, format, Math.max(Math.abs(anchor), Math.abs(value)));
+  if (format === 'counts' && !parts.unit) return formatEsAxisTick(value, true);
+  return parts.unit ? `${parts.text} ${parts.unit}` : parts.text;
 };
 
 /** 悬浮读数。空点保持空，不写成 0。 */
@@ -118,7 +137,7 @@ export const buildEsLineOption = (input: EsLineInput): EChartsOption => {
       interval: axis.interval,
       scale: false,
       axisLabel: {
-        formatter: (value: number) => formatEsAxisTick(value, integer)
+        formatter: (value: number) => formatEsAxisReading(value, input.unit, axis.max, integer)
       }
     },
     tooltip: {
@@ -128,7 +147,9 @@ export const buildEsLineOption = (input: EsLineInput): EChartsOption => {
         const list = (Array.isArray(params) ? params : [params]).filter((item) => item && typeof item === 'object') as Array<{ seriesName?: string; value?: unknown }>;
         const rows = list.map((item) => {
           const hover = formatEsHoverValue(item.value);
-          const text = hover == null ? '--' : hover;
+          const text = hover == null
+            ? '--'
+            : formatEsAxisReading(Number(hover), input.unit, axis.max, integer);
           return `${item.seriesName ?? ''} ${text}`;
         });
         return rows.join('<br/>');
