@@ -48,5 +48,6 @@ def test_telegraf_dockerfile_tightens_program_and_config_permissions():
 
     assert "chown -R root:root /apps /etc/supervisor/conf.d/service.conf" in text
     assert "chmod 0755 /apps /apps/telegraf /apps/startup.sh" in text
-    assert "chmod 0644 /apps/telegraf.conf /etc/supervisor/conf.d/service.conf" in text
-    assert "install -d -o root -g root -m 0750 /var/lib/telegraf" in text
+    assert "chmod 0644 /apps/telegraf.conf /apps/supervisord.conf /etc/supervisor/conf.d/service.conf" in text
+    assert "install -d -o telegraf -g telegraf -m 0750 /var/lib/telegraf" in text
+    assert "USER telegraf" in text
