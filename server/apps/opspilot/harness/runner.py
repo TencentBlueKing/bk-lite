@@ -1,0 +1,188 @@
+import asyncio
+import os
+from contextlib import aclosing
+
+from apps.core.logger import opspilot_logger as logger
+from apps.core.logger import safe_exception_info
+from apps.opspilot.metis.utils.template_loader import TemplateLoader
+from apps.opspilot.services.skill_channel_tool_organization import OrganizationChoiceRequired
+
+from . import pi_process
+from .context import Context
+from .events import Events
+from .model import stream_model
+from .tools import ToolRegistry
+from .types import RunContext, RunError, RunEvent, RunRequest, State
+
+
+def _budget(request):
+    if request.max_tokens_budget > 0:
+        return request.max_tokens_budget
+    try:
+        return max(0, int(os.getenv("OPSPILOT_MAX_TOKENS_BUDGET", "0")))
+    except ValueError:
+        return 0
+
+
+async def _drive(ctx, events, session):
+    request = ctx.request
+    if (model_input := getattr(session, "model_input", None)) and model_input != request.user_message:
+        request = request.model_copy(update={"user_message": model_input})
+    inputs = Context(request, session.evidence)
+    tools = ToolRegistry(session)
+    limit = _budget(request)
+    ready = asyncio.Event()
+    pending = {}
+    stop = None
+
+    async def handle(kind, payload):
+        nonlocal stop
+        if stop is not None:
+            raise RunError("本轮运行已结束")
+        if kind == "model":
+            await ready.wait()
+            ready.clear()
+            ctx.calls += 1
+            if limit and 0 < request.soft_budget_ratio < 1 and ctx.used >= limit * request.soft_budget_ratio:
+                payload["messages"].append({"role": "user", "content": "累计用量已接近上限，请根据现有证据收尾。"})
+            snapshot = await asyncio.to_thread(inputs.prepare, payload)
+            ctx.packet_tokens = snapshot["packet_tokens"]
+            await events.custom("llm_context_usage", snapshot)
+            async with aclosing(stream_model(inputs, payload)) as stream:
+                async for part in stream:
+                    yield part
+        elif kind == "tool":
+            key = payload["id"]
+            await pending.setdefault(key, asyncio.Event()).wait()
+            session.config["configurable"]["step_index"] = ctx.steps
+            result = await tools.call(payload["name"], payload["args"], key)
+            if artifact := result.pop("artifact", None):
+                events.artifacts[key] = artifact
+            if result.get("stop") or session.terminal is not None:
+                stop = session.terminal or result["content"]
+                result["stop"] = True
+            yield result
+        else:
+            raise RunError("未知的 Pi 扩展请求")
+
+    async with pi_process.launch() as (proc, reader, writer, first):
+        prompt = session.system_prompt or "你是运维助手，请使用用户的语言回答。"
+        prompt = TemplateLoader.render_template("prompts/graph/base_node_system_message", {"user_system_message": prompt})
+        if request.enable_suggest:
+            prompt += "\n" + TemplateLoader.render_template("prompts/graph/suggest_question_prompt", {})
+        if tools.catalog:
+            prompt += "\n需要业务工具时，先用 search_tools 搜索已授权工具，再用 load_tools 按名称启用需要的工具。"
+        config = {
+            "protocol": request.protocol_type,
+            "prompt": prompt,
+            "tools": tools.specs,
+            "contextWindow": inputs.budget.window_tokens,
+            "maxTokens": inputs.budget.output_reserve_tokens,
+        }
+        await pi_process.send(writer, {"id": first["id"], "data": config})
+        await pi_process.send(writer, {"id": first["id"], "done": True})
+        async with asyncio.timeout(30):
+            await pi_process.configure(proc, ctx.run_id)
+        ctx.state = State.RUNNING
+        await pi_process.send(proc.stdin, {"type": "prompt", "id": ctx.run_id, "message": request.user_message or "请分析附件"})
+
+        async def consume():
+            while True:
+                frame = await pi_process.read_frame(proc.stdout)
+                await events.accept(frame, tools.active)
+                if frame["type"] == "turn_start":
+                    if limit and ctx.used >= limit:
+                        session.terminal = await session.pause_budget()
+                        return
+                    if request.max_model_calls > 0 and ctx.calls >= request.max_model_calls:
+                        raise RunError("已达本轮模型调用上限")
+                    ready.set()
+                elif frame["type"] == "tool_execution_start":
+                    pending.setdefault(frame["toolCallId"], asyncio.Event()).set()
+                elif frame["type"] == "tool_execution_end" and stop is not None:
+                    return
+                elif frame["type"] == "agent_settled":
+                    if frame.get("aborted"):
+                        raise asyncio.CancelledError
+                    return
+
+        rpc = asyncio.create_task(consume())
+        bridge = asyncio.create_task(pi_process.serve(reader, writer, handle))
+        try:
+            finished, _ = await asyncio.wait((rpc, bridge), return_when=asyncio.FIRST_COMPLETED)
+            for task in finished:
+                task.result()
+        finally:
+            for task in (bridge, rpc):
+                task.cancel()
+            await asyncio.gather(bridge, rpc, return_exceptions=True)
+    return stop or session.terminal or events.answer
+
+
+async def _execute(ctx, events):
+    from apps.opspilot.services.pi_tools import ToolSession
+
+    async with ToolSession(ctx.request, events.custom) as session:
+        events.defer_text = session.target_operation or session.expects_file or bool(session.workspace and session.workspace.has_ppt)
+        try:
+            answer = session.terminal if session.terminal is not None else await _drive(ctx, events, session)
+        except TimeoutError as exc:
+            answer = session.analysis_failed()
+            if not answer:
+                raise RunError("智能体执行超时") from exc
+        else:
+            answer = session.finalize_answer(answer)
+        if not answer:
+            raise RunError("模型未返回有效回答")
+        reason = "stop" if session.terminal is not None else events.reason or "stop"
+    if notice := getattr(ctx.request, "_ppt_user_notice", ""):
+        answer = notice
+    ctx.state = State.WAITING if events.waiting else State.COMPLETED
+    if session.rejected:
+        ctx.state = State.REJECTED
+    return RunEvent("done", {"state": ctx.state, "text": answer, "finish_reason": reason})
+
+
+async def run(request: RunRequest):
+    queue = asyncio.Queue(maxsize=100)
+    ctx = RunContext(request)
+    events = Events(ctx, queue)
+
+    async def produce():
+        try:
+            result = await _execute(ctx, events)
+        except OrganizationChoiceRequired as exc:
+            result = exc
+        except asyncio.CancelledError:
+            ctx.state = State.CANCELLED
+            if asyncio.current_task().cancelling():
+                raise
+            result = RunEvent("cancelled")
+        except Exception as exc:
+            if not isinstance(exc, RunError):
+                # SDK exceptions can include full requests and credentials.
+                logger.error(
+                    "event=pi_run_failed run_id=%s failed_stage=%s error_type=%s",
+                    ctx.run_id,
+                    ctx.state.value,
+                    type(exc).__name__,
+                    exc_info=safe_exception_info(exc),
+                )
+            ctx.state = State.FAILED
+            message = str(exc) if isinstance(exc, RunError) else "智能体执行失败，请检查模型和工具配置"
+            result = RunEvent("error", {"message": message})
+        await queue.put(result)
+
+    yield RunEvent("start", {"id": ctx.run_id})
+    task = asyncio.create_task(produce())
+    try:
+        while True:
+            event = await queue.get()
+            if isinstance(event, Exception):
+                raise event
+            yield event
+            if event.type in {"done", "error", "cancelled"}:
+                break
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)

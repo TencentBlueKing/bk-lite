@@ -56,9 +56,8 @@ Vastbase G100（海量数据）B 兼容模式补丁集合。
    偏移值由 ``connection_created`` 时**实测**（``EXTRACT(TIMEZONE FROM now())``），
    不硬编码 ``+00``：若会话时区并非 UTC，硬编码会静默引入整点偏差，比报错更难发现。
 
-   注意 6 与 7 覆盖的是**两种驱动**：pyproject 锁定 psycopg2-binary，但运行镜像内装有
-   psycopg3（opspilot extra 经 langchain-postgres 带入），Django 4.2 会优先使用 psycopg3。
-   两条补丁必须同时存在。
+   基础依赖使用 psycopg2-binary，opspilot 额外依赖直接声明 psycopg 3。
+   两者同时安装时，Django 4.2 优先使用 psycopg 3。为兼容两种驱动，需同时保留第 6 和第 7 条补丁。
 
 8. **聚合 FILTER 子句**（运行期阻断）：``COUNT(...) FILTER (WHERE ...)`` 是 PG 9.4 语法，
    Vastbase 报 ``syntax error at or near "("``。server 内 30 余处 ``Count(..., filter=Q(...))``

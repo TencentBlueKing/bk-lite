@@ -49,7 +49,7 @@ def _prepare_invoke(monkeypatch, *, create_agent):
         "format_chat_server_kwargs",
         staticmethod(lambda kwargs, _model: ({"locale": kwargs.get("locale") or "en"}, {}, {})),
     )
-    monkeypatch.setattr(chat_service_module, "create_agent_instance", create_agent)
+    monkeypatch.setattr(chat_service_module, "RunRequest", create_agent)
 
 
 def _raise_timeout(*_args, **_kwargs):

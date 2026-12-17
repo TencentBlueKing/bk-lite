@@ -1,286 +1,157 @@
-"""原生结果文件在真实 Agent 工具循环中的交付与权限契约。"""
+"""Pi 工作区的结果读取、隔离、权限与预算。"""
 
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
-from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
-from langchain_core.outputs import ChatGeneration, ChatResult
-from langchain_core.tools import tool
 
-from apps.opspilot.metis.llm.chain.deepagent_assembly import DeepAgentAssemblyMixin
-from apps.opspilot.services.python_sandbox.runtime import PythonSandbox
+from apps.opspilot.harness.workspace import Workspace
+from apps.opspilot.services.python_sandbox.result_backend import result_token_limit_for_request
+from apps.opspilot.services.python_sandbox.runtime import PythonSandbox, SandboxUnavailable
+from apps.opspilot.services.python_sandbox.skill_backend import LocalSkillBackend
 
 
-@pytest.mark.parametrize("async_call", [False, True])
+@pytest.fixture
+def work():
+    sandbox = PythonSandbox()
+    try:
+        yield Workspace(sandbox)
+    finally:
+        sandbox.close()
+
+
 @pytest.mark.asyncio
-async def test_native_result_search_and_range_read_without_execution_tools(async_call):
-    from apps.opspilot.metis.llm.chain.planned_agent import create_planned_agent
-    from apps.opspilot.services.python_sandbox.result_backend import build_result_backend
-
+async def test_result_search_and_range_read_without_execution_tools(work):
     raw = "\n".join(f"record {i}: " + ("ROOT_CAUSE" if i == 250 else "healthy") for i in range(500))
+    assert {t["name"] for t in work.tools()} == {"read_file", "grep"}
+    preview = work.offload("query", raw, 500)
+    path = "/large_tool_results/query"
+    assert path in preview and "ROOT_CAUSE" not in preview
+    assert "ROOT_CAUSE" in await work.invoke("grep", {"pattern": "ROOT_CAUSE", "path": path})
+    assert "ROOT_CAUSE" in await work.invoke("read_file", {"file_path": path, "offset": 240, "limit": 20})
+    assert "ROOT_CAUSE" not in await work.invoke("read_file", {"file_path": path, "limit": 20})
+    assert work.sandbox.read_workspace_file(path).decode() == raw
+    with pytest.raises(ValueError):
+        await work.invoke("execute", {"command": "echo 1"})
 
-    @tool
-    def query_alerts() -> str:
-        """查询告警。"""
-        return raw
 
-    visible, hidden = DeepAgentAssemblyMixin._build_planned_execution_tool_visibility(
-        skill_sources=[], skills_only_plan=False, registered_tools=[query_alerts]
-    )
-
-    class Model(FakeMessagesListChatModel):
-        def bind_tools(self, tools, **kwargs):
-            names = {item.name for item in tools}
-            assert {"read_file", "grep", "query_alerts"} <= names
-            assert not names & {"execute", "write_file", "edit_file", "python_execute_direct", "read_tool_result"}
-            return self
-
-        def _generate(self, messages, stop=None, run_manager=None, **kwargs):
-            results = [m for m in messages if isinstance(m, ToolMessage)]
-            calls = [
-                ("query_alerts", {}, "query"),
-                ("grep", {"pattern": "ROOT_CAUSE", "path": "/large_tool_results/query", "output_mode": "content"}, "search"),
-                ("read_file", {"file_path": "/large_tool_results/query", "offset": 240, "limit": 20}, "read"),
-            ]
-            if results:
-                assert results[-1].status == "success"
-            if len(results) == 1:
-                assert "/large_tool_results/query" in results[-1].content
-                assert "ROOT_CAUSE" not in results[-1].content
-            if len(results) >= 2:
-                assert "ROOT_CAUSE" in results[-1].content
-            if len(results) < len(calls):
-                name, args, call_id = calls[len(results)]
-                answer = AIMessage(content="", tool_calls=[{"name": name, "args": args, "id": call_id}])
-            else:
-                answer = AIMessage(content="已定位 record 250")
-            return ChatResult(generations=[ChatGeneration(message=answer)])
-
-    assembly = DeepAgentAssemblyMixin()
-    assembly.get_llm_client = lambda *args, **kwargs: None
-    graph_request = SimpleNamespace(
-        model="gpt-4o",
-        extra_config={"input_working_tokens": 8192},
-        message_trim_config={"max_single_message_tokens": 4000},
-    )
-    runtime, _, _, _ = assembly._build_planned_execution_runtime_middleware(
-        registered_tools=[query_alerts],
-        active_tools=[query_alerts],
-        always_visible=visible,
-        hidden_tools=hidden,
-        skills_only_plan=False,
-        graph_request=graph_request,
-        token_usage_accumulator=None,
-    )
-    sandbox = PythonSandbox()
+@pytest.mark.asyncio
+async def test_result_is_run_scoped_and_rejects_symlinks(tmp_path, work):
+    work.offload("query", "RESULT_SENTINEL", 1)
+    path = "/large_tool_results/query"
+    other = Workspace(PythonSandbox())
     try:
-        backend = build_result_backend(sandbox)
-        agent = create_planned_agent(
-            model=Model(responses=[]),
-            tools=[query_alerts],
-            backend=backend,
-            result_token_limit=500,
-            middleware=runtime,
-        )
-        payload = {"messages": [HumanMessage(content="找出告警原因")]}
-        if async_call:
-            result = await agent.ainvoke(payload)
-        else:
-            import asyncio
-
-            result = await asyncio.to_thread(agent.invoke, payload)
-        assert result["messages"][-1].content == "已定位 record 250"
-        assert backend.read("/large_tool_results/query", limit=1000).file_data["content"] == raw
+        with pytest.raises(ValueError):
+            await other.invoke("read_file", {"file_path": path})
     finally:
-        sandbox.close()
+        await other.close()
+    secret = tmp_path / "secret.txt"
+    secret.write_text("PRIVATE_SENTINEL")
+    target = Path(work.sandbox.workspace) / "large_tool_results" / "query"
+    target.unlink()
+    target.symlink_to(secret)
+    for invalid in (path, str(secret), "/large_tool_results/../../secret.txt"):
+        with pytest.raises(ValueError):
+            await work.invoke("read_file", {"file_path": invalid})
+    assert "PRIVATE_SENTINEL" not in await work.invoke("grep", {"pattern": "PRIVATE_SENTINEL"})
+    await work.close()
+    with pytest.raises(SandboxUnavailable):
+        await work.invoke("read_file", {"file_path": path})
 
 
-def test_result_backend_is_run_scoped_and_rejects_symlinks(tmp_path):
-    from apps.opspilot.services.python_sandbox.result_backend import build_result_backend
-
-    first, second = PythonSandbox(), PythonSandbox()
-    try:
-        backend, other = build_result_backend(first), build_result_backend(second)
-        assert backend.write("/large_tool_results/query", "RESULT_SENTINEL").error is None
-        assert other.read("/large_tool_results/query").error
-        secret = tmp_path / "secret.txt"
-        secret.write_text("PRIVATE_SENTINEL")
-        assert backend.read(str(secret)).error
-        assert backend.read("/large_tool_results/../../secret.txt").error
-        from pathlib import Path
-
-        target = Path(first.workspace) / "large_tool_results" / "query"
-        target.unlink()
-        target.symlink_to(secret)
-        assert backend.read("/large_tool_results/query").error
-        assert "PRIVATE_SENTINEL" not in str(backend.grep("PRIVATE_SENTINEL", "/large_tool_results/"))
-        first.close()
-        assert backend.read("/large_tool_results/query").error
-        assert backend.write("/large_tool_results/new", "closed run").error
-    finally:
-        first.close()
-        second.close()
+@pytest.mark.asyncio
+async def test_ppt_symlink_escape_is_rejected(work, tmp_path):
+    work.skills = LocalSkillBackend(work.sandbox)
+    target = Path(work.sandbox.workspace) / "ppt-workspace" / "link"
+    target.symlink_to(tmp_path, target_is_directory=True)
+    secret = tmp_path / "secret.txt"
+    secret.write_text("PRIVATE_SENTINEL")
+    with pytest.raises(ValueError):
+        await work.invoke("write_file", {"file_path": "/ppt-workspace/link/secret.txt", "content": "changed"})
+    assert secret.read_text() == "PRIVATE_SENTINEL"
+    assert "PRIVATE_SENTINEL" not in await work.invoke("grep", {"pattern": "PRIVATE_SENTINEL", "path": "/ppt-workspace"})
 
 
-def test_skill_success_keeps_only_result_readers_available():
-    from langchain.agents.middleware import ModelRequest
-
-    from apps.opspilot.metis.llm.middleware.tool_runtime import SkillExecutionGuardMiddleware
-
-    messages = [
-        AIMessage(content="", tool_calls=[{"name": "execute", "args": {"command": "python /skills/demo/scripts/query.py"}, "id": "run"}]),
-        ToolMessage(content="[OPSPILOT_SKILL_RESULT] 脚本已成功返回数据。", name="execute", tool_call_id="run"),
-    ]
-    tools = [SimpleNamespace(name=name) for name in ("execute", "read_file", "grep", "write_file")]
-    request = ModelRequest(model=SimpleNamespace(), tools=tools, messages=messages, state={}, runtime=SimpleNamespace())
-    guard = SkillExecutionGuardMiddleware(enabled=True)
-    filtered = guard.wrap_model_call(request, lambda prepared: prepared)
-    assert {t.name for t in filtered.tools} == {"read_file", "grep"}
-
-
-def test_native_eviction_preserves_media_and_failed_storage_does_not_claim_success():
-    from unittest.mock import patch
-
-    from deepagents.backends.protocol import WriteResult
-    from deepagents.middleware.filesystem import FilesystemMiddleware
-
-    from apps.opspilot.services.python_sandbox.result_backend import build_result_backend
-
-    sandbox = PythonSandbox()
-    try:
-        backend = build_result_backend(sandbox)
-        middleware = FilesystemMiddleware(backend=backend, tool_token_limit_before_evict=500)
-        message = ToolMessage(
-            content=[{"type": "text", "text": "结果\n" * 2000}, {"type": "image_url", "image_url": {"url": "https://example.invalid/image.png"}}],
-            tool_call_id="mixed",
-            name="query",
-            artifact={"task_id": 73},
-            status="error",
-        )
-        request = SimpleNamespace(tool_call={"name": "query"}, runtime=None)
-        with patch.object(backend, "write", return_value=WriteResult(error="disk unavailable")):
-            assert middleware.wrap_tool_call(request, lambda _: message) is message
-        result = middleware.wrap_tool_call(request, lambda _: message)
-        assert result.artifact == message.artifact and result.status == "error"
-        assert result.tool_call_id == "mixed"
-        assert any(block.get("type") == "image" for block in result.content)
-        assert "/large_tool_results/mixed" in result.content[0]["text"]
-    finally:
-        sandbox.close()
-
-
-def test_context_cleanup_keeps_native_file_reference_and_identity():
-    from apps.opspilot.metis.llm.chain.prepare_llm_context import drop_old_tool_results
-
-    original = ToolMessage(
-        content=(
-            "Tool result too large, the result of this tool call query was saved in the filesystem "
-            "at this path: /large_tool_results/query\n\nPREVIEW_BODY"
-        ),
-        name="query",
-        tool_call_id="query",
-        artifact={"task_id": 73},
-        status="error",
-    )
-    result = drop_old_tool_results([original], keep_recent=0)[0]
-    assert "/large_tool_results/query" in result.content
-    assert "PREVIEW_BODY" not in result.content
-    assert result.artifact == original.artifact and result.status == original.status
-    assert result.tool_call_id == original.tool_call_id
+def test_offload_preserves_media_and_reports_failed_storage(work, mocker):
+    media = {"type": "image_url", "image_url": {"url": "https://example.invalid/image.png"}}
+    blocks = [{"type": "text", "text": "结果\n" * 2000}, media]
+    output = work.offload("mixed", blocks, 500)
+    assert media in output and "/large_tool_results/mixed" in output[0]["text"]
+    mocker.patch.object(work.sandbox, "write_workspace_file", side_effect=SandboxUnavailable("disk unavailable"))
+    with pytest.raises(SandboxUnavailable):
+        work.offload("new", blocks, 500)
 
 
 @pytest.mark.parametrize("path", ["/large_tool_results/query", "large_tool_results/query", "//large_tool_results/query"])
-@pytest.mark.parametrize("name", ["write_file", "edit_file"])
-def test_saved_results_cannot_be_mutated_by_file_tools(path, name):
-    from apps.opspilot.metis.llm.middleware.python_sandbox import PythonSandboxMiddleware
-
-    sandbox = PythonSandbox()
-    try:
-        request = SimpleNamespace(tool_call={"name": name, "args": {"file_path": path}, "id": "write"})
-        result = PythonSandboxMiddleware(sandbox).wrap_tool_call(request, lambda _: pytest.fail("result mutation reached handler"))
-        assert result.status == "error" and "只读" in result.content
-    finally:
-        sandbox.close()
+@pytest.mark.asyncio
+async def test_saved_results_cannot_be_mutated_by_file_tools(path, work):
+    work.skills = LocalSkillBackend(work.sandbox)
+    work.offload("query", "RESULT_SENTINEL", 1)
+    with pytest.raises(ValueError):
+        await work.invoke("write_file", {"file_path": path, "content": "new"})
+    with pytest.raises(ValueError):
+        await work.invoke("edit_file", {"file_path": path, "old_string": "RESULT", "new_string": "new"})
+    assert work.sandbox.read_workspace_file("/large_tool_results/query") == b"RESULT_SENTINEL"
 
 
 @pytest.mark.parametrize("single, expected", [(4000, 1000), (8000, 2000), (32000, 8000), (128000, 20000)])
 def test_native_result_threshold_uses_existing_single_message_budget(single, expected):
-    from apps.opspilot.metis.llm.chain.planned_agent import result_token_limit_for_request
-
     assert result_token_limit_for_request(SimpleNamespace(message_trim_config={"max_single_message_tokens": single})) == expected
 
 
-def test_native_skill_output_can_be_read_without_executing_script_again(mocker):
-    from deepagents.backends.protocol import ExecuteResponse
+@pytest.mark.asyncio
+async def test_native_skill_output_can_be_read_without_executing_script_again(work):
+    work.skills = LocalSkillBackend(work.sandbox)
+    work.sandbox.write_workspace_file("/skills/demo/scripts/query.py", b"with open('runs', 'a') as f: f.write('1')\nprint('line\\n' * 1000)")
+    output = await work.invoke("execute", {"command": "python /skills/demo/scripts/query.py"})
+    preview = work.offload("run", output, 500)
+    assert "/large_tool_results/run" in preview
+    assert "line" in await work.invoke("read_file", {"file_path": "/large_tool_results/run", "offset": 500, "limit": 20})
+    assert work.sandbox.read_workspace_file("runs") == b"1"
 
-    from apps.opspilot.metis.llm.chain.planned_agent import create_planned_agent
-    from apps.opspilot.metis.llm.middleware.python_sandbox import PythonSandboxMiddleware
-    from apps.opspilot.metis.llm.middleware.tool_runtime import SkillExecutionGuardMiddleware
-    from apps.opspilot.services.python_sandbox.result_backend import build_result_backend
-    from apps.opspilot.services.python_sandbox.skill_backend import LocalSkillBackend
 
-    sandbox = PythonSandbox()
+@pytest.mark.asyncio
+async def test_loaded_skills_see_only_authorized_package_and_workspace(mocker):
+    packages = [{"package_id": "demo", "skill_markdown": "Read the user input.", "scripts": {"answer.py": "print(6 * 7)"}}]
+    mocker.patch.object(Workspace, "_resolve_skill_packages", return_value=packages)
+    mocker.patch.object(Workspace, "_load_skill_package_runtime_params", return_value=({"demo": {"TOKEN": "test-secret"}}, ["test-secret"]))
+    request = SimpleNamespace(extra_config={}, tools_servers=[], user_message="查询", thread_id="")
+    work = await Workspace.for_request(request, {"configurable": {}})
+    root = Path(work.sandbox.workspace)
     try:
-        local = LocalSkillBackend(sandbox)
-        execute = mocker.patch.object(local, "execute", return_value=ExecuteResponse(output="line\n" * 1000, exit_code=0))
-
-        class Model(FakeMessagesListChatModel):
-            def bind_tools(self, tools, **kwargs):
-                return self
-
-            def _generate(self, messages, stop=None, run_manager=None, **kwargs):
-                results = [m for m in messages if isinstance(m, ToolMessage)]
-                if not results:
-                    call = {"name": "execute", "args": {"command": "python /skills/demo/scripts/query.py"}, "id": "run"}
-                elif len(results) == 1:
-                    assert "/large_tool_results/run" in results[-1].content
-                    call = {"name": "read_file", "args": {"file_path": "/large_tool_results/run", "offset": 500, "limit": 20}, "id": "read"}
-                elif len(results) == 2:
-                    assert results[-1].status == "success" and "line" in results[-1].content
-                    call = {"name": "execute", "args": {"command": "python /skills/demo/scripts/query.py"}, "id": "retry"}
-                else:
-                    assert results[-1].status == "error"
-                    return ChatResult(generations=[ChatGeneration(message=AIMessage(content="done"))])
-                return ChatResult(generations=[ChatGeneration(message=AIMessage(content="", tool_calls=[call]))])
-
-        agent = create_planned_agent(
-            model=Model(responses=[]),
-            tools=[],
-            backend=build_result_backend(sandbox, local),
-            result_token_limit=500,
-            middleware=[SkillExecutionGuardMiddleware(enabled=True), PythonSandboxMiddleware(sandbox)],
-        )
-        result = agent.invoke({"messages": [HumanMessage(content="执行技能并分析结果")]})
-        assert result["messages"][-1].content == "done"
-        execute.assert_called_once()
+        assert "/skills/demo/SKILL.md" in work.system_prompt and "test-secret" not in work.system_prompt
+        assert "Read the user input." in await work.invoke("read_file", {"file_path": "/skills/demo/SKILL.md"})
+        assert "42" in await work.invoke("execute", {"command": "python /skills/demo/scripts/answer.py"})
+        with pytest.raises(ValueError):
+            await work.invoke("execute", {"command": "cat /etc/passwd"})
     finally:
-        sandbox.close()
+        await work.close()
+    assert not root.exists()
 
 
-def test_planned_native_agent_keeps_human_approval_before_execution():
-    from apps.opspilot.metis.llm.chain.planned_agent import create_planned_agent
-    from apps.opspilot.services.python_sandbox.result_backend import build_result_backend
+@pytest.mark.asyncio
+async def test_attachment_manifest_omits_download_credentials(mocker):
+    from apps.opspilot.services.python_sandbox.attachments import ATTACHMENT_GRANT_KEY
 
-    @tool
-    def run_job() -> str:
-        """运行需要批准的作业。"""
-        pytest.fail("job ran before approval")
-
-    class Model(FakeMessagesListChatModel):
-        def bind_tools(self, tools, **kwargs):
-            return self
-
-    sandbox = PythonSandbox()
+    mocker.patch(
+        "apps.opspilot.services.python_sandbox.attachments.resolve_attachment_grant",
+        return_value=[{"id": "upload-1", "name": "table.csv", "url": "https://example.invalid/secret"}],
+    )
+    request = SimpleNamespace(extra_config={ATTACHMENT_GRANT_KEY: "grant"}, tools_servers=[], user_message="", thread_id="")
+    work = await Workspace.for_request(request, {"configurable": {}})
     try:
-        agent = create_planned_agent(
-            model=Model(responses=[AIMessage(content="", tool_calls=[{"name": "run_job", "args": {}, "id": "job"}])]),
-            tools=[run_job],
-            backend=build_result_backend(sandbox),
-            interrupt_on={"run_job": True},
-        )
-        result = agent.invoke({"messages": [HumanMessage(content="运行作业")]})
-        assert result["__interrupt__"]
-        assert result["__interrupt__"][0].value["action_requests"][0]["name"] == "run_job"
+        manifest = await work.invoke("read_file", {"file_path": "/attachments/index.json"})
+        assert "upload-1" in manifest and "secret" not in manifest
+        assert b"secret" in work.sandbox.read_workspace_file("/attachments/index.json")
     finally:
-        sandbox.close()
+        await work.close()
+
+
+@pytest.mark.asyncio
+async def test_cancellation_skips_ppt_publication_and_cleans_directory(work, mocker):
+    work._ppt_request = SimpleNamespace()
+    root = Path(work.sandbox.workspace)
+    publish = mocker.patch.object(work, "_publish_ppt_master_export")
+    await work.close(publish=False)
+    publish.assert_not_called()
+    assert not root.exists()

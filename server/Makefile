@@ -4,6 +4,7 @@ push:
 install:
 	uv sync --all-groups
 	uv sync --all-extras
+	npm --prefix apps/opspilot/pi ci --ignore-scripts --no-audit --no-fund
 
 shell:
 	uv run python manage.py shell_plus

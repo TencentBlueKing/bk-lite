@@ -6,17 +6,11 @@ from typing import Any, Iterable, Sequence
 
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
 
-from apps.opspilot.metis.llm.chain.compaction import SUMMARY_HUMAN_PREFIX
-from apps.opspilot.metis.llm.chain.token_utils import count_llm_request_tokens, count_message_tokens, count_text_tokens, count_tool_schema_tokens
+from apps.opspilot.metis.llm.chain.token_utils import count_llm_request_tokens, count_message_tokens, count_tool_schema_tokens, split_system_text
 
-CONTEXT_USAGE_EVENT = "llm_context_usage"
-SEGMENT_IDS = ("system", "tools", "skills", "wiki", "summary", "conversation")
-_WIKI_MARKER = "【相关知识库信息】"
+_LEGACY_SUMMARY_PREFIX = "[以下是之前对话的摘要，用于保持上下文连贯性]\n\n"
 _SKILL_MARKER = "【技能包执行】"
-_SPLIT_MARKERS: tuple[tuple[str, str], ...] = (
-    ("wiki", _WIKI_MARKER),
-    ("skills", _SKILL_MARKER),
-)
+SEGMENT_IDS = ("system", "tools", "skills", "wiki", "summary", "conversation")
 
 
 def _message_text(message: BaseMessage) -> str:
@@ -51,32 +45,10 @@ def _request_int(request: Any, attr: str, extra_key: str = "") -> int:
     return _int_field(getattr(request, attr, 0))
 
 
-def _split_system_text(text: str, model_name: str) -> dict[str, int]:
-    hits: list[tuple[int, str]] = []
-    for segment_id, marker in _SPLIT_MARKERS:
-        index = text.find(marker)
-        if index >= 0:
-            hits.append((index, segment_id))
-    hits.sort()
-    parts: dict[str, int] = {"system": 0, "wiki": 0, "skills": 0}
-    if not hits:
-        parts["system"] = count_text_tokens(text, model_name) if text else 0
-        return parts
-
-    first_start = hits[0][0]
-    parts["system"] = count_text_tokens(text[:first_start], model_name) if first_start > 0 else 0
-    for offset, (start, segment_id) in enumerate(hits):
-        end = hits[offset + 1][0] if offset + 1 < len(hits) else len(text)
-        slice_text = text[start:end]
-        if slice_text:
-            parts[segment_id] = parts.get(segment_id, 0) + count_text_tokens(slice_text, model_name)
-    return parts
-
-
 def _is_summary_message(message: BaseMessage) -> bool:
     if not isinstance(message, HumanMessage):
         return False
-    return _message_text(message).startswith(SUMMARY_HUMAN_PREFIX)
+    return _message_text(message).startswith(_LEGACY_SUMMARY_PREFIX)
 
 
 def _is_skill_message(message: BaseMessage) -> bool:
@@ -106,7 +78,7 @@ def summarize_llm_context_usage(
     packet_tokens = count_llm_request_tokens(list(messages or []), tool_list, model_name)
     system_messages = [message for message in messages or [] if isinstance(message, SystemMessage)]
     system_text = "\n\n".join(_message_text(message) for message in system_messages)
-    split = _split_system_text(system_text, model_name)
+    split = split_system_text(system_text, model_name)
 
     counts: dict[str, int] = {segment_id: 0 for segment_id in SEGMENT_IDS}
     counts["system"] = split["system"]

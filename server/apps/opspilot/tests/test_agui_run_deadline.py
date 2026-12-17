@@ -4,7 +4,7 @@ import os
 
 import pytest
 
-from apps.opspilot.metis.llm.chain.graph import agui_run_deadline_seconds
+from apps.opspilot.harness.delivery import agui_run_deadline_seconds
 
 pytestmark = pytest.mark.unit
 

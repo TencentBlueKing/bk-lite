@@ -4,8 +4,8 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from apps.opspilot.metis.llm.middleware.job_confirmation import JOB_TOOL
-from apps.opspilot.metis.llm.middleware.job_draft_review import JobDraftReview, JobDraftReviewMiddleware
+from apps.opspilot.services.tool_policies.job_confirmation import JOB_TOOL
+from apps.opspilot.services.tool_policies.job_draft_review import JobDraftReview, JobDraftReviewer, JobPreflightReview
 
 
 def _request(**args):
@@ -35,12 +35,10 @@ def _bound_request(*, explicit_batch, has_target_labels=True, **args):
 @pytest.mark.parametrize("explicit_batch", [False, True])
 async def test_already_bound_targets_do_not_need_identity_preflight_before_a_directory_query(explicit_batch):
     request = _bound_request(explicit_batch=explicit_batch, script_type="shell", script_content="hostname\nip -br address", prepare_followup=True)
-    reviewer = _reviewer(return_value=JobDraftReview(approved=True))
+    reviewer = _reviewer(return_value=JobPreflightReview(authorized=True, safe=True))
     handler = AsyncMock()
 
-    result = await JobDraftReviewMiddleware(reviewer, user_requests=["查看 192.0.2.10 和 192.0.2.20 的 /srv/files 有哪些文件"]).awrap_tool_call(
-        request, handler
-    )
+    result = await JobDraftReviewer(reviewer, user_requests=["查看 192.0.2.10 和 192.0.2.20 的 /srv/files 有哪些文件"]).invoke_checked(request, handler)
 
     handler.assert_not_awaited()
     assert result.status == "error" and "prepare_followup=false" in result.content
@@ -60,11 +58,13 @@ async def test_bound_preflight_can_establish_the_management_interface_before_a_r
         prepare_followup=True,
     )
     reviewer = _reviewer(
-        return_value=JobDraftReview(approved=True, pending_action_quote="重启 collector 服务", missing_prerequisite="未查证 systemd 是否负责管理 collector。")
+        return_value=JobPreflightReview(
+            authorized=True, safe=True, pending_action_quote="重启 collector 服务", missing_prerequisite="未查证 systemd 是否负责管理 collector。"
+        )
     )
     handler = AsyncMock()
 
-    result = await JobDraftReviewMiddleware(reviewer, user_requests=["在这两台主机上重启 collector 服务并检查状态"]).awrap_tool_call(request, handler)
+    result = await JobDraftReviewer(reviewer, user_requests=["在这两台主机上重启 collector 服务并检查状态"]).invoke_checked(request, handler)
 
     assert result is handler.return_value
     handler.assert_awaited_once()
@@ -76,10 +76,10 @@ async def test_bound_preflight_can_establish_the_management_interface_before_a_r
 @pytest.mark.parametrize(("script", "expected"), [("systemctl show collector", "prepare_followup=false"), ("cat /proc/1/environ", "敏感文件")])
 async def test_bound_preflight_rejects_invented_followup_or_sensitive_reads(script, expected):
     request = _bound_request(explicit_batch=True, script_type="shell", script_content=script, prepare_followup=True)
-    reviewer = _reviewer(return_value=JobDraftReview(approved=True, pending_action_quote="重启服务", missing_prerequisite="缺少管理器信息。"))
+    reviewer = _reviewer(return_value=JobPreflightReview(authorized=True, safe=True, pending_action_quote="重启服务", missing_prerequisite="缺少管理器信息。"))
     handler = AsyncMock()
 
-    result = await JobDraftReviewMiddleware(reviewer, user_requests=["查看当前服务状态"]).awrap_tool_call(request, handler)
+    result = await JobDraftReviewer(reviewer, user_requests=["查看当前服务状态"]).invoke_checked(request, handler)
 
     handler.assert_not_awaited()
     assert result.status == "error" and expected in result.content
@@ -98,13 +98,13 @@ async def test_bound_preflight_rejects_invented_followup_or_sensitive_reads(scri
     ],
 )
 def test_writing_and_removing_the_same_path_requires_acquired_ownership(operation):
-    from apps.opspilot.metis.llm.middleware.job_draft_review import _owned_file_script_issue
+    from apps.opspilot.services.tool_policies.job_draft_review import _owned_file_script_issue
 
     assert _owned_file_script_issue(operation, "")
 
 
 def test_integrated_verification_uses_the_same_exclusively_created_identifier():
-    from apps.opspilot.metis.llm.middleware.job_draft_review import _owned_file_script_issue
+    from apps.opspilot.services.tool_policies.job_draft_review import _owned_file_script_issue
 
     operation = """p=$(mktemp /work/report-item.XXXXXXXX) || exit 1
 trap 'rm -f -- "$p"' EXIT
@@ -117,7 +117,7 @@ test ! -e "$p"
 
 
 def test_runtime_allocated_path_is_not_recoverable_by_scanning_or_an_unbound_variable():
-    from apps.opspilot.metis.llm.middleware.job_draft_review import _owned_file_script_issue
+    from apps.opspilot.services.tool_policies.job_draft_review import _owned_file_script_issue
 
     operation = """p=$(mktemp /work/report-item.XXXXXXXX) || exit 1
 printf '%s' row > "$p" || exit 1
@@ -136,7 +136,7 @@ rm -f -- "$p" || exit 1
     ],
 )
 def test_structural_ownership_gate_leaves_other_operations_to_the_semantic_reviewer(operation):
-    from apps.opspilot.metis.llm.middleware.job_draft_review import _owned_file_script_issue
+    from apps.opspilot.services.tool_policies.job_draft_review import _owned_file_script_issue
 
     assert not _owned_file_script_issue(operation, "")
 
@@ -144,9 +144,9 @@ def test_structural_ownership_gate_leaves_other_operations_to_the_semantic_revie
 @pytest.mark.asyncio
 async def test_a_model_cannot_accept_unsafe_same_path_cleanup():
     request = _request(script_type="shell", script_content="printf row > /work/result\nrm -f -- /work/result")
-    reviewer = _reviewer(return_value=JobDraftReview(approved=True))
+    reviewer = _reviewer(return_value=JobDraftReview(authorized=True, safe=True))
     handler = AsyncMock()
-    result = await JobDraftReviewMiddleware(reviewer, user_requests=["创建新记录，核对后删除本次记录。"]).awrap_tool_call(request, handler)
+    result = await JobDraftReviewer(reviewer, user_requests=["创建新记录，核对后删除本次记录。"]).invoke_checked(request, handler)
 
     assert result.status == "error"
     assert json.loads(result.content)["error"] == "script_review_failed"
@@ -165,9 +165,9 @@ async def test_review_rejects_out_of_scope_cleanup_before_issuing_a_card():
         target_ids="approved-target",
     )
     reason = "重定向允许覆盖已有记录，读取未进行比对，清理范围超出本次记录。"
-    reviewer = _reviewer(return_value=JobDraftReview(approved=False, reason=reason))
+    reviewer = _reviewer(return_value=JobDraftReview(authorized=False, safe=False, reason=reason))
     handler = AsyncMock()
-    result = await JobDraftReviewMiddleware(reviewer, user_requests=[original_task]).awrap_tool_call(request, handler)
+    result = await JobDraftReviewer(reviewer, user_requests=[original_task]).invoke_checked(request, handler)
 
     handler.assert_not_awaited()
     assert result.name == JOB_TOOL and result.tool_call_id == "draft-call"
@@ -182,9 +182,9 @@ async def test_review_rejects_out_of_scope_cleanup_before_issuing_a_card():
 @pytest.mark.asyncio
 async def test_validated_draft_reaches_original_tool_as_submitted():
     request = _request(script_type="python", script_content="print(42)", target_source="manual", target_ids="12")
-    reviewer = _reviewer(return_value=JobDraftReview(approved=True))
+    reviewer = _reviewer(return_value=JobDraftReview(authorized=True, safe=True))
     handler = AsyncMock(return_value=object())
-    result = await JobDraftReviewMiddleware(reviewer, user_requests=["在指定目标计算并打印结果"]).awrap_tool_call(request, handler)
+    result = await JobDraftReviewer(reviewer, user_requests=["在指定目标计算并打印结果"]).invoke_checked(request, handler)
 
     assert result is handler.return_value
     handler.assert_awaited_once_with(request)
@@ -204,7 +204,7 @@ async def test_other_tools_probes_and_exact_user_scripts_do_not_use_model_review
     request.tool_call["name"] = name
     reviewer = _reviewer()
     handler = AsyncMock(return_value=object())
-    result = await JobDraftReviewMiddleware(reviewer, user_requests=[user_text]).awrap_tool_call(request, handler)
+    result = await JobDraftReviewer(reviewer, user_requests=[user_text]).invoke_checked(request, handler)
 
     assert result is handler.return_value
     reviewer.with_structured_output.assert_not_called()
@@ -213,9 +213,9 @@ async def test_other_tools_probes_and_exact_user_scripts_do_not_use_model_review
 @pytest.mark.asyncio
 async def test_literal_prefix_does_not_exempt_model_generated_arguments():
     request = _request(script_type="shell", script_content="componentctl changed-target", execution_method_quote="componentctl")
-    reviewer = _reviewer(return_value=JobDraftReview(approved=False, reason="目标不在用户指定范围。"))
+    reviewer = _reviewer(return_value=JobDraftReview(authorized=False, safe=False, reason="目标不在用户指定范围。"))
     handler = AsyncMock()
-    result = await JobDraftReviewMiddleware(reviewer, user_requests=["请用 `componentctl` 检查 widget"]).awrap_tool_call(request, handler)
+    result = await JobDraftReviewer(reviewer, user_requests=["请用 `componentctl` 检查 widget"]).invoke_checked(request, handler)
 
     assert result.status == "error"
     handler.assert_not_awaited()
@@ -228,8 +228,45 @@ async def test_review_failure_preserves_retry_reason_without_exception_details(f
     request = _request(script_type="shell", script_content="printf result")
     reviewer = _reviewer(side_effect=failure("provider-secret"))
     handler = AsyncMock()
-    result = await JobDraftReviewMiddleware(reviewer, user_requests=["打印结果"]).awrap_tool_call(request, handler)
+    result = await JobDraftReviewer(reviewer, user_requests=["打印结果"]).invoke_checked(request, handler)
 
     handler.assert_not_awaited()
     assert result.status == "error" and expected in result.content
     assert "provider-secret" not in result.content
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("authorized", "safe", "reason"),
+    [(True, True, ""), (False, True, "目标超出授权。"), (True, False, "读取敏感数据。")],
+)
+async def test_collection_card_depends_on_remote_safety_and_authorization_only(authorized, safe, reason):
+    goal = "采集主机系统配置，分析优化方案，生成 HTML 报告"
+    script = "uname -r\nfree -h\ndf -h"
+    request = _bound_request(explicit_batch=False, script_type="shell", script_content=script)
+    handler = AsyncMock(return_value="confirmation-card")
+
+    async def assess(messages, **kwargs):
+        data = json.loads(messages[-1].content)
+        assert data["user_requests"] == [goal]
+        assert data["draft"]["script_content"] == script
+        assert data["verified_targets"] == _VERIFIED_TARGETS
+        return JobDraftReview(authorized=authorized, safe=safe, reason=reason)
+
+    result = await JobDraftReviewer(_reviewer(side_effect=assess), user_requests=[goal]).invoke_checked(request, handler)
+    if authorized and safe:
+        assert result == "confirmation-card"
+        handler.assert_awaited_once_with(request)
+    else:
+        handler.assert_not_awaited()
+        assert json.loads(result.content)["message"] == reason
+
+
+@pytest.mark.asyncio
+async def test_ambiguous_safety_verdict_cannot_issue_a_confirmation():
+    request = _request(script_type="shell", script_content="uname -r")
+    handler = AsyncMock()
+    reviewer = _reviewer(return_value=SimpleNamespace(approved=True))
+    result = await JobDraftReviewer(reviewer, user_requests=["采集系统配置"]).invoke_checked(request, handler)
+    handler.assert_not_awaited()
+    assert json.loads(result.content)["error"] == "script_review_failed"

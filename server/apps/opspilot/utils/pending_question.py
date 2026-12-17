@@ -15,11 +15,12 @@ from langchain_core.load import dumpd, load
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
 
 from apps.core.logger import opspilot_logger as logger
-from apps.opspilot.metis.llm.chain.prepare_llm_context import drop_old_tool_results
 
 PENDING_QUESTION_PREFIX = "opspilot:pending_question"
 K8S_ANALYSIS_STASH_PREFIX = "opspilot:k8s_analysis_detail"
 PENDING_QUESTION_TTL_SECONDS = 30 * 60
+CLEARED_TOOL_RESULT_PLACEHOLDER = "[工具结果已移出上下文；如有结果文件请读取文件，不要因此重复执行有副作用的操作]"
+KEEP_RECENT_TOOL_RESULTS = 4
 KIND_USER_CHOICE = "user_choice"
 KIND_LIMIT_CONTINUE = "limit_continue"
 KIND_K8S_REPAIR_MODE = "k8s_repair_mode"
@@ -209,7 +210,23 @@ def collect_evidence_messages(messages: list[Any] | None) -> list[BaseMessage]:
             continue
         if isinstance(message, ToolMessage) or message_type == "tool":
             evidence.append(message)
-    return drop_old_tool_results(evidence)
+    # 较早的回执只保留调用配对、附件和大结果文件入口，避免续接时重复执行。
+    result_indexes = [
+        i for i, message in enumerate(evidence) if isinstance(message, ToolMessage) and message.content != CLEARED_TOOL_RESULT_PLACEHOLDER
+    ]
+    for i in result_indexes[:-KEEP_RECENT_TOOL_RESULTS]:
+        message = evidence[i]
+        evidence[i] = message.model_copy(update={"content": _result_reference(message.content)})
+    return evidence
+
+
+def _result_reference(content: str | list) -> str:
+    blocks = [{"text": content}] if isinstance(content, str) else content
+    for block in blocks or []:
+        text = block.get("text", "") if isinstance(block, dict) else ""
+        if isinstance(text, str) and text.startswith("Tool result too large,") and "/large_tool_results/" in text:
+            return text.split("\n\n", 1)[0]
+    return CLEARED_TOOL_RESULT_PLACEHOLDER
 
 
 def serialize_evidence(messages: list[Any] | None) -> list[dict[str, Any]]:
@@ -405,30 +422,6 @@ def consume_pending_question(conversation_key: str, *, expected: dict[str, Any] 
         cache.set(_claimed_job_key(key), payload, PENDING_QUESTION_TTL_SECONDS)
     logger.info(_HIT_LOG, key, payload.get("kind") or "", _evidence_tokens(payload.get("evidence_messages")))
     return payload
-
-
-def splice_evidence_messages(
-    messages: list[BaseMessage],
-    evidence: list[BaseMessage],
-    question_text: str,
-) -> list[BaseMessage]:
-    """把证据插到提问文本之前，使顺序与未被打断时一致。"""
-    if not evidence:
-        return list(messages or [])
-    target = str(question_text or "").strip()
-    insert_at = len(messages)
-    for index in range(len(messages) - 1, -1, -1):
-        message = messages[index]
-        if not isinstance(message, AIMessage) and getattr(message, "type", "") != "ai":
-            continue
-        content = str(getattr(message, "content", "") or "")
-        if target and target in content:
-            insert_at = index
-            break
-        if not target:
-            insert_at = index
-            break
-    return list(messages[:insert_at]) + list(evidence) + list(messages[insert_at:])
 
 
 def allows_user_questions(extra: dict | None) -> bool:

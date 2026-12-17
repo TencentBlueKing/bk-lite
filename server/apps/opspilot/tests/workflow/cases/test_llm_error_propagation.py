@@ -43,7 +43,7 @@ class TestChatServiceErrorPropagation:
             return_value=({}, {}, {}),
         )
         mocker.patch(
-            "apps.opspilot.services.chat_service.create_agent_instance",
+            "apps.opspilot.services.chat_service.execute",
             side_effect=RuntimeError("Test LLM failure"),
         )
 
@@ -87,8 +87,8 @@ class TestChatServiceErrorPropagation:
         mock_graph = mocker.MagicMock()
         mock_graph.execute = mocker.AsyncMock(return_value=mock_response)
         mocker.patch(
-            "apps.opspilot.services.chat_service.create_agent_instance",
-            return_value=(mock_graph, mocker.MagicMock()),
+            "apps.opspilot.services.chat_service.execute",
+            new=mock_graph.execute,
         )
         mocker.patch(
             "apps.opspilot.services.chat_service._is_eventlet_environment",
@@ -253,7 +253,7 @@ class TestOpenAICompatibleAPIErrorPropagation:
 
         # Mock ChatService.invoke_chat to return failure
         mocker.patch(
-            "apps.opspilot.views.ChatService.invoke_chat",
+            "apps.opspilot.views.chat_flow.ChatService.invoke_chat",
             return_value=(
                 {
                     "message": "Agent execution failed: Test error",

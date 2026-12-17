@@ -2,57 +2,24 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
-from deepagents.middleware.filesystem import FilesystemMiddleware
-from langchain_core.messages import ToolMessage
 
-from apps.opspilot.metis.llm.middleware.python_sandbox import PythonSandboxMiddleware
+from apps.opspilot.harness.workspace import Workspace
 from apps.opspilot.metis.llm.tools.python.executor import python_execute_direct
 from apps.opspilot.metis.llm.tools.shell.shell_tools import shell_execute
-from apps.opspilot.services.python_sandbox.result_backend import build_result_backend
 from apps.opspilot.services.python_sandbox.runtime import PythonSandbox
 
 
-@pytest.mark.parametrize("content", ["existing policy", [{"type": "text", "text": "existing policy", "cache_control": {"type": "ephemeral"}}], None])
-@pytest.mark.parametrize("async_call", [False, True])
 @pytest.mark.asyncio
-async def test_execution_guidance_preserves_system_message_without_starting_workspace(content, async_call):
-    from langchain.agents.middleware import ModelRequest
-    from langchain_core.messages import AIMessage, SystemMessage
-
-    system = SystemMessage(content=content, id="policy") if content is not None else None
-    request = ModelRequest(model=SimpleNamespace(), messages=[], system_message=system, tools=[], state={}, runtime=SimpleNamespace())
-    sandbox = PythonSandbox()
-    middleware = PythonSandboxMiddleware(sandbox)
-    answer = AIMessage(content="done")
-
-    def handler(prepared):
-        assert "ijson" in prepared.system_message.text
-        assert "PIP_TARGET" in prepared.system_message.text
-        assert "/skills/" in prepared.system_message.text
-        assert "ppt-workspace" not in prepared.system_message.text
-        assert "盘符" in prepared.system_message.text
-        assert "{workspace}" not in prepared.system_message.text
-        assert "OPSPILOT_WORKSPACE" in prepared.system_message.text
-        assert sandbox.workspace.casefold() not in prepared.system_message.text.casefold()
-        assert "不是容器" in prepared.system_message.text
-        assert "目标主机或容器节点的操作只走授权作业工具" in prepared.system_message.text
-        assert "large_tool_results/<文件名>" in prepared.system_message.text
-        if system is not None:
-            assert prepared.system_message.id == "policy"
-            assert "existing policy" in prepared.system_message.text
-            if isinstance(content, list):
-                assert prepared.system_message.content[0] == content[0]
-        return answer
-
-    async def async_handler(prepared):
-        return handler(prepared)
-
-    result = await middleware.awrap_model_call(request, async_handler) if async_call else middleware.wrap_model_call(request, handler)
-    assert result is answer
-    assert request.system_message is system
-    if system is not None:
-        assert system.content == content
-    sandbox.close()
+async def test_workspace_guidance_is_lazy():
+    config = {"configurable": {}}
+    work = await Workspace.for_request(SimpleNamespace(extra_config={}, tools_servers=["python"], user_message=""), config)
+    try:
+        assert config["configurable"]["python_sandbox"] is work.sandbox
+        assert work.sandbox._root is None
+        for hint in ("ijson", "PIP_TARGET", "/skills/", "OPSPILOT_WORKSPACE", "目标主机或容器节点的操作只走授权作业工具"):
+            assert hint in work.system_prompt
+    finally:
+        await work.close()
 
 
 def test_python_tool_uses_run_sandbox_and_fails_closed():
@@ -63,69 +30,18 @@ def test_python_tool_uses_run_sandbox_and_fails_closed():
     assert "执行环境不可用" in python_execute_direct.invoke({"code": "import os"}, config={"configurable": {}})
 
 
-def test_real_middleware_to_local_execution_tools():
+def test_offloaded_result_to_local_execution_tools():
     sandbox = PythonSandbox()
     try:
         payload = "[" + ",".join('{"value": 2}' for _ in range(1000)) + "]"
-        middleware = FilesystemMiddleware(backend=build_result_backend(sandbox), tool_token_limit_before_evict=1000)
-        request = SimpleNamespace(tool_call={"name": "alerts_list_alerts"}, runtime=None)
-        tool_message = ToolMessage(content=payload, tool_call_id="call-chain")
-        output = middleware.wrap_tool_call(request, lambda _: tool_message)
-        assert "/large_tool_results/call-chain" in output.content
-        assert len(output.content) < len(payload)
+        result = Workspace(sandbox).offload("call-chain", payload, 1000)
+        assert "/large_tool_results/call-chain" in result
+        assert len(result) < len(payload)
         config = {"configurable": {"python_sandbox": sandbox}}
         path = "large_tool_results/call-chain"
         code = f'import json\nwith open({path!r}) as f: rows = json.load(f)\nsum(row["value"] for row in rows)'
         assert python_execute_direct.invoke({"code": code}, config=config) == "2000"
         assert int(shell_execute.invoke({"commands": [f"wc -c < {path}"]}, config=config)) == len(payload.encode("utf-8"))
-    finally:
-        sandbox.close()
-
-
-def test_agent_middlewares_pass_file_path_and_sandbox_to_python():
-    import re
-
-    from deepagents.middleware.filesystem import FilesystemMiddleware
-    from langchain.agents import create_agent
-    from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
-    from langchain_core.messages import AIMessage, HumanMessage
-    from langchain_core.outputs import ChatGeneration, ChatResult
-    from langchain_core.tools import tool
-
-    @tool
-    def alerts_list_alerts() -> str:
-        """Return alerts."""
-        return "[" + ",".join('{"value": 2}' for _ in range(1000)) + "]"
-
-    class Model(FakeMessagesListChatModel):
-        def bind_tools(self, tools, **kwargs):
-            return self
-
-        def _generate(self, messages, stop=None, run_manager=None, **kwargs):
-            tool_messages = [m for m in messages if isinstance(m, ToolMessage)]
-            if not tool_messages:
-                msg = AIMessage(content="", tool_calls=[{"name": "alerts_list_alerts", "args": {}, "id": "alerts"}])
-            elif len(tool_messages) == 1:
-                match = re.search(r"/large_tool_results/alerts", tool_messages[0].content)
-                assert match is not None
-                code = f'import json\nwith open({(sandbox.workspace + match.group())!r}) as f: rows=json.load(f)\nsum(r["value"] for r in rows)'
-                msg = AIMessage(content="", tool_calls=[{"name": "python_execute_direct", "args": {"code": code}, "id": "python"}])
-            else:
-                msg = AIMessage(content=tool_messages[-1].content)
-            return ChatResult(generations=[ChatGeneration(message=msg)])
-
-    sandbox = PythonSandbox()
-    try:
-        agent = create_agent(
-            model=Model(responses=[]),
-            tools=[alerts_list_alerts, python_execute_direct],
-            middleware=[
-                FilesystemMiddleware(backend=build_result_backend(sandbox), tool_token_limit_before_evict=1000),
-                PythonSandboxMiddleware(sandbox),
-            ],
-        )
-        result = agent.invoke({"messages": [HumanMessage(content="统计告警")]}, config={"configurable": {"python_sandbox": sandbox}})
-        assert result["messages"][-1].content == "2000"
     finally:
         sandbox.close()
 
@@ -239,66 +155,20 @@ def test_attachment_tool_reads_virtual_skill_gif(mocker):
         sandbox.close()
 
 
-def test_deepagents_skill_backend_shares_workspace_files():
+@pytest.mark.asyncio
+async def test_skill_listing_and_read_use_virtual_paths():
     from apps.opspilot.services.python_sandbox.skill_backend import LocalSkillBackend
 
     sandbox = PythonSandbox()
     backend = LocalSkillBackend(sandbox)
+    work = Workspace(sandbox, backend)
     try:
-        assert build_result_backend(sandbox).write("/large_tool_results/number", "41").error is None
-        path = sandbox.files()[0].replace("\\", "/")
-        result = backend.execute(f'python -c "print(int(open({path!r}).read())+1)"')
-        assert result.exit_code == 0
-        assert result.output == "42"
-        written = backend.write(sandbox.workspace + "/skills/demo/SKILL.md", "skill content")
-        assert not written.error
-        assert "skill content" in sandbox.execute("open('skills/demo/SKILL.md').read()")
-        assert backend.read(sandbox.workspace + "/skills/demo/SKILL.md").file_data["content"] == "skill content"
-    finally:
-        sandbox.close()
-
-
-def test_skill_listing_and_read_use_virtual_paths():
-    from pathlib import Path
-
-    from deepagents.backends.utils import validate_path
-
-    from apps.opspilot.services.python_sandbox.skill_backend import LocalSkillBackend
-
-    sandbox = PythonSandbox()
-    backend = LocalSkillBackend(sandbox)
-    try:
-        host = str(Path(sandbox.workspace) / "skills" / "demo" / "SKILL.md")
-        written = backend.write(host, "draw")
-        assert written.error is None
-        assert written.path == "/skills/demo/SKILL.md"
-        listed = backend.ls(str(Path(sandbox.workspace) / "skills"))
-        assert listed.error is None
-        shown = "\n".join(item["path"] for item in listed.entries)
-        assert "/skills/demo" in shown.replace("\\", "/")
-        assert sandbox.workspace.casefold() not in shown.casefold()
-        assert backend.read("/skills/demo/SKILL.md").file_data["content"] == "draw"
-
-        class Request:
-            def __init__(self, tool_call):
-                self.tool_call = tool_call
-
-            def override(self, *, tool_call):
-                return Request(tool_call)
-
-        seen = {}
-
-        def handler(request):
-            seen["path"] = request.tool_call["args"]["file_path"]
-            return backend.read(validate_path(seen["path"])).file_data["content"]
-
-        result = PythonSandboxMiddleware(sandbox).wrap_tool_call(
-            Request({"name": "read_file", "args": {"file_path": host}, "id": "read"}),
-            handler,
-        )
-        assert seen["path"] == "/skills/demo/SKILL.md"
-        assert result == "draw"
-        assert backend.read("/skills/../outside.txt").error == "只能访问本轮任务目录"
+        host = sandbox.workspace + "/skills/demo/SKILL.md"
+        assert await work.invoke("write_file", {"file_path": host, "content": "draw"}) == "/skills/demo/SKILL.md"
+        assert await work.invoke("ls", {"path": "/skills"}) == "/skills/demo/"
+        assert await work.invoke("read_file", {"file_path": host}) == "draw"
+        with pytest.raises(ValueError):
+            await work.invoke("read_file", {"file_path": "/skills/../outside.txt"})
         printed = backend.execute("python -c \"import pathlib; print(pathlib.Path('skills/demo/SKILL.md').resolve())\"")
         assert printed.exit_code == 0
         assert "/skills/demo/SKILL.md" in printed.output.replace("\\", "/")
@@ -417,8 +287,7 @@ def test_ppt_write_file_is_not_rejected_as_python_inline():
         probed = backend.execute('python -c "print(1)"')
         assert probed.exit_code == 126
         assert "不要 python -c" in probed.output
-        written = backend.write("/ppt-workspace/projects/demo/svg_output/01.svg", "<svg xmlns='http://www.w3.org/2000/svg'/>")
-        assert written.error is None, written.error
+        sandbox.write_workspace_file("/ppt-workspace/projects/demo/svg_output/01.svg", b"<svg/>")
         page = Path(sandbox.workspace) / "ppt-workspace" / "projects" / "demo" / "svg_output" / "01.svg"
         assert page.read_text(encoding="utf-8").startswith("<svg")
     finally:
@@ -431,7 +300,6 @@ def test_formal_skill_builder_uses_same_workspace_as_python(mocker, tmp_path):
 
     node = SkillSandboxMixin()
     mocker.patch.object(node, "_load_skill_package_runtime_params", return_value=({}, []))
-    host_shell = mocker.patch("deepagents.backends.LocalShellBackend", side_effect=AssertionError("host execution"))
     sandbox = PythonSandbox()
     package = {
         "name": "demo",
@@ -445,7 +313,6 @@ def test_formal_skill_builder_uses_same_workspace_as_python(mocker, tmp_path):
         result = backend.execute("python /skills/demo/scripts/change.py")
         assert result.exit_code == 0
         assert sandbox.read_workspace_file(sandbox.workspace + "/value.txt") == b"42"
-        host_shell.assert_not_called()
     finally:
         sandbox.close()
 
@@ -485,46 +352,16 @@ def test_attachment_grant_expiration(mocker):
         resolve_attachment_grant(token)
 
 
-def test_skill_and_attachment_plan_exposes_execute():
-    from apps.opspilot.metis.llm.chain.deepagent_assembly import DeepAgentAssemblyMixin
-
-    visible, hidden = DeepAgentAssemblyMixin._build_planned_execution_tool_visibility(
-        skill_sources=["/workspace/skills/"],
-        skills_only_plan=False,
-        registered_tools=[],
-    )
-    assert "execute" in visible and "execute" not in hidden
-
-
 @pytest.mark.asyncio
-async def test_run_workspace_cleanup_on_setup_failure_preserves_exception(mocker, caplog):
-    import logging
-
-    from apps.opspilot.metis.llm.chain.node import ToolsNodes
-
-    nodes = {}
-    graph = SimpleNamespace(add_node=lambda name, fn: nodes.update({name: fn}))
-    node = ToolsNodes()
-    name = await node.build_deepagent_nodes(graph, composite_node_name="sandbox-test")
-    sandbox = mocker.MagicMock()
-    sandbox.close.side_effect = RuntimeError("secret-cleanup-sentinel")
-    mocker.patch("apps.opspilot.services.python_sandbox.runtime.PythonSandbox", return_value=sandbox)
-    error = RuntimeError("original-setup-error")
-    mocker.patch.object(node, "get_llm_client", side_effect=error)
-    request = SimpleNamespace(extra_config={}, system_message_prompt="", thread_id="cleanup-test")
-    caplog.set_level(logging.WARNING, logger="opspilot")
-    with pytest.raises(RuntimeError) as caught:
-        await nodes[name]({"messages": []}, {"configurable": {"graph_request": request}})
+async def test_workspace_cleanup_on_setup_failure_preserves_exception(mocker):
+    request = SimpleNamespace(extra_config={}, user_message="", tools_servers=[])
+    error = ValueError("setup")
+    mocker.patch.object(Workspace, "_resolve_skill_packages", side_effect=error)
+    config = {"configurable": {}}
+    with pytest.raises(ValueError) as caught:
+        await Workspace.for_request(request, config)
     assert caught.value is error
-    sandbox.close.assert_called_once()
-    records = [r for r in caplog.records if "python_sandbox_cleanup_failed" in r.msg]
-    assert len(records) == 1
-    record = records[0]
-    assert record.msg == "event=python_sandbox_cleanup_failed execution_id=%s failed_stage=cleanup error_type=%s"
-    assert record.args == ("cleanup-test", "RuntimeError")
-    assert record.getMessage().endswith("execution_id=cleanup-test failed_stage=cleanup error_type=RuntimeError")
-    assert not record.exc_info
-    assert "secret-cleanup-sentinel" not in logging.Formatter().format(record)
+    assert config["configurable"]["python_sandbox"]._closed
 
 
 def test_sync_ppt_workspace_copies_a_slide(tmp_path):
@@ -561,14 +398,14 @@ def test_ppt_master_materializes_and_exports_in_local_workspace(mocker, tmp_path
     mocker.patch.object(node, "_load_skill_package_runtime_params", return_value=({}, []))
     sandbox = PythonSandbox()
     try:
-        backend, _, directory = node._build_skill_backend_and_sources(request, packages=[package], sandbox=sandbox)
+        _, _, directory = node._build_skill_backend_and_sources(request, packages=[package], sandbox=sandbox)
         for number in range(1, 4):
             svg = (
                 '<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720">'
                 '<rect width="1280" height="720" fill="#fff"/>'
                 f'<text x="80" y="150" font-size="42" font-family="Microsoft YaHei">本地验证 {number}</text></svg>'
             )
-            assert not backend.write(f"/ppt-workspace/projects/demo/svg_output/slide_{number:02}.svg", svg).error
+            sandbox.write_workspace_file(f"/ppt-workspace/projects/demo/svg_output/slide_{number:02}.svg", svg.encode())
         assert inspect_ppt_run(Path(directory), sandbox=sandbox) == (False, 3)
         host_exec = mocker.patch("apps.opspilot.services.ppt_master_runtime.subprocess.run", side_effect=AssertionError("host exporter used"))
         execution = mocker.spy(sandbox, "execute_command")
@@ -639,47 +476,3 @@ def test_generated_html_download_uses_web_layout_or_preserves_authored_page(mock
         assert page.select_one("article").find(string="打开服务页。")
     else:
         assert page.select_one(".table-scroll table td").text == "确认排期"
-
-
-@pytest.mark.asyncio
-async def test_attachment_only_step_ends_after_current_successful_tool_call():
-    from langchain.agents import create_agent
-    from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
-    from langchain_core.messages import AIMessage, HumanMessage
-    from langchain_core.tools import tool
-
-    from apps.opspilot.metis.llm.middleware.tool_runtime import AttachmentStepFinishMiddleware
-
-    @tool
-    def generate_attachment_file() -> dict:
-        """Publish the completed file."""
-        return {"filename": "report.html", "file_url": "/download", "attachment_asset_id": 5}
-
-    class Model(FakeMessagesListChatModel):
-        def bind_tools(self, tools, **kwargs):
-            return self
-
-    finish = AttachmentStepFinishMiddleware()
-    finish.enabled = True
-    model = Model(
-        responses=[
-            AIMessage(content="", tool_calls=[{"name": "generate_attachment_file", "args": {}, "id": "new"}]),
-            AIMessage(content="多余的模型调用"),
-        ]
-    )
-    agent = create_agent(model=model, tools=[generate_attachment_file], middleware=[finish])
-    result = await agent.ainvoke({"messages": [HumanMessage(content="生成 HTML 报告")]})
-    assert result["messages"][-2].name == "generate_attachment_file"
-    assert result["messages"][-1].content == "文件已生成，可以下载。"
-    assert model.i == 1
-
-    # 下一步保留生成记录，也必须能继续执行模型；重复/失败的回执不能宣告完成。
-    published = result["messages"][-2]
-    assert finish.before_model({"messages": [published, HumanMessage(content="下一步")]}, None) is None
-    for receipt in (
-        ToolMessage(name="generate_attachment_file", content='{"skipped":true}', tool_call_id="duplicate"),
-        ToolMessage(name="generate_attachment_file", content='{"filename":"x","file_url":"/x"}', status="error", tool_call_id="failed"),
-    ):
-        assert finish.before_model({"messages": [receipt]}, None) is None
-    finish.enabled = False
-    assert finish.before_model({"messages": [published]}, None) is None

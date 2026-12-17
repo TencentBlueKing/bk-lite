@@ -3,6 +3,7 @@
 The historical PythonSandbox name is retained for callers. Code runs with the
 Server's OS identity; file API bounds do not constrain Python or shell execution.
 """
+
 from __future__ import annotations
 
 import json
@@ -15,7 +16,15 @@ import sys
 import tempfile
 import threading
 import uuid
+from dataclasses import dataclass
 from pathlib import Path
+
+
+@dataclass
+class ExecuteResponse:
+    output: str
+    exit_code: int
+    truncated: bool = False
 
 
 class SandboxUnavailable(RuntimeError):
@@ -42,9 +51,9 @@ def resolve_posix_shell() -> str | None:
     if os.name != "nt":
         return None
     for candidate in _WINDOWS_SH_CANDIDATES:
-        path = Path(os.path.expandvars(candidate))
-        if path.is_file():
-            return str(path)
+        path = os.path.expandvars(candidate)
+        if os.path.isfile(path):
+            return path
     return None
 
 
@@ -178,13 +187,13 @@ class PythonSandbox:
             except ProcessLookupError:
                 return  # Already exited and has no surviving process group.
         elif process.poll() is None:  # pragma: no cover - Windows deployment
-            subprocess.run(["taskkill", "/PID", str(process.pid), "/T", "/F"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
+            subprocess.run(
+                ["taskkill", "/PID", str(process.pid), "/T", "/F"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10, check=False
+            )
             if process.poll() is None:
                 process.kill()
 
     def _run(self, args, *, timeout, env=None):
-        from deepagents.backends.protocol import ExecuteResponse
-
         if timeout <= 0:
             raise ValueError("timeout must be positive")
         with self._execution_lock:
@@ -271,8 +280,6 @@ class PythonSandbox:
             script.unlink(missing_ok=True)
 
     def execute_command(self, command: str, *, timeout: int = 120, env: dict[str, str] | None = None):
-        from deepagents.backends.protocol import ExecuteResponse
-
         if not isinstance(command, str) or not command.strip():
             return ExecuteResponse(output="命令不能为空", exit_code=1, truncated=False)
         shell = resolve_posix_shell()

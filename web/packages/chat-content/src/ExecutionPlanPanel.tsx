@@ -105,7 +105,7 @@ export default function ExecutionPlanPanel<T extends { id: string }>({
     summary = t('chat.plannedStep.summaryDone', '已完成 {count} 步', { count: done });
   }
 
-  const title = t('chat.plannedStep.planTitle', '执行计划');
+  const title = t('chat.plannedStep.planTitle', '执行过程');
   if (!hasDetails) {
     return <div data-chat-execution-plan className="my-1.5 py-1 text-xs text-[var(--color-text-2)]">{title} · {summary}</div>;
   }

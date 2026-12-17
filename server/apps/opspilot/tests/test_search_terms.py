@@ -6,7 +6,6 @@ import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from apps.core.utils.loader import LanguageLoader
-from apps.opspilot.metis.llm.middleware.tool_runtime import repeated_or_search_denial, terminal_success_denial
 from apps.opspilot.metis.llm.tools.search_terms import (
     accepted_model_keyword,
     build_search_terms,
@@ -14,6 +13,7 @@ from apps.opspilot.metis.llm.tools.search_terms import (
     user_message_from_config,
     user_question_for_search,
 )
+from apps.opspilot.services.tool_policies.tool_runtime import repeated_or_search_denial, terminal_success_denial
 from apps.opspilot.services.workflow_attachment_service import MINIO_CONNECTION_FAILURE_MESSAGE
 
 
@@ -342,11 +342,10 @@ def test_non_empty_success_can_query_again_with_different_args():
     ],
 )
 def test_empty_inventory_only_blocks_new_filters_within_the_same_source_and_page(monkeypatch, first, second, allowed):
-    from langchain.agents import create_agent
     from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
 
-    from apps.opspilot.metis.llm.middleware.tool_runtime import ToolVisibilityMiddleware
     from apps.opspilot.metis.llm.tools.job_mgmt import tools
+    from apps.opspilot.tests.pi_business import ScriptedTools
 
     class InventoryModel(FakeMessagesListChatModel):
         def bind_tools(self, tools, **kwargs):
@@ -364,10 +363,10 @@ def test_empty_inventory_only_blocks_new_filters_within_the_same_source_and_page
     calls = [
         AIMessage(content="", tool_calls=[{"name": inventory.name, "id": str(index), "args": args}]) for index, args in enumerate((first, second))
     ]
-    agent = create_agent(
+    agent = ScriptedTools(
         InventoryModel(responses=[*calls, AIMessage(content="完成")]),
         tools=[inventory],
-        middleware=[ToolVisibilityMiddleware(business_tools=[inventory], active_tools=[inventory])],
+        middleware=[],
     )
     state = agent.invoke({"messages": [HumanMessage(content="列出可用目标")]})
     actual = [message for message in state["messages"] if isinstance(message, ToolMessage)][-1]
