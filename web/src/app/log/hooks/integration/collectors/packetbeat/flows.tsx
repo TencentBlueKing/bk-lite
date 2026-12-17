@@ -16,7 +16,6 @@ const parseValueWithUnit = (
 };
 
 const DEFAULT_HTTP_PORTS = [80, 8080, 8000, 5000, 8002];
-const DEFAULT_DEVICE = 'any';
 const DEFAULT_FLOWS_PERIOD = 10;
 const DEFAULT_FLOWS_TIMEOUT = 30;
 
@@ -60,7 +59,7 @@ export const usePacketbeatConfig = () => {
             }-${uuidv4()}`
           },
           defaultForm: {
-            device: DEFAULT_DEVICE,
+            device: '',
             enable_http: true,
             enable_tcp_udp: true,
             ports: DEFAULT_HTTP_PORTS,
@@ -81,7 +80,7 @@ export const usePacketbeatConfig = () => {
               configs: [
                 {
                   ...row,
-                  device: row.device || DEFAULT_DEVICE,
+                  device: (row.device || '').trim(),
                   enable_http: row.enable_http ?? true,
                   enable_tcp_udp: row.enable_tcp_udp ?? true,
                   ports,
@@ -111,11 +110,11 @@ export const usePacketbeatConfig = () => {
             const hasFlowsConfig = Boolean(content['packetbeat.flows']);
             return {
               device:
-                formData?.child?.env_config?.PACKETBEAT_DEVICE_INPUT ||
-                formData?.child?.env_config?.PACKETBEAT_DEVICE ||
-                formData?.base?.env_config?.PACKETBEAT_DEVICE_INPUT ||
-                formData?.base?.env_config?.PACKETBEAT_DEVICE ||
-                DEFAULT_DEVICE,
+                formData?.child?.env_config?.PACKETBEAT_DEVICE_INPUT ??
+                formData?.child?.env_config?.PACKETBEAT_DEVICE ??
+                formData?.base?.env_config?.PACKETBEAT_DEVICE_INPUT ??
+                formData?.base?.env_config?.PACKETBEAT_DEVICE ??
+                '',
               enable_http: hasHttpConfig || !content['packetbeat.protocols'],
               enable_tcp_udp: hasFlowsConfig || !content['packetbeat.protocols'],
               ports: httpConfig?.ports || DEFAULT_HTTP_PORTS,
@@ -135,16 +134,17 @@ export const usePacketbeatConfig = () => {
               throw new Error('网络流量采集至少开启 HTTP 或 TCP/UDP');
             }
             const ports = normalizePorts(formData.ports);
+            const device = (formData.device || '').trim();
             return {
               child: {
                 ...originalChild,
                 env_config: {
                   ...(originalChild.env_config || {}),
-                  PACKETBEAT_DEVICE_INPUT: formData.device || DEFAULT_DEVICE,
-                  PACKETBEAT_DEVICE: formData.device || DEFAULT_DEVICE
+                  PACKETBEAT_DEVICE_INPUT: device,
+                  PACKETBEAT_DEVICE: device
                 },
                 content: {
-                  device: formData.device || DEFAULT_DEVICE,
+                  device,
                   enable_http: formData.enable_http ?? true,
                   enable_tcp_udp: formData.enable_tcp_udp ?? true,
                   ports,
