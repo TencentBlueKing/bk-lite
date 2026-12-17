@@ -22,7 +22,7 @@ from apps.job_mgmt.services.script_normalize import normalize_script_line_ending
 from apps.job_mgmt.services.script_params_service import ScriptParamsService
 from apps.job_mgmt.services.source_distribution_plan import SourceFileError, plan_sources
 from apps.job_mgmt.services.target_vault import uses_vault_targets
-from apps.job_mgmt.services.template_revision import display_revision_label, execution_playbook_label
+from apps.job_mgmt.services.template_revision import TemplateRevisionService, display_revision_label, execution_playbook_label
 from apps.job_mgmt.utils.team_authz import is_team_authorized, normalize_team
 
 # 快速执行 / 文件分发的默认超时（秒），与序列化器 / 历史行为保持一致
@@ -317,13 +317,18 @@ class ExecutionService:
 
         if playbook is not None:
             # Playbook 模式：params 存为 JSON 字符串，保留完整 key-value 关系
+            if playbook.file:
+                TemplateRevisionService.ensure_playbook_history(playbook)
+            stored_label = execution_playbook_label(playbook, data.get("playbook_version"))
+            if stored_label is None:
+                raise ExecutionAuthorizationError("指定的 Playbook 版本不存在", status_code=400)
             params = json.dumps(ScriptParamsService.params_to_dict(resolved_params), ensure_ascii=False)
             execution = JobExecution.objects.create(
                 name=name,
                 job_type=JobType.PLAYBOOK,
                 status=ExecutionStatus.PENDING,
                 playbook=playbook,
-                playbook_version=execution_playbook_label(playbook, data.get("playbook_version")),
+                playbook_version=stored_label,
                 params=params,
                 timeout=timeout,
                 total_count=len(target_list),

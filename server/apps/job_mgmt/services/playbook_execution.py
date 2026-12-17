@@ -6,7 +6,6 @@ from django.utils import timezone
 
 from apps.core.logger import job_logger as logger
 from apps.job_mgmt.constants import CredentialSource, ExecutionStatus
-from apps.job_mgmt.models.playbook import PLAYBOOK_BUCKET
 from apps.job_mgmt.services.execution_base_service import ExecutionTaskBaseService, call_target_executor
 from apps.job_mgmt.services.template_revision import resolve_playbook_archive
 from apps.job_mgmt.utils.playbook_archive import enforce_archive_limits
@@ -84,7 +83,9 @@ class PlaybookExecution(ExecutionTaskBaseService):
         """
         task_name = "execute_playbook_via_ansible"
         playbook = execution.playbook
-        package = resolve_playbook_archive(playbook, execution.playbook_version) or playbook
+        package = resolve_playbook_archive(playbook, execution.playbook_version)
+        if package is None:
+            raise ValueError("执行时的 Playbook 版本快照不存在")
         nats_file_key = None
 
         # 获取目标 Target 对象
@@ -115,7 +116,6 @@ class PlaybookExecution(ExecutionTaskBaseService):
         if archive:
             archive_name = archive.name.split("/")[-1]
             nats_file_key = f"job-playbooks/{execution.id}/{archive_name}"
-            logger.info(f"[{task_name}] 中转 Playbook ZIP: MinIO({PLAYBOOK_BUCKET}/{archive.name}) -> NATS OS({nats_file_key})")
             try:
                 # 先固定资源边界并预留超时清理，再执行外部上传。这样 worker 在上传后
                 # 任一点硬退出，Beat 都能按持久化意图完成幂等清理。

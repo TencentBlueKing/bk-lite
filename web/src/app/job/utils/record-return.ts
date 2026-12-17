@@ -9,6 +9,7 @@ export const RECORD_ENTRY = {
   home: 'home',
   scriptLibrary: 'script-library',
   playbookLibrary: 'playbook-library',
+  cronTask: 'cron-task',
 } as const;
 
 export type RecordEntry = (typeof RECORD_ENTRY)[keyof typeof RECORD_ENTRY];
@@ -16,7 +17,7 @@ export type RecordEntry = (typeof RECORD_ENTRY)[keyof typeof RECORD_ENTRY];
 export const QUICK_EXEC_RETURN_KEY = 'job.quick-exec.return';
 export const FILE_DIST_RETURN_KEY = 'job.file-dist.return';
 
-const ENTRY_PATH: Record<RecordEntry, string> = {
+const ENTRY_PATH: Record<Exclude<RecordEntry, 'cron-task'>, string> = {
   'quick-exec': '/job/execution/quick-exec?restore=1',
   'file-dist': '/job/execution/file-dist?restore=1',
   home: '/job/home',
@@ -24,8 +25,10 @@ const ENTRY_PATH: Record<RecordEntry, string> = {
   'playbook-library': '/job/template/playbook-library',
 };
 
+const ENTRY_VALUES = new Set<string>(Object.values(RECORD_ENTRY));
+
 export function isRecordEntry(value: string | null | undefined): value is RecordEntry {
-  return !!value && Object.prototype.hasOwnProperty.call(ENTRY_PATH, value);
+  return !!value && ENTRY_VALUES.has(value);
 }
 
 /** 从模版库进来的执行，返回模版库；其余从快速执行页提交的，返回快速执行。 */
@@ -52,9 +55,30 @@ export function recordDetailHref(
   return `/job/execution/job-record?${params.toString()}`;
 }
 
-/** 没有入口标记时回到作业记录列表（可带定时任务筛选）。 */
-export function recordBackHref(entry: string | null | undefined, listHref: string): string {
-  if (isRecordEntry(entry)) {
+export function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+export function readStoredDraft<T>(raw: string | null, accept: (value: unknown) => value is T): T | null {
+  if (!raw) return null;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return accept(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+/** 定时任务入口回到该任务的执行记录；其余入口回到对应页面。没有标记时回到作业记录列表。 */
+export function recordBackHref(
+  entry: string | null | undefined,
+  listHref: string,
+  scheduledTaskId?: string | null,
+): string {
+  if (entry === RECORD_ENTRY.cronTask && scheduledTaskId) {
+    return `/job/execution/cron-task?records=${encodeURIComponent(scheduledTaskId)}`;
+  }
+  if (isRecordEntry(entry) && entry !== RECORD_ENTRY.cronTask) {
     return ENTRY_PATH[entry];
   }
   return listHref;

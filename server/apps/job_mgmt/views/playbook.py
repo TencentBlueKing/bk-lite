@@ -96,7 +96,13 @@ class PlaybookViewSet(OrganizationBatchMixin, AuthViewSet):
             return response
         playbook = self.get_object()
         package = resolve_playbook_archive(playbook, label)
-        if package is None or package is playbook:
+        if package is None:
+            response.data["readme"] = ""
+            response.data["file_list"] = []
+            response.data["params"] = []
+            response.data["revision_missing"] = True
+            return response
+        if package is playbook:
             return response
         response.data["readme"] = package.readme
         response.data["file_list"] = package.file_list

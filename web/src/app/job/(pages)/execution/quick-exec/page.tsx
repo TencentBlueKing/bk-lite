@@ -34,6 +34,8 @@ import {
 } from '@/app/job/utils/execution-record';
 import {
   QUICK_EXEC_RETURN_KEY,
+  isPlainRecord,
+  readStoredDraft,
   recordDetailHref,
   submitEntry,
 } from '@/app/job/utils/record-return';
@@ -75,6 +77,10 @@ interface QuickExecReplayDraft {
   params?: ExecutionParams;
   scriptType?: ScriptLang;
   scriptContent?: string;
+}
+
+function isQuickExecDraft(value: unknown): value is QuickExecReplayDraft {
+  return isPlainRecord(value);
 }
 
 const QuickExecPage = () => {
@@ -231,7 +237,10 @@ const QuickExecPage = () => {
         window.sessionStorage.removeItem(QUICK_EXEC_RETURN_KEY);
         if (returnDraftRaw) {
           try {
-            await applyReplayDraft(JSON.parse(returnDraftRaw) as QuickExecReplayDraft, scripts, playbooks);
+            const returnDraft = readStoredDraft(returnDraftRaw, isQuickExecDraft);
+            if (returnDraft) {
+              await applyReplayDraft(returnDraft, scripts, playbooks);
+            }
             return;
           } catch {
             // ignore broken return payload
@@ -242,8 +251,10 @@ const QuickExecPage = () => {
       if (replayDraftRaw) {
         window.sessionStorage.removeItem(QUICK_EXEC_REPLAY_STORAGE_KEY);
         try {
-          const replayDraft = JSON.parse(replayDraftRaw) as QuickExecReplayDraft;
-          await applyReplayDraft(replayDraft, scripts, playbooks);
+          const replayDraft = readStoredDraft(replayDraftRaw, isQuickExecDraft);
+          if (replayDraft) {
+            await applyReplayDraft(replayDraft, scripts, playbooks);
+          }
           return;
         } catch {
           // ignore broken draft payload

@@ -71,28 +71,30 @@ def _stored_revision_label(instance) -> str:
     return label or ""
 
 
-def execution_playbook_label(playbook, requested: str | None) -> str:
-    """新执行要记下的版本号。调用方点名的历史版本存在时沿用，否则记当前版本。"""
+def execution_playbook_label(playbook, requested: str | None) -> str | None:
+    """新执行要记下的版本号。点名的历史版本必须已有快照，否则返回 None。"""
     current = display_revision_label(playbook)
     label = (requested or "").strip()
-    if not label:
+    if not label or label == current:
         return current
-    if label == current or PlaybookRevision.objects.filter(playbook_id=playbook.pk, label=label).exists():
+    if PlaybookRevision.objects.filter(playbook_id=playbook.pk, label=label).exists():
         return label
-    return current
+    return None
 
 
 def resolve_playbook_archive(playbook, label: str | None):
-    """按执行时记下的版本号取压缩包。对不上历史快照时用当前包。"""
+    """按执行时的版本号取快照包。历史版本没有快照时返回 None，不用升级后的当前包顶上。"""
     if playbook is None:
         return None
     stored = (label or "").strip()
-    if not stored or stored == display_revision_label(playbook):
+    if not stored:
         return playbook
     revision = PlaybookRevision.objects.filter(playbook_id=playbook.pk, label=stored).first()
-    if revision is None or not revision.file:
+    if revision is not None and revision.file:
+        return revision
+    if stored == display_revision_label(playbook):
         return playbook
-    return revision
+    return None
 
 
 def version_label(when, existing_labels) -> str:

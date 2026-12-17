@@ -26,9 +26,11 @@ import { createDefaultExecutionName } from '@/app/job/utils/execution-name';
 import { previewPath, sourceOverlap, sourceReplay } from '@/app/job/utils/source-distribution';
 import {
   FILE_DIST_RETURN_KEY,
-  keepFileDistUploads,
-  recordDetailHref,
   RECORD_ENTRY,
+  isPlainRecord,
+  keepFileDistUploads,
+  readStoredDraft,
+  recordDetailHref,
   takeFileDistUploads,
 } from '@/app/job/utils/record-return';
 import Permission from '@/components/permission';
@@ -53,6 +55,8 @@ const extractExecutionId = (response: any): number | undefined => {
 const { Dragger } = Upload;
 const FILE_DIST_REPLAY_STORAGE_KEY = 'job.file-dist.replay';
 
+type FileSource = 'upload' | 'target';
+
 interface FileDistReplayDraft {
   jobName?: string;
   timeout?: string;
@@ -61,9 +65,16 @@ interface FileDistReplayDraft {
   targetPath?: string;
   overwriteStrategy?: string;
   files?: JobRecordFile[];
+  fileSource?: FileSource;
+  sourceHosts?: HostItem[];
+  sourceOrigin?: TargetSourceType | null;
+  grouped?: boolean;
+  sourceFilePath?: string;
 }
 
-type FileSource = 'upload' | 'target';
+function isFileDistDraft(value: unknown): value is FileDistReplayDraft {
+  return isPlainRecord(value);
+}
 
 const FileDistPage = () => {
   const { t } = useTranslation();
@@ -106,13 +117,10 @@ const FileDistPage = () => {
       window.sessionStorage.removeItem(FILE_DIST_RETURN_KEY);
       if (returnDraftRaw) {
         try {
-          const returnDraft = JSON.parse(returnDraftRaw) as FileDistReplayDraft & {
-            fileSource?: FileSource;
-            sourceHosts?: HostItem[];
-            sourceOrigin?: TargetSourceType | null;
-            grouped?: boolean;
-            sourceFilePath?: string;
-          };
+          const returnDraft = readStoredDraft(returnDraftRaw, isFileDistDraft);
+          if (!returnDraft) {
+            return;
+          }
           const hosts = returnDraft.selectedHosts || [];
           setTargetSource(returnDraft.targetSource || 'target_manager');
           setSelectedHostKeys(hosts.map((host) => host.key));
@@ -146,7 +154,10 @@ const FileDistPage = () => {
     window.sessionStorage.removeItem(FILE_DIST_REPLAY_STORAGE_KEY);
 
     try {
-      const replayDraft = JSON.parse(replayDraftRaw) as FileDistReplayDraft;
+      const replayDraft = readStoredDraft(replayDraftRaw, isFileDistDraft);
+      if (!replayDraft) {
+        return;
+      }
       const hosts = replayDraft.selectedHosts || [];
       setTargetSource(replayDraft.targetSource || 'target_manager');
       setSelectedHostKeys(hosts.map((host) => host.key));

@@ -14,8 +14,9 @@ import pytest
 from django.utils import timezone
 
 from apps.job_mgmt.constants import CredentialSource, ExecutionStatus, JobType, OSType, TargetSource, TriggerSource
-from apps.job_mgmt.models import DistributionFile, JobExecution, Playbook, Script, Target
+from apps.job_mgmt.models import DistributionFile, JobExecution, Playbook, PlaybookRevision, Script, Target
 from apps.job_mgmt.services.execution_service import ExecutionAuthorizationError, ExecutionDispatchError, ExecutionService
+from apps.job_mgmt.services.template_revision import resolve_playbook_archive
 
 
 def _make_target(team, **kwargs):
@@ -422,6 +423,65 @@ class TestCreateReExecution:
             execution = ExecutionService.create_re_execution(original=original, username="bob", authorized_team_ids={1})
         # bat 保留 CRLF
         assert "\r" in execution.script_content
+
+    def test_playbook_re_execution_keeps_recorded_version(self):
+        playbook = Playbook.objects.create(name="p", version="v1.0.0", team=[1])
+        Playbook.objects.filter(pk=playbook.pk).update(updated_at=datetime(2026, 12, 1, 2, 0, tzinfo=timezone.utc))
+        playbook.refresh_from_db()
+        original = self._make_original(
+            job_type=JobType.PLAYBOOK,
+            playbook=playbook,
+            script_content="",
+            playbook_version="v2026.10.09",
+            target_source=TargetSource.NODE_MGMT,
+        )
+        with patch(DISPATCH_PATH, return_value="celery-1"):
+            execution = ExecutionService.create_re_execution(original=original, username="bob", authorized_team_ids={1})
+        assert execution.playbook_id == playbook.id
+        assert execution.playbook_version == "v2026.10.09"
+
+    def test_quick_execute_keeps_named_historical_playbook_version(self):
+        playbook = Playbook.objects.create(name="p", version="v1.0.0", team=[1])
+        Playbook.objects.filter(pk=playbook.pk).update(updated_at=datetime(2026, 12, 1, 2, 0, tzinfo=timezone.utc))
+        PlaybookRevision.objects.create(playbook=playbook, label="v2026.10.09", name="p", content_hash="abc")
+        with patch(DISPATCH_PATH, return_value="celery-1"):
+            execution = ExecutionService.create_quick_execution(
+                data={
+                    "name": "pb",
+                    "target_source": TargetSource.NODE_MGMT,
+                    "target_list": [{"node_id": "n1"}],
+                    "playbook_id": playbook.id,
+                    "playbook_version": "v2026.10.09",
+                    "params": [],
+                },
+                team=[1],
+                authorized_team_ids={1},
+                username="alice",
+                timeout_explicit=False,
+            )
+        assert execution.playbook_version == "v2026.10.09"
+        assert resolve_playbook_archive(playbook, "v-not-a-snapshot") is None
+
+    def test_unknown_playbook_version_is_rejected(self):
+        playbook = Playbook.objects.create(name="p", version="v1.0.0", team=[1])
+        with patch(DISPATCH_PATH) as dispatch:
+            with pytest.raises(ExecutionAuthorizationError) as exc:
+                ExecutionService.create_quick_execution(
+                    data={
+                        "name": "pb",
+                        "target_source": TargetSource.NODE_MGMT,
+                        "target_list": [{"node_id": "n1"}],
+                        "playbook_id": playbook.id,
+                        "playbook_version": "v-missing",
+                        "params": [],
+                    },
+                    team=[1],
+                    authorized_team_ids={1},
+                    username="alice",
+                    timeout_explicit=False,
+                )
+        assert exc.value.status_code == 400
+        dispatch.assert_not_called()
 
     def test_playbook_re_execution_without_playbook_raises_400(self):
         original = self._make_original(job_type=JobType.PLAYBOOK, playbook=None)

@@ -385,7 +385,7 @@ const JobRecordPage = () => {
   };
 
   const handleBack = () => {
-    router.push(recordBackHref(searchParams.get('from'), buildRecordPath()));
+    router.push(recordBackHref(searchParams.get('from'), buildRecordPath(), scopedTaskId));
   };
 
   const formatDuration = (duration: number | null | undefined): string => {
