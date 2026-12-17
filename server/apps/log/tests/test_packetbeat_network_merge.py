@@ -91,6 +91,15 @@ def test_packetbeat_parent_config_uses_device_template_default():
     assert 'packetbeat.interfaces.device: "${PACKETBEAT_DEVICE}"' in windows_config
 
 
+def test_packetbeat_windows_template_polls_default_route():
+    collectors = json.loads(COLLECTOR_FILE.read_text(encoding="utf-8"))
+    linux_config = next(item for item in collectors if item["id"] == "Packetbeat_linux")["default_config"]["nats"]
+    windows_config = next(item for item in collectors if item["id"] == "Packetbeat_windows")["default_config"]["nats"]
+
+    assert "packetbeat.interfaces.poll_default_route: 1m" in windows_config
+    assert "packetbeat.interfaces.poll_default_route" not in linux_config
+
+
 def test_packetbeat_parent_device_renders_from_child_global_env():
     from apps.node_mgmt.services.sidecar import Sidecar
 

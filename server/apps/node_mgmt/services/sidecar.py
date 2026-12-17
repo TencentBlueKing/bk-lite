@@ -1133,6 +1133,15 @@ class Sidecar:
         )
 
     @staticmethod
+    def default_packetbeat_device(operating_system: str) -> str:
+        """Windows 默认按默认路由选网卡。
+
+        写死索引 0 会落到 WAN Miniport，link type 是 Raw，Packetbeat 8.15 直接退出；
+        默认路由指向的是实际上外网的 Ethernet/Wi-Fi，换网卡、换插口也仍然成立。
+        """
+        return "default_route" if operating_system == "windows" else "any"
+
+    @staticmethod
     def get_variables(node_obj):
         """获取变量"""
         variables = Sidecar.get_cloud_region_envconfig(node_obj)
@@ -1144,7 +1153,7 @@ class Sidecar:
             "node__ip_filter": node_obj.ip.replace(".", "-").replace("*", "-").replace("*", ">"),
             "node__operating_system": node_obj.operating_system,
             "node__collector_configuration_directory": node_obj.collector_configuration_directory,
-            "PACKETBEAT_DEVICE": "0" if node_obj.operating_system == "windows" else "any",
+            "PACKETBEAT_DEVICE": Sidecar.default_packetbeat_device(node_obj.operating_system),
         }
         variables.update(node_dict)
         return variables

@@ -55,8 +55,13 @@ def test_format_configs_multiple_configs_per_node():
 # ----------------------- normalize_packetbeat_device (windows branches) -----------------------
 
 
-def test_normalize_packetbeat_device_windows_empty_defaults_to_zero():
-    assert Controller.normalize_packetbeat_device("", "windows") == "0"
+def test_normalize_packetbeat_device_windows_empty_defaults_to_default_route():
+    assert Controller.normalize_packetbeat_device("", "windows") == "default_route"
+
+
+def test_normalize_packetbeat_device_windows_keeps_explicit_index():
+    # 显式指定索引时仍尊重用户输入
+    assert Controller.normalize_packetbeat_device("0", "windows") == "0"
 
 
 def test_normalize_packetbeat_device_windows_keeps_multi_device():
