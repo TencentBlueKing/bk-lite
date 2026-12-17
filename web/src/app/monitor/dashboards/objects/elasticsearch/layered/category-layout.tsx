@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState, type Key, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type Key } from 'react';
 import { Tabs } from 'antd';
 import useMonitorApi from '@/app/monitor/api';
 import type { TimeValuesProps } from '@/app/monitor/types';
@@ -13,6 +13,7 @@ import type { EsTabId, EsView } from './assemble';
 import { FocusCard, KpiCard, RankCard, spanClass, TrendCard } from './board';
 import NodePair from './node-pair';
 import { proChromeClass } from '../../host/layered/focus-card';
+import { ProSection } from '../../host/layered/section-title';
 import hostLayered from '../../host/layered/layered.module.scss';
 
 const HEALTH_COLOR = {
@@ -37,15 +38,6 @@ function useContentWidth() {
     return () => observer.disconnect();
   }, []);
   return { ref, width };
-}
-
-function Section({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <section className="flex flex-col">
-      <h2 className="mb-3 flex h-7 items-center text-[14px] font-semibold text-[var(--color-text-1)]">{title}</h2>
-      {children}
-    </section>
-  );
 }
 
 function RetryBanner({ count, onRetry }: { count: number; onRetry: () => void }) {
@@ -188,7 +180,7 @@ export default function ElasticsearchCategoryLayout({
           <RetryBanner count={errorCount} onRetry={retry} />
           {activeTab === 'overview' ? (
             <>
-              <Section title="健康概览">
+              <ProSection title="健康概览">
                 <div className="grid grid-cols-12 gap-4">
                   {view.kpis.slice(0, 4).map((card) => (
                     <div key={card.id} className={spanClass('quarter', width)}>
@@ -196,13 +188,13 @@ export default function ElasticsearchCategoryLayout({
                     </div>
                   ))}
                 </div>
-              </Section>
-              <Section title="事件">
+              </ProSection>
+              <ProSection title="事件">
                 <div className="h-[72px] [&_[data-events-rail]]:h-full [&_[data-events-rail]]:min-h-[72px]" data-es-card="events">
                   <EventsRail events={events} loading={eventsLoading} onFocusAlert={() => openAlerts()} />
                 </div>
-              </Section>
-              <Section title="最紧节点">
+              </ProSection>
+              <ProSection title="最紧节点">
                 <div className="grid grid-cols-12 gap-4">
                   {view.kpis.slice(4).map((card) => (
                     <div key={card.id} className={spanClass('quarter', width)}>
@@ -210,24 +202,24 @@ export default function ElasticsearchCategoryLayout({
                     </div>
                   ))}
                 </div>
-              </Section>
-              <Section title="重点关注">
+              </ProSection>
+              <ProSection title="重点关注">
                 <div className={`${proChromeClass.shortcutGrid} ${hostLayered.shortcutGrid3}`}>
                   {view.focuses.map((card) => (
                     <FocusCard key={card.id} card={card} onOpen={jump} onRetry={retry} />
                   ))}
                 </div>
-              </Section>
-              <Section title="连接">
+              </ProSection>
+              <ProSection title="连接">
                 <div className="grid grid-cols-12 gap-4">
                   <div className={spanClass('half', width)} data-es-width="1/2"><TrendCard card={view.httpOpen} onRetry={retry} /></div>
                   <div className={spanClass('half', width)} data-es-width="1/2"><TrendCard card={view.httpRate} onRetry={retry} /></div>
                 </div>
-              </Section>
+              </ProSection>
             </>
           ) : (
             view.pairs[activeTab].map((pair) => (
-              <Section key={pair.id} title={pair.section}>
+              <ProSection key={pair.id} title={pair.section}>
                 {pair.trend.legend === 'node' ? (
                   <NodePair trend={pair.trend} rank={pair.rank} onRetry={retry} width={width} />
                 ) : (
@@ -240,7 +232,7 @@ export default function ElasticsearchCategoryLayout({
                     </div>
                   </div>
                 )}
-              </Section>
+              </ProSection>
             ))
           )}
         </div>

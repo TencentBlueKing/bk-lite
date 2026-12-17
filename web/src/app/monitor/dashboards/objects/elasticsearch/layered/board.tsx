@@ -91,9 +91,8 @@ export function KpiCard({
       data-es-card-state={card.status}
     >
       <div className="flex h-5 min-w-0 items-center gap-1">
-        <span className="truncate text-[14px] font-semibold leading-5 text-[var(--color-text-1)]">{card.title}</span>
+        <span className={`truncate ${proChromeClass.kpiLabel}`}>{card.title}</span>
         <EsHintIcon title={card.hint.title} body={card.hint.body} kind={`es-${card.id}`} />
-        {card.unit ? <span className="ml-auto shrink-0 text-[12px] text-[var(--color-text-3)]">{card.unit}</span> : null}
       </div>
       <CardState status={card.status} emptyText={card.emptyText} onRetry={onRetry} />
       {card.status === 'value' ? (
@@ -102,19 +101,26 @@ export function KpiCard({
           className="mt-1 min-w-0 border-0 bg-transparent p-0 text-left"
           onClick={card.opensAlerts ? onOpenAlerts : undefined}
         >
-          <div
-            className="truncate text-[24px] font-semibold leading-8 tabular-nums text-[var(--color-text-1)]"
-            style={card.tone ? { color: TONE_COLOR[card.tone] } : undefined}
-            data-es-kpi-value={card.value}
-          >
-            {card.dot ? (
-              <span
-                aria-hidden
-                className="mr-2 inline-block h-2.5 w-2.5 rounded-full align-middle"
-                style={{ background: DOT_COLOR[card.dot] }}
-              />
+          <div className={proChromeClass.kpiValueRow}>
+            <div
+              className={proChromeClass.kpiValue}
+              style={card.tone ? { color: TONE_COLOR[card.tone] } : undefined}
+              data-es-kpi-value={card.value}
+            >
+              {card.dot ? (
+                <span
+                  aria-hidden
+                  className="mr-2 inline-block h-2.5 w-2.5 rounded-full align-middle"
+                  style={{ background: DOT_COLOR[card.dot] }}
+                />
+              ) : null}
+              {card.value}
+            </div>
+            {card.unit ? (
+              <span className="shrink-0 text-[12px] leading-4 text-[var(--color-text-3)]" data-es-kpi-unit={card.unit}>
+                {card.unit}
+              </span>
             ) : null}
-            {card.value}
           </div>
           {card.note ? (
             <div className="truncate text-[12px] leading-4 text-[var(--color-text-3)]" data-es-kpi-note="">
@@ -138,36 +144,66 @@ export function FocusCard({
 }) {
   return (
     <ProFocusCard className="min-h-[168px]">
-      <div className={proChromeClass.shortcutCopy} data-es-card={card.id} data-es-card-state={card.status}>
-        <div className="flex min-w-0 items-center gap-1">
-          <span className="truncate text-[14px] font-semibold text-[var(--color-text-1)]">{card.title}</span>
+      <div
+        className={`${proChromeClass.shortcutCopy} overflow-hidden`}
+        style={{ flex: '0 0 42%', width: '42%', maxWidth: '42%' }}
+        data-es-card={card.id}
+        data-es-card-state={card.status}
+      >
+        <div className="flex min-w-0 items-center gap-1 text-[12px] leading-4 text-[var(--color-text-3)]">
+          <span className="truncate">{card.title}</span>
           <EsHintIcon title={card.hint.title} body={card.hint.body} kind={`es-${card.id}`} />
+          {card.id === 'pressure' ? (
+            <span className="shrink-0 text-[11px] font-normal text-[var(--color-text-4)]" data-es-focus-unit="">(%)</span>
+          ) : null}
         </div>
         {card.status === 'value' ? (
           <>
-            {card.primary ? (
-              <div
-                className={proChromeClass.shortcutValue}
-                style={card.tone ? { color: TONE_COLOR[card.tone] } : undefined}
-                data-es-focus-primary=""
-              >
-                <span className="whitespace-nowrap">{card.primary}</span>
-                {card.node ? <span className="whitespace-nowrap" data-es-focus-node={card.node}> {card.node}</span> : null}
-              </div>
-            ) : null}
-            {card.readings.map((reading) => (
-              <div
-                key={reading.text}
-                className={card.primary ? 'text-[13px] font-semibold leading-5 text-[var(--color-text-1)]' : proChromeClass.shortcutValue}
-                data-es-focus-reading=""
-              >
-                <span className="whitespace-nowrap">{reading.text}</span>
-                {reading.node ? <span className="whitespace-nowrap" data-es-focus-node={reading.node}> {reading.node}</span> : null}
-              </div>
-            ))}
+            {card.id === 'blocked' ? (
+              card.readings.map((reading) => (
+                <div
+                  key={reading.text}
+                  className="flex min-w-0 max-w-full flex-wrap items-baseline gap-x-1 text-[13px] font-semibold leading-5 text-[var(--color-text-1)]"
+                  data-es-focus-reading=""
+                >
+                  <span className="whitespace-nowrap">{reading.text}</span>
+                  {reading.node ? (
+                    <span className="max-w-full whitespace-nowrap" data-es-focus-node={reading.node}>{reading.node}</span>
+                  ) : null}
+                </div>
+              ))
+            ) : (
+              <>
+                <div
+                  className={`${proChromeClass.shortcutMain} min-h-5 max-w-full whitespace-nowrap`}
+                  data-es-focus-node={card.node || ''}
+                >
+                  {card.node || '\u00a0'}
+                </div>
+                {card.primary ? (
+                  <div
+                    className={proChromeClass.shortcutValue}
+                    style={card.tone ? { color: TONE_COLOR[card.tone] } : undefined}
+                    data-es-focus-primary=""
+                  >
+                    <span className="whitespace-nowrap">{card.primary}</span>
+                  </div>
+                ) : null}
+                {card.readings.map((reading) => (
+                  <div
+                    key={reading.text}
+                    className={proChromeClass.shortcutSub}
+                    data-es-focus-reading=""
+                  >
+                    <span className="whitespace-nowrap">{reading.text}</span>
+                  </div>
+                ))}
+              </>
+            )}
             <button
               type="button"
               className={proChromeClass.jumpBtn}
+              style={{ marginTop: 'auto' }}
               data-es-jump={card.target}
               onClick={() => onOpen(card.target)}
             >
@@ -231,7 +267,6 @@ export function RankCard({
       <div className="flex h-5 min-w-0 items-center gap-1">
         <span className="truncate text-[14px] font-semibold text-[var(--color-text-1)]">{card.title}</span>
         <EsHintIcon title={card.hint.title} body={card.hint.body} kind={`es-${card.id}`} />
-        {card.unit ? <span className="ml-auto shrink-0 text-[12px] text-[var(--color-text-3)]">{card.unit}</span> : null}
       </div>
       <CardState status={card.status} emptyText={card.emptyText} onRetry={onRetry} />
       {card.status === 'value' ? (
@@ -272,8 +307,11 @@ export function RankCard({
                         style={{ width: barWidth(row, card), background: row.tone ? TONE_COLOR[row.tone] : undefined }}
                       />
                     </span>
-                    <span className={`w-12 text-right text-[12px] tabular-nums ${row.stale ? 'text-[var(--color-text-4)]' : 'text-[var(--color-text-1)]'}`}>
+                    <span className={`shrink-0 whitespace-nowrap text-right text-[12px] tabular-nums ${row.stale ? 'text-[var(--color-text-4)]' : 'text-[var(--color-text-1)]'}`} data-es-rank-value="">
                       {row.text}
+                      {!row.stale && card.unit ? (
+                        <span className="ml-0.5 text-[var(--color-text-3)]" data-es-rank-unit={card.unit}>{card.unit}</span>
+                      ) : null}
                     </span>
                   </button>
                 </div>

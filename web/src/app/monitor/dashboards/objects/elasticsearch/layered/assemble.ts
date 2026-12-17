@@ -548,12 +548,6 @@ const blankTrend = (
   legend: 'hidden'
 });
 
-const HEALTH_NOTE: Record<HealthCode, string> = {
-  1: '主分片和副本都已分配',
-  2: '主分片都已分配，仍有副本未分配',
-  3: '至少一块主分片没有分配'
-};
-
 const heapTone = (value: number): EsTone => {
   const band = heapBand(value);
   if (band === '充足') return 'success';
@@ -690,7 +684,7 @@ export const assembleElasticsearch = (bag: EsBag): EsView => {
       hint: ES_HINT.health,
       status: 'value',
       value: healthLabel(healthCode),
-      note: HEALTH_NOTE[healthCode],
+      note: '',
       dot: tone === 'unknown' ? undefined : tone,
       tone: healthCode === 1 ? 'success' : healthCode === 2 ? 'warning' : 'fail'
     });
@@ -1080,7 +1074,7 @@ export const assembleElasticsearch = (bag: EsBag): EsView => {
       action: '查看节点',
       target: 'jvm',
       tone: heapPick ? heapTone(heapPick.value) : undefined,
-      primary: status === 'value' ? (parts ? `${parts.text}${parts.unit}` : ES_MISSING) : '',
+      primary: status === 'value' ? (parts ? parts.text : ES_MISSING) : '',
       node: status === 'value' ? node : undefined,
       readings: [],
       series: line ? [line] : [],

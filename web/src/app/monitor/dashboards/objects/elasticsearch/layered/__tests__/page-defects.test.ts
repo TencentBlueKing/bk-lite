@@ -118,10 +118,12 @@ describe('Elasticsearch 专业盘告警时间范围与折行', () => {
     expect(layout).not.toContain('当前对象尚未恢复的告警。');
   });
 
-  it('请求排队的单位和节点名各自不拆行，节点名仍在数值旁边', () => {
+  it('请求排队的单位和节点名各自不拆行，节点名留在左栏', () => {
     const board = readFileSync(resolve(__dirname, '../board.tsx'), 'utf8');
     expect(board).toContain('<span className="whitespace-nowrap">{reading.text}</span>');
-    expect(board).toContain('<span className="whitespace-nowrap" data-es-focus-node={reading.node}> {reading.node}</span>');
+    expect(board).toContain('data-es-focus-node={reading.node}');
+    expect(board).toContain('flex-wrap');
+    expect(board).toContain("width: '42%'");
     expect(board).not.toContain('maxWidth: "none"');
   });
 
@@ -166,4 +168,53 @@ it('未分配分片和活跃主分片按整数展示', () => {
   expect(shards?.readings[0]?.text).toContain('活跃主分片 97');
   expect(shards?.readings[0]?.text).not.toContain('95.8');
   expect(shards?.readings[0]?.text).not.toContain('97.1');
+});
+
+describe('Elasticsearch 专业盘 V2.9 风格统一', () => {
+  it('分区标题改用主机 ProSection，KPI 单位跟在数值后', () => {
+    const layout = readFileSync(resolve(__dirname, '../category-layout.tsx'), 'utf8');
+    const board = readFileSync(resolve(__dirname, '../board.tsx'), 'utf8');
+    expect(layout).toContain("import { ProSection } from '../../host/layered/section-title'");
+    expect(layout).toContain('<ProSection title="健康概览">');
+    expect(layout).not.toContain('<h2 ');
+    expect(board).toContain('proChromeClass.kpiLabel');
+    expect(board).toContain('data-es-kpi-unit={card.unit}');
+    expect(board).not.toContain('ml-auto shrink-0 text-[12px] text-[var(--color-text-3)]">{card.unit}');
+  });
+
+  it('集群健康卡面不再放副文案，JVM 压力单位改到标题括号', () => {
+    const labels = { name: 'es-cluster' };
+    const node = { node_name: 'node_name-01' };
+    const view = assembleElasticsearch(bagOf({
+      instant: {
+        'val:health': { kind: 'ok', series: [instant(labels, 1)] },
+        'src:health': { kind: 'ok', series: [instant(labels, NOW)] },
+        'cap:health': { kind: 'ok', series: [instant(labels, NOW)] },
+        'val:heap': { kind: 'ok', series: [instant(node, 46.1)] },
+        'src:heap': { kind: 'ok', series: [instant(node, NOW)] },
+        'cap:heap': { kind: 'ok', series: [instant(node, NOW)] }
+      },
+      range: {
+        heapNodes: {
+          kind: 'ok',
+          series: [{ labels: node, points: [{ time: NOW - 60, value: 46.1 }, { time: NOW, value: 46.1 }] }]
+        }
+      }
+    }));
+    const health = view.kpis.find((card) => card.id === 'health');
+    expect(health?.value).toBe('绿色');
+    expect(health?.note).toBe('');
+    const pressure = view.focuses.find((card) => card.id === 'pressure');
+    expect(pressure?.primary).toBe('46.1');
+    expect(pressure?.primary).not.toContain('%');
+    const board = readFileSync(resolve(__dirname, '../board.tsx'), 'utf8');
+    expect(board).toContain('>(%)</span>');
+  });
+
+  it('排行单位跟在每一行数值后面，不放在标题右上角', () => {
+    const board = readFileSync(resolve(__dirname, '../board.tsx'), 'utf8');
+    expect(board).toContain('data-es-rank-unit={card.unit}');
+    const rankTitle = board.slice(board.indexOf('export function RankCard'), board.indexOf('export function TrendFrame'));
+    expect(rankTitle).not.toContain('ml-auto');
+  });
 });
