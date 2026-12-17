@@ -21,7 +21,7 @@ it('导入只有全局入口，操作使用有名称的图标按钮，展示业�
   expect(screen.getAllByText('最新发布版本').length).toBeGreaterThan(0);
   expect(screen.getAllByText('当前预览版本').length).toBeGreaterThan(0);
   expect(screen.getByText('V2 启用中').getAttribute('data-tone')).toBe('active');
-  expect(screen.getByRole('button',{name:'设计流程'})).toBeTruthy();
+  expect(screen.getByRole('button',{name:'编辑'})).toBeTruthy();
   expect(screen.getByRole('button',{name:'版本'}).className).not.toContain('text-[var(--color-text-2)]');
   expect(screen.getByRole('button',{name:'导出'}).querySelector('.anticon-download')).toBeNull();
   expect(screen.queryByRole('button',{name:'更多操作'})).toBeNull();
@@ -69,7 +69,7 @@ it('只读用户不显示新增、导入和设计操作', async () => {
   api.listWorkflows.mockResolvedValue({items:[{id:1,name:'只读流程',key:'read'}],can_add:false,can_edit:false,can_publish:false});
   render(<Page />);await screen.findByText('只读流程');
   expect(screen.queryByRole('button',{name:'导入'})).toBeNull();
-  expect(screen.queryByRole('button',{name:'设计流程'})).toBeNull();
+  expect(screen.queryByRole('button',{name:'编辑'})).toBeNull();
 });
 it('发布状态按当前启用版本分组，与关键词共同筛选并回到首页', async () => {
   api.listWorkflows.mockResolvedValue({items:[

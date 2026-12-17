@@ -19,8 +19,11 @@ import {
 import { getColumnKey, resolveColumnLayout, resolveSelectionColumnWidth } from './columnLayout';
 import { resolveTableScroll } from './tableScroll';
 
+type LockableColumn<T> = NonNullable<TableProps<T>['columns']>[number] & { lockWidth?: boolean };
+
 interface CustomTableProps<T>
-  extends Omit<TableProps<T>, 'bordered' | 'fieldSetting' | 'onSelectFields'> {
+  extends Omit<TableProps<T>, 'columns' | 'bordered' | 'fieldSetting' | 'onSelectFields'> {
+  columns?: LockableColumn<T>[];
   bordered?: boolean;
   size?: 'small' | 'middle' | 'large';
   fieldSetting?: {

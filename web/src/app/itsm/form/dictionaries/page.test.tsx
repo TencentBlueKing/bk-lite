@@ -23,6 +23,8 @@ it('弹窗管理字典项，编辑保留标识', async () => {
   fireEvent.click(await screen.findByRole('button', { name: '测试字典' }));
   const drawer = await screen.findByRole('dialog');
   fireEvent.click(within(drawer).getByRole('button',{name:/编\s*辑/}));
+  expect(within(drawer).getByRole('button',{name:'新增字典项'})).toBeTruthy();
+  expect(within(drawer).queryByRole('textbox',{name:'字典项名称'})).toBeNull();
   const input = screen.getByRole('textbox',{name:'字典项标识'}) as HTMLInputElement;
   expect(input.disabled).toBe(true);
   fireEvent.change(screen.getByRole('textbox',{name:'字典项名称'}),{target:{value:'乙'}});

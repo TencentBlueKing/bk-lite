@@ -75,9 +75,9 @@ it('列表不预加载网关目录，调试页仅加载一次所需目录', asyn
   await waitFor(() => expect(api.integrationCatalog).toHaveBeenCalledTimes(1));
 });
 
-it('配置在列表页的抽屉里打开，不离开当前页', async () => {
+it('编辑在列表页的抽屉里打开，不离开当前页', async () => {
   render(<Page />); await screen.findByText('查询工单');
-  fireEvent.click(screen.getByRole('button', { name: '配置' }));
+  fireEvent.click(screen.getByRole('button', { name: '编辑' }));
   expect(router.push).not.toHaveBeenCalled();
   expect((await screen.findByRole('textbox', { name: '集成名称' }) as HTMLInputElement).value).toBe('查询工单');
   expect(api.getIntegration).toHaveBeenCalledWith(1);

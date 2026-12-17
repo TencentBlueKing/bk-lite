@@ -4,7 +4,7 @@ import { Tooltip } from 'antd';
 /** 说明放在标签旁的问号里，避免灰字备注铺在控件下面。 */
 export function FieldTip({ tip, width }: { tip: string; width?: number }) {
   return <Tooltip title={<span className="whitespace-pre-line">{tip}</span>} styles={width ? { root: { maxWidth: width } } : undefined}>
-    <button type="button" aria-label={tip} className="ms-1 inline-flex cursor-help border-0 bg-transparent p-0 text-sm leading-none text-[var(--color-text-3)]" onClick={event => event.preventDefault()}>
+    <button type="button" aria-label={tip} className="ms-1 inline-flex items-center cursor-help border-0 bg-transparent p-0 text-sm leading-none text-[var(--color-text-3)]" onClick={event => event.preventDefault()}>
       <QuestionCircleOutlined />
     </button>
   </Tooltip>;
