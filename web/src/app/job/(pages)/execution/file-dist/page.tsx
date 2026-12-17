@@ -27,11 +27,11 @@ import { previewPath, sourceOverlap, sourceReplay } from '@/app/job/utils/source
 import {
   FILE_DIST_RETURN_KEY,
   RECORD_ENTRY,
-  isPlainRecord,
+  isNamedDraft,
   keepFileDistUploads,
-  readStoredDraft,
   recordDetailHref,
   takeFileDistUploads,
+  takeStoredDraft,
 } from '@/app/job/utils/record-return';
 import Permission from '@/components/permission';
 
@@ -73,7 +73,7 @@ interface FileDistReplayDraft {
 }
 
 function isFileDistDraft(value: unknown): value is FileDistReplayDraft {
-  return isPlainRecord(value);
+  return isNamedDraft(value);
 }
 
 const FileDistPage = () => {
@@ -113,14 +113,13 @@ const FileDistPage = () => {
     }
 
     if (searchParams.get('restore') === '1') {
-      const returnDraftRaw = window.sessionStorage.getItem(FILE_DIST_RETURN_KEY);
-      window.sessionStorage.removeItem(FILE_DIST_RETURN_KEY);
-      if (returnDraftRaw) {
+      const stored = takeStoredDraft(FILE_DIST_RETURN_KEY, isFileDistDraft);
+      if (stored.present) {
+        const returnDraft = stored.draft;
+        if (!returnDraft) {
+          return;
+        }
         try {
-          const returnDraft = readStoredDraft(returnDraftRaw, isFileDistDraft);
-          if (!returnDraft) {
-            return;
-          }
           const hosts = returnDraft.selectedHosts || [];
           setTargetSource(returnDraft.targetSource || 'target_manager');
           setSelectedHostKeys(hosts.map((host) => host.key));
@@ -146,18 +145,13 @@ const FileDistPage = () => {
       }
     }
 
-    const replayDraftRaw = window.sessionStorage.getItem(FILE_DIST_REPLAY_STORAGE_KEY);
-    if (!replayDraftRaw) {
+    const replay = takeStoredDraft(FILE_DIST_REPLAY_STORAGE_KEY, isFileDistDraft);
+    if (!replay.present || !replay.draft) {
       return;
     }
 
-    window.sessionStorage.removeItem(FILE_DIST_REPLAY_STORAGE_KEY);
-
     try {
-      const replayDraft = readStoredDraft(replayDraftRaw, isFileDistDraft);
-      if (!replayDraft) {
-        return;
-      }
+      const replayDraft = replay.draft;
       const hosts = replayDraft.selectedHosts || [];
       setTargetSource(replayDraft.targetSource || 'target_manager');
       setSelectedHostKeys(hosts.map((host) => host.key));

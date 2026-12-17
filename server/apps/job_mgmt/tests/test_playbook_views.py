@@ -5,10 +5,12 @@ create / upgrade 的归档解析逻辑在 serializers/playbook 的专项测试�
 
 import io
 import zipfile
+from datetime import datetime
 from unittest.mock import patch
 
 import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.utils import timezone
 
 from apps.job_mgmt.models import Playbook, PlaybookRevision
 from apps.job_mgmt.views import playbook as playbook_views
@@ -145,6 +147,26 @@ class TestPlaybookSimpleActions:
         assert resp.data["file_list"] == []
         assert resp.data["readme"] == ""
         assert resp.data["params"] == []
+
+    def test_retrieve_later_snapshot_with_same_label_stays_empty(self, su_client):
+        pb = _make(file_list=[{"name": "current.yml", "type": "file"}], readme="current-readme")
+        revision = PlaybookRevision.objects.create(
+            playbook=pb,
+            label="v2026.12.17",
+            name="pb",
+            content_hash="abc",
+            readme="later",
+            file_list=[{"name": "later.yml", "type": "file"}],
+            created_at=datetime(2026, 12, 17, 8, tzinfo=timezone.utc),
+        )
+        revision.file.name = "playbooks/later.zip"
+        revision.save(update_fields=["file"])
+        resp = su_client.get(f"{URL}{pb.id}/?revision=v2026.12.17&as_of=2026-12-17T01:00:00Z")
+        assert resp.status_code == 200
+        assert resp.data["revision_missing"] is True
+        assert resp.data["file_list"] == []
+        preview = su_client.get(f"{URL}{pb.id}/preview_file/?file_path=later.yml&revision=v2026.12.17&as_of=2026-12-17T01:00:00Z")
+        assert preview.status_code == 404
 
     def test_preview_missing_revision_returns_404(self, su_client):
         pb = _make()

@@ -5,6 +5,8 @@ import zipfile
 
 from django.db import transaction
 from django.http import FileResponse
+from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 from rest_framework import status
 from rest_framework.decorators import action
 from rest_framework.response import Response
@@ -37,6 +39,19 @@ from apps.job_mgmt.utils.i18n import job_message
 from apps.job_mgmt.views.organization_batch import OrganizationBatchMixin
 from apps.job_mgmt.views.script import authorize_job_template
 from apps.system_mgmt.utils.operation_log_utils import log_operation
+
+
+def _revision_as_of(raw):
+    """返回 (截止时间, 是否无法解析)。空值表示不限制。"""
+    text = (raw or "").strip()
+    if not text:
+        return None, False
+    parsed = parse_datetime(text)
+    if parsed is None:
+        return None, True
+    if timezone.is_naive(parsed):
+        parsed = timezone.make_aware(parsed, timezone.get_current_timezone())
+    return parsed, False
 
 
 class PlaybookViewSet(OrganizationBatchMixin, AuthViewSet):
@@ -95,14 +110,13 @@ class PlaybookViewSet(OrganizationBatchMixin, AuthViewSet):
         if not label:
             return response
         playbook = self.get_object()
-        package = resolve_playbook_archive(playbook, label)
+        not_after, invalid = _revision_as_of(request.query_params.get("as_of"))
+        package = None if invalid else resolve_playbook_archive(playbook, label, not_after=not_after)
         if package is None:
             response.data["readme"] = ""
             response.data["file_list"] = []
             response.data["params"] = []
             response.data["revision_missing"] = True
-            return response
-        if package is playbook:
             return response
         response.data["readme"] = package.readme
         response.data["file_list"] = package.file_list
@@ -364,7 +378,13 @@ class PlaybookViewSet(OrganizationBatchMixin, AuthViewSet):
             )
 
         label = (request.query_params.get("revision") or "").strip()
-        archive = resolve_playbook_archive(instance, label) if label else instance
+        not_after, invalid = _revision_as_of(request.query_params.get("as_of"))
+        if not label:
+            archive = instance
+        elif invalid:
+            archive = None
+        else:
+            archive = resolve_playbook_archive(instance, label, not_after=not_after)
         archive_file = archive.file if archive is not None else None
         if not archive_file:
             return Response(

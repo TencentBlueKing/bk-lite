@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { replayTemplateParamFields } from '../execution-record';
-import { readStoredDraft, recordBackHref, recordDetailHref, submitEntry, isPlainRecord } from '../record-return';
+import { readStoredDraft, recordBackHref, recordDetailHref, submitEntry, isNamedDraft, isPlainRecord } from '../record-return';
 
 describe('执行记录返回', () => {
   it('按入口回到原页面，没有入口时回到列表', () => {
@@ -11,7 +11,8 @@ describe('执行记录返回', () => {
     expect(recordBackHref('playbook-library', '/job/execution/job-record')).toBe('/job/template/playbook-library');
     expect(recordBackHref(null, '/job/execution/job-record?scheduled_task=3')).toBe('/job/execution/job-record?scheduled_task=3');
     expect(recordBackHref('cron-task', '/job/execution/job-record', '9')).toBe('/job/execution/cron-task?records=9');
-    expect(readStoredDraft('{"jobName":"a"}', isPlainRecord)).toEqual({ jobName: 'a' });
+    expect(readStoredDraft('{"jobName":"a"}', isNamedDraft)).toEqual({ jobName: 'a' });
+    expect(readStoredDraft('{}', isNamedDraft)).toBeNull();
     expect(readStoredDraft('[]', isPlainRecord)).toBeNull();
     expect(readStoredDraft('not-json', isPlainRecord)).toBeNull();
   });

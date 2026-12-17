@@ -83,7 +83,7 @@ class PlaybookExecution(ExecutionTaskBaseService):
         """
         task_name = "execute_playbook_via_ansible"
         playbook = execution.playbook
-        package = resolve_playbook_archive(playbook, execution.playbook_version)
+        package = resolve_playbook_archive(playbook, execution.playbook_version, not_after=execution.created_at)
         if package is None:
             raise ValueError("执行时的 Playbook 版本快照不存在")
         nats_file_key = None

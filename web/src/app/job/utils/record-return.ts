@@ -59,6 +59,10 @@ export function isPlainRecord(value: unknown): value is Record<string, unknown> 
   return !!value && typeof value === 'object' && !Array.isArray(value);
 }
 
+export function isNamedDraft(value: unknown): value is Record<string, unknown> {
+  return isPlainRecord(value) && typeof value.jobName === 'string';
+}
+
 export function readStoredDraft<T>(raw: string | null, accept: (value: unknown) => value is T): T | null {
   if (!raw) return null;
   try {
@@ -67,6 +71,18 @@ export function readStoredDraft<T>(raw: string | null, accept: (value: unknown) 
   } catch {
     return null;
   }
+}
+
+/** 读出并清掉暂存。present 表示键里有过内容，避免坏数据后再去读另一份草稿。 */
+export function takeStoredDraft<T>(
+  key: string,
+  accept: (value: unknown) => value is T,
+): { present: boolean; draft: T | null } {
+  if (typeof window === 'undefined') return { present: false, draft: null };
+  const raw = window.sessionStorage.getItem(key);
+  if (raw === null) return { present: false, draft: null };
+  window.sessionStorage.removeItem(key);
+  return { present: true, draft: readStoredDraft(raw, accept) };
 }
 
 /** 定时任务入口回到该任务的执行记录；其余入口回到对应页面。没有标记时回到作业记录列表。 */

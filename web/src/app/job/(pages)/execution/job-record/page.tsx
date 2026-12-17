@@ -98,6 +98,7 @@ const JobRecordPage = () => {
   const [playbookDrawerOpen, setPlaybookDrawerOpen] = useState(false);
   const [viewingPlaybook, setViewingPlaybook] = useState<Playbook | null>(null);
   const [viewingPlaybookRevision, setViewingPlaybookRevision] = useState('');
+  const [viewingPlaybookAsOf, setViewingPlaybookAsOf] = useState('');
   const [playbookDetailLoading, setPlaybookDetailLoading] = useState(false);
   const [filePreviewModalOpen, setFilePreviewModalOpen] = useState(false);
   const [filePreviewLoading, setFilePreviewLoading] = useState(false);
@@ -236,6 +237,11 @@ const JobRecordPage = () => {
       currentDriver: '-',
     }));
 
+    if (detail.playbook && !String(detail.playbook_version || '').trim()) {
+      message.warning(t('job.playbookSnapshotMissing'));
+      return;
+    }
+
     if (isFileDistributionJob) {
       const fileReplayPayload = {
         jobName: detail.name,
@@ -265,6 +271,7 @@ const JobRecordPage = () => {
       scriptId: detail.script || undefined,
       playbookId: detail.playbook || undefined,
       playbookVersion: detail.playbook_version || undefined,
+      playbookAsOf: detail.created_at,
       params: detail.params || {},
       scriptType: detail.script_type,
       scriptContent: detail.script || detail.playbook ? undefined : detail.script_content,
@@ -285,7 +292,7 @@ const JobRecordPage = () => {
     }
 
     router.push('/job/execution/quick-exec?mode=reexecute');
-  }, [detail, router]);
+  }, [detail, message, router, t]);
 
   const handleOpenPlaybook = useCallback(async () => {
     if (!detail?.playbook) {
@@ -295,6 +302,7 @@ const JobRecordPage = () => {
     setPlaybookDrawerOpen(true);
     setPlaybookDetailLoading(true);
     setViewingPlaybookRevision(detail.playbook_version || '');
+    setViewingPlaybookAsOf(detail.created_at || '');
     try {
       if (!detail.playbook_version) {
         const meta = await getPlaybookDetail(detail.playbook);
@@ -302,7 +310,7 @@ const JobRecordPage = () => {
         return;
       }
       const playbookDetail = await getPlaybookDetail(detail.playbook, {
-        params: { revision: detail.playbook_version },
+        params: { revision: detail.playbook_version, as_of: detail.created_at },
       });
       setViewingPlaybook(playbookDetail);
     } catch {
@@ -645,7 +653,7 @@ const JobRecordPage = () => {
     setFilePreviewModalOpen(true);
 
     try {
-      const result = await previewPlaybookFile(viewingPlaybook.id, fullPath, viewingPlaybookRevision);
+      const result = await previewPlaybookFile(viewingPlaybook.id, fullPath, viewingPlaybookRevision, viewingPlaybookAsOf);
       setFilePreviewData(result);
     } catch (error: unknown) {
       const err = error as { response?: { data?: { detail?: string }; status?: number } };
@@ -664,7 +672,7 @@ const JobRecordPage = () => {
     } finally {
       setFilePreviewLoading(false);
     }
-  }, [previewPlaybookFile, t, viewingPlaybook, viewingPlaybookRevision]);
+  }, [previewPlaybookFile, t, viewingPlaybook, viewingPlaybookAsOf, viewingPlaybookRevision]);
 
   const renderPlaybookFileTree = useCallback((nodes: FileTreeNode[], depth = 0, parentPaths: string[] = []) => {
     return nodes.map((node, idx) => (

@@ -16,7 +16,13 @@ from django.utils import timezone
 from apps.job_mgmt.constants import CredentialSource, ExecutionStatus, JobType, OSType, TargetSource, TriggerSource
 from apps.job_mgmt.models import DistributionFile, JobExecution, Playbook, PlaybookRevision, Script, Target
 from apps.job_mgmt.services.execution_service import ExecutionAuthorizationError, ExecutionDispatchError, ExecutionService
-from apps.job_mgmt.services.template_revision import resolve_playbook_archive
+from apps.job_mgmt.services.template_revision import TemplateRevisionService, current_playbook_execution_label, resolve_playbook_archive
+
+
+def _mark_archive(revision, name="playbooks/snap.zip"):
+    revision.file.name = name
+    revision.save(update_fields=["file"])
+    return revision
 
 
 def _make_target(team, **kwargs):
@@ -426,8 +432,6 @@ class TestCreateReExecution:
 
     def test_playbook_re_execution_keeps_recorded_version(self):
         playbook = Playbook.objects.create(name="p", version="v1.0.0", team=[1])
-        Playbook.objects.filter(pk=playbook.pk).update(updated_at=datetime(2026, 12, 1, 2, 0, tzinfo=timezone.utc))
-        playbook.refresh_from_db()
         original = self._make_original(
             job_type=JobType.PLAYBOOK,
             playbook=playbook,
@@ -435,15 +439,52 @@ class TestCreateReExecution:
             playbook_version="v2026.10.09",
             target_source=TargetSource.NODE_MGMT,
         )
+        JobExecution.objects.filter(pk=original.pk).update(created_at=datetime(2026, 12, 2, tzinfo=timezone.utc))
+        original.refresh_from_db()
+        _mark_archive(
+            PlaybookRevision.objects.create(
+                playbook=playbook,
+                label="v2026.10.09",
+                name="p",
+                content_hash="abc",
+                created_at=datetime(2026, 10, 9, tzinfo=timezone.utc),
+            )
+        )
         with patch(DISPATCH_PATH, return_value="celery-1"):
             execution = ExecutionService.create_re_execution(original=original, username="bob", authorized_team_ids={1})
         assert execution.playbook_id == playbook.id
         assert execution.playbook_version == "v2026.10.09"
 
+    def test_playbook_re_execution_rejects_snapshot_created_later(self):
+        playbook = Playbook.objects.create(name="p", version="v1.0.0", team=[1])
+        original = self._make_original(
+            job_type=JobType.PLAYBOOK,
+            playbook=playbook,
+            script_content="",
+            playbook_version="v2026.12.17",
+            target_source=TargetSource.NODE_MGMT,
+        )
+        JobExecution.objects.filter(pk=original.pk).update(created_at=datetime(2026, 12, 17, 1, tzinfo=timezone.utc))
+        original.refresh_from_db()
+        _mark_archive(
+            PlaybookRevision.objects.create(
+                playbook=playbook,
+                label="v2026.12.17",
+                name="p",
+                content_hash="new",
+                created_at=datetime(2026, 12, 17, 8, tzinfo=timezone.utc),
+            )
+        )
+        with patch(DISPATCH_PATH) as dispatch:
+            with pytest.raises(ExecutionAuthorizationError) as exc:
+                ExecutionService.create_re_execution(original=original, username="bob", authorized_team_ids={1})
+        assert exc.value.status_code == 400
+        dispatch.assert_not_called()
+
     def test_quick_execute_keeps_named_historical_playbook_version(self):
         playbook = Playbook.objects.create(name="p", version="v1.0.0", team=[1])
         Playbook.objects.filter(pk=playbook.pk).update(updated_at=datetime(2026, 12, 1, 2, 0, tzinfo=timezone.utc))
-        PlaybookRevision.objects.create(playbook=playbook, label="v2026.10.09", name="p", content_hash="abc")
+        _mark_archive(PlaybookRevision.objects.create(playbook=playbook, label="v2026.10.09", name="p", content_hash="abc"))
         with patch(DISPATCH_PATH, return_value="celery-1"):
             execution = ExecutionService.create_quick_execution(
                 data={
@@ -462,7 +503,58 @@ class TestCreateReExecution:
         assert execution.playbook_version == "v2026.10.09"
         assert resolve_playbook_archive(playbook, "v-not-a-snapshot") is None
         assert resolve_playbook_archive(playbook, "") is None
-        assert resolve_playbook_archive(playbook, "v2026.10.09") is None
+        assert resolve_playbook_archive(playbook, "v2026.10.09") is not None
+
+    def test_replay_does_not_snapshot_current_package_for_same_day_label(self):
+        playbook = Playbook.objects.create(name="p", version="v1.0.0", team=[1])
+        Playbook.objects.filter(pk=playbook.pk).update(updated_at=datetime(2026, 12, 17, 1, tzinfo=timezone.utc))
+        playbook.refresh_from_db()
+        playbook.file.name = "playbooks/current.zip"
+        playbook.save(update_fields=["file"])
+        with patch(DISPATCH_PATH) as dispatch:
+            with pytest.raises(ExecutionAuthorizationError) as exc:
+                ExecutionService.create_quick_execution(
+                    data={
+                        "name": "pb",
+                        "target_source": TargetSource.NODE_MGMT,
+                        "target_list": [{"node_id": "n1"}],
+                        "playbook_id": playbook.id,
+                        "playbook_version": "v2026.12.17",
+                        "playbook_as_of": datetime(2026, 12, 17, 2, tzinfo=timezone.utc),
+                        "params": [],
+                    },
+                    team=[1],
+                    authorized_team_ids={1},
+                    username="alice",
+                    timeout_explicit=False,
+                )
+        assert exc.value.status_code == 400
+        assert "快照不存在" in str(exc.value)
+        assert PlaybookRevision.objects.filter(playbook=playbook).count() == 0
+        dispatch.assert_not_called()
+
+    def test_current_execution_label_resolves_after_ensure(self):
+        playbook = Playbook.objects.create(name="p", version="v1.0.0", team=[1])
+        Playbook.objects.filter(pk=playbook.pk).update(updated_at=datetime(2026, 10, 9, 2, tzinfo=timezone.utc))
+        playbook.refresh_from_db()
+        playbook.file.name = "playbooks/live.zip"
+        playbook.save(update_fields=["file"])
+
+        def ensure(pb):
+            _mark_archive(
+                PlaybookRevision.objects.create(
+                    playbook=pb,
+                    label="v2026.10.09",
+                    name="p",
+                    content_hash="abc",
+                    created_at=pb.updated_at,
+                )
+            )
+
+        with patch.object(TemplateRevisionService, "ensure_playbook_history", staticmethod(ensure)):
+            label = current_playbook_execution_label(playbook)
+        assert label == "v2026.10.09"
+        assert resolve_playbook_archive(playbook, label, not_after=datetime(2026, 10, 9, 3, tzinfo=timezone.utc)) is not None
 
     def test_unknown_playbook_version_is_rejected(self):
         playbook = Playbook.objects.create(name="p", version="v1.0.0", team=[1])

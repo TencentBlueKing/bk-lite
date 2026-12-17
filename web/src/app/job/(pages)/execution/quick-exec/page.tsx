@@ -34,10 +34,10 @@ import {
 } from '@/app/job/utils/execution-record';
 import {
   QUICK_EXEC_RETURN_KEY,
-  isPlainRecord,
-  readStoredDraft,
+  isNamedDraft,
   recordDetailHref,
   submitEntry,
+  takeStoredDraft,
 } from '@/app/job/utils/record-return';
 import Password from '@/components/password';
 import ParamTipText from '@/app/job/components/param-tip-text';
@@ -74,13 +74,14 @@ interface QuickExecReplayDraft {
   scriptId?: number;
   playbookId?: number;
   playbookVersion?: string;
+  playbookAsOf?: string;
   params?: ExecutionParams;
   scriptType?: ScriptLang;
   scriptContent?: string;
 }
 
 function isQuickExecDraft(value: unknown): value is QuickExecReplayDraft {
-  return isPlainRecord(value);
+  return isNamedDraft(value);
 }
 
 const QuickExecPage = () => {
@@ -116,6 +117,7 @@ const QuickExecPage = () => {
   const [initialized, setInitialized] = useState(false);
   const [scriptLang, setScriptLang] = useState<ScriptLang>('shell');
   const [playbookRevision, setPlaybookRevision] = useState<string | undefined>(undefined);
+  const [playbookAsOf, setPlaybookAsOf] = useState<string | undefined>(undefined);
 
   const fetchScriptList = useCallback(async () => {
     try {
@@ -139,6 +141,7 @@ const QuickExecPage = () => {
 
   const handleTemplateSelect = useCallback(async (id: number | undefined, type?: TemplateType) => {
     setPlaybookRevision(undefined);
+    setPlaybookAsOf(undefined);
     setSelectedTemplate(id);
     if (!id) {
       setTemplateParams([]);
@@ -171,6 +174,7 @@ const QuickExecPage = () => {
       const draftScriptType = draft.scriptType || 'shell';
       setContentSource('manual');
       setPlaybookRevision(undefined);
+      setPlaybookAsOf(undefined);
       setScriptLang(draftScriptType);
       form.setFieldsValue({
         jobName: draft.jobName,
@@ -191,6 +195,7 @@ const QuickExecPage = () => {
     if (resolvedTemplateType === 'playbook' && draft.playbookId) {
       const playbookId = draft.playbookId;
       setPlaybookRevision(draft.playbookVersion || undefined);
+      setPlaybookAsOf(draft.playbookVersion ? draft.playbookAsOf : undefined);
       const listed = playbooks.find((item) => item.id === playbookId) || null;
       const detail = await getPlaybookDetail(
         playbookId,
@@ -209,6 +214,7 @@ const QuickExecPage = () => {
     }
 
     setPlaybookRevision(undefined);
+    setPlaybookAsOf(undefined);
     if (draft.scriptId) {
       const scriptId = draft.scriptId;
       const listed = scripts.find((item) => item.id === scriptId) || null;
@@ -232,33 +238,29 @@ const QuickExecPage = () => {
 
     const init = async () => {
       const [scripts, playbooks] = await Promise.all([fetchScriptList(), fetchPlaybookList()]);
-      if (searchParams.get('restore') === '1' && typeof window !== 'undefined') {
-        const returnDraftRaw = window.sessionStorage.getItem(QUICK_EXEC_RETURN_KEY);
-        window.sessionStorage.removeItem(QUICK_EXEC_RETURN_KEY);
-        if (returnDraftRaw) {
-          try {
-            const returnDraft = readStoredDraft(returnDraftRaw, isQuickExecDraft);
-            if (returnDraft) {
-              await applyReplayDraft(returnDraft, scripts, playbooks);
+      if (searchParams.get('restore') === '1') {
+        const stored = takeStoredDraft(QUICK_EXEC_RETURN_KEY, isQuickExecDraft);
+        if (stored.present) {
+          if (stored.draft) {
+            try {
+              await applyReplayDraft(stored.draft, scripts, playbooks);
+            } catch {
+              // ignore broken return payload
             }
-            return;
-          } catch {
-            // ignore broken return payload
-          }
-        }
-      }
-      const replayDraftRaw = typeof window !== 'undefined' ? window.sessionStorage.getItem(QUICK_EXEC_REPLAY_STORAGE_KEY) : null;
-      if (replayDraftRaw) {
-        window.sessionStorage.removeItem(QUICK_EXEC_REPLAY_STORAGE_KEY);
-        try {
-          const replayDraft = readStoredDraft(replayDraftRaw, isQuickExecDraft);
-          if (replayDraft) {
-            await applyReplayDraft(replayDraft, scripts, playbooks);
           }
           return;
-        } catch {
-          // ignore broken draft payload
         }
+      }
+      const replay = takeStoredDraft(QUICK_EXEC_REPLAY_STORAGE_KEY, isQuickExecDraft);
+      if (replay.present) {
+        if (replay.draft) {
+          try {
+            await applyReplayDraft(replay.draft, scripts, playbooks);
+          } catch {
+            // ignore broken draft payload
+          }
+        }
+        return;
       }
 
       const scriptIdParam = searchParams.get('script_id');
@@ -424,10 +426,15 @@ const QuickExecPage = () => {
           timeout,
         });
       } else {
+        if (searchParams.get('mode') === 'reexecute' && !playbookRevision) {
+          message.warning(t('job.playbookSnapshotMissing'));
+          return;
+        }
         executionResult = await playbookExecute({
           name: values.jobName,
           playbook_id: selectedTemplate!,
           playbook_version: playbookRevision,
+          playbook_as_of: playbookAsOf,
           target_source,
           target_list,
           params: templateParamsPayload,
@@ -460,6 +467,7 @@ const QuickExecPage = () => {
         scriptId: contentSource === 'template' && templateType === 'scriptLibrary' ? selectedTemplate : undefined,
         playbookId: contentSource === 'template' && templateType === 'playbook' ? selectedTemplate : undefined,
         playbookVersion: contentSource === 'template' && templateType === 'playbook' ? playbookRevision : undefined,
+        playbookAsOf: contentSource === 'template' && templateType === 'playbook' ? playbookAsOf : undefined,
         params: contentSource === 'template' ? templateParamsPayload : values.execParams,
         scriptType: scriptLang,
         scriptContent: contentSource === 'manual' ? scriptContent : undefined,

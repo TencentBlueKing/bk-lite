@@ -357,6 +357,7 @@
     "uploadPlaybookSuccess": "Playbook 上传成功",
     "downloadPlaybookTemplateSuccess": "模板下载成功",
     "loadPlaybookDetailFailed": "加载 Playbook 详情失败",
+    "playbookSnapshotMissing": "原执行没有 Playbook 版本快照，不能再次执行",
     "confirmUpload": "确认上传",
     "uploadFile": "上传文件",
     "dragUploadText": "点击或拖拽 ZIP 文件到此处上传",
