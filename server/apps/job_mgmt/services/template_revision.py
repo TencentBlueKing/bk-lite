@@ -83,17 +83,15 @@ def execution_playbook_label(playbook, requested: str | None) -> str | None:
 
 
 def resolve_playbook_archive(playbook, label: str | None):
-    """按执行时的版本号取快照包。历史版本没有快照时返回 None，不用升级后的当前包顶上。"""
+    """只返回带压缩包的版本快照。没有记下版本，或快照没有文件时返回 None。"""
     if playbook is None:
         return None
     stored = (label or "").strip()
     if not stored:
-        return playbook
+        return None
     revision = PlaybookRevision.objects.filter(playbook_id=playbook.pk, label=stored).first()
     if revision is not None and revision.file:
         return revision
-    if stored == display_revision_label(playbook):
-        return playbook
     return None
 
 

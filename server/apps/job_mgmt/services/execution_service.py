@@ -22,7 +22,7 @@ from apps.job_mgmt.services.script_normalize import normalize_script_line_ending
 from apps.job_mgmt.services.script_params_service import ScriptParamsService
 from apps.job_mgmt.services.source_distribution_plan import SourceFileError, plan_sources
 from apps.job_mgmt.services.target_vault import uses_vault_targets
-from apps.job_mgmt.services.template_revision import TemplateRevisionService, display_revision_label, execution_playbook_label
+from apps.job_mgmt.services.template_revision import TemplateRevisionService, execution_playbook_label
 from apps.job_mgmt.utils.team_authz import is_team_authorized, normalize_team
 
 # 快速执行 / 文件分发的默认超时（秒），与序列化器 / 历史行为保持一致
@@ -483,13 +483,16 @@ class ExecutionService:
         elif original.job_type == JobType.PLAYBOOK:
             if not original.playbook:
                 raise ExecutionAuthorizationError("原关联 Playbook 已不存在", status_code=400)
+            recorded_label = (original.playbook_version or "").strip()
+            if not recorded_label:
+                raise ExecutionAuthorizationError("原执行没有 Playbook 版本快照，不能重跑", status_code=400)
             execution = JobExecution.objects.create(
                 name=original.name,
                 job_type=JobType.PLAYBOOK,
                 trigger_source=TriggerSource.MANUAL,
                 status=ExecutionStatus.PENDING,
                 playbook=original.playbook,
-                playbook_version=original.playbook_version or display_revision_label(original.playbook),
+                playbook_version=recorded_label,
                 params=original.params,
                 timeout=original.timeout,
                 total_count=len(target_list),

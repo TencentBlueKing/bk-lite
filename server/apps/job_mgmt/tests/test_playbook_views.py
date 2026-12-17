@@ -10,7 +10,7 @@ from unittest.mock import patch
 import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
 
-from apps.job_mgmt.models import Playbook
+from apps.job_mgmt.models import Playbook, PlaybookRevision
 from apps.job_mgmt.views import playbook as playbook_views
 
 pytestmark = [pytest.mark.unit, pytest.mark.django_db]
@@ -135,6 +135,21 @@ class TestPlaybookSimpleActions:
         pb = _make()
         resp = su_client.get(f"{URL}{pb.id}/preview_file/")
         assert resp.status_code == 400
+
+    def test_retrieve_missing_revision_does_not_show_current_files(self, su_client):
+        pb = _make(file_list=[{"name": "playbook.yml", "type": "file"}], readme="current-readme", params=[{"name": "env"}])
+        PlaybookRevision.objects.create(playbook=pb, label="v-old", name="pb", content_hash="abc")
+        resp = su_client.get(f"{URL}{pb.id}/?revision=v-old")
+        assert resp.status_code == 200
+        assert resp.data["revision_missing"] is True
+        assert resp.data["file_list"] == []
+        assert resp.data["readme"] == ""
+        assert resp.data["params"] == []
+
+    def test_preview_missing_revision_returns_404(self, su_client):
+        pb = _make()
+        resp = su_client.get(f"{URL}{pb.id}/preview_file/?file_path=playbook.yml&revision=v-old")
+        assert resp.status_code == 404
 
     def test_preview_file_without_file_returns_404(self, su_client):
         pb = _make()

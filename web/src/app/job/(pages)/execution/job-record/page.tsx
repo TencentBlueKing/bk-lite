@@ -296,10 +296,14 @@ const JobRecordPage = () => {
     setPlaybookDetailLoading(true);
     setViewingPlaybookRevision(detail.playbook_version || '');
     try {
-      const playbookDetail = await getPlaybookDetail(
-        detail.playbook,
-        detail.playbook_version ? { params: { revision: detail.playbook_version } } : undefined,
-      );
+      if (!detail.playbook_version) {
+        const meta = await getPlaybookDetail(detail.playbook);
+        setViewingPlaybook({ ...meta, file_list: [], readme: '', params: [] });
+        return;
+      }
+      const playbookDetail = await getPlaybookDetail(detail.playbook, {
+        params: { revision: detail.playbook_version },
+      });
       setViewingPlaybook(playbookDetail);
     } catch {
       message.error(t('job.loadPlaybookDetailFailed'));

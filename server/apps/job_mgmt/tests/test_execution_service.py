@@ -461,6 +461,8 @@ class TestCreateReExecution:
             )
         assert execution.playbook_version == "v2026.10.09"
         assert resolve_playbook_archive(playbook, "v-not-a-snapshot") is None
+        assert resolve_playbook_archive(playbook, "") is None
+        assert resolve_playbook_archive(playbook, "v2026.10.09") is None
 
     def test_unknown_playbook_version_is_rejected(self):
         playbook = Playbook.objects.create(name="p", version="v1.0.0", team=[1])
@@ -482,6 +484,36 @@ class TestCreateReExecution:
                 )
         assert exc.value.status_code == 400
         dispatch.assert_not_called()
+
+    def test_playbook_re_execution_without_recorded_version_raises_400(self):
+        playbook = Playbook.objects.create(name="p", version="v1.0.0", team=[1])
+        original = self._make_original(
+            job_type=JobType.PLAYBOOK,
+            playbook=playbook,
+            script_content="",
+            playbook_version="",
+            target_source=TargetSource.NODE_MGMT,
+        )
+        with patch(DISPATCH_PATH) as dispatch:
+            with pytest.raises(ExecutionAuthorizationError) as exc:
+                ExecutionService.create_re_execution(original=original, username="bob", authorized_team_ids={1})
+        assert exc.value.status_code == 400
+        dispatch.assert_not_called()
+
+    def test_runner_refuses_revision_without_archive(self):
+        from apps.job_mgmt.services.playbook_execution import PlaybookExecution
+
+        playbook = Playbook.objects.create(name="p", version="v1.0.0", team=[1])
+        PlaybookRevision.objects.create(playbook=playbook, label="v-old", name="p", content_hash="abc")
+        execution = self._make_original(
+            job_type=JobType.PLAYBOOK,
+            playbook=playbook,
+            script_content="",
+            playbook_version="v-old",
+            target_source=TargetSource.NODE_MGMT,
+        )
+        with pytest.raises(ValueError, match="版本快照不存在"):
+            PlaybookExecution._execute_playbook_via_ansible(execution, [])
 
     def test_playbook_re_execution_without_playbook_raises_400(self):
         original = self._make_original(job_type=JobType.PLAYBOOK, playbook=None)
