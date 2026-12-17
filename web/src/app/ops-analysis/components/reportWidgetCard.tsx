@@ -52,6 +52,7 @@ interface ReportWidgetCardProps {
   isFullscreen?: boolean;
   renderMode?: boolean;
   pdfExportPreparing?: boolean;
+  readinessProbeVersion?: number;
   isBuiltIn?: boolean;
   eagerRuntime?: boolean;
   onEdit: (sectionId: string) => void;
@@ -76,6 +77,7 @@ const ReportWidgetCard: React.FC<ReportWidgetCardProps> = ({
   isFullscreen = false,
   renderMode = false,
   pdfExportPreparing = false,
+  readinessProbeVersion = 0,
   isBuiltIn = false,
   eagerRuntime = false,
   onEdit,
@@ -94,13 +96,6 @@ const ReportWidgetCard: React.FC<ReportWidgetCardProps> = ({
   const [exportRawData, setExportRawData] = useState<unknown>(undefined);
   const { attributes, listeners, setNodeRef, transform, transition } =
     useSortable({ id: section.id, disabled: !editing });
-
-  useEffect(() => {
-    if (!eagerRuntime || renderStatus === 'loading') {
-      return;
-    }
-    onWidgetRenderStatus?.({ widgetId: section.id, status: renderStatus });
-  }, [eagerRuntime, onWidgetRenderStatus, renderStatus, section.id]);
 
   useEffect(() => {
     if (eagerRuntime) {
@@ -170,6 +165,7 @@ const ReportWidgetCard: React.FC<ReportWidgetCardProps> = ({
   return (
     <div
       ref={setRefs}
+      data-pdf-export-block="true"
       style={{
         height: REPORT_WIDGET_HEIGHT,
         transform: CSS.Transform.toString(transform),
@@ -250,6 +246,7 @@ const ReportWidgetCard: React.FC<ReportWidgetCardProps> = ({
                 refreshCause={refreshCause}
                 runtimeActive={runtimeActive}
                 runtimePriority={{ cause: 1, visibility: 0, distance: 0, order: index }}
+                readinessProbeVersion={readinessProbeVersion}
                 onRawData={setExportRawData}
                 onRenderStatus={(result) => {
                   setRenderStatus(result.status);

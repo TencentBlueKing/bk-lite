@@ -15,12 +15,15 @@ import { useEmbeddedOpenAction } from './useEmbeddedOpenLink';
 
 export interface AlertListWidgetProps {
   monitorId: string;
+  /** 列出这台主机上全部可见进程的告警，不再按单个实例查询。 */
+  processHostId?: string;
   onHeaderAction?: (action: React.ReactNode) => void;
   hideOpenLink?: boolean;
 }
 
 const AlertListWidget = ({
   monitorId,
+  processHostId,
   onHeaderAction,
   hideOpenLink,
 }: AlertListWidgetProps) => {
@@ -45,8 +48,15 @@ const AlertListWidget = ({
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [reloadKey, setReloadKey] = useState(0);
+  const hostProcessScope = String(processHostId || '').trim();
 
   useEffect(() => {
+    if (hostProcessScope) {
+      setLoading(false);
+      setError(null);
+      setContext(null);
+      return;
+    }
     let cancelled = false;
     setLoading(true);
     setError(null);
@@ -81,16 +91,16 @@ const AlertListWidget = ({
     return () => {
       cancelled = true;
     };
-  }, [monitorId, reloadKey]);
+  }, [hostProcessScope, monitorId, reloadKey]);
 
   const objectId = context ? String(context.monitorObject ?? '').trim() : '';
-  const openHref = hideOpenLink
+  const openHref = hostProcessScope || hideOpenLink
     ? ''
     : buildEmbeddedAlarmHref(monitorId, objectId || undefined);
   const openLink = useEmbeddedOpenAction({
     href: openHref,
     label: t('monitor.views.openInAlerts'),
-    hide: hideOpenLink,
+    hide: hideOpenLink || Boolean(hostProcessScope),
     onHeaderAction,
   });
   const frame = (body: React.ReactNode) => (
@@ -99,6 +109,23 @@ const AlertListWidget = ({
       {body}
     </div>
   );
+
+  if (hostProcessScope) {
+    return frame(
+      <div className="h-full min-h-[280px] min-w-0 flex-1">
+        <MonitorAlarm
+          monitorObject=""
+          monitorName=""
+          plugins={[]}
+          metrics={[]}
+          objects={[]}
+          readOnly
+          fillContainer
+          processHostId={hostProcessScope}
+        />
+      </div>,
+    );
+  }
 
   if (loading) {
     return frame(

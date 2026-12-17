@@ -202,3 +202,43 @@
   overflow-x: auto;
   overflow-y: hidden;
 }
+
+// 仅资产工具栏固定为单行。保留首个标签的移除入口，其余项在下拉面板内操作。
+.toolbarOrganization {
+  :global(.flex-wrap) {
+    flex-wrap: nowrap;
+    align-items: center;
+    &::after {
+      content: var(--org-extra);
+      flex: none;
+      padding: 0 4px;
+      border-radius: 4px;
+      background: var(--color-fill-2);
+      color: var(--color-text-2);
+      font-size: 12px;
+      line-height: 18px;
+    }
+  }
+
+  :global(.ant-tag) {
+    display: block;
+    position: relative;
+    min-width: 0;
+    margin-inline-end: 0;
+    padding-inline: 4px 18px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  :global(.ant-tag) ~ :global(.ant-tag) {
+    display: none;
+  }
+
+  :global(.ant-tag-close-icon) {
+    position: absolute;
+    right: 3px;
+    top: 50%;
+    transform: translateY(-50%);
+  }
+}

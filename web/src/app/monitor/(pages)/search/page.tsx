@@ -202,7 +202,10 @@ const SearchView: React.FC = () => {
           '/monitor/api/metrics_instance/query_by_metric_range/',
           params,
           {
-            signal: abortController.signal
+            signal: abortController.signal,
+            // 自动刷新沿用上一次查询。失败时拦截器已经在手动搜索时提示过，
+            // 定时重试不再每分钟弹一次。
+            suppressErrorNotification: type === 'timer'
           }
         );
         if (currentRequestId !== searchRequestIdRef.current) return;

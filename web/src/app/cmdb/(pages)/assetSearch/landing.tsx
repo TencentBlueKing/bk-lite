@@ -2,10 +2,12 @@
 
 import React from 'react';
 import {
+  ApartmentOutlined,
   AppstoreOutlined,
   ArrowRightOutlined,
   ClearOutlined,
   ReloadOutlined,
+  RightOutlined,
   SearchOutlined,
   StarFilled,
   StarOutlined,
@@ -225,9 +227,11 @@ const AssetSearchLanding: React.FC<AssetSearchLandingProps> = ({
       dataIndex: 'typeLabel',
       key: 'typeLabel',
       width: 114,
+      className: assetSearchStyle.typeCell,
+      ellipsis: { showTitle: false },
       render: (value: string) => (
         <span className={assetSearchStyle.typePill} style={getStableTypeStyle(value)}>
-          {value}
+          <EllipsisWithTooltip text={value} className={assetSearchStyle.typePillText} />
         </span>
       ),
     },
@@ -252,19 +256,25 @@ const AssetSearchLanding: React.FC<AssetSearchLandingProps> = ({
         <div className={assetSearchStyle.heroContent}>
           <h1>{t('AssetSearch.heroTitle')}</h1>
           <div className={assetSearchStyle.heroSearchRow}>
-            <Input.Search
+            <Input
               size="large"
               allowClear
               value={searchText}
+              className={assetSearchStyle.heroSearch}
               placeholder={t('AssetSearch.heroPlaceholder')}
-              enterButton={(
-                <span className={assetSearchStyle.searchButtonLabel}>
-                  <SearchOutlined />
+              prefix={<SearchOutlined className={assetSearchStyle.searchPrefix} />}
+              suffix={(
+                <Button
+                  type="primary"
+                  autoInsertSpace={false}
+                  className={assetSearchStyle.searchSubmit}
+                  onClick={onSearch}
+                >
                   {t('common.search')}
-                </span>
+                </Button>
               )}
               onChange={(event) => onSearchTextChange(event.target.value)}
-              onSearch={onSearch}
+              onPressEnter={onSearch}
             />
             <Checkbox
               checked={caseSensitive}
@@ -282,6 +292,7 @@ const AssetSearchLanding: React.FC<AssetSearchLandingProps> = ({
                   {visibleHistoryList.map((item, index) => (
                     <Tag
                       key={`${item}-${index}`}
+                      className={assetSearchStyle.historyTag}
                       closable
                       onClose={(event) => {
                         event.preventDefault();
@@ -293,8 +304,9 @@ const AssetSearchLanding: React.FC<AssetSearchLandingProps> = ({
                     </Tag>
                   ))}
                   <Button
-                    type="link"
+                    type="text"
                     size="small"
+                    className={assetSearchStyle.clearHistory}
                     icon={<ClearOutlined />}
                     onClick={onClearHistories}
                   >
@@ -307,7 +319,11 @@ const AssetSearchLanding: React.FC<AssetSearchLandingProps> = ({
               <span>{t('AssetSearch.commonTags')}:</span>
               <Space size={[8, 8]} wrap>
                 {quickTags.map((item) => (
-                  <Tag key={item.key} onClick={() => onQuickTagClick(item)}>
+                  <Tag
+                    key={item.key}
+                    className={assetSearchStyle.quickTag}
+                    onClick={() => onQuickTagClick(item)}
+                  >
                     {item.label}
                   </Tag>
                 ))}
@@ -339,7 +355,7 @@ const AssetSearchLanding: React.FC<AssetSearchLandingProps> = ({
           )}
           className={`${assetSearchStyle.panel} ${assetSearchStyle.changesPanel}`}
           extra={(
-            <Space size={10}>
+            <div className={assetSearchStyle.panelActions}>
               <Tooltip title={t('AssetSearch.refresh')}>
                 <Button
                   type="text"
@@ -349,16 +365,18 @@ const AssetSearchLanding: React.FC<AssetSearchLandingProps> = ({
                   onClick={onRefreshRecentChanges}
                 />
               </Tooltip>
+              <span className={assetSearchStyle.panelActionDivider} aria-hidden="true" />
               <Button
                 type="link"
                 size="small"
-                icon={<ArrowRightOutlined />}
+                className={assetSearchStyle.viewAllButton}
+                icon={<RightOutlined />}
                 iconPosition="end"
                 onClick={onViewAllChanges}
               >
                 {t('AssetSearch.viewAll')}
               </Button>
-            </Space>
+            </div>
           )}
         >
           <div
@@ -447,6 +465,7 @@ const AssetSearchLanding: React.FC<AssetSearchLandingProps> = ({
                   <MoreActionsDropdown
                     key="more"
                     items={getFollowedAssetItems(item)}
+                    trigger={['hover']}
                     stopPropagation
                   />,
                 ]}
@@ -474,10 +493,14 @@ const AssetSearchLanding: React.FC<AssetSearchLandingProps> = ({
                       className={assetSearchStyle.assetModelPill}
                       style={getStableTypeStyle(item.model_name)}
                     >
-                      {item.model_name}
+                      <EllipsisWithTooltip
+                        text={item.model_name}
+                        className={assetSearchStyle.assetModelPillText}
+                      />
                     </span>
                     <span className={assetSearchStyle.followedAssetOrg}>
-                      {item.organization || '--'}
+                      {item.organization ? <ApartmentOutlined aria-hidden /> : null}
+                      <span>{item.organization || '--'}</span>
                     </span>
                   </span>
                 </div>

@@ -5477,11 +5477,11 @@
       "template": "max by (instance_id) (minio_cluster_health_capacity_usable_total_bytes_gauge{__$labels__}) or max by (instance_id) (minio_cluster_capacity_usable_total_bytes_gauge{__$labels__})"
     },
     {
-      "id": "dashboard:v1:ad8c7e3b",
+      "id": "dashboard:v1:d355dd92",
       "object_names": [
         "Host"
       ],
-      "template": "processes_running{instance_type=\"os\", __$labels__} or processes_running_gauge{instance_type=\"os\", __$labels__} or processes_running_gauge_value{instance_type=\"os\", config_type=\"windows_wmi\", __$labels__}"
+      "template": "processes_running{instance_type=\"os\", __$labels__} or processes_running_gauge{instance_type=\"os\", __$labels__}"
     },
     {
       "id": "dashboard:v1:ada39344",
@@ -8018,6 +8018,13 @@
         "K3SPod"
       ],
       "template": "sum by (instance_id,pod) ( rate(prometheus_remote_write_container_network_receive_bytes_total{instance_type=\"k3s\",__$labels__}[__$window__]) )"
+    },
+    {
+      "id": "dashboard:v1:a2a46b32",
+      "object_names": [
+        "Host"
+      ],
+      "template": "processes_total{instance_type=\"os\", __$labels__} or processes_total_gauge{instance_type=\"os\", __$labels__} or processes_total_gauge_value{instance_type=\"os\", config_type=\"windows_wmi\", __$labels__}"
     }
   ]
 }

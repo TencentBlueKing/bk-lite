@@ -12,12 +12,13 @@ class Notify:
     This class should be extended by specific notification handlers.
     """
 
-    def __init__(self, username_list, channel_id, title, content, append_receivers=True, channel_type=None):
+    def __init__(self, username_list, channel_id, title, content, append_receivers=True, channel_type=None, template_params=None):
         self.title = title
         self.content = content
         self.channel_id = channel_id
         self.channel_type = channel_type
         self.append_receivers = append_receivers
+        self.template_params = template_params
         self.user_list = self.get_user_list(username_list)
 
     @staticmethod
@@ -47,6 +48,8 @@ class Notify:
         }
         if self.channel_type:
             send_kwargs["channel_type"] = self.channel_type
+        if self.template_params is not None:
+            send_kwargs["template_params"] = self.template_params
         send_result = SystemMgmtUtils.send_msg_with_channel(**send_kwargs)
         if isinstance(send_result, dict) and send_result.get("result") is False:
             downstream_error_type = send_result.get("error_type")

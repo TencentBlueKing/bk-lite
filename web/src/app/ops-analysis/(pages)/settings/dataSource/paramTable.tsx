@@ -2,7 +2,7 @@
 
 import React, { useImperativeHandle } from "react";
 import dayjs, { Dayjs } from "dayjs";
-import { Button, DatePicker, Input, Select, Switch } from "antd";
+import { Button, DatePicker, Input, Select, Switch, Tooltip } from "antd";
 import { MinusCircleOutlined, PlusCircleOutlined } from "@ant-design/icons";
 import CustomTable from "@/components/custom-table";
 import CompactEmptyState from "@/components/compact-empty-state";
@@ -16,6 +16,7 @@ import {
 import type {
   DataSourceParamFilterType,
   DataSourceSourceType,
+  InputControlConfig,
   ParamItem,
 } from "@/app/ops-analysis/types/dataSource";
 import {
@@ -23,6 +24,15 @@ import {
   type DateRangeValue,
 } from "@/app/ops-analysis/types/dateRange";
 import { createDefaultParam, validateParams } from "./operateModalUtils";
+import { ParamInputConfigEditor } from "@/app/ops-analysis/components/paramInputConfigEditor";
+import { ParamInputControl } from "@/app/ops-analysis/components/paramInputControl";
+import { normalizeInputConfig } from "@/app/ops-analysis/utils/paramInputConfigUtils";
+import { retainFilterValueInOptions } from "@/app/ops-analysis/utils/optionBackedFilterValue";
+import {
+  dynamicQueryParamsOf,
+  resolveOptionsQueryParams,
+  stableStringify,
+} from "@/app/ops-analysis/utils/optionsQueryParamRefs";
 
 export interface ParamTableRef {
   validate: () => boolean;
@@ -89,6 +99,7 @@ const FormTimeSelector: React.FC<{
       ) : (
         <TimeSelector
           onlyTimeSelect
+          size="small"
           className="w-full"
           defaultValue={{
             selectValue: selectValue,
@@ -98,6 +109,99 @@ const FormTimeSelector: React.FC<{
         />
       )}
     </div>
+  );
+};
+
+const configuredDefaultControl = (
+  record: ParamItem,
+): InputControlConfig | undefined => {
+  const config = normalizeInputConfig(record);
+  if (
+    config?.control === "select"
+    || config?.control === "radio"
+    || config?.control === "organization"
+  ) {
+    return config;
+  }
+  return undefined;
+};
+
+const ParamDefaultControl: React.FC<{
+  record: ParamItem;
+  params: ParamItem[];
+  readOnly: boolean;
+  inputConfig: InputControlConfig;
+  onChange: (value: string | number | Array<string | number> | null) => void;
+}> = ({ record, params, readOnly, inputConfig, onChange }) => {
+  const query = resolveOptionsQueryParams(
+    dynamicQueryParamsOf(inputConfig),
+    (ref) => params.find((item) => item.name === ref)?.value,
+  );
+  const value = record.value;
+  const scalars = Array.isArray(value)
+    ? value.filter((item): item is string | number => (
+      typeof item === "string" || typeof item === "number"
+    ))
+    : [];
+  const scalar = value === "" || value == null
+    ? undefined
+    : typeof value === "string" || typeof value === "number"
+      ? value
+      : undefined;
+  const multiple = inputConfig.control === "select" && inputConfig.multiple === true;
+  const controlValue = multiple
+    ? (scalars.length ? scalars : scalar === undefined ? [] : [scalar])
+    : (scalars.length ? scalars : scalar);
+  return (
+    <ParamInputControl
+      valuePicker
+      inputConfig={inputConfig}
+      disabled={readOnly}
+      placeholder={record.alias_name || record.name}
+      value={controlValue}
+      resolvedQueryParams={query.blocked ? undefined : query.params}
+      optionsBlocked={query.blocked}
+      optionsBlockReason={query.blockReason}
+      optionsQuerySignature={stableStringify({
+        blocked: query.blocked,
+        blockReason: query.blockReason ?? null,
+        params: query.params,
+      })}
+      fallback={<Input size="small" disabled={readOnly} className="w-full" />}
+      onOptionsResolved={(options) => {
+        if (query.blocked) return;
+        let retainedInput: string | number | Array<string | number> | null = null;
+        if (typeof value === "string" || typeof value === "number") {
+          retainedInput = value;
+        } else if (Array.isArray(value)) {
+          retainedInput = value.filter((item): item is string | number => (
+            typeof item === "string" || typeof item === "number"
+          ));
+        }
+        const next = retainFilterValueInOptions(retainedInput, options);
+        const emptyDefault = (item: unknown) => (
+          item == null
+          || item === ""
+          || (Array.isArray(item) && item.length === 0)
+        );
+        if (emptyDefault(next) && emptyDefault(value)) return;
+        const unchanged = Array.isArray(next) && Array.isArray(value)
+          ? next.length === value.length && next.every((item, index) => item === value[index])
+          : next === value;
+        if (!unchanged) {
+          if (next == null) {
+            onChange(null);
+          } else if (typeof next === "string" || typeof next === "number") {
+            onChange(next);
+          } else if (Array.isArray(next)) {
+            onChange(next.filter((item): item is string | number => (
+              typeof item === "string" || typeof item === "number"
+            )));
+          }
+        }
+      }}
+      onChange={onChange}
+    />
   );
 };
 
@@ -116,6 +220,7 @@ const ParamTable = React.forwardRef<ParamTableRef, ParamTableProps>(
     const [invalidNameIds, setInvalidNameIds] = React.useState<string[]>([]);
     const [hasTooManyRanges, setHasTooManyRanges] = React.useState(false);
     const [hasConditionFilter, setHasConditionFilter] = React.useState(false);
+    const [editingParamId, setEditingParamId] = React.useState<string | null>(null);
 
     const clearValidation = () => {
       setDuplicateNames([]);
@@ -303,6 +408,29 @@ const ParamTable = React.forwardRef<ParamTableRef, ParamTableProps>(
       applyValidation(newParams);
     };
 
+    const editingParam = params.find((item) => item.id === editingParamId) ?? null;
+
+    const canConfigureParam = (record: ParamItem) => {
+      const type = record.type || "string";
+      const condition = type === "conditionFilter"
+        || record.inputConfig?.control === "conditionFilter";
+      return (type === "string" || condition) && record.filterType !== "fixed";
+    };
+
+    const handleRequiredChange = (checked: boolean, id: string) => {
+      onChange(params.map((item) => (
+        item.id === id ? { ...item, required: checked } : item
+      )));
+    };
+
+    const handleInputConfigConfirm = (inputConfig: InputControlConfig) => {
+      if (readOnly || !editingParamId) return;
+      onChange(params.map((item) => (
+        item.id === editingParamId ? { ...item, inputConfig } : item
+      )));
+      setEditingParamId(null);
+    };
+
     const columns = [
       {
         title: t("dataSource.name"),
@@ -390,10 +518,45 @@ const ParamTable = React.forwardRef<ParamTableRef, ParamTableProps>(
         },
       },
       {
+        title: t("dataSource.required"),
+        dataIndex: "required",
+        key: "required",
+        width: 72,
+        render: (_: unknown, record: ParamItem) => (
+          <Switch
+            size="small"
+            disabled={readOnly}
+            checked={record.required === true}
+            onChange={(checked) => handleRequiredChange(checked, record.id!)}
+          />
+        ),
+      },
+      {
+        title: t("dataSource.paramConfig"),
+        dataIndex: "inputConfig",
+        key: "inputConfig",
+        width: 88,
+        render: (_: unknown, record: ParamItem) => (
+          canConfigureParam(record) ? (
+            <Tooltip title={t("dataSource.paramConfigTip")}>
+              <button
+                type="button"
+                className="cursor-pointer border-0 bg-transparent p-0 text-sm leading-5 text-(--color-primary)"
+                onClick={() => setEditingParamId(record.id!)}
+              >
+                {t("dataSource.paramConfigAction")}
+              </button>
+            </Tooltip>
+          ) : (
+            <span className="text-(--color-text-4)">{t("dataSource.paramConfigEmpty")}</span>
+          )
+        ),
+      },
+      {
         title: t("dataSource.defaultValue"),
         dataIndex: "value",
         key: "value",
-        width: 200,
+        width: 150,
         render: (text: any, record: ParamItem) => {
           const type = record.type || "string";
           const isFixed = record.name && record.filterType === "fixed";
@@ -436,6 +599,7 @@ const ParamTable = React.forwardRef<ParamTableRef, ParamTableProps>(
             return (
               <DateRangeSelector
                 disabled={readOnly}
+                size="small"
                 value={text as DateRangeValue | null}
                 className="w-full"
                 onChange={(val) =>
@@ -450,6 +614,7 @@ const ParamTable = React.forwardRef<ParamTableRef, ParamTableProps>(
           if (type === "boolean") {
             return (
               <Switch
+                size="small"
                 disabled={readOnly}
                 checked={!!text}
                 onChange={(val: boolean) =>
@@ -484,6 +649,18 @@ const ParamTable = React.forwardRef<ParamTableRef, ParamTableProps>(
                   handleDefaultChange(e.target.value, record.id!, "number")
                 }
                 {...commonProps}
+              />
+            );
+          }
+          const configured = configuredDefaultControl(record);
+          if (configured) {
+            return (
+              <ParamDefaultControl
+                record={record}
+                params={params}
+                readOnly={readOnly}
+                inputConfig={configured}
+                onChange={(next) => handleDefaultChange(next, record.id!, "string")}
               />
             );
           }
@@ -536,6 +713,36 @@ const ParamTable = React.forwardRef<ParamTableRef, ParamTableProps>(
 
     return (
       <div className="m-0">
+        <ParamInputConfigEditor
+          key={editingParam?.name ?? "closed"}
+          open={editingParam !== null}
+          variant={
+            editingParam?.type === "conditionFilter"
+            || editingParam?.inputConfig?.control === "conditionFilter"
+              ? "conditionFields"
+              : "param"
+          }
+          value={editingParam?.inputConfig}
+          readOnly={readOnly}
+          editingParamName={editingParam?.name}
+          optionsQueryContext={editingParam ? {
+            scope: "component",
+            self: { key: editingParam.name, label: editingParam.alias_name },
+            componentParams: params
+              .filter((item) => item.name && item.name !== editingParam.name)
+              .map((item) => ({
+                name: item.name,
+                label: item.alias_name,
+                type: item.type,
+                filterType: item.filterType,
+                value: item.value,
+                inputConfig: item.inputConfig,
+                inputMode: item.inputMode,
+              })),
+          } : undefined}
+          onConfirm={handleInputConfigConfirm}
+          onCancel={() => setEditingParamId(null)}
+        />
         <CustomTable
           rowKey="id"
           size="small"

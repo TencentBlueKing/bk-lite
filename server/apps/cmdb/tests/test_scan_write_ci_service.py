@@ -1,7 +1,8 @@
 import pytest
 
 from apps.cmdb.models.scan_model import ScanExecution, ScanFamilyRun, ScanHit, ScanTask
-from apps.cmdb.services.scan_write_ci_service import ScanWriteCiService
+from apps.cmdb.services.fingerprint_binding import save_fingerprint_binding
+from apps.cmdb.services.scan_write_ci_service import ScanWriteCiService, mapping_row_from_hit
 from apps.core.exceptions.base_app_exception import BaseAppException
 
 pytestmark = pytest.mark.django_db
@@ -90,6 +91,47 @@ def _patch_host_graph_lookup(mocker, rows):
         return_value=mocker.MagicMock(__enter__=mocker.Mock(return_value=fake_graph), __exit__=mocker.Mock(return_value=False)),
     )
     return fake_graph
+
+
+def test_custom_model_write_uses_binding_and_keeps_existing_name():
+    execution, hit = _execution(
+        family="pos_terminal",
+        driver_type="protocol",
+        port=9088,
+        credential_id="",
+        soid="",
+        cmdb_model_id="pos_terminal",
+        snapshot={"process": "./pos-agent", "inst_name": "kept-name", "version": "9"},
+    )
+    save_fingerprint_binding(
+        "pos_terminal",
+        {"host": "ip_addr", "port": "listen_port", "process": "process_cmd"},
+        "{host}-new",
+    )
+    model_id, row = mapping_row_from_hit(hit)
+    assert model_id == "pos_terminal"
+    assert row["ip_addr"] == "10.0.1.10"
+    assert row["listen_port"] == 9088
+    assert row["process_cmd"] == "./pos-agent"
+    assert row["inst_name"] == "kept-name"
+    assert "version" not in row
+
+
+def test_builtin_mysql_mapping_unchanged():
+    hit = _execution(
+        family="mysql",
+        driver_type="protocol",
+        port=3306,
+        credential_id="",
+        soid="",
+        cmdb_model_id="mysql",
+        snapshot={"version": "8.0", "db_version": "8.0.32"},
+    )[1]
+    model_id, row = mapping_row_from_hit(hit)
+    assert model_id == "mysql"
+    assert row["ip_addr"] == "10.0.1.10"
+    assert row["port"] == 3306
+    assert row["version"] == "8.0"
 
 
 def test_write_ci_from_snapshot_backfills_uuid(mocker):

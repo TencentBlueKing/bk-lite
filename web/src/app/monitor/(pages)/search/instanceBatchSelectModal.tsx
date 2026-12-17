@@ -1,20 +1,26 @@
 'use client';
 
 import React, { useMemo, useState } from 'react';
-import { Input } from 'antd';
+import { Alert, Button, Input } from 'antd';
 import OperateModal from '@/components/operate-modal';
 import CustomTable from '@/components/custom-table';
 import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
 import { useTranslation } from '@/utils/i18n';
 import type { InstanceItem } from '@/app/monitor/types/search';
 import {
+  SEARCH_INSTANCE_SELECTION_LIMIT,
   getInstanceSelectLabel,
   getInstanceSelectTooltip,
   matchInstanceBatchFilter,
+  mergeInstanceSelection,
+  removeInstanceSelection,
 } from './searchQueryLogic';
 
 const DEFAULT_PAGE_SIZE = 20;
 const PAGE_SIZE_OPTIONS = ['10', '20', '50', '100'];
+/** 少于此行数时按内容撑开，避免一行数据也占满固定表体。 */
+const COMPACT_ROW_LIMIT = 8;
+const TABLE_BODY_MAX = 320;
 
 interface InstanceBatchSelectModalProps {
   instances: InstanceItem[];
@@ -46,23 +52,37 @@ const InstanceBatchSelectModal: React.FC<InstanceBatchSelectModalProps> = ({
     (currentPage - 1) * pageSize,
     currentPage * pageSize
   );
+  const hitIds = filtered.map((item) => item.instance_id);
+  const pageIds = pageRows.map((item) => item.instance_id);
+  const draftIdSet = new Set(draftIds);
+  const pageFullySelected =
+    pageIds.length > 0 && pageIds.every((id) => draftIdSet.has(id));
+  const showSelectionHint =
+    keyword.trim().length > 0 &&
+    hitIds.length > pageIds.length &&
+    pageFullySelected;
+  const mergedSelectionCount = mergeInstanceSelection(draftIds, hitIds).length;
+  const allHitsSelected =
+    hitIds.length > 0 && hitIds.every((id) => draftIdSet.has(id));
+  const selectionOverLimit =
+    mergedSelectionCount > SEARCH_INSTANCE_SELECTION_LIMIT;
 
   return (
     <OperateModal
       open
       title={t('monitor.search.batchSelectTitle')}
-      width={720}
+      width={480}
       destroyOnHidden
       okText={t('common.confirm')}
       cancelText={t('common.cancel')}
       onOk={() => onConfirm(draftIds)}
       onCancel={onCancel}
     >
-      <div className="mb-4 flex justify-end">
+      <div className="mb-3">
         <Input
           allowClear
           value={keyword}
-          className="w-80"
+          className="w-full"
           placeholder={t('monitor.search.batchSelectKeyword')}
           aria-label={t('monitor.search.batchSelectKeyword')}
           onChange={(event) => {
@@ -71,6 +91,81 @@ const InstanceBatchSelectModal: React.FC<InstanceBatchSelectModalProps> = ({
           }}
         />
       </div>
+      {showSelectionHint ? (
+        <Alert
+          className="mb-3"
+          showIcon
+          type={
+            !allHitsSelected && selectionOverLimit ? 'warning' : 'info'
+          }
+          message={
+            allHitsSelected ? (
+              <span className="inline-flex flex-wrap items-center gap-1">
+                <span>
+                  {t(
+                    'monitor.search.batchSelectAllResultsSelected',
+                    '已选择全部 {count} 个搜索结果。',
+                    { count: hitIds.length }
+                  )}
+                </span>
+                <Button
+                  type="link"
+                  size="small"
+                  htmlType="button"
+                  className="h-auto px-0"
+                  onClick={() =>
+                    setDraftIds((current) =>
+                      removeInstanceSelection(current, hitIds)
+                    )
+                  }
+                >
+                  {t(
+                    'monitor.search.batchSelectClearResults',
+                    '取消选择这些结果'
+                  )}
+                </Button>
+              </span>
+            ) : selectionOverLimit ? (
+              t(
+                'monitor.search.batchSelectOverLimit',
+                '命中 {hitCount} 个，全选后共 {total} 个，超过单次查询上限 {limit}，请缩小关键词',
+                {
+                  hitCount: hitIds.length,
+                  total: mergedSelectionCount,
+                  limit: SEARCH_INSTANCE_SELECTION_LIMIT,
+                }
+              )
+            ) : (
+              <span className="inline-flex flex-wrap items-center gap-1">
+                <span>
+                  {t(
+                    'monitor.search.batchSelectPageSelected',
+                    '已选择本页 {count} 个。',
+                    { count: pageIds.length }
+                  )}
+                </span>
+                <Button
+                  type="link"
+                  size="small"
+                  htmlType="button"
+                  className="h-auto px-0"
+                  onClick={() =>
+                    setDraftIds((current) =>
+                      mergeInstanceSelection(current, hitIds)
+                    )
+                  }
+                >
+                  {t(
+                    'monitor.search.batchSelectAllResults',
+                    '全选全部 {count} 个搜索结果',
+                    { count: hitIds.length }
+                  )}
+                </Button>
+              </span>
+            )
+          }
+        />
+      ) : null}
       <CustomTable
         size="small"
         rowKey="instance_id"
@@ -88,14 +183,13 @@ const InstanceBatchSelectModal: React.FC<InstanceBatchSelectModalProps> = ({
               />
             ),
           },
-          {
-            title: t('monitor.instance'),
-            dataIndex: 'instance_id',
-            key: 'instance_id',
-          },
         ]}
         dataSource={pageRows}
-        scroll={{ y: 320 }}
+        scroll={
+          pageRows.length > COMPACT_ROW_LIMIT
+            ? { y: TABLE_BODY_MAX }
+            : { y: 'auto' }
+        }
         pagination={{
           current: currentPage,
           pageSize,

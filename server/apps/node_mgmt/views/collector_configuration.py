@@ -34,6 +34,7 @@ class CollectorConfigurationViewSet(MaintainerViewSet):
             return get_mutable_collector_configuration_queryset(self.request).order_by("-created_at")
         return get_authorized_collector_configuration_queryset(self.request).order_by("-created_at")
 
+    @HasPermission("cloud_region_node-View,cloud_region_node-EditMainConfiguration")
     def list(self, request, *args, **kwargs):
         response = super().list(request, *args, **kwargs)
         if isinstance(response.data, dict) and "items" in response.data:
@@ -131,6 +132,7 @@ class CollectorConfigurationViewSet(MaintainerViewSet):
             _log_configuration(request, OperationLog.ACTION_UPDATE, "编辑采集配置", getattr(response, "data", None))
         return response
 
+    @HasPermission("cloud_region_node-View,cloud_region_node-EditMainConfiguration")
     def retrieve(self, request, *args, **kwargs):
         return super().retrieve(request, *args, **kwargs)
 

@@ -263,7 +263,7 @@ tools:
       monitor_list_objects:
         description: List managed monitor object types.
       monitor_list_object_instances:
-        description: List monitor instances for an object type (name, IP, etc.).
+        description: List monitor instances for an object type one page at a time (name, IP). At most 100 per page; keyword is applied before paging.
       monitor_list_object_metrics:
         description: List metric definitions for an object type.
       monitor_list_instance_metrics:
@@ -339,7 +339,7 @@ tools:
       Query and change BK-Lite CMDB assets with caller identity: models, instance CRUD, associations, topology, and full-text search. Permissions are enforced server-side.
     tools:
       cmdb_list_models:
-        description: List accessible CMDB models.
+        description: List accessible CMDB models without attribute definitions.
       cmdb_get_model_info:
         description: Get model details by model_id.
       cmdb_list_model_attrs:
@@ -374,12 +374,10 @@ tools:
         description: Create an instance association.
       cmdb_delete_instance_association:
         description: Delete an instance association.
-      cmdb_fulltext_search:
-        description: Full-text search instances.
       cmdb_fulltext_search_stats:
-        description: Full-text search stats.
+        description: Cross-model full-text stats. Returns the total and per-model counts, not instances.
       cmdb_fulltext_search_by_model:
-        description: Full-text search instances by model.
+        description: Paged full-text search within one model. model_id comes from stats or the user, at most 100 instances per page.
   alerts:
     name: Alert Center
     description: |
@@ -399,9 +397,9 @@ tools:
       log_list_groups:
         description: List accessible log groups.
       log_search_structured:
-        description: Search logs by content keywords. Content keywords must appear verbatim in the user text. Pass Chinese content in the keyword. Status, time, and query phrasing, such as current, which, active, or hours, are not keywords. Ordinary words and output formats are not keywords. error, hostnames, IPs, and metric names still count. Times without a timezone use the current user's timezone, for example 2026-10-22 14:28:00. Z or ±HH:MM keeps that offset. Omit both to search the last 24 hours.
+        description: Search logs by content keywords. At most 100 rows, default 10. Content keywords must appear verbatim in the user text. Pass Chinese content in the keyword. Status, time, and query phrasing, such as current, which, active, or hours, are not keywords. Ordinary words and output formats are not keywords. error, hostnames, IPs, and metric names still count. Times without a timezone use the current user's timezone, for example 2026-10-22 14:28:00. Z or ±HH:MM keeps that offset. Omit both to search the last 24 hours.
       log_search_raw:
-        description: Search logs with native LogsQL. Times without a timezone use the current user's timezone, for example 2026-10-22 14:28:00. Z or ±HH:MM keeps that offset. Omit both to search the last 24 hours.
+        description: Search logs with native LogsQL. At most 100 rows, default 10. Times without a timezone use the current user's timezone, for example 2026-10-22 14:28:00. Z or ±HH:MM keeps that offset. Omit both to search the last 24 hours.
   ops_analysis_dashboard:
     name: Operations Analytics Dashboard
     description: |
@@ -1058,12 +1056,6 @@ tools:
       Elasticsearch Operations Tool Module
 
       Provides Elasticsearch connection management, index inspection, and search/query capabilities for Agent to inspect and operate Elasticsearch clusters.
-  kubernetes_data_collection:
-    name: Kubernetes Data Collection
-    description: |
-      Kubernetes Data Collection Tool Module
-
-      Collects Kubernetes cluster resources, metrics, and events for inspection, observability, and analysis scenarios.
   agent_browser:
     name: Agent Browser
     description: |

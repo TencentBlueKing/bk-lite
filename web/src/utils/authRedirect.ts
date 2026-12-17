@@ -170,6 +170,13 @@ export function buildOauthCallbackBridgeUrl(
   return `/auth/signin?${searchParams.toString()}`;
 }
 
+export function replaceSigninProviderParam(search: string, providerKey: string): string {
+  const params = new URLSearchParams(search.startsWith('?') ? search.slice(1) : search);
+  params.set('provider', providerKey);
+  const next = params.toString();
+  return next ? `?${next}` : '';
+}
+
 export function buildPopupSigninUrl(options?: {
   callbackUrl?: string;
   thirdLogin?: string | boolean | null;

@@ -44,7 +44,6 @@ from apps.node_mgmt.utils.step_tracker import (
     append_steps,
     build_step,
     clone_steps,
-    now_iso,
     update_last_running_step,
     update_latest_step_by_action,
 )
@@ -60,6 +59,10 @@ from nats_client.clients import subscribe_lines_sync
 CONTROLLER_INSTALL_TASK_TIMEOUT_SECONDS = InstallerConstants.CONTROLLER_INSTALL_TASK_TIMEOUT_SECONDS
 
 INSTALLER_EVENT_PREFIX = "BKINSTALL_EVENT "
+
+
+def _aware_now_iso() -> str:
+    return timezone.now().isoformat()
 
 
 def _parse_installer_events(output_text: str):
@@ -239,7 +242,7 @@ def _consume_installer_stream(node_obj, result_queue, stop_event, event_handler=
 
 def _add_steps(node_obj, step_items):
     result = node_obj.result or {}
-    append_steps(result, clone_steps(step_items, timestamp=now_iso()))
+    append_steps(result, clone_steps(step_items, timestamp=_aware_now_iso()))
     node_obj.result = result
     node_obj.save(update_fields=["result"])
 
@@ -298,7 +301,7 @@ def _add_step(node_obj, action, status, message, timestamp=None, details=None):
         action,
         status,
         message,
-        timestamp=timestamp or now_iso(),
+        timestamp=timestamp or _aware_now_iso(),
         details=details,
     )
     node_obj.result = result
@@ -311,7 +314,7 @@ def _build_step(action, status, message, timestamp=None, details=None):
         action,
         status,
         message,
-        timestamp=timestamp or now_iso(),
+        timestamp=timestamp or _aware_now_iso(),
         details=details,
     )
 
@@ -324,7 +327,7 @@ def _update_step_status(node_obj, status, message, details=None):
         status,
         message,
         details=details,
-        timestamp=now_iso(),
+        timestamp=_aware_now_iso(),
     ):
         node_obj.result = result
         node_obj.save(update_fields=["result"])
@@ -338,7 +341,7 @@ def _update_step_status_by_action(node_obj, action, status, message, details=Non
         status,
         message,
         details=details,
-        timestamp=now_iso(),
+        timestamp=_aware_now_iso(),
     ):
         node_obj.result = result
         node_obj.save(update_fields=["result"])
@@ -354,7 +357,7 @@ def _advance_step(node_obj, status, message, details=None, next_steps=None):
         message,
         details=details,
         next_steps=next_steps,
-        timestamp=now_iso(),
+        timestamp=_aware_now_iso(),
     )
     node_obj.result = result
     node_obj.save(update_fields=["result"])
@@ -362,7 +365,7 @@ def _advance_step(node_obj, status, message, details=None, next_steps=None):
 
 def _batch_add_step(nodes, action, status, message, timestamp=None, details=None):
     """批量为多个节点添加相同步骤并立即持久化"""
-    ts = timestamp or now_iso()
+    ts = timestamp or _aware_now_iso()
 
     for node_obj in nodes:
         result = node_obj.result or {}
@@ -372,7 +375,7 @@ def _batch_add_step(nodes, action, status, message, timestamp=None, details=None
 
 
 def _batch_advance_step(nodes, status, message, details=None, next_steps=None):
-    timestamp = now_iso()
+    timestamp = _aware_now_iso()
     for node_obj in nodes:
         result = node_obj.result or {}
         advance_step(
@@ -396,7 +399,7 @@ def _batch_update_step_status(nodes, status, message, details=None):
             status,
             message,
             details=details,
-            timestamp=now_iso(),
+            timestamp=_aware_now_iso(),
         ):
             node_obj.result = result
             node_obj.save(update_fields=["result"])
@@ -466,7 +469,7 @@ def _finalize_non_connectivity_running_steps(node_obj, message="Installer bootst
         return False
 
     updated = False
-    timestamp = now_iso()
+    timestamp = _aware_now_iso()
     for step in steps:
         if not isinstance(step, dict):
             continue

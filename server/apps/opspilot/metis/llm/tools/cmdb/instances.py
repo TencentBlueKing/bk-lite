@@ -3,6 +3,7 @@ from typing import Any, Dict, List, Optional
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 
+from apps.opspilot.metis.llm.common.tool_failure import attach_coverage
 from apps.opspilot.metis.llm.tools.cmdb.utils import call_cmdb_kwargs, call_cmdb_params, normalize_query_list, wrap_error
 
 
@@ -38,6 +39,7 @@ def cmdb_search_instances(
         format=True,
     )
     if isinstance(result, dict) and result.get("success") is not False:
+        result = attach_coverage({**result, "page": result.get("page", int(page)), "page_size": result.get("page_size", int(page_size))})
         hint = "查监控须用返回的 monitor_id（放 instance_ids），禁止把 inst_uuid/_id 当 instance_ids。"
         if declared:
             hint = f"请核对结果实例类型是否为 {declared}；" + hint

@@ -20,6 +20,7 @@ class CollectorViewSet(ModelViewSet):
     serializer_class = CollectorSerializer
     filterset_class = CollectorFilter
 
+    @HasPermission("collector_list-View")
     def list(self, request, *args, **kwargs):
         queryset = self.filter_queryset(self.get_queryset())
         serializer = self.get_serializer(queryset, many=True)
@@ -38,6 +39,7 @@ class CollectorViewSet(ModelViewSet):
 
         return Response(results)
 
+    @HasPermission("collector_list-View")
     def retrieve(self, request, *args, **kwargs):
         response = super().retrieve(request, *args, **kwargs)
         lan = LanguageLoader(app=LanguageConstants.APP, default_lang=request.user.locale)

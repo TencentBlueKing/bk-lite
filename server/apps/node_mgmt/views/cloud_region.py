@@ -47,6 +47,7 @@ class CloudRegionViewSet(
             queryset = queryset.prefetch_related("cloudregionservice_set")
         return queryset
 
+    @HasPermission("cloud_region_list-View")
     def list(self, request, *args, **kwargs):
         queryset = self.filter_queryset(self.get_queryset())
         serializer = self.get_serializer(queryset, many=True)
@@ -66,6 +67,7 @@ class CloudRegionViewSet(
 
         return Response(results)
 
+    @HasPermission("cloud_region_list-View")
     def retrieve(self, request, *args, **kwargs):
         """获取云区域详情，包含服务状态和多语言字段"""
         instance = self.get_object()

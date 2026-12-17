@@ -204,6 +204,22 @@ def test_monitor_metrics_具名monitor_obj_id(ana_rpc):
     assert _last(ana_rpc.client) == ("monitor_metrics", (), {"monitor_obj_id": "obj1", "extra": 1})
 
 
+def test_query_monitor_instances_forwards_page_and_keyword(ana_rpc):
+    ana_rpc.query_monitor_instances("host", page=2, page_size=20, keyword="web", user_info={"team": 1})
+    assert _last(ana_rpc.client) == (
+        "query_monitor_instances",
+        (),
+        {
+            "monitor_object_id": "host",
+            "page": 2,
+            "page_size": 20,
+            "analysis_mode": "detail",
+            "keyword": "web",
+            "user_info": {"team": 1},
+        },
+    )
+
+
 def test_monitor_object_instances(ana_rpc):
     ana_rpc.monitor_object_instances("obj2", user_info={"team": 1})
     assert _last(ana_rpc.client) == (

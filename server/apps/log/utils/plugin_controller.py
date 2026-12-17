@@ -7,14 +7,12 @@ from jinja2 import DebugUndefined, FileSystemLoader
 from jinja2.defaults import DEFAULT_FILTERS, DEFAULT_TESTS
 
 from apps.core.exceptions.base_app_exception import BaseAppException
+from apps.core.logger import log_logger as logger
 from apps.core.utils.safe_template import build_sandboxed_env
 from apps.log.constants.database import DatabaseConstants
 from apps.log.constants.plugin import PluginConstants
 from apps.log.models import CollectConfig, CollectType
 from apps.rpc.node_mgmt import NodeMgmt
-
-from apps.core.logger import log_logger as logger
-
 
 _LOG_TEMPLATE_ALLOWED_FILTERS = (
     "default",
@@ -160,25 +158,13 @@ class Controller:
             raise BaseAppException("HTTP 监听端口必须是 1-65535 的数字")
 
     @staticmethod
-    def normalize_packetbeat_device(device: str, operating_system: str = "linux") -> str:
-        default_device = "0" if operating_system == "windows" else "any"
-        device_value = str(device or "").strip()
-        if not device_value:
-            return default_device
-
-        devices = [item.strip() for item in device_value.split(",") if item.strip()]
-        if len(devices) > 1 and operating_system != "windows":
-            return "any"
-        return devices[0] if devices else default_device
-
-    @staticmethod
     def build_child_env_config(env_config: dict, config_id: str, config_info: dict):
         child_env_config = {f"{key.upper()}__{config_id.upper()}": value for key, value in env_config.items()}
         if config_info.get("collector") == "Packetbeat" and config_info.get("collect_type") == "flows":
-            raw_device = config_info.get("device") or "any"
-            operating_system = config_info.get("operating_system", "linux")
+            # 两个键都写用户原样输入。子配置 env 是整体替换，空字符串用来清掉旧值。
+            raw_device = str(config_info.get("device") or "").strip()
             child_env_config["PACKETBEAT_DEVICE_INPUT"] = raw_device
-            child_env_config["PACKETBEAT_DEVICE"] = Controller.normalize_packetbeat_device(raw_device, operating_system)
+            child_env_config["PACKETBEAT_DEVICE"] = raw_device
         return child_env_config
 
     def controller(self):
@@ -200,24 +186,16 @@ class Controller:
         node_os_map = {node["id"]: node.get("operating_system", "linux") for node in nodes_info}
 
         # 查询 CollectType 获取 config_section
-        collect_type_obj = CollectType.objects.filter(
-            name=self.data["collect_type"], collector=self.data["collector"]
-        ).first()
+        collect_type_obj = CollectType.objects.filter(name=self.data["collect_type"], collector=self.data["collector"]).first()
         config_section = collect_type_obj.config_section if collect_type_obj else ""
 
         # 步骤1：准备所有配置数据（渲染模板）
         for config_info in configs:
             self.validate_packetbeat_network_switches(config_info)
             self.validate_packetbeat_http_ports(config_info)
-            template_dir = os.path.join(
-                base_dir, config_info["collector"], config_info["collect_type"]
-            )
-            templates = self.get_template_info_by_type(
-                template_dir, config_info["collect_type"]
-            )
-            env_config = {
-                k[4:]: v for k, v in config_info.items() if k.startswith("ENV_")
-            }
+            template_dir = os.path.join(base_dir, config_info["collector"], config_info["collect_type"])
+            templates = self.get_template_info_by_type(template_dir, config_info["collect_type"])
+            env_config = {k[4:]: v for k, v in config_info.items() if k.startswith("ENV_")}
             tls_context = self.tls_context(config_info["node_id"])
             if not isinstance(tls_context, Mapping):
                 tls_context = {}
@@ -231,18 +209,18 @@ class Controller:
                 template_config = self.render_template(
                     template_dir,
                     f"{template['type']}.{template['config_type']}.{template['file_type']}.j2",
-                    {**tls_context, **config_info, "config_id": config_id.upper(),
-                     "operating_system": node_os_map.get(config_info["node_id"], "linux")},
+                    {
+                        **tls_context,
+                        **config_info,
+                        "config_id": config_id.upper(),
+                        "operating_system": node_os_map.get(config_info["node_id"], "linux"),
+                    },
                 )
 
                 # 节点管理创建配置
                 if is_child:
                     # 子配置环境变量加上config_id作后缀，确保环境变量名为大写
-                    child_env_config = self.build_child_env_config(
-                        env_config,
-                        config_id,
-                        {**config_info, "operating_system": node_os_map.get(config_info["node_id"], "linux")},
-                    )
+                    child_env_config = self.build_child_env_config(env_config, config_id, config_info)
                     node_child_config = dict(
                         id=config_id,
                         collect_type=config_info["collect_type"],
@@ -251,9 +229,7 @@ class Controller:
                         node_id=config_info["node_id"],
                         collector_name=collector_name,
                         env_config=child_env_config,
-                        sort_order=self.get_child_config_sort_order(
-                            config_info["collect_type"]
-                        ),
+                        sort_order=self.get_child_config_sort_order(config_info["collect_type"]),
                         config_section=config_section,
                     )
                     node_child_configs.append(node_child_config)
@@ -279,33 +255,21 @@ class Controller:
                 )
 
         # 步骤2：批量创建 CollectConfig（使用外层事务，不新建事务）
-        CollectConfig.objects.bulk_create(
-            collect_configs, batch_size=DatabaseConstants.DEFAULT_BATCH_SIZE
-        )
+        CollectConfig.objects.bulk_create(collect_configs, batch_size=DatabaseConstants.DEFAULT_BATCH_SIZE)
         logger.info(f"创建 CollectConfig 成功，数量={len(collect_configs)}")
 
         # 步骤3：原子性创建配置和子配置（RPC调用，底层有事务保护，失败会抛异常）
         if node_configs or node_child_configs:
-            NodeMgmt().batch_create_configs_and_child_configs(
-                node_configs, node_child_configs
-            )
-            logger.info(
-                f"创建配置成功，node_config={len(node_configs)}个，child_config={len(node_child_configs)}个"
-            )
+            NodeMgmt().batch_create_configs_and_child_configs(node_configs, node_child_configs)
+            logger.info(f"创建配置成功，node_config={len(node_configs)}个，child_config={len(node_child_configs)}个")
 
         logger.info(f"创建采集配置成功，共{len(collect_configs)}个配置")
 
-    def render_config_template_content(
-        self, file_type, context_data, instance_id, node_id=None
-    ):
+    def render_config_template_content(self, file_type, context_data, instance_id, node_id=None):
         """渲染配置模板内容。"""
 
-        template_dir = os.path.join(
-            PluginConstants.DIRECTORY, self.data["collector"], self.data["collect_type"]
-        )
-        templates = self.get_template_info_by_type(
-            template_dir, self.data["collect_type"]
-        )
+        template_dir = os.path.join(PluginConstants.DIRECTORY, self.data["collector"], self.data["collect_type"])
+        templates = self.get_template_info_by_type(template_dir, self.data["collect_type"])
 
         template = None
 
@@ -315,9 +279,7 @@ class Controller:
             template = _template
 
         if template is None:
-            raise BaseAppException(
-                f"No matching template found for {self.data['collect_type']} with file type {file_type}"
-            )
+            raise BaseAppException(f"No matching template found for {self.data['collect_type']} with file type {file_type}")
 
         # 生成配置
         tls_context = self.tls_context(node_id) if node_id else {}
@@ -350,10 +312,6 @@ class Controller:
 
     def has_template_for_config_type(self, config_type: str) -> bool:
         """判断当前采集类型是否存在指定 config_type 的模板。"""
-        template_dir = os.path.join(
-            PluginConstants.DIRECTORY, self.data["collector"], self.data["collect_type"]
-        )
-        templates = self.get_template_info_by_type(
-            template_dir, self.data["collect_type"]
-        )
+        template_dir = os.path.join(PluginConstants.DIRECTORY, self.data["collector"], self.data["collect_type"])
+        templates = self.get_template_info_by_type(template_dir, self.data["collect_type"])
         return any(t["config_type"] == config_type for t in templates)

@@ -10,6 +10,7 @@
  */
 
 import React, { useEffect, useMemo, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import {
   ApiOutlined,
   ClockCircleOutlined,
@@ -41,6 +42,7 @@ import { LinkedHostSegment } from '../../shared/widgets/linked-host-segment';
 import { useLinkedHost } from '../../shared/use-linked-host';
 import { GuideItem } from '../../shared/types';
 import { FLOW_VIEW_SWITCH_ROUTE_KEYS, resolvePreferredCollectTypeFromRoute } from '../../shared/utils/flow-view-navigation';
+import { getProfessionalDashboardKey } from '../../metadata';
 import { isFlowSupportedObjectName } from '../flow-common/constants';
 import {
   PreparedSummaryCard,
@@ -716,6 +718,8 @@ export interface DashboardShellProps {
   categoryContent?: React.ReactNode;
   /** 覆盖默认全量指标区（如主机需叠加进程指标页签）。 */
   metricsContent?: React.ReactNode;
+  /** 交换机、路由器、防火墙、负载均衡的接口清单。 */
+  interfaceContent?: React.ReactNode;
   /** 主机详情用标题旁 pill 切换布局，其它对象保持分段按钮。 */
   viewSwitcher?: DashboardViewSwitcher;
   /**
@@ -748,6 +752,7 @@ export const DashboardShell = ({
   dashboardContent,
   categoryContent,
   metricsContent,
+  interfaceContent,
   viewSwitcher,
   preserveLayouts = false,
   unifiedChrome = true,
@@ -758,10 +763,19 @@ export const DashboardShell = ({
   styles
 }: DashboardShellProps) => {
   const { dt } = useDashboardText();
+  const router = useRouter();
   const showProtocolBar = FLOW_VIEW_SWITCH_ROUTE_KEYS.has(dashboard.routeKey);
+  const snmpDashboardKey = getProfessionalDashboardKey(dashboard.monitorObjectName);
+  const interfaceViewViaSnmp = !interfaceContent
+    && (dashboard.routeKey === 'netflow' || dashboard.routeKey === 'sflow')
+    && ['switch', 'router', 'firewall', 'loadbalance'].includes(snmpDashboardKey || '');
   const professionalCapable = hasProDashboard(dashboard.routeKey) && Boolean(categoryContent);
   const requestedMode = viewSwitcher?.mode ?? dashboard.displayMode;
-  const activeMode = !professionalCapable && requestedMode === 'category' ? 'dashboard' : requestedMode;
+  const activeMode = !professionalCapable && requestedMode === 'category'
+    ? 'dashboard'
+    : requestedMode === 'interfaces' && !interfaceContent
+      ? 'dashboard'
+      : requestedMode;
   // 专业盘顶栏复用所属主机槽。主机盘自己就是主机，不再链出去。
   const showLinkedHost = activeMode === 'category' && dashboard.routeKey !== 'host';
   const linkedHost = useLinkedHost(
@@ -769,7 +783,9 @@ export const DashboardShell = ({
     dashboard.linkedIp,
     showLinkedHost && !dashboard.instanceLoading
   );
-  const showsDashboardChrome = viewSwitcher ? activeMode !== 'metrics' : dashboard.isDashboardMode;
+  const showsDashboardChrome = viewSwitcher
+    ? activeMode !== 'metrics'
+    : dashboard.isDashboardMode || activeMode === 'interfaces';
   const [visitedModes, setVisitedModes] = useState<string[]>(() => (
     preserveLayouts && activeMode !== 'metrics' ? [activeMode] : []
   ));
@@ -780,12 +796,27 @@ export const DashboardShell = ({
   const mountedModes = preserveLayouts && activeMode !== 'metrics' && !visitedModes.includes(activeMode)
     ? [...visitedModes, activeMode]
     : visitedModes;
-  const onDisplayModeChange = (mode: 'dashboard' | 'metrics') => {
-    if (viewSwitcher) {
+  const openSnmpInterfaceView = () => {
+    if (!snmpDashboardKey) return;
+    const params = new URLSearchParams(window.location.search);
+    params.set('view', 'interfaces');
+    router.push(`/monitor/view/dashboard/${snmpDashboardKey}?${params.toString()}`);
+  };
+  useEffect(() => {
+    if (requestedMode === 'interfaces' && interfaceViewViaSnmp) openSnmpInterfaceView();
+  }, [interfaceViewViaSnmp, requestedMode]);
+  const onDisplayModeChange = (mode: string) => {
+    if (mode === 'interfaces' && interfaceViewViaSnmp) {
+      openSnmpInterfaceView();
+      return;
+    }
+    if (viewSwitcher && mode !== 'interfaces') {
       viewSwitcher.onChange(mode);
       return;
     }
-    dashboard.setDisplayMode(mode);
+    if (mode === 'dashboard' || mode === 'metrics' || mode === 'interfaces') {
+      dashboard.setDisplayMode(mode);
+    }
   };
   const metricsNode = metricsContent || <MetricsSection dashboard={dashboard} styles={styles} />;
   const renderLayout = (mode: string, node: React.ReactNode) => {
@@ -815,7 +846,10 @@ export const DashboardShell = ({
       modeOptions={(viewSwitcher?.options ?? [
         { labelKey: 'dashboardMode', fallback: '传统仪表盘', value: 'dashboard' },
         { labelKey: 'categoryTabMode', fallback: '专业仪表盘', value: 'category' },
-        { labelKey: 'metricsMode', fallback: '全量指标', value: 'metrics' }
+        { labelKey: 'metricsMode', fallback: '全量指标', value: 'metrics' },
+        ...(interfaceContent || interfaceViewViaSnmp
+          ? [{ labelKey: 'interfaceMode', fallback: '接口视图', value: 'interfaces' }]
+          : [])
       ]).map((item) => ({
         ...item,
         disabled: item.value === 'category'
@@ -829,6 +863,11 @@ export const DashboardShell = ({
       onFrequenceChange={dashboard.setFrequence}
       onRefresh={dashboard.onRefresh}
       showTimeSelector={false}
+      viewSwitchSlot={
+        showProtocolBar && activeMode === 'dashboard' ? (
+          <DashboardProtocolBarSlot className={styles.protocolBarSlot} />
+        ) : null
+      }
       styles={styles}
     />
   );
@@ -885,11 +924,11 @@ export const DashboardShell = ({
       styles={styles}
     />
   );
-  const protocolBar = showProtocolBar && showsDashboardChrome ? <DashboardProtocolBarSlot /> : null;
   const layouts = (
     <>
       {renderLayout('dashboard', dashboardContent)}
       {renderLayout('category', categoryContent)}
+      {renderLayout('interfaces', interfaceContent)}
       {renderLayout('metrics', metricsNode)}
     </>
   );
@@ -904,7 +943,6 @@ export const DashboardShell = ({
             <div className={styles.unifiedHostBar}>{instanceCard}</div>
           </div>
           <div className={styles.unifiedBelow}>
-            {protocolBar}
             {layouts}
           </div>
         </>
@@ -914,7 +952,6 @@ export const DashboardShell = ({
             {pageHeader}
             {instanceCard}
           </div>
-          {protocolBar}
           {layouts}
         </>
       )}

@@ -93,6 +93,8 @@ export interface SkillPackageVariableDecl {
 }
 
 export interface SkillDetail extends Skill {
+  llm_model_vendor_name?: string;
+  llm_model_available?: boolean | null;
   llm_model?: number;
   tool_ids?: number[];
   prompt_template?: string;

@@ -36,6 +36,10 @@ import {
   withApplicationTopologyFilterBinding,
 } from '@/app/ops-analysis/utils/applicationTopologyCanvasFilter';
 import {
+  datasourceSourceHandle,
+  parseDatasourceFilterId,
+} from '@/app/ops-analysis/utils/filterSourceIdentity';
+import {
   applyQuerySourcePatch,
   readWidgetQuerySources,
 } from '@/app/ops-analysis/composedLineBar/querySources';
@@ -72,12 +76,18 @@ export const buildFiltersFromDashboardLayout = ({
   previousDefinitions,
   dataSources,
   dataVariables = [],
+  preserveStoredIdentity = false,
 }: {
   layout: DashboardLayoutItem[];
   previousDefinitions: UnifiedFilterDefinition[];
   dataSources: DatasourceItem[];
   dataVariables?: DataVariable[];
+  preserveStoredIdentity?: boolean;
 }): UnifiedFilterDefinition[] => {
+  const splitSources = !(
+    preserveStoredIdentity
+    && !previousDefinitions.some((item) => parseDatasourceFilterId(item.id))
+  );
   const discoveredParams = discoverFollowedFilterParams(
     [
       ...layout.filter(isDashboardWidgetItem).flatMap((item) => (
@@ -102,6 +112,7 @@ export const buildFiltersFromDashboardLayout = ({
             filterBindings: querySource.filterBindings,
             sourceLabel: dataSource?.name || dataSource?.rest_api,
             dataSourceId: resolvedSourceId,
+            sourceHandle: splitSources ? datasourceSourceHandle(dataSource ?? {}) : undefined,
             catalogParams: dataSource?.params,
           };
         })
@@ -240,6 +251,7 @@ export const syncDashboardLayoutFilterBindings = (
       currentParams,
       definitions,
       existingBindings,
+      datasourceSourceHandle(dataSource ?? {}),
     );
 
     if (!autoBindings) {
@@ -315,7 +327,8 @@ export const useDashboardLayoutSync = ({
   setDefinitions,
   setFilterValues,
   dataVariables = [],
-}: UseDashboardLayoutSyncOptions) => {
+  preserveStoredIdentity = false,
+}: UseDashboardLayoutSyncOptions & { preserveStoredIdentity?: boolean }) => {
   const { t } = useTranslation();
   const buildFiltersFromLayout = useCallback(
     (
@@ -328,12 +341,13 @@ export const useDashboardLayoutSync = ({
           previousDefinitions,
           dataSources,
           dataVariables,
+          preserveStoredIdentity,
         }),
       }, {
         system: t('dashboard.applicationTopologyFilterName'),
         depth: t('dashboard.applicationTopologyDepth'),
       }).filters ?? [],
-    [dataSources, dataVariables, t],
+    [dataSources, dataVariables, preserveStoredIdentity, t],
   );
 
   const syncLayoutFilterBindings = useCallback(

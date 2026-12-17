@@ -697,7 +697,6 @@ def test_remote_transport_and_kubernetes_greeting_filters():
     request = SimpleNamespace(
         tools_servers=[
             SimpleNamespace(url="langchain:kubernetes"),
-            SimpleNamespace(url="langchain:kubernetes_data_collection"),
         ]
     )
     assert tools_node._should_apply_first_turn_greeting_filter(request) is True

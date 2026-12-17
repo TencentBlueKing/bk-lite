@@ -2753,6 +2753,7 @@
     "modelCount": "{count} models"
   },
   "modelOption": {
-    "unavailable": "Disabled"
+    "disabled": "Disabled",
+    "loadFailed": "Failed to load model list"
   }
 }

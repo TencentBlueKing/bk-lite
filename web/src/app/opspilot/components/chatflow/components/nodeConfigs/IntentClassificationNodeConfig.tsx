@@ -2,10 +2,9 @@ import React from 'react';
 import { Form, Input, Select, Button } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
 import Icon from '@/components/icon';
-import { filterModelOption, getModelOptionText, renderModelOptionLabel, withBoundUnavailableModels } from '@/app/opspilot/utils/modelOption';
+import { filterModelOption, getLlmModelOptions } from '@/app/opspilot/utils/modelOption';
 import type { IntentClassificationNodeConfigProps } from './types';
 
-const { Option } = Select;
 const { TextArea } = Input;
 
 export const IntentClassificationNodeConfig: React.FC<IntentClassificationNodeConfigProps> = ({
@@ -16,9 +15,10 @@ export const IntentClassificationNodeConfig: React.FC<IntentClassificationNodeCo
 }) => {
   const llmModelId = Form.useWatch('llmModel', form);
   const llmModelName = Form.useWatch('llmModelName', form);
-  const modelChoices = withBoundUnavailableModels(
+  const modelChoices = getLlmModelOptions(
     llmModels,
     llmModelId,
+    t,
     typeof llmModelName === 'string' && llmModelName ? [{ id: Number(llmModelId), name: llmModelName }] : [],
   );
   return (
@@ -33,20 +33,12 @@ export const IntentClassificationNodeConfig: React.FC<IntentClassificationNodeCo
           loading={loadingLlmModels}
           showSearch
           filterOption={filterModelOption}
+          options={modelChoices}
           onChange={(modelId) => {
-            const selectedModel = llmModels.find((model) => model.id === modelId);
+            const selectedModel = llmModels?.find((model) => model.id === modelId);
             form.setFieldsValue({ llmModelName: selectedModel?.name || '' });
           }}
-        >
-          {modelChoices.map(({ model, disabled }) => {
-            const unavailableMark = disabled ? t('modelOption.unavailable', '已停用') : undefined;
-            return (
-              <Option key={model.id} value={model.id} disabled={disabled} title={getModelOptionText(model, unavailableMark)}>
-                {renderModelOptionLabel(model, unavailableMark)}
-              </Option>
-            );
-          })}
-        </Select>
+        />
       </Form.Item>
       <Form.Item name="llmModelName" className="hidden">
         <Input />

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from datetime import datetime, timezone
 from typing import Any
 
@@ -11,13 +10,8 @@ from django.db.models.functions import Coalesce
 
 from apps.alerts.constants.constants import AlertStatus, EventLevel, EventStatus
 from apps.alerts.models.models import Event
-from apps.alerts.services.generic_query_limits import (
-    ALERT_CENTER_LIST_MAX,
-    DETAIL_PAGE_SIZE_MAX,
-    NATS_MESSAGE_MAX_BYTES,
-    RANGE_MAX_SECONDS,
-    STAT_GROUP_MAX,
-)
+from apps.alerts.services.generic_query_limits import ALERT_CENTER_LIST_MAX, DETAIL_PAGE_SIZE_MAX, RANGE_MAX_SECONDS, STAT_GROUP_MAX
+from apps.core.utils.nats_reply_budget import NATS_REPLY_BODY_MAX_BYTES, REPLY_TOO_LARGE_MESSAGE, ReplyBodyBudget, json_size
 
 LEVEL_LABELS = dict(EventLevel.CHOICES)
 ALERT_LEVELS = set(LEVEL_LABELS)
@@ -45,9 +39,25 @@ class GenericQueryError(Exception):
 
 
 def ensure_payload_limit(data: Any) -> None:
-    encoded = json.dumps(data, ensure_ascii=False, default=str).encode("utf-8")
-    if len(encoded) > NATS_MESSAGE_MAX_BYTES:
-        raise GenericQueryError("结果过大，请缩小范围或减小每页条数")
+    if json_size(data) > NATS_REPLY_BODY_MAX_BYTES:
+        raise GenericQueryError(REPLY_TOO_LARGE_MESSAGE)
+
+
+def _collect_presented_batches(total: int, fetch_rows) -> list:
+    """按页取已计数的明细。当前页放不进回包预算时，不再取后面的页。"""
+    budget = ReplyBodyBudget()
+    offset = 0
+    while offset < total:
+        rows = list(fetch_rows(offset, DETAIL_PAGE_SIZE_MAX) or [])
+        if not rows:
+            break
+        for item in rows:
+            if not budget.add(item):
+                raise GenericQueryError(REPLY_TOO_LARGE_MESSAGE)
+        offset += len(rows)
+        if len(rows) < DETAIL_PAGE_SIZE_MAX:
+            break
+    return budget.rows
 
 
 def query_alert_center(
@@ -140,9 +150,14 @@ def query_alert_center(
             raise GenericQueryError(f"{label}超过 {ALERT_CENTER_LIST_MAX} 条，请缩小范围或填写分页")
         if total == 0:
             return []
-        page_rows = list(queryset.order_by(order_text)[:total])
-        source_names = _alert_display_source_names(page_rows) if target == "alert" else {}
-        return [_row(item, target, source_names) for item in page_rows]
+        ordered = queryset.order_by(order_text)
+
+        def _batch(offset, limit):
+            page_rows = list(ordered[offset : offset + limit])
+            source_names = _alert_display_source_names(page_rows) if target == "alert" else {}
+            return [_row(item, target, source_names) for item in page_rows]
+
+        return _collect_presented_batches(total, _batch)
     page_no, size = paging
     page_rows = list(queryset.order_by(order_text)[(page_no - 1) * size : page_no * size])
     source_names = _alert_display_source_names(page_rows) if target == "alert" else {}

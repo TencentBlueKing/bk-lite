@@ -27,6 +27,7 @@ import type { DatasourceItem, InputOption, ParamItem } from '@/app/ops-analysis/
 import type { DataVariable } from '@/app/ops-analysis/utils/dataVariable';
 import DataSourceParamsConfig from '@/app/ops-analysis/components/paramsConfig';
 import { FilterBindingPanel } from '@/app/ops-analysis/components/unifiedFilter';
+import { datasourceSourceHandle } from '@/app/ops-analysis/utils/filterSourceIdentity';
 import { ConfigSectionTitle } from '../configTitles';
 
 const CHART_TYPE_CHIP =
@@ -245,6 +246,7 @@ export const WidgetQueryFields: React.FC<
           definitions={previewFilterDefinitions}
           dataSourceParams={selectedDataSource!.params}
           filterBindings={filterBindings}
+          sourceHandle={datasourceSourceHandle(selectedDataSource!)}
           onChange={onFilterBindingsChange}
         />
       </div>

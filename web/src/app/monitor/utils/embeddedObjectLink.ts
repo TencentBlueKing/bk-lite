@@ -1,7 +1,7 @@
 import { OBJECT_DEFAULT_ICON } from '@/app/monitor/constants';
 import { encodeInstanceIdValuesParam } from '@/app/monitor/dashboards/shared/utils/instance';
 import { withDashboardReturnContext } from '@/app/monitor/dashboards/shared/utils/return-navigation';
-import { resolveDashboardUrl } from '@/app/monitor/dashboards/shared/utils/flow-dashboard-route';
+import { resolveEntryDashboardUrl } from '@/app/monitor/dashboards/shared/utils/flow-dashboard-route';
 import {
   monitorAlertListHref,
   monitorInstanceDetailHref,
@@ -45,7 +45,7 @@ export function buildMonitorDetailHref(input: MonitorDetailLinkInput): string {
     objectId: input.monitorObjectId,
     objectName: input.displayName || input.name,
   });
-  const professional = resolveDashboardUrl({
+  const professional = resolveEntryDashboardUrl({
     monitorObjectName: input.name,
     monitorObjectDisplayName: input.displayName,
     instancePlugins: input.plugins,

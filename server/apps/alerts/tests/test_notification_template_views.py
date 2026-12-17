@@ -1007,6 +1007,184 @@ def test_draft_test_send_rejects_alert_outside_current_team(template_client, mon
     assert "alert_id" in response.data
 
 
+def _body_pack_manifest():
+    capability = type("Capability", (), {"delivery": "body", "parameter_mode": None})()
+
+    class Manifest:
+        def get_capability(self, key):
+            return capability if key == "notification_channel" else None
+
+    return Manifest()
+
+
+@pytest.mark.django_db
+def test_generic_text_content_saves_without_parameter_table(template_client, settings):
+    settings.LICENSE_MGMT_ENABLED = False
+    payload = _payload(name="通用正文模板")
+    payload["contents"] = [
+        {
+            "channel_type": "generic_text",
+            "subject_template": "",
+            "body_template": "{{ alert.title }}\n{{ alert.content }}",
+        }
+    ]
+
+    response = template_client.post("/api/v1/alerts/api/notification_templates/", payload, format="json")
+
+    assert response.status_code == 201, response.content
+    content = response.data["contents"][0]
+    assert content["channel_type"] == "generic_text"
+    assert content["parameter_templates"] == {}
+
+
+@pytest.mark.django_db
+def test_sms_parameter_table_must_match_reference_channel(template_client, settings):
+    settings.LICENSE_MGMT_ENABLED = False
+    from apps.system_mgmt.models.channel import Channel
+
+    channel = Channel.objects.create(
+        name="阿里云短信",
+        channel_type="sms",
+        config={"provider": "aliyun", "parameters": [{"name": "title"}, {"name": "level"}]},
+        description="test",
+        team=[1],
+    )
+    base = {
+        "name": "短信变量模板",
+        "description": "",
+        "team": [1],
+        "scope": "single_alert",
+    }
+    matched = {
+        **base,
+        "contents": [
+            {
+                "channel_type": "sms",
+                "subject_template": "",
+                "body_template": "",
+                "reference_channel_id": channel.id,
+                "parameter_templates": {
+                    "mode": "named",
+                    "values": {"title": "{{ alert.title }}", "level": "{{ alert.level }}"},
+                },
+            }
+        ],
+    }
+    missing_key = {
+        **base,
+        "name": "短信缺变量",
+        "contents": [
+            {
+                "channel_type": "sms",
+                "subject_template": "",
+                "body_template": "",
+                "reference_channel_id": channel.id,
+                "parameter_templates": {"mode": "named", "values": {"title": "{{ alert.title }}"}},
+            }
+        ],
+    }
+    with_body = {
+        **base,
+        "name": "短信带正文",
+        "contents": [
+            {
+                "channel_type": "sms",
+                "subject_template": "",
+                "body_template": "{{ alert.title }}",
+                "reference_channel_id": channel.id,
+                "parameter_templates": {
+                    "mode": "named",
+                    "values": {"title": "{{ alert.title }}", "level": "{{ alert.level }}"},
+                },
+            }
+        ],
+    }
+    unknown = {
+        **base,
+        "name": "未知渠道",
+        "contents": [
+            {
+                "channel_type": "not_a_channel",
+                "subject_template": "",
+                "body_template": "{{ alert.title }}",
+            }
+        ],
+    }
+
+    saved = template_client.post("/api/v1/alerts/api/notification_templates/", matched, format="json")
+    short = template_client.post("/api/v1/alerts/api/notification_templates/", missing_key, format="json")
+    body = template_client.post("/api/v1/alerts/api/notification_templates/", with_body, format="json")
+    rejected = template_client.post("/api/v1/alerts/api/notification_templates/", unknown, format="json")
+
+    assert saved.status_code == 201, saved.content
+    assert saved.data["contents"][0]["parameter_templates"]["values"]["title"] == "{{ alert.title }}"
+    assert "reference_channel_id" not in saved.data["contents"][0]
+    assert short.status_code == 400
+    assert body.status_code == 400
+    assert rejected.status_code == 400
+
+
+@pytest.mark.django_db
+def test_operation_template_accepts_body_pack_and_sms(template_client, monkeypatch, settings):
+    settings.LICENSE_MGMT_ENABLED = False
+    from apps.alerts.models.notification_template import NotificationTemplate
+    from apps.system_mgmt.models.channel import Channel
+
+    monkeypatch.setattr(
+        "apps.alerts.notification_templates.channel_format.notification_manifest",
+        lambda channel_type: _body_pack_manifest() if channel_type == "acme_hook" else None,
+    )
+    Channel.objects.create(name="团队邮件", channel_type="email", config={}, description="test", team=[1])
+    hook = Channel.objects.create(name="自定义正文", channel_type="acme_hook", config={}, description="test", team=[1])
+    sms = Channel.objects.create(
+        name="短信",
+        channel_type="sms",
+        config={"provider": "tencent", "parameters": [{}, {}]},
+        description="test",
+        team=[1],
+    )
+    template_client.get("/api/v1/alerts/api/notification_templates/")
+    template = NotificationTemplate.objects.get(scope="alert_operation", team=[1])
+    url = f"/api/v1/alerts/api/notification_templates/{template.id}/"
+    hook_payload = {
+        "name": template.name,
+        "description": template.description,
+        "team": [1],
+        "scope": "alert_operation",
+        "channel_id": hook.id,
+        "revision": template.revision,
+        "contents": [
+            {
+                "channel_type": "acme_hook",
+                "subject_template": "",
+                "body_template": "{{ alert.title }}",
+            }
+        ],
+    }
+
+    hook_saved = template_client.put(url, hook_payload, format="json")
+    sms_payload = {
+        **hook_payload,
+        "channel_id": sms.id,
+        "revision": hook_saved.data.get("revision", template.revision + 1),
+        "contents": [
+            {
+                "channel_type": "sms",
+                "subject_template": "",
+                "body_template": "",
+                "reference_channel_id": sms.id,
+                "parameter_templates": {"mode": "ordered", "values": ["{{ alert.title }}", "{{ alert.level }}"]},
+            }
+        ],
+    }
+    sms_saved = template_client.put(url, sms_payload, format="json")
+
+    assert hook_saved.status_code == 200, hook_saved.content
+    assert hook_saved.data["contents"][0]["channel_type"] == "acme_hook"
+    assert sms_saved.status_code == 200, sms_saved.content
+    assert sms_saved.data["contents"][0]["parameter_templates"]["mode"] == "ordered"
+
+
 @pytest.mark.django_db
 def test_test_send_rejects_oversized_sample(template_client):
     created = template_client.post("/api/v1/alerts/api/notification_templates/", _payload(), format="json").data

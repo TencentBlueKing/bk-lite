@@ -6,13 +6,16 @@ from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+import anthropic
 import json_repair
+import openai
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.tools import BaseTool
 from pydantic import BaseModel, Field
 
 from apps.core.logger import opspilot_logger as logger
 from apps.opspilot.metis.llm.agent.stage_timing import elapsed_ms, log_stage_timing, monotonic_ms
+from apps.opspilot.metis.llm.common.anthropic_compatible_adapter import AnthropicCompatibleError
 from apps.opspilot.metis.llm.common.job_target_choice import INVENTORY_TOOLS
 from apps.opspilot.metis.llm.common.llm_error_diagnostics import append_exception_content, provider_error_message
 from apps.opspilot.metis.llm.common.token_usage import TokenUsageAccumulator
@@ -34,6 +37,7 @@ from apps.opspilot.metis.llm.common.tool_failure import (  # noqa: F401
     is_skill_policy_guidance,
     is_substitute_plan_message,
     is_tool_result_failure,
+    is_undelivered_slice,
     step_has_unasked_missing_params,
     tool_graph_failure_plain_text,
     tool_graph_failure_user_prompt,
@@ -157,9 +161,10 @@ _MONITOR_CATALOG_HINT = (
     "request_user_choice 必须用 single_select，options 放入 list_objects 返回的全部对象 name，禁止纯文本列出类型；"
     "禁止根据名称形态（如 -default、collector）猜测 K8s Pod 或 Host；"
     "monitor_obj_id 只能用用户已确认类型在 list_objects 中的 id，禁止猜测或递增数字；"
-    "list_object_instances 每个 monitor_obj_id 只调一次，keyword 用完整主机名/IP/用户原词，"
-    "禁止截断后按台循环；空列表禁止换 ID 重试；用户未声明类型时 request_user_choice 问对象类型，已声明则把空列表当该类型下无匹配；"
-    "instance_ids 必须原样复制 list_object_instances 返回记录的 instance_id 字段，"
+    "list_object_instances 每个 monitor_obj_id 只调一次来取当前页，keyword 用完整主机名/IP/用户原词，"
+    "禁止截断后按台循环，不要改 ID 重试；空列表禁止换 ID 重试；"
+    "用户未声明类型时 request_user_choice 问对象类型，已声明则把空列表当该类型下无匹配；"
+    "instance_ids 必须原样复制 list_object_instances 本页返回记录的 instance_id 字段，"
     "禁止用 name、IP、id、cmdb_id，禁止用 CMDB 的 inst_id、inst_uuid、_id，禁止传负数；"
     "query_metric_data 空矩阵或空值是有效结论，不是参数错误，禁止换成参数无效去解释，也禁止换 ID/IP/维度/时间窗/指标名重试；"
     "问全部实例的趋势或未来一段时间会不会超阈值时，规划 monitor_summarize_metric_trend，"
@@ -191,8 +196,8 @@ def _monitor_catalog_hint(unattended: bool) -> str:
         )
         .replace("request_user_choice 必须用 single_select，options 放入 list_objects 返回的全部对象 name，禁止纯文本列出类型；", "")
         .replace(
-            "禁止截断后按台循环；空列表禁止换 ID 重试；用户未声明类型时 request_user_choice 问对象类型，已声明则把空列表当该类型下无匹配；",
-            "禁止截断后按台循环；空列表禁止换 ID 重试；对象类型无法确定时说明范围不确定；",
+            "禁止截断后按台循环，不要改 ID 重试；空列表禁止换 ID 重试；用户未声明类型时 request_user_choice 问对象类型，已声明则把空列表当该类型下无匹配；",
+            "禁止截断后按台循环，不要改 ID 重试；空列表禁止换 ID 重试；对象类型无法确定时说明范围不确定；",
         )
     )
 
@@ -475,9 +480,11 @@ _LLM_UPSTREAM_REQUEST_ID_RE = re.compile(r"request id:\s*([A-Za-z0-9]+)", re.IGN
 
 
 def is_llm_upstream_error(exc: BaseException | str) -> bool:
-    """识别模型网关/上游失败（如 new_api 500 do_request_failed），不是沙箱白名单拦截。"""
-    if is_context_size_error(exc):
+    """工具和模型共用执行入口，仅凭 HTTP 状态码无法判定异常来源。"""
+    if isinstance(exc, ToolPlanningError) or is_context_size_error(exc):
         return False
+    if isinstance(exc, (openai.APIError, anthropic.APIError, AnthropicCompatibleError)):
+        return True
     if isinstance(exc, BaseException) and type(exc).__name__.casefold() in _LLM_UPSTREAM_TYPE_NAMES:
         return True
     text = str(exc or "").casefold()
@@ -1055,7 +1062,7 @@ _CMDB_DECLARED_MODEL_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
 _CMDB_SEARCH_TOOLS = frozenset(
     {
         "cmdb_search_instances",
-        "cmdb_fulltext_search",
+        "cmdb_fulltext_search_stats",
         "cmdb_fulltext_search_by_model",
     }
 )
@@ -1481,7 +1488,6 @@ def drop_k8s_followup_steps_after_unresolved_target(steps: Sequence[ToolExecutio
 _CMDB_HOST_INVENTORY_TOOLS = frozenset(
     {
         "cmdb_search_instances",
-        "cmdb_fulltext_search",
         "cmdb_fulltext_search_by_model",
         "cmdb_fulltext_search_stats",
     }

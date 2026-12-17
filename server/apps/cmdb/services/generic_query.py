@@ -9,17 +9,11 @@ from apps.cmdb.display_field.constants import DISPLAY_FIELD_TYPES, DISPLAY_SUFFI
 from apps.cmdb.graph.validators import CQLValidator
 from apps.cmdb.services.generic_query_columns import public_instance, sensitive_hidden_keys
 from apps.cmdb.services.generic_query_graph import GenericQueryGraphError, aggregate_numeric, count_by_attr
-from apps.cmdb.services.generic_query_limits import (
-    DETAIL_PAGE_SIZE_MAX,
-    INSTANCE_DETAIL_MAX,
-    MODEL_LIST_MAX,
-    NATS_MESSAGE_MAX_BYTES,
-    SCAN_INSTANCE_MAX,
-    STAT_GROUP_MAX,
-)
+from apps.cmdb.services.generic_query_limits import DETAIL_PAGE_SIZE_MAX, INSTANCE_DETAIL_MAX, MODEL_LIST_MAX, SCAN_INSTANCE_MAX, STAT_GROUP_MAX
 from apps.cmdb.services.instance import InstanceManage
 from apps.core.exceptions.base_app_exception import BaseAppException
 from apps.core.utils.condition_group import ConditionGroupError, parse_condition_group
+from apps.core.utils.nats_reply_budget import NATS_REPLY_BODY_MAX_BYTES, REPLY_TOO_LARGE_MESSAGE, ReplyBodyBudget, json_size
 
 INSTANCE_MODES = ("detail", "count", "distribution", "aggregate")
 ONE_HOP_MODES = ("detail", "count", "distribution")
@@ -61,9 +55,8 @@ def _reject_unused(mode: str, checks: list[tuple[Any, str, tuple[str, ...]]]) ->
 
 
 def ensure_payload_limit(data: Any) -> None:
-    encoded = json.dumps(data, ensure_ascii=False, default=str).encode("utf-8")
-    if len(encoded) > NATS_MESSAGE_MAX_BYTES:
-        raise GenericQueryError("结果过大，请缩小范围或减小每页条数")
+    if json_size(data) > NATS_REPLY_BODY_MAX_BYTES:
+        raise GenericQueryError(REPLY_TOO_LARGE_MESSAGE)
 
 
 def query_models(
@@ -168,16 +161,16 @@ def query_instances(
                 raise GenericQueryError(f"实例超过 {INSTANCE_DETAIL_MAX} 条，请缩小范围或填写分页")
             if total == 0:
                 return []
-            items, _total = _instance_page(
+            return _collect_instance_pages(
                 model_id,
                 order_text,
                 permission_map,
                 condition_params,
                 logic,
-                page=1,
-                page_size=total,
+                total=total,
+                hidden=hidden,
+                attr_types=attr_types,
             )
-            return [_present_display_fields(_public_instance(item, hidden), attr_types) for item in items or []]
         page_no, size = window
         items, count = _instance_page(
             model_id,
@@ -626,6 +619,44 @@ def _distribution_return_limit(page_size) -> int | None:
     if size < 1 or size > DETAIL_PAGE_SIZE_MAX:
         raise GenericQueryError(f"每页最多 {DETAIL_PAGE_SIZE_MAX} 条")
     return size
+
+
+def _collect_instance_pages(
+    model_id,
+    order_text,
+    permission_map,
+    condition_params,
+    logic,
+    *,
+    total,
+    hidden,
+    attr_types,
+):
+    """按页取明细。当前页已经放不进回包预算时，不再取后面的页。"""
+    budget = ReplyBodyBudget()
+    seen = 0
+    page_no = 1
+    while seen < total:
+        items, _total = _instance_page(
+            model_id,
+            order_text,
+            permission_map,
+            condition_params,
+            logic,
+            page=page_no,
+            page_size=DETAIL_PAGE_SIZE_MAX,
+        )
+        if not items:
+            break
+        for item in items:
+            presented = _present_display_fields(_public_instance(item, hidden), attr_types)
+            if not budget.add(presented):
+                raise GenericQueryError(REPLY_TOO_LARGE_MESSAGE)
+        seen += len(items)
+        if len(items) < DETAIL_PAGE_SIZE_MAX:
+            break
+        page_no += 1
+    return budget.rows
 
 
 def _instance_page(model_id, order_text, permission_map, condition_params, logic, *, page, page_size):

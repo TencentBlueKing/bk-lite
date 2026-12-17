@@ -182,6 +182,7 @@ class MonitorObjectViewSet(viewsets.ModelViewSet):
             )
         return translated
 
+    @HasPermission("search-View,view_list-View,alert_list-View,strategy_list-View,object-View,integration_configure-View")
     def list(self, request, *args, **kwargs):
         queryset = self.filter_queryset(self.get_queryset())
         serializer = self.get_serializer(queryset, many=True)
@@ -594,6 +595,7 @@ class MonitorObjectTypeViewSet(viewsets.ModelViewSet):
         )
         return response
 
+    @HasPermission("search-View,view_list-View,alert_list-View,strategy_list-View,object-View")
     def list(self, request, *args, **kwargs):
         # 排除 id 为 'all' 的类型
         queryset = self.filter_queryset(self.get_queryset()).exclude(id="all")

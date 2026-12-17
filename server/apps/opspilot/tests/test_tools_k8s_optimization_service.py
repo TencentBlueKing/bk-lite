@@ -305,8 +305,10 @@ class TestValidateProbes:
         body = '{"message":"deployments.apps \\"d\\" not found","reason":"NotFound"} ' + _PROBE_BODY_SENTINEL
         apps.read_namespaced_deployment.side_effect = _api_http_error(404, body)
         apps.read_namespaced_replica_set.side_effect = ApiException(status=404)
-        out = json.loads(o.validate_probe_configuration.invoke({"deployment_name": "d", "namespace": "p", "config": {}}))
-        assert "Deployment不存在" in out["error"]
+        receipt = o.validate_probe_configuration.invoke({"deployment_name": "d", "namespace": "p", "config": {}})
+        assert "Deployment不存在: p/d" in receipt
+        out = json.loads(receipt)
+        assert out["error"] == "Deployment不存在: p/d"
         assert out["status_code"] == 404
         not_found = [record for record in caplog.records if record.msg == o._PROBE_NOT_FOUND_TEMPLATE]
         assert len(not_found) == 1

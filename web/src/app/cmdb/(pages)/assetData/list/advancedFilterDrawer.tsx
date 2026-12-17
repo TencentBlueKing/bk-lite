@@ -2,6 +2,8 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import { Button, DatePicker, Drawer, Input, InputNumber, Modal, Select, Tag, message } from 'antd';
+import { CloseOutlined } from '@ant-design/icons';
+import styles from './filterBar.module.scss';
 import GroupTreeSelector from '@/components/group-tree-select';
 import dayjs from 'dayjs';
 import { useModelApi } from '@/app/cmdb/api';
@@ -127,7 +129,7 @@ export function AdvancedFilterChips({
   };
 
   return (
-    <div className="mb-2 flex flex-wrap items-center gap-2">
+    <div className="flex min-w-0 flex-wrap items-center gap-2">
       {filter.conditions.map((condition, index) => {
         const choice = choices.find((item) => JSON.stringify(item.path) === JSON.stringify(condition.path));
         const endModelId = choice?.endModelId;
@@ -141,14 +143,23 @@ export function AdvancedFilterChips({
           displayFieldCondition(condition, field, labelContext(userList, groups, clouds, t('yes'), t('no'))),
         );
         return (
-          <Tag key={`${condition.field}-${index}`} closable onClose={() => remove(index)}>
-            {text}
-          </Tag>
+          <span key={`${condition.field}-${index}`} className="inline-flex min-w-0 max-w-full items-center gap-2">
+            {index > 0 && (
+              <span className="shrink-0 text-xs text-[var(--color-text-3)]">
+                {t(filter.logic === 'OR' ? 'AdvancedFilter.chipOr' : 'AdvancedFilter.chipAnd')}
+              </span>
+            )}
+            <Tag
+              className={`${styles.tag} min-w-0 cursor-default!`}
+              closable
+              closeIcon={<CloseOutlined className={styles.tagCloseIcon} />}
+              onClose={() => remove(index)}
+            >
+              <span className={styles.tagValue} title={text}>{text}</span>
+            </Tag>
+          </span>
         );
       })}
-      <Button type="link" size="small" onClick={() => onChange(null)}>
-        {t('AdvancedFilter.clearAll')}
-      </Button>
     </div>
   );
 }

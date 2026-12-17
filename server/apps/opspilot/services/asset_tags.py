@@ -17,7 +17,6 @@ BUILTIN_TOOL_SYSTEM_TAGS: dict[str, tuple[str, ...]] = {
     "redis": ("database",),
     "elasticsearch": ("database",),
     "kubernetes": ("container",),
-    "kubernetes_data_collection": ("container",),
     "jenkins": ("release",),
     "ssh": ("host_identity",),
     "shell": ("host_identity",),

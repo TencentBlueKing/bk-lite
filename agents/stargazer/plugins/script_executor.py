@@ -7,12 +7,49 @@ SSH 脚本执行器插件
 import asyncio
 import json
 import os
+import re
 from pathlib import Path
 from typing import Any, Dict, List
 
 from core.collection.contracts import AccessProbeResult, AccessProbeStatus
 from core.infra.nats_utils import nats_request
 from core.logger import logger
+
+_EXIT_CODE_RE = re.compile(r"(?:exit code|exit status|with status)\s+(\d+)", re.IGNORECASE)
+_SECRET_RE = re.compile(r"(?i)(password|passwd|token|secret|private key)\s*[:=]")
+_STACK_RE = re.compile(r"Traceback \(most recent call last\)|\b[A-Za-z_][A-Za-z0-9_]*(?:Error|Exception)\b")
+_OUTPUT_LIMIT = 80
+
+
+def _output_excerpt(text: str) -> str:
+    collapsed = " ".join(str(text or "").split())
+    collapsed = "".join(char for char in collapsed if char.isprintable())
+    if not collapsed or _SECRET_RE.search(collapsed) or _STACK_RE.search(collapsed):
+        return ""
+    if len(collapsed) > _OUTPUT_LIMIT:
+        return collapsed[:_OUTPUT_LIMIT] + "…"
+    return collapsed
+
+
+def _with_output(sentence: str, output: str) -> str:
+    excerpt = _output_excerpt(output)
+    if not excerpt:
+        return sentence
+    return f"{sentence}。脚本输出：{excerpt}"
+
+
+def _unparsed_output_message(output: str) -> str:
+    return _with_output("脚本输出不符合解析条件，无法解析", output)
+
+
+def _exit_code_message(error: str, output: str) -> str:
+    match = _EXIT_CODE_RE.search(str(error or ""))
+    if not match:
+        return ""
+    code = int(match.group(1))
+    if code <= 0:
+        return ""
+    return _with_output(f"脚本退出码为 {code}", output)
 
 
 class SSHPlugin:
@@ -290,6 +327,14 @@ class SSHPlugin:
                 continue
         return records
 
+    @staticmethod
+    def _is_json_container(collect_output: str) -> bool:
+        try:
+            parsed = json.loads(collect_output)
+        except Exception:
+            return False
+        return isinstance(parsed, (dict, list))
+
     async def probe(self) -> AccessProbeResult:
         if self.node_info:
             return AccessProbeResult(status=AccessProbeStatus.READY)
@@ -380,18 +425,26 @@ class SSHPlugin:
                         "result": {self.model_id: parsed_payload},
                         "success": True,
                     }
-                else:
+                elif not str(collect_data or "").strip() or self._is_json_container(str(collect_data)):
                     result = {"result": {}, "success": True}
+                else:
+                    result = {
+                        "result": {"cmdb_collect_error": _unparsed_output_message(str(collect_data))},
+                        "success": False,
+                    }
                 logger.info(
                     "event=ssh_script_completed success=%s host=%s model_id=%s task_id=%s",
-                    True,
+                    result["success"],
                     self.host,
                     self.model_id,
                     self.collection_task_id,
                 )
             else:
                 # nats-executor 的错误信息在 "error" 字段，"result" 字段是命令输出（探测失败时为空）
-                error_msg = response.get("error") or response.get("result") or "Unknown error"
+                raw_error = str(response.get("error") or "")
+                raw_output = response.get("result")
+                raw_output = raw_output if isinstance(raw_output, str) else ""
+                error_msg = _exit_code_message(raw_error, raw_output) or raw_error or raw_output or "Unknown error"
                 result = {
                     "result": {"cmdb_collect_error": error_msg},
                     "success": False,

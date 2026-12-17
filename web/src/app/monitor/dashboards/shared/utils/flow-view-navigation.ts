@@ -118,6 +118,9 @@ export const buildFlowViewSwitchUrl = (
     new URLSearchParams(options.searchParams.toString()),
     options.searchParams,
   );
+  if (view === 'netflow' || view === 'sflow') {
+    params.delete('view');
+  }
 
   return `/monitor/view/dashboard/${routeKey}?${params.toString()}`;
 };

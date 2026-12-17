@@ -8,14 +8,16 @@
 不统一"渠道选择"逻辑（分派用默认渠道、提醒用 assignment 渠道、升级用层级渠道，按场景不同，是合理差异）。
 """
 import uuid
+from types import SimpleNamespace
 from typing import Any, Dict, List, Optional
 
 from django.utils import timezone
 
 from apps.alerts.common.notify.base import NotifyParamsFormat
 from apps.alerts.notification_templates.binding import load_event_context, render_bound_template, select_template_id
+from apps.alerts.notification_templates.channel_format import TEMPLATE_PARAMS, classify_channel
 from apps.core.logger import alert_logger as logger
-from apps.system_mgmt.models.channel import ChannelChoices
+from apps.system_mgmt.models.channel import Channel, ChannelChoices
 
 
 def build_channel_params(
@@ -76,6 +78,10 @@ def build_channel_params(
         append_receivers = True
         template_snapshot = None
         template_id = select_template_id(channel, scene)
+        template_params = None
+        channel_obj = Channel.objects.filter(pk=channel.get("id"), channel_type=channel.get("channel_type")).first()
+        if channel_obj is None:
+            channel_obj = SimpleNamespace(channel_type=channel.get("channel_type"), config={}, team=[])
         if template_id is not None and len(alerts) == 1 and title is None and content is None:
             try:
                 rendered = render_bound_template(
@@ -86,9 +92,11 @@ def build_channel_params(
                     scene,
                     notification_context=notification_context,
                     event_context_loader=load_events_once,
+                    channel=channel_obj,
                 )
                 channel_title = rendered.title
                 channel_content = rendered.content
+                template_params = rendered.template_params
                 append_receivers = False
                 template_snapshot = {
                     "id": rendered.template_id,
@@ -107,6 +115,8 @@ def build_channel_params(
                     type(exc).__name__,
                     error_detail,
                 )
+                if classify_channel(channel_obj) == TEMPLATE_PARAMS:
+                    continue
                 template_snapshot = {
                     "id": template_id,
                     "scene": scene,
@@ -151,6 +161,8 @@ def build_channel_params(
                 "object_id": object_id,
                 "notify_action_object": notify_action_object,
             }
+            if template_params is not None:
+                item["template_params"] = template_params
             if template_snapshot is not None:
                 item["append_receivers"] = append_receivers
                 item["template_snapshot"] = template_snapshot
@@ -165,6 +177,8 @@ def build_channel_params(
             "object_id": object_id,
             "notify_action_object": notify_action_object,
         }
+        if template_params is not None:
+            item["template_params"] = template_params
         if template_snapshot is not None:
             item["append_receivers"] = append_receivers
             item["template_snapshot"] = template_snapshot

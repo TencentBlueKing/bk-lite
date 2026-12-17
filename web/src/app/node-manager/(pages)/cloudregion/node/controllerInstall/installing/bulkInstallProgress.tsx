@@ -3,6 +3,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Button, Modal, Popconfirm, Table, Tag, message } from 'antd';
 import { useTranslation } from '@/utils/i18n';
+import { useLocalizedTime } from '@/hooks/useLocalizedTime';
+import { asControllerInstallInstant } from '@/app/node-manager/utils/installerProgress';
 import useControllerApi from '@/app/node-manager/api/useControllerApi';
 import {
   BulkInstallAttempt,
@@ -18,19 +20,19 @@ interface BulkInstallProgressProps {
   onFinish: () => void;
 }
 
-function formatExpiry(value: string) {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) {
-    return value;
-  }
-  return date.toLocaleString();
-}
-
 const BulkInstallProgress: React.FC<BulkInstallProgressProps> = ({
   batchId,
   onFinish
 }) => {
   const { t } = useTranslation();
+  const { convertToLocalizedTime } = useLocalizedTime();
+  const formatExpiry = (value: string) => {
+    const instant = asControllerInstallInstant(value);
+    if (Number.isNaN(new Date(instant).getTime())) {
+      return value;
+    }
+    return convertToLocalizedTime(instant);
+  };
   const { getBulkInstallProgress, revokeBulkInstall } = useControllerApi();
   const progressRef = useRef(getBulkInstallProgress);
   const hasBatchRef = useRef(false);

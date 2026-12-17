@@ -258,7 +258,7 @@ tools:
       monitor_list_objects:
         description: 列出已纳管的监控对象类型。
       monitor_list_object_instances:
-        description: 按对象类型列出监控实例（含名称、IP 等）。
+        description: 按对象类型分页列出监控实例（含名称、IP）。每页最多 100 条，keyword 在分页前过滤。
       monitor_list_object_metrics:
         description: 列出某对象类型下的指标定义。
       monitor_list_instance_metrics:
@@ -334,7 +334,7 @@ tools:
       用当前用户身份查询和变更 BK-Lite CMDB 资产：模型、实例增删改查、关联与拓扑、全文检索。权限由服务端校验。
     tools:
       cmdb_list_models:
-        description: 列出有权限的 CMDB 模型。
+        description: 列出有权限的 CMDB 模型，不含属性定义。
       cmdb_get_model_info:
         description: 按 model_id 获取模型详情。
       cmdb_list_model_attrs:
@@ -369,12 +369,10 @@ tools:
         description: 创建实例关联。
       cmdb_delete_instance_association:
         description: 删除实例关联。
-      cmdb_fulltext_search:
-        description: 全文检索实例。
       cmdb_fulltext_search_stats:
-        description: 全文检索统计。
+        description: 跨模型全文检索统计。只返回命中总数和各模型条数，不返回实例。
       cmdb_fulltext_search_by_model:
-        description: 按模型全文检索。
+        description: 按模型分页全文检索实例。model_id 用统计结果或用户点名的模型，每页最多 100 条。
   alerts:
     name: 告警中心
     description: |
@@ -394,9 +392,9 @@ tools:
       log_list_groups:
         description: 列出可访问的日志分组。
       log_search_structured:
-        description: 按正文关键词查询日志。中文正文关键字只使用调用时传入、且原样出现在用户原话里的词。状态、时间和查询口头语不会变成关键字，中英文都一样。问句里的普通英文单词和输出格式也不会变成关键字。没写时区的时间按当前用户时区理解，例如 2026-10-22 14:28:00；写了 Z 或 ±HH:MM 则按该偏移。不传则查近 24 小时。
+        description: 按正文关键词查询日志。单次最多 100 条，默认 10。中文正文关键字只使用调用时传入、且原样出现在用户原话里的词。状态、时间和查询口头语不会变成关键字，中英文都一样。问句里的普通英文单词和输出格式也不会变成关键字。没写时区的时间按当前用户时区理解，例如 2026-10-22 14:28:00；写了 Z 或 ±HH:MM 则按该偏移。不传则查近 24 小时。
       log_search_raw:
-        description: 使用原生 LogsQL 查询日志。没写时区的时间按当前用户时区理解，例如 2026-10-22 14:28:00；写了 Z 或 ±HH:MM 则按该偏移。不传则查近 24 小时。
+        description: 使用原生 LogsQL 查询日志。单次最多 100 条，默认 10。没写时区的时间按当前用户时区理解，例如 2026-10-22 14:28:00；写了 Z 或 ±HH:MM 则按该偏移。不传则查近 24 小时。
   ops_analysis_dashboard:
     name: 运营分析仪表盘
     description: |
@@ -1053,12 +1051,6 @@ tools:
       Elasticsearch 操作工具模块
 
       提供 Elasticsearch 连接管理、索引查看与检索查询能力，便于 Agent 查看和操作 Elasticsearch 集群。
-  kubernetes_data_collection:
-    name: Kubernetes 数据采集
-    description: |
-      Kubernetes 数据采集工具模块
-
-      采集 Kubernetes 集群资源、指标与事件，用于巡检、可观测性与分析场景。
   agent_browser:
     name: 智能浏览器
     description: |

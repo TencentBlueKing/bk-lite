@@ -103,7 +103,7 @@ import {
   resolveOpsChartThemeName,
 } from '@/app/ops-analysis/utils/chartTheme';
 import { resolveDashboardChrome } from '@/app/ops-analysis/utils/homepageDashboardSurface';
-import { exportDashboardToPdf } from '@/app/ops-analysis/utils/exportPdf';
+import { usePdfExport } from '@/app/ops-analysis/hooks/usePdfExport';
 import {
   AppViewFullscreenExit,
   useAppViewFullscreen,
@@ -354,7 +354,6 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
     const [collapsedGroupsLayoutReadyId, setCollapsedGroupsLayoutReadyId] =
       useState<number | string | null>(null);
     const { shareLoading, openShare } = useCanvasShareAction('dashboard');
-    const [exporting, setExporting] = useState(false);
     const renderResultsRef = useRef(
       new Map<string, DashboardWidgetRenderResult>(),
     );
@@ -439,7 +438,50 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
       setDefinitions,
       setFilterValues,
       dataVariables,
+      preserveStoredIdentity: renderMode,
     });
+    const filterSplitGuard = useRef('');
+    const dataSourceIdentity = dataSourceManager.dataSources
+      .map((source) => `${source.id}:${source.portable_key ?? ''}:${source.build_in_key ?? ''}`)
+      .sort()
+      .join('|');
+    useEffect(() => {
+      if (renderMode || loading || !dataSourceIdentity) return;
+      const nextDefinitions = buildFiltersFromLayout(layout, definitions);
+      const nextIds = nextDefinitions.map((item) => item.id).join('\n');
+      const currentIds = definitions.map((item) => item.id).join('\n');
+      const token = `${dataSourceIdentity}\n${currentIds}`;
+      if (filterSplitGuard.current === token || nextIds === currentIds) {
+        filterSplitGuard.current = token;
+        return;
+      }
+      const nextValues = syncFilterValuesWithDefinitions(nextDefinitions, filterValues);
+      const nextApplied = syncFilterValuesWithDefinitions(nextDefinitions, appliedFilterValues);
+      const nextLayout = syncLayoutFilterBindings(layout, nextDefinitions);
+      const clean = JSON.stringify(definitions) === JSON.stringify(originalDefinitions);
+      setDefinitions(nextDefinitions);
+      setFilterValues(nextValues);
+      setAppliedFilterDefinitions(nextDefinitions);
+      setAppliedFilterValues(nextApplied);
+      setLayout(nextLayout);
+      if (clean) {
+        setOriginalDefinitions([...nextDefinitions]);
+        setOriginalLayout(nextLayout);
+      }
+      filterSplitGuard.current = `${dataSourceIdentity}\n${nextIds}`;
+    }, [
+      appliedFilterValues,
+      buildFiltersFromLayout,
+      dataSourceIdentity,
+      definitions,
+      filterValues,
+      layout,
+      loading,
+      originalDefinitions,
+      renderMode,
+      syncFilterValuesWithDefinitions,
+      syncLayoutFilterBindings,
+    ]);
 
     const dashboardDraftResourceId = toCanvasDraftResourceId(
       selectedDashboard?.data_id,
@@ -635,13 +677,65 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
       flushRenderSignal();
     }, [flushRenderSignal]);
 
+    const exportWidgetIds = useMemo(() => {
+      const storedWidgetIds = selectDashboardViewRenderWidgetIds({
+        items: layout,
+        mode: isEditMode ? 'edit' : 'view',
+        resourcesReady: viewAuthSnapshot.resourcesReady,
+        frozen: viewAuthSnapshot.frozen,
+        dataSourceLookupStatus: canvasDataSourceLookupStatus,
+        isWidgetUnauthorized: viewAuthSnapshot.isWidgetUnauthorized,
+      });
+      const widgetGroupById = new Map(
+        layout
+          .filter(isDashboardWidgetItem)
+          .map((item) => [item.i, item.groupId]),
+      );
+      return storedWidgetIds.filter((widgetId) => {
+        const groupId = widgetGroupById.get(widgetId);
+        return !groupId || !collapsedGroups[groupId];
+      });
+    }, [
+      canvasDataSourceLookupStatus,
+      collapsedGroups,
+      isEditMode,
+      layout,
+      viewAuthSnapshot.frozen,
+      viewAuthSnapshot.isWidgetUnauthorized,
+      viewAuthSnapshot.resourcesReady,
+    ]);
+    const exportDisabled = loading || !viewAuthSnapshot.resourcesReady || !viewAuthSnapshot.frozen;
+    const {
+      exporting, exportReadinessProbe, handleExportPdf, recordExportStatus, invalidateExport,
+    } = usePdfExport({
+      rootRef: exportRef,
+      canvasId: selectedDashboard?.data_id,
+      filename: selectedDashboard?.name || 'dashboard',
+      widgetIds: exportWidgetIds,
+      disabled: exportDisabled,
+    });
+    useLayoutEffect(invalidateExport, [
+      invalidateExport,
+      dashboardReloadVersion,
+      filterSearchVersion,
+      namespaceDraftId,
+      appliedNamespaceId,
+      appliedFilterValues,
+      collapsedGroups,
+      layout,
+      widgetReloadVersions,
+      isEditMode,
+      isFullscreen,
+    ]);
+
     const handleWidgetRenderStatus = useCallback(
       (result: DashboardWidgetRenderResult) => {
+        recordExportStatus(result);
         if (!renderMode || emittedRenderSignalRef.current) return;
         renderResultsRef.current.set(result.widgetId, result);
         flushRenderSignal();
       },
-      [flushRenderSignal, renderMode],
+      [flushRenderSignal, recordExportStatus, renderMode],
     );
 
     const handleTitleLabelsSettled = useCallback(() => {
@@ -1424,7 +1518,7 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
         canvasId: selectedDashboard?.data_id,
         savedInterval: savedRefreshInterval,
         canPersist: canPersistRefreshInterval,
-        enabled: canvasPeriodicRefreshEnabled(!renderMode && !isEditMode, playbackMode),
+        enabled: canvasPeriodicRefreshEnabled(!renderMode && !isEditMode && !exporting, playbackMode),
         patchRefreshInterval: async (interval) => {
           if (!selectedDashboard?.data_id) {
             return;
@@ -1436,23 +1530,6 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
         onPeriodicRefresh: handlePeriodicRefresh,
         onSavedIntervalChange: setSavedRefreshInterval,
       });
-
-    const handleExportPdf = useCallback(async () => {
-      if (!exportRef.current) return;
-      setExporting(true);
-      try {
-        await exportDashboardToPdf(
-          exportRef.current,
-          selectedDashboard?.name || 'dashboard',
-        );
-        message.success(t('dashboard.exportPdfSuccess'));
-      } catch (err) {
-        console.error('Export PDF failed:', err);
-        message.error(t('dashboard.exportPdfFailed'));
-      } finally {
-        setExporting(false);
-      }
-    }, [selectedDashboard?.name, t]);
 
     const handleLayoutCommit = useCallback(
       (newLayout: DashboardLayoutItem[]) => {
@@ -2287,6 +2364,7 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
         selectedDashboard={selectedDashboard}
         chartTheme={chartTheme}
         exporting={exporting}
+        exportDisabled={exportDisabled}
         isFullscreen={isFullscreen}
         isEditMode={isEditMode}
         saving={saving}
@@ -2426,6 +2504,7 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
           }
           renderMode={renderMode}
           pdfExportPreparing={exporting}
+          exportReadinessProbe={exportReadinessProbe}
           scrollRootRef={canvasScrollRef}
           onWidgetRenderStatus={handleWidgetRenderStatus}
         />
@@ -2455,6 +2534,7 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
         appliedValues={appliedFilterValues}
         resolveEnabled={!isEditMode || isFullscreen || exporting || renderMode}
         canvasId={selectedDashboard?.data_id}
+        dataSources={dataSourceManager.dataSources}
       >
       <InteractionSurfaceProvider editing={isEditMode && !shareMode}>
       <FilterTemplateTitleGate
@@ -2496,6 +2576,7 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
             shellClassName={homepageMode && !isDarkTheme ? 'bg-transparent' : undefined}
             toolbar={dashboardToolbar}
             filterBar={dashboardFilterBar}
+            filterBarExportBlock
             contentRef={exportRef}
             contentClassName={
               homepageMode && !isDarkTheme

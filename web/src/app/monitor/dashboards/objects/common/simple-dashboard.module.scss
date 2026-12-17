@@ -132,57 +132,59 @@
   min-width: 0;
 }
 
+.protocolBarSlot {
+  display: contents;
+}
+
 .protocolBar {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
-  margin: 8px 0 16px;
-  padding: 0 2px;
-  // 切换路由/刷新插件时保留高度，避免采集视图条消失导致内容区跳动。
-  min-height: 32px;
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 0;
+  min-height: 28px;
 }
 
-.protocolBarLabel {
-  flex-shrink: 0;
+.protocolPill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 28px;
+  margin: 0;
+  padding: 0 12px;
+  border: 1px solid #1677ff;
+  border-radius: 999px;
+  background: var(--color-bg);
+  color: #1677ff;
   font-size: 13px;
   font-weight: 500;
-  color: var(--color-text-3);
+  line-height: 1;
+  cursor: pointer;
+  flex-shrink: 0;
   white-space: nowrap;
 }
 
-// 采集视图 Segmented：容器贴近页面渐变底，选中项白色高亮 + 主题色文字，弱化边框。
-.protocolSegmented {
-  height: 32px;
-  padding: 2px !important;
-  border-radius: 8px !important;
-  border: 1px solid var(--color-border);
-  background: var(--color-fill-1) !important;
+.protocolPill:hover {
+  background: color-mix(in srgb, #1677ff 8%, var(--color-bg));
 }
 
-.protocolSegmented :global(.ant-segmented-item) {
-  min-height: 26px;
-  line-height: 26px;
-  border-radius: 6px !important;
-  color: var(--color-text-3);
-  font-size: 13px;
-  font-weight: 500;
+.protocolPillText {
+  display: inline-grid;
 }
 
-.protocolSegmented :global(.ant-segmented-item-selected) {
-  color: var(--color-primary) !important;
-  background: var(--color-bg) !important;
-  box-shadow: none;
+.protocolPillText > span {
+  grid-area: 1 / 1;
+  white-space: nowrap;
 }
 
-.protocolSegmented :global(.ant-segmented-thumb) {
-  border-radius: 6px !important;
-  background: var(--color-bg) !important;
-  box-shadow: none;
+.protocolPillSizer {
+  visibility: hidden;
 }
 
-.protocolSegmented :global(.ant-segmented-item:hover:not(.ant-segmented-item-selected)) {
-  color: var(--color-text-1);
+.protocolCaret {
+  font-size: 10px;
+  color: #1677ff;
 }
 
 .headerCrumb {
@@ -497,8 +499,9 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  min-width: 0;
-  flex: 1;
+  // 基线给身份区留宽。再窄时整块换到下一行，不再把元信息压成 0 宽竖排。
+  flex: 1 1 16rem;
+  min-width: min(100%, 16rem);
 }
 
 .instanceIcon {

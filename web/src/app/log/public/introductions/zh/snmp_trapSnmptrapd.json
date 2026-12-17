@@ -16,7 +16,7 @@
       {
         "icon": "📋",
         "title": "多版本支持",
-        "description": "支持 SNMPv1、v2c、v3 协议版本"
+        "description": "接收团体名为 public 的 SNMPv1、v2c Trap（IPv4）"
       },
       {
         "icon": "🔍",
@@ -41,44 +41,34 @@
       ],
       "data": [
         {
-          "field": "@timestamp",
+          "field": "received_at",
           "type": "date",
-          "description": "Trap 接收时间戳"
+          "description": "Trap 接收时间"
         },
         {
-          "field": "snmp.source_ip",
-          "type": "ip",
-          "description": "发送设备 IP 地址"
-        },
-        {
-          "field": "snmp.version",
+          "field": "source_ip",
           "type": "keyword",
-          "description": "SNMP 版本 (v1, v2c, v3)"
+          "description": "Trap 的网络来源 IP，取 snmptrapd 传输地址行。经 NAT 时是转换后的地址，经转发器时是转发器 IP。解析不到为空字符串"
         },
         {
-          "field": "snmp.community",
+          "field": "cloud_region_id",
           "type": "keyword",
-          "description": "Community 字符串 (v1/v2c)"
+          "description": "接收节点所在云区域 ID。与 source_ip 一起唯一识别发送来源"
         },
         {
-          "field": "snmp.trap_oid",
+          "field": "agent_addr",
           "type": "keyword",
-          "description": "Trap OID 标识符"
+          "description": "设备在 Trap 里自报的地址（snmpTrapAddress.0）。经转发器时用它区分原设备；没有时为空字符串"
         },
         {
-          "field": "snmp.trap_name",
+          "field": "node_ip",
           "type": "keyword",
-          "description": "Trap 名称（通过 MIB 解析）"
+          "description": "接收节点 IP，不是发送设备 IP"
         },
         {
-          "field": "snmp.enterprise",
-          "type": "keyword",
-          "description": "Enterprise OID (v1)"
-        },
-        {
-          "field": "snmp.varbinds",
-          "type": "object",
-          "description": "变量绑定列表（OID-值对）"
+          "field": "message",
+          "type": "text",
+          "description": "snmptrapd 输出的 Trap 原文，含传输地址行和变量绑定"
         }
       ]
     }

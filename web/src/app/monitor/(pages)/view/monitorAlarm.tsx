@@ -25,14 +25,19 @@ import { useCommon } from '@/app/monitor/context/common';
 import { useLevelList, useStateMap } from '@/app/monitor/hooks';
 import { LEVEL_MAP } from '@/app/monitor/constants';
 import { INIT_VIEW_MODAL_FORM } from '@/app/monitor/constants/view';
+import {
+  applyProcessHostAlertScope,
+  processNameFromAlertRow,
+} from '@/app/monitor/utils/processHostAlertQuery';
 
-const Alert: React.FC<ViewModalProps> = ({
+const Alert: React.FC<ViewModalProps & { processHostId?: string }> = ({
   monitorObject,
   metrics,
   objects = [],
   form = INIT_VIEW_MODAL_FORM,
   readOnly = false,
   fillContainer = false,
+  processHostId,
 }) => {
   const { isLoading } = useApiClient();
   const { getMonitorAlert, patchMonitorAlert } = useMonitorApi();
@@ -78,6 +83,15 @@ const Alert: React.FC<ViewModalProps> = ({
         </Tag>
       )
     },
+    ...(processHostId
+      ? [{
+        title: t('monitor.views.processName'),
+        dataIndex: 'instance_id_values',
+        key: 'process_name',
+        width: 140,
+        render: (_: unknown, row: TableDataItem) => <>{processNameFromAlertRow(row) || '--'}</>,
+      }]
+      : []),
     {
       title: t('common.time'),
       dataIndex: 'updated_at',
@@ -172,7 +186,8 @@ const Alert: React.FC<ViewModalProps> = ({
     timeValues,
     activeTab,
     pagination.current,
-    pagination.pageSize
+    pagination.pageSize,
+    processHostId,
   ]);
 
   useEffect(() => {
@@ -207,7 +222,7 @@ const Alert: React.FC<ViewModalProps> = ({
 
   const getParams = () => {
     const recentTimeRange = getRecentTimeRange(timeValues);
-    return {
+    return applyProcessHostAlertScope({
       monitor_instance_id: form.instance_id,
       content: searchText,
       page: pagination.current,
@@ -215,7 +230,7 @@ const Alert: React.FC<ViewModalProps> = ({
       monitor_object_id: monitorObject,
       created_at_after: dayjs(recentTimeRange[0]).toISOString(),
       created_at_before: dayjs(recentTimeRange[1]).toISOString()
-    };
+    }, processHostId);
   };
 
   const handleTableChange = (pagination: any) => {

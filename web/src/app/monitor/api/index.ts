@@ -116,6 +116,7 @@ const useMonitorApi = () => {
       status_in?: string[];
       level_in?: string;
       monitor_instance_id?: string;
+      process_host_id?: string;
       monitor_objects?: React.Key;
       content?: string;
       page?: number;

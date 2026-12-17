@@ -19,7 +19,7 @@ import MonitorPolicy from './monitorPolicy';
 import ChainTroubleshoot from './chainTroubleshoot';
 import { OBJECT_DEFAULT_ICON } from '@/app/monitor/constants';
 import { INIT_VIEW_MODAL_FORM } from '@/app/monitor/constants/view';
-import { resolveDashboardUrl } from '@/app/monitor/dashboards/registry';
+import { resolveEntryDashboardUrl } from '@/app/monitor/dashboards/registry';
 import { withDashboardReturnContext } from '@/app/monitor/dashboards/shared/utils';
 import { encodeInstanceIdValuesParam } from '@/app/monitor/dashboards/shared/utils/instance';
 import { findByMonitorId } from '@/app/monitor/utils/monitorIds';
@@ -225,7 +225,7 @@ const ViewModal = forwardRef<ModalRef, ViewModalProps>(
       const instancePlugins = Array.isArray(viewConfig.plugins)
         ? viewConfig.plugins
         : undefined;
-      const professionalDashboardUrl = resolveDashboardUrl({
+      const professionalDashboardUrl = resolveEntryDashboardUrl({
         monitorObjectName: monitorName,
         monitorObjectDisplayName: monitorItem?.display_name,
         instancePlugins,

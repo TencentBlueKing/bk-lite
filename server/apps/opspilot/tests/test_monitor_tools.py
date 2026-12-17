@@ -447,7 +447,17 @@ def test_monitor_list_objects_choice_hint_keeps_single_select_for_many_types(moc
     "tool_name,tool_input,rpc_method,rpc_kwargs",
     [
         ("monitor_list_objects", {}, "monitor_objects", {}),
-        ("monitor_list_object_instances", {"monitor_obj_id": "host"}, "monitor_object_instances", {"monitor_obj_id": "host"}),
+        (
+            "monitor_list_object_instances",
+            {"monitor_obj_id": "host"},
+            "query_monitor_instances",
+            {
+                "monitor_object_id": "host",
+                "analysis_mode": "detail",
+                "page": 1,
+                "page_size": 20,
+            },
+        ),
         ("monitor_list_object_metrics", {"monitor_obj_id": "host"}, "monitor_metrics", {"monitor_obj_id": "host"}),
         (
             "monitor_list_instance_metrics",
@@ -572,7 +582,7 @@ def test_monitor_tools_map_business_arguments_to_existing_rpc_methods(
     from apps.opspilot.metis.llm.tools.monitor import utils
 
     rpc = mocker.Mock()
-    if rpc_method == "monitor_object_instances":
+    if rpc_method == "query_monitor_instances":
         rpc_data = [{"id": "h1", "name": "web-01", "instance_id": "h1"}]
     elif rpc_method == "monitor_metrics":
         rpc_data = [{"name": "cpu_usage_total", "display_name": "CPU使用率", "query": "huge"}]
@@ -583,7 +593,7 @@ def test_monitor_tools_map_business_arguments_to_existing_rpc_methods(
 
     result = getattr(monitor, tool_name).invoke(tool_input, config=_runtime_config())
 
-    if rpc_method == "monitor_object_instances":
+    if rpc_method == "query_monitor_instances":
         assert result["success"] is True
         assert result["data"] == [{"id": "h1", "name": "web-01", "ip": None, "instance_id": "h1"}]
         assert "h1" in result["_next_step_hint"]
@@ -618,7 +628,7 @@ def _instance_rpc_rows():
             "id": "('MTVmOTFiYTM5ODZk',)",
             "name": "local",
             "ip": "10.10.41.149",
-            "instance_id": "MTVmOTFiYTM5ODZk",
+            "instance_id": "('MTVmOTFiYTM5ODZk',)",
             "permission": ["View"],
         },
         {"id": "h3", "name": "db-01", "ip": "10.0.0.2"},
@@ -630,7 +640,7 @@ def test_monitor_list_object_instances_filters_keyword_locally(mocker):
     from apps.opspilot.metis.llm.tools.monitor.objects import monitor_list_object_instances
 
     rpc = mocker.Mock()
-    rpc.monitor_object_instances.return_value = {"result": True, "data": _instance_rpc_rows()}
+    rpc.query_monitor_instances.return_value = {"result": True, "data": _instance_rpc_rows()}
     mocker.patch.object(utils, "MonitorOperationAnaRpc", return_value=rpc)
 
     result = monitor_list_object_instances.invoke(
@@ -643,14 +653,18 @@ def test_monitor_list_object_instances_filters_keyword_locally(mocker):
     assert result["_next_step_hint"].count("h1") >= 1
     assert "instance_id" in result["_next_step_hint"]
     assert "web-01" not in result["_next_step_hint"]
-    rpc.monitor_object_instances.assert_called_once_with(
+    rpc.query_monitor_instances.assert_called_once_with(
         user_info={
             "user": "alice",
             "domain": "tenant-a.com",
             "team": 12,
             "include_children": True,
         },
-        monitor_obj_id="host",
+        monitor_object_id="host",
+        analysis_mode="detail",
+        page=1,
+        page_size=20,
+        keyword="web",
     )
 
 
@@ -659,7 +673,7 @@ def test_monitor_list_object_instances_matches_ip_keyword(mocker):
     from apps.opspilot.metis.llm.tools.monitor.objects import monitor_list_object_instances
 
     rpc = mocker.Mock()
-    rpc.monitor_object_instances.return_value = {"result": True, "data": _instance_rpc_rows()}
+    rpc.query_monitor_instances.return_value = {"result": True, "data": _instance_rpc_rows()}
     mocker.patch.object(utils, "MonitorOperationAnaRpc", return_value=rpc)
 
     result = monitor_list_object_instances.invoke(
@@ -685,7 +699,7 @@ def test_monitor_list_object_instances_matches_asset_ip_fact(mocker):
     from apps.opspilot.metis.llm.tools.monitor.objects import monitor_list_object_instances
 
     rpc = mocker.Mock()
-    rpc.monitor_object_instances.return_value = {
+    rpc.query_monitor_instances.return_value = {
         "result": True,
         "data": [
             {"id": "h2", "name": "local", "ip": None, "summary_facts": {"asset.ip": "10.10.41.149"}},
@@ -709,7 +723,7 @@ def test_monitor_list_object_instances_keeps_ip_without_keyword(mocker):
     from apps.opspilot.metis.llm.tools.monitor.objects import monitor_list_object_instances
 
     rpc = mocker.Mock()
-    rpc.monitor_object_instances.return_value = {"result": True, "data": _instance_rpc_rows()}
+    rpc.query_monitor_instances.return_value = {"result": True, "data": _instance_rpc_rows()}
     mocker.patch.object(utils, "MonitorOperationAnaRpc", return_value=rpc)
 
     result = monitor_list_object_instances.invoke(
@@ -729,7 +743,54 @@ def test_monitor_list_object_instances_keeps_ip_without_keyword(mocker):
         {"id": "h3", "name": "db-01", "ip": "10.0.0.2"},
     ]
     assert "MTVmOTFiYTM5ODZk" in result["_next_step_hint"]
+    assert "('MTVm" not in result["_next_step_hint"]
     assert "web-01" not in result["_next_step_hint"]
+
+
+def test_monitor_list_object_instances_pages_and_clamps_page_size(mocker):
+    from apps.opspilot.metis.llm.tools.monitor import utils
+    from apps.opspilot.metis.llm.tools.monitor.objects import monitor_list_object_instances
+
+    rpc = mocker.Mock()
+    rpc.query_monitor_instances.return_value = {
+        "result": True,
+        "data": {
+            "items": [{"id": "h1", "name": "web-01", "ip": "10.0.0.1", "instance_id": "h1"}],
+            "count": 250,
+            "page": 2,
+            "page_size": 100,
+        },
+    }
+    mocker.patch.object(utils, "MonitorOperationAnaRpc", return_value=rpc)
+
+    result = monitor_list_object_instances.invoke(
+        {"monitor_obj_id": "host", "page": 2, "page_size": 500},
+        config=_runtime_config(),
+    )
+
+    assert result["data"] == [{"id": "h1", "name": "web-01", "ip": "10.0.0.1", "instance_id": "h1"}]
+    assert result["count"] == 250
+    assert result["page"] == 2
+    assert result["coverage"] == {
+        "returned": 1,
+        "total": 250,
+        "delivered": True,
+        "has_next": True,
+        "next": {"page": 3},
+    }
+    assert "本页 1 条，共 250 条" in result["_next_step_hint"]
+    rpc.query_monitor_instances.assert_called_once_with(
+        user_info={
+            "user": "alice",
+            "domain": "tenant-a.com",
+            "team": 12,
+            "include_children": True,
+        },
+        monitor_object_id="host",
+        analysis_mode="detail",
+        page=2,
+        page_size=100,
+    )
 
 
 def test_monitor_list_object_instances_unmatched_keyword_is_terminal(mocker):
@@ -737,7 +798,7 @@ def test_monitor_list_object_instances_unmatched_keyword_is_terminal(mocker):
     from apps.opspilot.metis.llm.tools.monitor.objects import monitor_list_object_instances
 
     rpc = mocker.Mock()
-    rpc.monitor_object_instances.return_value = {
+    rpc.query_monitor_instances.return_value = {
         "result": True,
         "data": [
             {"id": "h1", "name": "id-mismatch-sz-app-01", "ip": "10.88.1.11", "instance_id": "h1"},
@@ -761,7 +822,7 @@ def test_monitor_list_object_instances_unmatched_keyword_is_terminal(mocker):
     assert "已声明" in result["_next_step_hint"] or "不要再问" in result["_next_step_hint"]
     assert "必须立即" not in result["_next_step_hint"]
     assert "id-mismatch-sz-app-01" in result["available_names"]
-    rpc.monitor_object_instances.assert_called_once()
+    rpc.query_monitor_instances.assert_called_once()
 
 
 def test_monitor_list_object_instances_hint_requires_listed_instance_id(mocker):
@@ -769,7 +830,7 @@ def test_monitor_list_object_instances_hint_requires_listed_instance_id(mocker):
     from apps.opspilot.metis.llm.tools.monitor.objects import monitor_list_object_instances
 
     rpc = mocker.Mock()
-    rpc.monitor_object_instances.return_value = {
+    rpc.query_monitor_instances.return_value = {
         "result": True,
         "data": [
             {
@@ -807,7 +868,7 @@ def test_monitor_list_object_instances_coerces_non_list_payload(mocker):
     from apps.opspilot.metis.llm.tools.monitor.objects import monitor_list_object_instances
 
     rpc = mocker.Mock()
-    rpc.monitor_object_instances.return_value = {"result": True, "data": {}}
+    rpc.query_monitor_instances.return_value = {"result": True, "data": {}}
     mocker.patch.object(utils, "MonitorOperationAnaRpc", return_value=rpc)
 
     result = monitor_list_object_instances.invoke(
@@ -817,7 +878,8 @@ def test_monitor_list_object_instances_coerces_non_list_payload(mocker):
 
     assert result["success"] is True
     assert result["data"] == []
-    assert "没有实例" in result["message"]
+    assert result["keyword"] == "sz-app-01"
+    assert "未匹配 keyword" in result["message"]
     assert "request_user_choice" in result["message"]
     assert "已声明" in result["message"]
     assert "request_user_choice" in result["_next_step_hint"]
@@ -831,7 +893,7 @@ def test_monitor_list_object_instances_reads_nested_items(mocker):
     from apps.opspilot.metis.llm.tools.monitor.objects import monitor_list_object_instances
 
     rpc = mocker.Mock()
-    rpc.monitor_object_instances.return_value = {
+    rpc.query_monitor_instances.return_value = {
         "result": True,
         "data": {"items": [{"id": "h1", "name": "id-mismatch-sz-app-01", "ip": "10.88.1.11", "instance_id": "h1"}]},
     }
@@ -1078,7 +1140,7 @@ def test_monitor_list_object_instances_ignores_status_keyword(mocker):
     from apps.opspilot.metis.llm.tools.monitor.objects import monitor_list_object_instances
 
     rpc = mocker.Mock()
-    rpc.monitor_object_instances.return_value = {"result": True, "data": _instance_rpc_rows()}
+    rpc.query_monitor_instances.return_value = {"result": True, "data": _instance_rpc_rows()}
     mocker.patch.object(utils, "MonitorOperationAnaRpc", return_value=rpc)
 
     result = monitor_list_object_instances.invoke(
@@ -1087,6 +1149,7 @@ def test_monitor_list_object_instances_ignores_status_keyword(mocker):
     )
 
     assert [item["name"] for item in result["data"]] == ["web-01", "local", "db-01"]
+    assert "keyword" not in rpc.query_monitor_instances.call_args.kwargs
 
 
 def test_monitor_list_object_metrics_empty_keyword_keeps_catalog_hint(mocker):

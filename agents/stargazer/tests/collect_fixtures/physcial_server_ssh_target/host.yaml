@@ -1,0 +1,6 @@
+services:
+  physcial-server-ssh-target:
+    ports: ["127.0.0.1:12226:22"]
+networks:
+  default:
+    internal: false

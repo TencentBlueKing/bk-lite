@@ -13,5 +13,5 @@ STAT_GROUP_MAX = 500
 RANGE_MAX_DAYS = 90
 RANGE_MAX_SECONDS = 90 * 24 * 60 * 60
 
-# 平台 NATS 默认消息上限 1MB。
+# 平台 NATS 默认消息上限 1MB。查询正文另有 900KB 预算，见 nats_reply_budget。
 NATS_MESSAGE_MAX_BYTES = 1_048_576
