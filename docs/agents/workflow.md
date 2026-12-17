@@ -30,4 +30,4 @@ Grill、spec、ticket、implementation 和架构审计入口默认关闭隐式�
 
 ## 文档收口
 
-一次变更最多新增一份主 change spec。完成时只更新发生变化的 capability contract、必要 ADR 和现有 change 状态；没有 sync/archive 仪式。
+一次变更最多新增一份主 change spec。完成时只更新发生变化的 capability contract、必要 ADR 和现有 change 状态；没有 sync/archive 仪式。说明、评审和 runbook 按 `AGENTS.md`「文档落点」存放，不在 `server/apps/**/docs/notes/` 或 `docs/superpowers/` 新增文件。
