@@ -21,6 +21,10 @@ COPY --from=builder /usr/bin/telegraf ./telegraf
 ADD ./service.conf /etc/supervisor/conf.d/service.conf
 ADD ./startup.sh ./startup.sh
 
-RUN chmod -Rf 777 /apps/*
+RUN set -eu; \
+    chown -R root:root /apps /etc/supervisor/conf.d/service.conf; \
+    chmod 0755 /apps /apps/telegraf /apps/startup.sh; \
+    chmod 0644 /apps/telegraf.conf /etc/supervisor/conf.d/service.conf; \
+    install -d -o root -g root -m 0750 /var/lib/telegraf
 
 ENTRYPOINT ["/bin/bash", "/apps/startup.sh" ]
