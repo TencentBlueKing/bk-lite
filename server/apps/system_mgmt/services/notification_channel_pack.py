@@ -444,6 +444,7 @@ def _reserved_channel_pack_keys() -> set[str]:
 
     keys = set(ChannelChoices.values)
     keys.add("im_notification")
+    keys.add("generic_text")
     keys.update(path.name for _module_path, path in discover_builtin_provider_packs())
     keys.update(path.name for _module_path, path in discover_enterprise_builtin_provider_packs())
     return keys

@@ -700,6 +700,7 @@
       "imNotification": "IM app notification",
       "webhook": "Custom Webhook text",
       "opspilot": "OpsPilot text",
+      "genericText": "Other body channels",
       "subject": "Subject",
       "body": "Body",
       "variables": "Variables",

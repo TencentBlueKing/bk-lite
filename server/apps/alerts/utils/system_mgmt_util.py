@@ -38,7 +38,7 @@ class SystemMgmtUtils:
         return result["data"]
 
     @staticmethod
-    def send_msg_with_channel(channel_id, title, content, receivers, append_receivers=True, channel_type=None):
+    def send_msg_with_channel(channel_id, title, content, receivers, append_receivers=True, channel_type=None, template_params=None):
         kwargs = {
             "channel_id": channel_id,
             "title": title,
@@ -48,5 +48,7 @@ class SystemMgmtUtils:
         }
         if channel_type:
             kwargs["channel_type"] = channel_type
+        if template_params is not None:
+            kwargs["template_params"] = template_params
         result = SystemMgmt().send_msg_with_channel(**kwargs)
         return result

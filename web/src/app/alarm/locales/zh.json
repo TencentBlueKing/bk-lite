@@ -700,6 +700,7 @@
       "imNotification": "IM应用通知",
       "webhook": "自定义 Webhook 文本",
       "opspilot": "OpsPilot 文本",
+      "genericText": "其他正文渠道",
       "subject": "标题",
       "body": "正文",
       "variables": "可用变量",
