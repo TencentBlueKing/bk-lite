@@ -1,5 +1,6 @@
 """统一 OpenAPI 网关：日志分组与检索双租户契约。"""
 
+import json
 import uuid
 from types import SimpleNamespace
 
@@ -15,6 +16,7 @@ from apps.log.services.search import SearchService
 from apps.node_mgmt.models import CloudRegion, Node, NodeOrganization
 from apps.system_mgmt.models import Group, Menu, Role
 from apps.system_mgmt.models import User as SystemUser
+from apps.system_mgmt.models.operation_log import OperationLog
 
 pytestmark = [pytest.mark.integration, pytest.mark.django_db]
 
@@ -30,6 +32,22 @@ K8S_STATUS_URL = "/openapi/v1/log/k8s-collectors/status"
 
 def _auth(token):
     return {"HTTP_AUTHORIZATION": f"Bearer {token}"}
+
+
+def _assert_gateway_log(action, summary):
+    rows = list(OperationLog.objects.all())
+    assert len(rows) == 1, [(row.summary, row.action_type) for row in rows]
+    row = rows[0]
+    assert row.app == "log"
+    assert row.action_type == action
+    assert row.summary == summary
+    assert row.outcome == OperationLog.OUTCOME_SUCCESS
+    assert row.detail["entry"] == "openapi"
+    return row
+
+
+def _assert_no_log():
+    assert OperationLog.objects.count() == 0
 
 
 def _grant(system_user):
@@ -211,6 +229,7 @@ def test_api_tenant_can_list_collect_types(tenants):
     assert response.status_code == 200, response.json()
     item = next(row for row in response.json()["data"]["items"] if row["id"] == collect_type.id)
     assert item["fields"] == [{"name": "path"}]
+    _assert_no_log()
 
 
 def test_api_tenant_can_create_collect_instance_on_own_node(tenants, monkeypatch):
@@ -227,6 +246,7 @@ def test_api_tenant_can_create_collect_instance_on_own_node(tenants, monkeypatch
         {
             "collect_type_id": collect_type.id,
             "instances": [{"instance_id": "log-1", "instance_name": "app", "node_ids": [node.id]}],
+            "configs": [{"content": "log-config-sentinel-9f3a"}],
         },
         format="json",
         **_auth(tenants.a.token),
@@ -234,6 +254,10 @@ def test_api_tenant_can_create_collect_instance_on_own_node(tenants, monkeypatch
 
     assert response.status_code == 200, response.json()
     assert seen["group_ids"] == [tenants.a.team.id]
+    row = _assert_gateway_log("create", "新建日志采集实例")
+    rendered = json.dumps(row.detail, ensure_ascii=False)
+    assert "log-config-sentinel-9f3a" not in row.summary
+    assert "log-config-sentinel-9f3a" not in rendered
 
 
 def test_api_tenant_cannot_create_collect_instance_on_other_org_node(tenants, monkeypatch):
@@ -258,6 +282,7 @@ def test_api_tenant_cannot_create_collect_instance_on_other_org_node(tenants, mo
     assert response.status_code == 400
     assert response.json()["message"] == "节点不存在"
     assert called["value"] is False
+    _assert_no_log()
 
 
 def test_api_tenant_cannot_update_other_org_collect_config(tenants, monkeypatch):
@@ -280,6 +305,7 @@ def test_api_tenant_cannot_update_other_org_collect_config(tenants, monkeypatch)
     assert response.status_code == 400
     assert response.json()["message"] == "采集实例不存在"
     assert called["value"] is False
+    _assert_no_log()
 
 
 def test_api_tenant_can_delete_own_collect_instance(tenants):
@@ -291,6 +317,7 @@ def test_api_tenant_can_delete_own_collect_instance(tenants):
 
     assert response.status_code == 200, response.json()
     assert not CollectInstance.objects.filter(id=instance.id).exists()
+    _assert_gateway_log("delete", "移除日志采集实例")
 
 
 def test_api_tenant_can_create_log_k8s_collector(tenants):
@@ -306,6 +333,8 @@ def test_api_tenant_can_create_log_k8s_collector(tenants):
     assert response.status_code == 200, response.json()
     instance_id = response.json()["data"]["instance_id"]
     assert CollectInstanceOrganization.objects.filter(collect_instance_id=instance_id, organization=tenants.a.team.id).exists()
+    row = _assert_gateway_log("create", "新建日志 Kubernetes 采集实例")
+    assert "install_command" not in row.detail
 
 
 def test_api_tenant_cannot_read_other_org_k8s_status(tenants, monkeypatch):
@@ -324,6 +353,7 @@ def test_api_tenant_cannot_read_other_org_k8s_status(tenants, monkeypatch):
     assert response.status_code == 400
     assert response.json()["message"] == "采集实例不存在"
     assert called["value"] is False
+    _assert_no_log()
 
 
 def test_api_tenant_cannot_save_other_org_k8s_setting(tenants, monkeypatch):
@@ -359,3 +389,28 @@ def test_k8s_command_forged_team_is_rejected(tenants):
 
     assert response.status_code == 400
     assert response.json()["code"] == "SCHEMA_INVALID"
+    _assert_no_log()
+
+
+COMMAND_SENTINEL = "log-install-command-sentinel-9f3a"
+
+
+def test_k8s_install_command_logs_action_without_command_body(tenants, monkeypatch):
+    collect_type = _collect_type("kubernetes")
+    instance = CollectInstance.objects.create(id=f"k8s-{uuid.uuid4().hex[:6]}", name="own", collect_type=collect_type)
+    CollectInstanceOrganization.objects.create(collect_instance=instance, organization=tenants.a.team.id)
+    monkeypatch.setattr(K8sLogCollectService, "generate_install_command", staticmethod(lambda *args, **kwargs: COMMAND_SENTINEL))
+    response = APIClient().post(
+        K8S_COMMAND_URL,
+        {"instance_id": instance.id, "cloud_region_id": 1},
+        format="json",
+        **_auth(tenants.a.token),
+    )
+
+    assert response.status_code == 200, response.json()
+    assert response.json()["data"]["install_command"] == COMMAND_SENTINEL
+    row = _assert_gateway_log("execute", "生成日志采集安装命令")
+    rendered = json.dumps(row.detail, ensure_ascii=False)
+    assert COMMAND_SENTINEL not in row.summary
+    assert COMMAND_SENTINEL not in rendered
+    assert "install_command" not in row.detail

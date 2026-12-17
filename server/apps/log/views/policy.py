@@ -20,6 +20,7 @@ from apps.log.constants.alert_policy import AlertConstants
 from apps.log.constants.permission import PermissionConstants
 from apps.log.filters.policy import AlertFilter, EventFilter, EventRawDataFilter, PolicyFilter
 from apps.log.models.policy import Alert, AlertSnapshot, Event, EventRawData, Policy, PolicyOrganization
+from apps.log.operation_log import log_log
 from apps.log.serializers.policy import AlertSerializer, AssignHandlersSerializer, EventRawDataSerializer, EventSerializer, PolicySerializer
 from apps.log.services.access_scope import LogAccessScopeService
 from apps.log.services.alert_access import visible_log_alerts
@@ -37,6 +38,7 @@ from apps.log.services.alert_handlers import (
 )
 from apps.log.services.alert_lifecycle_notify import LogAlertLifecycleNotifier, deliver_log_alert_lifecycle
 from apps.log.services.policy_dry_run import LogPolicyDryRunService, is_dry_run_response
+from apps.system_mgmt.models.operation_log import OperationLog
 from config.drf.pagination import CustomPageNumberPagination
 
 
@@ -402,6 +404,15 @@ class PolicyViewSet(viewsets.ModelViewSet):
         # 新对象可能只绑定到当前用户可分配、但不属于 current_team 读取范围的组织。
         # 创建响应直接使用本事务内主键回取，序列化时仍按 current_team 投影组织。
         instance = Policy.objects.get(id=policy_id)
+        log_log(
+            request,
+            OperationLog.ACTION_CREATE,
+            "新增日志策略",
+            target_type="log_policy",
+            target_id=instance.id,
+            target_name=instance.name,
+            detail={"id": instance.id},
+        )
         return self._refresh_response_data(response, instance)
 
     @transaction.atomic
@@ -447,6 +458,15 @@ class PolicyViewSet(viewsets.ModelViewSet):
             self.update_or_create_task(policy_id, schedule)
 
         instance.refresh_from_db()
+        log_log(
+            request,
+            OperationLog.ACTION_UPDATE,
+            "编辑日志策略",
+            target_type="log_policy",
+            target_id=instance.id,
+            target_name=instance.name,
+            detail={"id": instance.id},
+        )
         return self._refresh_response_data(response, instance)
 
     @transaction.atomic
@@ -501,6 +521,7 @@ class PolicyViewSet(viewsets.ModelViewSet):
             return error_response
 
         policy_id = kwargs["pk"]
+        policy_name = instance.name
         # 原子化：PeriodicTask 与 Policy 同事务，DB 异常时整体回滚，避免漏扫的孤儿策略 (issue #3948)
         with transaction.atomic():
             # 删除相关的定时任务
@@ -521,6 +542,15 @@ class PolicyViewSet(viewsets.ModelViewSet):
                     operator=request.user.username,
                     event_time=closed_at,
                 )
+            log_log(
+                request,
+                OperationLog.ACTION_DELETE,
+                "删除日志策略",
+                target_type="log_policy",
+                target_id=policy_id,
+                target_name=policy_name,
+                detail={"id": policy_id},
+            )
             return super().destroy(request, *args, **kwargs)
 
     def format_crontab(self, schedule):
@@ -608,6 +638,15 @@ class PolicyViewSet(viewsets.ModelViewSet):
                 policy.last_run_time = safe_now
                 policy.save(update_fields=["last_run_time", "updated_at"])
 
+            log_log(
+                request,
+                OperationLog.ACTION_EXECUTE,
+                "启用日志策略" if enabled else "停用日志策略",
+                target_type="log_policy",
+                target_id=policy.id,
+                target_name=policy.name,
+                detail={"id": policy.id, "enabled": bool(enabled)},
+            )
             return WebUtils.response_success({"enabled": enabled})
         except PeriodicTask.DoesNotExist:
             return WebUtils.response_error("策略对应的定时任务不存在")

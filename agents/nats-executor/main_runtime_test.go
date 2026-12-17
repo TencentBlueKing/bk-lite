@@ -253,3 +253,40 @@ func TestRunScenarios(t *testing.T) {
 		}
 	})
 }
+
+func TestRunRejectsEmptyOrPlaceholderNATSUrls(t *testing.T) {
+	originalLoadConfig := loadConfigFn
+	originalBuildNATSOptions := buildNATSOptionsFn
+	originalConnectNATS := connectNATS
+	t.Cleanup(func() {
+		loadConfigFn = originalLoadConfig
+		buildNATSOptionsFn = originalBuildNATSOptions
+		connectNATS = originalConnectNATS
+	})
+
+	buildNATSOptionsFn = func(cfg *Config) ([]nats.Option, error) {
+		t.Fatal("buildNATSOptions should not be called when nats_urls is invalid")
+		return nil, nil
+	}
+	connectNATS = func(url string, options ...nats.Option) (*nats.Conn, error) {
+		t.Fatal("connectNATS should not be called when nats_urls is invalid")
+		return nil, nil
+	}
+
+	for _, rawURL := range []string{"", "   ", "${NATS_URLS}", "{{NATS_URLS}}"} {
+		t.Run("value="+rawURL, func(t *testing.T) {
+			loadConfigFn = func(path string) (*Config, error) {
+				return &Config{NATSUrls: rawURL, NATSInstanceID: "instance-1"}, nil
+			}
+			err := run([]string{"--config", "/tmp/config.yaml"}, io.Discard, func() {
+				t.Fatal("wait should not be called")
+			})
+			if err == nil || !strings.Contains(err.Error(), "invalid nats_urls") {
+				t.Fatalf("expected invalid nats_urls error, got %v", err)
+			}
+			if rawURL != "" && strings.TrimSpace(rawURL) != "" && strings.Contains(err.Error(), rawURL) {
+				t.Fatalf("error should not echo raw nats_urls value: %v", err)
+			}
+		})
+	}
+}

@@ -8,10 +8,12 @@ from apps.core.decorators.api_permission import HasPermission
 from apps.core.exceptions.base_app_exception import BaseAppException
 from apps.core.utils.current_team_scope import resolve_assignable_organization_ids, resolve_current_team_data_scope
 from apps.core.utils.user_group import normalize_user_group_ids
+from apps.rum.operation_log import log_rum
 from apps.rum.services.control import ControlError
 from apps.rum.services.monitors import MonitorsService
 from apps.rum.services.validation import ValidationError
 from apps.rum.views.http import actor_from_request, control_error_response
+from apps.system_mgmt.models.operation_log import OperationLog
 
 
 def _service() -> MonitorsService:
@@ -43,13 +45,21 @@ class RumMonitorViewSet(viewsets.ViewSet):
     @HasPermission("monitors-Operate")
     def create(self, request):
         try:
-            return Response(
-                _service().create_monitor(
-                    actor_from_request(request),
-                    request.data,
-                    assignable_orgs=_assignable_orgs(request),
-                )
+            saved = _service().create_monitor(
+                actor_from_request(request),
+                request.data,
+                assignable_orgs=_assignable_orgs(request),
             )
+            log_rum(
+                request,
+                OperationLog.ACTION_CREATE,
+                "新增 RUM 监控项",
+                target_type="rum_monitor",
+                target_id=(saved or {}).get("id"),
+                target_name=(saved or {}).get("name"),
+                detail={"id": (saved or {}).get("id"), "application": (saved or {}).get("application")},
+            )
+            return Response(saved)
         except ValidationError as exc:
             return Response({"code": "invalid_argument", "message": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
         except ControlError as exc:
@@ -58,15 +68,23 @@ class RumMonitorViewSet(viewsets.ViewSet):
     @HasPermission("monitors-Operate")
     def update(self, request, pk=None):
         try:
-            return Response(
-                _service().update_monitor(
-                    actor_from_request(request),
-                    pk,
-                    request.data,
-                    assignable_orgs=_assignable_orgs(request),
-                    visible_orgs=_visible_orgs(request),
-                )
+            saved = _service().update_monitor(
+                actor_from_request(request),
+                pk,
+                request.data,
+                assignable_orgs=_assignable_orgs(request),
+                visible_orgs=_visible_orgs(request),
             )
+            log_rum(
+                request,
+                OperationLog.ACTION_UPDATE,
+                "编辑 RUM 监控项",
+                target_type="rum_monitor",
+                target_id=pk,
+                target_name=(saved or {}).get("name"),
+                detail={"id": pk, "application": (saved or {}).get("application")},
+            )
+            return Response(saved)
         except ValidationError as exc:
             return Response({"code": "invalid_argument", "message": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
         except ControlError as exc:
@@ -76,6 +94,14 @@ class RumMonitorViewSet(viewsets.ViewSet):
     def destroy(self, request, pk=None):
         try:
             _service().delete_monitor(pk, visible_orgs=_visible_orgs(request))
+            log_rum(
+                request,
+                OperationLog.ACTION_DELETE,
+                "删除 RUM 监控项",
+                target_type="rum_monitor",
+                target_id=pk,
+                detail={"id": pk},
+            )
             return Response(status=status.HTTP_204_NO_CONTENT)
         except ControlError as exc:
             return control_error_response(exc)

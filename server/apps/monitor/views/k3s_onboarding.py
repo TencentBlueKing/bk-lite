@@ -7,12 +7,10 @@ from rest_framework.decorators import action
 from apps.core.exceptions.base_app_exception import ValidationAppException
 from apps.core.utils.open_base import OpenAPIViewSet
 from apps.core.utils.web_utils import WebUtils
+from apps.monitor.operation_log import log_monitor
 from apps.monitor.services.k3s_onboarding import K3SOnboardingService
-from apps.monitor.views.monitor_instance import (
-    _build_actor_context,
-    _ensure_operate_instances,
-    _ensure_target_organizations,
-)
+from apps.monitor.views.monitor_instance import _build_actor_context, _ensure_operate_instances, _ensure_target_organizations
+from apps.system_mgmt.models.operation_log import OperationLog
 
 
 def _payload(data, *, required, optional=()):
@@ -21,14 +19,10 @@ def _payload(data, *, required, optional=()):
     allowed = set(required) | set(optional)
     unknown = sorted(set(data) - allowed)
     if unknown:
-        raise ValidationAppException(
-            f"Unknown request fields: {', '.join(unknown)}"
-        )
+        raise ValidationAppException(f"Unknown request fields: {', '.join(unknown)}")
     missing = sorted(field for field in required if field not in data)
     if missing:
-        raise ValidationAppException(
-            f"Missing required fields: {', '.join(missing)}"
-        )
+        raise ValidationAppException(f"Missing required fields: {', '.join(missing)}")
     return {field: data[field] for field in allowed if field in data}
 
 
@@ -51,6 +45,15 @@ class K3SOnboardingViewSet(viewsets.ViewSet):
             actor_context,
         )
         result = K3SOnboardingService.create_instance(**data, actor_context=actor_context)
+        log_monitor(
+            request,
+            OperationLog.ACTION_CREATE,
+            "新建集群采集实例",
+            target_type="monitor_instance",
+            target_id=data["instance_id"],
+            target_name=data["name"],
+            detail={"instance_id": data["instance_id"], "monitor_object_id": data["monitor_object_id"], "collector_type": "k3s"},
+        )
         return WebUtils.response_success(result)
 
     @action(methods=["post"], detail=False, url_path="install_command")
@@ -66,6 +69,14 @@ class K3SOnboardingViewSet(viewsets.ViewSet):
             actor_context,
         )
         result = K3SOnboardingService.generate_install_commands(**data)
+        log_monitor(
+            request,
+            OperationLog.ACTION_EXECUTE,
+            "生成集群安装命令",
+            target_type="monitor_instance",
+            target_id=data["instance_id"],
+            detail={"instance_id": data["instance_id"], "cloud_region_id": data["cloud_region_id"], "collector_type": "k3s"},
+        )
         return WebUtils.response_success(result)
 
     @action(methods=["get"], detail=False, url_path="verify")
@@ -93,7 +104,5 @@ class K3SOnboardingOpenViewSet(OpenAPIViewSet):
             result["yaml"],
             content_type="text/yaml; charset=utf-8",
         )
-        response["X-Token-Remaining-Usage"] = str(
-            result["remaining_usage"]
-        )
+        response["X-Token-Remaining-Usage"] = str(result["remaining_usage"])
         return response

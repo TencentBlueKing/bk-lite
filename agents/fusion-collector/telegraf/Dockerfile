@@ -22,11 +22,12 @@ ADD ./service.conf /etc/supervisor/conf.d/service.conf
 ADD ./supervisord.conf ./supervisord.conf
 ADD ./startup.sh ./startup.sh
 
-RUN groupadd --system --gid 10001 telegraf && \
-    useradd --system --uid 10001 --gid 10001 --home-dir /var/lib/telegraf --shell /usr/sbin/nologin telegraf && \
-    chown -R root:root /apps /etc/supervisor/conf.d/service.conf && \
-    chmod 0755 /apps /apps/telegraf /apps/startup.sh && \
-    chmod 0644 /apps/telegraf.conf /apps/supervisord.conf /etc/supervisor/conf.d/service.conf && \
+RUN set -eu; \
+    groupadd --system --gid 10001 telegraf; \
+    useradd --system --uid 10001 --gid 10001 --home-dir /var/lib/telegraf --shell /usr/sbin/nologin telegraf; \
+    chown -R root:root /apps /etc/supervisor/conf.d/service.conf; \
+    chmod 0755 /apps /apps/telegraf /apps/startup.sh; \
+    chmod 0644 /apps/telegraf.conf /apps/supervisord.conf /etc/supervisor/conf.d/service.conf; \
     install -d -o telegraf -g telegraf -m 0750 /var/lib/telegraf
 
 USER telegraf
