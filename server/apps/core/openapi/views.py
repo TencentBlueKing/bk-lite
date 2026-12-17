@@ -15,6 +15,7 @@ import time
 
 from django.http import JsonResponse
 from django.views.decorators.http import require_http_methods
+from ipware import get_client_ip
 
 from apps.core.logger import openapi_logger as logger
 from apps.core.logger import safe_exception_info, safe_log_value
@@ -146,7 +147,8 @@ def _invoke(request, service, sub_path, identity):
     payload, error = _extract_payload(request)
     if error is not None:
         return error
-    return dispatch(identity, endpoint, payload)
+    source_ip, _routable = get_client_ip(request)
+    return dispatch(identity, endpoint, payload, source_ip=source_ip or "0.0.0.0")
 
 
 @api_exempt

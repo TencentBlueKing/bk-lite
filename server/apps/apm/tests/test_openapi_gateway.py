@@ -21,6 +21,7 @@ from apps.base.models import User, UserAPISecret
 from apps.core.openapi.testing import acting_headers, create_system_tenant
 from apps.system_mgmt.models import Group, Menu, Role, SystemAPIToken
 from apps.system_mgmt.models import User as SystemUser
+from apps.system_mgmt.models.operation_log import OperationLog
 
 pytestmark = [pytest.mark.integration, pytest.mark.django_db]
 
@@ -38,6 +39,22 @@ CONFIG_URL = "/openapi/v1/apm/integration-configs"
 
 def _auth(token):
     return {"HTTP_AUTHORIZATION": f"Bearer {token}"}
+
+
+def _assert_gateway_log(action, summary):
+    rows = list(OperationLog.objects.all())
+    assert len(rows) == 1, [(row.summary, row.action_type) for row in rows]
+    row = rows[0]
+    assert row.app == "apm"
+    assert row.action_type == action
+    assert row.summary == summary
+    assert row.outcome == OperationLog.OUTCOME_SUCCESS
+    assert row.detail["entry"] == "openapi"
+    return row
+
+
+def _assert_no_log():
+    assert OperationLog.objects.count() == 0
 
 
 def _application_response_schema(method, auth):
@@ -154,6 +171,7 @@ def test_api_tenant_can_list_own_applications(tenants):
     assert other.application_id not in ids
     assert builtin.application_id not in ids
     assert unassigned.application_id not in ids
+    _assert_no_log()
 
 
 def test_application_create_and_list_responses_match_published_contract(tenants, local_docs_catalog):
@@ -227,6 +245,7 @@ def test_system_token_application_scope_allows_get_and_rejects_post(local_docs_c
     )
     assert denied.status_code == 403
     assert denied.json()["code"] == "SCOPE_DENIED"
+    _assert_no_log()
 
 
 def test_itsm_system_token_creates_and_reads_application_in_fixed_acting_org(tenants, local_docs_catalog):
@@ -267,6 +286,10 @@ def test_itsm_system_token_creates_and_reads_application_in_fixed_acting_org(ten
     Draft7Validator(_application_response_schema("GET", acting_b)).validate(hidden.json())
     assert hidden.json()["data"]["count"] == 0
     assert hidden.json()["data"]["items"] == []
+    row = _assert_gateway_log("create", "新增 APM 应用")
+    assert row.username == tenants.a.user.username
+    assert row.detail["caller_system"] == "itsm"
+    assert "系统 Token 联调" not in f"{row.summary} {row.detail}"
 
 
 def test_api_tenant_cannot_list_other_org_applications(tenants):
@@ -513,7 +536,7 @@ def test_api_tenant_creates_application_in_own_org(tenants):
 
     response = APIClient().post(
         CREATE_APPLICATION_URL,
-        {"application_id": application_id, "name": "支付"},
+        {"application_id": application_id, "name": "支付", "description": "apm-desc-sentinel-9f3a"},
         format="json",
         **_auth(tenants.a.token),
     )
@@ -521,6 +544,9 @@ def test_api_tenant_creates_application_in_own_org(tenants):
     assert response.status_code == 200, response.json()
     created = ApmApplication.objects.get(application_id=application_id)
     assert list(created.organization_links.values_list("organization", flat=True)) == [tenants.a.team.id]
+    row = _assert_gateway_log("create", "新增 APM 应用")
+    assert row.username == tenants.a.user.username
+    assert "apm-desc-sentinel-9f3a" not in f"{row.summary} {row.detail}"
 
 
 def test_application_create_forged_team_is_rejected(tenants):
@@ -533,6 +559,7 @@ def test_application_create_forged_team_is_rejected(tenants):
 
     assert response.status_code == 400
     assert response.json()["code"] == "SCHEMA_INVALID"
+    _assert_no_log()
 
 
 def test_api_tenant_can_list_integration_regions(tenants, monkeypatch):
@@ -545,6 +572,7 @@ def test_api_tenant_can_list_integration_regions(tenants, monkeypatch):
 
     assert response.status_code == 200, response.json()
     assert response.json()["data"]["items"] == [{"id": 1, "name": "default"}]
+    _assert_no_log()
 
 
 def test_api_tenant_cannot_render_other_org_integration_config(tenants, monkeypatch):
@@ -576,3 +604,4 @@ def test_api_tenant_cannot_render_other_org_integration_config(tenants, monkeypa
     assert response.status_code == 400
     assert response.json()["message"] == "应用不存在"
     assert called["value"] is False
+    _assert_no_log()

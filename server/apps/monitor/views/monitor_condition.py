@@ -11,8 +11,10 @@ from apps.monitor.constants.database import DatabaseConstants
 from apps.monitor.constants.permission import PermissionConstants
 from apps.monitor.filters.monitor_condition import MonitorConditionFilter
 from apps.monitor.models.monitor_condition import MonitorCondition, MonitorConditionOrganization
+from apps.monitor.operation_log import log_monitor, log_saved
 from apps.monitor.serializers.monitor_condition import MonitorConditionSerializer
 from apps.monitor.utils.pagination import parse_page_params
+from apps.system_mgmt.models.operation_log import OperationLog
 from config.drf.pagination import CustomPageNumberPagination
 
 
@@ -109,6 +111,7 @@ class MonitorConditionViewSet(viewsets.ModelViewSet):
             condition_id = response.data["id"]
             organizations = request.data.get("organizations", [])
             self.update_condition_organizations(condition_id, organizations)
+            log_saved(request, response, OperationLog.ACTION_CREATE, "新增监控条件", target_type="monitor_condition")
             return response
 
     @HasPermission("search-View")
@@ -124,6 +127,7 @@ class MonitorConditionViewSet(viewsets.ModelViewSet):
             response = super().update(request, *args, **kwargs)
             organizations = request.data.get("organizations")
             self.update_condition_organizations(condition_id, organizations)
+            log_saved(request, response, OperationLog.ACTION_UPDATE, "编辑监控条件", target_type="monitor_condition", target_id=condition_id)
             return response
 
     @HasPermission("search-View")
@@ -138,6 +142,7 @@ class MonitorConditionViewSet(viewsets.ModelViewSet):
             organizations = request.data.get("organizations")
             if "organizations" in request.data:
                 self.update_condition_organizations(condition_id, organizations)
+            log_saved(request, response, OperationLog.ACTION_UPDATE, "编辑监控条件", target_type="monitor_condition", target_id=condition_id)
             return response
 
     @HasPermission("search-View")
@@ -146,13 +151,23 @@ class MonitorConditionViewSet(viewsets.ModelViewSet):
         condition_id = condition.id
         with transaction.atomic():
             MonitorConditionOrganization.objects.filter(monitor_condition_id=condition_id).delete()
+            condition_name = condition.name
             condition.delete()
+            log_monitor(
+                request,
+                OperationLog.ACTION_DELETE,
+                "删除监控条件",
+                target_type="monitor_condition",
+                target_id=condition_id,
+                target_name=condition_name,
+                detail={"id": condition_id},
+            )
             return Response(status=status.HTTP_204_NO_CONTENT)
 
     def update_condition_organizations(self, condition_id, organizations):
         """更新条件的组织"""
         old_organizations = MonitorConditionOrganization.objects.filter(monitor_condition_id=condition_id)
-        old_set = set([org.organization for org in old_organizations])
+        old_set = {org.organization for org in old_organizations}
         new_set = set(organizations)
         # 删除不存在的组织
         delete_set = old_set - new_set

@@ -24,6 +24,7 @@ from apps.monitor.filters.id_filters import filter_positive_int_field
 from apps.monitor.filters.monitor_policy import MonitorPolicyFilter, exclude_policy_group_rules
 from apps.monitor.models import MonitorAlert, MonitorEvent, MonitorObject, PolicyOrganization, PolicyTemplate
 from apps.monitor.models.monitor_policy import MonitorPolicy
+from apps.monitor.operation_log import batch_summary, log_monitor, log_saved
 from apps.monitor.serializers.monitor_policy import MonitorPolicySerializer
 from apps.monitor.services.alert_lifecycle_events import record_lifecycle_events
 from apps.monitor.services.alert_lifecycle_notify import NOTIFY_SCOPE_ALERT_CENTER_ONLY, NOTIFY_SCOPE_ALL_CONFIGURED, AlertLifecycleNotifier
@@ -35,6 +36,7 @@ from apps.monitor.services.policy_dry_run import PolicyDryRunService
 from apps.monitor.services.policy_preview import PolicyPreviewService
 from apps.monitor.tasks.utils.policy_methods import source_has_dispatch_targets
 from apps.monitor.utils.pagination import parse_page_params
+from apps.system_mgmt.models.operation_log import OperationLog
 from config.drf.pagination import CustomPageNumberPagination
 
 
@@ -254,6 +256,7 @@ class MonitorPolicyViewSet(viewsets.ModelViewSet):
             self.update_policy_organizations(policy_id, organizations)
             if self.is_no_data_alert_enabled(policy):
                 self.update_policy_baselines(policy_id, policy.enable_alerts)
+            log_saved(request, response, OperationLog.ACTION_CREATE, "新增策略", target_type="monitor_policy")
         return response
 
     @HasPermission("strategy_list-Edit")
@@ -298,6 +301,7 @@ class MonitorPolicyViewSet(viewsets.ModelViewSet):
             if "enable" in request.data and policy and updated_policy:
                 new_enable = updated_policy.enable
                 self.handle_policy_enable_change(policy_id, old_enable, new_enable)
+            log_saved(request, response, OperationLog.ACTION_UPDATE, "编辑策略", target_type="monitor_policy", target_id=policy_id)
 
         return response
 
@@ -342,12 +346,25 @@ class MonitorPolicyViewSet(viewsets.ModelViewSet):
             if "enable" in request.data and policy and updated_policy:
                 new_enable = updated_policy.enable
                 self.handle_policy_enable_change(policy_id, old_enable, new_enable)
+            log_saved(request, response, OperationLog.ACTION_UPDATE, "编辑策略", target_type="monitor_policy", target_id=policy_id)
 
         return response
 
     @HasPermission("strategy_list-Delete")
     def destroy(self, request, *args, **kwargs):
-        self._destroy_policy(self.get_object(), request.user.username)
+        policy = self.get_object()
+        policy_id = policy.id
+        policy_name = policy.name
+        self._destroy_policy(policy, request.user.username)
+        log_monitor(
+            request,
+            OperationLog.ACTION_DELETE,
+            "删除策略",
+            target_type="monitor_policy",
+            target_id=policy_id,
+            target_name=policy_name,
+            detail={"id": policy_id},
+        )
         return Response(status=status.HTTP_204_NO_CONTENT)
 
     def _destroy_policy(self, policy, operator):
@@ -399,6 +416,14 @@ class MonitorPolicyViewSet(viewsets.ModelViewSet):
                 failures.append({"id": policy_id, "reason": _batch_delete_failure_reason(exc)})
             else:
                 succeeded_ids.append(policy_id)
+        if succeeded_ids:
+            log_monitor(
+                request,
+                OperationLog.ACTION_DELETE,
+                batch_summary("批量删除策略", len(succeeded_ids)),
+                target_type="monitor_policy",
+                detail={"ids": succeeded_ids, "total": len(succeeded_ids)},
+            )
         return WebUtils.response_success(
             {
                 "succeeded_ids": succeeded_ids,
@@ -692,6 +717,15 @@ class MonitorPolicyViewSet(viewsets.ModelViewSet):
             config=config,
             user=request.user,
         )
+        log_monitor(
+            request,
+            OperationLog.ACTION_CREATE,
+            "保存策略模板",
+            target_type="policy_template",
+            target_id=template.id,
+            target_name=template.name,
+            detail={"id": template.id},
+        )
         return WebUtils.response_success(PolicyService.serialize_template(template))
 
     @action(methods=["post"], detail=False, url_path="template/update")
@@ -716,6 +750,15 @@ class MonitorPolicyViewSet(viewsets.ModelViewSet):
         )
         payload = PolicyService.serialize_template(template)
         payload["updated_policy_count"] = updated_policy_count
+        log_monitor(
+            request,
+            OperationLog.ACTION_UPDATE,
+            "编辑策略模板",
+            target_type="policy_template",
+            target_id=template.id,
+            target_name=template.name,
+            detail={"id": template.id, "updated_policy_count": updated_policy_count},
+        )
         return WebUtils.response_success(payload)
 
     @action(methods=["post"], detail=False, url_path="template/import")
@@ -735,6 +778,7 @@ class MonitorPolicyViewSet(viewsets.ModelViewSet):
             overwrite=str(request.data.get("overwrite", "false")).lower() == "true",
             authorize_monitor_object=self._ensure_template_operate_permission,
         )
+        log_monitor(request, OperationLog.ACTION_CREATE, "导入策略模板", target_type="policy_template", detail={})
         return WebUtils.response_success(result)
 
     @action(methods=["post"], detail=False, url_path="template/export")
@@ -765,6 +809,13 @@ class MonitorPolicyViewSet(viewsets.ModelViewSet):
             template_type=PolicyTemplate.TYPE_CUSTOM,
             organization=organization,
         ).delete()
+        log_monitor(
+            request,
+            OperationLog.ACTION_DELETE,
+            batch_summary("批量删除策略模板", len(templates)),
+            target_type="policy_template",
+            detail={"ids": [item.id for item in templates], "total": len(templates)},
+        )
         return WebUtils.response_success({"deleted_count": deleted_count})
 
     @action(methods=["post"], detail=False, url_path="bulk_create_from_templates")
@@ -817,6 +868,13 @@ class MonitorPolicyViewSet(viewsets.ModelViewSet):
                 self.update_policy_organizations(policy.id, payload.get("organizations", []))
                 if self.is_no_data_alert_enabled(policy):
                     self.update_policy_baselines(policy.id, policy.enable_alerts)
+            log_monitor(
+                request,
+                OperationLog.ACTION_CREATE,
+                batch_summary("从模板批量创建策略", len(created)),
+                target_type="monitor_policy",
+                detail={"policy_ids": [policy.id for policy in created], "total": len(created)},
+            )
 
         return WebUtils.response_success(
             {

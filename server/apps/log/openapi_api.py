@@ -1,6 +1,6 @@
 """日志统一 OpenAPI 网关端点。"""
 
-from apps.core.openapi.decorators import openapi_expose
+from apps.core.openapi.decorators import OperationLogSpec, openapi_expose
 from apps.log.openapi_serializers import (
     LogCollectConfigUpdateSerializer,
     LogCollectInstanceCreateSerializer,
@@ -25,6 +25,15 @@ from apps.log.openapi_service import (
     search_logs,
     update_collect_config,
 )
+from apps.log.operation_log import (
+    describe_create_collect_instances,
+    describe_create_k8s_collector,
+    describe_delete_collect_instances,
+    describe_k8s_install_command,
+    describe_save_k8s_setting,
+    describe_update_collect_config,
+)
+from apps.system_mgmt.models.operation_log import OperationLog
 
 _ORG_SCOPE = "组织口径：API 令牌绑定组织精确匹配，不级联子组织"
 
@@ -86,6 +95,7 @@ def openapi_list_collect_types(page=1, page_size=20, keyword="", *, team=None, u
     permission="integration_configure-Add",
     permission_app="log",
     summary=f"在本组织节点上创建日志采集实例和配置并下发（{_ORG_SCOPE}）",
+    operation_log=OperationLogSpec(OperationLog.ACTION_CREATE, "新建日志采集实例", describe=describe_create_collect_instances),
 )
 def openapi_create_collect_instances(collect_type_id, instances, configs=None, *, team=None, user_info=None):
     del user_info
@@ -100,6 +110,7 @@ def openapi_create_collect_instances(collect_type_id, instances, configs=None, *
     permission="integration_configure-Add",
     permission_app="log",
     summary=f"修改本组织日志采集配置并重新下发（{_ORG_SCOPE}）",
+    operation_log=OperationLogSpec(OperationLog.ACTION_UPDATE, "修改日志采集配置", describe=describe_update_collect_config),
 )
 def openapi_update_collect_config(instance_id, collect_type_id, child=None, base=None, *, team=None, user_info=None):
     del user_info
@@ -120,6 +131,7 @@ def openapi_update_collect_config(instance_id, collect_type_id, child=None, base
     permission="integration_configure-Add",
     permission_app="log",
     summary=f"移除本组织日志采集实例及其配置（{_ORG_SCOPE}）",
+    operation_log=OperationLogSpec(OperationLog.ACTION_DELETE, "移除日志采集实例", describe=describe_delete_collect_instances),
 )
 def openapi_delete_collect_instances(instance_ids, *, team=None, user_info=None):
     del user_info
@@ -134,6 +146,7 @@ def openapi_delete_collect_instances(instance_ids, *, team=None, user_info=None)
     permission="integration_configure-Add",
     permission_app="log",
     summary=f"在日志 Kubernetes 接入向导中创建采集实例（{_ORG_SCOPE}）",
+    operation_log=OperationLogSpec(OperationLog.ACTION_CREATE, "新建日志 Kubernetes 采集实例", describe=describe_create_k8s_collector),
 )
 def openapi_create_k8s_collector(collect_type_id, name, instance_id=None, *, team=None, user_info=None):
     del user_info
@@ -148,6 +161,7 @@ def openapi_create_k8s_collector(collect_type_id, name, instance_id=None, *, tea
     permission="integration_configure-Add",
     permission_app="log",
     summary=f"保存日志 Kubernetes 采集范围，例如命名空间和容器日志路径（{_ORG_SCOPE}）",
+    operation_log=OperationLogSpec(OperationLog.ACTION_UPDATE, "保存日志 Kubernetes 采集范围", describe=describe_save_k8s_setting),
 )
 def openapi_save_k8s_setting(
     instance_id,
@@ -182,6 +196,7 @@ def openapi_save_k8s_setting(
     permission="integration_configure-Add",
     permission_app="log",
     summary=f"生成复制到集群执行的日志采集安装命令（{_ORG_SCOPE}）",
+    operation_log=OperationLogSpec(OperationLog.ACTION_EXECUTE, "生成日志采集安装命令", describe=describe_k8s_install_command),
 )
 def openapi_k8s_install_command(
     instance_id,
