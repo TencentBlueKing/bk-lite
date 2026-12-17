@@ -42,5 +42,36 @@ ADD ./infra /apps/scripts/infra
 ADD ./*.yaml /apps/scripts/
 ADD ./mlops /apps/scripts/mlops
 
-RUN chmod -Rf 777 /apps/scripts
+RUN set -eu; \
+    chown root:root \
+        /usr/local/bin/kubectl \
+        /usr/local/bin/webhookd \
+        /usr/local/bin/runc \
+        /usr/local/bin/mc \
+        /usr/local/bin/docker-proxy \
+        /usr/local/bin/docker-init \
+        /usr/local/bin/dockerd \
+        /usr/local/bin/docker-compose \
+        /usr/local/bin/docker \
+        /usr/local/bin/ctr \
+        /usr/local/bin/containerd-shim-runc-v2 \
+        /usr/local/bin/containerd; \
+    chmod 0755 \
+        /usr/local/bin/kubectl \
+        /usr/local/bin/webhookd \
+        /usr/local/bin/runc \
+        /usr/local/bin/mc \
+        /usr/local/bin/docker-proxy \
+        /usr/local/bin/docker-init \
+        /usr/local/bin/dockerd \
+        /usr/local/bin/docker-compose \
+        /usr/local/bin/docker \
+        /usr/local/bin/ctr \
+        /usr/local/bin/containerd-shim-runc-v2 \
+        /usr/local/bin/containerd; \
+    chown -R root:root /apps; \
+    find /apps -type d -exec chmod 0755 {} +; \
+    find /apps/scripts -type f -exec chmod 0644 {} +; \
+    find /apps/scripts -type f \( -name '*.sh' -o -name '*.py' \) -exec chmod 0755 {} +; \
+    install -d -o root -g root -m 0750 /opt/webhookd/compose
 CMD ["/usr/local/bin/webhookd", "-hook-default-mode","buffered","-hook-scripts","/apps/scripts","-hook-timeout", "30"]
