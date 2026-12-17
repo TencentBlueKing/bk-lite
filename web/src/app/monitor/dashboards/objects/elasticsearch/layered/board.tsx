@@ -138,7 +138,7 @@ export function FocusCard({
 }) {
   return (
     <ProFocusCard className="min-h-[168px]">
-      <div className={proChromeClass.shortcutCopy} style={{ maxWidth: "none" }} data-es-card={card.id} data-es-card-state={card.status}>
+      <div className={proChromeClass.shortcutCopy} data-es-card={card.id} data-es-card-state={card.status}>
         <div className="flex min-w-0 items-center gap-1">
           <span className="truncate text-[14px] font-semibold text-[var(--color-text-1)]">{card.title}</span>
           <EsHintIcon title={card.hint.title} body={card.hint.body} kind={`es-${card.id}`} />
@@ -147,31 +147,22 @@ export function FocusCard({
           <>
             {card.primary ? (
               <div
-                className={`${proChromeClass.shortcutValue} whitespace-nowrap`}
+                className={proChromeClass.shortcutValue}
                 style={card.tone ? { color: TONE_COLOR[card.tone] } : undefined}
                 data-es-focus-primary=""
               >
-                {card.primary}
-              </div>
-            ) : null}
-            {card.primary && card.node ? (
-              <div className="whitespace-nowrap text-[12px] leading-4 text-[var(--color-text-3)]" data-es-focus-node={card.node}>
-                {card.node}
+                <span className="whitespace-nowrap">{card.primary}</span>
+                {card.node ? <span className="whitespace-nowrap" data-es-focus-node={card.node}> {card.node}</span> : null}
               </div>
             ) : null}
             {card.readings.map((reading) => (
-              <div key={reading.text} className="flex min-w-0 flex-col">
-                <div
-                  className={`${card.primary ? 'text-[13px] font-semibold leading-5 text-[var(--color-text-1)]' : proChromeClass.shortcutValue} whitespace-nowrap`}
-                  data-es-focus-reading=""
-                >
-                  {reading.text}
-                </div>
-                {reading.node ? (
-                  <div className="whitespace-nowrap text-[12px] leading-4 text-[var(--color-text-3)]" data-es-focus-node={reading.node}>
-                    {reading.node}
-                  </div>
-                ) : null}
+              <div
+                key={reading.text}
+                className={card.primary ? 'text-[13px] font-semibold leading-5 text-[var(--color-text-1)]' : proChromeClass.shortcutValue}
+                data-es-focus-reading=""
+              >
+                <span className="whitespace-nowrap">{reading.text}</span>
+                {reading.node ? <span className="whitespace-nowrap" data-es-focus-node={reading.node}> {reading.node}</span> : null}
               </div>
             ))}
             <button

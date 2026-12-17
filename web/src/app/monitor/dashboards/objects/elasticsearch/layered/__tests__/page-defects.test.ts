@@ -118,11 +118,11 @@ describe('Elasticsearch 专业盘告警时间范围与折行', () => {
     expect(layout).not.toContain('当前对象尚未恢复的告警。');
   });
 
-  it('请求排队的数值和单位不与节点名挤在同一行', () => {
+  it('请求排队的单位和节点名各自不拆行，节点名仍在数值旁边', () => {
     const board = readFileSync(resolve(__dirname, '../board.tsx'), 'utf8');
-    expect(board).toContain('whitespace-nowrap');
-    expect(board).toContain('data-es-focus-node');
-    expect(board).not.toContain('{reading.node ? <span data-es-focus-node={reading.node}> {reading.node}</span> : null}');
+    expect(board).toContain('<span className="whitespace-nowrap">{reading.text}</span>');
+    expect(board).toContain('<span className="whitespace-nowrap" data-es-focus-node={reading.node}> {reading.node}</span>');
+    expect(board).not.toContain('maxWidth: "none"');
   });
 
   it('纵轴刻度不截断 Bil', () => {
@@ -136,4 +136,34 @@ describe('Elasticsearch 专业盘告警时间范围与折行', () => {
     expect(axis.axisLabel?.overflow).toBe('none');
     expect(formatEsAxisReading(362510394912, 'counts', 362510394912, true)).toBe('363 Bil');
   });
+});
+
+it('未分配分片和活跃主分片按整数展示', () => {
+  const labels = { name: 'es-cluster' };
+  const view = assembleElasticsearch(bagOf({
+    instant: {
+      'val:health': { kind: 'ok', series: [instant(labels, 1)] },
+      'src:health': { kind: 'ok', series: [instant(labels, NOW)] },
+      'cap:health': { kind: 'ok', series: [instant(labels, NOW)] },
+      'val:unassigned': { kind: 'ok', series: [instant(labels, 95.8)] },
+      'src:unassigned': { kind: 'ok', series: [instant(labels, NOW)] },
+      'cap:unassigned': { kind: 'ok', series: [instant(labels, NOW)] },
+      'val:primary': { kind: 'ok', series: [instant(labels, 97.12)] },
+      'src:primary': { kind: 'ok', series: [instant(labels, NOW)] },
+      'cap:primary': { kind: 'ok', series: [instant(labels, NOW)] }
+    },
+    range: {
+      unassignedTrend: {
+        kind: 'ok',
+        series: [{ labels, points: [{ time: NOW - 60, value: 95.8 }, { time: NOW, value: 95.8 }] }]
+      }
+    }
+  }));
+  expect(view.kpis.find((card) => card.id === 'unassigned')?.value).toBe('96');
+  expect(view.kpis.find((card) => card.id === 'primary')?.value).toBe('97');
+  const shards = view.focuses.find((card) => card.id === 'shards');
+  expect(shards?.readings[0]?.text).toContain('未分配 96');
+  expect(shards?.readings[0]?.text).toContain('活跃主分片 97');
+  expect(shards?.readings[0]?.text).not.toContain('95.8');
+  expect(shards?.readings[0]?.text).not.toContain('97.1');
 });

@@ -598,8 +598,12 @@ export const assembleElasticsearch = (bag: EsBag): EsView => {
   const diskRows = sortNodes(gaugeNodes(bag, 'disk', 'min'), 'asc');
   const fdRows = sortNodes(gaugeNodes(bag, 'fd', 'max'), 'desc');
   const deletedRows = sortNodes(gaugeNodes(bag, 'deleted', 'max'), 'desc');
-  const unassignedRows = clusterCountRows(bag, 'unassigned');
-  const primaryRows = clusterCountRows(bag, 'primary');
+  const asShardCount = (rows: readonly NodePoint[]): NodePoint[] => rows.map((row) => ({
+    ...row,
+    value: Math.round(row.value)
+  }));
+  const unassignedRows = asShardCount(clusterCountRows(bag, 'unassigned'));
+  const primaryRows = asShardCount(clusterCountRows(bag, 'primary'));
   const writeRows = sortNodes(gaugeNodes(bag, 'writeQueue', 'max'), 'desc');
   const searchRows = sortNodes(gaugeNodes(bag, 'searchQueue', 'max'), 'desc');
   const cpu = sortNodes(cpuNodes(bag), 'desc');
