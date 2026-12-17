@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {
+  asControllerInstallInstant,
   deriveControllerInstallDisplay,
   deriveControllerInstallPhases,
   getControllerInstallDisplayLabel,
@@ -132,6 +133,18 @@ assert.equal(clockSkewGuidance.suggestion, 'localized clock-skew guidance');
 assert.deepEqual(clockSkewGuidance.context, [
   'Node Time: 2026-07-29T02:12:06Z',
   'Server Time: 2026-07-29T02:00:00Z',
+  'Clock Skew: 726',
+  'Maximum Clock Skew: 300'
+]);
+assert.equal(asControllerInstallInstant('2026-08-21T02:15:00'), '2026-08-21T02:15:00Z');
+assert.equal(asControllerInstallInstant('2026-08-21T02:15:00Z'), '2026-08-21T02:15:00Z');
+assert.equal(asControllerInstallInstant('2026-08-21T02:15:00+00:00'), '2026-08-21T02:15:00+00:00');
+const localizedClockSkewGuidance = getInstallerFailureGuidance(t, clockSkewResult, {
+  formatTime: (value) => `local ${asControllerInstallInstant(value)}`
+});
+assert.deepEqual(localizedClockSkewGuidance.context, [
+  'Node Time: local 2026-07-29T02:12:06Z',
+  'Server Time: local 2026-07-29T02:00:00Z',
   'Clock Skew: 726',
   'Maximum Clock Skew: 300'
 ]);

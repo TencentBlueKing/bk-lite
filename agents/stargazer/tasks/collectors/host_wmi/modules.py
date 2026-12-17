@@ -186,7 +186,7 @@ class ProcessesModule(WmiModule):
 
     def collect(self, client):
         rows = client.query_class("Win32_Process")
-        return {"running": len(rows)}
+        return {"total": len(rows)}
 
 
 def _parse_wmi_datetime(value: Any) -> datetime | None:

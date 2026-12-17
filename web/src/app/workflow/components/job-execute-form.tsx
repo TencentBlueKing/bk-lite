@@ -1,17 +1,20 @@
 'use client';
 
 import { ClearOutlined, CloseOutlined, CopyOutlined, LinkOutlined, PlusOutlined } from '@ant-design/icons';
-import { App, Button, Form, Input, InputNumber, Select, Tooltip } from 'antd';
+import { Alert, App, Button, Form, Input, InputNumber, Radio, Select, Tooltip } from 'antd';
 import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
 
+import useJobApi from '@/app/job/api';
 import ScriptEditor, { type ScriptLang } from '@/components/script-editor';
 import { useTranslation } from '@/utils/i18n';
 import type { DataReferenceOption } from '../lib/data-references';
 import {
   isJobExecutionParamExpression,
   isJobExecutionParamReference,
+  MASKED_TEMPLATE_DEFAULT,
   MAX_JOB_EXECUTION_PARAMS,
   readJobExecutionParamBindings,
+  templateBindingForParam,
   type JobExecutionParamBinding,
 } from '../lib/job-execution-params';
 import type { JsonSchema, NodeTarget } from '../lib/types';
@@ -23,6 +26,38 @@ import { WorkflowNodeTitleField } from './workflow-node-title-field';
 import { WORKFLOW_REFERENCE_MIME } from './workflow-template-text-field';
 
 const SCRIPT_LANGS: ScriptLang[] = ['shell', 'bat', 'python', 'powershell'];
+type ContentMode = 'temporary' | 'script' | 'playbook';
+
+interface TemplateParamDefinition {
+  name: string;
+  description?: string;
+  default?: string;
+  is_encrypted?: boolean;
+  is_required?: boolean;
+}
+
+interface TemplateOption {
+  id: number;
+  name: string;
+}
+
+function contentModeOf(value: Record<string, unknown>): ContentMode {
+  if (typeof value.playbook_id === 'number') return 'playbook';
+  if (typeof value.script_id === 'number') return 'script';
+  return 'temporary';
+}
+
+function targetsIncludeNode(value: unknown): boolean {
+  return fixedTargetIds(value).some((item) => item.startsWith('node:'));
+}
+
+function withoutTemporaryScript(value: Record<string, unknown>): Record<string, unknown> {
+  const next = { ...value };
+  delete next.script_type;
+  delete next.script_content;
+  delete next.execution_params;
+  return next;
+}
 
 function scriptLang(value: unknown): ScriptLang {
   return SCRIPT_LANGS.find((lang) => lang === value) ?? 'shell';
@@ -183,6 +218,91 @@ function ExecutionParamsField({
   );
 }
 
+function TemplateParamsField({
+  definitions,
+  bindings,
+  references,
+  disabled,
+  onChange,
+}: {
+  definitions: TemplateParamDefinition[];
+  bindings: JobExecutionParamBinding[];
+  references: DataReferenceOption[];
+  disabled: boolean;
+  onChange: (next: JobExecutionParamBinding[]) => void;
+}) {
+  const { t } = useTranslation();
+  const { message } = App.useApp();
+  const stored = new Map(bindings.filter((binding) => binding.name).map((binding) => [binding.name, binding]));
+  const save = (name: string, binding: JobExecutionParamBinding | null) => {
+    const next = templateBindingForParam(name, binding);
+    const rest = bindings.filter((item) => item.name !== name);
+    onChange(next ? [...rest, next] : rest);
+  };
+  const bindReference = (name: string, expression: string) => {
+    const reference = references.find((item) => item.value === expression);
+    if (!reference) {
+      message.warning(t('workflowOrchestration.editor.unknownReferenceDrop', '无法识别拖入的上游字段'));
+      return;
+    }
+    if (!isJobExecutionParamExpression(reference.value) || !isJobExecutionParamReference(reference)) {
+      message.warning(t('workflowOrchestration.editor.incompatibleExecutionParamReference', '执行参数只支持类型已声明的非敏感上游字段'));
+      return;
+    }
+    save(name, { kind: 'reference', expression });
+  };
+
+  if (definitions.length === 0) return <span className="text-[var(--color-text-2)]">—</span>;
+  return <div className="flex flex-col gap-2">
+    {definitions.map((definition) => {
+      const binding = stored.get(definition.name);
+      const label = definition.description ? `${definition.name} ${definition.description}` : definition.name;
+      const placeholder = definition.is_encrypted
+        ? t('workflowOrchestration.editor.useTemplateDefault', '使用模板当前默认值')
+        : definition.default || t('workflowOrchestration.editor.useTemplateDefault', '使用模板当前默认值');
+      return <div key={definition.name} className="flex min-w-0 items-start gap-2">
+        <span className="w-28 shrink-0 truncate pt-1.5 text-xs text-[var(--color-text-2)]" title={label}>
+          {definition.is_required ? <span className="mr-1 text-[var(--color-error)]">*</span> : null}
+          {definition.name}
+        </span>
+        <div className="min-w-0 flex-1">
+          {binding?.kind === 'reference' ? <Input
+            aria-label={definition.name}
+            prefix={<LinkOutlined aria-hidden="true" />}
+            readOnly
+            value={binding.expression}
+          /> : <Input.TextArea
+            aria-label={definition.name}
+            autoSize={{ minRows: 1, maxRows: 4 }}
+            readOnly={disabled}
+            placeholder={placeholder}
+            value={binding?.kind === 'literal' && binding.value !== MASKED_TEMPLATE_DEFAULT ? String(binding.value) : ''}
+            onChange={(event) => save(definition.name, event.target.value === '' ? null : { kind: 'literal', value: event.target.value })}
+          />}
+        </div>
+        {!disabled && binding ? <Button
+          type="text"
+          className="shrink-0"
+          aria-label={t('workflowOrchestration.editor.revertTemplateParam', '恢复参数 {name} 的模板默认值', { name: definition.name })}
+          icon={<ClearOutlined />}
+          onClick={() => save(definition.name, null)}
+        /> : null}
+        {!disabled && <Select<string | null>
+          className="w-40 shrink-0"
+          disabled={disabled}
+          showSearch
+          optionFilterProp="label"
+          aria-label={t('workflowOrchestration.editor.addExecutionParamReference', '添加上游字段')}
+          placeholder={t('workflowOrchestration.editor.addExecutionParamReference', '添加上游字段')}
+          value={null}
+          options={references.map((reference) => ({ value: reference.value, label: reference.label }))}
+          onChange={(expression) => { if (expression) bindReference(definition.name, expression); }}
+        />}
+      </div>;
+    })}
+  </div>;
+}
+
 export function JobExecuteForm({
   schema,
   value,
@@ -206,6 +326,17 @@ export function JobExecuteForm({
 }) {
   const { t } = useTranslation();
   const { message } = App.useApp();
+  const jobApi = useJobApi();
+  const jobApiRef = useRef(jobApi);
+  jobApiRef.current = jobApi;
+  const messageRef = useRef(message);
+  messageRef.current = message;
+  const tRef = useRef(t);
+  tRef.current = t;
+  const [contentMode, setContentMode] = useState<ContentMode>(() => contentModeOf(value));
+  const [templateOptions, setTemplateOptions] = useState<TemplateOption[]>([]);
+  const [templateParams, setTemplateParams] = useState<TemplateParamDefinition[]>([]);
+  const nodeTargets = targetsIncludeNode(value.targets);
   const lang = scriptLang(value.script_type);
   const templates = useMemo(() => scriptTemplates(t), [t]);
   const [drafts, setDrafts] = useState<Record<ScriptLang, string>>(() => {
@@ -223,12 +354,82 @@ export function JobExecuteForm({
     setDrafts((prev) => (prev[lang] === content ? prev : { ...prev, [lang]: content }));
   }, [lang, value.script_content]);
 
-  const seededScript = useRef(Boolean(String(value.script_content || '')));
+  const seededScript = useRef(Boolean(String(value.script_content || '')) || contentMode !== 'temporary');
   useEffect(() => {
-    if (readOnly || seededScript.current) return;
+    if (readOnly || contentMode !== 'temporary' || seededScript.current) return;
     seededScript.current = true;
     onChange({ ...value, script_type: lang, script_content: templates[lang] });
-  }, [lang, onChange, readOnly, templates, value]);
+  }, [contentMode, lang, onChange, readOnly, templates, value]);
+
+  useEffect(() => {
+    if (contentMode === 'temporary') return undefined;
+    let cancelled = false;
+    const load = contentMode === 'script'
+      ? jobApiRef.current.getScriptList({ page: 1, page_size: 100 })
+      : jobApiRef.current.getPlaybookList({ page: 1, page_size: 100 });
+    load
+      .then((response) => {
+        if (cancelled) return;
+        const next = (response.items || []).map((item) => ({ id: item.id, name: item.name }));
+        setTemplateOptions((current) => (
+          current.length === next.length && current.every((item, index) => item.id === next[index]?.id && item.name === next[index]?.name)
+            ? current
+            : next
+        ));
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setTemplateOptions([]);
+          messageRef.current.error(tRef.current('workflowOrchestration.editor.templateLoadFailed', '作业模板加载失败'));
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [contentMode]);
+
+  const selectedTemplateId = contentMode === 'script'
+    ? (typeof value.script_id === 'number' ? value.script_id : undefined)
+    : contentMode === 'playbook' && typeof value.playbook_id === 'number'
+      ? value.playbook_id
+      : undefined;
+
+  useEffect(() => {
+    if (!selectedTemplateId || contentMode === 'temporary') {
+      setTemplateParams([]);
+      return undefined;
+    }
+    let cancelled = false;
+    const load = contentMode === 'script'
+      ? jobApiRef.current.getScriptDetail(selectedTemplateId)
+      : jobApiRef.current.getPlaybookDetail(selectedTemplateId);
+    load
+      .then((detail) => {
+        if (cancelled) return;
+        setTemplateOptions((current) => current.some((item) => item.id === detail.id) ? current : [{ id: detail.id, name: detail.name }, ...current]);
+        setTemplateParams((detail.params || []).flatMap((item) => {
+          if (!item?.name) return [];
+          const encrypted = 'is_encrypted' in item && Boolean(item.is_encrypted);
+          const required = 'is_required' in item && Boolean(item.is_required);
+          return [{
+            name: item.name,
+            description: item.description,
+            default: encrypted ? undefined : item.default,
+            is_encrypted: encrypted,
+            is_required: required,
+          }];
+        }));
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setTemplateParams([]);
+          messageRef.current.error(tRef.current('workflowOrchestration.editor.templateLoadFailed', '作业模板加载失败'));
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [contentMode, selectedTemplateId]);
 
   useEffect(() => {
     if (!targetRecords) return;
@@ -308,6 +509,40 @@ export function JobExecuteForm({
     return !token || drafts[script] === templates[script] || !drafts[script].includes(token);
   });
 
+  const selectContentMode = (mode: ContentMode) => {
+    if (mode === 'playbook' && nodeTargets) return;
+    setContentMode(mode);
+    if (mode === 'temporary') {
+      const next = { ...value };
+      delete next.script_id;
+      delete next.playbook_id;
+      delete next.execution_param_bindings;
+      next.script_type = lang;
+      next.script_content = drafts[lang] || templates[lang];
+      onChange(next);
+      return;
+    }
+    const next = withoutTemporaryScript(value);
+    delete next.script_id;
+    delete next.playbook_id;
+    delete next.execution_param_bindings;
+    onChange(next);
+  };
+  const selectTemplate = (id: number) => {
+    const next = withoutTemporaryScript(value);
+    delete next.script_id;
+    delete next.playbook_id;
+    delete next.execution_param_bindings;
+    if (contentMode === 'playbook') next.playbook_id = id;
+    else next.script_id = id;
+    onChange(next);
+  };
+  const saveTemplateBindings = (nextBindings: JobExecutionParamBinding[]) => {
+    const next = withoutTemporaryScript({ ...value, execution_param_bindings: nextBindings });
+    if (nextBindings.length === 0) delete next.execution_param_bindings;
+    onChange(next);
+  };
+
   const targetSchema = schema?.properties?.targets || {
     type: 'array',
     title: t('workflowOrchestration.editor.targetHosts', '目标主机'),
@@ -342,6 +577,20 @@ export function JobExecuteForm({
         ? <div className="flex items-start gap-2"><div className="min-w-0 flex-1">{targetsEditor}</div><div className="shrink-0">{fieldActions.targets}</div></div>
         : targetsEditor}
     </Form.Item>
+    <Form.Item className="mb-0" label={t('job.contentSource', '内容来源')} required>
+      <Radio.Group
+        disabled={readOnly}
+        value={contentMode === 'temporary' ? 'temporary' : 'template'}
+        onChange={(event) => {
+          if (event.target.value !== 'temporary' && contentMode !== 'temporary') return;
+          selectContentMode(event.target.value === 'temporary' ? 'temporary' : 'script');
+        }}
+      >
+        <Radio.Button value="temporary">{t('workflowOrchestration.editor.temporaryScript', '临时输入')}</Radio.Button>
+        <Radio.Button value="template">{t('workflowOrchestration.editor.jobTemplate', '作业模板')}</Radio.Button>
+      </Radio.Group>
+    </Form.Item>
+    {contentMode === 'temporary' ? <>
     <Form.Item
       className="mb-0"
       label={t('workflowOrchestration.editor.scriptContent', '脚本内容')}
@@ -384,6 +633,56 @@ export function JobExecuteForm({
         onAddReference={addReference}
       />
     </Form.Item>
+    </> : <>
+    <Form.Item className="mb-0" label={t('workflowOrchestration.editor.jobTemplate', '作业模板')} required>
+      <div className="flex flex-col gap-2">
+        <Radio.Group
+          disabled={readOnly}
+          value={contentMode === 'playbook' ? 'playbook' : 'script'}
+          onChange={(event) => selectContentMode(event.target.value === 'playbook' ? 'playbook' : 'script')}
+        >
+          <Radio value="script">{t('workflowOrchestration.editor.scriptLibrary', '脚本库')}</Radio>
+          <Tooltip title={nodeTargets ? t('job.nodeManagerPlaybookNotSupported', '目标来源为节点管理的主机不支持执行 Playbook') : undefined}>
+            <span>
+              <Radio value="playbook" disabled={readOnly || nodeTargets}>{t('workflowOrchestration.editor.playbookTemplate', 'Playbook')}</Radio>
+            </span>
+          </Tooltip>
+        </Radio.Group>
+        {contentMode === 'playbook' && nodeTargets ? <Alert
+          type="warning"
+          showIcon
+          message={t('job.nodeManagerPlaybookNotSupported', '目标来源为节点管理的主机不支持执行 Playbook')}
+        /> : null}
+        <Select<number>
+          disabled={readOnly || (contentMode === 'playbook' && nodeTargets)}
+          showSearch
+          optionFilterProp="label"
+          aria-label={contentMode === 'playbook'
+            ? t('workflowOrchestration.editor.selectPlaybookTemplate', '选择 Playbook')
+            : t('workflowOrchestration.editor.selectScriptTemplate', '选择脚本')}
+          placeholder={contentMode === 'playbook'
+            ? t('workflowOrchestration.editor.selectPlaybookTemplate', '选择 Playbook')
+            : t('workflowOrchestration.editor.selectScriptTemplate', '选择脚本')}
+          value={selectedTemplateId}
+          options={templateOptions.map((item) => ({ value: item.id, label: item.name }))}
+          onChange={(id) => { if (typeof id === 'number') selectTemplate(id); }}
+        />
+      </div>
+    </Form.Item>
+    <Form.Item
+      className="mb-0"
+      label={t('workflowOrchestration.editor.executionParams', '执行参数')}
+      tooltip={t('workflowOrchestration.editor.templateParamsHint', '未修改的参数在执行时使用模板当前默认值，加密默认值不会写入流程。')}
+    >
+      <TemplateParamsField
+        definitions={templateParams}
+        bindings={bindings.filter((binding) => binding.is_modified !== false && !(binding.kind === 'literal' && binding.value === MASKED_TEMPLATE_DEFAULT))}
+        references={parameterReferences}
+        disabled={readOnly}
+        onChange={saveTemplateBindings}
+      />
+    </Form.Item>
+    </>}
     <Form.Item className="mb-0" label={t('workflowOrchestration.editor.timeoutSeconds', '超时（秒）')}>
       <ReferenceDropGuard>
         <InputNumber

@@ -23,6 +23,8 @@ import {
   USER_INSTANCE_APP_COL_WIDTH,
   USER_INSTANCE_RANGE_COL_WIDTH,
   USER_INSTANCE_RULE_COL_WIDTH,
+  orgKindChipClass,
+  orgKindOf,
 } from './userDrawerVisual';
 
 interface UserInstancePermissionTabProps {
@@ -123,6 +125,7 @@ const UserInstancePermissionTab: React.FC<UserInstancePermissionTabProps> = ({
   );
   const focusSectionRef = useRef<HTMLElement | null>(null);
   const [pickOpen, setPickOpen] = useState(false);
+  const [pickOrgId, setPickOrgId] = useState('');
   const [formOpen, setFormOpen] = useState(false);
   const [formMode, setFormMode] = useState<'create' | 'preview' | 'edit'>('create');
   const [formApp, setFormApp] = useState('');
@@ -219,22 +222,22 @@ const UserInstancePermissionTab: React.FC<UserInstancePermissionTabProps> = ({
 
   const assignedApps = ruleAssignments[activeOrgId] ?? {};
   const ruleById = (id: number) => (rulesByOrg[activeOrgId] ?? []).find((rule) => Number(rule.id) === id);
-
+  const pickAssignments = ruleAssignments[pickOrgId] ?? {};
   const currentRuleMap = useMemo(() => {
     const next: Record<string, number> = {};
-    for (const app of Object.keys(assignedApps)) {
-      const ruleId = assignedApps[app][0];
+    Object.keys(pickAssignments).forEach((app) => {
+      const ruleId = pickAssignments[app][0];
       if (ruleId) {
         next[app] = ruleId;
       }
-    }
+    });
     return next;
-  }, [assignedApps]);
-
+  }, [pickAssignments]);
+  const pickOrgName = orgs.find((org) => org.id === pickOrgId)?.name || pickOrgId;
   const pickNode = useMemo<TreeDataNode>(() => ({
-    key: activeOrgId,
-    title: activeOrgName,
-  }), [activeOrgId, activeOrgName]);
+    key: pickOrgId,
+    title: pickOrgName,
+  }), [pickOrgId, pickOrgName]);
 
   const fetchRulesForModal = async ({ params }: { params: { group_id: string } }) => {
     const data = await getGroupDataRule({
@@ -430,22 +433,18 @@ const UserInstancePermissionTab: React.FC<UserInstancePermissionTabProps> = ({
               <div className="ml-auto flex shrink-0 items-center gap-4">
                 <Button
                   type="link"
-                  className="h-auto p-0 text-[13px]"
-                  disabled={!canViewRules}
+                  disabled={!canViewRules && !canAddRules}
+                  className="inline-flex h-auto items-center !gap-1 p-0 text-[13px]"
                   onClick={() => {
                     setActiveOrgId(org.id);
+                    setPickOrgId(org.id);
                     setPickOpen(true);
                   }}
                 >
-                  {t('system.user.form.pickExistingRule')}
-                </Button>
-                <Button
-                  type="link"
-                  className="h-auto p-0 text-[13px]"
-                  disabled={!canAddRules}
-                  onClick={() => openCreate(org.id, '')}
-                >
-                  {t('system.user.form.createRule')}
+                  <svg viewBox="0 0 12 12" className="h-3 w-3 shrink-0" aria-hidden>
+                    <path d="M6 1.25v9.5M1.25 6h9.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+                  </svg>
+                  {t('system.user.form.addRule')}
                 </Button>
                 {rows.length > 0 ? (
                   <Button
@@ -467,7 +466,7 @@ const UserInstancePermissionTab: React.FC<UserInstancePermissionTabProps> = ({
               >
                 <div className="mb-2 flex min-h-7 min-w-0 items-center gap-2">
                   <span className="min-w-0 truncate text-sm font-medium leading-5 text-[var(--color-text-1)]">{org.name}</span>
-                  <span className="shrink-0 whitespace-nowrap rounded bg-[var(--color-fill-2)] px-1.5 py-px text-[11px] font-normal leading-4 text-[var(--color-text-3)]">
+                  <span className={orgKindChipClass(orgKindOf(org.syncSource, org.isVirtual))}>
                     {orgKindLabel(org)}
                   </span>
                   {orgActions}
@@ -502,12 +501,17 @@ const UserInstancePermissionTab: React.FC<UserInstancePermissionTabProps> = ({
         node={pickNode}
         clientModules={appOptions.map((option) => option.value)}
         fetchGroupDataRule={fetchRulesForModal}
+        onCreate={canAddRules ? (app) => {
+          const orgId = pickOrgId;
+          setPickOpen(false);
+          openCreate(orgId, app || '');
+        } : undefined}
         onOk={(values: PermissionFormValues) => {
           const selections: Record<string, number> = {};
           values.permissions?.forEach((row) => {
             selections[row.app] = row.permission;
           });
-          onApplyOrgRules(activeOrgId, selections);
+          onApplyOrgRules(pickOrgId, selections);
           setPickOpen(false);
         }}
         onCancel={() => setPickOpen(false)}

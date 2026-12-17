@@ -85,6 +85,8 @@ export default async function SigninPage({ searchParams }: SignInPageProp) {
           callbackUrl={resolvedSearchParams.callbackUrl}
           thirdLoginCode={thirdLoginCode}
           token={session.user.token}
+          searchParams={resolvedSearchParams}
+          signinErrors={signinErrors}
         />
       );
     }

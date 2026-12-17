@@ -59,6 +59,7 @@ export const HOST_NET_METRIC_NAMES: readonly string[] = [];
 
 /** 进程页状态计数。列表 CPU/内存走实体 hook。 */
 export const HOST_PROCESS_METRIC_NAMES = [
+  'processes_total',
   'processes_running',
   'processes_sleeping',
   'processes_blocked',

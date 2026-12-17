@@ -6,8 +6,9 @@ import pytest
 from django.core.management import CommandError, call_command
 
 from apps.opspilot.management.commands.parse_tools_yml import Command
+from apps.opspilot.management.commands.retire_kubernetes_data_collection import retire_kubernetes_data_collection
 from apps.opspilot.metis.llm.tools.tools_loader import ToolsLoader
-from apps.opspilot.models import SkillTools
+from apps.opspilot.models import LLMSkill, SkillPackage, SkillTools
 from apps.opspilot.services.asset_tags import apply_fallback_tool_tags, system_tags_for_tool
 from apps.opspilot.viewsets.llm_view import SkillToolsViewSet
 
@@ -103,7 +104,6 @@ def test_sync_sets_system_tags_and_keeps_user_tags():
                 "redis",
                 "elasticsearch",
                 "kubernetes",
-                "kubernetes_data_collection",
                 "jenkins",
                 "ssh",
                 "shell",
@@ -134,7 +134,6 @@ def test_sync_sets_system_tags_and_keeps_user_tags():
         "redis": ["database"],
         "elasticsearch": ["database"],
         "kubernetes": ["container"],
-        "kubernetes_data_collection": ["container"],
         "jenkins": ["release"],
         "ssh": ["host_identity"],
         "shell": ["host_identity"],
@@ -180,6 +179,92 @@ def test_fallback_tool_tags_include_platform_app_before_persist():
     assert job_mgmt["system_tags"] == ["platform_app"]
     assert job_mgmt["tags"] == ["platform_app"]
     assert job_mgmt["user_tags"] == []
+
+
+def test_sync_removes_retired_kubernetes_data_collection_tool():
+    SkillTools.objects.create(
+        name="kubernetes_data_collection",
+        description="旧数据采集卡片",
+        is_build_in=True,
+        team=[1],
+        params={"url": "langchain:kubernetes_data_collection", "name": "kubernetes_data_collection", "kwargs": []},
+    )
+
+    Command().save_to_database([{"id": "kubernetes", "name": "kubernetes", "description": "Kubernetes", "tools": [], "params": {}}])
+
+    assert not SkillTools.objects.filter(name="kubernetes_data_collection").exists()
+    assert SkillTools.objects.filter(name="kubernetes", is_build_in=True).exists()
+
+
+def test_command_points_existing_collection_selection_at_kubernetes():
+    collection = SkillTools.objects.create(
+        name="kubernetes_data_collection",
+        description="旧数据采集卡片",
+        is_build_in=True,
+        team=[1],
+        params={"url": "langchain:kubernetes_data_collection", "name": "kubernetes_data_collection", "kwargs": []},
+    )
+    kubernetes = SkillTools.objects.create(
+        name="kubernetes",
+        description="Kubernetes",
+        is_build_in=True,
+        team=[1],
+        params={"url": "langchain:kubernetes", "name": "kubernetes", "kwargs": []},
+    )
+    skill = LLMSkill.objects.create(
+        name="collector-both",
+        team=[1],
+        usage_team=[1],
+        tools=[
+            {"id": collection.id, "name": "kubernetes_data_collection", "kwargs": [{"key": "kubernetes_instances", "value": "[]"}]},
+            {"id": kubernetes.id, "name": "kubernetes", "kwargs": [{"key": "kubernetes_instances", "value": "kept"}]},
+        ],
+        skill_packages=[{"name": "RCA", "required_tools": ["kubernetes_data_collection", "kubernetes"]}],
+    )
+    SkillPackage.objects.create(
+        package_id="k8s-collection-pack",
+        version="1.0.0",
+        name="K8s",
+        description="",
+        team=[1],
+        domain="domain.com",
+        required_tools=["kubernetes_data_collection"],
+        manifest={"required_tools": ["kubernetes_data_collection"]},
+    )
+
+    retire_kubernetes_data_collection()
+
+    skill.refresh_from_db()
+    assert skill.tools == [{"id": kubernetes.id, "name": "kubernetes", "kwargs": [{"key": "kubernetes_instances", "value": "kept"}]}]
+    assert skill.skill_packages[0]["required_tools"] == ["kubernetes"]
+    package = SkillPackage.objects.get(package_id="k8s-collection-pack")
+    assert package.required_tools == ["kubernetes"]
+    assert package.manifest["required_tools"] == ["kubernetes"]
+    assert not SkillTools.objects.filter(name="kubernetes_data_collection").exists()
+
+
+def test_command_renames_collection_tool_when_kubernetes_row_is_absent():
+    collection = SkillTools.objects.create(
+        name="kubernetes_data_collection",
+        description="旧数据采集卡片",
+        is_build_in=True,
+        team=[1],
+        params={"url": "langchain:kubernetes_data_collection", "name": "kubernetes_data_collection", "kwargs": []},
+    )
+    skill = LLMSkill.objects.create(
+        name="collector-only",
+        team=[1],
+        usage_team=[1],
+        tools=[{"id": collection.id, "name": "kubernetes_data_collection", "kwargs": [{"key": "kubernetes_instances", "value": "kept"}]}],
+    )
+
+    retire_kubernetes_data_collection()
+
+    skill.refresh_from_db()
+    renamed = SkillTools.objects.get(pk=collection.id)
+    assert renamed.name == "kubernetes"
+    assert renamed.params["url"] == "langchain:kubernetes"
+    assert skill.tools == [{"id": collection.id, "name": "kubernetes", "kwargs": [{"key": "kubernetes_instances", "value": "kept"}]}]
 
 
 def test_sync_removes_catalog_hidden_builtin_tool():

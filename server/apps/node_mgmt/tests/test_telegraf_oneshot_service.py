@@ -220,6 +220,55 @@ def test_one_shot_executor_failure_is_retryable_without_leaking_exception(mocker
     assert "private-token" not in caplog.text
 
 
+def test_one_shot_telegraf_plugin_fault_becomes_a_public_sentence(mocker):
+    from apps.node_mgmt.services.telegraf_oneshot import TelegrafOneShotService
+
+    node, child = create_cmdb_child_config()
+    executor = mocker.patch("apps.node_mgmt.services.telegraf_oneshot.Executor")
+    executor.return_value.execute_local.side_effect = RuntimeError(
+        "I! Loading config: /tmp/bklite-cmdb-telegraf-oneshot.EQZ45f/config.toml "
+        "E! [inputs.http] Error in plugin: "
+        "[url=http://stargazer:8083/api/collect/collect_info]: "
+        'Get "http://stargazer:8083/api/collect/collect_info": '
+        "read tcp 172.20.0.15:41538->172.20.0.6:8083: read: connection reset by peer "
+        "E! [telegraf] Error running agent: input plugins recorded 1 errors"
+    )
+
+    result = TelegrafOneShotService.run_telegraf_child_configs_once(
+        request_id="plugin-fault",
+        config_ids=[child.id],
+        expected_node_id=node.id,
+        organization_ids=[1],
+    )
+
+    detail = result["channels"][child.id]["error_detail"]
+    rendered = repr(result)
+    assert detail == "采集器访问 http://stargazer:8083/api/collect/collect_info 时连接被重置"
+    assert "/tmp/" not in rendered
+    assert "172.20.0.15" not in rendered
+    assert "RuntimeError" == result["channels"][child.id]["error_type"]
+
+
+def test_one_shot_plugin_fault_with_a_secret_is_not_published(mocker):
+    from apps.node_mgmt.services.telegraf_oneshot import TelegrafOneShotService
+
+    node, child = create_cmdb_child_config()
+    executor = mocker.patch("apps.node_mgmt.services.telegraf_oneshot.Executor")
+    executor.return_value.execute_local.side_effect = RuntimeError(
+        "E! [inputs.http] Error in plugin: [url=http://stargazer:8083/api/collect/collect_info]: password=top-secret connection reset by peer"
+    )
+
+    result = TelegrafOneShotService.run_telegraf_child_configs_once(
+        request_id="plugin-secret",
+        config_ids=[child.id],
+        expected_node_id=node.id,
+        organization_ids=[1],
+    )
+
+    assert "error_detail" not in result["channels"][child.id]
+    assert "top-secret" not in repr(result)
+
+
 def test_one_shot_executor_timeout_returns_bounded_retryable_result(mocker):
     from apps.node_mgmt.services.telegraf_oneshot import TelegrafOneShotService
 
@@ -431,7 +480,7 @@ def test_one_shot_rejects_wrong_node_without_executing(mocker):
 
     assert result["status"] == "failed"
     assert result["channels"]["cmdb_7"]["retryable"] is False
-    assert result["channels"]["cmdb_7"]["error_type"] == "TelegrafOneShotError"
+    assert result["channels"]["cmdb_7"]["error_type"] == "node_mismatch"
     executor.assert_not_called()
 
 
@@ -568,7 +617,7 @@ def test_unsupported_operating_system_returns_structured_permanent_failure(mocke
 
     assert result["status"] == "failed"
     assert result["channels"][child.id]["retryable"] is False
-    assert result["channels"][child.id]["error_type"] == "TelegrafOneShotError"
+    assert result["channels"][child.id]["error_type"] == "not_linux"
     executor.assert_not_called()
 
 

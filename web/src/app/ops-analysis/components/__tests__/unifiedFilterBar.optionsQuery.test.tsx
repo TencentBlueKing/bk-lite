@@ -4,6 +4,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import UnifiedFilterBar from '@/app/ops-analysis/components/unifiedFilter/unifiedFilterBar';
 import type { UnifiedFilterDefinition } from '@/app/ops-analysis/types/dashBoard';
+import { datasourceFilterId } from '@/app/ops-analysis/utils/filterSourceIdentity';
 
 const { getSourceDataByApiId } = vi.hoisted(() => ({
   getSourceDataByApiId: vi.fn(),
@@ -207,5 +208,59 @@ describe('UnifiedFilterBar options query', () => {
     });
     expect(getSourceDataByApiId).toHaveBeenCalledTimes(1);
     expect(getSourceDataByApiId).toHaveBeenCalledWith(10, { area_id: 'a2' }, expect.objectContaining({ signal: expect.any(AbortSignal) }));
+  });
+
+  it('loads instance options from a legacy monitor object ref on the same datasource', async () => {
+    vi.useFakeTimers();
+    getSourceDataByApiId.mockResolvedValue({
+      data: [{ id: 'host-1', name: '主机1' }],
+      warnings: [],
+    });
+    const handle = 'portable::b4168df5-6b54-469e-a753-94e919e5f866';
+    const objectId = datasourceFilterId(handle, 'monitor_object_id', 'string');
+    const instanceId = datasourceFilterId(handle, 'instance_ids', 'string');
+    const monitorObject: UnifiedFilterDefinition = {
+      id: objectId,
+      key: 'monitor_object_id',
+      name: '监控对象',
+      type: 'string',
+      order: 0,
+      enabled: true,
+      defaultValue: 25,
+    };
+    const instanceRange: UnifiedFilterDefinition = {
+      id: instanceId,
+      key: 'instance_ids',
+      name: '实例范围',
+      type: 'string',
+      order: 1,
+      enabled: true,
+      inputConfig: {
+        control: 'select',
+        optionsSource: {
+          type: 'dynamic',
+          sourceId: 11,
+          valueField: 'id',
+          labelField: 'name',
+          queryParams: { monitor_object_id: { ref: 'monitor_object_id__string' } },
+        },
+      },
+    };
+    render(
+      <UnifiedFilterBar
+        definitions={[monitorObject, instanceRange]}
+        values={{ [objectId]: 25, [instanceId]: null }}
+      />,
+    );
+
+    expect(screen.queryByText('请先选择上游')).toBeNull();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(300);
+    });
+    expect(getSourceDataByApiId).toHaveBeenCalledWith(
+      11,
+      { monitor_object_id: 25 },
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
   });
 });

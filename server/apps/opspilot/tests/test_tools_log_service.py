@@ -96,6 +96,20 @@ def test_log_search_structured_maps_to_rpc():
     assert query_data["time_range"][0].startswith("2026-09-11")
 
 
+def test_log_search_clamps_limit_before_rpc():
+    with patch("apps.opspilot.metis.llm.tools.log.utils.LogOperationAnaRpc") as rpc_cls:
+        rpc_cls.return_value.search_structured.return_value = {"result": True, "data": []}
+        log_search_structured.invoke(
+            {"keyword": "error", "limit": 1000},
+            config=cfg(),
+        )
+        log_search_raw.invoke({"query": 'host:"web-1"', "limit": 0}, config=cfg())
+    structured = rpc_cls.return_value.search_structured.call_args_list[0].kwargs["query_data"]
+    raw = rpc_cls.return_value.search_structured.call_args_list[1].kwargs["query_data"]
+    assert structured["limit"] == 100
+    assert raw["limit"] == 10
+
+
 def test_log_search_raw_reads_naive_time_in_user_timezone():
     with patch("apps.opspilot.metis.llm.tools.log.utils.LogOperationAnaRpc") as rpc_cls:
         rpc_cls.return_value.search_structured.return_value = {"result": True, "data": []}

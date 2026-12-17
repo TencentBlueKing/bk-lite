@@ -44,10 +44,12 @@ from apps.operation_analysis.schemas.import_export_schema import (
     TopologyItem,
     YAMLDocument,
 )
+from apps.operation_analysis.services.filter_source_split import rewrite_filter_source_handles, split_saved_canvas
 from apps.operation_analysis.services.import_export.datasource_package_identity import (
     HandleIndex,
     business_config_equal,
     find_identity_row,
+    package_handle_for_row,
     rewrite_datasource_bindings,
     unresolved_package_handles,
 )
@@ -411,6 +413,27 @@ class ImportService:
             if identity.kind == "portable" and identity.portable_key:
                 keys.add(f"portable::{identity.portable_key}")
         return keys
+
+    def _filter_source_handle_map(self) -> dict[str, str]:
+        """冲突副本换了 portable_key 时，筛选身份里的旧句柄要换成新句柄。"""
+        mapping: dict[str, str] = {}
+        for ds_item in self.doc.datasources:
+            new_id = self.datasource_key_to_id.get(ds_item.key)
+            if not isinstance(new_id, int):
+                continue
+            row = DataSourceAPIModel.objects.filter(pk=new_id).first()
+            if row is None:
+                continue
+            new_handle = package_handle_for_row(row)
+            identity = ds_item.identity
+            old_handle = None
+            if identity is not None and identity.kind == "portable" and identity.portable_key:
+                old_handle = f"portable::{identity.portable_key}"
+            elif identity is not None and identity.kind == "builtin" and identity.build_in_key:
+                old_handle = f"builtin::{identity.build_in_key}"
+            if old_handle and new_handle and old_handle != new_handle:
+                mapping[old_handle] = new_handle
+        return mapping
 
     def _bind_datasource_key(self, ds_item: DatasourceItem, datasource_id: int) -> None:
         self.datasource_key_to_id[ds_item.key] = datasource_id
@@ -808,13 +831,18 @@ class ImportService:
         canvas_groups = directory.groups if directory is not None else self.groups
 
         # 构建基础数据
-        canvas_data = {
-            "desc": canvas_item.desc,
-            "view_sets": rewrite_canvas_view_sets_refs_for_storage(
+        handle_map = self._filter_source_handle_map()
+        rewritten_view_sets = rewrite_filter_source_handles(
+            rewrite_canvas_view_sets_refs_for_storage(
                 canvas_item.view_sets,
                 object_type,
                 self.datasource_key_to_id,
             ),
+            handle_map,
+        )
+        canvas_data = {
+            "desc": canvas_item.desc,
+            "view_sets": rewritten_view_sets,
             "directory": directory,
         }
         if existing is None or not (stable_existing_id is not None and self.preserve_existing_canvas_groups):
@@ -847,14 +875,28 @@ class ImportService:
                     other.get("dataVariables"),
                     self.datasource_key_to_id,
                 )
-            canvas_data["other"] = other
+            canvas_data["other"] = rewrite_filter_source_handles(other, handle_map)
 
         # Dashboard有额外的filters字段
         if object_type == ObjectType.DASHBOARD and hasattr(canvas_item, "filters"):
-            canvas_data["filters"] = rewrite_datasource_bindings(
-                migrate_filters_payload(canvas_item.filters)[0],
-                self.datasource_key_to_id,
+            canvas_data["filters"] = rewrite_filter_source_handles(
+                rewrite_datasource_bindings(
+                    migrate_filters_payload(canvas_item.filters)[0],
+                    self.datasource_key_to_id,
+                ),
+                handle_map,
             )
+
+        split_filters, split_view, split_other = split_saved_canvas(
+            canvas_data.get("filters"),
+            canvas_data.get("view_sets"),
+            canvas_data.get("other"),
+        )
+        canvas_data["view_sets"] = split_view
+        if "other" in canvas_data:
+            canvas_data["other"] = split_other
+        if "filters" in canvas_data:
+            canvas_data["filters"] = split_filters
 
         if object_type in CANVAS_REFRESH_OBJECT_TYPES:
             canvas_data["refresh_interval"] = normalize_canvas_refresh_interval(getattr(canvas_item, "refresh_interval", 0))

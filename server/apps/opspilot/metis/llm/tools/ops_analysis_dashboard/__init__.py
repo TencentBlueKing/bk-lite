@@ -41,7 +41,10 @@ _SEARCH_HINT = (
     "画布固定 24 列。同一行 w 之和不得超过 24，且每个组件 x+w 不超过 24。已写好的坐标能放进 24 列就原样保留，不要再乘 2。"
     "一行 N 个时 w 为 24//N，不能整除时把余数分给靠前的组件。没写坐标的新组件按一行三个、每个宽 8 排列。用户说几列就按几列排。"
     "没有特别要求时，single 和 gauge 的 h 用 3，line、bar、pie、topN、table 的 h 用 4。用户指定某个组件高度时，按该数字写 h。"
-    "按这份目录调用一次 prepare_dashboard_proposal，页面会写入画布。"
+    "candidates[].query 是这条数据源可展示的查询。"
+    "这次返回的不是完整目录。用户已经给出接口时，必须再调用 resolve_dashboard_data_origin 按接口核对已有源，不能因为这几条里没有该接口就问要不要新增。"
+    "没有点名地址、SQL、接口或数据源全名的模糊搭盘，不要调用 resolve_dashboard_data_origin。有候选就直接配置。"
+    "用户已经给出新地址、新 SQL 或新接口，而这批候选表达不了时，才调用 resolve_dashboard_data_origin。先问是否新增，用户同意并且必填项齐了再确认保存。用户没确认不要说已经新增。"
     "不要反复检索，不要只写文字，不要让用户手工添加。"
 )
 _INPUT_CONTROL_HINT = (
@@ -72,7 +75,9 @@ _PROPOSAL_APPLIED_HINT = (
     "为 false 表示单选对上多个，或一个都对不上，用了数据源声明的默认值。回复要写出 alias 和 label，并说明这是声明默认，不是用户指定的。"
     "画布草稿由用户点击保存后持久化。"
 )
-_INSTRUCTION_UNCLEAR_HINT = "方案未写入画布。用户原话有多种解法，不能从原话和这份方案里选定。用 request_user_choice 问清要哪一种，不要猜，也不要写入画布。"
+_INSTRUCTION_UNCLEAR_HINT = (
+    "方案未写入画布。用户原话有多种解法，不能从原话和这份方案里选定。用 request_user_choice 问清要哪一种，不要猜，也不要写入画布。"
+)
 _CATALOG_HINT = (
     "这是数据源目录咨询。根据 candidates 的 name、desc、chart_type、fields、params 直接回答。"
     "回答和推荐都只用名称，禁止写 id=数字。推荐要写成「优先用受控监控指标趋势」，不要写「优先用 id=54」。"
@@ -80,9 +85,27 @@ _CATALOG_HINT = (
     "不要调用 prepare_dashboard_proposal，不要改当前画布。"
 )
 _CATALOG_EMPTY_HINT = "目录里没有符合这个问题的数据源。直接告诉用户没有，不要调用 prepare_dashboard_proposal，也不要改画布。"
-_SEARCH_MISS_HINT = (
-    "这次没有检索到可出图的数据源。把用户点名的数据源名称放进 text 再检索一次。" "折线柱状叠加按 line 或 bar 检索，不要把选项列表里的 id 写进图表。" "不要告诉用户数据源不存在、已改名或已停用，也不要 request_user_choice。"
-)
+
+
+def _search_miss_hint(utterance: str) -> str:
+    from apps.operation_analysis.services.dashboard_proposal_service import utterance_supplies_origin
+
+    if utterance_supplies_origin(utterance):
+        return (
+            "这次没有检索到可出图的数据源。返回的不是完整目录。"
+            "用户已经给出地址、SQL 或接口时，调用 resolve_dashboard_data_origin 核对当前组织可见的数据源，不要因为这几条里没有就直接说没有。"
+            "不要编一个数据源 id。折线柱状叠加按 line 或 bar 检索，不要把选项列表里的 id 写进图表。"
+            "不要告诉用户数据源已改名或已停用。"
+        )
+    return (
+        "这次没有检索到可出图的数据源，没有适配的数据源。告诉用户，并询问是否新增。"
+        "不要调用 resolve_dashboard_data_origin，也不要追问还缺哪一种类型。"
+        "用户明确说新增并且给出数据源信息后，才调用 resolve_dashboard_data_origin。"
+        "用户只说新增但没给数据源信息时，继续问信息，信息齐了才能新增。"
+        "不要编一个数据源 id，也不要告诉用户数据源已改名或已停用。"
+    )
+
+
 _PROPOSAL_PENDING_HINT = (
     "方案未应用。根据 pending 中的 index 定位 layout 组件并修正，禁止原样重试。"
     "datasource_not_found：使用本轮检索候选的数字 id；已有候选时不要让用户提供数据源。"
@@ -92,7 +115,7 @@ _PROPOSAL_PENDING_HINT = (
     "自定义只说明需要起止时间。不要把 0 列成可写入的值。"
     "同一轮里用户前后指定了不同的值时，用较晚的那句。用户指定的合法值优先于方案里已经写下的值。"
     "询问时间范围或日期范围时，可以把「自定义」和预设一起告诉用户。自定义必须给出起止时间。"
-    "时间范围写成长度为 2 的毫秒时间戳数组。日期范围写成 {rangeType:\"custom\", startDate, endDate}，日期是 YYYY-MM-DD，开始不得晚于结束。不要把 0 写成参数值。"
+    '时间范围写成长度为 2 的毫秒时间戳数组。日期范围写成 {rangeType:"custom", startDate, endDate}，日期是 YYYY-MM-DD，开始不得晚于结束。不要把 0 写成参数值。'
     "不要把 filledParams 里已经补上的参数再问一遍。不要说用户选择了原话里没有的时间范围。"
 )
 
@@ -240,6 +263,9 @@ def _public_candidate(candidate: dict, *, include_id: bool = True) -> dict:
     desc = str(candidate.get("desc") or "").strip()
     if desc:
         item["desc"] = desc
+    query = str(candidate.get("query") or "").strip()
+    if query:
+        item["query"] = query
     params = []
     for param in candidate.get("params") or []:
         if not isinstance(param, dict) or not param.get("name"):
@@ -306,7 +332,18 @@ def _attach_organization_choices(payload: dict, caller: dict) -> None:
                     options["itemsTruncated"] = True
 
 
-def _public_search_result(result: dict, *, catalog: bool = False) -> dict:
+def _search_choice_hint(utterance: str, candidates: list[dict]) -> str:
+    from apps.operation_analysis.services.dashboard_proposal_service import origin_decision
+
+    decision = origin_decision(utterance or "", utterance or "", candidates)
+    if decision["status"] == "wait":
+        return "用户指定了来源，这些候选有多条对得上。先列出名称和 query，等用户选定。" "选定前不要调用 prepare_dashboard_proposal，不要写入画布。"
+    return (
+        "用户没有指定具体来源时，检索后直接配置，不要因为相关数据源有多条就让用户选。按这份目录调用一次 prepare_dashboard_proposal，页面会写入画布。"
+    )
+
+
+def _public_search_result(result: dict, *, catalog: bool = False, utterance: str = "") -> dict:
     raw = [item for item in (result.get("candidates") or []) if isinstance(item, dict) and item.get("id") is not None]
     public = [_public_candidate(item, include_id=not catalog) for item in raw]
     ids = ",".join(str(item.get("id")) for item in public)
@@ -322,7 +359,14 @@ def _public_search_result(result: dict, *, catalog: bool = False) -> dict:
     if catalog:
         hint = _CATALOG_HINT
     else:
-        hint = f"调用 prepare_dashboard_proposal 时 dataSource 必须填这些数字 id，不能填名称：{ids}。" + _SEARCH_HINT + "画布写入后，回复用户只用数据源名称。" if ids else _SEARCH_HINT
+        hint = (
+            f"调用 prepare_dashboard_proposal 时 dataSource 必须填这些数字 id，不能填名称：{ids}。"
+            + _SEARCH_HINT
+            + _search_choice_hint(utterance, raw)
+            + "画布写入后，回复用户只用数据源名称。"
+            if ids
+            else _SEARCH_HINT + _search_choice_hint(utterance, raw)
+        )
         if option_sources:
             hint += _OPTION_SOURCE_HINT
     payload["_next_step_hint"] = hint
@@ -537,6 +581,50 @@ def _dashboard_canvas(config: RunnableConfig | None) -> dict | None:
     return canvas if isinstance(canvas, dict) else None
 
 
+def _configurable(config: RunnableConfig | None) -> dict:
+    configurable = config.get("configurable") if isinstance(config, dict) else None
+    return configurable if isinstance(configurable, dict) else {}
+
+
+def _conversation_key(config: RunnableConfig | None) -> str:
+    from apps.opspilot.utils.pending_question import resolve_conversation_key_from_mapping
+
+    return resolve_conversation_key_from_mapping(_configurable(config))
+
+
+def _editing_dashboard_id(config: RunnableConfig | None) -> int | None:
+    configurable = _configurable(config)
+    raw = configurable.get("editing_dashboard_id")
+    if raw in (None, ""):
+        request = configurable.get("graph_request")
+        extra = getattr(request, "extra_config", None) if request is not None else None
+        if not isinstance(extra, dict):
+            extra = configurable.get("extra_config")
+        if isinstance(extra, dict):
+            raw = extra.get("editing_dashboard_id")
+    if isinstance(raw, bool) or raw in (None, ""):
+        return None
+    if isinstance(raw, int):
+        return raw if raw > 0 else None
+    if isinstance(raw, str) and raw.strip().isdigit():
+        number = int(raw.strip())
+        return number if number > 0 else None
+    return None
+
+
+def _edit_state_too_long(config: RunnableConfig | None) -> bool:
+    configurable = _configurable(config)
+    raw = configurable.get("edit_state_too_long")
+    if raw is None:
+        request = configurable.get("graph_request")
+        extra = getattr(request, "extra_config", None) if request is not None else None
+        if not isinstance(extra, dict):
+            extra = configurable.get("extra_config")
+        if isinstance(extra, dict):
+            raw = extra.get("edit_state_too_long")
+    return raw is True
+
+
 def _dashboard_instruction(config: RunnableConfig | None) -> str:
     from apps.operation_analysis.services.dashboard_proposal_service import classify_dashboard_request
     from apps.opspilot.metis.llm.tools.search_terms import user_message_from_config
@@ -624,9 +712,238 @@ def _expected_in_view(expected, field: str | None, proposal: dict) -> bool:
     return any(_same_value(expected, item) for item in pool)
 
 
-def _complaint_blocks(item: dict, proposal: dict) -> bool:
+_TYPE_RE = re.compile(
+    r"postgresql|postgres|mysql|rest[_\s-]?api|(?<![A-Za-z])rest(?![A-Za-z])|elasticsearch|elastic|prometheus|(?<![A-Za-z])nats(?![A-Za-z])",
+    re.I,
+)
+_WIDGET_DEMAND_RE = re.compile(r"高度|宽度|个单位|占满|分组|标题|右轴|柱状|折线|饼图|表格|雷达|排行|单值|字段|图表类型")
+_PROM_PARAM_RE = re.compile(r"查询|时间范围|步长|time_range|(?<![A-Za-z])step(?![A-Za-z])", re.I)
+_SQL_RE = re.compile(r"select\b[\s\S]+", re.I)
+_DB_ADDR_RE = re.compile(r"(?P<host>[A-Za-z0-9_.-]+):(?P<port>\d+)/(?P<database>[A-Za-z0-9_.-]+)")
+_URL_RE = re.compile(r"https?://[^\s，,。；;]+", re.I)
+
+
+def _canonical_type(token: str) -> str:
+    compact = re.sub(r"[\s_-]+", "", token.casefold())
+    if compact in {"rest", "restapi"}:
+        return "rest_api"
+    if compact == "postgres":
+        return "postgresql"
+    if compact == "elastic":
+        return "elasticsearch"
+    return compact
+
+
+def _named_types(quote: str) -> set[str]:
+    return {_canonical_type(match.group(0)) for match in _TYPE_RE.finditer(quote)}
+
+
+def _norm_origin_sql(sql: str) -> str:
+    return re.sub(r"\s+", " ", str(sql or "").strip()).casefold()
+
+
+def _extracted_sql(quote: str) -> str:
+    match = _SQL_RE.search(quote)
+    if not match:
+        return ""
+    return match.group(0).strip().rstrip("。；;")
+
+
+def _db_address_facts(text: str) -> list[tuple[str, int, str]]:
+    facts = []
+    for match in _DB_ADDR_RE.finditer(str(text or "")):
+        facts.append((match.group("host").casefold(), int(match.group("port")), match.group("database").casefold()))
+    return facts
+
+
+def _has_widget_demand(quote: str, origins: list[dict]) -> bool:
+    if _WIDGET_DEMAND_RE.search(quote):
+        return True
+    named = _named_types(quote)
+    prometheus = "prometheus" in named or (not named and origins and all(item.get("source_type") == "prometheus" for item in origins))
+    return bool(prometheus and _PROM_PARAM_RE.search(quote))
+
+
+def _has_origin_signal(quote: str) -> bool:
+    if _named_types(quote) or _extracted_sql(quote) or _db_address_facts(quote) or _URL_RE.search(quote):
+        return True
+    if "查询" in quote and _extracted_json(quote):
+        return True
+    return bool(re.search(r"地址|路径|索引|接口|命名空间", quote))
+
+
+def _origin_matches(quote: str, origin: dict) -> bool:
+    source_type = str(origin.get("source_type") or "")
+    named = _named_types(quote)
+    if named and source_type not in named:
+        return False
+    saw = bool(named)
+    if source_type in {"mysql", "postgresql"}:
+        addresses = _db_address_facts(quote)
+        if addresses:
+            saw = True
+            own = _db_address_facts(str(origin.get("address") or ""))
+            if not own or any(item != own[0] for item in addresses):
+                return False
+        sql = _extracted_sql(quote)
+        if sql:
+            saw = True
+            quoted = _norm_origin_sql(sql)
+            owned = _norm_origin_sql(origin.get("sql") or "")
+            # 核对只保留原话前 80 字。被截断的定义 SQL 仍算同一条，短片段必须整句相同。
+            if quoted != owned and not (len(quote) >= 80 and owned.startswith(quoted)):
+                return False
+        return saw
+    if source_type == "prometheus":
+        return _address_matches(quote, str(origin.get("address") or ""))
+    if source_type == "rest_api":
+        return _service_origin_matches(quote, origin, path_label="路径", path_key="path")
+    if source_type == "elasticsearch":
+        return _search_origin_matches(quote, origin)
+    if source_type == "nats":
+        return _nats_origin_matches(quote, origin)
+    return False
+
+
+def _endpoint(value: str):
+    from urllib.parse import urlsplit
+
+    raw = str(value or "").strip().rstrip("。；;,，")
+    if not raw:
+        return None
+    if "://" not in raw:
+        raw = f"http://{raw}"
+    parts = urlsplit(raw)
+    host = (parts.hostname or "").lower()
+    if not host:
+        return None
+    port = parts.port
+    if port is None:
+        port = 443 if parts.scheme.lower() == "https" else 80
+    return host, port
+
+
+def _quote_endpoints(quote: str) -> list[tuple[str, int]]:
+    found = []
+    for match in _URL_RE.finditer(quote):
+        item = _endpoint(match.group(0))
+        if item:
+            found.append(item)
+    return found
+
+
+def _address_matches(quote: str, address: str) -> bool:
+    own = _endpoint(address)
+    endpoints = _quote_endpoints(quote)
+    if own is None or not endpoints:
+        return False
+    return any(item == own for item in endpoints)
+
+
+def _labeled_value(quote: str, label: str) -> str:
+    match = re.search(rf"{label}\s*(\S+)", quote)
+    if not match:
+        return ""
+    return match.group(1).rstrip("，,。；;")
+
+
+def _norm_path(value: str) -> str:
+    text = str(value or "").strip()
+    if text and not text.startswith("/"):
+        text = f"/{text}"
+    return text.rstrip("/") or "/"
+
+
+def _service_origin_matches(quote: str, origin: dict, *, path_label: str, path_key: str) -> bool:
+    named = _named_types(quote)
+    saw = bool(named)
+    if _URL_RE.search(quote):
+        if not _address_matches(quote, str(origin.get("address") or "")):
+            return False
+        saw = True
+    path = _labeled_value(quote, path_label)
+    if path:
+        if _norm_path(path) != _norm_path(origin.get(path_key) or ""):
+            return False
+        saw = True
+    return saw
+
+
+def _compact_json(value) -> str:
+    if isinstance(value, (dict, list)):
+        return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    try:
+        parsed = json.loads(text)
+    except (TypeError, ValueError):
+        return re.sub(r"\s+", "", text)
+    return json.dumps(parsed, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
+def _extracted_json(quote: str) -> str:
+    start = quote.find("{")
+    end = quote.rfind("}")
+    if start < 0 or end <= start:
+        return ""
+    return quote[start : end + 1]
+
+
+def _search_origin_matches(quote: str, origin: dict) -> bool:
+    saw = bool(_named_types(quote))
+    if _URL_RE.search(quote):
+        if not _address_matches(quote, str(origin.get("address") or "")):
+            return False
+        saw = True
+    index = _labeled_value(quote, "索引")
+    if index:
+        if index != str(origin.get("index") or ""):
+            return False
+        saw = True
+    body = _extracted_json(quote)
+    if body:
+        owned = _compact_json(origin.get("body") or "")
+        if not owned or _compact_json(body) != owned:
+            return False
+        saw = True
+    return saw
+
+
+def _nats_origin_matches(quote: str, origin: dict) -> bool:
+    saw = bool(_named_types(quote))
+    interface = _labeled_value(quote, "接口")
+    if interface:
+        if interface != str(origin.get("rest_api") or ""):
+            return False
+        saw = True
+    namespace = _labeled_value(quote, "命名空间")
+    if namespace:
+        names = {str(item) for item in origin.get("namespaces") or [] if item not in (None, "")}
+        if namespace not in names:
+            return False
+        saw = True
+    return saw
+
+
+def _origin_quote_status(quote: str, origins: list) -> str:
+    """match 表示这句只说来源，且和所绑数据源一致。conflict 是来源对不上。其余交给组件核对。"""
+    usable = [item for item in origins or [] if isinstance(item, dict)]
+    if not usable or _has_widget_demand(quote, usable) or not _has_origin_signal(quote):
+        return "ignore"
+    if any(_origin_matches(quote, item) for item in usable):
+        return "match"
+    return "conflict"
+
+
+def _complaint_blocks(item: dict, proposal: dict, origins=None) -> bool:
     """说不清缺哪个值时不拦截。数字对不上，或点名的值确实不在方案里，才拦截。"""
     quote = str(item.get("quote") or "")
+    origin_status = _origin_quote_status(quote, origins or [])
+    if origin_status == "match":
+        return False
+    if origin_status == "conflict":
+        return True
     if _size_quote_status(quote, proposal) == "match" or _full_width_quote_status(quote, proposal) == "match":
         return False
     expected = item.get("expected")
@@ -635,16 +952,16 @@ def _complaint_blocks(item: dict, proposal: dict) -> bool:
     return _size_quote_status(quote, proposal) == "conflict" or _full_width_quote_status(quote, proposal) == "conflict"
 
 
-def _drop_satisfied_quotes(parsed: dict, proposal: dict) -> dict:
+def _drop_satisfied_quotes(parsed: dict, proposal: dict, origins=None) -> dict:
     if parsed.get("covered") is True:
         return parsed
-    missing = [item["quote"] for item in parsed.get("missing") or [] if _complaint_blocks(item, proposal)]
+    missing = [item["quote"] for item in parsed.get("missing") or [] if _complaint_blocks(item, proposal, origins)]
     if not missing:
         return {"covered": True, "missing": [], "ask_user": False}
     return {**parsed, "missing": missing}
 
 
-def _instruction_coverage(message: str, proposal: dict, config: RunnableConfig | None) -> dict | None:
+def _instruction_coverage(message: str, proposal: dict, config: RunnableConfig | None, origins=None) -> dict | None:
     """原话里的要求有没有写进方案。没有模型时无法对照，返回 None，调用方沿用合法性结果。"""
     text = str(message or "").strip()
     configurable = config.get("configurable") if isinstance(config, dict) else {}
@@ -661,7 +978,12 @@ def _instruction_coverage(message: str, proposal: dict, config: RunnableConfig |
         "missing 里每一项是对象。quote 必须是用户原话里的连续片段。expected 是方案里应该出现的数字、true/false 或字段名，不要把原话再写进 expected。\n"
         "方案里已经有 expected，就不要放进 missing。说不清方案里缺哪个值时，不要放进 missing。能写进方案的不要问用户，ask_user 为 false。\n"
         "只有原话本身有多种解法、方案和原话都无法选定某一项时，ask_user 才为 true。\n"
+        "所绑数据源的类型、地址，以及定义上的 SQL、路径、索引、接口、命名空间列在来源里。"
+        "这些和来源对得上时不要放进 missing。对不上仍要放进 missing。"
+        "图表类型、字段、尺寸，以及 Prometheus 写在组件参数上的查询、时间范围、步长，仍按方案核对。"
+        "同一句里还有组件配置时，不要因为来源对得上就当成整句已经满足。\n"
         '只输出 JSON：{"covered": true} 或 {"covered": false, "missing": [{"quote": "原话片段", "expected": 40}], "ask_user": false}\n\n'
+        f"来源：\n{json.dumps(origins or [], ensure_ascii=False, default=str)}\n\n"
         f"用户原话：\n{text}\n\n方案：\n{view}"
     )
     try:
@@ -678,7 +1000,7 @@ def _instruction_coverage(message: str, proposal: dict, config: RunnableConfig |
     parsed = _parse_coverage(raw, text)
     if parsed is None:
         return None
-    return _drop_satisfied_quotes(parsed, proposal)
+    return _drop_satisfied_quotes(parsed, proposal, origins)
 
 
 def _instruction_gap_hint(result: dict) -> str:
@@ -708,8 +1030,13 @@ def _instruction_gap_hint(result: dict) -> str:
         "type 为 timeRange 或 dateRange 且没有自己的 staticItems 时，options.items 是页面固定预设。"
         "timeRange 的 value 是分钟数。dateRange 的 value 是 {rangeType}。不要编 7d、168h，也不要把 0 当成可写入的值。"
         "询问时可以把「自定义」告诉用户，但必须给出起止时间，不要把 0 写成参数值。"
-        "时间范围的自定义存盘是长度为 2 的毫秒时间戳数组。日期范围的自定义存盘是 {rangeType:\"custom\", startDate, endDate}，日期是 YYYY-MM-DD，开始不得晚于结束。"
-        "用户要求搭建或修改仪表盘时，检索后的下一步才调用 prepare_dashboard_proposal，不要只回复文字，也不要让用户手工添加。"
+        '时间范围的自定义存盘是长度为 2 的毫秒时间戳数组。日期范围的自定义存盘是 {rangeType:"custom", startDate, endDate}，日期是 YYYY-MM-DD，开始不得晚于结束。'
+        "返回的不是完整目录。用户已经给出接口、地址或 SQL 时，必须再调用 resolve_dashboard_data_origin 按这些信息核对已有源。"
+        "不能因为这几条里没有该接口就问要不要新增。"
+        "没有点名地址、SQL、接口或数据源全名的模糊搭盘，不要调用 resolve_dashboard_data_origin。有候选就直接配置。"
+        "一个能用的都没有时，说明没有适配数据源并询问是否新增。用户只说新增但没给数据源信息时，继续问信息。"
+        "没有指定具体来源时，检索后调用 prepare_dashboard_proposal 直接配置，不要因为相关数据源有多条就让用户选。"
+        "指定了来源且有多条对得上时，先列出名称和 query，等用户选定，选定前不要写入画布。"
     )
 )
 def search_data_sources(requirements: list[dict], config: RunnableConfig) -> dict:
@@ -733,6 +1060,8 @@ def search_data_sources(requirements: list[dict], config: RunnableConfig) -> dic
             requirements=requirements,
             team_id=caller["team"],
             user_info=caller,
+            utterance=utterance,
+            conversation_key=_conversation_key(config),
         )
     except OrganizationChoiceRequired:
         raise
@@ -743,7 +1072,7 @@ def search_data_sources(requirements: list[dict], config: RunnableConfig) -> dic
         return _fail("运营分析返回了无效的检索结果")
     if result.get("candidates"):
         # 执行上下文只保留结果开头。目录必须完整落在这个窗口里，否则模型会改去猜 id。
-        payload = _public_search_result(result, catalog=catalog)
+        payload = _public_search_result(result, catalog=catalog, utterance=utterance)
         _attach_organization_choices(payload, caller)
         return payload
     if catalog:
@@ -751,7 +1080,7 @@ def search_data_sources(requirements: list[dict], config: RunnableConfig) -> dic
         payload["_next_step_hint"] = _CATALOG_EMPTY_HINT
         return payload
     payload = _ok({"candidates": []})
-    payload["_next_step_hint"] = _SEARCH_MISS_HINT
+    payload["_next_step_hint"] = _search_miss_hint(utterance)
     return payload
 
 
@@ -767,15 +1096,26 @@ def _applied_with_skips_hint(skipped) -> str:
     }
     parts = []
     if reasons - noted:
-        parts.append("部分组件因缺必填没有放进将要应用的方案，原因在 skipped，页面也会提示。" "其余已经返回页面应用动作。不要把被跳过的组件原样再提交。")
+        parts.append(
+            "部分组件因缺必填没有放进将要应用的方案，原因在 skipped，页面也会提示。" "其余已经返回页面应用动作。不要把被跳过的组件原样再提交。"
+        )
     if "dashboard-no-auto-scroll" in reasons:
-        parts.append("仪表盘没有自动滚动。autoScroll 和 scrollSeconds 已去掉，组件其余配置已写入。" "用户若点名要自动滚动，告诉他要到大屏画布里使用，不要再写这两项。")
+        parts.append(
+            "仪表盘没有自动滚动。autoScroll 和 scrollSeconds 已去掉，组件其余配置已写入。"
+            "用户若点名要自动滚动，告诉他要到大屏画布里使用，不要再写这两项。"
+        )
     if "options-source-invalid" in reasons:
-        parts.append("选项源不在检索结果里，或 valueField、labelField 不是该源字段。" "这次的 optionsSource 已去掉，control 等其它 inputConfig 仍写入。不要再提交这个无效来源。")
+        parts.append(
+            "选项源不在检索结果里，或 valueField、labelField 不是该源字段。"
+            "这次的 optionsSource 已去掉，control 等其它 inputConfig 仍写入。不要再提交这个无效来源。"
+        )
     if "static-options-invalid" in reasons:
         parts.append("自定义选项为空、缺 label 或 value，或选项值重复。" "这次的 optionsSource 已去掉，其它 inputConfig 仍写入。不要再交这份选项。")
     if reasons & {"component-switch-unsupported", "component-switch-extra", "component-switch-control"}:
-        parts.append("组件内切换没有写上。这种图不能用、控件不是下拉或单选，或筛选参数不能开。" "其它配置已写入。不写 componentSwitch 会保留画布上的开关，关掉要写 false。")
+        parts.append(
+            "组件内切换没有写上。这种图不能用、控件不是下拉或单选，或筛选参数不能开。"
+            "其它配置已写入。不写 componentSwitch 会保留画布上的开关，关掉要写 false。"
+        )
     return "".join(parts)
 
 
@@ -795,6 +1135,7 @@ def _proposal_next_hint(result: dict):
         return _PROPOSAL_SCHEMA_HINT + "layout 每一项都要有 valueConfig.chartType，不要用 row 或 children 包一层。"
     static = {
         "chart_type_mismatch": "chartType 不在 pending.allowedChartTypes 里。改成允许的类型，字段只用 pending.fields，不要换一个没列出的 id。",
+        "awaiting_choice": "方案未写入画布。指定的来源有多条对得上，先把名称和查询列给用户选。选定前不要再次调用 prepare_dashboard_proposal。",
         "instruction_unclear": _INSTRUCTION_UNCLEAR_HINT,
         "same_source_composed": (
             "这两路是同一个数据源，不能做成合成图。chartType 改成 line 或 bar，另一种形状写进 valueConfig.overlayFields。"
@@ -822,7 +1163,9 @@ def _proposal_next_hint(result: dict):
         "data_variable": "dataVariables 不合法。dataSourceId 必须是检索到的数字 id，valueField 必须是该源字段。不改变量时不要写 otherConfig。",
         "group": "groups 必须是对象数组。不改分组时不要写 groups。",
         "canvas_target": (
-            "方案里的编号对不上当前画布，未写入。" "删改组件用 widgets 里的 i，删改分组用 groups 里的 i，放入分组的 groupId 也用分组的 i。" "不要新编编号，也不要 request_user_choice。没点名的组件和分组不要写。"
+            "方案里的编号对不上当前画布，未写入。"
+            "删改组件用 widgets 里的 i，删改分组用 groups 里的 i，放入分组的 groupId 也用分组的 i。"
+            "不要新编编号，也不要 request_user_choice。没点名的组件和分组不要写。"
         ),
     }
     if reason in static:
@@ -840,7 +1183,7 @@ def _proposal_next_hint(result: dict):
     description=(
         "校验并应用运营分析仪表盘方案。通过后页面直接写入当前画布，不要再次调用。"
         'proposal.schemaVersion 固定为 "1.0"。layout 是扁平组件数组，禁止 row、children。'
-        "dataSource 只能填 search_data_sources 返回的数字 id，字段只能填该数据源 fields 里的 name。"
+        "dataSource 只能填 search_data_sources 返回的数字 id，或 resolve_dashboard_data_origin 在用户确认并保存后返回的数字 id。字段只能填该数据源 fields 里的 name。"
         "dataSourceParams 的值必须来自该参数自己的选项。静态用选项里的 value，动态用选项源 labelField 对上的 valueField。"
         "选项依赖上游时，先把被引用的参数写成它自己的选项值。对不上就按返回的 choices 重写，不要用其它接口的 id，也不要让用户去下拉框里选。"
         "chartType 必须属于该数据源的 chart_type。composedLineBar 例外：它不要求数据源声明这个类型，sources 恰好两路，每路只能是 line 或 bar，并带上该路 dataSource 和完整字段映射，不能嵌套合成图。"
@@ -857,7 +1200,7 @@ def _proposal_next_hint(result: dict):
         "自定义只说明需要起止时间。不要把 0 列成可写入的值。"
         "同一轮里用户前后指定了不同的值时，用较晚的那句。用户指定的合法值优先于方案里已经写下的值。"
         "询问时间范围或日期范围时，可以把「自定义」和预设一起告诉用户。自定义必须给出起止时间。"
-        "时间范围写成长度为 2 的毫秒时间戳数组。日期范围写成 {rangeType:\"custom\", startDate, endDate}，日期是 YYYY-MM-DD，开始不得晚于结束。不要把 0 写成参数值。"
+        '时间范围写成长度为 2 的毫秒时间戳数组。日期范围写成 {rangeType:"custom", startDate, endDate}，日期是 YYYY-MM-DD，开始不得晚于结束。不要把 0 写成参数值。'
         "不要把 filledParams 里已经补上的参数再问一遍。不要说用户选择了原话里没有的时间范围。"
         "非必填没写值时不要填，省略 value，画布上的原值才会留下。有上游就先确定上游。"
         "candidates[].desc 和 params[].desc 里写明的规则必须遵守。例如「必须同时填写时间字段和时间范围，时间都空表示不按时间过滤」。"
@@ -928,6 +1271,9 @@ def prepare_dashboard_proposal(
         return _fail("当前问题是在查询数据源目录。根据检索候选直接回答名称、说明、图表和参数，不要生成或应用仪表盘方案。")
     if not isinstance(proposal, dict):
         return _fail("proposal 必须是对象")
+    saved_origin = _configurable(config).get("_dashboard_origin_turn_result")
+    if isinstance(saved_origin, dict) and saved_origin.get("action") == "saved":
+        proposal = _bind_saved_origin(proposal, saved_origin)
     proposal = _flatten_layout(proposal)
     target_dashboard_id = str(dashboard_id or "current")
     try:
@@ -936,6 +1282,8 @@ def prepare_dashboard_proposal(
             "team_id": caller["team"],
             "user_info": caller,
             "utterance": _dashboard_instruction(config),
+            "current_utterance": user_message_from_config(config),
+            "conversation_key": _conversation_key(config),
         }
         canvas = _dashboard_canvas(config)
         if canvas:
@@ -950,12 +1298,15 @@ def prepare_dashboard_proposal(
         return _fail("运营分析返回了无效的校验结果")
 
     prepared = result.get("proposal")
+    origins = result.get("origins") if isinstance(result.get("origins"), list) else []
     if result.get("ok") is True and isinstance(prepared, dict):
-        coverage = _instruction_coverage(_dashboard_instruction(config), prepared, config)
+        coverage = _instruction_coverage(_dashboard_instruction(config), prepared, config, origins)
         if coverage and coverage.get("covered") is False:
             reason = "instruction_unclear" if coverage.get("ask_user") else "instruction_gap"
             result = {"ok": False, "reason": reason, "pending": [{"missing": coverage["missing"]}]}
             prepared = None
+    if isinstance(result, dict):
+        result.pop("origins", None)
     if result.get("ok") is True and isinstance(prepared, dict):
         value = {"dashboardId": target_dashboard_id, "proposal": prepared}
         if result.get("skipped"):
@@ -981,8 +1332,238 @@ def prepare_dashboard_proposal(
     return {"success": False, "error": notice, "_next_step_hint": notice, "data": data}
 
 
+_ORIGIN_HINTS = {
+    "reuse": "使用返回的 dataSource 调用 prepare_dashboard_proposal。不要说成新建了数据源。",
+    "revise_widget": "只改组件参数，用返回的 dataSource 和 dataSourceParams 调用 prepare_dashboard_proposal。不要新增数据源。",
+    "saved": "已保存。用返回的 dataSource 调用 prepare_dashboard_proposal。页面取消只恢复画布，不会撤销这些数据源。",
+    "choose": "把 choices 里的名称和 query 列给用户选。选定前不要调用 prepare_dashboard_proposal，也不要保存。",
+    "configure": "这是模糊场景。直接用检索到的数据源调用 prepare_dashboard_proposal，不要因为有多条就让用户选，也不要进入新增。",
+    "search": "这是模糊搭盘。不要追问数据源类型，不要再次调用本工具。调用 search_data_sources。有可用源就 prepare_dashboard_proposal 直接配置。一个能用的都没有时，告诉用户没有适配数据源并询问是否新增。",
+    "offer": "告诉用户现在没有这个数据源，并询问是否新增。不要展示将保存的内容，不要调用 prepare_dashboard_proposal。用户明确同意新增后，再带上已有信息调用本工具。",
+    "disclose": "先说明 choices 里可以复用或完全相同的名称和 query。用户要用已有的就复用。用户仍要求新建时，再说明一次新建。现在不要保存。",
+    "ask": "只问 missing 里缺的内容，不要猜测，不要保存。",
+    "confirm": (
+        "把 preview 里将要保存的名称、地址和查询告诉用户。密码已经打码，不要回显明文。"
+        "可以调用 request_user_choice，question_type 用 confirm。用户没确认不要说已经保存，也不要调用 prepare_dashboard_proposal。"
+        "用户下一句如果只是确认，必须再次调用本工具才会保存。不要把上一轮结果当成已经确认，也不要改用已有数据源去 prepare。"
+    ),
+    "cancelled": "用户取消了。不要配上依赖这条数据源的组件，也不要说已经保存。",
+    "save_failed": "保存失败。把 message 告诉用户。不要配上依赖这条数据源的组件。",
+}
+
+
+def _origin_hint(result: dict) -> str:
+    message = str(result.get("message") or "")
+    action = str(result.get("action") or "")
+    if action == "confirm" and "不会修改原来的数据源" in message:
+        return (
+            "把 message 原样告诉用户：这次不会修改原来的数据源，确认后另建一条。"
+            "不要说已经改好或将修改原来的数据源。不要把 ledger 读给用户。"
+            "可以调用 request_user_choice，question_type 用 confirm。用户没确认不要说已经保存。"
+        )
+    if action == "saved" and "原来的数据源没有修改" in message:
+        return (
+            "回复说明新数据源已保存，原来的数据源没有修改。不要说已经改好了原来那条，也不要只说操作成功。"
+            "用返回的 dataSource 调用 prepare_dashboard_proposal。页面取消只恢复画布，不会撤销这条新数据源。"
+        )
+    return _ORIGIN_HINTS.get(action) or ""
+
+
+def current_origin_utterance(config: RunnableConfig | None) -> str:
+    """当前轮的原始回复。规划前复放的上一句不能代替这一句。"""
+    from apps.operation_analysis.services.dashboard_proposal_service import user_utterance
+
+    configurable = _configurable(config)
+    request = configurable.get("graph_request")
+    extra = getattr(request, "extra_config", None) if request is not None else None
+    if not isinstance(extra, dict):
+        extra = configurable.get("extra_config")
+    raw = extra.get("choice_reply_text") if isinstance(extra, dict) else None
+    if isinstance(raw, str) and raw.strip():
+        return user_utterance(raw).strip()
+    from apps.opspilot.metis.llm.tools.search_terms import user_message_from_config
+
+    return user_message_from_config(config)
+
+
+def _origin_tool_payload(result: dict) -> dict:
+    hint = _origin_hint(result)
+    if result.get("action") in {"saved", "reuse", "revise_widget", "configure"}:
+        return {"_next_step_hint": hint, **_ok(result)} if hint else _ok(result)
+    notice = hint or "没有保存。"
+    return {"success": False, "error": notice, "_next_step_hint": notice, "data": result}
+
+
+def _cached_origin_turn(config, utterance: str):
+    cached = _configurable(config).get("_dashboard_origin_turn_cache")
+    if isinstance(cached, dict) and cached.get("utterance") == utterance and isinstance(cached.get("result"), dict):
+        return cached["result"]
+    return None
+
+
+def _intent_has_facts(intent) -> bool:
+    if not isinstance(intent, dict):
+        return False
+    if any(str(intent.get(key) or "").strip() for key in ("address", "username", "password", "database", "namespace")):
+        return True
+    if intent.get("namespace_id") not in (None, ""):
+        return True
+    return any(isinstance(item, dict) and item for item in intent.get("queries") or [])
+
+
+def _store_origin_turn(config, utterance: str, result: dict) -> None:
+    configurable = _configurable(config)
+    configurable["_dashboard_origin_turn_cache"] = {"utterance": utterance, "result": result}
+    if result.get("action") == "saved":
+        configurable["_dashboard_origin_turn_result"] = result
+
+
+def _with_origin_tool(tools: list[list[str]]) -> list[list[str]]:
+    if any("resolve_dashboard_data_origin" in item for item in tools):
+        return tools
+    return [["resolve_dashboard_data_origin"], *tools]
+
+
+def origin_turn_plan_tools(step_tools: list[list[str]], action: str) -> list[list[str]]:
+    """确认之前不要把方案写上画布。保存之后才准备写入。来源结果要进本轮步骤，用户才看得到。"""
+    tools = [list(item) for item in step_tools]
+    if action == "saved":
+        tools = _with_origin_tool(tools)
+        if not any("prepare_dashboard_proposal" in item for item in tools):
+            tools.append(["prepare_dashboard_proposal"])
+        return tools
+    if action in {"confirm", "ask", "disclose", "offer", "choose"}:
+        kept = [item for item in tools if "prepare_dashboard_proposal" not in item]
+        return _with_origin_tool(kept)
+    return tools
+
+
+def apply_dashboard_origin_turn(config: RunnableConfig | None) -> dict | None:
+    """明确新增，或对已展示方案的纯确认，不依赖规划器再次点名本工具。"""
+    from apps.operation_analysis.services.dashboard_datasource_acquisition import _RESTATE_CREATE_RE, _explicit_create, _is_confirm
+
+    text = current_origin_utterance(config)
+    if not (_is_confirm(text) or _explicit_create(text, None) or _RESTATE_CREATE_RE.fullmatch(text.strip())):
+        return None
+    cached = _cached_origin_turn(config, text)
+    if cached is not None:
+        return cached
+    result = resolve_dashboard_data_origin.func({}, "", config)
+    data = result.get("data") if isinstance(result, dict) else None
+    if not isinstance(data, dict):
+        return None
+    if data.get("action") in {"search", "configure"}:
+        return None
+    if data.get("action") == "ask" and "没有待确认的内容" in str(data.get("message") or ""):
+        return None
+    return data
+
+
+def _layout_config(item: dict) -> dict:
+    config = item.get("valueConfig")
+    return config if isinstance(config, dict) else {}
+
+
+def _layout_chart(item: dict) -> str:
+    return str(_layout_config(item).get("chartType") or item.get("chartType") or "")
+
+
+def _layout_source(item: dict):
+    config = _layout_config(item)
+    if config.get("dataSource") not in (None, ""):
+        return config.get("dataSource")
+    return item.get("dataSource")
+
+
+def _bind_saved_origin(proposal: dict, saved: dict) -> dict:
+    widgets = [item for item in saved.get("widgets") or [] if isinstance(item, dict)]
+    ids = [item.get("dataSource") for item in widgets if item.get("dataSource")]
+    charts = {str(item.get("chartType")) for item in widgets if item.get("chartType")}
+    layout = proposal.get("layout") if isinstance(proposal, dict) else None
+    if not ids or not isinstance(layout, list):
+        return proposal
+    kept = []
+    for item in layout:
+        if not isinstance(item, dict):
+            continue
+        chart = _layout_chart(item)
+        if charts and chart and chart not in charts:
+            continue
+        copied = dict(item)
+        if _layout_source(copied) not in ids:
+            config = _layout_config(copied)
+            if config:
+                config = dict(config)
+                config["dataSource"] = ids[0]
+                copied["valueConfig"] = config
+            if copied.get("dataSource") not in (None, "") or not config:
+                copied["dataSource"] = ids[0]
+        kept.append(copied)
+    if not kept:
+        return proposal
+    return {**proposal, "layout": kept}
+
+
+@tool(
+    description=(
+        "决定仪表盘组件的数据从哪来。能用已有数据源就复用；查询写在组件参数上时只改组件。"
+        "连接已有但查询是新的，复用连接并新增数据源。同一地址的 mysql、postgresql、rest_api、elasticsearch 只一条连接。"
+        "同一 Prometheus 地址复用已有 Prometheus 数据源，查询、时间范围和步长写在组件参数上。"
+        "没有具体来源的模糊搭盘不要调用本工具。若仍被调用且没有定位信息，去检索再配置，不要追问数据源类型。"
+        "用户给了地址、SQL 或接口但当前组织没有对应数据源时，先问是否新增。用户同意、必填项也齐了，再展示将保存的内容，确认后才保存。确认不能代替是否新增。"
+        "信息不够判断有没有时，只问缺的内容，不要先说没有这个数据源。缺端口就问端口，不要默认 3306 或 5432。用户没指定的非必填项不要写。"
+        "多个组件共用同一条新查询只新增一次。"
+        "用户指定了来源且多条对得上时，列出名称和查询，等用户选定，选定前不要写入画布，也不要说没有或问是否新增。"
+        "用户没有给出具体来源时直接配置，不要因为有多条就让用户选。"
+        "用户明确要单独新建时，先说明可复用项。完全相同的数据源要让用户选用已有的，或再说明一次新建。"
+        "用户只说新增但没给数据源信息时，继续问信息，信息齐了才能新增。"
+        "缺地址、查询、SQL、接口、文件或凭据时只问缺的内容。Excel 没有文件不要新增。不要新建命名空间，NATS 只能挂已有命名空间。"
+        "不要修改内置数据源。地址被该类型现有保存校验拒绝时不要保存。凭据不要回显明文，也不要把 ledger 读给用户。"
+        "intent 带 source_type、address、queries。queries 里写 widget_key 和 sql、body、path、query、time_range、step、rest_api、fields。"
+        "用户选定后带 selected_source_id。选定必须来自用户原话里的编号、名称或「第一个」，模型自己填的编号不算选定。"
+        "是否新建以用户原话为准，只传 force_new 不会新建。取不到数带 fetch_failed_source_id。"
+        "有会话时以服务端保存的本会话状态为准，传入的 ledger 不会覆盖它。没有会话键时 ledger 原样传回。"
+        "不要把 ledger 读给用户。"
+        "action 为 saved、reuse、revise_widget 或 configure 后，才用返回的 dataSource 调用 prepare_dashboard_proposal。"
+        "cancelled 或 save_failed 时不要配上依赖这条数据源的组件。"
+    )
+)
+def resolve_dashboard_data_origin(intent: dict, ledger: str, config: RunnableConfig) -> dict:
+    caller = _caller(config)
+    if isinstance(caller, ValueError):
+        return _fail(str(caller))
+    utterance = current_origin_utterance(config)
+    cached = _cached_origin_turn(config, utterance)
+    if cached is not None and (cached.get("action") == "saved" or not _intent_has_facts(intent)):
+        return _origin_tool_payload(cached)
+    try:
+        result = _run_dashboard_rpc(
+            "resolve_dashboard_data_origin",
+            intent=intent if isinstance(intent, dict) else {},
+            ledger=ledger or "",
+            utterance=utterance,
+            team_id=caller["team"],
+            user_info=caller,
+            conversation_key=_conversation_key(config),
+            editing_dashboard_id=_editing_dashboard_id(config),
+            edit_state_too_long=_edit_state_too_long(config),
+        )
+    except Exception as exc:
+        _log_rpc_failure("resolve_dashboard_data_origin", exc)
+        return _fail("数据来源没有决定，没有保存。")
+    if not isinstance(result, dict):
+        return _fail("数据来源没有决定，没有保存。")
+    _store_origin_turn(config, utterance, result)
+    hint = _origin_hint(result)
+    if result.get("action") in {"saved", "reuse", "revise_widget", "configure"}:
+        return {"_next_step_hint": hint, **_ok(result)} if hint else _ok(result)
+    notice = hint or "没有保存。"
+    return {"success": False, "error": notice, "_next_step_hint": notice, "data": result}
+
+
 __all__ = [
     "CONSTRUCTOR_PARAMS",
     "search_data_sources",
     "prepare_dashboard_proposal",
+    "resolve_dashboard_data_origin",
 ]

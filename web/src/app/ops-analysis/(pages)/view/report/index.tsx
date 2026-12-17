@@ -938,6 +938,7 @@ const Report = forwardRef<ReportRef, ReportProps>(({
       appliedValues={appliedFilterValues}
       resolveEnabled={!editing || isFullscreen || exporting || pdfExportPreparing || renderMode}
       canvasId={selectedReport?.data_id}
+      dataSources={dataSourceManager.dataSources}
     >
     <InteractionSurfaceProvider editing={editing && !shareMode}>
     <FilterTemplateTitleGate

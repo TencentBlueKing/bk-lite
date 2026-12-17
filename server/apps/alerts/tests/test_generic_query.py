@@ -23,12 +23,13 @@ def _source():
     return AlertSource.objects.create(name="webhook", source_id="src-1", source_type=AlertsSourceTypes.WEBHOOK)
 
 
-def _alert(alert_id, *, level="warning", created_at=None):
+def _alert(alert_id, *, level="warning", created_at=None, title=None, content="content", resource_name=None):
     alert = Alert.objects.create(
         alert_id=alert_id,
         level=level,
-        title=alert_id,
-        content="content",
+        title=alert_id if title is None else title,
+        content=content,
+        resource_name=resource_name,
         fingerprint=alert_id,
         team=[1],
         source_name="webhook",
@@ -38,12 +39,13 @@ def _alert(alert_id, *, level="warning", created_at=None):
     return alert
 
 
-def _event(event_id, source, *, level="warning", start_time=None):
+def _event(event_id, source, *, level="warning", start_time=None, title=None, description="", resource_name=None):
     return Event.objects.create(
         source=source,
         raw_data={},
-        title=event_id,
-        description="",
+        title=event_id if title is None else title,
+        description=description,
+        resource_name=resource_name,
         level=level,
         start_time=start_time or START + timedelta(hours=1),
         event_id=event_id,
@@ -176,6 +178,23 @@ def test_alert_center_detail_returns_all_rows_until_the_cap(monkeypatch):
             time_range=day,
         )
     assert ALERT_CENTER_LIST_MAX == 500
+
+
+def test_unpaged_alert_rows_stop_before_the_next_page_when_the_reply_budget_is_full(monkeypatch):
+    from apps.alerts.services.generic_query import _collect_presented_batches
+
+    monkeypatch.setattr("apps.alerts.services.generic_query.DETAIL_PAGE_SIZE_MAX", 1)
+    monkeypatch.setattr("apps.core.utils.nats_reply_budget.NATS_REPLY_BODY_MAX_BYTES", 20)
+    calls = []
+
+    def fetch(offset, limit):
+        calls.append((offset, limit))
+        return [{"id": offset, "blob": "x" * 40}]
+
+    with pytest.raises(GenericQueryError, match="结果超出单条消息上限，请缩小范围"):
+        _collect_presented_batches(3, fetch)
+
+    assert calls == [(0, 1)]
 
 
 def test_alert_center_page_group_and_empty_results():
@@ -448,6 +467,137 @@ def test_named_filters_are_and_and_source_name_follows_the_alert_source():
     assert "alert_id" not in event_detail["items"][0]
     assert {item["source_name"]: item["record_count"] for item in event_grouped["items"]} == {"webhook": 2, "other": 1}
     assert fatal.alert_id == "ALERT-2"
+
+
+def test_text_keywords_match_name_object_and_content_and_stay_optional():
+    day = _range(24 * 60 * 60)
+    cpu = _alert(
+        "ALERT-CPU",
+        title="CPU使用率过高",
+        content="主机负载持续升高",
+        resource_name="web-01",
+        created_at=START + timedelta(hours=1),
+    )
+    _alert(
+        "ALERT-MEM",
+        title="内存不足",
+        content="可用内存过低",
+        resource_name="db-01",
+        created_at=START + timedelta(hours=2),
+    )
+    disk = _alert(
+        "ALERT-DISK",
+        title="磁盘空间不足",
+        content="inode 即将用尽",
+        resource_name="web-02",
+        created_at=START + timedelta(hours=3),
+    )
+    base = dict(query_object="alert", time_field="created_at", time_range=day)
+
+    untouched = query_alert_center(Alert.objects.all(), analysis_mode="count", **base)
+    assert untouched["record_count"] == 3
+    blank = query_alert_center(Alert.objects.all(), analysis_mode="count", title="  ", resource_name="", content=None, **base)
+    assert blank["record_count"] == 3
+
+    by_name = query_alert_center(Alert.objects.all(), analysis_mode="detail", title="cpu", page=1, page_size=20, **base)
+    assert [item["alert_id"] for item in by_name["items"]] == [cpu.alert_id]
+    by_object = query_alert_center(Alert.objects.all(), analysis_mode="count", resource_name="WEB", **base)
+    assert by_object["record_count"] == 2
+    by_content = query_alert_center(Alert.objects.all(), analysis_mode="detail", content="inode", **base)
+    assert [item["alert_id"] for item in by_content] == [disk.alert_id]
+    both = query_alert_center(
+        Alert.objects.all(),
+        analysis_mode="count",
+        title="CPU",
+        resource_name="web-01",
+        content="负载",
+        **base,
+    )
+    assert both["record_count"] == 1
+    grouped = query_alert_center(
+        Alert.objects.all(),
+        analysis_mode="distribution",
+        title="磁盘",
+        group_by="level",
+        **base,
+    )
+    assert grouped["items"] == [{"level": "预警", "record_count": 1}]
+
+    with pytest.raises(GenericQueryError, match="告警名称必须是字符串"):
+        query_alert_center(Alert.objects.all(), analysis_mode="count", title=["cpu"], **base)
+    with pytest.raises(GenericQueryError, match="最长 200"):
+        query_alert_center(Alert.objects.all(), analysis_mode="count", content="x" * 201, **base)
+
+
+def test_event_content_keyword_matches_description():
+    source = _source()
+    day = _range(24 * 60 * 60)
+    _event("EVENT-HIT", source, title="磁盘告警", resource_name="db-01", description="inode 用尽")
+    _event("EVENT-MISS", source, title="CPU告警", resource_name="web-01", description="负载高")
+    listed = query_alert_center(
+        Event.objects.all(),
+        query_object="event",
+        analysis_mode="detail",
+        content="inode",
+        resource_name="db",
+        time_field="start_time",
+        time_range=day,
+    )
+    assert [item["event_id"] for item in listed] == ["EVENT-HIT"]
+
+
+def test_handler_applies_text_keywords_and_keeps_callers_that_omit_them(monkeypatch):
+    from apps.alerts.nats import generic_query as handler_module
+
+    hit = _alert(
+        "ALERT-HIT",
+        title="CPU使用率过高",
+        content="负载升高",
+        resource_name="web-01",
+        created_at=START + timedelta(hours=1),
+    )
+    _alert(
+        "ALERT-MISS",
+        title="内存不足",
+        content="可用内存过低",
+        resource_name="db-01",
+        created_at=START + timedelta(hours=2),
+    )
+    monkeypatch.setattr(handler_module, "_get_authorized_alert_queryset", lambda user_info: (Alert.objects.all(), None))
+    user = {"is_superuser": True, "team": 1}
+    day = _range(24 * 60 * 60)
+    plain = handler_module.query_alert_center_counts(
+        query_object="alert",
+        time_field="created_at",
+        time_range=day,
+        user_info=user,
+    )
+    named = handler_module.query_alert_center(
+        query_object="alert",
+        time_field="created_at",
+        time_range=day,
+        title="cpu",
+        resource_name="WEB",
+        content="负载",
+        page=1,
+        page_size=20,
+        user_info=user,
+        extra_param="ignored",
+    )
+    rejected = handler_module.query_alert_center_distribution(
+        query_object="alert",
+        time_field="created_at",
+        time_range=day,
+        group_by="level",
+        title={"name": "cpu"},
+        user_info=user,
+    )
+    assert plain["result"] is True
+    assert plain["data"] == [{"record_count": 2}]
+    assert named["result"] is True
+    assert [item["alert_id"] for item in named["data"]["items"]] == [hit.alert_id]
+    assert rejected["result"] is False
+    assert rejected["message"] == "告警名称必须是字符串"
 
 
 def test_handler_ignores_undeclared_filters():

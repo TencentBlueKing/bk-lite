@@ -4,8 +4,6 @@ from dataclasses import dataclass
 
 import jsonpickle
 import nats.errors
-from apps.core.logger import nats_logger as logger
-from apps.core.logger import safe_exception_call_chain, safe_exception_info, safe_log_value
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.management import BaseCommand
@@ -14,6 +12,10 @@ from django.utils import autoreload
 from nats.aio.client import Client
 from nats.aio.errors import ErrNoServers, ErrTimeout
 from nats.aio.msg import Msg
+
+from apps.core.logger import nats_logger as logger
+from apps.core.logger import safe_exception_call_chain, safe_exception_info, safe_log_value
+from apps.core.utils.nats_reply_budget import NATS_DEFAULT_MAX_PAYLOAD, REPLY_TOO_LARGE_MESSAGE, ReplyTooLarge
 
 from ...clients import get_nc_client
 from ...handlers import nats_handler
@@ -145,8 +147,7 @@ class Command(BaseCommand):
             except Exception as error:  # pylint: disable=broad-except
                 if message.jetstream_message is not None:
                     logger.error(
-                        "event=nats_handler_failed failed_stage=handler_dispatch transport=jetstream "
-                        "subject=%s error_type=%s call_chain=%s",
+                        "event=nats_handler_failed failed_stage=handler_dispatch transport=jetstream " "subject=%s error_type=%s call_chain=%s",
                         _safe_log_subject(message.func_name),
                         type(error).__name__,
                         safe_exception_call_chain(error),
@@ -154,8 +155,7 @@ class Command(BaseCommand):
                     )
                 else:
                     logger.error(
-                        "event=nats_handler_failed failed_stage=handler_dispatch transport=core "
-                        "subject=%s error_type=%s call_chain=%s",
+                        "event=nats_handler_failed failed_stage=handler_dispatch transport=core " "subject=%s error_type=%s call_chain=%s",
                         _safe_log_subject(message.func_name),
                         type(error).__name__,
                         safe_exception_call_chain(error),
@@ -310,8 +310,7 @@ class Command(BaseCommand):
             await asyncio.wait_for(drain_accepted_messages(), timeout=shutdown_timeout)
         except asyncio.TimeoutError as error:
             logger.error(
-                "event=nats_listener_shutdown_failed failed_stage=shutdown reason=timeout timeout_seconds=%.1f "
-                "error_type=%s call_chain=%s",
+                "event=nats_listener_shutdown_failed failed_stage=shutdown reason=timeout timeout_seconds=%.1f " "error_type=%s call_chain=%s",
                 shutdown_timeout,
                 type(error).__name__,
                 safe_exception_call_chain(error),
@@ -475,4 +474,31 @@ class Command(BaseCommand):
             raise e
 
         if reply:
-            await self.nats.publish(reply, json.dumps({"success": True, "result": r}, cls=DjangoJSONEncoder).encode())
+            await self._publish_result(reply, func_name, r)
+
+    def _connected_max_payload(self) -> int:
+        reader = getattr(self.nats, "max_payload", None)
+        value = reader() if callable(reader) else reader
+        if isinstance(value, int) and value > 0:
+            return value
+        return NATS_DEFAULT_MAX_PAYLOAD
+
+    async def _publish_result(self, reply, func_name, result):
+        payload = json.dumps({"success": True, "result": result}, cls=DjangoJSONEncoder).encode()
+        limit = self._connected_max_payload()
+        if len(payload) > limit:
+            await self._publish_too_large(reply, func_name, len(payload), limit)
+            return
+        try:
+            await self.nats.publish(reply, payload)
+        except nats.errors.MaxPayloadError:
+            await self._publish_too_large(reply, func_name, len(payload), limit)
+
+    async def _publish_too_large(self, reply, func_name, payload_bytes, limit_bytes):
+        logger.warning(
+            "event=nats_reply_too_large failed_stage=reply subject=%s payload_bytes=%s limit_bytes=%s",
+            _safe_log_subject(func_name),
+            payload_bytes,
+            limit_bytes,
+        )
+        await self._publish_failure(reply, ReplyTooLarge(REPLY_TOO_LARGE_MESSAGE))

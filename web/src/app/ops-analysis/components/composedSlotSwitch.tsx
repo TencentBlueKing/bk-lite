@@ -16,6 +16,7 @@ import type {
 } from '@/app/ops-analysis/types/dashBoard';
 import type { WidgetQuerySource } from '@/app/ops-analysis/composedLineBar/querySources';
 import { substituteDataVariableUpstream } from '@/app/ops-analysis/utils/dataVariable';
+import { datasourceSourceHandle } from '@/app/ops-analysis/utils/filterSourceIdentity';
 import {
   readSourceSwitchParam,
   reconcileComponentSwitchSelection,
@@ -128,6 +129,7 @@ const ComposedSlotSwitch: React.FC<{
         componentParams,
         definitions: filterDefinitions ?? [],
         filterBindings: source.filterBindings,
+        sourceHandle: datasourceSourceHandle(dataSource ?? {}),
         readFilterValue: (id) => (
           unifiedFilterValues && Object.prototype.hasOwnProperty.call(unifiedFilterValues, id)
             ? unifiedFilterValues[id]
@@ -138,6 +140,7 @@ const ComposedSlotSwitch: React.FC<{
     ),
   ), [
     componentParams,
+    dataSource,
     filterDefinitions,
     param,
     source.filterBindings,

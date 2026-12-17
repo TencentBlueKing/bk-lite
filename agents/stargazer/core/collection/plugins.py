@@ -361,6 +361,12 @@ def _probe_service_key(
     )
 
 
+_SCRIPT_NOTE = re.compile(
+    r"^(?:脚本输出不符合解析条件，无法解析(?:。脚本输出：\S.{0,100})?"
+    r"|脚本退出码为 [1-9][0-9]{0,4}(?:。脚本输出：\S.{0,100})?)$"
+)
+
+
 def _extract_collection_error(value: Any) -> str:
     if isinstance(value, StructuredMetricsPayload):
         return value.error
@@ -422,11 +428,13 @@ def _failure_outcome(error: str, *, value: Any = None) -> CollectOutcome:
     else:
         status = CollectOutcomeStatus.FAILED
         error_code = "collection_failed"
+    public = " ".join(str(error or "").split()) if not isinstance(error, Exception) else ""
+    detail = public if _SCRIPT_NOTE.fullmatch(public) else ""
     return CollectOutcome(
         status=status,
         value=value,
         error_code=error_code,
-        detail=type(error).__name__ if isinstance(error, Exception) else "",
+        detail=detail or (type(error).__name__ if isinstance(error, Exception) else ""),
     )
 
 

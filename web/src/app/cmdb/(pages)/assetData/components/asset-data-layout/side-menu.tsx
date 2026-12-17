@@ -232,7 +232,7 @@ const SideMenu: React.FC<SideMenuProps> = ({
               className={`rounded-md mb-1 ${active ? sideMenuStyle.active : ''}`}
             >
               <a
-                className="group flex h-8 cursor-pointer items-center rounded-md px-3 py-1.5 text-[13px] font-normal leading-5"
+                className="group flex h-8 cursor-pointer items-center rounded-md px-3 py-1.5 text-sm font-normal leading-5"
                 onClick={() => goShortcut(shortcut.tab)}
               >
                 <span className="inline-flex items-center pr-1.5 text-base leading-none">

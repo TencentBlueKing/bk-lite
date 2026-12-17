@@ -20,14 +20,14 @@ import SourceOriginBadge from '@/components/source-origin-badge';
 import PermissionWrapper from '@/components/permission';
 import { usePortFingerprintApi, type PortFingerprintItem } from '@/app/cmdb/api';
 import { useTranslation } from '@/utils/i18n';
-import {
-  FINGERPRINT_TARGET_TYPE_OPTIONS as PORT_TARGET_TYPE_OPTIONS,
-  getTargetTypeLabel,
-} from '../fingerprintTargets';
+import { getTargetTypeLabel } from '../fingerprintTargets';
+import FingerprintBindingFields from '../FingerprintBindingFields';
+import { isBuiltinFingerprintModel, useFingerprintModelOptions } from '../fingerprintModels';
+import { useFingerprintBindingApi } from '@/app/cmdb/api/fingerprintBinding';
 
 const FEATURE_LIBRARY_PERMISSION_PATH = '/cmdb/assetManage/autoDiscovery/featureLibrary/soid';
 
-export { PORT_TARGET_TYPE_OPTIONS, getTargetTypeLabel };
+export { getTargetTypeLabel };
 
 const PortFingerprintPage: React.FC = () => {
   const { t } = useTranslation();
@@ -40,6 +40,8 @@ const PortFingerprintPage: React.FC = () => {
     updatePortFingerprint,
     deletePortFingerprint,
   } = usePortFingerprintApi();
+  const { saveFingerprintBinding } = useFingerprintBindingApi();
+  const modelOptions = useFingerprintModelOptions();
 
   const [tableLoading, setTableLoading] = useState<boolean>(false);
   const [dataList, setDataList] = useState<PortFingerprintItem[]>([]);
@@ -54,6 +56,7 @@ const PortFingerprintPage: React.FC = () => {
   const [modalOpen, setModalOpen] = useState<boolean>(false);
   const [modalLoading, setModalLoading] = useState<boolean>(false);
   const [form] = Form.useForm();
+  const watchedType = Form.useWatch('target_type', form);
 
   const paginationRef = useRef(pagination);
   useEffect(() => {
@@ -167,6 +170,17 @@ const PortFingerprintPage: React.FC = () => {
         target_type: values.target_type,
         protocol: 'tcp',
       });
+      if (!isBuiltinFingerprintModel(values.target_type)) {
+        const attrMap: Record<string, string> = {};
+        if (values.attr_host) attrMap.host = values.attr_host;
+        if (values.attr_port) attrMap.port = values.attr_port;
+        if (values.attr_process) attrMap.process = values.attr_process;
+        await saveFingerprintBinding({
+          model_id: values.target_type,
+          attr_map: attrMap,
+          inst_name_template: values.inst_name_template || '',
+        });
+      }
       message.success(t('successfullyAdded'));
       setModalOpen(false);
       form.resetFields();
@@ -287,7 +301,7 @@ const PortFingerprintPage: React.FC = () => {
               setSelectedType(val || '');
             }}
             style={{ width: 200 }}
-            options={PORT_TARGET_TYPE_OPTIONS}
+            options={modelOptions}
           />
         )}
         searchProps={{
@@ -378,13 +392,15 @@ const PortFingerprintPage: React.FC = () => {
             <Select
               showSearch
               placeholder={t('OidLibrary.typePlaceholder')}
-              options={PORT_TARGET_TYPE_OPTIONS}
+              options={modelOptions}
               filterOption={(input, option) =>
                 (option?.label as string)?.toLowerCase().includes(input.toLowerCase()) ||
                 (option?.value as string)?.toLowerCase().includes(input.toLowerCase())
               }
             />
           </Form.Item>
+
+          <FingerprintBindingFields modelId={watchedType} />
 
           <Form.Item label={t('OidLibrary.protocol')} name="protocol" initialValue="tcp">
             <Input disabled value="TCP" className="uppercase font-mono" />

@@ -365,11 +365,12 @@ export default function SigninClient({
         if (userData.legacy_redirect_url) {
           targetUrl = userData.legacy_redirect_url;
         } else if (thirdLoginCode && userData.token) {
-          targetUrl = await requestLegacyThirdLoginAuthorize({
+          const authorized = await requestLegacyThirdLoginAuthorize({
             callbackUrl,
             thirdLoginCode,
             token: userData.token,
           });
+          targetUrl = authorized.status === 'redirect' ? authorized.url : PORTAL_HOME_PATH;
         }
 
         finishAuthentication(targetUrl, userData.token);

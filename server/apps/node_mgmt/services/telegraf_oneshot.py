@@ -17,6 +17,10 @@ from apps.rpc.executor import Executor
 class TelegrafOneShotError(RuntimeError):
     retryable = False
 
+    def __init__(self, message: str = "", *, error_code: str = "dispatch_failed"):
+        super().__init__(message)
+        self.error_code = error_code
+
 
 @dataclass(frozen=True)
 class _Runtime:
@@ -42,6 +46,17 @@ class TelegrafOneShotService:
     TEMP_DIR_TEMPLATE = "/tmp/bklite-cmdb-telegraf-oneshot.XXXXXX"
     WATCHDOG_SECONDS = 70
     _CONFIG_ID_PATTERN = re.compile(r"^cmdb_[1-9][0-9]*(?:_topology)?(?:_test)?$")
+    _INPUT_ERROR_RE = re.compile(r"E! \[inputs\.([a-z0-9_]{1,32})\] Error in plugin: (.{0,400}?)(?= E! |\Z)", re.S)
+    _PLUGIN_URL_RE = re.compile(r"\[url=(https?://[A-Za-z0-9._:-]{1,80}(?::[0-9]{1,5})?(?:/[A-Za-z0-9._~:/?#&=%-]{0,120})?)\]")
+    _SECRET_RE = re.compile(r"(?:password|token|secret|api[_-]?key)\s*[:=]|authorization\s*:", re.I)
+    _PLUGIN_FAULTS = (
+        ("connection reset by peer", "连接被重置"),
+        ("connection refused", "连接被拒绝"),
+        ("context deadline exceeded", "超时"),
+        ("i/o timeout", "超时"),
+        ("no such host", "域名无法解析"),
+        ("network is unreachable", "网络不可达"),
+    )
     _PROBE_URL = "${STARGAZER_URL}/api/collect/probe"
     _COLLECT_URL = "${STARGAZER_URL}/api/collect/collect_info"
     _ALLOWED_PROMETHEUS_KEYS = frozenset(
@@ -74,7 +89,7 @@ class TelegrafOneShotService:
                 request_id=request_id,
             )
         except TelegrafOneShotError as exc:
-            return cls._failure_result(request_id, normalized_ids, retryable=exc.retryable, error_type=type(exc).__name__)
+            return cls._failure_result(request_id, normalized_ids, retryable=exc.retryable, error_type=exc.error_code)
         command, shell = cls._build_command(
             operating_system=runtime.operating_system,
             executable_path=runtime.executable_path,
@@ -105,7 +120,13 @@ class TelegrafOneShotService:
                 type(exc).__name__,
                 exc_info=safe_exception_info(exc),
             )
-            return cls._failure_result(request_id, normalized_ids, retryable=True, error_type=type(exc).__name__)
+            return cls._failure_result(
+                request_id,
+                normalized_ids,
+                retryable=True,
+                error_type=type(exc).__name__,
+                error_detail=cls._collector_fault_detail(exc),
+            )
         if cls._exit_code(raw_result) == 75:
             return cls._failure_result(
                 request_id,
@@ -133,20 +154,37 @@ class TelegrafOneShotService:
         }
 
     @staticmethod
-    def _failure_result(request_id: str, config_ids: list[str], *, retryable: bool, error_type: str) -> dict:
+    def _failure_result(request_id: str, config_ids: list[str], *, retryable: bool, error_type: str, error_detail: str = "") -> dict:
+        channel = {
+            "status": "failed",
+            "task_id": "",
+            "retryable": retryable,
+            "error_type": error_type,
+        }
+        if error_detail:
+            channel["error_detail"] = error_detail
         return {
             "request_id": str(request_id)[:128],
             "status": "failed",
-            "channels": {
-                config_id: {
-                    "status": "failed",
-                    "task_id": "",
-                    "retryable": retryable,
-                    "error_type": error_type,
-                }
-                for config_id in config_ids
-            },
+            "channels": {config_id: dict(channel) for config_id in config_ids},
         }
+
+    @classmethod
+    def _collector_fault_detail(cls, exc: BaseException) -> str:
+        text = " ".join(str(exc or "").split())[:4000]
+        match = cls._INPUT_ERROR_RE.search(text)
+        if match is None:
+            return ""
+        plugin, body = match.group(1), match.group(2)
+        if cls._SECRET_RE.search(body):
+            return ""
+        fault = next((label for needle, label in cls._PLUGIN_FAULTS if needle in body), "")
+        if not fault:
+            return ""
+        url_match = cls._PLUGIN_URL_RE.search(body)
+        if url_match:
+            return f"采集器访问 {url_match.group(1)} 时{fault}"
+        return f"采集器插件 {plugin} {fault}"
 
     @classmethod
     def _build_runtime(
@@ -172,7 +210,7 @@ class TelegrafOneShotService:
             .order_by("id")
         )
         if len(children) != len(set(stored_ids)):
-            raise TelegrafOneShotError("Telegraf one-shot 子配置不存在")
+            raise TelegrafOneShotError("Telegraf one-shot 子配置不存在", error_code="config_missing")
 
         parents = {child.collector_config_id for child in children}
         if len(parents) != 1:
@@ -184,14 +222,14 @@ class TelegrafOneShotService:
 
         nodes = list(parent.nodes.order_by("id"))
         if len(nodes) != 1 or nodes[0].id != str(expected_node_id):
-            raise TelegrafOneShotError("Telegraf one-shot 执行节点不匹配")
+            raise TelegrafOneShotError("Telegraf one-shot 执行节点不匹配", error_code="node_mismatch")
         node = nodes[0]
         if not NodeOrganization.objects.filter(node_id=node.id, organization__in=organization_ids).exists():
             raise TelegrafOneShotError("Telegraf one-shot 执行节点不在授权组织范围")
         if collector.node_operating_system != node.operating_system:
             raise TelegrafOneShotError("Telegraf one-shot Collector 与节点操作系统不匹配")
         if node.operating_system != NodeConstants.LINUX_OS:
-            raise TelegrafOneShotError("Telegraf one-shot 不支持该节点操作系统")
+            raise TelegrafOneShotError("Telegraf one-shot 不支持该节点操作系统", error_code="not_linux")
 
         rendered_inputs = []
         total_bytes = 0
@@ -423,7 +461,7 @@ class TelegrafOneShotService:
                 f'exec {shlex.quote(executable_path)} --once --config "$config_path"'
             )
             return command, "sh"
-        raise TelegrafOneShotError("Telegraf one-shot 不支持该节点操作系统")
+        raise TelegrafOneShotError("Telegraf one-shot 不支持该节点操作系统", error_code="not_linux")
 
     @staticmethod
     def _stdout(raw_result) -> str:

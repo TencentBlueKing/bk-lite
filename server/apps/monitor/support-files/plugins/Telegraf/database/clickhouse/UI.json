@@ -1,0 +1,206 @@
+{
+  "object_name": "ClickHouse",
+  "instance_type": "clickhouse",
+  "collect_type": "database",
+  "config_type": [
+    "clickhouse"
+  ],
+  "collector": "Telegraf",
+  "instance_id": "{{cloud_region}}_{{host}}_{{port}}",
+  "form_fields": [
+    {
+      "name": "username",
+      "label": "用户名",
+      "type": "input",
+      "required": true,
+      "editable": false,
+      "default_value": "default",
+      "description": "用于访问 HTTP 接口的账号",
+      "guide_short": "未修改过账号时通常为 default。建议使用只能读取运行统计的监控账号，不要使用高权限管理账号。",
+      "guide_short_en": "The built-in account is often default. Prefer a monitoring account that can only read runtime statistics, not an administrative account.",
+      "widget_props": {
+        "placeholder": "用户名",
+        "placeholder_en": "Username"
+      },
+      "transform_on_edit": {
+        "origin_path": "child.content.config.username"
+      },
+      "label_en": "Username",
+      "description_en": "Account used to access the HTTP interface"
+    },
+    {
+      "name": "ENV_PASSWORD",
+      "label": "密码",
+      "type": "password",
+      "required": false,
+      "editable": false,
+      "encrypted": true,
+      "description": "对应账号的登录密码",
+      "guide_short": "填写该账号的登录密码。账号没有密码时留空，不要带入首尾空格。密码不会以明文写入采集配置。",
+      "guide_short_en": "Enter the password for this account. Leave it empty when the account has no password, and do not include leading or trailing spaces. The password is not written into the collection config in plain text.",
+      "widget_props": {
+        "placeholder": "密码",
+        "placeholder_en": "Password"
+      },
+      "transform_on_edit": {
+        "origin_path": "child.env_config.PASSWORD__{{config_id}}"
+      },
+      "label_en": "Password",
+      "description_en": "Login password for the account"
+    },
+    {
+      "name": "host",
+      "label": "主机",
+      "type": "input",
+      "required": true,
+      "visible_in": "edit",
+      "editable": false,
+      "description": "实例所在主机",
+      "guide_short": "填写实例所在主机的 IP 或域名，例如 10.0.0.10。保存前在采集节点确认该地址的 HTTP 端口可达。",
+      "guide_short_en": "Enter the instance IP address or hostname, such as 10.0.0.10, and confirm the HTTP port is reachable from the collector node.",
+      "widget_props": {
+        "placeholder": "主机地址"
+      },
+      "transform_on_edit": {
+        "origin_path": "child.content.config.servers[0]",
+        "to_form": {
+          "regex": "://([^:]+):"
+        }
+      },
+      "label_en": "Host"
+    },
+    {
+      "name": "port",
+      "label": "端口",
+      "type": "inputNumber",
+      "required": true,
+      "visible_in": "edit",
+      "editable": false,
+      "default_value": 8123,
+      "description": "HTTP 接口端口",
+      "guide_short": "HTTP 接口端口，默认 8123。请填写实例实际监听的 HTTP 端口，不要填写 9000。",
+      "guide_short_en": "HTTP interface port, 8123 by default. Enter the HTTP port the instance actually listens on. Do not enter 9000.",
+      "widget_props": {
+        "min": 1,
+        "precision": 0,
+        "placeholder": "端口",
+        "placeholder_en": "Port"
+      },
+      "transform_on_edit": {
+        "origin_path": "child.content.config.servers[0]",
+        "to_form": {
+          "regex": ":(\\d+)$"
+        }
+      },
+      "label_en": "Port",
+      "description_en": "HTTP interface port"
+    },
+    {
+      "name": "interval",
+      "label": "间隔",
+      "type": "inputNumber",
+      "required": true,
+      "default_value": 60,
+      "description": "监控数据的采集时间间隔（单位：秒）",
+      "guide_short": "默认 60 秒。间隔过短会增加实例压力，过长会推迟告警。",
+      "guide_short_en": "The default is 60 seconds. A shorter interval adds load to the instance, and a longer interval delays alerts.",
+      "widget_props": {
+        "min": 1,
+        "precision": 0,
+        "placeholder": "间隔",
+        "addonAfter": "s",
+        "placeholder_en": "Interval"
+      },
+      "transform_on_edit": {
+        "origin_path": "child.content.config.interval",
+        "to_form": {
+          "regex": "^(\\d+)s$"
+        },
+        "to_api": {
+          "suffix": "s"
+        }
+      },
+      "label_en": "Interval",
+      "description_en": "Collection time interval (unit: seconds)"
+    }
+  ],
+  "table_columns": [
+    {
+      "name": "node_ids",
+      "label": "节点",
+      "type": "select",
+      "required": true,
+      "widget_props": {
+        "placeholder": "请选择节点",
+        "placeholder_en": "Please select node"
+      },
+      "enable_row_filter": false,
+      "label_en": "Node"
+    },
+    {
+      "name": "host",
+      "label": "主机",
+      "type": "input",
+      "required": true,
+      "widget_props": {
+        "placeholder": "主机地址"
+      },
+      "change_handler": {
+        "type": "combine",
+        "source_fields": [
+          "host",
+          "port"
+        ],
+        "target_field": "instance_name",
+        "separator": ":"
+      },
+      "label_en": "Host"
+    },
+    {
+      "name": "port",
+      "label": "端口",
+      "type": "inputNumber",
+      "required": true,
+      "default_value": 8123,
+      "widget_props": {
+        "min": 1,
+        "precision": 0,
+        "placeholder": "端口",
+        "placeholder_en": "Port"
+      },
+      "change_handler": {
+        "type": "combine",
+        "source_fields": [
+          "host",
+          "port"
+        ],
+        "target_field": "instance_name",
+        "separator": ":"
+      },
+      "label_en": "Port"
+    },
+    {
+      "name": "instance_name",
+      "label": "实例名称",
+      "type": "input",
+      "required": true,
+      "widget_props": {
+        "placeholder": "实例名称",
+        "disabled": false,
+        "placeholder_en": "Instance Name"
+      },
+      "label_en": "Instance Name"
+    },
+    {
+      "name": "group_ids",
+      "label": "组",
+      "type": "group_select",
+      "required": false,
+      "widget_props": {
+        "placeholder": "请选择组",
+        "placeholder_en": "Please select group"
+      },
+      "label_en": "Group"
+    }
+  ]
+}

@@ -91,10 +91,47 @@ const collectAppRoleLines = (
 
 const APP_NAME_CLASS = 'text-xs leading-5 text-[var(--color-text-1)]';
 const ROLE_CHIP_CLASS = 'inline-flex h-5 items-center rounded bg-[var(--color-fill-2)] px-1.5 text-xs leading-5 text-[var(--color-text-2)]';
-const PLATFORM_ADMIN_CLASS = 'inline-flex h-5 items-center rounded bg-[color-mix(in_srgb,var(--color-primary)_14%,var(--color-bg))] px-1.5 text-xs leading-5 text-[color-mix(in_srgb,var(--color-primary)_78%,var(--color-bg))]';
+const SUPERUSER_CHIP_CLASS = 'inline-flex h-5 items-center gap-1 rounded px-1.5 text-xs font-medium leading-5';
+const SUPERUSER_CHIP_STYLE = { backgroundColor: '#F1F3F5', color: '#475569' };
 const POPOVER_NAME_CLASS = 'text-xs leading-[22px] text-[var(--color-text-1)]';
 const POPOVER_CHIP_CLASS = 'inline-flex h-[22px] items-center rounded bg-[var(--color-fill-2)] px-1.5 text-xs leading-[22px] text-[var(--color-text-2)]';
-const POPOVER_PLATFORM_CLASS = 'inline-flex h-[22px] items-center rounded bg-[color-mix(in_srgb,var(--color-primary)_14%,var(--color-bg))] px-1.5 text-xs leading-[22px] text-[color-mix(in_srgb,var(--color-primary)_78%,var(--color-bg))]';
+const POPOVER_SUPERUSER_CLASS = 'inline-flex h-[22px] items-center gap-1 rounded px-1.5 text-xs font-medium leading-[22px]';
+
+function ShieldCheckIcon() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      className="h-3 w-3 shrink-0"
+      aria-hidden
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" />
+      <path d="m9 12 2 2 4-4" />
+    </svg>
+  );
+}
+
+function EyeIcon() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      className="h-3 w-3 shrink-0"
+      aria-hidden
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0" />
+      <circle cx="12" cy="12" r="3" />
+    </svg>
+  );
+}
 
 function AppRoleLines({
   lines,
@@ -145,7 +182,13 @@ function AppRoleLines({
           ? line.tags.filter((tag) => !isPlatformIdentity(tag.name))
           : line.tags;
         const chipClass = fitContent ? POPOVER_CHIP_CLASS : ROLE_CHIP_CLASS;
-        const platformClass = fitContent ? POPOVER_PLATFORM_CLASS : PLATFORM_ADMIN_CLASS;
+        const superuserClass = fitContent ? POPOVER_SUPERUSER_CLASS : SUPERUSER_CHIP_CLASS;
+        const identityLabel = (tag: AppRoleTag) => (
+          <span key={tag.name} className={superuserClass} style={SUPERUSER_CHIP_STYLE}>
+            {tag.name === APP_ADMIN_ROLE ? <ShieldCheckIcon /> : <EyeIcon />}
+            {tag.label}
+          </span>
+        );
         const tags = (
           <span className="flex items-center gap-1">
             {roleTags.map((tag) => (
@@ -155,12 +198,10 @@ function AppRoleLines({
           </span>
         );
         const platformLabel = platformTags.length === 1 ? (
-          <span className={platformClass}>{platformTags[0].label}</span>
+          identityLabel(platformTags[0])
         ) : platformTags.length > 1 ? (
           <span className="flex items-center gap-1">
-            {platformTags.map((tag) => (
-              <span key={tag.name} className={platformClass}>{tag.label}</span>
-            ))}
+            {platformTags.map((tag) => identityLabel(tag))}
           </span>
         ) : null;
         return (

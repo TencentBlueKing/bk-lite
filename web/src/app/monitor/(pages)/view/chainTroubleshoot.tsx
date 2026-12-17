@@ -8,12 +8,20 @@ import {
   ArrowRightOutlined,
   BellOutlined,
   CloudServerOutlined,
+  ExportOutlined,
   LineChartOutlined,
 } from '@ant-design/icons';
 import { useTranslation } from '@/utils/i18n';
 import { useLocalizedTime } from '@/hooks/useLocalizedTime';
 import useViewApi from '@/app/monitor/api/view';
 import { StatusToneBadge, StatusTone } from '@/app/monitor/utils/statusTone';
+import { scanReasonText } from '@/app/monitor/utils/scanResult';
+import { useMenus } from '@/context/menus';
+import {
+  adviceLinkIsVisible,
+  adviceLinkLabel,
+  type ChainAdviceLink,
+} from './chainAdviceLink';
 
 interface ChainHop {
   key: string;
@@ -23,6 +31,7 @@ interface ChainHop {
   next_step?: string;
   advice_kind?: 'action' | 'check' | 'wait' | '';
   advice_items?: string[];
+  advice_links?: ChainAdviceLink[];
   evidence?: {
     lost_plugins?: string[];
     policies?: Array<Record<string, unknown>>;
@@ -126,6 +135,83 @@ export function hopIsExpanded(hop: ChainHop) {
   if (hop.state === 'pending' || hop.state === 'unchecked') return false;
   if (hop.state === 'stop' || hop.state === 'warn') return true;
   return adviceView(hop) !== null || hasEvidence(hop);
+}
+
+function sentenceLinks(links: ChainAdviceLink[], index: number) {
+  return links.filter((link) => (
+    (link.item_index ?? 0) === index && link.kind !== 'policy' && link.kind !== 'channel'
+  ));
+}
+
+function policyLinkFor(links: ChainAdviceLink[], policyId: unknown) {
+  return links.find((link) => (
+    link.kind === 'policy' && String(link.policy_id ?? '') === String(policyId ?? '')
+  ));
+}
+
+function NewTabLink({ href, label, className }: { href: string; label: string; className: string }) {
+  const { t } = useTranslation();
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noopener"
+      title={t('monitor.views.chainAdviceNewTab')}
+      className={className}
+    >
+      <span className="min-w-0">{label}</span>
+      <ExportOutlined aria-hidden className="text-[11px]" />
+    </a>
+  );
+}
+
+function AdviceAnchors({ links }: { links: ChainAdviceLink[] }) {
+  const { t } = useTranslation();
+  const { configMenus } = useMenus();
+  const visible = links.flatMap((link, index) => {
+    const href = adviceLinkIsVisible(link, configMenus);
+    const label = adviceLinkLabel(link, t);
+    if (!href || !label) return [];
+    return [{
+      href,
+      label,
+      key: [link.kind, link.purpose, link.item_index, link.node_id, link.policy_id, index].join(':'),
+    }];
+  });
+  if (!visible.length) return null;
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
+      {visible.map((item) => (
+        <NewTabLink
+          key={item.key}
+          href={item.href}
+          label={item.label}
+          className="inline-flex min-w-0 items-center gap-1 text-[13px] leading-5 text-[var(--color-primary)] hover:underline"
+        />
+      ))}
+    </div>
+  );
+}
+
+function visibleLabel(name: unknown, rawId: unknown) {
+  const text = String(name || '').trim();
+  const raw = String(rawId ?? '').trim();
+  if (!text || text === raw) return '—';
+  return text;
+}
+
+function focusLabel(hop: ChainHop, policyId?: string, alertId?: string) {
+  if (hop.key === 'scan' && policyId) {
+    const policy = (hop.evidence?.policies || []).find((item) => String(item.id) === String(policyId));
+    const name = String(policy?.name || '').trim();
+    return name && name !== String(policy?.id ?? '') ? name : '';
+  }
+  if (hop.key === 'notice' && alertId) {
+    const alert = (hop.evidence?.alerts || []).find((item) => String(item.alert_id) === String(alertId));
+    const title = String(alert?.title || '').trim();
+    return title && title !== String(alertId) ? title : '';
+  }
+  return '';
 }
 
 function alertChannels(alert: Record<string, unknown>) {
@@ -352,6 +438,8 @@ function ChainHopCard({
   alertId?: string;
 }) {
   const { t } = useTranslation();
+  const { configMenus } = useMenus();
+  const adviceLinks = hop.advice_links || [];
   const name = t(`monitor.views.chainHop.${hop.key}`);
   const conclusion = hopConclusion(hop.summary, hop.key);
   const lostPlugins = (hop.evidence?.lost_plugins || []).filter(Boolean);
@@ -360,7 +448,7 @@ function ChainHopCard({
   const showPlugins = Boolean(pluginText) && pluginText !== conclusion && pluginText !== hop.reason;
   const shortFinding = conclusion.length > 0 && conclusion.length <= SHORT_CONCLUSION && !showReason && !showPlugins;
   const advice = adviceView(hop);
-  const marker = hop.key === 'scan' && policyId ? `#${policyId}` : hop.key === 'notice' && alertId ? `#${alertId}` : '';
+  const marker = focusLabel(hop, policyId, alertId);
   const plate = PLATE_TONE[hop.state] || 'bg-[color-mix(in_srgb,var(--color-primary)_8%,var(--color-bg))]';
   const plateIcon = PLATE_ICON_TONE[hop.state] || 'bg-[color-mix(in_srgb,var(--color-primary)_14%,var(--color-bg))] text-[var(--color-primary)]';
 
@@ -396,16 +484,39 @@ function ChainHopCard({
         {showPlugins ? <p className="m-0 mt-2 text-[13px] leading-5 text-[var(--color-text-2)]">{pluginText}</p> : null}
         {hop.evidence?.policies?.length ? (
           <div className="mt-2 flex flex-col gap-1">
-            {hop.evidence.policies.map((policy) => (
-              <div
-                key={String(policy.id)}
-                className="rounded-md bg-[var(--color-fill-1)]/35 px-3 py-1.5 text-[12px] leading-5 text-[var(--color-text-2)]"
-              >
-                <span className="text-[var(--color-text-1)]">{String(policy.name || policy.id)}</span>
-                {' · '}
-                {policy.last_scan_result ? t(`monitor.events.scanResult.${String(policy.last_scan_result)}`) : '--'}
-              </div>
-            ))}
+            {hop.evidence.policies.map((policy) => {
+              const linked = policyLinkFor(adviceLinks, policy.id);
+              const href = linked ? adviceLinkIsVisible(linked, configMenus) : null;
+              const policyName = visibleLabel(policy.name, policy.id);
+              const detail = policy.last_scan_detail;
+              const reason = linked && String(policy.last_scan_result || '') === 'failed'
+                ? scanReasonText(
+                  detail && typeof detail === 'object' ? detail as Record<string, unknown> : {},
+                  (key) => t(key)
+                )
+                : '';
+              return (
+                <div
+                  key={String(policy.id)}
+                  className="rounded-md bg-[var(--color-fill-1)]/35 px-3 py-1.5 text-[12px] leading-5 text-[var(--color-text-2)]"
+                >
+                  {href ? (
+                    <NewTabLink
+                      href={href}
+                      label={policyName}
+                      className="inline-flex items-center gap-1 font-medium text-[var(--color-primary)] hover:underline"
+                    />
+                  ) : (
+                    <span className="text-[var(--color-text-1)]">{policyName}</span>
+                  )}
+                  {' · '}
+                  {policy.last_scan_result ? t(`monitor.events.scanResult.${String(policy.last_scan_result)}`) : '--'}
+                  {reason && reason !== '--' ? (
+                    <span className="mt-0.5 block text-[var(--color-text-3)]">{reason}</span>
+                  ) : null}
+                </div>
+              );
+            })}
           </div>
         ) : null}
         {hop.evidence?.alerts?.length ? (
@@ -424,16 +535,23 @@ function ChainHopCard({
               <div className="text-[11px] font-medium text-[var(--color-text-3)]">{t(ADVICE_TITLE[advice.kind])}</div>
               {advice.kind === 'check' ? (
                 <ol className="m-0 mt-0.5 list-decimal space-y-1 pl-4 text-[13px] font-medium leading-5 text-[var(--color-text-1)]">
-                  {advice.items.map((item) => (
-                    <li key={item}>{item}</li>
+                  {advice.items.map((item, index) => (
+                    <li key={`${index}-${item}`}>
+                      {item}
+                      <AdviceAnchors links={sentenceLinks(adviceLinks, index)} />
+                    </li>
                   ))}
                 </ol>
               ) : (
-                <div className="mt-0.5 text-[13px] font-medium leading-5 text-[var(--color-text-1)]">{advice.items[0]}</div>
+                <div className="mt-0.5 text-[13px] font-medium leading-5 text-[var(--color-text-1)]">
+                  {advice.items[0]}
+                  <AdviceAnchors links={sentenceLinks(adviceLinks, 0)} />
+                </div>
               )}
             </div>
           </div>
         ) : null}
+        <AdviceAnchors links={adviceLinks.filter((link) => link.kind === 'channel').slice(0, 1)} />
       </div>
     </section>
   );
@@ -442,12 +560,12 @@ function ChainHopCard({
 function NoticeAlert({ alert }: { alert: Record<string, unknown> }) {
   const { t } = useTranslation();
   const channels = alertChannels(alert);
+  const title = String(alert.title || '').trim();
+  const state = alert.notice_state ? t(`monitor.events.noticeState.${String(alert.notice_state)}`) : '';
+  const heading = [title && title !== String(alert.alert_id ?? '') ? title : '', state].filter(Boolean).join(' · ');
   return (
     <div className="rounded-md bg-[var(--color-fill-1)]/35 px-3 py-1.5 text-[12px] leading-5">
-      <div className="text-[var(--color-text-1)]">
-        #{String(alert.alert_id)}
-        {alert.notice_state ? ` · ${t(`monitor.events.noticeState.${String(alert.notice_state)}`)}` : ''}
-      </div>
+      {heading ? <div className="text-[var(--color-text-1)]">{heading}</div> : null}
       {channels.map((channel, index) => (
         <div key={String(channel.channel_id ?? index)} className="text-[var(--color-text-2)]">
           {String(channel.name || '')} {t(`monitor.events.noticeChannelStatus.${String(channel.status)}`)}

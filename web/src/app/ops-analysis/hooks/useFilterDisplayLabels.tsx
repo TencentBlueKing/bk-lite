@@ -101,11 +101,12 @@ const DynamicOptionLabelLoader = ({
         ref,
         definitions,
         (id) => values[id],
+        definition.id,
       );
       if (upstream.found === false) return undefined;
       return valueOfFoundOptionsQueryUpstream(upstream);
     },
-  ), [definition.inputConfig, definitions, values]);
+  ), [definition.id, definition.inputConfig, definitions, values]);
   const state = useParamInputOptions(definition.inputConfig, {
     suppressErrorNotification: true,
   }, {

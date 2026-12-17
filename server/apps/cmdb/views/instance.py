@@ -1438,6 +1438,7 @@ class InstanceViewSet(CmdbPermissionMixin, viewsets.ViewSet):
         page = request.data.get("page", 1)
         page_size = request.data.get("page_size", 10)
         case_sensitive = request.data.get("case_sensitive", False)
+        include_count = request.data.get("include_count", True)
 
         if not search:
             return WebUtils.response_error("search keyword is required")
@@ -1461,6 +1462,11 @@ class InstanceViewSet(CmdbPermissionMixin, viewsets.ViewSet):
         # 构建权限映射
         permissions_map = CmdbRulesFormatUtil.format_user_groups_permissions(request=request, model_id="")
 
+        if isinstance(include_count, str):
+            include_count = include_count.strip().lower() not in {"false", "0", "no"}
+        else:
+            include_count = bool(include_count)
+
         result = InstanceManage.fulltext_search_by_model(
             search=search,
             model_id=model_id,
@@ -1469,6 +1475,7 @@ class InstanceViewSet(CmdbPermissionMixin, viewsets.ViewSet):
             page=page,
             page_size=page_size,
             case_sensitive=case_sensitive,
+            include_count=include_count,
         )
 
         result["data"] = [self._transport_instance(item) for item in result.get("data", [])]

@@ -1523,6 +1523,39 @@ def test_is_context_size_error_detects_provider_messages():
     assert not is_context_size_error("connection refused")
 
 
+def test_upstream_error_distinguishes_model_and_tool_404():
+    import anthropic
+    import httpx
+    import openai
+
+    from apps.opspilot.metis.llm.agent.tool_execution_planner import ToolPlanningError, is_llm_upstream_error
+
+    response = httpx.Response(404, request=httpx.Request("POST", "https://llm.example/v1/messages"))
+    assert is_llm_upstream_error(openai.NotFoundError("not found", response=response, body=None))
+    assert is_llm_upstream_error(anthropic.NotFoundError("not found", response=response, body=None))
+    assert is_llm_upstream_error(openai.APITimeoutError(request=response.request))
+    assert not is_llm_upstream_error(RuntimeError("Deployment not found: HTTP 404"))
+    assert not is_llm_upstream_error(ToolPlanningError("工具返回 do_request_failed"))
+
+
+@pytest.mark.parametrize("transport_failure", [False, True])
+def test_compatible_model_request_failure_is_upstream(monkeypatch, transport_failure):
+    from apps.core.utils.safe_requests import SafeRequestsError
+    from apps.opspilot.metis.llm.agent.tool_execution_planner import is_llm_upstream_error
+    from apps.opspilot.metis.llm.common import anthropic_compatible_adapter as adapter
+
+    def post(*args, **kwargs):
+        if transport_failure:
+            raise SafeRequestsError("connection refused")
+        return SimpleNamespace(status_code=429, text="rate limited")
+
+    monkeypatch.setattr(adapter, "safe_post_llm_endpoint", post)
+    client = adapter.AnthropicCompatibleChatClient(model="m", api_key="k", api_base="https://llm.example")
+    with pytest.raises(ValueError, match="connection refused" if transport_failure else "rate limited") as caught:
+        client.invoke("hello")
+    assert is_llm_upstream_error(caught.value)
+
+
 def test_is_llm_upstream_error_detects_gateway_failures():
     from apps.opspilot.metis.llm.agent.tool_execution_planner import extract_llm_upstream_request_id, is_llm_upstream_error, llm_upstream_user_message
 

@@ -204,6 +204,22 @@ def test_monitor_metrics_具名monitor_obj_id(ana_rpc):
     assert _last(ana_rpc.client) == ("monitor_metrics", (), {"monitor_obj_id": "obj1", "extra": 1})
 
 
+def test_query_monitor_instances_forwards_page_and_keyword(ana_rpc):
+    ana_rpc.query_monitor_instances("host", page=2, page_size=20, keyword="web", user_info={"team": 1})
+    assert _last(ana_rpc.client) == (
+        "query_monitor_instances",
+        (),
+        {
+            "monitor_object_id": "host",
+            "page": 2,
+            "page_size": 20,
+            "analysis_mode": "detail",
+            "keyword": "web",
+            "user_info": {"team": 1},
+        },
+    )
+
+
 def test_monitor_object_instances(ana_rpc):
     ana_rpc.monitor_object_instances("obj2", user_info={"team": 1})
     assert _last(ana_rpc.client) == (
@@ -300,6 +316,85 @@ def test_query_metric_series(ana_rpc):
         (),
         {"metric": "device_flow_bytes_rate", "mode": "range", "instance_ids": ["sw-1"]},
     )
+
+
+def test_list_monitor_policy_groups(ana_rpc):
+    ana_rpc.list_monitor_policy_groups(monitor_object_id=3, name="CPU", page=2, page_size=10, user_info={"team": 1})
+    assert _last(ana_rpc.client) == (
+        "list_monitor_policy_groups",
+        (),
+        {"monitor_object_id": 3, "name": "CPU", "page": 2, "page_size": 10, "user_info": {"team": 1}},
+    )
+
+
+def test_get_monitor_policy_group(ana_rpc):
+    ana_rpc.get_monitor_policy_group(8, user_info={"team": 1})
+    assert _last(ana_rpc.client) == ("get_monitor_policy_group", (), {"group_id": 8, "user_info": {"team": 1}})
+
+
+def test_list_monitor_policy_group_members(ana_rpc):
+    ana_rpc.list_monitor_policy_group_members(8, page=1, page_size=20)
+    assert _last(ana_rpc.client) == (
+        "list_monitor_policy_group_members",
+        (),
+        {"group_id": 8, "page": 1, "page_size": 20},
+    )
+
+
+def test_get_monitor_instance_policy(ana_rpc):
+    ana_rpc.get_monitor_instance_policy("host-a", user_info={"team": 1})
+    assert _last(ana_rpc.client) == (
+        "get_monitor_instance_policy",
+        (),
+        {"instance_id": "host-a", "user_info": {"team": 1}},
+    )
+
+
+def test_list_standalone_monitor_policies(ana_rpc):
+    ana_rpc.list_standalone_monitor_policies(monitor_object_id=3, name="CPU", instance_id="host-a")
+    assert _last(ana_rpc.client) == (
+        "list_standalone_monitor_policies",
+        (),
+        {"monitor_object_id": 3, "name": "CPU", "instance_id": "host-a", "page": 1, "page_size": 20},
+    )
+
+
+def test_get_standalone_monitor_policy(ana_rpc):
+    ana_rpc.get_standalone_monitor_policy(9)
+    assert _last(ana_rpc.client) == ("get_standalone_monitor_policy", (), {"policy_id": 9})
+
+
+def test_list_monitor_condition_metrics(ana_rpc):
+    ana_rpc.list_monitor_condition_metrics(3)
+    assert _last(ana_rpc.client) == ("list_monitor_condition_metrics", (), {"monitor_object_id": 3})
+
+
+def test_preview_monitor_policy_change(ana_rpc):
+    ana_rpc.preview_monitor_policy_change("create_standalone", payload={"name": "CPU"})
+    assert _last(ana_rpc.client) == (
+        "preview_monitor_policy_change",
+        (),
+        {"action": "create_standalone", "payload": {"name": "CPU"}},
+    )
+
+
+def test_apply_monitor_policy_change(ana_rpc):
+    ana_rpc.apply_monitor_policy_change("create_standalone", payload={"name": "CPU"}, confirm_token="token")
+    assert _last(ana_rpc.client) == (
+        "apply_monitor_policy_change",
+        (),
+        {"action": "create_standalone", "payload": {"name": "CPU"}, "confirm_token": "token"},
+    )
+
+
+def test_local_monitor_module_exports_policy_admin_handlers():
+    import apps.monitor.nats.monitor as monitor_nats
+
+    assert callable(monitor_nats.list_monitor_policy_groups)
+    assert callable(monitor_nats.get_standalone_monitor_policy)
+    assert callable(monitor_nats.list_monitor_condition_metrics)
+    assert callable(monitor_nats.preview_monitor_policy_change)
+    assert callable(monitor_nats.apply_monitor_policy_change)
 
 
 def test_get_zombie_host_report(ana_rpc):

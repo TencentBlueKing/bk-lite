@@ -258,7 +258,7 @@ tools:
       monitor_list_objects:
         description: 列出已纳管的监控对象类型。
       monitor_list_object_instances:
-        description: 按对象类型列出监控实例（含名称、IP 等）。
+        description: 按对象类型分页列出监控实例（含名称、IP）。每页最多 100 条，keyword 在分页前过滤。
       monitor_list_object_metrics:
         description: 列出某对象类型下的指标定义。
       monitor_list_instance_metrics:
@@ -275,6 +275,22 @@ tools:
         description: 查询主机 CPU/内存/磁盘均值与最高值快照。
       monitor_get_host_resource_top_by_time:
         description: 按时间窗查询全量主机 CPU/内存/磁盘使用率排行（Top N）。没写时区的时间按当前用户时区理解。
+      monitor_list_policy_groups:
+        description: 列出当前组织可见的监控策略组。
+      monitor_get_policy_group:
+        description: 查看策略组的规则、检测频率和通知。
+      monitor_list_standalone_policies:
+        description: 列出单策略。策略组里的规则不在其中。
+      monitor_get_standalone_policy:
+        description: 查看一条单策略的告警条件。
+      monitor_get_instance_policy:
+        description: 查看实例所在策略组和覆盖它的单策略。
+      monitor_list_condition_metrics:
+        description: 列出可用来编写告警条件的指标。
+      monitor_preview_policy_change:
+        description: 预览监控策略修改，不保存。
+      monitor_apply_policy_change:
+        description: 按已确认的预览内容保存监控策略修改。
   mlops:
     name: MLOps
     description: |
@@ -318,7 +334,7 @@ tools:
       用当前用户身份查询和变更 BK-Lite CMDB 资产：模型、实例增删改查、关联与拓扑、全文检索。权限由服务端校验。
     tools:
       cmdb_list_models:
-        description: 列出有权限的 CMDB 模型。
+        description: 列出有权限的 CMDB 模型，不含属性定义。
       cmdb_get_model_info:
         description: 按 model_id 获取模型详情。
       cmdb_list_model_attrs:
@@ -353,12 +369,10 @@ tools:
         description: 创建实例关联。
       cmdb_delete_instance_association:
         description: 删除实例关联。
-      cmdb_fulltext_search:
-        description: 全文检索实例。
       cmdb_fulltext_search_stats:
-        description: 全文检索统计。
+        description: 跨模型全文检索统计。只返回命中总数和各模型条数，不返回实例。
       cmdb_fulltext_search_by_model:
-        description: 按模型全文检索。
+        description: 按模型分页全文检索实例。model_id 用统计结果或用户点名的模型，每页最多 100 条。
   alerts:
     name: 告警中心
     description: |
@@ -378,18 +392,20 @@ tools:
       log_list_groups:
         description: 列出可访问的日志分组。
       log_search_structured:
-        description: 按正文关键词查询日志。中文正文关键字只使用调用时传入、且原样出现在用户原话里的词。状态、时间和查询口头语不会变成关键字，中英文都一样。问句里的普通英文单词和输出格式也不会变成关键字。没写时区的时间按当前用户时区理解，例如 2026-10-22 14:28:00；写了 Z 或 ±HH:MM 则按该偏移。不传则查近 24 小时。
+        description: 按正文关键词查询日志。单次最多 100 条，默认 10。中文正文关键字只使用调用时传入、且原样出现在用户原话里的词。状态、时间和查询口头语不会变成关键字，中英文都一样。问句里的普通英文单词和输出格式也不会变成关键字。没写时区的时间按当前用户时区理解，例如 2026-10-22 14:28:00；写了 Z 或 ±HH:MM 则按该偏移。不传则查近 24 小时。
       log_search_raw:
-        description: 使用原生 LogsQL 查询日志。没写时区的时间按当前用户时区理解，例如 2026-10-22 14:28:00；写了 Z 或 ±HH:MM 则按该偏移。不传则查近 24 小时。
+        description: 使用原生 LogsQL 查询日志。单次最多 100 条，默认 10。没写时区的时间按当前用户时区理解，例如 2026-10-22 14:28:00；写了 Z 或 ±HH:MM 则按该偏移。不传则查近 24 小时。
   ops_analysis_dashboard:
     name: 运营分析仪表盘
     description: |
       用当前用户身份检索运营分析数据源，并把校验通过的方案应用到当前仪表盘。
     tools:
       search_data_sources:
-        description: 检索当前组织可用于搭建运营分析仪表盘的数据源。返回的 candidates[].id 是唯一合法的 dataSource，fields[].name 是唯一合法字段名，禁止编造。组件标题用 fields[].title，说明用 fields[].description。chart_type 是该数据源允许的图表。一张盘要混用目录里实际支持的类型，不要全部做成 single。概览源最多两个 single 或 gauge，其余改用 pie、topN、line、table 的其他数据源。检索后的下一步只能调用 prepare_dashboard_proposal，不要只回复文字，也不要让用户手工添加。
+        description: 检索当前组织可用于搭建运营分析仪表盘的数据源。返回的 candidates[].id 是唯一合法的 dataSource，fields[].name 是唯一合法字段名，禁止编造。组件标题用 fields[].title，说明用 fields[].description。chart_type 是该数据源允许的图表。一张盘要混用目录里实际支持的类型，不要全部做成 single。概览源最多两个 single 或 gauge，其余改用 pie、topN、line、table 的其他数据源。没有点名地址、SQL、接口或全名时不要调用 resolve_dashboard_data_origin，有候选就调用 prepare_dashboard_proposal。一个能用的都没有时说明没有适配并询问是否新增。用户已经给出地址、SQL 或接口时再调用 resolve_dashboard_data_origin 核对。指定了来源且有多条对得上时，先列出名称和 query，等用户选定，选定前不要写入画布。不要只回复文字，也不要让用户手工添加。
       prepare_dashboard_proposal:
         description: 校验并应用运营分析仪表盘方案。通过后页面直接写入当前画布，不要再次调用。proposal.schemaVersion 固定为 "1.0"。layout 是扁平组件数组，禁止 row、children。dataSource 只能填 search_data_sources 返回的数字 id，字段只能填该数据源 fields 里的 name。chartType 必须属于该数据源的 chart_type。single 和 gauge 的 selectedFields 必须有一个字段。pie 填写 dimensionField 与 valueField。画布 12 列，同一行宽度之和不得超过 12。dashboard_id 用 current。用户要求搭建时必须调用本工具，不能只输出文字方案。
+      resolve_dashboard_data_origin:
+        description: 决定仪表盘组件的数据从哪来。能复用已有数据源就复用。模糊搭盘没有定位信息时不要调用本工具，去检索再配置，不要追问类型。给出了地址、SQL 或接口但当前组织没有对应源时，先问是否新增，同意且必填项齐了再确认保存。确认不能代替是否新增。缺什么只问什么，端口不要默认。不新建命名空间，不修改内置数据源。
   attachment_file:
     name: 工作流附件文件
     description: |
@@ -627,7 +643,7 @@ tools:
       - get_current_time: 获取当前用户时区下的当前时间
     tools:
       get_current_time:
-        description: 获取当前用户时区下的当前时间。时区缺失或非法时使用 Asia/Shanghai。
+        description: 获取当前用户时区下的当前时间。时区缺失或非法时使用 Asia/Shanghai。当涉及到时间信息，为避免模型的时间信息异常，优先调用 get_current_time 获取当前时间进行推算。
   duckduckgo:
     name: DuckDuckGo搜索
     description: |
@@ -1035,12 +1051,6 @@ tools:
       Elasticsearch 操作工具模块
 
       提供 Elasticsearch 连接管理、索引查看与检索查询能力，便于 Agent 查看和操作 Elasticsearch 集群。
-  kubernetes_data_collection:
-    name: Kubernetes 数据采集
-    description: |
-      Kubernetes 数据采集工具模块
-
-      采集 Kubernetes 集群资源、指标与事件，用于巡检、可观测性与分析场景。
   agent_browser:
     name: 智能浏览器
     description: |

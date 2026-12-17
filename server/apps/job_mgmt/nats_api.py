@@ -7,6 +7,7 @@ from datetime import timedelta
 from django.db import IntegrityError
 from django.db.models import Q
 from django.utils import timezone
+from rest_framework.exceptions import ValidationError
 
 import nats_client
 from apps.core.logger import job_logger as logger
@@ -26,7 +27,7 @@ from apps.job_mgmt.services.execution_cancellation_service import (
     ExecutionCancellationError,
     request_execution_cancel,
 )
-from apps.job_mgmt.services.execution_service import ExecutionAuthorizationError, ExecutionService
+from apps.job_mgmt.services.execution_service import ExecutionAuthorizationError, ExecutionDispatchError, ExecutionService
 from apps.job_mgmt.services.nats_module_service import get_module_data, get_module_list
 from apps.job_mgmt.services.param_crypto import ParamCrypto
 from apps.job_mgmt.services.script_normalize import normalize_script_line_endings
@@ -1185,6 +1186,134 @@ def execute_automation_script_local(data: dict, actor_context: dict):
     if target_scope_error:
         return {"result": False, "message": target_scope_error}
     return _run_script_execute(data or {}, trusted_actor=actor)
+
+
+def _positive_template_id(value):
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        return None
+    return value
+
+
+def _align_template_params(definitions, submitted) -> list:
+    by_name = {}
+    for item in submitted or []:
+        if not isinstance(item, dict):
+            continue
+        name = item.get("name")
+        if isinstance(name, str) and name and name not in by_name:
+            by_name[name] = item
+    ordered = []
+    seen = set()
+    for definition in definitions or []:
+        if not isinstance(definition, dict):
+            continue
+        name = definition.get("name")
+        if not isinstance(name, str) or not name or name in seen:
+            continue
+        seen.add(name)
+        incoming = by_name.get(name)
+        if isinstance(incoming, dict) and incoming.get("is_modified") is True:
+            value = incoming.get("value", "")
+            ordered.append({"name": name, "value": "" if value is None else value, "is_modified": True})
+        else:
+            ordered.append({"name": name, "value": "", "is_modified": False})
+    return ordered
+
+
+def _validation_error_message(exc: ValidationError) -> str:
+    detail = exc.detail
+    texts = []
+    if isinstance(detail, dict):
+        values = detail.values()
+    elif isinstance(detail, list):
+        values = detail
+    else:
+        values = [detail]
+    for value in values:
+        if isinstance(value, (list, tuple)):
+            texts.extend(str(item) for item in value)
+        else:
+            texts.append(str(value))
+    message = "; ".join(item for item in texts if item)[:500]
+    return message or "作业参数非法"
+
+
+def execute_automation_template_local(data: dict, actor_context: dict):
+    """同进程模板执行：按可信组织加载脚本或 Playbook 的当前内容。"""
+    actor = _automation_actor_context(actor_context)
+    if actor is None:
+        return {"result": False, "message": "缺少可信执行上下文"}
+    payload = data or {}
+    requested_team_ids = normalize_team(payload.get("team"))
+    if not requested_team_ids or not requested_team_ids <= actor["authorized_team_ids"]:
+        return {"result": False, "message": "无权在目标组织执行作业"}
+    terminated_message = _reject_if_workflow_execution_terminated(str(payload.get("workflow_execution_id") or ""))
+    if terminated_message:
+        return {"result": False, "message": terminated_message}
+
+    script_id = _positive_template_id(payload.get("script_id"))
+    playbook_id = _positive_template_id(payload.get("playbook_id"))
+    if bool(script_id) == bool(playbook_id):
+        return {"result": False, "message": "script_id 与 playbook_id 不能同时存在" if script_id else "必须指定脚本或 Playbook 模板"}
+    if payload.get("script_content"):
+        return {"result": False, "message": "临时脚本和作业模板不能同时使用"}
+    target_source = payload.get("target_source")
+    target_list = payload.get("target_list") or []
+    if playbook_id and (target_source == "node_mgmt" or any(isinstance(item, dict) and item.get("node_id") for item in target_list)):
+        return {"result": False, "message": "Playbook 执行仅支持 Ansible 驱动的目标管理主机"}
+    target_scope_error = _validate_openapi_target_scope(target_source, target_list, requested_team_ids)
+    if target_scope_error:
+        return {"result": False, "message": target_scope_error}
+
+    template_id = script_id or playbook_id
+    try:
+        template = (
+            ExecutionService.fetch_authorized_script(script_id, requested_team_ids)
+            if script_id
+            else ExecutionService.fetch_authorized_playbook(playbook_id, requested_team_ids)
+        )
+        try:
+            timeout = int(payload.get("timeout") or 600)
+        except (TypeError, ValueError):
+            return {"result": False, "message": "超时参数非法"}
+        execution = ExecutionService.create_quick_execution(
+            data={
+                "name": str(payload.get("name") or "编排中心-作业模板")[:256],
+                "target_source": target_source,
+                "target_list": target_list,
+                "team": list(requested_team_ids),
+                "timeout": max(30, min(timeout, 3600)),
+                "params": _align_template_params(getattr(template, "params", None), payload.get("params") or []),
+                **({"script_id": script_id} if script_id else {"playbook_id": playbook_id}),
+            },
+            team=list(requested_team_ids),
+            authorized_team_ids=requested_team_ids,
+            username=actor["user"],
+            timeout_explicit=True,
+            credential_actor=_trusted_vault_actor(actor, list(requested_team_ids)),
+        )
+    except ExecutionAuthorizationError as exc:
+        return {"result": False, "message": exc.message}
+    except ExecutionDispatchError as exc:
+        return {"result": False, "message": exc.message}
+    except ValidationError as exc:
+        return {"result": False, "message": _validation_error_message(exc)}
+    except Exception as exc:
+        logger.exception(
+            "automation template submit failed: failed_stage=create template_id=%s error_type=%s",
+            template_id,
+            type(exc).__name__,
+        )
+        return {"result": False, "message": "作业模板执行失败"}
+
+    logger.info(
+        "automation template submitted: kind=%s template_id=%s task_id=%s target_count=%s",
+        "script" if script_id else "playbook",
+        template_id,
+        execution.id,
+        len(target_list) if isinstance(target_list, list) else 0,
+    )
+    return {"result": True, "data": {"task_id": execution.id}}
 
 
 def execute_automation_file_distribute_local(data: dict, actor_context: dict):

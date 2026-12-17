@@ -12,6 +12,7 @@ import {
   K3sCommandData,
   K3sVerificationResult,
   PluginGuideDoc,
+  CollectorPackStatus,
   SnmpCollectTemplateDoc,
 } from '@/app/monitor/types/integration';
 import { AxiosRequestConfig } from 'axios';
@@ -327,6 +328,13 @@ const useIntegrationApi = () => {
       },
       getPluginGuide: async (id: React.Key): Promise<PluginGuideDoc> => {
         return await get(`/monitor/api/monitor_plugin/${String(id)}/guide/`);
+      },
+      getCollectorPackStatus: async (
+        id: React.Key
+      ): Promise<CollectorPackStatus> => {
+        return await get(
+          `/monitor/api/monitor_plugin/${String(id)}/collector_pack_status/`
+        );
       },
       createCustomTemplate: async (data: Record<string, any>) => {
         return await post(`/monitor/api/monitor_plugin/`, data);

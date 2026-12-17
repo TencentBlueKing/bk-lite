@@ -99,3 +99,9 @@ Confirm collection uses 64-bit `ifHCInOctets` / `ifHCOutOctets`. This template c
 ### No optical DDM series
 
 Empty `hwOpticalModuleInfoTable` is expected when the chassis has no optical modules. Invalid readings `2147483647` are dropped. Rx/Tx power is stored as dBm×100; the query divides by 100 to display dBm. Voltage is millivolts and the query divides by 1000 to display volts.
+
+## AP sub-objects
+
+After upgrade, an AC that is already onboarded does not switch to the new template by itself. Redispatch its collect config. Redispatch overwrites hand-edited config, up to 200 instances at a time. The new samples carry the AP name (`hwWlanApName`) and `resource_type=wireless_ap`. Wireless AP then appears under Wireless in the monitor view. The instance name follows the AP name configured on the AC and overwrites a name edited in the platform on the next discovery.
+
+Standby AP rows stay on the controller metrics and are not created as AP instances. Renaming an AP on the AC starts a new series for that AP.

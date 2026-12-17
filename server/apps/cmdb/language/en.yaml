@@ -112,6 +112,7 @@ MODEL:
   aliyun_mongodb: Alibaba Cloud MongoDB
   aliyun_mysql: Alibaba Cloud MySQL
   aliyun_pgsql: Alibaba Cloud PgSQL
+  aliyun_polardb: Alibaba Cloud PolarDB
   aliyun_redis: Alibaba Cloud Redis
   application: Application
   aws_cf: AWS CloudFront
@@ -1573,6 +1574,33 @@ ATTR:
     charge_type: Charge Type
     create_time: Create Time
     expired_time: Expiry time
+    auto_collect: Auto Collect
+    collect_time: Last Updated Time
+    collect_task: Collect Task
+    tag: Tag
+  aliyun_polardb:
+    inst_name: Name
+    organization: Organization
+    resource_name: Resource Name
+    resource_id: Resource ID
+    region: Region
+    zone: Zone
+    vpc: VPC
+    engine: Engine
+    version: Database Version
+    status: State
+    class: Class
+    node_count: Node Count
+    cpu: CPU Count
+    memory_mb: Memory(M)
+    storage_type: Storage Type
+    storage_gb: Storage(GB)
+    network_type: Network Type
+    lock_mode: Lock Mode
+    charge_type: Charge Type
+    serverless_type: Serverless Type
+    create_time: Create Time
+    expire_time: Expiry time
     auto_collect: Auto Collect
     collect_time: Last Updated Time
     collect_task: Collect Task

@@ -2,7 +2,7 @@ import { OBJECT_DEFAULT_ICON } from '@/app/monitor/constants';
 import { withDashboardReturnContext } from '@/app/monitor/dashboards/shared/utils';
 import { encodeInstanceIdValuesParam } from '@/app/monitor/dashboards/shared/utils/instance';
 
-import { resolveDashboardUrl } from '@/app/monitor/dashboards/registry';
+import { resolveEntryDashboardUrl } from '@/app/monitor/dashboards/registry';
 
 type DashboardUrlResolver = (
   objectName?: string | null,
@@ -78,7 +78,7 @@ export const buildAssetViewUrl = ({
       monitorItem?.display_name,
       queryString
     ) ||
-    resolveDashboardUrl({
+    resolveEntryDashboardUrl({
       monitorObjectName: monitorItem?.name,
       monitorObjectDisplayName: monitorItem?.display_name,
       instancePlugins: row.plugins,

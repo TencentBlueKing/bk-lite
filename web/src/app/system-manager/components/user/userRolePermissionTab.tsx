@@ -58,6 +58,7 @@ const UserRolePermissionTab: React.FC<UserRolePermissionTabProps> = ({
   onRefreshRoleTree,
 }) => {
   const { t } = useTranslation();
+  const [keyword, setKeyword] = useState('');
   const [search, setSearch] = useState('');
   const [overlayOpen, setOverlayOpen] = useState(false);
   const [selectedRole, setSelectedRole] = useState<SelectedUserRole | null>(null);
@@ -201,9 +202,16 @@ const UserRolePermissionTab: React.FC<UserRolePermissionTabProps> = ({
               className="w-60"
               prefix={<SearchOutlined />}
               placeholder={t('common.search')}
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
+              value={keyword}
               allowClear
+              onChange={(event) => {
+                const next = event.target.value;
+                setKeyword(next);
+                if (!next) {
+                  setSearch('');
+                }
+              }}
+              onPressEnter={() => setSearch(keyword.trim())}
             />
             {viewMenusLink}
             <span className="ml-auto text-xs text-[var(--color-text-3)]">

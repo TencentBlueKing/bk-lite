@@ -166,6 +166,69 @@ class MonitorOperationAnaRpc(BaseOperationAnaRpc):
         """删除监控告警策略"""
         return self.client.run("delete_monitor_policy", policy_id=policy_id, **kwargs)
 
+    def list_monitor_policy_groups(self, monitor_object_id=None, name=None, page=1, page_size=20, **kwargs):
+        """查询当前数据范围内的策略组。"""
+        return self.client.run(
+            "list_monitor_policy_groups",
+            monitor_object_id=monitor_object_id,
+            name=name,
+            page=page,
+            page_size=page_size,
+            **kwargs,
+        )
+
+    def get_monitor_policy_group(self, group_id, **kwargs):
+        """查询策略组详情和组内规则的告警条件。"""
+        return self.client.run("get_monitor_policy_group", group_id=group_id, **kwargs)
+
+    def list_monitor_policy_group_members(self, group_id, page=1, page_size=20, **kwargs):
+        """查询策略组成员。"""
+        return self.client.run(
+            "list_monitor_policy_group_members",
+            group_id=group_id,
+            page=page,
+            page_size=page_size,
+            **kwargs,
+        )
+
+    def get_monitor_instance_policy(self, instance_id, **kwargs):
+        """查询实例所在策略组和覆盖它的单策略。"""
+        return self.client.run("get_monitor_instance_policy", instance_id=instance_id, **kwargs)
+
+    def list_standalone_monitor_policies(self, monitor_object_id=None, name=None, instance_id=None, page=1, page_size=20, **kwargs):
+        """查询单策略。组内规则不在结果里。"""
+        return self.client.run(
+            "list_standalone_monitor_policies",
+            monitor_object_id=monitor_object_id,
+            name=name,
+            instance_id=instance_id,
+            page=page,
+            page_size=page_size,
+            **kwargs,
+        )
+
+    def get_standalone_monitor_policy(self, policy_id, **kwargs):
+        """查询单策略告警条件。组内规则会返回所属策略组。"""
+        return self.client.run("get_standalone_monitor_policy", policy_id=policy_id, **kwargs)
+
+    def list_monitor_condition_metrics(self, monitor_object_id, **kwargs):
+        """查询可用来编写告警条件的指标。不返回查询语句。"""
+        return self.client.run("list_monitor_condition_metrics", monitor_object_id=monitor_object_id, **kwargs)
+
+    def preview_monitor_policy_change(self, action, payload=None, **kwargs):
+        """预览策略修改。不落库，返回一次性确认令牌。"""
+        return self.client.run("preview_monitor_policy_change", action=action, payload=payload, **kwargs)
+
+    def apply_monitor_policy_change(self, action, payload=None, confirm_token=None, **kwargs):
+        """按预览时的同一份内容保存策略修改。"""
+        return self.client.run(
+            "apply_monitor_policy_change",
+            action=action,
+            payload=payload,
+            confirm_token=confirm_token,
+            **kwargs,
+        )
+
     def monitor_objects(self, **kwargs):
         """查询监控对象列表"""
         return self.client.run("monitor_objects", **kwargs)
@@ -181,6 +244,18 @@ class MonitorOperationAnaRpc(BaseOperationAnaRpc):
     def monitor_metrics(self, monitor_obj_id: str, **kwargs):
         """查询指标信息"""
         return self.client.run("monitor_metrics", monitor_obj_id=monitor_obj_id, **kwargs)
+
+    def query_monitor_instances(self, monitor_object_id, page=1, page_size=20, keyword=None, analysis_mode="detail", **kwargs):
+        """分页查询监控实例。keyword 在分页前按名称、IP、实例 ID 过滤。"""
+        payload = {
+            "monitor_object_id": monitor_object_id,
+            "page": page,
+            "page_size": page_size,
+            "analysis_mode": analysis_mode,
+        }
+        if keyword:
+            payload["keyword"] = keyword
+        return self.client.run("query_monitor_instances", **payload, **kwargs)
 
     def monitor_object_instances(self, monitor_obj_id: str, **kwargs):
         """查询监控对象实例列表

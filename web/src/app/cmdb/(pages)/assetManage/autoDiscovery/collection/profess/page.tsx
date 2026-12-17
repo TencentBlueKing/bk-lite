@@ -1030,7 +1030,7 @@ const ProfessionalCollection: React.FC = () => {
               type="link"
               size="small"
               className="h-auto px-0"
-              disabled={executing}
+              disabled={!actions.editEnabled}
               onClick={() => handleEdit(record)}
             >
               {t('Collection.table.modify')}

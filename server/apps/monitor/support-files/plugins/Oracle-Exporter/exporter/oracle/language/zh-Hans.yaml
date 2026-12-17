@@ -144,13 +144,13 @@ monitor_object_metric:
       desc: 数据保护传输落后的时间
     oracledb_archived_log_total_gauge:
       name: 归档总空间
-      desc: 存放归档日志的磁盘组总容量
+      desc: 归档所在磁盘组或快速恢复区的总容量
     oracledb_archived_log_used_gauge:
       name: 归档已用空间
-      desc: 存放归档日志的磁盘组已使用空间
+      desc: 归档所在磁盘组或快速恢复区的已用空间
     oracledb_archived_log_usage_ratio_gauge:
       name: 归档使用率
-      desc: 存放归档日志的磁盘组已用容量占比
+      desc: 归档所在磁盘组或快速恢复区的已用占比
     process_cpu_seconds_total_counter:
       name: 监控探针进程CPU秒数总计
       desc: Oracle数据库监控探针进程已使用的CPU时间总量

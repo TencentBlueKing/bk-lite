@@ -276,6 +276,11 @@ def region_secret_should_redact(value) -> bool:
     return True
 
 
+_CONNECT_STATUS_NAMES = frozenset({"ConnectStatus", "ConnectStatus_gauge"})
+_CONNECT_STATUS_FIELDS = ("gauge", "value", "ConnectStatus", "ConnectStatus_gauge")
+_PROMETHEUS_CONNECT_STATUS = re.compile(r"^(ConnectStatus(?:_gauge)?)(?:\{[^}]*\})?\s+" r"([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)")
+
+
 def stdout_has_influx_metrics(stdout) -> bool:
     """脱敏和截断之前判断原始 stdout 是否至少有一行 Influx 指标。"""
     if stdout in (None, ""):
@@ -284,6 +289,89 @@ def stdout_has_influx_metrics(stdout) -> bool:
         if _is_influx_metric_line(raw_line):
             return True
     return False
+
+
+def connect_status_values(stdout) -> list[float]:
+    """抽出 ConnectStatus 采样。没有该指标时返回空列表。"""
+    values = []
+    for raw_line in str(stdout or "").splitlines():
+        value = _connect_status_value(raw_line)
+        if value is not None:
+            values.append(value)
+    return values
+
+
+def connect_status_all_down(stdout) -> bool:
+    """出现 ConnectStatus 且值全是 0。没有该指标时不是失败。"""
+    values = connect_status_values(stdout)
+    return bool(values) and all(value == 0 for value in values)
+
+
+def _connect_status_value(raw_line: str):
+    line = str(raw_line or "").strip()
+    if not line or line.startswith("#"):
+        return None
+    prometheus = _PROMETHEUS_CONNECT_STATUS.match(line)
+    if prometheus:
+        return _parse_metric_number(prometheus.group(2))
+    split_at = _first_unescaped_space(line)
+    if split_at is None:
+        return None
+    head = line[:split_at]
+    fields = _strip_influx_timestamp(line[split_at + 1 :].strip())
+    measurement = _measurement_name(head)
+    if measurement in _CONNECT_STATUS_NAMES:
+        return _connect_field_value(fields)
+    if measurement != "prometheus":
+        return None
+    metric_name = _influx_tags(head).get("__name__")
+    if metric_name not in _CONNECT_STATUS_NAMES:
+        return None
+    return _connect_field_value(fields)
+
+
+def _connect_field_value(fields: str):
+    numbers = {}
+    for part in _split_unescaped(fields, ","):
+        key, separator, raw_value = _split_once_unescaped(part, "=")
+        if not separator:
+            continue
+        number = _parse_metric_number(raw_value)
+        if number is None:
+            continue
+        numbers[_unescape_influx_token(key)] = number
+    for key in _CONNECT_STATUS_FIELDS:
+        if key in numbers:
+            return numbers[key]
+    if len(numbers) == 1:
+        return next(iter(numbers.values()))
+    return None
+
+
+def _influx_tags(head: str) -> dict:
+    tags = {}
+    parts = _split_unescaped(head, ",")
+    for part in parts[1:]:
+        key, separator, value = _split_once_unescaped(part, "=")
+        if not separator:
+            continue
+        tags[_unescape_influx_token(key)] = _unescape_influx_token(value)
+    return tags
+
+
+def _parse_metric_number(raw_value):
+    text = str(raw_value or "").strip()
+    if len(text) >= 2 and text[0] == '"' and text[-1] == '"':
+        text = text[1:-1].strip()
+    if len(text) >= 2 and text[-1] in {"i", "u"}:
+        text = text[:-1]
+    try:
+        number = float(text)
+    except (TypeError, ValueError):
+        return None
+    if number != number:
+        return None
+    return number
 
 
 def output_indicates_auth_failure(stdout, stderr) -> bool:
