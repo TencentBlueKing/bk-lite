@@ -202,7 +202,7 @@ def test_audit_failure_after_enqueue_keeps_queued_material(caplog):
     body = "根分区连续上涨，先清理日志再扩容。"
     caplog.set_level("WARNING", logger="opspilot")
 
-    with _patch_runner(), patch(
+    with _patch_runner(), patch("apps.opspilot.services.tool_events.emit_from_tool", side_effect=RuntimeError("event down")), patch(
         "apps.opspilot.services.wiki.chat_material_service.OperationLog.objects.create",
         side_effect=RuntimeError("audit down"),
     ):
@@ -236,7 +236,7 @@ def test_audit_failure_after_build_started_still_reports_success():
         Material.objects.update(status="building")
         raise RuntimeError("audit down")
 
-    with _patch_runner(), patch(
+    with _patch_runner(), patch("apps.opspilot.services.tool_events.emit_from_tool", side_effect=RuntimeError("event down")), patch(
         "apps.opspilot.services.wiki.chat_material_service.OperationLog.objects.create",
         side_effect=_promote_then_fail,
     ):
@@ -497,7 +497,7 @@ def test_tool_reads_server_actor_and_has_no_user_argument():
     def _capture(name, payload):
         captured.append((name, payload))
 
-    with _patch_runner(), patch("langchain_core.callbacks.dispatch_custom_event", side_effect=_capture):
+    with _patch_runner(), patch("apps.opspilot.services.tool_events.emit_from_tool", side_effect=_capture):
         reply = save_wiki_material.func(
             explicit_request=True,
             title="磁盘将满",
@@ -843,7 +843,7 @@ def test_event_dispatch_failure_still_reports_writing(caplog):
     caplog.set_level("WARNING", logger="opspilot")
 
     with _patch_runner(), patch(
-        "langchain_core.callbacks.dispatch_custom_event",
+        "apps.opspilot.services.tool_events.emit_from_tool",
         side_effect=RuntimeError("event down"),
     ):
         reply = _write(skill, user, body="正文不应出现在事件失败日志")

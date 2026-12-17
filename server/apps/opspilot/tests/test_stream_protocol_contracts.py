@@ -5,6 +5,7 @@ import json
 import pydantic.root_model  # noqa: F401
 import pytest
 
+from apps.opspilot.harness.types import RunRequest
 from apps.opspilot.utils import agui_chat, sse_chat, stream_common
 
 pytestmark = pytest.mark.unit
@@ -74,18 +75,18 @@ def test_think_passthrough_keeps_content_when_visibility_enabled():
 
 
 @pytest.mark.asyncio
-async def test_openai_agent_stream_filters_thinking_and_replays_custom_events():
-    class Graph:
-        async def agui_stream(self, _request):
+async def test_openai_agent_stream_filters_thinking_and_replays_custom_events(monkeypatch):
+    class Stream:
+        async def agui_stream(self, _request, **kwargs):
             yield "event: ignored\n\n"
             yield "data: not-json\n\n"
             yield 'data: {"type":"CUSTOM","name":"browser_step","step":1}\n\n'
             yield ('data: {"type":"TEXT_MESSAGE_CONTENT",' '"delta":"<think>internal</think>database healthy"}\n\n')
 
+    monkeypatch.setattr(sse_chat, "agui_stream", Stream().agui_stream)
     events = []
     async for item in sse_chat._generate_agent_stream(
-        Graph(),
-        {"message": "inspect"},
+        RunRequest(user_message="inspect"),
         "ops",
         show_think=False,
     ):
@@ -104,17 +105,17 @@ async def test_openai_agent_stream_filters_thinking_and_replays_custom_events():
 
 
 @pytest.mark.asyncio
-async def test_openai_agent_stream_maps_runtime_errors_to_terminal_chunk():
-    class BrokenGraph:
-        async def agui_stream(self, _request):
+async def test_openai_agent_stream_maps_runtime_errors_to_terminal_chunk(monkeypatch):
+    class BrokenStream:
+        async def agui_stream(self, _request, **kwargs):
             raise RuntimeError("provider unavailable")
             yield  # pragma: no cover
 
+    monkeypatch.setattr(sse_chat, "agui_stream", BrokenStream().agui_stream)
     events = [
         event
         async for event in sse_chat._generate_agent_stream(
-            BrokenGraph(),
-            {},
+            RunRequest(),
             "ops",
             show_think=False,
         )

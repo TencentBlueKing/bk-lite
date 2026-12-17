@@ -51,7 +51,7 @@ def test_same_thread_locales_do_not_leak():
 def test_invoke_chat_locales_do_not_leak_on_the_same_thread(monkeypatch):
     seen = []
 
-    class _Graph:
+    class _Run:
         async def execute(self, _request):
             seen.append(get_run_locale())
             return _chat_result()
@@ -66,8 +66,8 @@ def test_invoke_chat_locales_do_not_leak_on_the_same_thread(monkeypatch):
     )
     monkeypatch.setattr(
         chat_service_module,
-        "create_agent_instance",
-        lambda _skill_type, _chat_kwargs: (_Graph(), SimpleNamespace()),
+        "execute",
+        _Run().execute,
     )
 
     first, _, _ = ChatService.invoke_chat({"llm_model": 1, "skill_type": "test", "locale": "zh-Hans"})
@@ -90,10 +90,10 @@ def test_invoke_chat_resets_locale_when_agent_setup_fails(monkeypatch):
         staticmethod(lambda kwargs, _model: ({"locale": kwargs.get("locale") or "en"}, {}, {})),
     )
 
-    def _boom(_skill_type, _chat_kwargs):
+    def _boom(_request):
         raise RuntimeError("agent setup failed")
 
-    monkeypatch.setattr(chat_service_module, "create_agent_instance", _boom)
+    monkeypatch.setattr(chat_service_module, "execute", _boom)
 
     failed, _, _ = ChatService.invoke_chat({"llm_model": 1, "skill_type": "test", "locale": "zh-Hans"})
     assert failed["success"] is False
@@ -101,15 +101,15 @@ def test_invoke_chat_resets_locale_when_agent_setup_fails(monkeypatch):
 
     seen = []
 
-    class _Graph:
+    class _Run:
         async def execute(self, _request):
             seen.append(get_run_locale())
             return _chat_result()
 
     monkeypatch.setattr(
         chat_service_module,
-        "create_agent_instance",
-        lambda _skill_type, _chat_kwargs: (_Graph(), SimpleNamespace()),
+        "execute",
+        _Run().execute,
     )
     followed, _, _ = ChatService.invoke_chat({"llm_model": 1, "skill_type": "test", "locale": "en"})
     assert followed["success"] is True
@@ -117,13 +117,14 @@ def test_invoke_chat_resets_locale_when_agent_setup_fails(monkeypatch):
     assert get_run_locale() == "en"
 
 
+@pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("request_context", [False, True])
 @pytest.mark.parametrize("fail_first", [False, True])
 def test_invoke_chat_from_sync_bridge_can_run_async_middleware(monkeypatch, request_context, fail_first):
     """NATS 等异步入口的同步调用不得把执行器占用状态带入 Agent 线程。"""
-    from apps.opspilot.metis.llm.middleware.conversation_skill_package import ConversationSkillPackageMiddleware
     from apps.opspilot.metis.llm.tools.kubernetes import cluster
     from apps.opspilot.services import chat_service as chat_service_module
+    from apps.opspilot.services.tool_policies.conversation_skill_package import SkillPackageDraft
     from nats_client.utils import database_sync_to_async
 
     seen = []
@@ -134,12 +135,12 @@ def test_invoke_chat_from_sync_bridge_can_run_async_middleware(monkeypatch, requ
     monkeypatch.setattr(cluster, "prepare_context", lambda config: None)
     monkeypatch.setattr(cluster.client, "CoreV1Api", lambda: core)
 
-    class _Graph:
+    class _Run:
         async def execute(self, _request):
             seen.append(get_run_locale())
             executor_thread = await sync_to_async(threading.current_thread, thread_sensitive=True)()
             executor_threads.append(executor_thread)
-            result = await ConversationSkillPackageMiddleware().aafter_model({"messages": []}, SimpleNamespace())
+            result = await SkillPackageDraft().avalidate_draft({"messages": []}, SimpleNamespace())
             assert result is None
             tool_result = await cluster.verify_kubernetes_connection.ainvoke({})
             assert await sync_to_async(threading.current_thread, thread_sensitive=True)() is executor_thread
@@ -153,7 +154,7 @@ def test_invoke_chat_from_sync_bridge_can_run_async_middleware(monkeypatch, requ
         "format_chat_server_kwargs",
         staticmethod(lambda kwargs, _model: ({"locale": kwargs.get("locale") or "en"}, {}, {})),
     )
-    monkeypatch.setattr(chat_service_module, "create_agent_instance", lambda *_args: (_Graph(), SimpleNamespace()))
+    monkeypatch.setattr(chat_service_module, "execute", _Run().execute)
 
     async def run():
         async with ThreadSensitiveContext() if request_context else nullcontext():
@@ -182,16 +183,16 @@ def test_agui_and_sse_streams_do_not_leak_locale(monkeypatch):
 
     seen = []
 
-    class _Graph:
+    class _Run:
         async def agui_stream(self, _request, **_kwargs):
             seen.append(get_run_locale())
             if False:
                 yield ""
 
     monkeypatch.setattr(agui_chat, "_prepare_agui_chat_kwargs", lambda params: {"locale": params.get("locale")})
-    monkeypatch.setattr(agui_chat, "create_agent_instance", lambda *_args, **_kwargs: (_Graph(), SimpleNamespace(extra_config={})))
-    monkeypatch.setattr(sse_chat, "_prepare_stream_prerequisites", lambda params: ("basic", {"locale": params.get("locale")}))
-    monkeypatch.setattr(sse_chat, "create_agent_instance", lambda *_args, **_kwargs: (_Graph(), SimpleNamespace()))
+    monkeypatch.setattr(agui_chat, "agui_stream", _Run().agui_stream)
+    monkeypatch.setattr(sse_chat, "_prepare_stream_prerequisites", lambda params: {"locale": params.get("locale")})
+    monkeypatch.setattr(sse_chat, "agui_stream", _Run().agui_stream)
 
     async def _agui(locale):
         gen = agui_chat._generate_agui_stream(

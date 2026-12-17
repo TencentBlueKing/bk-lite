@@ -44,7 +44,7 @@ def _monitor_tools():
 
 
 def test_monitor_tool_descriptions_guide_metric_queries():
-    """规划器只看短描述；须表达监控能力边界与关键调用约束。"""
+    """工具搜索只展示短描述；须表达监控能力边界与关键调用约束。"""
     tools = {tool.name: tool for tool in _monitor_tools()}
     for name, tool in tools.items():
         text = " ".join((tool.description or "").split())
@@ -171,27 +171,6 @@ def test_monitor_top_by_time_reads_naive_time_in_user_timezone(mocker):
         "2026-10-21T06:53:09.000Z",
         "2026-10-21T07:03:09.000Z",
     ]
-
-
-def test_monitor_planner_hint_prefers_top_by_time_for_ranking_questions():
-    """选型发生在读完全部工具描述之后，必须在系统 prompt 里显式引导。"""
-    from apps.opspilot.metis.llm.agent.tool_execution_planner import _MONITOR_CATALOG_HINT
-
-    assert "monitor_get_host_resource_top_by_time" in _MONITOR_CATALOG_HINT
-    assert "排行" in _MONITOR_CATALOG_HINT
-    # 明确禁止用 snapshot 做排行，避免重演 37 台被判成 4 台
-    assert "monitor_get_host_resource_snapshot" in _MONITOR_CATALOG_HINT
-    assert "负数" in _MONITOR_CATALOG_HINT
-    assert "monitor_summarize_metric_trend" in _MONITOR_CATALOG_HINT
-
-
-def test_monitor_planner_step_guidance_warns_against_snapshot_host_count():
-    from apps.opspilot.metis.llm.chain.node import ToolsNodes
-
-    guidance = ToolsNodes._planned_tool_step_guidance()
-    assert "monitor_get_host_resource_top_by_time" in guidance
-    assert "host_count" in guidance
-    assert "禁止把返回的点写入 data" in guidance
 
 
 def test_monitor_constructor_has_no_identity_params():
@@ -1294,7 +1273,7 @@ def test_monitor_query_metric_data_converts_unix_seconds_to_ms(mocker):
 
 
 def test_builtin_monitor_tool_descriptor_shape():
-    """The builtin descriptor keeps the langchain URL and seven sub-tools."""
+    """The descriptor exposes both metric queries and monitor policy tools."""
     from apps.core.utils.loader import LanguageLoader
     from apps.opspilot.services import builtin_tools
 
@@ -1307,7 +1286,16 @@ def test_builtin_monitor_tool_descriptor_shape():
     assert descriptor["params"]["url"] == "langchain:monitor"
     sub_names = {tool["name"] for tool in descriptor["tools"]}
     assert "CONSTRUCTOR_PARAMS" not in sub_names
-    assert sub_names == {tool.name for tool in _monitor_tools()}
+    assert sub_names == {tool.name for tool in _monitor_tools()} | {
+        "monitor_list_policy_groups",
+        "monitor_get_policy_group",
+        "monitor_list_standalone_policies",
+        "monitor_get_standalone_policy",
+        "monitor_get_instance_policy",
+        "monitor_list_condition_metrics",
+        "monitor_preview_policy_change",
+        "monitor_apply_policy_change",
+    }
 
 
 def test_monitor_list_active_alerts_rejects_non_digit_monitor_obj_id(mocker):

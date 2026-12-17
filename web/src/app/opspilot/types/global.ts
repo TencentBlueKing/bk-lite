@@ -27,7 +27,7 @@ export interface BrowserTaskReceivedData {
 
 
 
-/** DeepAgent planned_execution_step 分组后的对话展示数据 */
+/** 历史planned_execution_step 分组后的对话展示数据 */
 export type PlannedExecutionStepView = PlannedExecutionStepData;
 
 export interface PlannedStepToolCallView {

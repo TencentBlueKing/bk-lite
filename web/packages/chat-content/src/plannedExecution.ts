@@ -3,7 +3,7 @@ import { getOpspilotTranslate } from './translation';
 export interface PlannedExecutionStepEvent {
   phase: 'start' | 'end' | string;
   step_index: number;
-  total_steps: number;
+  total_steps?: number;
   objective: string;
   tools?: string[];
   tools_invoked?: string[];
@@ -82,7 +82,7 @@ export const applyPlannedExecutionStep = (
   if (!event || typeof event !== 'object') return state;
   const stepIndex = normalizeStepIndex(event.step_index);
   if (stepIndex == null) return state;
-  const totalSteps = normalizeStepIndex(event.total_steps) ?? stepIndex;
+  const totalSteps = normalizeStepIndex(event.total_steps) ?? 0;
   const objective = typeof event.objective === 'string' ? event.objective.trim() : '';
   const phase = typeof event.phase === 'string' ? event.phase : '';
   let endStatus: PlannedStepStatus = 'done';
@@ -96,7 +96,7 @@ export const applyPlannedExecutionStep = (
   const pendingTools = [...(state.pendingTools || [])];
   const existingIdx = steps.findIndex((step) => step.step_index === stepIndex);
   const syncTotal = (next: PlannedExecutionStepData[]) => {
-    const latest = Math.max(totalSteps, next.length);
+    const latest = totalSteps ? Math.max(totalSteps, next.length) : 0;
     return next.map((step) => ({ ...step, total_steps: latest }));
   };
 

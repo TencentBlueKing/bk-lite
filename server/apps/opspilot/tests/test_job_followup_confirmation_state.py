@@ -5,11 +5,10 @@ import pytest
 from django.test import override_settings
 from langchain_core.messages import AIMessage, ToolMessage
 
-from apps.opspilot.metis.llm.chain.graph import BasicGraph
-from apps.opspilot.metis.llm.chain.nested_stream import OWNED_EVENT_QUEUE_KEY
-from apps.opspilot.metis.llm.middleware.job_confirmation import JOB_TOOL, saved_job_arguments
-from apps.opspilot.metis.llm.middleware.terminal_user_choice import finalize_tool_question
 from apps.opspilot.services.chat_service import _attach_pending_question
+from apps.opspilot.services.tool_policies.job_confirmation import JOB_TOOL, saved_job_arguments
+from apps.opspilot.services.tool_policies.terminal_user_choice import finalize_tool_question
+from apps.opspilot.tests.tool_events import capture
 from apps.opspilot.utils.pending_question import TERMINAL_CHOICE_METADATA, deserialize_evidence, peek_pending_question
 
 _LOCAL_CACHE = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "LOCATION": "job-followup-confirmation-state"}}
@@ -26,7 +25,7 @@ def test_confirmation_carries_followup_state_only_in_its_private_marker(state, t
     session = uuid4().hex
     queue = asyncio.Queue()
     scope = {"skill_session_id": session, "caller_identity": _OWNER}
-    config = {"configurable": {**scope, OWNED_EVENT_QUEUE_KEY: queue}}
+    config = {"configurable": {**scope, **capture(queue)}}
     arguments = {"script_type": "shell", "script_content": "uname -s", "target_source": "manual", "target_ids": "host-a"}
     marker = {"id": uuid4().hex, "question": "确认在目标 7 上查看系统类型？", "options": ["确认执行", "取消"], "target_ids": "7"}
     if timeout:
@@ -55,7 +54,7 @@ def test_confirmation_carries_followup_state_only_in_its_private_marker(state, t
     assert card["choice_id"] == saved_marker["choice_id"]
     assert "followup_state" not in card and "job_followup_state" not in card
     assert response.response_metadata == {TERMINAL_CHOICE_METADATA: card["choice_id"]}
-    assert BasicGraph._normalize_tool_result_content(result) == "待确认"
+    assert result.content == "待确认"
 
     accept = card["options"][0]
     incoming = {

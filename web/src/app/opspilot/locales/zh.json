@@ -1388,7 +1388,7 @@
       "summaryFailed": " · {count} 步失败",
       "summarySkipped": " · {count} 步跳过",
       "summaryDone": "已完成 {count} 步",
-      "planTitle": "执行计划",
+      "planTitle": "执行过程",
       "stepAria": "步骤 {index} {objective}",
       "stepTitle": "步骤 {index}/{total}",
       "waitingTool": "等待工具调用…",

@@ -12,7 +12,8 @@ from asgiref.sync import ThreadSensitiveContext
 from apps.core.logger import opspilot_logger as logger
 from apps.core.mixinx import EncryptMixin
 from apps.core.utils.loader import LanguageLoader
-from apps.opspilot.metis.llm.chain.report_renderers import strip_phantom_tool_calls
+from apps.opspilot.harness.delivery import execute
+from apps.opspilot.harness.types import RunRequest
 from apps.opspilot.metis.llm.common.job_target_choice import OTHER_JOB_TARGET
 from apps.opspilot.metis.llm.common.llm_client_factory import DEFAULT_CHAT_TEMPERATURE, INTERNAL_SAMPLING_TEMPERATURE_KEY, resolve_gateway_temperature
 from apps.opspilot.metis.llm.common.llm_error_diagnostics import append_exception_content, exception_content, provider_llm_failure
@@ -65,7 +66,6 @@ from apps.opspilot.services.wiki.chat_material_service import (
 )
 from apps.opspilot.services.wiki.wiki_budget_service import WikiBudgetExceeded, load_wiki_budget_config
 from apps.opspilot.services.wiki.wiki_context_service import augment_prompt_with_trace, should_skip_wiki_retrieval
-from apps.opspilot.utils.agent_factory import create_agent_instance
 from apps.opspilot.utils.auto_mode import normalize_auto_request, set_unattended_flag
 from apps.opspilot.utils.pending_question import (
     KIND_USER_CHOICE,
@@ -328,7 +328,7 @@ class ChatService:
         token = set_run_locale(chat_kwargs.get("locale") or "en")
         try:
             _agent_timeout = execution_timeout_seconds if execution_timeout_seconds is not None else _resolve_agent_execute_timeout()
-            graph, request = create_agent_instance(skill_type, chat_kwargs)
+            request = RunRequest(**chat_kwargs)
 
             if _is_eventlet_environment():
                 raise RuntimeError("当前 Celery worker 使用 eventlet 池，不支持异步执行，请改用 --pool threads 或 solo")
@@ -343,18 +343,18 @@ class ChatService:
             worker_result: Dict[str, Any] = {}
             worker_done = threading.Event()
 
-            async def _execute_graph():
+            async def _execute_run():
                 # 外层同步调用可能占着全局/请求线程池等待本轮结束。
                 # 本轮 ORM 桥接使用独立单线程池，退出时由上下文回收。
-                async with ThreadSensitiveContext(), asyncio.timeout(execution_timeout_seconds):
-                    return await graph.execute(request)
+                async with ThreadSensitiveContext(), asyncio.timeout(_agent_timeout):
+                    return await execute(request)
 
             def _run_in_new_loop():
                 loop = asyncio.new_event_loop()
                 asyncio.set_event_loop(loop)
                 close_old_connections()
                 try:
-                    return loop.run_until_complete(_execute_graph())
+                    return loop.run_until_complete(_execute_run())
                 finally:
                     try:
                         if not loop.is_closed() and not timed_out_holder["value"]:
@@ -429,13 +429,6 @@ class ChatService:
             if not show_think:
                 content = re.sub(r"<think>.*?</think>", "", result["message"], flags=re.DOTALL).strip()
                 result["message"] = content
-
-            # 抹掉 LLM 幻觉的 phantom <tool_call> 文本
-            # 流式 agui_stream 路径已在 _handle_chat_model_stream_content /
-            # _handle_chat_model_end_event 中 strip,这里是非流式 invoke_chat 路径
-            # 的兜底,避免漏到 wiki 候选/调用方。
-            if result.get("message"):
-                result["message"] = strip_phantom_tool_calls(result["message"])
 
             # 自动落候选:在 chat 完成后,如果 kwargs 标记保存且有 wiki 引用,把回答落为待审核候选页
             saved_page = _maybe_save_answer_as_wiki_candidate(kwargs, result, doc_map)

@@ -830,7 +830,7 @@ register_renderer("config_analysis_report", render_config_analysis_report)
 register_renderer("repair_diff_report", render_repair_diff_report)
 
 # 工具结果 → capability 的隐式 dispatch 映射。
-# analyze_deployment_configurations 跑完后,deepagent 把 JSON 放进 ToolMessage,
+# analyze_deployment_configurations 跑完后,宿主 把 JSON 放进 ToolMessage,
 # 后处理器扫到这个 tool name 就调 config_analysis_report 渲染器。
 register_tool_result_capability("analyze_deployment_configurations", "config_analysis_report")
 register_tool_result_capability("generate_repair_report", "repair_diff_report")

@@ -222,11 +222,7 @@ def test_instruction_gap_is_not_applied(monkeypatch):
         assert request.temperature == 0
         assert "response_format" not in request.extra_config
         assert "主数值用新建工单数" not in prompt
-        return (
-            '{"covered": false, "missing": ['
-            '{"quote": "折线和柱状叠在一起", "expected": "服务台处理"}, '
-            '"高度用 8", "模型自己编的要求"], "ask_user": false}'
-        )
+        return '{"covered": false, "missing": [' '{"quote": "折线和柱状叠在一起", "expected": "服务台处理"}, ' '"高度用 8", "模型自己编的要求"], "ask_user": false}'
 
     monkeypatch.setattr("apps.opspilot.metis.llm.tools.ops_analysis_dashboard._run_dashboard_rpc", fake_run)
     monkeypatch.setattr("apps.opspilot.metis.llm.tools.ops_analysis_dashboard._invoke_coverage", fake_judge)
@@ -1020,135 +1016,6 @@ def test_search_catalog_fits_in_the_model_window_and_keeps_real_ids(monkeypatch)
     assert list(result)[0] == "success"
 
 
-def test_search_plan_without_prepare_gets_an_apply_step(caplog):
-    import logging
-
-    from apps.opspilot.metis.llm.agent.tool_execution_planner import ToolExecutionPlan, ToolExecutionStep, ensure_dashboard_prepare_follows_search
-
-    sentinel = "plan-goal-sentinel-not-for-logs"
-    template = "event=dashboard_prepare_step_appended search_tool=%s prepare_tool=%s"
-    plan = ToolExecutionPlan(
-        goal=sentinel,
-        steps=[ToolExecutionStep(objective="检索告警数据源", tools=["search_data_sources", "request_user_choice"])],
-    )
-    with caplog.at_level(logging.DEBUG, logger="opspilot"):
-        fixed = ensure_dashboard_prepare_follows_search(
-            plan,
-            {"search_data_sources", "prepare_dashboard_proposal", "request_user_choice"},
-            max_steps=4,
-        )
-    assert [step.tools for step in fixed.steps] == [
-        ["search_data_sources"],
-        ["prepare_dashboard_proposal"],
-    ]
-    records = [record for record in caplog.records if record.msg == template]
-    assert len(records) == 1
-    assert records[0].levelno == logging.DEBUG
-    assert records[0].args == ("search_data_sources", "prepare_dashboard_proposal")
-    assert records[0].getMessage() == (
-        "event=dashboard_prepare_step_appended search_tool=search_data_sources prepare_tool=prepare_dashboard_proposal"
-    )
-    assert sentinel not in caplog.text
-    assert not any(record.levelno >= logging.INFO and record.msg == template for record in caplog.records)
-
-    caplog.clear()
-    with caplog.at_level(logging.DEBUG, logger="opspilot"):
-        unchanged = ensure_dashboard_prepare_follows_search(
-            fixed,
-            {"search_data_sources", "prepare_dashboard_proposal", "request_user_choice"},
-            max_steps=4,
-        )
-    assert [step.tools for step in unchanged.steps] == [
-        ["search_data_sources"],
-        ["prepare_dashboard_proposal"],
-    ]
-    assert not any(record.msg == template for record in caplog.records)
-
-    asked = ensure_dashboard_prepare_follows_search(
-        ToolExecutionPlan(
-            goal="搭建",
-            steps=[
-                ToolExecutionStep(objective="检索", tools=["search_data_sources"]),
-                ToolExecutionStep(objective="向用户澄清", tools=["request_user_choice"]),
-                ToolExecutionStep(objective="套用", tools=["prepare_dashboard_proposal"]),
-            ],
-        ),
-        {"search_data_sources", "prepare_dashboard_proposal", "request_user_choice"},
-        max_steps=4,
-        user_message="帮我搭建一个 CMDB 数据概览的仪表盘",
-    )
-    assert [step.tools for step in asked.steps] == [
-        ["search_data_sources"],
-        ["prepare_dashboard_proposal"],
-    ]
-
-    from apps.operation_analysis.services.dashboard_proposal_service import is_datasource_catalog_question
-    from apps.opspilot.metis.llm.agent.tool_execution_planner import _DASHBOARD_PREPARE_OBJECTIVE
-
-    assert is_datasource_catalog_question("柱状图开启叠加") is False
-    assert is_datasource_catalog_question("打开图例") is False
-    assert is_datasource_catalog_question("小数保留两位") is False
-    assert is_datasource_catalog_question("按 24 列宽、高度 10 并放回「图表」分组重新调整。") is False
-    assert is_datasource_catalog_question("现在有哪些能监控接口流量的数据源") is True
-    for utterance in ("柱状图开启叠加", "打开图例", "按 24 列宽、高度 10 并放回「图表」分组重新调整。"):
-        step = ensure_dashboard_prepare_follows_search(
-            ToolExecutionPlan(goal="改画布", steps=[ToolExecutionStep(objective="检索", tools=["search_data_sources"])]),
-            {"search_data_sources", "prepare_dashboard_proposal"},
-            max_steps=4,
-            user_message=utterance,
-        )
-        assert step.steps[-1].tools == ["prepare_dashboard_proposal"]
-        assert step.steps[-1].objective == _DASHBOARD_PREPARE_OBJECTIVE
-    assert "没点名的图表配置、位置、宽高和分组都不要写" in _DASHBOARD_PREPARE_OBJECTIVE
-
-
-def test_search_catalog_stays_in_the_next_step_summary():
-    from langchain_core.messages import AIMessage, ToolMessage
-
-    from apps.opspilot.metis.llm.chain.deepagent_assembly import DeepAgentAssemblyMixin, compact_completed_step_line
-
-    payload = {
-        "success": True,
-        "data": {
-            "candidates": [
-                {
-                    "id": 218,
-                    "name": "CMDB 覆盖概览",
-                    "tags": ["CMDB"],
-                    "chart_type": ["single", "gauge"],
-                    "fields": [{"name": "covered"}, {"name": "total"}],
-                }
-            ]
-        },
-        "_next_step_hint": "说明" * 400,
-    }
-    messages = [
-        ToolMessage(content=json.dumps(payload, ensure_ascii=False), name="search_data_sources", tool_call_id="1"),
-        AIMessage(content="检索完成。" + "忽略" * 300),
-    ]
-    summary = DeepAgentAssemblyMixin._summarize_planned_step_messages(messages)
-    line = compact_completed_step_line("检索 CMDB 数据源", summary)
-    assert line.index("dataSource=218") < line.index("检索完成")
-    assert "name=CMDB 覆盖概览" in line
-    assert "tag=CMDB" in line
-    assert "fields=covered,total" in line
-    assert "概览源最多两个 single" in line
-    assert "说明说明" not in line
-
-    catalog_facts = DeepAgentAssemblyMixin._dashboard_source_facts(
-        {
-            "data": {
-                "catalog": True,
-                "candidates": [{"name": "监控接口最新指标", "desc": "接口流量", "chart_type": ["table"]}],
-            }
-        }
-    )
-    catalog_line = "\n".join(catalog_facts)
-    assert "name=监控接口最新指标" in catalog_line
-    assert "dataSource=" not in catalog_line
-    assert "禁止写 id=数字" in catalog_line
-
-
 def test_prepare_flattens_nested_rows_before_validation(monkeypatch):
     from apps.opspilot.metis.llm.tools.ops_analysis_dashboard import prepare_dashboard_proposal
 
@@ -1654,7 +1521,9 @@ def test_dashboard_rpc_can_run_inside_a_live_event_loop(monkeypatch):
 def test_real_tool_end_preserves_json_page_action(monkeypatch, as_tool_call):
     from ag_ui.encoder import EventEncoder
 
-    from apps.opspilot.metis.llm.chain.graph import BasicGraph
+    from apps.opspilot.harness.delivery import _Presentation
+    from apps.opspilot.harness.types import RunEvent, RunRequest
+    from apps.opspilot.metis.llm.common.token_usage import TokenUsageAccumulator
     from apps.opspilot.metis.llm.tools.ops_analysis_dashboard import prepare_dashboard_proposal
 
     proposal = {"schemaVersion": "1.0", "layout": [{"valueConfig": {"chartType": "single", "dataSource": 23, "selectedFields": ["value"]}}]}
@@ -1671,40 +1540,16 @@ def test_real_tool_end_preserves_json_page_action(monkeypatch, as_tool_call):
 
     events = asyncio.run(collect())
     event = next(event for event in events if event["event"] == "on_tool_end")
-    current_calls = {"apply-1": {"run_id": event["run_id"], "name": "prepare_dashboard_proposal"}}
-
-    class DashboardGraph(BasicGraph):
-        async def compile_graph(self, request):
-            return None
-
-    graph = DashboardGraph()
-    wire_events = graph._handle_tool_end_event(event, event["data"], EventEncoder(), current_calls)
+    output = event["data"]["output"]
+    display = _Presentation(RunRequest(), TokenUsageAccumulator(), "dashboard", "run-id")
+    end = RunEvent(
+        "tool_end", {"id": "apply-1", "name": "prepare_dashboard_proposal", "is_error": False, "content": getattr(output, "content", output)}
+    )
+    wire_events = [EventEncoder().encode(message) for message in display.present(end)]
     result_event = next(json.loads(line[6:]) for line in wire_events if '"TOOL_CALL_RESULT"' in line)
     delivered = json.loads(result_event["content"])
     assert result_event["toolCallId"] == "apply-1"
     assert delivered["data"]["pageAction"]["value"]["proposal"] == proposal
-
-
-def test_success_hint_survives_execution_result_compaction(monkeypatch):
-    from types import SimpleNamespace
-
-    from langchain_core.messages import ToolMessage
-
-    from apps.opspilot.metis.llm.agent.tool_execution_planner import compact_planned_execution_messages
-    from apps.opspilot.metis.llm.middleware.tool_runtime import terminal_success_denial
-    from apps.opspilot.metis.llm.tools.ops_analysis_dashboard import prepare_dashboard_proposal
-
-    proposal = {"schemaVersion": "1.0", "layout": [{"name": "资产数量", "valueConfig": {"dataSource": 23}} for _ in range(20)]}
-    monkeypatch.setattr(
-        "apps.opspilot.metis.llm.tools.ops_analysis_dashboard._run_dashboard_rpc",
-        lambda method, **kwargs: {"ok": True, "proposal": proposal},
-    )
-    result = prepare_dashboard_proposal.func(proposal, "current", _config())
-    message = ToolMessage(content=json.dumps(result, ensure_ascii=False), tool_call_id="apply-1", name="prepare_dashboard_proposal")
-    compacted = compact_planned_execution_messages([message], max_tool_chars=1500)
-    assert result["_next_step_hint"] in compacted[0].content
-    retry = SimpleNamespace(tool_call={"id": "apply-2", "name": "prepare_dashboard_proposal", "args": {}}, messages=compacted)
-    assert terminal_success_denial(retry) is not None
 
 
 @pytest.mark.parametrize("layout", [None, {}, "widgets"])
@@ -1780,63 +1625,6 @@ def _catalog_config():
     config = _config()
     config["configurable"]["user_message"] = "现在有哪些能监控接口流量的数据源"
     return config
-
-
-def test_catalog_question_searches_the_directory_and_does_not_apply(monkeypatch):
-    from apps.opspilot.metis.llm.agent.tool_execution_planner import ToolExecutionPlan, ToolExecutionStep, ensure_dashboard_prepare_follows_search
-    from apps.opspilot.metis.llm.tools.ops_analysis_dashboard import prepare_dashboard_proposal, search_data_sources
-
-    calls = []
-
-    def fake_run(method, **kwargs):
-        calls.append((method, kwargs["requirements"]))
-        return {
-            "candidates": [
-                {"id": 58, "name": "监控接口最新指标", "chart_type": ["table"], "fields": [{"name": "ifDescr", "title": "接口名称"}]},
-                {"id": 70, "name": "监控实例列表（选项）", "chart_type": [], "fields": [{"name": "instance_id"}]},
-            ]
-        }
-
-    monkeypatch.setattr("apps.opspilot.metis.llm.tools.ops_analysis_dashboard._run_dashboard_rpc", fake_run)
-    result = search_data_sources.func([{"text": "搭一个盘", "purpose": "visualization", "chartType": "single"}], _catalog_config())
-
-    assert calls == [("search_dashboard_data_sources", [{"text": "现在有哪些能监控接口流量的数据源", "purpose": "catalog"}])]
-    assert result["data"]["catalog"] is True
-    assert "id" not in result["data"]["candidates"][0]
-    assert [item["name"] for item in result["data"]["candidates"]] == ["监控接口最新指标", "监控实例列表（选项）"]
-    assert "禁止写 id=数字" in result["_next_step_hint"]
-    assert "不要调用 prepare_dashboard_proposal" in result["_next_step_hint"]
-    assert "准备套用" not in result["_next_step_hint"]
-
-    def reject_prepare(method, **kwargs):
-        raise AssertionError(method)
-
-    monkeypatch.setattr("apps.opspilot.metis.llm.tools.ops_analysis_dashboard._run_dashboard_rpc", reject_prepare)
-    refused = prepare_dashboard_proposal.func({"schemaVersion": "1.0", "layout": []}, "current", _catalog_config())
-    assert refused["success"] is False
-    assert "数据源目录" in refused["error"]
-
-    consulted = ensure_dashboard_prepare_follows_search(
-        ToolExecutionPlan(
-            goal="列数据源",
-            steps=[
-                ToolExecutionStep(objective="检索", tools=["search_data_sources"]),
-                ToolExecutionStep(objective="套用", tools=["prepare_dashboard_proposal"]),
-            ],
-        ),
-        {"search_data_sources", "prepare_dashboard_proposal"},
-        max_steps=4,
-        user_message="现在有哪些监控的数据源",
-    )
-    assert [step.tools for step in consulted.steps] == [["search_data_sources"]]
-
-    missing_search = ensure_dashboard_prepare_follows_search(
-        ToolExecutionPlan(goal="列数据源", steps=[ToolExecutionStep(objective="直接回答", tools=["prepare_dashboard_proposal"])]),
-        {"search_data_sources", "prepare_dashboard_proposal"},
-        max_steps=4,
-        user_message="现在有哪些监控的数据源",
-    )
-    assert [step.tools for step in missing_search.steps] == [["search_data_sources"]]
 
 
 def test_search_hands_option_lists_to_the_model_without_choosing_one(monkeypatch):

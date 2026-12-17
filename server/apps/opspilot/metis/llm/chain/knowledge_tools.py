@@ -1,11 +1,12 @@
-"""Knowledge retrieval tool builders extracted from node.py."""
+"""知识库检索。"""
+
 from __future__ import annotations
 
 from apps.core.logger import opspilot_logger as logger
 
 
 class KnowledgeToolsMixin:
-    """Mixin for ToolsNodes; extracted without behavior change."""
+    """按智能体配置的知识库范围构建检索工具。"""
 
     def _build_knowledge_retrieve_tool(self, graph_request):
         """构建 agent 可调用的 knowledge_retrieve 工具（双模式中的“工具模式”）。
@@ -70,8 +71,3 @@ class KnowledgeToolsMixin:
                 }
             )
         return normalized
-
-
-# Backward-compat module-level aliases (tests patch chain.node.*)
-_build_knowledge_retrieve_tool = KnowledgeToolsMixin._build_knowledge_retrieve_tool
-_normalize_kb_results = KnowledgeToolsMixin._normalize_kb_results

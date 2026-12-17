@@ -1,14 +1,7 @@
 import pytest
 
 from apps.opspilot.enum import SkillTypeChoices
-from apps.opspilot.metis.llm.tools.resident_builtins import (
-    forced_resident_steps,
-    install_resident_tools,
-    lightweight_invoke_names,
-    picker_hidden_catalog_names,
-    resident_catalog_hints,
-    resident_planner_rules,
-)
+from apps.opspilot.metis.llm.tools.resident_builtins import initial_resident_tools, install_resident_tools, picker_hidden_catalog_names
 from apps.opspilot.metis.llm.tools.tools_loader import ToolsLoader
 
 pytestmark = pytest.mark.unit
@@ -50,44 +43,44 @@ _CLOCK_FALSE = (
 )
 
 
-def _clock_steps(text: str, *, history: list | None = None):
-    return forced_resident_steps(text, _LOADED, conversation_messages=history)
+def _clock_tools(text: str, *, history: list | None = None):
+    return initial_resident_tools(text, _LOADED, conversation_messages=history)
 
 
 @pytest.mark.parametrize("text", _CLOCK_TRUE)
-def test_clock_question_forces_get_current_time(text):
-    steps = _clock_steps(text, history=[{"role": "user", "content": "查一下这台主机的 CPU"}])
+def test_clock_question_activates_get_current_time(text):
+    tools = _clock_tools(text, history=[{"role": "user", "content": "查一下这台主机的 CPU"}])
 
-    assert "get_current_time" in [step.invoke_name for step in steps]
+    assert "get_current_time" in tools
 
 
 @pytest.mark.parametrize("text", _CLOCK_FALSE)
-def test_other_questions_do_not_force_get_current_time(text):
-    steps = _clock_steps(text, history=[{"role": "user", "content": "现在几点"}])
+def test_other_questions_do_not_activate_get_current_time(text):
+    tools = _clock_tools(text, history=[{"role": "user", "content": "现在几点"}])
 
-    assert "get_current_time" not in [step.invoke_name for step in steps]
+    assert "get_current_time" not in tools
 
 
-def test_file_request_and_clock_request_keep_spec_order():
-    steps = _clock_steps("现在几点了，请生成一个 excel 文件")
+def test_file_request_and_clock_request_are_both_available():
+    tools = _clock_tools("现在几点了，请生成一个 excel 文件")
 
-    assert [step.invoke_name for step in steps] == ["get_current_time", "generate_attachment_file"]
+    assert tools == _LOADED
 
 
 def test_ppt_master_omits_attachment_and_keeps_clock():
-    steps = forced_resident_steps(
+    tools = initial_resident_tools(
         "现在几点了，请生成一个 excel 文件",
         _LOADED,
         ppt_master=True,
     )
 
-    assert [step.invoke_name for step in steps] == ["get_current_time"]
+    assert tools == {"get_current_time"}
 
 
-def test_unloaded_resident_tool_is_not_forced():
-    steps = forced_resident_steps("现在几点了，请生成一个 excel 文件", {"shell"})
+def test_unloaded_resident_tool_is_not_activated():
+    tools = initial_resident_tools("现在几点了，请生成一个 excel 文件", {"shell"})
 
-    assert steps == ()
+    assert not tools
 
 
 def test_install_follows_skill_type_and_a_second_call_does_not_duplicate():
@@ -138,55 +131,3 @@ def test_current_time_usage_prompt_travels_with_the_tool():
 
     assert CURRENT_TIME_USAGE_PROMPT in get_current_time.description
     assert CURRENT_TIME_USAGE_PROMPT in knowledge["system_message_prompt"]
-    assert CURRENT_TIME_USAGE_PROMPT in resident_planner_rules()
-    assert CURRENT_TIME_USAGE_PROMPT in resident_catalog_hints(_LOADED)[0]
-    assert "禁止编造当前时间" in resident_planner_rules()
-
-
-def test_lightweight_names_and_planner_text_follow_spec_order():
-    assert lightweight_invoke_names() == frozenset({"get_current_time", "generate_attachment_file"})
-    rules = resident_planner_rules()
-    assert rules.index("get_current_time") < rules.index("generate_attachment_file")
-    assert "禁止编造当前时间" in rules
-    assert "询问已有或上传文件的内容时不要规划 generate_attachment_file" in rules
-    hints = resident_catalog_hints(_LOADED)
-    assert "get_current_time" in hints[0]
-    assert "generate_attachment_file" in hints[1]
-    assert resident_catalog_hints({"shell"}) == ()
-
-
-def test_full_plan_keeps_clock_and_file_when_a_non_forced_step_can_be_removed():
-    from apps.opspilot.metis.llm.agent.tool_execution_planner import ToolExecutionPlan, ToolExecutionStep, _ensure_forced_steps
-
-    forced = forced_resident_steps("现在几点了，请生成一个 excel 文件", _LOADED)
-    plan = ToolExecutionPlan(
-        goal="",
-        steps=[
-            ToolExecutionStep(objective="查 CPU", tools=["monitor_query"]),
-            ToolExecutionStep(objective="查内存", tools=["monitor_memory"]),
-            ToolExecutionStep(objective="查告警", tools=["alerts_list"]),
-        ],
-        target_operation=True,
-    )
-
-    once = _ensure_forced_steps(plan, forced, max_steps=3)
-
-    assert [step.tools for step in once.steps] == [
-        ["monitor_query"],
-        ["get_current_time"],
-        ["generate_attachment_file"],
-    ]
-    assert once.goal == "回答用户时区下的当前时间"
-    assert once.target_operation is True
-    assert _ensure_forced_steps(once, forced, max_steps=3) is once
-
-
-def test_file_only_request_still_fills_the_attachment_goal():
-    from apps.opspilot.metis.llm.agent.tool_execution_planner import ToolExecutionPlan, _ensure_forced_steps
-
-    forced = forced_resident_steps("生成一个excel文件", {"generate_attachment_file"})
-    plan = _ensure_forced_steps(ToolExecutionPlan(goal="", steps=[]), forced, max_steps=4)
-
-    assert [step.tools for step in plan.steps] == [["generate_attachment_file"]]
-    assert plan.goal == "生成报告附件"
-    assert _ensure_forced_steps(plan, forced, max_steps=4) is plan
