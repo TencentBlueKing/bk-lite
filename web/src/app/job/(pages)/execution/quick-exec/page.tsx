@@ -186,9 +186,10 @@ const QuickExecPage = () => {
       const playbookId = draft.playbookId;
       setPlaybookRevision(draft.playbookVersion || undefined);
       const listed = playbooks.find((item) => item.id === playbookId) || null;
-      const detail = draft.playbookVersion
-        ? await getPlaybookDetail(playbookId, { params: { revision: draft.playbookVersion } }).catch(() => listed)
-        : listed || await getPlaybookDetail(playbookId).catch(() => null);
+      const detail = await getPlaybookDetail(
+        playbookId,
+        draft.playbookVersion ? { params: { revision: draft.playbookVersion } } : undefined,
+      ).catch(() => listed);
       if (detail) {
         setSelectedTemplate(playbookId);
         setTemplateParams(detail.params || []);
@@ -204,7 +205,8 @@ const QuickExecPage = () => {
     setPlaybookRevision(undefined);
     if (draft.scriptId) {
       const scriptId = draft.scriptId;
-      const script = scripts.find((item) => item.id === scriptId) || (await getScriptDetail(scriptId).catch(() => null));
+      const listed = scripts.find((item) => item.id === scriptId) || null;
+      const script = await getScriptDetail(scriptId).catch(() => listed);
       if (script) {
         setSelectedTemplate(scriptId);
         setTemplateParams(script.params || []);
