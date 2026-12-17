@@ -2,7 +2,7 @@
 
 import React, { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { Input, Button, Form, Spin, Select, Space, DatePicker, Drawer, Tabs } from 'antd';
-import { EditOutlined, CheckOutlined, CloseOutlined } from '@ant-design/icons';
+import { CheckOutlined, CloseOutlined, EditOutlined, ExclamationCircleOutlined } from '@ant-design/icons';
 import type { DataNode as TreeDataNode } from 'antd/lib/tree';
 import { useTranslation } from '@/utils/i18n';
 import useApiClient from '@/utils/request';
@@ -20,7 +20,7 @@ import type { TreeSelectNode } from '@/app/system-manager/utils/userFormUtils';
 import UserRolePermissionTab from '@/app/system-manager/components/user/userRolePermissionTab';
 import UserInstancePermissionTab from '@/app/system-manager/components/user/userInstancePermissionTab';
 import CompactEmptyState from '@/components/compact-empty-state';
-import { USER_EDIT_DRAWER_WIDTH, USER_SECTION_TITLE, orgKindChipClass, orgKindOf, orgTransferListHeight } from '@/app/system-manager/components/user/userDrawerVisual';
+import { USER_EDIT_DRAWER_WIDTH, USER_FORM_NOTICE, USER_FORM_NOTICE_ICON, USER_SECTION_TITLE, orgKindChipClass, orgKindOf } from '@/app/system-manager/components/user/userDrawerVisual';
 
 const EMPTY_GROUP_IDS: React.Key[] = [];
 const DATA_RULE_PERMISSION_PATH = '/system-manager/application/manage/data';
@@ -107,17 +107,6 @@ const UserModal = forwardRef<ModalRef, ModalProps>(({ onSuccess, treeData }, ref
   const canViewRules = hasDataRulePermission(['View']);
   const canAddRules = hasDataRulePermission(['Add']);
   const canEditRules = hasDataRulePermission(['Edit']);
-  const [orgListHeight, setOrgListHeight] = useState(() => orgTransferListHeight(800));
-
-  useEffect(() => {
-    if (!visible) {
-      return undefined;
-    }
-    const update = () => setOrgListHeight(orgTransferListHeight(window.innerHeight));
-    update();
-    window.addEventListener('resize', update);
-    return () => window.removeEventListener('resize', update);
-  }, [visible]);
 
   useEffect(() => {
     if (!visible) {
@@ -292,8 +281,9 @@ const UserModal = forwardRef<ModalRef, ModalProps>(({ onSuccess, treeData }, ref
   const basicFields = (
     <>
       {type === 'edit' && isSyncedUser && (
-        <p className="mb-3 text-xs leading-5 text-[var(--color-text-3)]">
-          {t('system.user.form.syncedContactOverwriteTip')}
+        <p className={USER_FORM_NOTICE}>
+          <ExclamationCircleOutlined aria-hidden className={USER_FORM_NOTICE_ICON} />
+          <span>{t('system.user.form.syncedContactOverwriteTip')}</span>
         </p>
       )}
       <div className={USER_SECTION_TITLE}>{t('system.user.detail.basic')}</div>
@@ -426,8 +416,9 @@ const UserModal = forwardRef<ModalRef, ModalProps>(({ onSuccess, treeData }, ref
       destroyOnClose
       classNames={{
         wrapper: '!shadow-none',
+        content: '!overflow-hidden',
         header: '!px-6 !pt-4 !pb-0 [&_.ant-drawer-title]:text-base [&_.ant-drawer-title]:font-semibold',
-        body: '!px-6 !pt-3 !pb-5',
+        body: '!px-6 !pt-3 !pb-5 flex min-h-0 flex-col !overflow-hidden',
         footer: '!px-6 !py-3 border-t border-[var(--color-border-1)]',
       }}
       footer={(
@@ -452,37 +443,39 @@ const UserModal = forwardRef<ModalRef, ModalProps>(({ onSuccess, treeData }, ref
         </div>
       )}
     >
-      <Spin spinning={loading}>
+      <Spin spinning={loading} wrapperClassName="flex h-full min-h-0 flex-1 flex-col overflow-hidden [&_.ant-spin-container]:flex [&_.ant-spin-container]:h-full [&_.ant-spin-container]:min-h-0 [&_.ant-spin-container]:flex-1 [&_.ant-spin-container]:flex-col [&_.ant-spin-container]:overflow-hidden">
         <Form
           ref={formRef}
           layout="vertical"
-          className="[&_.ant-form-item]:mb-3 [&_.ant-form-item-label]:pb-2 [&_.ant-form-item-label>label]:text-[var(--color-text-2)]"
+          className="flex h-full min-h-0 flex-1 flex-col overflow-hidden [&_.ant-form-item]:mb-3 [&_.ant-form-item-label]:pb-2 [&_.ant-form-item-label>label]:text-[var(--color-text-2)]"
         >
           <Tabs
             activeKey={activeTab}
             onChange={setActiveTab}
-            className="[&_.ant-tabs-nav]:mb-4 [&_.ant-tabs-tab]:px-0 [&_.ant-tabs-tab+.ant-tabs-tab]:ml-[22px]"
+            className="flex h-full min-h-0 flex-1 flex-col overflow-hidden [&_.ant-tabs-nav]:mb-4 [&_.ant-tabs-nav]:shrink-0 [&_.ant-tabs-tab]:px-0 [&_.ant-tabs-tab+.ant-tabs-tab]:ml-[22px] [&_.ant-tabs-content-holder]:!min-h-0 [&_.ant-tabs-content-holder]:!flex-1 [&_.ant-tabs-content-holder]:!overflow-hidden [&_.ant-tabs-content]:!h-full [&_.ant-tabs-tabpane-active]:!h-full [&_.ant-tabs-tabpane-active]:!min-h-0 [&_.ant-tabs-tabpane-active]:!overflow-hidden"
             items={[
               {
                 key: 'basic',
                 label: t('system.user.form.tabBasic'),
-                children: basicFields,
+                children: <div className="h-full min-h-0 overflow-auto">{basicFields}</div>,
               },
               {
                 key: 'orgs',
                 label: t('system.user.form.tabOrganizations'),
                 children: (
                   visible && (type !== 'edit' || !loading) ? (
-                    <>
+                    <div className="flex h-full min-h-0 flex-col overflow-hidden">
                     {isSyncedUser ? (
-                      <p data-testid="synced-user-org-access-warning" className="mb-3 text-sm leading-5 text-[var(--color-text-3)]">
-                        {t('system.user.form.appendedOrgAccessWarning')}
+                      <p data-testid="synced-user-org-access-warning" className={USER_FORM_NOTICE}>
+                        <ExclamationCircleOutlined aria-hidden className={USER_FORM_NOTICE_ICON} />
+                        <span>{t('system.user.form.appendedOrgAccessWarning')}</span>
                       </p>
                     ) : null}
+                    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
                     <RoleTransfer
                       mode="group"
                       enableSubGroupSelect={true}
-                      treeHeight={orgListHeight}
+                      fillHeight
                       searchInHeader
                       defaultExpandAll
                       treeData={selectableGroupTreeData}
@@ -507,8 +500,7 @@ const UserModal = forwardRef<ModalRef, ModalProps>(({ onSuccess, treeData }, ref
                         targetContent={(
                           <div
                             data-testid="user-joined-orgs"
-                            className="flex flex-col overflow-auto"
-                            style={{ height: orgListHeight }}
+                            className="flex h-full min-h-0 flex-1 flex-col overflow-y-auto"
                           >
                             {selectedOrgNodes.length === 0 ? (
                               <div className="flex min-h-0 flex-1 items-center justify-center">
@@ -552,7 +544,8 @@ const UserModal = forwardRef<ModalRef, ModalProps>(({ onSuccess, treeData }, ref
                           </div>
                         )}
                     />
-                    </>
+                    </div>
+                    </div>
                   ) : null
                 ),
               },
@@ -560,6 +553,7 @@ const UserModal = forwardRef<ModalRef, ModalProps>(({ onSuccess, treeData }, ref
                 key: 'roles',
                 label: t('system.user.form.tabRolePermissions'),
                 children: activeTab === 'roles' ? (
+                  <div className="h-full min-h-0 overflow-auto">
                   <UserRolePermissionTab
                     userKind={userKind}
                     canEditPlatformIdentities={canEditPlatformIdentities}
@@ -572,12 +566,14 @@ const UserModal = forwardRef<ModalRef, ModalProps>(({ onSuccess, treeData }, ref
                     onRoleChange={handleRoleChange}
                     onRefreshRoleTree={refreshRoleTree}
                   />
+                  </div>
                 ) : null,
               },
               {
                 key: 'instance',
                 label: t('system.user.form.tabInstancePermissions'),
                 children: activeTab === 'instance' ? (
+                  <div className="h-full min-h-0 overflow-auto">
                   <UserInstancePermissionTab
                     selectedGroups={selectedGroups}
                     treeData={filteredTreeData}
@@ -590,6 +586,7 @@ const UserModal = forwardRef<ModalRef, ModalProps>(({ onSuccess, treeData }, ref
                     onRemoveApp={handleRemoveApp}
                     onApplyOrgRules={handleApplyOrgRules}
                   />
+                  </div>
                 ) : null,
               },
             ]}
