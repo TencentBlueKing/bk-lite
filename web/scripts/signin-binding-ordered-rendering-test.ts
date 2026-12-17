@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 
+import { replaceSigninProviderParam } from '../src/utils/authRedirect';
 import {
   isBindingSelectionLocked,
   isBuiltinBinding,
@@ -17,6 +18,17 @@ const bindings = [
 ];
 
 assert.equal(resolveInitialBindingId(bindings), 11);
+assert.equal(resolveInitialBindingId(bindings, 'bk_lite_builtin'), 12);
+assert.equal(resolveInitialBindingId(bindings, ' FEISHU '), 11);
+assert.equal(resolveInitialBindingId(bindings, 'missing'), 11);
+assert.equal(
+  replaceSigninProviderParam('?callbackUrl=%2Fhome', 'feishu'),
+  '?callbackUrl=%2Fhome&provider=feishu',
+);
+assert.equal(
+  replaceSigninProviderParam('?provider=bk_lite_builtin&popup=true', 'feishu'),
+  '?provider=feishu&popup=true',
+);
 assert.equal(resolveSelectedBinding(bindings, null)?.id, 11);
 assert.equal(resolveSelectedBinding(bindings, 12)?.provider_key, 'bk_lite_builtin');
 assert.equal(resolveSelectedBinding(bindings, 999)?.id, 11);
