@@ -18,6 +18,7 @@ import {
   buildNotificationTarget,
   getNotificationTargetFormValue,
 } from './notificationTarget';
+import EventLevelTag from '@/app/alarm/components/event-level-tag';
 import LevelIcon from '@/app/alarm/components/levelIcon';
 import { ChannelItem, NotifyOption } from '@/app/alarm/types/settings';
 import {
@@ -544,12 +545,11 @@ const OperateModalPage: React.FC<OperateModalProps> = ({
                 <div className="flex flex-col">
                   {levelList.map(({ level_display_name, level_id, icon }) => (
                     <div key={level_id} className="flex items-center mb-2">
-                      <Tag color={levelMap[level_id]}>
-                        <div className="flex items-center">
-                          <LevelIcon icon={icon} className="mr-1 w-4 h-4" />
-                          {level_display_name || '--'}
-                        </div>
-                      </Tag>
+                      <EventLevelTag
+                        color={levelMap[level_id]}
+                        label={level_display_name || '--'}
+                        icon={<LevelIcon icon={icon} className="h-3.5 w-3.5" />}
+                      />
                       <span>{t('settings.assignStrategy.notifyEvery')}</span>
                       <Space.Compact className="ml-2">
                         <Form.Item

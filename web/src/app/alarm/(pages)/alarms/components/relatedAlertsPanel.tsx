@@ -8,6 +8,7 @@ import { InfoCircleOutlined, LinkOutlined, PlusOutlined } from '@ant-design/icon
 
 import AlertDetail from './alarmDetail';
 import DeclareIncident from './declareIncident';
+import EventLevelTag from '@/app/alarm/components/event-level-tag';
 import LevelIcon from '@/app/alarm/components/levelIcon';
 import { useAlarmApi } from '@/app/alarm/api/alarms';
 import { useIncidentsApi } from '@/app/alarm/api/incidents';
@@ -203,12 +204,11 @@ const RelatedAlertsPanel = ({ alert, onRefresh }: Props) => {
         const target = levelList.find((item) => item.level_id === Number(level));
 
         return (
-          <Tag color={levelMap[level || ''] as string}>
-            <div className="flex items-center">
-              <LevelIcon icon={target?.icon || ''} className="mr-1 h-4 w-4" />
-              {target?.level_display_name || '--'}
-            </div>
-          </Tag>
+          <EventLevelTag
+            color={levelMap[level || ''] as string}
+            label={target?.level_display_name || '--'}
+            icon={<LevelIcon icon={target?.icon || ''} className="h-3.5 w-3.5" />}
+          />
         );
       },
     },

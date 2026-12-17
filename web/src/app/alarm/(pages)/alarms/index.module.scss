@@ -10,12 +10,20 @@
   
   .chartWrapper {
     flex-shrink: 0;
-    background-color: var(--color-bg-1);
-    padding: 12px 20px 0 10px;
     margin-bottom: 10px;
+    padding: 12px 20px 0 10px;
+    background-color: var(--color-bg-1);
 
     .chart {
-      height: 100px;
+      position: relative;
+      z-index: 2;
+      height: 120px;
+      overflow: visible;
+    }
+
+    .chart :global(.recharts-cartesian-grid line),
+    .chart :global(.recharts-cartesian-axis-line) {
+      shape-rendering: crispEdges;
     }
   }
 
@@ -38,8 +46,13 @@
 
     .listTabs {
       :global(.ant-tabs-nav) {
+        align-items: center;
         flex-wrap: nowrap;
         margin-bottom: 8px;
+      }
+
+      :global(.ant-tabs-content-holder) {
+        display: none;
       }
 
       :global(.ant-tabs-nav-wrap) {

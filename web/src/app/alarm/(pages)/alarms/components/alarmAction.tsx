@@ -325,7 +325,7 @@ const AlarmAction: React.FC<AlarmActionProps> = ({
         <Button
           size={btnSize}
           type="link"
-          className={maxVisible == null ? 'mr10' : '!px-1'}
+          className={maxVisible == null ? 'mr10' : '!h-6 !px-0'}
           disabled={disabled}
           onClick={() => handleOperate(type)}
         >
@@ -453,7 +453,10 @@ const AlarmAction: React.FC<AlarmActionProps> = ({
   const dropdown = menuItems.length ? (
     <PermissionWrapper requiredPermissions={['Edit']}>
       <Dropdown overlay={<Menu items={menuItems} />} trigger={['click']}>
-        <Button size={btnSize} type="primary">
+        <Button
+          size={btnSize}
+          type="primary"
+        >
           {t('common.actions')}
           <DownOutlined />
         </Button>
@@ -467,7 +470,7 @@ const AlarmAction: React.FC<AlarmActionProps> = ({
     manualTriggerDropdown,
   ].filter((node) => node != null && node !== false);
   const inline = maxVisible != null && inlineEntries.length > maxVisible ? (
-    <div className="flex flex-nowrap items-center gap-1">
+    <div className="flex flex-nowrap items-center gap-2">
       {inlineEntries.slice(0, maxVisible)}
       <Dropdown
         trigger={['hover']}
@@ -485,15 +488,16 @@ const AlarmAction: React.FC<AlarmActionProps> = ({
         )}
       >
         <Button
+          type="text"
           size="small"
-          className="!h-6 !w-6 !min-w-0 !p-0"
+          className="!h-6 !w-6 !min-w-0 !border-0 !bg-transparent !p-0 !shadow-none text-[var(--color-text-3)] hover:!bg-[var(--color-fill-2)] hover:!text-[var(--color-text-1)]"
           aria-label={t('common.more')}
           icon={<MoreOutlined />}
         />
       </Dropdown>
     </div>
   ) : (
-    <div className="flex items-center gap-1">{maxVisible == null ? actionButtons : inlineEntries}</div>
+    <div className="flex flex-nowrap items-center gap-2">{maxVisible == null ? actionButtons : inlineEntries}</div>
   );
 
   const dropdownWithManual = (

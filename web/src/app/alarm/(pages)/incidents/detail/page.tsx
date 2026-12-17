@@ -1,6 +1,8 @@
 'use client';
 
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import AlarmStatusText from '@/app/alarm/components/alarm-status-text';
+import EventLevelTag from '@/app/alarm/components/event-level-tag';
 import Icon from '@/components/icon';
 import CustomBreadcrumb from '@/app/alarm/components/customBreadcrumb';
 import styles from './page.module.scss';
@@ -43,7 +45,6 @@ import {
   Button,
   Segmented,
   Select,
-  Tag,
 } from 'antd';
 import { useSettingApi } from '@/app/alarm/api/settings';
 import { useLocalizedTime } from '@/hooks/useLocalizedTime';
@@ -484,8 +485,14 @@ const IncidentDetail: React.FC = () => {
           <Descriptions.Item label={label} key={idx}>
             <div className={`${styles.descContent} flex items-start`}>
               <span className="mr-4">
-                {STATE_MAP[incidentDetail?.[key] as keyof typeof STATE_MAP] ||
-                  '--'}
+                <AlarmStatusText
+                  quiet
+                  status={incidentDetail?.[key] as string}
+                  label={
+                    STATE_MAP[incidentDetail?.[key] as keyof typeof STATE_MAP] ||
+                    '--'
+                  }
+                />
               </span>
               <AlarmAction
                 from="incident"
@@ -691,12 +698,17 @@ const IncidentDetail: React.FC = () => {
           <Breadcrumb.Item>
             <span className="mr-[10px]">{incidentDetail?.title}</span>
             {incidentDetail && (
-              <Tag
+              <EventLevelTag
                 color={
                   levelMapIncident[incidentDetail?.level as string] as string
                 }
-              >
-                <div className="flex items-center">
+                label={
+                  levelListIncident.find(
+                    (item) =>
+                      item.level_id === Number(incidentDetail?.level)
+                  )?.level_display_name || '--'
+                }
+                icon={
                   <Icon
                     type={
                       levelListIncident.find(
@@ -704,13 +716,10 @@ const IncidentDetail: React.FC = () => {
                           item.level_id === Number(incidentDetail?.level)
                       )?.icon || ''
                     }
-                    className="mr-1"
+                    className="text-sm"
                   />
-                  {levelListIncident.find(
-                    (item) => item.level_id === Number(incidentDetail?.level)
-                  )?.level_display_name || '--'}
-                </div>
-              </Tag>
+                }
+              />
             )}
           </Breadcrumb.Item>
         </CustomBreadcrumb>

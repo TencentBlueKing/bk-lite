@@ -25,4 +25,14 @@ assert.doesNotMatch(
   'batch AlarmAction must not stay commented out as a temporary hide'
 );
 
+const actionSource = readFileSync(
+  resolve(here, '../src/app/alarm/(pages)/alarms/components/alarmAction.tsx'),
+  'utf8'
+);
+assert.match(
+  actionSource,
+  /<Button\s+size=\{btnSize\}\s+type="primary"\s*>/,
+  'batch action button stays primary whether or not rows are selected'
+);
+
 console.log('alarm batch action toolbar test passed');

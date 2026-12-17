@@ -25,7 +25,7 @@ import { baseStates, allStates } from '@/app/alarm/constants/alarm';
 import { withAlarmSearchCondition } from './alarmListQuery';
 import { applyAlarmLocateParams } from './alarmDetailLink';
 import { Checkbox, Tabs, Spin, Tooltip, Switch, message } from 'antd';
-import { processDataForStackedBarChart } from '@/app/alarm/utils/alarmChart';
+import { chartColorsByLevelName, processDataForStackedBarChart } from '@/app/alarm/utils/alarmChart';
 import {
   Pagination,
   TabItem,
@@ -62,7 +62,7 @@ const Alert: React.FC = () => {
   const initialActivate = searchParams.get('activate') || '';
   const initialStatus = searchParams.get('status') || '';
   const locateAlertId = (searchParams.get('alert_id') || '').trim();
-  const { levelList, levelMap } = useCommon();
+  const { levelList } = useCommon();
   const { getAlarmList } = useAlarmApi();
   const { convertToLocalizedTime } = useLocalizedTime();
   const timerRef = useRef<NodeJS.Timeout | null>(null);
@@ -187,6 +187,7 @@ const Alert: React.FC = () => {
     timeFilter,
     activeTab,
     showChart,
+    levelList,
     filters.level,
     filters.state,
     filters.alarm_source,
@@ -218,10 +219,11 @@ const Alert: React.FC = () => {
   ]);
 
   useEffect(() => {
-    if (isLoading) return;
+    if (isLoading || levelList.length === 0) return;
     showChart && getChartData('refresh');
   }, [
     isLoading,
+    levelList,
     timeFilter,
     activeTab,
     filters.state,
@@ -320,6 +322,8 @@ const Alert: React.FC = () => {
   const lastChartParamsRef = useRef<string>('');
 
   const getChartData = async (type: string) => {
+    // 级别元数据未到时分桶没有系列，图会只剩一条贴在顶部的 0 刻度。
+    if (levelList.length === 0) return;
     const params = getParams();
     const chartParams = deepClone(params);
     delete chartParams.page;
@@ -468,39 +472,61 @@ const Alert: React.FC = () => {
         <div className={alertStyle.alertContent}>
           <Spin spinning={chartLoading}>
             <div className={alertStyle.chartWrapper}>
-              <div className="flex items-center justify-between pb-[12px]">
-                <div className="flex items-center text-[14px] ml-[10px] relative">
-                  {t('alarms.distributionMap')}
-                  <Tooltip
-                    placement="top"
-                    title={t(`alarms.${activeTab}MapTips`)}
-                  >
-                    <div
-                      className="cursor-pointer"
-                      style={{
-                        transform: 'translateY(-6px)',
+              <div
+                className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 pb-[12px]"
+              >
+                <div className="flex min-w-0 flex-wrap items-center gap-y-1 text-[14px] text-[var(--color-text-1)]">
+                  <div className="flex items-center gap-x-3">
+                    <span className="inline-flex items-center gap-1">
+                      <span className="font-semibold">{t('alarms.distributionMap')}</span>
+                      <Tooltip
+                        placement="top"
+                        title={t(`alarms.${activeTab}MapTips`)}
+                      >
+                        <button
+                          type="button"
+                          className="inline-flex cursor-pointer items-center border-0 bg-transparent p-0 leading-none text-[var(--color-text-3)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-primary)]"
+                          aria-label={t(`alarms.${activeTab}MapTips`)}
+                        >
+                          <Icon
+                            type="a-shuoming2"
+                            className="text-[14px]"
+                          />
+                        </button>
+                      </Tooltip>
+                    </span>
+                    <Switch
+                      size="small"
+                      aria-label={t('alarms.distributionMap')}
+                      checked={showChart}
+                      onChange={(checked) => {
+                        saveSettings({ showChart: checked });
+                        setShowChart(checked);
+                        if (checked) {
+                          getChartData('toggle');
+                        }
                       }}
-                    >
-                      <Icon
-                        type="a-shuoming2"
-                        className="text-[14px] text-[var(--color-text-3)]"
-                      />
+                    />
+                  </div>
+                  {showChart && levelList.length > 0 && (
+                    <div className="ml-5 flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
+                      {levelList.map((level) => (
+                        <span
+                          key={level.level_id}
+                          className="inline-flex items-center gap-1.5 text-[13px] text-[var(--color-text-2)]"
+                        >
+                          <span
+                            className="inline-block h-2 w-2 rounded-[2px]"
+                            style={{ backgroundColor: level.color }}
+                          />
+                          {level.level_display_name}
+                        </span>
+                      ))}
                     </div>
-                  </Tooltip>
-                  <Switch
-                    size="small"
-                    checked={showChart}
-                    onChange={(checked) => {
-                      saveSettings({ showChart: checked });
-                      setShowChart(checked);
-                      if (checked) {
-                        getChartData('toggle');
-                      }
-                    }}
-                    className="ml-2"
-                  />
+                  )}
                 </div>
                 <TimeSelector
+                  className="shrink-0"
                   defaultValue={timeDefaultValue}
                   onlyRefresh={isActiveAlarms}
                   onChange={onTimeChange}
@@ -510,7 +536,13 @@ const Alert: React.FC = () => {
               </div>
               {showChart && (
                 <div className={alertStyle.chart}>
-                  <StackedBarChart data={chartData} colors={levelMap as any} />
+                  <StackedBarChart
+                    data={chartData}
+                    colors={chartColorsByLevelName(levelList.map((level) => ({
+                      level_display_name: level.level_display_name,
+                      color: level.color,
+                    })))}
+                  />
                 </div>
               )}
             </div>
@@ -523,7 +555,7 @@ const Alert: React.FC = () => {
               onChange={changeTab}
               tabBarExtraContent={{
                 right: (
-                  <div className="flex flex-nowrap items-center gap-2">
+                  <div className="flex h-8 flex-nowrap items-center gap-3">
                     {isActiveAlarms && (
                       <Checkbox
                         checked={myAlarms}
