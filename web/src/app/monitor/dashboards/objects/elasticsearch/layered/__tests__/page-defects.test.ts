@@ -97,3 +97,43 @@ describe('Elasticsearch 专业盘页面缺陷', () => {
     expect(series && 'type' in series ? series.type : '').toBe('bar');
   });
 });
+
+describe('Elasticsearch 专业盘告警时间范围与折行', () => {
+  it('告警数量按顶栏窗口查询，并包含全部状态', async () => {
+    const { esOverviewAlertParams, esAlertWindow, ES_ALERT_DRAWER_COPY } = await import('../es-alert');
+    const window = esAlertWindow(
+      { timeRange: [1_700_000_000_000, 1_700_000_900_000], originValue: null },
+      { startMs: 1_700_000_000_000, endMs: 1_700_000_900_000 }
+    );
+    expect(window).toEqual({ startMs: 1_700_000_000_000, endMs: 1_700_000_900_000 });
+    const params = esOverviewAlertParams('es-1', window) as Record<string, unknown>;
+    expect(params.monitor_instance_id).toBe('es-1');
+    expect(params.status_in).toBeUndefined();
+    expect(params.created_at_after || params.created_at_before || params.start_event_time).toBeTruthy();
+    expect(ES_ALERT_DRAWER_COPY.footerHint).toBe('所选时间范围内的告警。');
+    const layout = readFileSync(resolve(__dirname, '../category-layout.tsx'), 'utf8');
+    expect(layout).toContain('esOverviewAlertParams(instanceKey, alertWindow)');
+    expect(layout).toContain('timeRange={alertWindow}');
+    expect(layout).toContain('allStatuses');
+    expect(layout).not.toContain('当前对象尚未恢复的告警。');
+  });
+
+  it('请求排队的数值和单位不与节点名挤在同一行', () => {
+    const board = readFileSync(resolve(__dirname, '../board.tsx'), 'utf8');
+    expect(board).toContain('whitespace-nowrap');
+    expect(board).toContain('data-es-focus-node');
+    expect(board).not.toContain('{reading.node ? <span data-es-focus-node={reading.node}> {reading.node}</span> : null}');
+  });
+
+  it('纵轴刻度不截断 Bil', () => {
+    const option = buildEsLineOption({
+      series: [{ name: 'node_name-01', points: [{ time: NOW, value: 362510394912 }] }],
+      unit: 'counts',
+      curve: 'linear',
+      kind: 'line'
+    });
+    const axis = option.yAxis as { axisLabel?: { overflow?: string } };
+    expect(axis.axisLabel?.overflow).toBe('none');
+    expect(formatEsAxisReading(362510394912, 'counts', 362510394912, true)).toBe('363 Bil');
+  });
+});

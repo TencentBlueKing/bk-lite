@@ -121,7 +121,7 @@ export const buildEsLineOption = (input: EsLineInput): EChartsOption => {
   };
   return {
     animation: false,
-    grid: { top: 8, right: 12, bottom: 24, left: 8, containLabel: true },
+    grid: { top: 8, right: 16, bottom: 24, left: 16, containLabel: true },
     xAxis: {
       type: 'value' as const,
       min: 'dataMin',
@@ -137,6 +137,9 @@ export const buildEsLineOption = (input: EsLineInput): EChartsOption => {
       interval: axis.interval,
       scale: false,
       axisLabel: {
+        hideOverlap: false,
+        overflow: 'none',
+        margin: 10,
         formatter: (value: number) => formatEsAxisReading(value, input.unit, axis.max, integer)
       }
     },
