@@ -1,7 +1,8 @@
 from rest_framework import mixins
-from rest_framework.viewsets import GenericViewSet
 from rest_framework.response import Response
+from rest_framework.viewsets import GenericViewSet
 
+from apps.core.decorators.api_permission import HasPermission
 from apps.core.utils.loader import LanguageLoader
 from apps.node_mgmt.constants.language import LanguageConstants
 from apps.node_mgmt.filters.controller import ControllerFilter
@@ -16,6 +17,7 @@ class ControllerViewSet(mixins.ListModelMixin, GenericViewSet):
     filterset_class = ControllerFilter
     search_fields = ["id", "name", "introduction"]
 
+    @HasPermission("controller_list-View")
     def list(self, request, *args, **kwargs):
         queryset = self.filter_queryset(self.get_queryset())
         serializer = self.get_serializer(queryset, many=True)

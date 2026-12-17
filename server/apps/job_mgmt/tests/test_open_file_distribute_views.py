@@ -36,11 +36,18 @@ def tenant():
         app="job",
         defaults={"display_name": "Target View", "url": "", "menu_type": "button"},
     )
+    file_menu, _ = Menu.objects.get_or_create(
+        name="file_dist-Add",
+        app="job",
+        defaults={"display_name": "File Dist Add", "url": "", "menu_type": "button"},
+    )
     target_role, _ = Role.objects.update_or_create(
         name="openapi-target-reader",
         app="job",
-        defaults={"menu_list": [target_menu.id]},
+        defaults={"menu_list": [target_menu.id, file_menu.id]},
     )
+    target_role.menu_list = [target_menu.id, file_menu.id]
+    target_role.save(update_fields=["menu_list"])
     system_user.role_list = [target_role.id]
     system_user.save(update_fields=["role_list"])
     token = UserAPISecret.generate_api_secret()

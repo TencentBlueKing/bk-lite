@@ -60,6 +60,8 @@ def _apply_library_script(payload, authorized_team_id):
     schema=ScriptListRequestSerializer,
     response_schema=ScriptListResponseSerializer,
     inject="team_list",
+    permission="script_library-View",
+    permission_app="job",
     summary="分页查询当前授权组织的脚本库作业（不含脚本内容；组织口径：API 令牌绑定组织精确匹配，不级联子组织）",
 )
 def openapi_script_list(name="", page=1, page_size=20, *, team=None):
@@ -124,6 +126,8 @@ def openapi_target_list_v2(name="", ip="", os_type="", page_size=20, cursor=None
     method="POST",
     schema=ScriptExecuteRequestSerializer,
     inject="team_list_with_user",
+    permission="quick_exec-Add",
+    permission_app="job",
     summary="提交脚本执行作业（组织口径：API 令牌绑定组织精确匹配，不级联子组织）",
 )
 def openapi_script_execute(
@@ -202,6 +206,8 @@ def openapi_script_execute(
     schema=AsyncScriptExecuteRequestSerializer,
     response_schema=AsyncAcceptedSerializer,
     inject="team_list_with_user",
+    permission="quick_exec-Add",
+    permission_app="job",
     summary="异步提交脚本执行，完成后经网关回调调用方（组织口径：API 令牌绑定组织精确匹配，不级联子组织）",
 )
 def openapi_script_execute_async(
@@ -284,6 +290,8 @@ def openapi_script_execute_async(
     method="POST",
     schema=JobStatusRequestSerializer,
     inject="team_list",
+    permission="job_record-View",
+    permission_app="job",
     summary="批量查询作业状态（跨组织任务按不存在返回；组织口径：API 令牌绑定组织精确匹配，不级联子组织）",
 )
 def openapi_job_status(task_ids, *, team=None):
@@ -314,6 +322,8 @@ def openapi_job_status(task_ids, *, team=None):
     method="GET",
     schema=JobDetailRequestSerializer,
     inject="team_list",
+    permission="job_record-View",
+    permission_app="job",
     summary="查询作业执行详情（跨组织与不存在统一按不存在返回；组织口径：API 令牌绑定组织精确匹配，不级联子组织）",
 )
 def openapi_job_detail(task_id, *, team=None):

@@ -1,6 +1,7 @@
 from rest_framework.decorators import action
 from rest_framework.viewsets import ViewSet
 
+from apps.core.decorators.api_permission import HasPermission
 from apps.core.exceptions.base_app_exception import BaseAppException
 from apps.core.utils.module_scope import client_id_from_request
 from apps.core.utils.team_utils import get_current_team
@@ -32,8 +33,15 @@ def _build_actor_context(request):
     }
 
 
+_MONITOR_READER = (
+    "search-View,view_list-View,alert_list-View,strategy_list-View,"
+    "object-View,integration_list-View,integration_metric-View,integration_configure-View"
+)
+
+
 class SystemMgmtView(ViewSet):
     @action(methods=["get"], detail=False, url_path="user_all")
+    @HasPermission(_MONITOR_READER)
     def get_user_all(self, request):
         # 通知人列表必须收口到调用方授权范围，避免把全平台用户暴露给任意登录用户（#3140）
         actor_context = _build_actor_context(request)
@@ -53,6 +61,7 @@ class SystemMgmtView(ViewSet):
         return WebUtils.response_success(data)
 
     @action(methods=["get"], detail=False, url_path="search_channel_list")
+    @HasPermission(_MONITOR_READER)
     def search_channel_list(self, request):
         actor_context = _build_actor_context(request)
         include_children = request.COOKIES.get("include_children", "0") == "1"

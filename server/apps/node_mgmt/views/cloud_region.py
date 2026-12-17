@@ -1,35 +1,28 @@
-from rest_framework import mixins
-from rest_framework.decorators import action
-from rest_framework.viewsets import GenericViewSet
-from rest_framework.response import Response
-from rest_framework import status
 from django.db import transaction
-from django.http import HttpResponse
+from rest_framework import mixins, status
+from rest_framework.decorators import action
+from rest_framework.response import Response
+from rest_framework.viewsets import GenericViewSet
 
 from apps.core.decorators.api_permission import HasPermission
 from apps.core.exceptions.base_app_exception import BaseAppException
 from apps.core.utils.loader import LanguageLoader
-from apps.node_mgmt.constants.language import LanguageConstants
+from apps.core.utils.web_utils import WebUtils
 from apps.node_mgmt.constants.cloudregion_service import CloudRegionServiceConstants
+from apps.node_mgmt.constants.language import LanguageConstants
 from apps.node_mgmt.filters.cloud_region import CloudRegionFilter
 from apps.node_mgmt.models import Node
+from apps.node_mgmt.models.cloud_region import CloudRegion, CloudRegionService
 from apps.node_mgmt.serializers.cloud_region import (
     CloudRegionProxyActivationSerializer,
     CloudRegionProxyAddressSerializer,
     CloudRegionSerializer,
     CloudRegionUpdateSerializer,
 )
-from apps.node_mgmt.models.cloud_region import CloudRegion, CloudRegionService
 from apps.node_mgmt.services.cloudregion import RegionService
-from apps.core.utils.web_utils import WebUtils
 
-
-CLOUD_REGION_EDIT_PERMISSIONS = (
-    "cloud_region-Edit,cloud_region_list-Edit,cloud_region_environment-Edit"
-)
-CLOUD_REGION_ENVIRONMENT_EDIT_PERMISSIONS = (
-    "cloud_region-Edit,cloud_region_environment-Edit"
-)
+CLOUD_REGION_EDIT_PERMISSIONS = "cloud_region-Edit,cloud_region_list-Edit,cloud_region_environment-Edit"
+CLOUD_REGION_ENVIRONMENT_EDIT_PERMISSIONS = "cloud_region-Edit,cloud_region_environment-Edit"
 
 
 class CloudRegionViewSet(
@@ -52,6 +45,7 @@ class CloudRegionViewSet(
             queryset = queryset.prefetch_related("cloudregionservice_set")
         return queryset
 
+    @HasPermission("cloud_region_list-View")
     def list(self, request, *args, **kwargs):
         queryset = self.filter_queryset(self.get_queryset())
         serializer = self.get_serializer(queryset, many=True)
@@ -71,6 +65,7 @@ class CloudRegionViewSet(
 
         return Response(results)
 
+    @HasPermission("cloud_region_list-View")
     def retrieve(self, request, *args, **kwargs):
         """获取云区域详情，包含服务状态和多语言字段"""
         instance = self.get_object()
@@ -90,9 +85,7 @@ class CloudRegionViewSet(
         old_proxy_address = cloud_region.proxy_address if cloud_region else None
         new_proxy_address = request.data.get("proxy_address")
         proxy_address_changed = new_proxy_address is not None and old_proxy_address != new_proxy_address
-        if proxy_address_changed and cloud_region.cloudregionservice_set.filter(
-            deployed_status=CloudRegionServiceConstants.DEPLOYED
-        ).exists():
+        if proxy_address_changed and cloud_region.cloudregionservice_set.filter(deployed_status=CloudRegionServiceConstants.DEPLOYED).exists():
             raise BaseAppException("已部署云区域请通过代理地址变更流程修改地址")
 
         response = super().update(request, *args, **kwargs)
@@ -179,9 +172,7 @@ class CloudRegionViewSet(
     #     deployed_cloud_services.delay(request.data)
     #     return WebUtils.response_success()
 
-    @HasPermission(
-        "cloud_region-DeployCommand,cloud_region_environment-Edit"
-    )
+    @HasPermission("cloud_region-DeployCommand,cloud_region_environment-Edit")
     @action(methods=["post"], detail=False, url_path="deploy_command")
     def deploy_command(self, request, *args, **kwargs):
         """

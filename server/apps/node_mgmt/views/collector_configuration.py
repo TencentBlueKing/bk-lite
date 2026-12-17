@@ -3,24 +3,21 @@ from rest_framework.decorators import action
 from apps.core.decorators.api_permission import HasPermission
 from apps.core.utils.viewset_utils import MaintainerViewSet
 from apps.core.utils.web_utils import WebUtils
-from apps.node_mgmt.models.sidecar import CollectorConfiguration, Node
-from apps.node_mgmt.serializers.collector_configuration import (
-    CollectorConfigurationSerializer,
-    CollectorConfigurationCreateSerializer,
-    CollectorConfigurationUpdateSerializer,
-    BulkDeleteConfigurationSerializer,
-)
 from apps.node_mgmt.filters.collector_configuration import CollectorConfigurationFilter
-from apps.node_mgmt.services.collector_configuration import (
-    CollectorConfigurationService,
+from apps.node_mgmt.models.sidecar import CollectorConfiguration
+from apps.node_mgmt.serializers.collector_configuration import (
+    BulkDeleteConfigurationSerializer,
+    CollectorConfigurationCreateSerializer,
+    CollectorConfigurationSerializer,
+    CollectorConfigurationUpdateSerializer,
 )
+from apps.node_mgmt.services.collector_configuration import CollectorConfigurationService
 from apps.node_mgmt.utils.permission import (
-    authorize_collector_configuration_ids,
     authorize_mutable_collector_configuration_ids,
     authorize_node_ids,
     get_authorized_collector_configuration_queryset,
-    get_mutable_collector_configuration_queryset,
     get_authorized_node_queryset,
+    get_mutable_collector_configuration_queryset,
 )
 
 
@@ -35,6 +32,7 @@ class CollectorConfigurationViewSet(MaintainerViewSet):
             return get_mutable_collector_configuration_queryset(self.request).order_by("-created_at")
         return get_authorized_collector_configuration_queryset(self.request).order_by("-created_at")
 
+    @HasPermission("cloud_region_node-View,cloud_region_node-EditMainConfiguration")
     def list(self, request, *args, **kwargs):
         response = super().list(request, *args, **kwargs)
         if isinstance(response.data, dict) and "items" in response.data:
@@ -112,6 +110,7 @@ class CollectorConfigurationViewSet(MaintainerViewSet):
         self.serializer_class = CollectorConfigurationUpdateSerializer
         return super().update(request, *args, **kwargs)
 
+    @HasPermission("cloud_region_node-View,cloud_region_node-EditMainConfiguration")
     def retrieve(self, request, *args, **kwargs):
         return super().retrieve(request, *args, **kwargs)
 
