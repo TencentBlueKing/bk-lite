@@ -3,7 +3,7 @@
 > 范围：`server/apps/cmdb`、`server/apps/cmdb_enterprise`、`agents/stargazer` 与 CMDB Web 控制台。
 > 当前边界：一个 PC 只配置在一个采集任务中；不处理多个任务并发采集同一 PC。
 > 长期有效的产品边界与验收规则以
-> [`specs/capabilities/cmdb-pc-collection.md`](../../../../../specs/capabilities/cmdb-pc-collection.md)
+> [`specs/capabilities/cmdb-pc-collection.md`](../../specs/capabilities/cmdb-pc-collection.md)
 > 为准；本文只维护当前实现链路、图模型和故障处理细节。
 >
 > 文档状态：已实现，最近核对 2026-07-29。
@@ -76,7 +76,7 @@ flowchart LR
 | 本次简化变更和已移除设计 | `specs/changes/cmdb-pc-collection-simplification/spec.md` |
 | 用户如何配置和排障 | `server/apps/cmdb/support-files/plugins_doc/pc.md` |
 | 实现链路、数据模型和开发入口 | 本文 |
-| 商业版 ignored 文件如何交付 | `cmdb-pc-discovery-2026-07-22/05-enterprise-sync-manifest.md` |
+| 商业版 ignored 文件如何交付 | `docs/reviews/cmdb-pc-discovery/05-enterprise-sync-manifest.md` |
 
 ## 1. 全景链路
 
@@ -389,7 +389,7 @@ VictoriaMetrics 标签或对外错误文案。
 | 修改清理策略 | `PCSnapshotReconciler`、过期清理服务 | 当前 PC 范围、失败补偿、删除审计 |
 | 修改任务状态 | `apply_pc_snapshots`、`_decide_collect_exec_status` | 全失败、混合、软件局部失败、空软件 |
 | 修改凭据或协议 | `pc_collect_policy.py`、`PCNodeParams`、Web PC 表单 | 加密、环境变量、连接测试和日志脱敏 |
-| 修改插件说明 | `support-files/plugins_doc/pc.md` | 中英文 UI 入口和静态合同 |
+| 修改插件说明 | `server/apps/cmdb/support-files/plugins_doc/pc.md` | 中英文 UI 入口和静态合同 |
 
 任何影响身份、快照完整性或删除条件的修改都属于高风险变更，至少需要覆盖
 Stargazer 合同、Server 对账和端到端流水线三个测试接缝。
