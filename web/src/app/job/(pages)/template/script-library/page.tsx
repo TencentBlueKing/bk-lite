@@ -597,7 +597,7 @@ const ScriptLibrary = () => {
           <Permission requiredPermissions={['Add']} permissionPath="/job/execution/quick-exec">
             <a
               className="text-[var(--color-primary)] cursor-pointer"
-              onClick={() => router.push(`/job/execution/quick-exec?script_id=${record.id}`)}
+              onClick={() => router.push(`/job/execution/quick-exec?script_id=${record.id}&from=script-library`)}
             >
               {t('job.executeScript')}
             </a>

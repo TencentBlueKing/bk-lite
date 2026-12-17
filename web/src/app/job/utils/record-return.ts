@@ -1,0 +1,73 @@
+/**
+ * 执行记录的返回只看这次从哪一页进来。
+ * 快速执行和文件分发要回到原页面，并靠暂存把提交前的表单填回去。
+ */
+
+export const RECORD_ENTRY = {
+  quickExec: 'quick-exec',
+  fileDist: 'file-dist',
+  home: 'home',
+  scriptLibrary: 'script-library',
+  playbookLibrary: 'playbook-library',
+} as const;
+
+export type RecordEntry = (typeof RECORD_ENTRY)[keyof typeof RECORD_ENTRY];
+
+export const QUICK_EXEC_RETURN_KEY = 'job.quick-exec.return';
+export const FILE_DIST_RETURN_KEY = 'job.file-dist.return';
+
+const ENTRY_PATH: Record<RecordEntry, string> = {
+  'quick-exec': '/job/execution/quick-exec?restore=1',
+  'file-dist': '/job/execution/file-dist?restore=1',
+  home: '/job/home',
+  'script-library': '/job/template/script-library',
+  'playbook-library': '/job/template/playbook-library',
+};
+
+export function isRecordEntry(value: string | null | undefined): value is RecordEntry {
+  return !!value && Object.prototype.hasOwnProperty.call(ENTRY_PATH, value);
+}
+
+/** 从模版库进来的执行，返回模版库；其余从快速执行页提交的，返回快速执行。 */
+export function submitEntry(from: string | null | undefined): RecordEntry {
+  if (from === RECORD_ENTRY.scriptLibrary || from === RECORD_ENTRY.playbookLibrary) {
+    return from;
+  }
+  return RECORD_ENTRY.quickExec;
+}
+
+export function recordDetailHref(
+  id: number | string,
+  entry?: string | null,
+  extra?: Record<string, string | null | undefined>,
+): string {
+  const params = new URLSearchParams();
+  params.set('id', String(id));
+  if (isRecordEntry(entry)) {
+    params.set('from', entry);
+  }
+  Object.entries(extra || {}).forEach(([key, value]) => {
+    if (value) params.set(key, value);
+  });
+  return `/job/execution/job-record?${params.toString()}`;
+}
+
+/** 没有入口标记时回到作业记录列表（可带定时任务筛选）。 */
+export function recordBackHref(entry: string | null | undefined, listHref: string): string {
+  if (isRecordEntry(entry)) {
+    return ENTRY_PATH[entry];
+  }
+  return listHref;
+}
+
+let pendingUploadFiles: File[] = [];
+
+export function keepFileDistUploads(files: File[]) {
+  pendingUploadFiles = files;
+}
+
+export function takeFileDistUploads(): File[] {
+  const files = pendingUploadFiles;
+  pendingUploadFiles = [];
+  return files;
+}

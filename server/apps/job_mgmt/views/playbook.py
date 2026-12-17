@@ -31,6 +31,7 @@ from apps.job_mgmt.services.template_revision import (
     TemplateRevisionService,
     annotate_current_revision_label,
     parse_page,
+    resolve_playbook_archive,
 )
 from apps.job_mgmt.utils.i18n import job_message
 from apps.job_mgmt.views.organization_batch import OrganizationBatchMixin
@@ -89,7 +90,19 @@ class PlaybookViewSet(OrganizationBatchMixin, AuthViewSet):
 
     @HasPermission("playbook_library-View")
     def retrieve(self, request, *args, **kwargs):
-        return super().retrieve(request, *args, **kwargs)
+        response = super().retrieve(request, *args, **kwargs)
+        label = (request.query_params.get("revision") or "").strip()
+        if not label:
+            return response
+        playbook = self.get_object()
+        package = resolve_playbook_archive(playbook, label)
+        if package is None or package is playbook:
+            return response
+        response.data["readme"] = package.readme
+        response.data["file_list"] = package.file_list
+        response.data["params"] = package.params
+        response.data["revision_label"] = package.label
+        return response
 
     @HasPermission("playbook_library-Add")
     def create(self, request, *args, **kwargs):
@@ -344,15 +357,17 @@ class PlaybookViewSet(OrganizationBatchMixin, AuthViewSet):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        # 检查文件是否存在
-        if not instance.file:
+        label = (request.query_params.get("revision") or "").strip()
+        archive = resolve_playbook_archive(instance, label) if label else instance
+        archive_file = archive.file if archive is not None else None
+        if not archive_file:
             return Response(
                 {"detail": job_message(request, "error.playbook_file_not_found", "Playbook file not found")},
                 status=status.HTTP_404_NOT_FOUND,
             )
 
         try:
-            result = extract_file_from_archive(instance.file, file_path)
+            result = extract_file_from_archive(archive_file, file_path)
             return Response(result, status=status.HTTP_200_OK)
         except ValueError as e:
             error_msg = str(e)

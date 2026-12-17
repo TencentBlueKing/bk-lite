@@ -32,6 +32,11 @@ import {
   replayTemplateParamFields,
   type ExecutionParams,
 } from '@/app/job/utils/execution-record';
+import {
+  QUICK_EXEC_RETURN_KEY,
+  recordDetailHref,
+  submitEntry,
+} from '@/app/job/utils/record-return';
 import Password from '@/components/password';
 import ParamTipText from '@/app/job/components/param-tip-text';
 
@@ -58,6 +63,7 @@ const extractExecutionId = (response: any): number | undefined => {
 };
 
 interface QuickExecReplayDraft {
+  contentSource?: ContentSource;
   jobName?: string;
   timeout?: string;
   targetSource?: TargetSourceType;
@@ -65,6 +71,7 @@ interface QuickExecReplayDraft {
   templateType?: TemplateType;
   scriptId?: number;
   playbookId?: number;
+  playbookVersion?: string;
   params?: ExecutionParams;
   scriptType?: ScriptLang;
   scriptContent?: string;
@@ -102,6 +109,7 @@ const QuickExecPage = () => {
   const [editedTemplateParams, setEditedTemplateParams] = useState<Record<string, boolean>>({});
   const [initialized, setInitialized] = useState(false);
   const [scriptLang, setScriptLang] = useState<ScriptLang>('shell');
+  const [playbookRevision, setPlaybookRevision] = useState<string | undefined>(undefined);
 
   const fetchScriptList = useCallback(async () => {
     try {
@@ -124,6 +132,7 @@ const QuickExecPage = () => {
   }, []);
 
   const handleTemplateSelect = useCallback(async (id: number | undefined, type?: TemplateType) => {
+    setPlaybookRevision(undefined);
     setSelectedTemplate(id);
     if (!id) {
       setTemplateParams([]);
@@ -151,9 +160,11 @@ const QuickExecPage = () => {
     setSelectedHostKeys(hosts.map((host) => host.key));
     setSelectedHosts(hosts);
 
-    if (draft.scriptContent) {
+    const useTemplate = draft.contentSource !== 'manual' && Boolean(draft.playbookId || draft.scriptId);
+    if (!useTemplate && draft.scriptContent) {
       const draftScriptType = draft.scriptType || 'shell';
       setContentSource('manual');
+      setPlaybookRevision(undefined);
       setScriptLang(draftScriptType);
       form.setFieldsValue({
         jobName: draft.jobName,
@@ -173,16 +184,25 @@ const QuickExecPage = () => {
 
     if (resolvedTemplateType === 'playbook' && draft.playbookId) {
       const playbookId = draft.playbookId;
-      const playbook = playbooks.find((item) => item.id === playbookId) || (await getPlaybookDetail(playbookId).catch(() => null));
-      if (playbook) {
+      setPlaybookRevision(draft.playbookVersion || undefined);
+      const listed = playbooks.find((item) => item.id === playbookId) || null;
+      const detail = draft.playbookVersion
+        ? await getPlaybookDetail(playbookId, { params: { revision: draft.playbookVersion } }).catch(() => listed)
+        : listed || await getPlaybookDetail(playbookId).catch(() => null);
+      if (detail) {
         setSelectedTemplate(playbookId);
-        setTemplateParams(playbook.params || []);
+        setTemplateParams(detail.params || []);
         form.setFieldsValue({
-          jobName: draft.jobName || playbook.name,
+          jobName: draft.jobName || detail.name,
           timeout: draft.timeout || '600',
+          ...replayTemplateParamFields(draft.params, detail.params),
         });
       }
-    } else if (draft.scriptId) {
+      return;
+    }
+
+    setPlaybookRevision(undefined);
+    if (draft.scriptId) {
       const scriptId = draft.scriptId;
       const script = scripts.find((item) => item.id === scriptId) || (await getScriptDetail(scriptId).catch(() => null));
       if (script) {
@@ -191,11 +211,10 @@ const QuickExecPage = () => {
         form.setFieldsValue({
           jobName: draft.jobName || script.name,
           timeout: draft.timeout || '600',
+          ...replayTemplateParamFields(draft.params, script.params),
         });
       }
     }
-
-    form.setFieldsValue(replayTemplateParamFields(draft.params));
   }, [form, getPlaybookDetail, getScriptDetail]);
 
   // Initialize: fetch lists and handle script_id from URL
@@ -205,6 +224,18 @@ const QuickExecPage = () => {
 
     const init = async () => {
       const [scripts, playbooks] = await Promise.all([fetchScriptList(), fetchPlaybookList()]);
+      if (searchParams.get('restore') === '1' && typeof window !== 'undefined') {
+        const returnDraftRaw = window.sessionStorage.getItem(QUICK_EXEC_RETURN_KEY);
+        window.sessionStorage.removeItem(QUICK_EXEC_RETURN_KEY);
+        if (returnDraftRaw) {
+          try {
+            await applyReplayDraft(JSON.parse(returnDraftRaw) as QuickExecReplayDraft, scripts, playbooks);
+            return;
+          } catch {
+            // ignore broken return payload
+          }
+        }
+      }
       const replayDraftRaw = typeof window !== 'undefined' ? window.sessionStorage.getItem(QUICK_EXEC_REPLAY_STORAGE_KEY) : null;
       if (replayDraftRaw) {
         window.sessionStorage.removeItem(QUICK_EXEC_REPLAY_STORAGE_KEY);
@@ -383,6 +414,7 @@ const QuickExecPage = () => {
         executionResult = await playbookExecute({
           name: values.jobName,
           playbook_id: selectedTemplate!,
+          playbook_version: playbookRevision,
           target_source,
           target_list,
           params: templateParamsPayload,
@@ -404,7 +436,25 @@ const QuickExecPage = () => {
 
     message.success(t('job.executeSuccess'));
     const executionId = extractExecutionId(executionResult);
-    router.replace(executionId ? `/job/execution/job-record?id=${executionId}` : '/job/execution/job-record');
+    if (typeof window !== 'undefined') {
+      const returnDraft: QuickExecReplayDraft = {
+        contentSource,
+        jobName: values.jobName,
+        timeout: String(values.timeout || '600'),
+        targetSource,
+        selectedHosts,
+        templateType,
+        scriptId: contentSource === 'template' && templateType === 'scriptLibrary' ? selectedTemplate : undefined,
+        playbookId: contentSource === 'template' && templateType === 'playbook' ? selectedTemplate : undefined,
+        playbookVersion: contentSource === 'template' && templateType === 'playbook' ? playbookRevision : undefined,
+        params: contentSource === 'template' ? templateParamsPayload : values.execParams,
+        scriptType: scriptLang,
+        scriptContent: contentSource === 'manual' ? scriptContent : undefined,
+      };
+      window.sessionStorage.setItem(QUICK_EXEC_RETURN_KEY, JSON.stringify(returnDraft));
+    }
+    const entry = submitEntry(searchParams.get('from'));
+    router.push(executionId ? recordDetailHref(executionId, entry) : '/job/execution/job-record');
   };
 
   const handleExecute = async () => {

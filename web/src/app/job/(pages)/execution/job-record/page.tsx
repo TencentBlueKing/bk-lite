@@ -51,6 +51,7 @@ import {
   isActiveExecutionStatus,
   shouldPollExecutionList,
 } from '@/app/job/utils/execution-record';
+import { recordBackHref } from '@/app/job/utils/record-return';
 import { ColumnItem } from '@/types';
 import SearchActionBar from '@/components/search-action-bar';
 import TopSection from '@/components/top-section';
@@ -96,6 +97,7 @@ const JobRecordPage = () => {
   const [lastDetailRefreshAt, setLastDetailRefreshAt] = useState<number | null>(null);
   const [playbookDrawerOpen, setPlaybookDrawerOpen] = useState(false);
   const [viewingPlaybook, setViewingPlaybook] = useState<Playbook | null>(null);
+  const [viewingPlaybookRevision, setViewingPlaybookRevision] = useState('');
   const [playbookDetailLoading, setPlaybookDetailLoading] = useState(false);
   const [filePreviewModalOpen, setFilePreviewModalOpen] = useState(false);
   const [filePreviewLoading, setFilePreviewLoading] = useState(false);
@@ -258,12 +260,14 @@ const JobRecordPage = () => {
       timeout: String(detail.timeout || 600),
       targetSource: (detail as any).target_source === 'node_mgmt' ? 'node_manager' : 'target_manager',
       selectedHosts: mappedHosts,
+      contentSource: detail.script || detail.playbook ? 'template' : 'manual',
       templateType: detail.playbook ? 'playbook' : 'scriptLibrary',
-      scriptId: detail.script,
-      playbookId: detail.playbook,
+      scriptId: detail.script || undefined,
+      playbookId: detail.playbook || undefined,
+      playbookVersion: detail.playbook_version || undefined,
       params: detail.params || {},
       scriptType: detail.script_type,
-      scriptContent: detail.script_content,
+      scriptContent: detail.script || detail.playbook ? undefined : detail.script_content,
     };
 
     if (typeof window !== 'undefined') {
@@ -290,8 +294,12 @@ const JobRecordPage = () => {
 
     setPlaybookDrawerOpen(true);
     setPlaybookDetailLoading(true);
+    setViewingPlaybookRevision(detail.playbook_version || '');
     try {
-      const playbookDetail = await getPlaybookDetail(detail.playbook);
+      const playbookDetail = await getPlaybookDetail(
+        detail.playbook,
+        detail.playbook_version ? { params: { revision: detail.playbook_version } } : undefined,
+      );
       setViewingPlaybook(playbookDetail);
     } catch {
       message.error(t('job.loadPlaybookDetailFailed'));
@@ -299,7 +307,7 @@ const JobRecordPage = () => {
     } finally {
       setPlaybookDetailLoading(false);
     }
-  }, [detail?.playbook, getPlaybookDetail, t]);
+  }, [detail?.playbook, detail?.playbook_version, getPlaybookDetail, t]);
 
   useEffect(() => {
     if (!isApiReady) {
@@ -377,7 +385,7 @@ const JobRecordPage = () => {
   };
 
   const handleBack = () => {
-    router.push(buildRecordPath());
+    router.push(recordBackHref(searchParams.get('from'), buildRecordPath()));
   };
 
   const formatDuration = (duration: number | null | undefined): string => {
@@ -633,7 +641,7 @@ const JobRecordPage = () => {
     setFilePreviewModalOpen(true);
 
     try {
-      const result = await previewPlaybookFile(viewingPlaybook.id, fullPath);
+      const result = await previewPlaybookFile(viewingPlaybook.id, fullPath, viewingPlaybookRevision);
       setFilePreviewData(result);
     } catch (error: unknown) {
       const err = error as { response?: { data?: { detail?: string }; status?: number } };
@@ -652,7 +660,7 @@ const JobRecordPage = () => {
     } finally {
       setFilePreviewLoading(false);
     }
-  }, [previewPlaybookFile, t, viewingPlaybook]);
+  }, [previewPlaybookFile, t, viewingPlaybook, viewingPlaybookRevision]);
 
   const renderPlaybookFileTree = useCallback((nodes: FileTreeNode[], depth = 0, parentPaths: string[] = []) => {
     return nodes.map((node, idx) => (

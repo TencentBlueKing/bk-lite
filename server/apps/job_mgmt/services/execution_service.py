@@ -22,7 +22,7 @@ from apps.job_mgmt.services.script_normalize import normalize_script_line_ending
 from apps.job_mgmt.services.script_params_service import ScriptParamsService
 from apps.job_mgmt.services.source_distribution_plan import SourceFileError, plan_sources
 from apps.job_mgmt.services.target_vault import uses_vault_targets
-from apps.job_mgmt.services.template_revision import display_revision_label
+from apps.job_mgmt.services.template_revision import display_revision_label, execution_playbook_label
 from apps.job_mgmt.utils.team_authz import is_team_authorized, normalize_team
 
 # 快速执行 / 文件分发的默认超时（秒），与序列化器 / 历史行为保持一致
@@ -323,7 +323,7 @@ class ExecutionService:
                 job_type=JobType.PLAYBOOK,
                 status=ExecutionStatus.PENDING,
                 playbook=playbook,
-                playbook_version=display_revision_label(playbook),
+                playbook_version=execution_playbook_label(playbook, data.get("playbook_version")),
                 params=params,
                 timeout=timeout,
                 total_count=len(target_list),
@@ -484,7 +484,7 @@ class ExecutionService:
                 trigger_source=TriggerSource.MANUAL,
                 status=ExecutionStatus.PENDING,
                 playbook=original.playbook,
-                playbook_version=display_revision_label(original.playbook),
+                playbook_version=original.playbook_version or display_revision_label(original.playbook),
                 params=original.params,
                 timeout=original.timeout,
                 total_count=len(target_list),

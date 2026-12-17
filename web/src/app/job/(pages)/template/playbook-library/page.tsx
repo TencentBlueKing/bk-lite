@@ -500,7 +500,7 @@ const PlaybookLibrary = () => {
           <Permission requiredPermissions={['Add']} permissionPath="/job/execution/quick-exec">
             <a
               className="text-[var(--color-primary)] cursor-pointer"
-              onClick={() => router.push(`/job/execution/quick-exec?playbook_id=${record.id}`)}
+              onClick={() => router.push(`/job/execution/quick-exec?playbook_id=${record.id}&from=playbook-library`)}
             >
               {t('job.executeScript')}
             </a>

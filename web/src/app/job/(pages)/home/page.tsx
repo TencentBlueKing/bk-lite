@@ -733,7 +733,7 @@ const JobHomePage = () => {
   };
 
   const handleViewDetail = (record: JobRecord) => {
-    router.push(`/job/execution/job-record?id=${record.id}`);
+    router.push(`/job/execution/job-record?id=${record.id}&from=home`);
   };
 
   const recentJobColumns = [

@@ -14,7 +14,7 @@ import {
   Switch,
 } from 'antd';
 import { InboxOutlined, FileOutlined, CloseOutlined, ExclamationCircleOutlined } from '@ant-design/icons';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { useTranslation } from '@/utils/i18n';
 import useJobApi from '@/app/job/api';
 import FileDistFlow from '@/app/job/components/file-dist-flow';
@@ -24,6 +24,13 @@ import { AddTargetHostButton, TargetSourceSelector } from '@/app/job/components/
 import { EnabledDangerousPaths, JobRecordFile } from '@/app/job/types';
 import { createDefaultExecutionName } from '@/app/job/utils/execution-name';
 import { previewPath, sourceOverlap, sourceReplay } from '@/app/job/utils/source-distribution';
+import {
+  FILE_DIST_RETURN_KEY,
+  keepFileDistUploads,
+  recordDetailHref,
+  RECORD_ENTRY,
+  takeFileDistUploads,
+} from '@/app/job/utils/record-return';
 import Permission from '@/components/permission';
 
 const extractExecutionId = (response: any): number | undefined => {
@@ -61,6 +68,7 @@ type FileSource = 'upload' | 'target';
 const FileDistPage = () => {
   const { t } = useTranslation();
   const router = useRouter();
+  const searchParams = useSearchParams();
   const { uploadDistributionFile, createFileDistribution, getEnabledDangerousPaths } = useJobApi();
   const [form] = Form.useForm();
   const [defaultJobName] = useState(() => createDefaultExecutionName(t('job.fileDistribution')));
@@ -91,6 +99,43 @@ const FileDistPage = () => {
   useEffect(() => {
     if (typeof window === 'undefined') {
       return;
+    }
+
+    if (searchParams.get('restore') === '1') {
+      const returnDraftRaw = window.sessionStorage.getItem(FILE_DIST_RETURN_KEY);
+      window.sessionStorage.removeItem(FILE_DIST_RETURN_KEY);
+      if (returnDraftRaw) {
+        try {
+          const returnDraft = JSON.parse(returnDraftRaw) as FileDistReplayDraft & {
+            fileSource?: FileSource;
+            sourceHosts?: HostItem[];
+            sourceOrigin?: TargetSourceType | null;
+            grouped?: boolean;
+            sourceFilePath?: string;
+          };
+          const hosts = returnDraft.selectedHosts || [];
+          setTargetSource(returnDraft.targetSource || 'target_manager');
+          setSelectedHostKeys(hosts.map((host) => host.key));
+          setSelectedHosts(hosts);
+          setFileSource(returnDraft.fileSource || 'upload');
+          setSourceHosts(returnDraft.sourceHosts || []);
+          setSourceOrigin(returnDraft.sourceOrigin || null);
+          setGroupOverride(returnDraft.grouped);
+          setSourceFilePath(returnDraft.sourceFilePath || '');
+          const uploads = takeFileDistUploads();
+          setLocalFiles(uploads);
+          setHistoryFiles(uploads.length ? [] : (returnDraft.files || []));
+          form.setFieldsValue({
+            jobName: returnDraft.jobName,
+            targetPath: returnDraft.targetPath,
+            timeout: returnDraft.timeout || '600',
+            overwriteStrategy: returnDraft.overwriteStrategy || 'overwrite',
+          });
+          return;
+        } catch {
+          // ignore broken return payload
+        }
+      }
     }
 
     const replayDraftRaw = window.sessionStorage.getItem(FILE_DIST_REPLAY_STORAGE_KEY);
@@ -260,7 +305,24 @@ const FileDistPage = () => {
 
     message.success(t('job.fileDistSuccess'));
     const executionId = extractExecutionId(executionResult);
-    router.replace(executionId ? `/job/execution/job-record?id=${executionId}` : '/job/execution/job-record');
+    if (typeof window !== 'undefined') {
+      if (fileSource === 'upload') keepFileDistUploads(localFiles);
+      window.sessionStorage.setItem(FILE_DIST_RETURN_KEY, JSON.stringify({
+        jobName: values.jobName,
+        timeout: values.timeout,
+        targetSource,
+        selectedHosts,
+        targetPath: values.targetPath,
+        overwriteStrategy: values.overwriteStrategy,
+        fileSource,
+        sourceHosts,
+        sourceOrigin,
+        grouped,
+        sourceFilePath,
+        files: historyFiles,
+      }));
+    }
+    router.push(executionId ? recordDetailHref(executionId, RECORD_ENTRY.fileDist) : '/job/execution/job-record');
   };
 
   const handleExecute = async () => {

@@ -123,10 +123,27 @@ function paramsToRecord(params: ExecutionParams): Record<string, unknown> {
   return params && typeof params === 'object' ? params : {};
 }
 
-export function replayTemplateParamFields(
-  params: ExecutionParams
+function positionalParamRecord(
+  params: ExecutionParams,
+  definitions?: Array<{ name?: string }>,
 ): Record<string, unknown> {
-  return Object.entries(paramsToRecord(params)).reduce<Record<string, unknown>>(
+  if (typeof params !== 'string' || !definitions?.length) return {};
+  const values = parseCommandLineArgs(params);
+  return definitions.reduce<Record<string, unknown>>((result, definition, index) => {
+    if (definition.name && index < values.length) {
+      result[definition.name] = values[index];
+    }
+    return result;
+  }, {});
+}
+
+export function replayTemplateParamFields(
+  params: ExecutionParams,
+  definitions?: Array<{ name?: string }>,
+): Record<string, unknown> {
+  const named = paramsToRecord(params);
+  const source = Object.keys(named).length > 0 ? named : positionalParamRecord(params, definitions);
+  return Object.entries(source).reduce<Record<string, unknown>>(
     (result, [name, value]) => {
       result[`param_${name}`] = value;
       return result;

@@ -71,6 +71,30 @@ def _stored_revision_label(instance) -> str:
     return label or ""
 
 
+def execution_playbook_label(playbook, requested: str | None) -> str:
+    """新执行要记下的版本号。调用方点名的历史版本存在时沿用，否则记当前版本。"""
+    current = display_revision_label(playbook)
+    label = (requested or "").strip()
+    if not label:
+        return current
+    if label == current or PlaybookRevision.objects.filter(playbook_id=playbook.pk, label=label).exists():
+        return label
+    return current
+
+
+def resolve_playbook_archive(playbook, label: str | None):
+    """按执行时记下的版本号取压缩包。对不上历史快照时用当前包。"""
+    if playbook is None:
+        return None
+    stored = (label or "").strip()
+    if not stored or stored == display_revision_label(playbook):
+        return playbook
+    revision = PlaybookRevision.objects.filter(playbook_id=playbook.pk, label=stored).first()
+    if revision is None or not revision.file:
+        return playbook
+    return revision
+
+
 def version_label(when, existing_labels) -> str:
     """同一模板、同一天的第一条不带后缀，其后从 .2 开始。"""
     if timezone.is_naive(when):

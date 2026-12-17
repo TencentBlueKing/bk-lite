@@ -186,8 +186,14 @@ const CronTaskPage = () => {
   };
 
   const openRecordDetail = (id: number) => {
+    if (!recordsTask) return;
+    const params = new URLSearchParams({
+      id: String(id),
+      scheduled_task: String(recordsTask.id),
+    });
+    if (recordsTask.name) params.set('task_name', recordsTask.name);
     window.open(
-      `/job/execution/job-record?id=${id}`,
+      `/job/execution/job-record?${params.toString()}`,
       '_blank',
       'noopener,noreferrer'
     );
