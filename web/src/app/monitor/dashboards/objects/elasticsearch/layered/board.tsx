@@ -146,7 +146,12 @@ export function FocusCard({
     <ProFocusCard className="min-h-[168px]">
       <div
         className={`${proChromeClass.shortcutCopy} overflow-hidden`}
-        style={{ flex: '0 0 42%', width: '42%', maxWidth: '42%' }}
+        style={{
+          flex: '0 0 42%',
+          width: '42%',
+          maxWidth: '42%',
+          ...(card.id === 'blocked' ? { gap: 2 } : {})
+        }}
         data-es-card={card.id}
         data-es-card-state={card.status}
       >
@@ -163,12 +168,15 @@ export function FocusCard({
               card.readings.map((reading) => (
                 <div
                   key={reading.text}
-                  className="flex min-w-0 max-w-full flex-wrap items-baseline gap-x-1 text-[13px] font-semibold leading-5 text-[var(--color-text-1)]"
+                  className="flex min-w-0 max-w-full flex-col"
                   data-es-focus-reading=""
                 >
-                  <span className="whitespace-nowrap">{reading.text}</span>
+                  <span className="whitespace-nowrap text-[13px] font-semibold leading-4 text-[var(--color-text-1)]">{reading.text}</span>
                   {reading.node ? (
-                    <span className="max-w-full whitespace-nowrap" data-es-focus-node={reading.node}>{reading.node}</span>
+                    <span
+                      className={`${proChromeClass.shortcutMain} max-w-full whitespace-nowrap leading-4`}
+                      data-es-focus-node={reading.node}
+                    >{reading.node}</span>
                   ) : null}
                 </div>
               ))
@@ -227,7 +235,8 @@ export function FocusCard({
               kind: 'line',
               valueBounds: card.valueBounds,
               references: card.references,
-              integerAxis: card.integerAxis
+              integerAxis: card.integerAxis,
+              focusAxis: true
             }}
           />
         ) : null}

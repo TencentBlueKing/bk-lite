@@ -25,6 +25,8 @@ export interface EsLineInput {
   valueBounds?: { min: number; max: number };
   references?: readonly number[];
   integerAxis?: boolean;
+  /** 重点关注小图：横轴按主机同样疏开，水位数字放进图内并上下错开。 */
+  focusAxis?: boolean;
 }
 
 const finiteValues = (series: readonly EsPlotSeries[]): number[] => {
@@ -121,12 +123,20 @@ export const buildEsLineOption = (input: EsLineInput): EChartsOption => {
   };
   return {
     animation: false,
-    grid: { top: 8, right: 16, bottom: 24, left: 16, containLabel: true },
+    grid: {
+      top: input.focusAxis && references.length ? 14 : 8,
+      right: input.focusAxis ? 28 : 16,
+      bottom: 24,
+      left: 16,
+      containLabel: true
+    },
     xAxis: {
       type: 'value' as const,
       min: 'dataMin',
       max: 'dataMax',
+      ...(input.focusAxis ? { splitNumber: 3 } : {}),
       axisLabel: {
+        ...(input.focusAxis ? { hideOverlap: true, fontSize: 10, showMinLabel: true, showMaxLabel: true } : {}),
         formatter: (value: number) => formatAxisTime(value)
       }
     },
@@ -188,7 +198,23 @@ export const buildEsLineOption = (input: EsLineInput): EChartsOption => {
             silent: true,
             symbol: 'none',
             lineStyle: { type: 'dashed' as const, color: '#94A3B8', width: 1 },
-            data: references.map((value) => ({ yAxis: value }))
+            label: input.focusAxis
+              ? { fontSize: 11 }
+              : undefined,
+            data: references.map((value) => (
+              input.focusAxis
+                ? {
+                  yAxis: value,
+                  label: {
+                    show: true,
+                    formatter: String(value),
+                    position: value <= Math.min(...references) && references.length > 1 ? 'insideEndBottom' as const : 'insideEndTop' as const,
+                    distance: 3,
+                    fontSize: 11
+                  }
+                }
+                : { yAxis: value }
+            ))
           }
         } : {})
       };

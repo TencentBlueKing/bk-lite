@@ -218,3 +218,51 @@ describe('Elasticsearch 专业盘 V2.9 风格统一', () => {
     expect(rankTitle).not.toContain('ml-auto');
   });
 });
+
+describe('Elasticsearch 重点关注三处对齐', () => {
+  it('请求排队的节点名与 JVM 节点名同一套 16px/650，并单独一行留在左栏', () => {
+    const board = readFileSync(resolve(__dirname, '../board.tsx'), 'utf8');
+    const blocked = board.slice(board.indexOf("card.id === 'blocked'"), board.indexOf('card.node || '));
+    expect(blocked).toContain('proChromeClass.shortcutMain');
+    expect(blocked).toContain('flex-col');
+    expect(blocked).toContain('data-es-focus-node={reading.node}');
+    expect(blocked).not.toContain('text-[13px] font-semibold leading-5');
+    expect(board).toContain("width: '42%'");
+  });
+
+  it('重点关注横轴按主机疏开，水位 85 和 75 在图内分开', () => {
+    const focus = buildEsLineOption({
+      series: [{ name: 'node_name-01', points: [{ time: NOW - 900, value: 45 }, { time: NOW, value: 46 }] }],
+      unit: 'percent',
+      curve: 'linear',
+      kind: 'line',
+      valueBounds: { min: 0, max: 100 },
+      references: [75, 85],
+      focusAxis: true
+    });
+    const xAxis = focus.xAxis as { splitNumber?: number; axisLabel?: { hideOverlap?: boolean } };
+    expect(xAxis.splitNumber).toBe(3);
+    expect(xAxis.axisLabel?.hideOverlap).toBe(true);
+    const series = (focus.series as Array<{ markLine?: { data?: Array<{ yAxis?: number; label?: { position?: string; formatter?: string } }> } }>)[0];
+    const marks = series.markLine?.data ?? [];
+    const low = marks.find((item) => item.yAxis === 75);
+    const high = marks.find((item) => item.yAxis === 85);
+    expect(low?.label?.position).toBe('insideEndBottom');
+    expect(high?.label?.position).toBe('insideEndTop');
+    expect(low?.label?.formatter).toBe('75');
+    expect(high?.label?.formatter).toBe('85');
+    const grid = focus.grid as { right?: number };
+    expect(grid.right).toBe(28);
+
+    const trend = buildEsLineOption({
+      series: [{ name: 'node_name-01', points: [{ time: NOW - 900, value: 45 }, { time: NOW, value: 46 }] }],
+      unit: 'percent',
+      curve: 'linear',
+      kind: 'line',
+      valueBounds: { min: 0, max: 100 },
+      references: [75, 85]
+    });
+    const trendX = trend.xAxis as { splitNumber?: number };
+    expect(trendX.splitNumber).toBeUndefined();
+  });
+});
