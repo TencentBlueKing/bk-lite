@@ -235,6 +235,8 @@ export interface WidgetWrapperProps {
   builtinNamespaceId?: number;
   screenRenderContext?: ScreenRenderContext;
   onRenderStatus?: (result: DashboardWidgetRenderResult) => void;
+  /** 导出等场景主动探测组件当前渲染状态；改变值时组件会重新上报一次。 */
+  readinessProbeVersion?: number;
   layoutEditable?: boolean;
   runtimeActive?: boolean;
   runtimePriority?: RuntimeRequestPriority;
@@ -274,6 +276,7 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
   screenRenderContext,
   widgetId,
   onRenderStatus,
+  readinessProbeVersion = 0,
   layoutEditable,
   runtimeActive = true,
   runtimePriority = DEFAULT_RUNTIME_PRIORITY,
@@ -291,6 +294,10 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
   const [loading, setLoading] = useState(true);
   const [hasSettledRequest, setHasSettledRequest] = useState(false);
   const hasSettledRequestRef = useRef(false);
+  const settledRequestKeyRef = useRef<string | null>(null);
+  const lastTerminalStatusRef = useRef<DashboardWidgetRenderResult | null>(null);
+  const lastTerminalStatusKeyRef = useRef<string | null>(null);
+  const previousReadinessProbeRef = useRef(readinessProbeVersion);
   const [tableLoading, setTableLoading] = useState(false);
   const [dataValidation, setDataValidation] = useState<{
     isValid: boolean;
@@ -1022,6 +1029,27 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
     });
   }, [dashboardId, requestSignature, requestVersionKey]);
 
+  const emitWidgetRenderStatus = useCallback(
+    (next: Omit<DashboardWidgetRenderResult, 'widgetId'>) => {
+      // 请求上下文已变化但新请求还没落数时，旧数据不能上报 terminal 状态。
+      if (
+        next.status !== 'loading'
+        && requestKey
+        && settledRequestKeyRef.current !== requestKey
+      ) {
+        onRenderStatus?.({ widgetId, status: 'loading' });
+        return;
+      }
+      const result: DashboardWidgetRenderResult = { widgetId, ...next };
+      if (result.status !== 'loading') {
+        lastTerminalStatusRef.current = result;
+        lastTerminalStatusKeyRef.current = requestKey;
+      }
+      onRenderStatus?.(result);
+    },
+    [onRenderStatus, requestKey, widgetId],
+  );
+
   const handleTableQueryChange = useCallback((params: Record<string, any>) => {
     setTableQueryParams((prev) => {
       const next = params || {};
@@ -1191,6 +1219,7 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
       });
     };
 
+    let cancelled = false;
     try {
       if (shouldShowWidgetRuntimeLoading(cause)) {
         if (isTableLikeChart) {
@@ -1327,6 +1356,7 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
       setDataValidation(validation);
     } catch (err) {
       if (err instanceof RuntimeRequestCancelledError || isTransportCanceled(err)) {
+        cancelled = true;
         if (currentFetchId === fetchIdRef.current) {
           previousRequestRef.current = {
             ...previousRequestRef.current,
@@ -1364,9 +1394,12 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
         inflightCount: inflightCountRef.current,
       }).inflightCount;
       if (!mountedRef.current || currentFetchId !== fetchIdRef.current) return;
-      rawDataTicketRef.current = fetchTicket;
-      hasSettledRequestRef.current = true;
-      setHasSettledRequest(true);
+      if (!cancelled) {
+        rawDataTicketRef.current = fetchTicket;
+        hasSettledRequestRef.current = true;
+        settledRequestKeyRef.current = requestKey;
+        setHasSettledRequest(true);
+      }
       if (isTableLikeChart) {
         setTableLoading(false);
         // loading 初始就是 true，表格分支若只清 tableLoading，onRawData 会一直被挡住。
@@ -1636,19 +1669,18 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
     (hasData?: boolean) => {
       onReady?.(hasData);
       if (isTableLikeChart ? tableLoading : loading) {
-        onRenderStatus?.({ widgetId, status: "loading" });
+        emitWidgetRenderStatus({ status: "loading" });
         return;
       }
       if (requestEnabled && !hasSettledRequest) {
-        onRenderStatus?.({ widgetId, status: "loading" });
+        emitWidgetRenderStatus({ status: "loading" });
         return;
       }
       if (!hasData && hasRenderableChartData(chartType, rawData, config)) {
-        onRenderStatus?.({ widgetId, status: "loading" });
+        emitWidgetRenderStatus({ status: "loading" });
         return;
       }
-      onRenderStatus?.({
-        widgetId,
+      emitWidgetRenderStatus({
         status: hasData ? "ready" : "empty",
       });
     },
@@ -1656,21 +1688,20 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
       hasSettledRequest,
       chartType,
       config,
+      emitWidgetRenderStatus,
       isTableLikeChart,
       loading,
       onReady,
-      onRenderStatus,
       rawData,
       requestEnabled,
       tableLoading,
-      widgetId,
     ],
   );
   const handleRendererError = useCallback(
     (message: string) => {
-      onRenderStatus?.({ widgetId, status: "failed", error: message });
+      emitWidgetRenderStatus({ status: "failed", error: message });
     },
-    [onRenderStatus, widgetId],
+    [emitWidgetRenderStatus],
   );
   const hasRawPayload = rawData !== null && rawData !== undefined;
   const hasActiveRuntimeControl =
@@ -1704,9 +1735,9 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
 
   useEffect(() => {
     if (variableBlocked) {
-      onRenderStatus?.(variableBlockReason === "request"
-        ? { widgetId, status: "failed", error: variableBlockMessage }
-        : { widgetId, status: "empty", error: variableBlockMessage });
+      emitWidgetRenderStatus(variableBlockReason === "request"
+        ? { status: "failed", error: variableBlockMessage }
+        : { status: "empty", error: variableBlockMessage });
       return;
     }
     if (
@@ -1715,18 +1746,17 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
       || isWaitingForSwitchOptions
       || (isTableLikeChart && tableLoading)
     ) {
-      onRenderStatus?.({ widgetId, status: "loading" });
+      emitWidgetRenderStatus({ status: "loading" });
       return;
     }
 
     if (isEmptyComponentSwitch) {
-      onRenderStatus?.({ widgetId, status: "empty" });
+      emitWidgetRenderStatus({ status: "empty" });
       return;
     }
 
     if (dataValidation && !dataValidation.isValid && !hasActiveRuntimeControl) {
-      onRenderStatus?.({
-        widgetId,
+      emitWidgetRenderStatus({
         status: "failed",
         error:
           dataValidation.message || t("dashboard.dataCannotRenderAsChart"),
@@ -1738,6 +1768,7 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
   }, [
     dataValidation,
     hasActiveRuntimeControl,
+    emitWidgetRenderStatus,
     isEmptyComponentSwitch,
     isInitialNonTableLoading,
     isTableLikeChart,
@@ -1746,10 +1777,48 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
     variableBlocked,
     variableBlockMessage,
     variableBlockReason,
-    onRenderStatus,
     t,
     tableLoading,
-    widgetId,
+  ]);
+
+  useEffect(() => {
+    if (previousReadinessProbeRef.current === readinessProbeVersion) {
+      return;
+    }
+    previousReadinessProbeRef.current = readinessProbeVersion;
+
+    const isCurrentlyLoading = isTableLikeChart ? tableLoading : loading;
+    const settledForCurrentRequest = !requestKey || settledRequestKeyRef.current === requestKey;
+    const lastTerminal = lastTerminalStatusRef.current;
+    const lastTerminalMatchesRequest = lastTerminalStatusKeyRef.current === requestKey;
+    if (
+      settledForCurrentRequest
+      && lastTerminal
+      && lastTerminalMatchesRequest
+      && !isCurrentlyLoading
+      && !isInitialNonTableLoading
+      && !isWaitingForInitialData
+      && !isWaitingForSwitchOptions
+    ) {
+      emitWidgetRenderStatus({
+        status: lastTerminal.status,
+        ...(lastTerminal.error ? { error: lastTerminal.error } : {}),
+        ...(lastTerminal.errorCode ? { errorCode: lastTerminal.errorCode } : {}),
+      });
+      return;
+    }
+
+    emitWidgetRenderStatus({ status: "loading" });
+  }, [
+    emitWidgetRenderStatus,
+    isInitialNonTableLoading,
+    isTableLikeChart,
+    isWaitingForInitialData,
+    isWaitingForSwitchOptions,
+    loading,
+    readinessProbeVersion,
+    requestKey,
+    tableLoading,
   ]);
 
   const csvExportRegistry = useWidgetCsvExportRegistry();
