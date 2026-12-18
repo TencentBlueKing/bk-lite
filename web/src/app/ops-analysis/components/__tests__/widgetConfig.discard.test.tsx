@@ -54,10 +54,6 @@ vi.mock('@/app/ops-analysis/components/paramInputConfigEditor', () => ({
   ParamInputConfigEditor: () => null,
 }));
 
-vi.mock('@/app/ops-analysis/components/paramsConfig', () => ({
-  default: () => null,
-}));
-
 vi.mock(
   '@/app/ops-analysis/components/widgetConfig/hooks/useNetworkStatusTopologyConfig',
   () => ({
@@ -210,11 +206,13 @@ describe('screen widget config cancel', () => {
     const onClose = vi.fn();
     renderScreenConfig(onClose);
 
-    const linkage = await screen.findByRole('switch');
+    const linkage = await screen.findByRole('switch', { name: /环境/ });
     await waitFor(() => {
       expect(screen.getByDisplayValue('CPU')).toBeTruthy();
     });
+    expect(linkage.getAttribute('aria-checked')).toBe('true');
     await user.click(linkage);
+    expect(linkage.getAttribute('aria-checked')).toBe('false');
     await user.click(screen.getByTestId('widget-config-cancel'));
 
     expect(guardCalls.at(-1)).toBe(true);

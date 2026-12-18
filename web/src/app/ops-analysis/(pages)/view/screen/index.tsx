@@ -764,10 +764,11 @@ const Screen = forwardRef<ScreenRef, ScreenProps>(({
     queryState.setNamespaceDraftId,
   ]);
 
-  const projectDocument = useCallback((viewSets: ScreenViewSets): ScreenEditDocument => {
+  const projectDocument = useCallback((viewSets: ScreenViewSets, confirmedWidgetId?: string): ScreenEditDocument => {
     const filters = labelSceneFilters({
       filters: buildFiltersFromScreenItems({
         viewSets,
+        confirmedWidgetId,
         previousDefinitions: filtersRef.current,
         dataSources,
       }),
@@ -952,7 +953,7 @@ const Screen = forwardRef<ScreenRef, ScreenProps>(({
       try {
         const nextViewSets = addConfiguredScreenWidget(draftViewSetsRef.current, values);
         const created = nextViewSets.items[nextViewSets.items.length - 1];
-        commitDocument(projectDocument(nextViewSets), { itemId: created?.id });
+        commitDocument(projectDocument(nextViewSets, created?.id), { itemId: created?.id });
         setPendingConfigItem(null);
         setDataFormDirty(false);
         setSelectedItemId(created?.id ?? null);
@@ -1427,7 +1428,7 @@ const Screen = forwardRef<ScreenRef, ScreenProps>(({
         ),
       };
       commitDocument(
-        projectDocument(updateScreenItemConfig(draftViewSetsRef.current, currentConfigItem.id, nextItem)),
+        projectDocument(updateScreenItemConfig(draftViewSetsRef.current, currentConfigItem.id, nextItem), currentConfigItem.id),
         { itemId: currentConfigItem.id },
       );
       setDataFormDirty(false);
@@ -1516,7 +1517,6 @@ const Screen = forwardRef<ScreenRef, ScreenProps>(({
         screenId={selectedScreen?.data_id}
         dataSourceResolver={dataSourceResolver}
         filterDefinitions={queryState.definitions}
-        dataSources={dataSources}
         unifiedFilterValues={queryState.appliedFilterValues}
         filterSearchVersion={queryState.filterSearchVersion}
         namespaceSearchVersion={queryState.namespaceSearchVersion}
@@ -1689,7 +1689,7 @@ const Screen = forwardRef<ScreenRef, ScreenProps>(({
       dataSourceManager={dataSourceManager}
       builtinNamespaceId={queryState.namespaceDraftId}
       filterDefinitions={queryState.definitions}
-      unifiedFilterValues={queryState.filterValues}
+      unifiedFilterValues={queryState.appliedFilterValues}
       dataVariables={dataVariables}
       onCreateDataVariable={handleCreateDataVariable}
       configSection={activeInspectorTab === "interaction" ? "interaction" : "data"}
@@ -1720,7 +1720,6 @@ const Screen = forwardRef<ScreenRef, ScreenProps>(({
       appliedValues={queryState.appliedFilterValues}
       resolveEnabled={false}
       canvasId={selectedScreen?.data_id}
-      dataSources={dataSources}
     >
     <InteractionSurfaceProvider editing={editMode && !shareMode}>
     <>

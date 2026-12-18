@@ -96,16 +96,6 @@ const readParamInputs = (
 export const isEmptyParamValue = (value: unknown): boolean =>
   value == null || value === '' || (Array.isArray(value) && value.length === 0);
 
-/** 目录里标了必填、整好的请求里仍然没有值。 */
-export const missingRequiredParam = (
-  catalog: Array<{ name?: string; required?: boolean }> | undefined,
-  params: Record<string, unknown>,
-): boolean => Array.isArray(catalog) && catalog.some((param) => (
-  param.required === true
-  && typeof param.name === 'string'
-  && isEmptyParamValue(params[param.name])
-));
-
 const isConditionGroup = (value: unknown): value is { logic?: unknown; items: unknown[] } =>
   isRecord(value)
   && Array.isArray(value.items)

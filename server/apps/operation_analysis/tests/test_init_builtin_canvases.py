@@ -1052,6 +1052,40 @@ def test_init_builtin_canvases_rerun_is_idempotent():
 
 @pytest.mark.django_db
 @pytest.mark.integration
+def test_init_builtin_canvases_upgrades_required_query_params():
+    from apps.system_mgmt.models.user import Group
+
+    Group.objects.get_or_create(name="Default", defaults={"parent_id": 0, "is_builtin": True})
+    _ensure_default_namespace()
+    source = DataSourceAPIModel.objects.create(
+        name="主机指标趋势",
+        rest_api="monitor/get_host_metric_range",
+        build_in_key="主机指标趋势::monitor/get_host_metric_range",
+        is_build_in=True,
+        params=[{"name": "instance_ids", "filterType": "filter", "value": []}],
+    )
+
+    call_command("init_builtin_canvases")
+
+    source.refresh_from_db()
+    assert {param["name"] for param in source.params if param.get("required")} == {"instance_ids", "time", "metric_type"}
+    for rest_api, expected in (
+        ("log/log_hits", {"query", "time_range", "field"}),
+        ("cmdb/get_room_rack_capacity", {"server_room_id"}),
+        ("monitor/get_host_resource_snapshot", set()),
+        ("monitor/get_zombie_host_report", {"system_uuids"}),
+        ("monitor/query_metric_range_scoped", {"monitor_object_id", "metric_id", "instance_ids", "time_range", "step"}),
+        ("cmdb/get_classification_instance_counts", set()),
+        ("alert/get_alert_period_statistics", {"time"}),
+        ("alert/get_notification_statistics", set()),
+        ("job/get_job_usage_statistics", {"time"}),
+    ):
+        params = DataSourceAPIModel.objects.get(rest_api=rest_api, is_build_in=True).params
+        assert {param["name"] for param in params if param.get("required")} == expected, rest_api
+
+
+@pytest.mark.django_db
+@pytest.mark.integration
 def test_init_builtin_canvases_rerun_preserves_identity_references_and_visibility(monkeypatch, tmp_path):
     from apps.operation_analysis.models.share_models import DashboardShareLink
     from apps.operation_analysis.models.subscription_models import DashboardReportSubscription

@@ -127,8 +127,8 @@ assert.deepEqual(
     filterDefinitions: [filterDefinition],
     resolutionContext,
   }),
-  {},
-  'a disabled binding omits the parameter without fallback',
+  { period: ['2026-07-11', '2026-07-17'] },
+  'an unlinked filter uses the independent date range',
 );
 
 assert.deepEqual(

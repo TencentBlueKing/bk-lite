@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { cleanup, render } from '@testing-library/react';
+import { cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import TimeSelector from '@/components/time-selector';
@@ -28,6 +28,16 @@ beforeEach(() => {
 });
 
 afterEach(cleanup);
+
+test('清空预设时间时显示占位符，回传空区间和 null', () => {
+  const onChange = vi.fn();
+  const { container, getByText } = render(
+    <TimeSelector onlyTimeSelect clearable defaultValue={{ selectValue: 10080, rangePickerVaule: null }} onChange={onChange} />,
+  );
+  fireEvent.mouseDown(container.querySelector('.ant-select-clear')!);
+  expect(onChange).toHaveBeenCalledWith([], null);
+  expect(getByText('common.timeSelector.placeholder')).toBeTruthy();
+});
 
 describe('TimeSelector width', () => {
   test('默认仍是 350px，不撑破页面工具栏', () => {

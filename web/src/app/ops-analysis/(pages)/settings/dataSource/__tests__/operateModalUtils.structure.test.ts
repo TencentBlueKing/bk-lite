@@ -343,6 +343,34 @@ describe('validateParams for declared datasources', () => {
           : 'x',
   });
 
+  it('允许选填和未声明必填的固定参数留空', () => {
+    const fixed = { ...param('host', 'string'), filterType: 'fixed' as const };
+    const result = validateParams([
+      { ...fixed, required: false, value: '' },
+      { ...fixed, name: 'limit', type: 'number', value: null },
+      { ...fixed, name: 'date', type: 'date', value: undefined },
+      { ...fixed, name: 'period', type: 'dateRange', value: null },
+    ]);
+    assert.equal(result.isValid, true);
+    assert.deepEqual(result.missingFixedParams, []);
+  });
+
+  it('requires fixed values at save time but lets a component supply other required values', () => {
+    const fixed = { ...param('host', 'string'), filterType: 'fixed' as const, required: true };
+    const missing = validateParams([
+      { ...fixed, value: '  ' },
+      { ...fixed, name: 'period', type: 'dateRange', value: null },
+      { ...fixed, name: 'region', filterType: 'filter', value: '' },
+    ]);
+    assert.equal(missing.isValid, false);
+    assert.deepEqual(missing.missingFixedParams.map(({ name }) => name), ['host', 'period']);
+    assert.equal(validateParams([
+      { ...fixed, name: 'enabled', type: 'boolean', value: false },
+      { ...fixed, name: 'limit', type: 'number', value: 0 },
+      { ...fixed, name: 'period', type: 'dateRange', filterType: 'params', value: null },
+    ]).isValid, true);
+  });
+
   it('allows one english range on mysql and rejects a second range or a chinese name', () => {
     assert.equal(
       validateParams([param('bill_date', 'dateRange')], { sourceType: SOURCE_TYPE_MYSQL }).isValid,

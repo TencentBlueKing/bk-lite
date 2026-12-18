@@ -1,5 +1,6 @@
 import type {
   FilterBindings,
+  FilterValue,
   UnifiedFilterDefinition,
 } from '@/app/ops-analysis/types/dashBoard';
 import type { InputControlConfig } from '@/app/ops-analysis/types/dataSource';
@@ -34,7 +35,8 @@ export const isRoom3DScreenItem = (
 };
 
 const isRoomFilterDefinition = (definition: UnifiedFilterDefinition) =>
-  definition.id === ROOM3D_FILTER_ID;
+  definition.id === ROOM3D_FILTER_ID ||
+  (definition.key === ROOM3D_FILTER_KEY && definition.type === 'string');
 
 const nextFilterOrder = (definitions: UnifiedFilterDefinition[]) =>
   definitions.reduce(

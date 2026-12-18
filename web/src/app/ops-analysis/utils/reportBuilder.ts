@@ -18,9 +18,9 @@ import {
   bindDiscoveredQueryRefs,
   buildDefaultFilterBindings,
   discoverFollowedFilterParams,
+  preserveUnfollowedFilterBindings,
 } from './widgetDataTransform';
 import { rewriteParamQueryRefs } from './optionsQueryParamRefs';
-import { datasourceSourceHandle } from './filterSourceIdentity';
 import { sanitizeComponentSwitchParams } from './componentParamSwitch';
 import { logStringParamMigrationWarnings } from './stringParamMultipleMigrate';
 
@@ -238,6 +238,7 @@ export const buildFiltersFromReportSections = (
   sections: ReportSection[],
   previousDefinitions: UnifiedFilterDefinition[],
   dataSources: DatasourceItem[],
+  confirmedSectionId?: string,
 ): UnifiedFilterDefinition[] => {
   const discoveredParams = discoverFollowedFilterParams(
     sections.map((section) => {
@@ -248,11 +249,11 @@ export const buildFiltersFromReportSections = (
         ? normalizedId
         : undefined;
       return {
+        confirmed: section.id === confirmedSectionId,
         params: resolveSectionBindableParams(section.valueConfig, dataSource),
         filterBindings: section.valueConfig.filterBindings,
         sourceLabel: dataSource?.name || dataSource?.rest_api,
         dataSourceId,
-        sourceHandle: datasourceSourceHandle(dataSource ?? {}),
         catalogParams: dataSource?.params,
       };
     }),
@@ -314,11 +315,13 @@ export const buildFiltersFromReportSections = (
 export const syncReportFiltersFromSections = (
   viewSets: ReportViewSets,
   dataSources: DatasourceItem[],
+  confirmedSectionId?: string,
 ): ReportViewSets => {
   const filters = buildFiltersFromReportSections(
     viewSets.sections,
     viewSets.filters,
     dataSources,
+    confirmedSectionId,
   );
   const allowedIds = new Set(filters.map((definition) => definition.id));
   const sections = viewSets.sections.map((section) => {
@@ -327,19 +330,14 @@ export const syncReportFiltersFromSections = (
     const dataSource = resolveSectionDataSource(section.valueConfig.dataSource, dataSources);
     const params = resolveSectionBindableParams(section.valueConfig, dataSource);
     const nextBindings = Object.entries(
-      buildDefaultFilterBindings(
-        params,
-        filters,
-        section.valueConfig.filterBindings,
-        datasourceSourceHandle(dataSource ?? {}),
-      ) || {},
+      buildDefaultFilterBindings(params, filters, section.valueConfig.filterBindings) || {},
     ).reduce<FilterBindings>((bindings, [filterId, enabled]) => {
       if (allowedIds.has(filterId)) {
         bindings[filterId] = enabled;
       }
       return bindings;
     }, {});
-    const filterBindings = Object.keys(nextBindings).length ? nextBindings : undefined;
+    const filterBindings = preserveUnfollowedFilterBindings(section.valueConfig.filterBindings, params, nextBindings);
     if (
       !paramsChanged
       && JSON.stringify(section.valueConfig.filterBindings ?? {}) ===
