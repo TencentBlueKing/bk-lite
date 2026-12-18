@@ -101,7 +101,7 @@ export default function SlaRulePage() {
       dataSource={policies.filter(item => `${item.name} ${item.workflow_name} ${item.category}`.toLowerCase().includes(keyword.trim().toLowerCase()))}
       locale={{ emptyText: t('itsm.rule.slaPage.emptyPolicies') }}
       columns={[
-        { title: t('itsm.rule.slaPage.name'), dataIndex: 'name', key: 'name', render: (name: string, item: PolicyItem) => <ItsmListEntry allowed={canEdit} onClick={() => edit(item)}>{name}</ItsmListEntry> },
+        { title: t('itsm.rule.slaPage.name'), dataIndex: 'name', key: 'name', fixed: 'left', width: 200, render: (name: string, item: PolicyItem) => <ItsmListEntry allowed={canEdit} onClick={() => edit(item)}>{name}</ItsmListEntry> },
         { title: t('itsm.rule.slaPage.workflow'), dataIndex: 'workflow_name', key: 'workflow', render: (value: string) => value || t('itsm.rule.slaPage.unbound') },
         { title: t('itsm.rule.slaPage.category'), dataIndex: 'category', key: 'category', render: (value: string) => value.toUpperCase() },
         { title: t('itsm.rule.slaPage.target'), dataIndex: 'target', key: 'target', render: (value: string) => targets.find(item => item.value === value)?.label },

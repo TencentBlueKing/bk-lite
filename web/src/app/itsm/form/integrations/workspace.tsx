@@ -184,12 +184,19 @@ export default function IntegrationWorkspace({ integrationId, mode = "configure"
     return null;
   };
 
+  const usageNoteClass = '!px-3 !py-2 [&_.ant-alert-description]:text-xs [&_.ant-alert-description]:leading-5 [&_.ant-alert-icon]:text-base [&_.ant-alert-message]:mb-0.5 [&_.ant-alert-message]:text-sm [&_.ant-alert-message]:leading-5';
+  const listNote = kind === 'python'
+    ? { message: t('itsm.integration.pythonIsolationTitle'), description: t('itsm.integration.pythonIsolationHelp') }
+    : kind === 'todo'
+      ? { message: t('itsm.integration.todoPushTitle'), description: t('itsm.integration.todoPushHelp') }
+      : null;
   const configForm = draft && <div className="flex flex-col gap-6" aria-label={t('itsm.integration.configSection')}>
         <FieldRow label={t('itsm.integration.name')} required error={nameError}><Input aria-label={t('itsm.integration.integrationName')} status={nameError ? 'error' : undefined} value={draft.name} onChange={event => { setNameError(''); setDraft({ ...draft, name: event.target.value }); }} maxLength={128} /></FieldRow>
         {draft.id > 0 && <FieldRow label={t('itsm.integration.enabled')}><Switch checked={draft.is_enabled} onChange={is_enabled => setDraft({ ...draft, is_enabled })} /></FieldRow>}
         {draft.kind === 'api' && <>
           <FieldRow label={t('itsm.integration.apiSource')}><Select aria-label={t('itsm.integration.apiSource')} className="w-full" value={draft.config.transport || 'gateway'} options={[{value: 'gateway', label: t('itsm.integration.platformGateway')}, {value: 'external', label: t('itsm.integration.externalApi')}]} onChange={transport => setDraft({ ...draft, config: transport === 'external' ? { transport, method: 'GET', url: '', request_schema: { type: 'object', properties: {} } } : { transport } })} /></FieldRow>
           {draft.config.transport === 'external' ? <>
+            <Alert className={usageNoteClass} type="info" showIcon message={t('itsm.integration.externalApiResponseHint')} description={t('itsm.integration.externalApiHelp')} />
             <FieldRow label={t('itsm.integration.requestUrl')}><Input aria-label={t('itsm.integration.externalApiAddress')} value={draft.config.url} placeholder="https://api.example.com/items" onChange={e => patchConfig({ url: e.target.value })} /></FieldRow>
             <FieldRow label={t('itsm.integration.requestMethod')}><Select aria-label={t('itsm.integration.requestMethod')} className="w-full" value={draft.config.method || 'GET'} options={['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].map(value => ({value, label: value}))} onChange={method => patchConfig({method})} /></FieldRow>
             <FieldRow label={t('itsm.integration.bearerToken')}><Input.Password aria-label={t('itsm.integration.externalApiToken')} autoComplete="new-password" value={draft.config.token} placeholder={tokenHint || t('itsm.integration.optionalEncryptedToken')} onChange={e => patchConfig({token:e.target.value})} /></FieldRow>
@@ -202,7 +209,6 @@ export default function IntegrationWorkspace({ integrationId, mode = "configure"
                 <Button onClick={() => patchConfig({request_schema:{...draft.config.request_schema,required:(draft.config.request_schema?.required || []).filter(k => k !== name),properties:Object.fromEntries(Object.entries(draft.config.request_schema?.properties || {}).filter(([k]) => k !== name))}})}>{t('itsm.integration.deleteParameter')}</Button>
               </div>)}
             </div></FieldRow>
-            <Alert type="info" showIcon message={t('itsm.integration.externalApiResponseHint')} description={t('itsm.integration.externalApiHelp')} />
           </> : <><FieldRow label={t('itsm.integration.platformEndpoint')}><Select className="w-full" aria-label={t('itsm.integration.platformEndpoint')} showSearch optionFilterProp="label" placeholder={t('itsm.integration.chooseRegisteredApi')} value={endpoint?.key} options={endpoints.map(row => ({ value: row.key, label: `${row.method} ${row.path} · ${row.summary || row.service}` }))} onChange={key => { const row = endpoints.find(item => item.key === key); if (row) patchConfig({ method: row.method, path: row.path.replace('/openapi/v1/', '') }); }} /></FieldRow>
           <FieldRow label={t('itsm.integration.apiDocumentation')} tip={t('itsm.integration.apiDocumentationHint')}>
             {endpoint && <OpenApiDocsDetail embedded selectedRow={endpoint} activeTab={docTab} onTabChange={setDocTab} />}
@@ -211,12 +217,10 @@ export default function IntegrationWorkspace({ integrationId, mode = "configure"
         {draft.kind === 'python' && <>
           <FieldRow label={t('itsm.integration.pythonFile')}><Upload accept=".py" showUploadList={false} beforeUpload={async file => { try { patchConfig({ script: await readPythonFile(file, t), filename: file.name }); } catch (error) { notifyError(error); } return false; }}><Button icon={<UploadOutlined />}>{t('itsm.integration.uploadPython')}</Button></Upload><span className="ml-3 text-[var(--color-text-3)]">{draft.config.filename} · UTF-8 / 100KB</span></FieldRow>
           <FieldRow label={t('itsm.integration.script')} align="start"><Input.TextArea aria-label={t('itsm.integration.pythonScript')} className="font-mono" rows={12} value={draft.config.script} onChange={event => patchConfig({ script: event.target.value })} /></FieldRow>
-          <Alert type="info" showIcon message={t('itsm.integration.pythonIsolationTitle')} description={t('itsm.integration.pythonIsolationHelp')} />
         </>}
         {draft.kind === 'todo' && <>
           <FieldRow label={t('itsm.integration.receiveAddress')}><Input aria-label={t('itsm.integration.todoReceiveAddress')} value={draft.config.url} placeholder="https://example.com/todo/events" onChange={event => patchConfig({ url: event.target.value })} /></FieldRow>
           <FieldRow label={t('itsm.integration.bearerToken')}><Input.Password aria-label={t('itsm.integration.todoToken')} autoComplete="new-password" value={draft.config.token} placeholder={tokenHint || t('itsm.integration.todoTokenHint')} onChange={e => patchConfig({ token: e.target.value })} /></FieldRow>
-          <Alert type="info" showIcon message={t('itsm.integration.todoPushTitle')} description={t('itsm.integration.todoPushHelp')} />
         </>}
       </div>;
 
@@ -232,11 +236,16 @@ export default function IntegrationWorkspace({ integrationId, mode = "configure"
 {kind === 'job' && <><Button href="/job/template/script-library" target="_blank" rel="noopener noreferrer">{t('itsm.integration.scriptLibrary')}</Button><Button href="/job/execution/job-record" target="_blank" rel="noopener noreferrer">{t('itsm.integration.executionRecords')}</Button></>}
 {kind !== 'job' && permissions.can_add && <ItsmCreateButton onClick={openCreate}>{t('itsm.common.create')}</ItsmCreateButton>}
 </>} />
+    {listNote && <Alert className={`mb-3 shrink-0 ${usageNoteClass}`} type="info" showIcon message={listNote.message} description={listNote.description} />}
     {kind === 'job' ? <JobCatalog keyword={keyword} /> : <CustomTable fill storageKey="itsm:integration:position" queryKey={`${kind}:${keyword}`} rowKey="id" dataSource={items.filter(item => item.kind === kind && `${item.name} ${item.config.path || ''}`.toLowerCase().includes(keyword.trim().toLowerCase()))} columns={[
-      { title: t('itsm.portal.name'), dataIndex: 'name', key: 'name', width: 200, render: (value: string, item: IntegrationItem) => <ItsmListEntry onClick={() => openEditor(item.id)}>{value}</ItsmListEntry> },
-      { title: kind === 'api' ? t('itsm.integration.endpointAddress') : kind === 'python' ? t('itsm.integration.file') : t('itsm.integration.receiveAddress'), key: 'target', render: (_: unknown, item: IntegrationItem) => item.config.path ? <span className="font-mono text-xs">{item.config.method} {item.config.path}</span> : item.config.filename || item.config.url },
-      { title: t('itsm.admin.state'), key: 'enabled', width: 96, lockWidth: true, render: (_: unknown, item: IntegrationItem) => <Tag bordered={false} color={item.is_enabled ? 'green' : 'default'}>{item.is_enabled ? t('itsm.admin.enabled') : t('itsm.integration.disabled')}</Tag> },
-      { title: t('itsm.integration.maintainer'), dataIndex: 'updated_by', key: 'owner', width: 120, lockWidth: true, render: (value: string) => <UserNames names={value ? [value] : []} /> },
+      { title: t('itsm.portal.name'), dataIndex: 'name', key: 'name', width: 160, render: (value: string, item: IntegrationItem) => <ItsmListEntry onClick={() => openEditor(item.id)}>{value}</ItsmListEntry> },
+      { title: kind === 'api' ? t('itsm.integration.endpointAddress') : kind === 'python' ? t('itsm.integration.file') : t('itsm.integration.receiveAddress'), key: 'target', render: (_: unknown, item: IntegrationItem) => {
+        if (item.config.path) return <span className="font-mono text-xs">{item.config.method} {item.config.path}</span>;
+        const target = item.config.filename || item.config.url;
+        return target || <span className="text-[var(--color-text-4)]">—</span>;
+      } },
+      { title: t('itsm.admin.state'), key: 'enabled', width: 116, lockWidth: true, render: (_: unknown, item: IntegrationItem) => <Tag bordered={false} color={item.is_enabled ? 'green' : 'default'}>{item.is_enabled ? t('itsm.admin.enabled') : t('itsm.integration.disabled')}</Tag> },
+      { title: t('itsm.integration.maintainer'), dataIndex: 'updated_by', key: 'owner', width: 160, lockWidth: true, render: (value: string) => <UserNames names={value ? [value] : []} /> },
       { fixed: 'right' as const, width: 200, title: t('itsm.common.action'), key: 'actions', render: (_: unknown, item: IntegrationItem) => <ItsmRowActions items={[{key: 'action-0', label: permissions.can_edit ? t('itsm.integration.configure') : t('itsm.integration.view'), kind: 'configure' as const, onClick: () => openEditor(item.id)},
         {key: 'action-1', label: permissions.can_edit ? t('itsm.integration.debugAndRecords') : t('itsm.integration.records'), kind: 'history' as const, onClick: () => router.push(`/itsp/form/integrations/${item.id}/records`)}]} /> },
     ]} />}
@@ -266,7 +275,7 @@ export default function IntegrationWorkspace({ integrationId, mode = "configure"
           { title: t('itsm.integration.recordStatus'), key: 'status', render: (_: unknown, row: { status: string; code: string }) => `${statusLabel(row.status, t)} ${row.code}` }, { title: t('itsm.integration.durationMs'), dataIndex: 'duration_ms', key: 'duration' },
         ]} /></> },
         ...(selected?.kind === 'todo' ? [{ key: 'deliveries', label: t('itsm.integration.todoDeliveries'), children: <>{historyControls('delivery').filter}<CustomTable<NonNullable<IntegrationItem['deliveries']>[number]> loading={historyLoading} serverPagination={historyControls('delivery').pagination} rowKey="id" dataSource={selected.deliveries || []} columns={[
-          { title: t('itsm.integration.task'), dataIndex: 'task_id', key: 'task' }, { title: t('itsm.integration.recordStatus'), key: 'status', render: (_: unknown, row: { status: string; code: string }) => `${statusLabel(row.status, t)} ${row.code}` },
+          { title: t('itsm.integration.task'), dataIndex: 'task_id', key: 'task', fixed: 'left' as const, width: 160 }, { title: t('itsm.integration.recordStatus'), key: 'status', render: (_: unknown, row: { status: string; code: string }) => `${statusLabel(row.status, t)} ${row.code}` },
           { title: t('itsm.integration.eventId'), key: 'event', render: (_, row) => <Typography.Text copyable={{ text: row.event_key }}>{row.event_key.slice(0, 12)}…</Typography.Text> },
           { title: t('itsm.integration.attempts'), dataIndex: 'attempts', key: 'attempts' },
           { fixed: 'right' as const, width: 420, title: t('itsm.common.action'), key: 'action', render: (_, row) => deliveryActions(row) },
@@ -275,7 +284,7 @@ export default function IntegrationWorkspace({ integrationId, mode = "configure"
     </section>}
       </div>
     </>}
-    <ItsmDrawer key={baseline || 'integration-editor'} formValue={draft} title={draft?.id ? (draft.name || t('itsm.integration.configTitle')) : (!draft ? t('itsm.integration.configTitle') : t('itsm.integration.newIntegration'))} open={Boolean(draft) || Boolean(pageError && !recordsRoute)} width={960} onCancel={closeEditor} onOk={draft ? () => save() : undefined} confirmLoading={busy} okButtonProps={{ disabled: !draft || (draft.id ? !permissions.can_edit : !permissions.can_add) }} destroyOnHidden>
+    <ItsmDrawer key={baseline || 'integration-editor'} formValue={draft} title={draft?.id ? (draft.name || t('itsm.integration.configTitle')) : (!draft ? t('itsm.integration.configTitle') : t('itsm.integration.newIntegration'))} open={Boolean(draft) || Boolean(pageError && !recordsRoute)} width={draft?.kind === 'todo' ? 640 : 960} onCancel={closeEditor} onOk={draft ? () => save() : undefined} confirmLoading={busy} okButtonProps={{ disabled: !draft || (draft.id ? !permissions.can_edit : !permissions.can_add) }} destroyOnHidden>
       {!recordsRoute && pageError && <Alert className="mb-4" type="error" message={pageError} />}
       {configForm}
     </ItsmDrawer>

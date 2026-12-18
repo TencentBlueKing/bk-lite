@@ -243,42 +243,44 @@ const OpenApiDocsDetail: React.FC<OpenApiDocsDetailProps> = ({
       ) : (
         <div className="flex h-full flex-col overflow-hidden">
           <div className="shrink-0 border-b border-[var(--color-border-1)] bg-[var(--color-fill-1)] px-4 py-3">
-            <div className="flex flex-wrap items-center gap-2">
-              <Tag className="m-0 text-xs">
-                {resolveOpenApiServiceLabel(selectedRow.service, t)}
-              </Tag>
-              <SourceOriginBadge
-                kind={selectedRow.kind === 'internal' ? 'builtin' : 'external'}
-                label={
-                  selectedRow.kind === 'internal'
-                    ? t('system.settings.openapiDocs.internal')
-                    : t('system.settings.openapiDocs.external')
-                }
-              />
-            </div>
-
-            <div className="mt-2">
-              {selectedRow.kind === 'external' ? (
-                <div className="flex items-center gap-2 rounded-md border border-[var(--color-border-1)] bg-[var(--color-bg)] px-3 py-1.5">
-                  <span className="min-w-0 flex-1 break-all font-mono text-xs font-semibold text-[var(--color-primary)]">
-                    {selectedRow.path}
-                  </span>
-                  <Button
-                    type="text"
-                    size="small"
-                    icon={<CopyOutlined />}
-                    aria-label={t('system.settings.openapiDocs.copyPath')}
-                    onClick={() => copy(selectedRow.path)}
-                  />
-                </div>
-              ) : (
-                <HttpEndpointDisplay
-                  method={selectedRow.method}
-                  endpoint={selectedRow.path}
-                  className="border-[var(--color-border-1)] bg-[var(--color-bg)]"
-                  endpointClassName="text-xs"
+            <div className={embedded ? 'flex items-center gap-2' : undefined}>
+              <div className="flex shrink-0 flex-wrap items-center gap-2">
+                <Tag className="m-0 text-xs">
+                  {resolveOpenApiServiceLabel(selectedRow.service, t)}
+                </Tag>
+                <SourceOriginBadge
+                  kind={selectedRow.kind === 'internal' ? 'builtin' : 'external'}
+                  label={
+                    selectedRow.kind === 'internal'
+                      ? t('system.settings.openapiDocs.internal')
+                      : t('system.settings.openapiDocs.external')
+                  }
                 />
-              )}
+              </div>
+
+              <div className={embedded ? 'min-w-0 flex-1' : 'mt-2'}>
+                {selectedRow.kind === 'external' ? (
+                  <div className="flex items-center gap-2 rounded-md border border-[var(--color-border-1)] bg-[var(--color-bg)] px-3 py-1.5">
+                    <span className="min-w-0 flex-1 break-all font-mono text-xs font-semibold text-[var(--color-primary)]">
+                      {selectedRow.path}
+                    </span>
+                    <Button
+                      type="text"
+                      size="small"
+                      icon={<CopyOutlined />}
+                      aria-label={t('system.settings.openapiDocs.copyPath')}
+                      onClick={() => copy(selectedRow.path)}
+                    />
+                  </div>
+                ) : (
+                  <HttpEndpointDisplay
+                    method={selectedRow.method}
+                    endpoint={selectedRow.path}
+                    className="border-[var(--color-border-1)] bg-[var(--color-bg)]"
+                    endpointClassName="text-xs"
+                  />
+                )}
+              </div>
             </div>
 
             {selectedRow.summary ? (

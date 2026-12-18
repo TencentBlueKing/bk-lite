@@ -221,7 +221,7 @@ export default function PortalPage() {
   const widget = (type: WidgetType, half: boolean) => {
     switch (type) {
       case 'services': return <ServiceBrowser portal={portal} search={appliedSearch} onFavorite={favorite} pending={favoriteBusy} filterSlot={serviceFilterSlot} promptSlot={servicePromptSlot} hideInlineFilter compact={half} tiles />;
-      case 'quick': return <QuickEntries portal={portal} items={(portal.hots.length ? portal.hots : portal.services).slice(0, 6)} onFavorite={favorite} pending={favoriteBusy} />;
+      case 'quick': return <QuickEntries portal={portal} items={(portal.hots.length ? portal.hots : portal.services).slice(0, 6)} onFavorite={favorite} pending={favoriteBusy} expand />;
       case 'recents': return <ServiceListRows variant="memory" empty={t('itsm.quickSubmit.emptyRecents')} portal={portal} items={portal.recents} onFavorite={favorite} pending={favoriteBusy} />;
       case 'favorites': return <ServiceListRows variant="memory" empty={t('itsm.quickSubmit.emptyFavorites')} portal={portal} items={portal.favorites} onFavorite={favorite} pending={favoriteBusy} />;
       case 'todo': case 'tickets': return <TicketRows items={dashboard[type]} allowed={dashboard.can_view_tickets} />;

@@ -817,8 +817,12 @@ main.main-content:has(.itsm-portal) {
 
 .itsm-portal .portal-quick-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 180px), 260px));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, max(220px, calc((100% - 30px) / 4))), 1fr));
   gap: 10px;
+}
+
+.itsm-portal .portal-quick-grid.is-fit {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, max(220px, calc((100% - 30px) / 4))), 1fr));
 }
 
 .itsm-portal .portal-tile.portal-quick {
