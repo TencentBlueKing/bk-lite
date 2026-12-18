@@ -1469,3 +1469,53 @@ def test_reassign_collector_node_passes_current_user_permission(monkeypatch):
             "is_superuser": True,
         },
     }
+
+
+@pytest.mark.django_db
+def test_display_metrics_include_spark_is_explicit_true_only(monkeypatch):
+    """只有 JSON true 才把 include_spark 交给回填。缺省、字符串和数字都不查区间。"""
+    monitor_object = MonitorObject.objects.create(name="Website", level="base")
+    MonitorInstance.objects.create(id="('h-spark',)", name="site", monitor_object=monitor_object)
+    calls = []
+
+    def fake_fill(monitor_object_id, instance_ids, *, include_spark=False):
+        calls.append((monitor_object_id, list(instance_ids), include_spark))
+        return [{"instance_id": instance_id} for instance_id in instance_ids]
+
+    monkeypatch.setattr(
+        monitor_instance_view,
+        "resolve_current_team_data_scope",
+        lambda request: CurrentTeamDataScope(1, frozenset({1}), False, "tester", "default", True),
+    )
+    monkeypatch.setattr(
+        monitor_instance_view,
+        "_monitor_catalog_queryset",
+        lambda *args, **kwargs: MonitorInstance.objects.all(),
+    )
+    monkeypatch.setattr(
+        monitor_instance_view.MonitorObjectService,
+        "fill_display_metrics_for_instance_ids",
+        staticmethod(fake_fill),
+    )
+    monkeypatch.setattr(
+        monitor_instance_view.MetricsService,
+        "convert_instance_list_metrics",
+        staticmethod(lambda monitor_object_id, rows: rows),
+    )
+
+    user = types.SimpleNamespace(is_superuser=True, id=7, group_list=[])
+    view = monitor_instance_view.MonitorInstanceViewSet()
+
+    def call(data):
+        request = types.SimpleNamespace(data=data, user=user)
+        return view.monitor_instance_display_metrics(request, str(monitor_object.id))
+
+    call({"instance_ids": ["h-spark"]})
+    call({"instance_ids": ["h-spark"], "include_spark": True})
+    call({"instance_ids": ["h-spark"], "include_spark": "true"})
+    call({"instance_ids": ["h-spark"], "include_spark": 1})
+    call({"instance_ids": ["h-spark"], "include_spark": False})
+
+    assert [item[2] for item in calls] == [False, True, False, False, False]
+    assert calls[0][1] == ["('h-spark',)"]
+    assert calls[0][0] == monitor_object.id

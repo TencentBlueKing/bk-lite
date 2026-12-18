@@ -8,6 +8,13 @@
 DISPLAY_FIELD_KEY_SEP = "::"
 FIELD_DISPLAY_KEY_PREFIX = "field"
 
+# 实例列表迷你趋势挂在展示值旁边，回填时用这个前缀暂存，单位转换后并入 {value, unit}。
+# 最近 15 分钟、步长 60 秒，query_range 闭区间最多 16 个点。
+DISPLAY_SPARK_ATTR = "__display_spark__"
+DISPLAY_SPARK_MAX_POINTS = 16
+DISPLAY_SPARK_WINDOW_SECONDS = 15 * 60
+DISPLAY_SPARK_STEP = "60s"
+
 
 def display_field_key(plugin, metric, field=None):
     """展示列回填 key。

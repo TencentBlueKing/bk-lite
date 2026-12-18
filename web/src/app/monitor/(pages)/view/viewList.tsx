@@ -52,7 +52,8 @@ import {
   buildInstanceViewColumns,
   buildReportTimeColumn,
   displayFieldKey,
-  displayFieldParamKey
+  displayFieldParamKey,
+  instanceListIncludesSpark
 } from './instanceViewColumns';
 import {
   readUrlColonyIds,
@@ -802,7 +803,8 @@ const ViewList: React.FC<ViewListProps> = ({
             queryData: queryForm,
             ipFilterOptions: nextIpOptions,
             fieldFilterOptions: nextFieldOptions,
-            includeDimensionTooltip: true
+            includeDimensionTooltip: true,
+            includeSpark: instanceListIncludesSpark(objName)
           }),
           ...(actionColumn ? [actionColumn] : [])
         ]);
@@ -963,10 +965,14 @@ const ViewList: React.FC<ViewListProps> = ({
             currentRequestId === requestIdRef.current &&
             objectId === currentObjectIdRef.current,
           fetchBatch: async (instanceIds, signal) => {
+            const includeSpark = instanceListIncludesSpark(
+              findByMonitorId(objects, objectId)?.name
+            );
             const payload = await getInstanceDisplayMetrics(
               objectId,
               {
                 instance_ids: instanceIds,
+                ...(includeSpark ? { include_spark: true } : {}),
                 ...(unassignedOnlyRef.current ? { unassigned: true } : {})
               },
               { signal }

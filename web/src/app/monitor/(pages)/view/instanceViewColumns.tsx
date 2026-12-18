@@ -3,11 +3,13 @@
 import React from 'react';
 import { Progress, Radio } from 'antd';
 import {
+  ChartData,
   ColumnItem,
   MetricItem,
   ObjectItem,
   TableDataItem
 } from '@/app/monitor/types';
+import { MiniTrendChart } from '@/app/monitor/dashboards/shared/widgets/mini-trend-chart';
 import { ListItem } from '@/types';
 import {
   getBaseInstanceColumn,
@@ -49,6 +51,28 @@ const fieldColumnTitle = (col: DisplayCol, t?: (key: string) => string) => {
   return col.name;
 };
 
+export interface DisplaySparkPoint {
+  time: number;
+  value: number;
+}
+
+/** 只有网站拨测实例列表要趋势。策略选实例和 Hive 不传。 */
+export const instanceListIncludesSpark = (objectName?: string) =>
+  objectName === 'Website';
+
+const readSparkPoints = (raw: unknown): DisplaySparkPoint[] | undefined => {
+  if (!Array.isArray(raw)) return undefined;
+  const points: DisplaySparkPoint[] = [];
+  raw.forEach((item) => {
+    if (!item || typeof item !== 'object') return;
+    const time = Number((item as { time?: unknown }).time);
+    const value = Number((item as { value?: unknown }).value);
+    if (!Number.isFinite(time) || !Number.isFinite(value)) return;
+    points.push({ time, value });
+  });
+  return points.length ? points : undefined;
+};
+
 export const displayFieldKey = (
   plugin?: string,
   metric?: string,
@@ -77,6 +101,7 @@ export const resolveDisplayCell = (record: TableDataItem, col: DisplayCol) => {
         return {
           value: cell as string | number,
           unit: undefined,
+          spark: undefined,
           metricName: binding.metric,
           pluginName: binding.plugin
         };
@@ -85,13 +110,14 @@ export const resolveDisplayCell = (record: TableDataItem, col: DisplayCol) => {
     }
     const metricCell =
       cell && typeof cell === 'object'
-        ? (cell as { value?: string | number; unit?: string })
+        ? (cell as { value?: string | number; unit?: string; spark?: unknown })
         : undefined;
     const v = metricCell?.value;
     if (v != null && v !== '') {
       return {
         value: v,
         unit: metricCell?.unit,
+        spark: readSparkPoints(metricCell?.spark),
         metricName: binding.metric,
         pluginName: binding.plugin
       };
@@ -101,9 +127,64 @@ export const resolveDisplayCell = (record: TableDataItem, col: DisplayCol) => {
   return {
     value: undefined as string | number | undefined,
     unit: undefined as string | undefined,
+    spark: undefined as DisplaySparkPoint[] | undefined,
     metricName: primary,
     pluginName: col.metrics?.[0]?.plugin
   };
+};
+
+const FALLBACK_SPARK_COLOR = '#2f6bff';
+
+const sparkColorFromToken = () => {
+  if (typeof document === 'undefined') return FALLBACK_SPARK_COLOR;
+  const raw = getComputedStyle(document.documentElement)
+    .getPropertyValue('--color-primary')
+    .trim();
+  if (/^#(?:[0-9a-fA-F]{6})$/.test(raw)) return raw;
+  if (/^#(?:[0-9a-fA-F]{3})$/.test(raw)) {
+    return `#${raw[1]}${raw[1]}${raw[2]}${raw[2]}${raw[3]}${raw[3]}`;
+  }
+  if (!raw) return FALLBACK_SPARK_COLOR;
+  const probe = document.createElement('span');
+  probe.style.color = raw;
+  document.body.appendChild(probe);
+  const resolved = getComputedStyle(probe).color;
+  probe.remove();
+  const matched = resolved.match(/^rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)/i);
+  if (!matched) return FALLBACK_SPARK_COLOR;
+  return `#${matched
+    .slice(1, 4)
+    .map((part) => Number(part).toString(16).padStart(2, '0'))
+    .join('')}`;
+};
+
+const DisplaySpark = ({
+  points,
+  color
+}: {
+  points?: DisplaySparkPoint[];
+  color: string;
+}) => {
+  if (!points?.length) return null;
+  const data: ChartData[] = points.map((point) => ({
+    time: point.time,
+    value1: point.value
+  }));
+  return (
+    <span
+      className="inline-block h-5 w-24 shrink-0"
+      data-testid="instance-metric-spark"
+    >
+      <MiniTrendChart data={data} color={color} styles={{}} />
+    </span>
+  );
+};
+
+const formatSparkPercent = (value: string | number | undefined) => {
+  if (value == null || value === '') return '--';
+  const numeric = Number(value);
+  if (!Number.isFinite(numeric)) return '--';
+  return `${getPercent(numeric).toFixed(2)}%`;
 };
 
 const getPercent = (value: number) => {
@@ -236,6 +317,8 @@ interface BuildDisplayFieldColumnsOptions {
   fieldFilterOptions?: Record<string, string[]>;
   /** 当前服务端排序列 key 与方向（Ant Design） */
   activeSort?: { key: string; order: 'ascend' | 'descend' } | null;
+  /** 网站拨测实例列表才画迷你趋势。默认不画。 */
+  includeSpark?: boolean;
 }
 
 export const buildDisplayFieldColumns = ({
@@ -246,8 +329,10 @@ export const buildDisplayFieldColumns = ({
   includeDimensionTooltip = true,
   t,
   fieldFilterOptions,
-  activeSort = null
+  activeSort = null,
+  includeSpark = false
 }: BuildDisplayFieldColumnsOptions): ColumnItem[] => {
+  const sparkColor = includeSpark ? sparkColorFromToken() : '';
   const displayCols = (displayFields || [])
     .slice()
     .sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0));
@@ -299,6 +384,9 @@ export const buildDisplayFieldColumns = ({
         type: 'progress',
         sorter: true,
         sortOrder: columnSortOrder,
+        ...(includeSpark
+          ? { onCell: () => ({ style: { minWidth: 160 } }) }
+          : {}),
         render: (_: unknown, record: TableDataItem) => {
           const cell = resolveDisplayCell(record, col);
           const meta =
@@ -309,6 +397,27 @@ export const buildDisplayFieldColumns = ({
           const hasDimensions = (meta?.dimensions?.length ?? 0) > 1;
           const size: [number, number] = hasDimensions ? [220, 20] : [240, 20];
           const metricUnit = cell.unit || meta?.unit || '';
+          const dimensionTooltip =
+            includeDimensionTooltip && hasDimensions && objectId != null ? (
+              <MetricDimensionTooltip
+                instanceId={record.instance_id}
+                monitorObjectId={objectId}
+                metricInfo={{ metricItem: meta, metricUnit }}
+              />
+            ) : null;
+          if (includeSpark) {
+            return (
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex min-w-0 items-center gap-2">
+                  <DisplaySpark points={cell.spark} color={sparkColor} />
+                  <span className="whitespace-nowrap text-[var(--color-text-1)]">
+                    {formatSparkPercent(cell.value)}
+                  </span>
+                </div>
+                {dimensionTooltip}
+              </div>
+            );
+          }
           return (
             <div className="flex items-center justify-between">
               <Progress
@@ -325,13 +434,7 @@ export const buildDisplayFieldColumns = ({
                 percentPosition={{ align: 'start', type: 'outer' }}
                 size={size}
               />
-              {includeDimensionTooltip && hasDimensions && objectId != null && (
-                <MetricDimensionTooltip
-                  instanceId={record.instance_id}
-                  monitorObjectId={objectId}
-                  metricInfo={{ metricItem: meta, metricUnit }}
-                />
-              )}
+              {dimensionTooltip}
             </div>
           );
         }
@@ -376,13 +479,18 @@ export const buildDisplayFieldColumns = ({
           dimensions: meta?.dimensions || []
         };
         return (
-          <div className="flex items-center justify-between">
-            <span style={{ color }}>
-              <EllipsisWithTooltip
-                text={getEnumValueUnit(metricItem, cell.value, metricUnit)}
-                className="w-full overflow-hidden text-ellipsis whitespace-nowrap"
-              />
-            </span>
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-2">
+              {includeSpark && colType === 'value' ? (
+                <DisplaySpark points={cell.spark} color={sparkColor} />
+              ) : null}
+              <span style={{ color }}>
+                <EllipsisWithTooltip
+                  text={getEnumValueUnit(metricItem, cell.value, metricUnit)}
+                  className="w-full overflow-hidden text-ellipsis whitespace-nowrap"
+                />
+              </span>
+            </div>
             {includeDimensionTooltip && hasDimensions && objectId != null && (
               <MetricDimensionTooltip
                 instanceId={record.instance_id}
@@ -414,6 +522,7 @@ interface BuildInstanceViewColumnsOptions {
   fieldFilterOptions?: Record<string, string[]>;
   includeDimensionTooltip?: boolean;
   activeSort?: { key: string; order: 'ascend' | 'descend' } | null;
+  includeSpark?: boolean;
 }
 
 export const buildInstanceViewColumns = ({
@@ -428,7 +537,8 @@ export const buildInstanceViewColumns = ({
   ipFilterOptions,
   fieldFilterOptions,
   includeDimensionTooltip = true,
-  activeSort = null
+  activeSort = null,
+  includeSpark = false
 }: BuildInstanceViewColumnsOptions): ColumnItem[] => {
   const displayColumns = buildDisplayFieldColumns({
     displayFields: targetObject?.display_fields || [],
@@ -438,7 +548,8 @@ export const buildInstanceViewColumns = ({
     includeDimensionTooltip,
     t,
     fieldFilterOptions,
-    activeSort
+    activeSort,
+    includeSpark
   });
   // 命名空间紧跟集群列；内置 IP 列再跟其后，与基础对象的 asset.ip 摘要列同位置；
   // 其余展示列排在上报时间之后。
