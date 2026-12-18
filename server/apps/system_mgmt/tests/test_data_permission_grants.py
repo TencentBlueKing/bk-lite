@@ -174,7 +174,7 @@ def test_save_writes_unopened_types_as_no_instances_and_leaves_other_rows():
     saved_db = _rules(group, saved_user.username, "cmdb", "instances", "db")
     old_db = _rules(group, old_user.username, "cmdb", "instances", "db")
 
-    assert group.id not in saved_host["team"]
+    assert group.id in saved_host["team"]
     assert _ids(saved_host) == ["uuid-1", "uuid-2"]
     assert group.id not in saved_db["team"]
     assert saved_db["instance"] == []
@@ -210,7 +210,7 @@ def test_perform_create_fills_catalog_gaps():
 
     bot = _rules(group, user.username, "opspilot", "bot")
     skill = _rules(group, user.username, "opspilot", "skill")
-    assert group.id not in bot["team"]
+    assert group.id in bot["team"]
     assert group.id not in skill["team"]
     assert skill["instance"] == []
 
@@ -241,7 +241,7 @@ def test_copy_keeps_stored_rules_only_for_the_same_app_and_org():
     _bind(user.username, created)
     bot = _rules(group, user.username, "opspilot", "bot")
     skill = _rules(group, user.username, "opspilot", "skill")
-    assert group.id not in bot["team"]
+    assert group.id in bot["team"]
     assert group.id in skill["team"]
 
 
