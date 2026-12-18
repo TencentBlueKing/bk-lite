@@ -4,7 +4,7 @@
   "templates": [
     {
       "name": "InHand路由器调制解调器温度过高",
-      "alert_name": "路由器${resource_name} 调制解调器温度过高",
+      "alert_name": "路由器${resource_name} 调制解调器温度过高，当前 ${value}",
       "description": "监控 InHand 工业蜂窝路由器的调制解调器温度（INHAND-WAN3G-MIB ih3gModemTemperature，摄氏度），当持续高于阈值时触发告警，提示调制解调器过热风险。",
       "metric_name": "device_modem_temperature_celsius",
       "algorithm": "last_over_time",

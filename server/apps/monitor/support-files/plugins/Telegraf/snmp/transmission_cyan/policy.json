@@ -4,7 +4,7 @@
   "templates": [
     {
       "name": "Cyan传输设备进风口温度过高",
-      "alert_name": "传输设备${resource_name} 模块 ${metric__index} 进风口温度过高",
+      "alert_name": "传输设备${resource_name} 模块 ${metric__index} 进风口温度过高，当前 ${value}",
       "description": "监控 Cyan BOSS 模块进风口温度，当持续高于阈值时触发告警，提示可能存在环境过热、进风受阻或机框散热异常。",
       "metric_name": "intake_temperature_celsius",
       "algorithm": "last_over_time",
@@ -29,7 +29,7 @@
     },
     {
       "name": "Cyan传输设备出风口温度过高",
-      "alert_name": "传输设备${resource_name} 模块 ${metric__index} 出风口温度过高",
+      "alert_name": "传输设备${resource_name} 模块 ${metric__index} 出风口温度过高，当前 ${value}",
       "description": "监控 Cyan BOSS 模块出风口温度，当持续高于阈值时触发告警，提示可能存在散热不良、风道堵塞或模块过载。",
       "metric_name": "exhaust_temperature_celsius",
       "algorithm": "last_over_time",
@@ -54,7 +54,7 @@
     },
     {
       "name": "Cyan传输设备电源温度过高",
-      "alert_name": "传输设备${resource_name} 模块 ${metric__index} 电源温度过高",
+      "alert_name": "传输设备${resource_name} 模块 ${metric__index} 电源温度过高，当前 ${value}",
       "description": "监控 Cyan BOSS 模块电源温度，当持续高于阈值时触发告警，提示可能存在电源过载或散热异常。",
       "metric_name": "psu_temperature_celsius",
       "algorithm": "last_over_time",

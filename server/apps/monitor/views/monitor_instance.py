@@ -478,12 +478,14 @@ class MonitorInstanceViewSet(viewsets.ViewSet):
     @with_user_query_slot()
     def monitor_instance_display_metrics(self, request, monitor_object_id):
         """按实例 ID 批次回填展示指标；列表主路径不再同步打满。"""
-        raw_ids = request.data.get("instance_ids") if isinstance(getattr(request, "data", None), dict) else None
+        request_data = request.data if isinstance(getattr(request, "data", None), dict) else {}
+        raw_ids = request_data.get("instance_ids")
         if not isinstance(raw_ids, list):
             raise BaseAppException("instance_ids is required")
         keys = _normalize_storage_instance_keys(raw_ids[:_MAX_DISPLAY_METRICS_INSTANCE_IDS])
         if not keys:
             return WebUtils.response_success({"results": []})
+        include_spark = request_data.get("include_spark") is True
 
         scope = resolve_current_team_data_scope(request)
         permission = (
@@ -507,7 +509,11 @@ class MonitorInstanceViewSet(viewsets.ViewSet):
             ).values_list("id", flat=True)
         )
         ordered_ids = [instance_id for instance_id in keys if instance_id in authorized]
-        rows = MonitorObjectService.fill_display_metrics_for_instance_ids(int(monitor_object_id), ordered_ids)
+        rows = MonitorObjectService.fill_display_metrics_for_instance_ids(
+            int(monitor_object_id),
+            ordered_ids,
+            include_spark=include_spark,
+        )
         MetricsService.convert_instance_list_metrics(int(monitor_object_id), rows)
         return WebUtils.response_success({"results": rows})
 

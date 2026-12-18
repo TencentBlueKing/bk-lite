@@ -1,5 +1,6 @@
 import type { ChartData, GapInterval } from '@/app/monitor/types';
 import { attachGapIntervals } from '@/app/monitor/utils/gapIntervals';
+import { buildMonitorStrategyDetailUrl } from '@/app/monitor/utils/policyRouteUtils';
 
 export type AlertSnapshotPoint = [number, string];
 
@@ -38,6 +39,11 @@ export interface AlertConditionChart {
   overlay?: AlertSnapshotOverlay;
 }
 
+export interface AlertTriggerPoint {
+  time: number;
+  value: string;
+}
+
 export interface AlertSnapshotChartModel {
   values: AlertSnapshotPoint[];
   dataValues: AlertSnapshotPoint[];
@@ -45,6 +51,7 @@ export interface AlertSnapshotChartModel {
   xAxisDomain: [number, number] | null;
   noDataTimes: number[];
   overlay?: AlertSnapshotOverlay;
+  triggerPoints: AlertTriggerPoint[];
 }
 
 const hasRawData = (rawData: AlertSnapshot['raw_data']): boolean =>
@@ -168,6 +175,28 @@ const buildNoDataGapIntervals = (
   });
 };
 
+// 只有 type === event 的扫描是触发点。时间优先用 event_time，高度用该窗口最后一个采样。
+const collectAlertTriggerPoints = (
+  snapshots: AlertSnapshot[],
+  options?: { alertType?: string; seriesRef?: string }
+): AlertTriggerPoint[] => {
+  if (options?.alertType === 'no_data') {
+    return [];
+  }
+  const byTime = new Map<number, string>();
+  snapshots.forEach((snapshot) => {
+    if (snapshot.type !== 'event') return;
+    const samples = readSnapshotPoints(snapshot, options?.seriesRef);
+    if (!samples.length) return;
+    const last = samples[samples.length - 1];
+    const eventTime = toUnixSeconds(snapshot.event_time);
+    const time = eventTime ?? last[0];
+    if (!Number.isFinite(time)) return;
+    byTime.set(time, last[1]);
+  });
+  return [...byTime.entries()].map(([time, value]) => ({ time, value }));
+};
+
 export const buildAlertSnapshotChartModel = (
   snapshots: AlertSnapshot[] = [],
   options?: { alertType?: string; seriesRef?: string }
@@ -253,7 +282,8 @@ export const buildAlertSnapshotChartModel = (
     gapIntervals,
     xAxisDomain,
     noDataTimes: isNoDataAlert ? uniqueNoDataTimes : [],
-    overlay
+    overlay,
+    triggerPoints: collectAlertTriggerPoints(snapshots, options)
   };
 };
 
@@ -442,4 +472,114 @@ export const resolveAlertDetailChartUnit = (
   alert.policy?.threshold_unit ||
   alert.policy?.calculation_unit ||
   alert.policy?.metric_unit ||
+  alert.metric?.unit ||
   '';
+
+export const resolveAlertConditionChartUnit = (
+  query?: {
+    calculation_unit?: string | null;
+    threshold_unit?: string | null;
+    metric_unit?: string | null;
+  } | null,
+  catalogUnit?: string | null
+): string =>
+  query?.calculation_unit ||
+  query?.threshold_unit ||
+  catalogUnit ||
+  query?.metric_unit ||
+  '';
+
+export const listAlertConditionCatalogMetricIds = (
+  queries: Array<{
+    metric_id?: number | null;
+    calculation_unit?: string | null;
+    threshold_unit?: string | null;
+  }> = []
+): number[] => {
+  const ids: number[] = [];
+  queries.forEach((query) => {
+    if (query.calculation_unit || query.threshold_unit) return;
+    const metricId = Number(query.metric_id);
+    if (!Number.isFinite(metricId) || metricId <= 0 || ids.includes(metricId)) return;
+    ids.push(metricId);
+  });
+  return ids;
+};
+
+export const formatAlertDetailOverlayValue = (
+  value: number | null | undefined
+): string => {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return '—';
+  }
+  return value.toFixed(2).replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '');
+};
+
+export const formatAlertChartHeading = (
+  name: string | null | undefined,
+  unitLabel: string | null | undefined
+): string => {
+  const title = name == null ? '' : String(name);
+  const unit = String(unitLabel || '').trim();
+  return unit ? `${title}（${unit}）` : title;
+};
+
+export const markAlertChartTriggers = (
+  chartData: ChartData[],
+  triggerPoints: AlertTriggerPoint[] = []
+): ChartData[] => {
+  if (!chartData.length || !triggerPoints.length) {
+    return chartData;
+  }
+  const times = new Set(triggerPoints.map((point) => point.time));
+  return chartData.map((item) =>
+    times.has(item.time) ? { ...item, trigger: true } : item
+  );
+};
+
+export const buildAlertPolicyNameUrl = (input: {
+  policy?: {
+    id?: string | number | null;
+    name?: string | null;
+    monitor_object?: string | number | null;
+    policy_group?: {
+      id?: string | number | null;
+      rule_id?: string | number | null;
+    } | null;
+  } | null;
+  monitorName?: string | null;
+}): string | null => {
+  const policy = input.policy;
+  if (
+    policy?.id == null ||
+    policy.id === '' ||
+    policy.monitor_object == null ||
+    policy.monitor_object === ''
+  ) {
+    return null;
+  }
+  const monitorName = input.monitorName || '';
+  const group = policy.policy_group;
+  if (group?.id != null && group.id !== '') {
+    if (group.rule_id != null && group.rule_id !== '') {
+      return buildMonitorStrategyDetailUrl('groupRule', {
+        monitorObjId: policy.monitor_object,
+        monitorName,
+        id: policy.id,
+        name: policy.name || '',
+        groupId: group.id,
+        ruleId: group.rule_id
+      });
+    }
+    return `/monitor/event/policy-group?${new URLSearchParams({
+      objId: String(policy.monitor_object),
+      groupId: String(group.id)
+    }).toString()}`;
+  }
+  return buildMonitorStrategyDetailUrl('edit', {
+    monitorObjId: policy.monitor_object,
+    monitorName,
+    id: policy.id,
+    name: policy.name || ''
+  });
+};

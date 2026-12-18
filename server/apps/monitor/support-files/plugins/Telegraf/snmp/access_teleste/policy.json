@@ -4,7 +4,8 @@
   "templates": [
     {
       "metric_name": "device_temperature_celsius",
-      "alert_name": "Module temperature high",
+      "name": "Module temperature high",
+      "alert_name": "Module temperature high，当前 ${value}",
       "algorithm": "Threshold",
       "threshold": 70,
       "level": "warning"

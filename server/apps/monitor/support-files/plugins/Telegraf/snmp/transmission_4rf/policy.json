@@ -4,7 +4,7 @@
   "templates": [
     {
       "name": "4RF Aprisa传输设备接收机温度过高",
-      "alert_name": "传输设备${resource_name} 接收机温度过高",
+      "alert_name": "传输设备${resource_name} 接收机温度过高，当前 ${value}",
       "description": "监控 4RF AprisaXE 传输设备的接收机温度，当持续高于阈值时触发告警，提示可能存在散热异常、环境温度过高或射频单元负载异常。",
       "metric_name": "device_temperature_celsius",
       "algorithm": "last_over_time",
@@ -42,7 +42,7 @@
     },
     {
       "name": "4RF Aprisa传输设备发射机温度过高",
-      "alert_name": "传输设备${resource_name} 发射机温度过高",
+      "alert_name": "传输设备${resource_name} 发射机温度过高，当前 ${value}",
       "description": "监控 4RF AprisaXE 传输设备的发射机温度，当持续高于阈值时触发告警，提示可能存在散热异常、环境温度过高或功放负载异常。",
       "metric_name": "device_transmitter_temperature_celsius",
       "algorithm": "last_over_time",

@@ -4,7 +4,7 @@
   "templates": [
     {
       "name": "Ciena传输设备CPU使用率过高",
-      "alert_name": "传输设备${resource_name} CPU 使用率过高",
+      "alert_name": "传输设备${resource_name} CPU 使用率过高，当前 ${value}",
       "description": "监控 Ciena CES/SAOS 机箱每槽位 CPU 使用率（cienaCesChassisCPUHealthCurrMeasurement，cpu-Usage，直接百分比），当持续高于阈值时触发告警，提示可能存在控制平面负载、转发压力或异常流量。",
       "metric_name": "device_cpu_usage",
       "algorithm": "last_over_time",
@@ -29,7 +29,7 @@
     },
     {
       "name": "Ciena传输设备温度过高",
-      "alert_name": "传输设备${resource_name} 模块温度过高",
+      "alert_name": "传输设备${resource_name} 模块温度过高，当前 ${value}",
       "description": "监控 Ciena CES/SAOS 机箱各模块温度传感器读数，当持续高于阈值时触发告警，提示可能存在风扇故障、散热不良或机房环境温度过高，避免器件过热损坏。",
       "metric_name": "device_temperature_celsius",
       "algorithm": "last_over_time",

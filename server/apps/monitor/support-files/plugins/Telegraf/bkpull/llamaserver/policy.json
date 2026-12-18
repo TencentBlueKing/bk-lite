@@ -4,7 +4,7 @@
   "templates": [
     {
       "name": "llama-server 延迟请求积压",
-      "alert_name": "llama-server ${resource_name} 延迟请求积压",
+      "alert_name": "llama-server ${resource_name} 延迟请求积压，当前 ${value}",
       "description": "检测 deferred 请求数量，持续偏高通常意味着并发或上下文容量不足。",
       "metric_name": "llamacpp:requests_deferred_gauge",
       "algorithm": "avg_over_time",
@@ -16,7 +16,7 @@
     },
     {
       "name": "llama-server KV 缓存占用过高",
-      "alert_name": "llama-server ${resource_name} KV缓存占用过高",
+      "alert_name": "llama-server ${resource_name} KV缓存占用过高，当前 ${value}",
       "description": "检测 KV cache 占用比例，长期偏高会影响并发与吞吐。",
       "metric_name": "llamacpp:kv_cache_usage_ratio_gauge",
       "algorithm": "avg_over_time",
@@ -28,7 +28,7 @@
     },
     {
       "name": "llama-server 生成吞吐过低",
-      "alert_name": "llama-server ${resource_name} 生成吞吐过低",
+      "alert_name": "llama-server ${resource_name} 生成吞吐过低，当前 ${value}",
       "description": "监控平均生成吞吐，持续偏低可能表示资源争用或模型过载。",
       "metric_name": "llamacpp:predicted_tokens_seconds_gauge",
       "algorithm": "avg_over_time",

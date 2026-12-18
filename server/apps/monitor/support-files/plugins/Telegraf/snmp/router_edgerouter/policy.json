@@ -4,7 +4,7 @@
   "templates": [
     {
       "name": "EdgeRouter路由器CPU使用率过高",
-      "alert_name": "路由器${resource_name} CPU 使用率过高",
+      "alert_name": "路由器${resource_name} CPU 使用率过高，当前 ${value}",
       "description": "监控 EdgeRouter 各 CPU 核心的负载，当持续高于阈值时触发告警，提示可能存在控制平面过载或转发压力。",
       "metric_name": "device_cpu_usage",
       "algorithm": "last_over_time",
@@ -29,7 +29,7 @@
     },
     {
       "name": "EdgeRouter路由器内存使用率过高",
-      "alert_name": "路由器${resource_name} 内存使用率过高",
+      "alert_name": "路由器${resource_name} 内存使用率过高，当前 ${value}",
       "description": "监控 EdgeRouter 路由器整机内存使用率，当持续高于阈值时触发告警，提示可能存在内存泄漏或连接表过大，避免业务进程异常或设备重启。",
       "metric_name": "device_memory_usage",
       "algorithm": "last_over_time",
@@ -54,7 +54,7 @@
     },
     {
       "name": "EdgeRouter路由器温度过高",
-      "alert_name": "路由器${resource_name} 温度过高",
+      "alert_name": "路由器${resource_name} 温度过高，当前 ${value}",
       "description": "监控 EdgeRouter 各温度传感器读数，当超过阈值时触发告警，提示可能存在风扇故障、散热不良或环境过热。",
       "metric_name": "device_temperature_celsius",
       "algorithm": "last_over_time",

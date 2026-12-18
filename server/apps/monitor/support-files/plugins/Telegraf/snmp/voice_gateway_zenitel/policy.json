@@ -4,7 +4,7 @@
   "templates": [
   {
     "name": "Zenitel语音网关温度过高",
-    "alert_name": "语音网关${resource_name} 温度过高",
+    "alert_name": "语音网关${resource_name} 温度过高，当前 ${value}",
     "description": "监控 Zenitel Vingtor-Stentofon 设备温度，当超过阈值时触发告警，提示散热或风道异常，防止设备过热影响语音业务。",
     "metric_name": "device_temperature_celsius",
     "algorithm": "last_over_time",

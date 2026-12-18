@@ -10,7 +10,7 @@ from apps.core.logger import monitor_logger as logger
 from apps.monitor.models.monitor_metrics import Metric
 from apps.monitor.models.monitor_object import MonitorObject
 from apps.monitor.utils.dimension import parse_instance_id
-from apps.monitor.utils.display_fields_metrics import display_field_key, extract_metric_bindings
+from apps.monitor.utils.display_fields_metrics import DISPLAY_SPARK_ATTR, DISPLAY_SPARK_MAX_POINTS, display_field_key, extract_metric_bindings
 from apps.monitor.utils.instance_id_keys import resolve_metric_instance_id_keys
 from apps.monitor.utils.unit_converter import UnitConverter
 from apps.monitor.utils.victoriametrics_api import VictoriaMetricsAPI
@@ -730,22 +730,31 @@ class Metrics:
 
         :param monitor_object_id: 监控对象ID
         :param instances: 实例列表，每个实例包含指标名称作为key，值为字符串
-        :return: 转换后的实例列表，指标值变为 {"value": "xxx", "unit": "xxx"} 格式
+        :return: 转换后的实例列表，指标值变为 {"value": "xxx", "unit": "xxx"} 格式。
+            有趋势点时在同一格追加 spark，单位与当前值相同。
         """
         if not instances:
             return instances
 
         monitor_obj = MonitorObject.objects.filter(id=monitor_object_id).first()
         if not monitor_obj:
+            Metrics._strip_display_spark_attrs(instances)
             return instances
 
         # 取数 key 必须与 MonitorObjectService._fill_display_metrics 一致:
         # display_fields 绑定用 (plugin, metric) 复合 key,supplementary 兜底用裸指标名。
         targets = Metrics._resolve_convert_targets(monitor_object_id, monitor_obj)
         if not targets:
+            Metrics._strip_display_spark_attrs(instances)
             return instances
 
         for out_key, source_unit, data_type in targets:
+            spark_by_index = {}
+            for idx, instance in enumerate(instances):
+                raw_spark = instance.pop(f"{DISPLAY_SPARK_ATTR}{out_key}", None)
+                if raw_spark:
+                    spark_by_index[idx] = raw_spark
+
             if not source_unit:
                 continue
 
@@ -772,14 +781,64 @@ class Metrics:
 
             converted_values, target_unit = UnitConverter.auto_convert(values, source_unit)
             display_unit = UnitConverter.get_display_unit(target_unit)
+            attach_spark = (data_type or "").lower() != "enum"
 
             for i, idx in enumerate(valid_indices):
-                instances[idx][out_key] = {
+                cell = {
                     "value": str(converted_values[i]),
                     "unit": display_unit,
                 }
+                if attach_spark:
+                    spark = Metrics._convert_spark_points(spark_by_index.get(idx), source_unit, target_unit)
+                    if spark:
+                        cell["spark"] = spark
+                instances[idx][out_key] = cell
 
+        Metrics._strip_display_spark_attrs(instances)
         return instances
+
+    @staticmethod
+    def _strip_display_spark_attrs(instances):
+        for instance in instances:
+            if not isinstance(instance, dict):
+                continue
+            for key in list(instance):
+                if isinstance(key, str) and key.startswith(DISPLAY_SPARK_ATTR):
+                    instance.pop(key, None)
+        return instances
+
+    @staticmethod
+    def _convert_spark_points(raw, source_unit, target_unit):
+        """把趋势点换成当前值已经选定的单位。没有有限点就不要 spark。"""
+        if not isinstance(raw, list) or not raw:
+            return None
+        timestamps = []
+        numbers = []
+        for item in raw[-DISPLAY_SPARK_MAX_POINTS:]:
+            if not isinstance(item, dict):
+                continue
+            try:
+                timestamp = int(item["time"])
+                value = float(item["value"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if not math.isfinite(value):
+                continue
+            timestamps.append(timestamp)
+            numbers.append(value)
+        if not numbers:
+            return None
+        converted = UnitConverter.convert_values(numbers, source_unit, target_unit)
+        spark = []
+        for timestamp, value in zip(timestamps, converted):
+            try:
+                number = float(value)
+            except (TypeError, ValueError):
+                continue
+            if not math.isfinite(number):
+                continue
+            spark.append({"time": timestamp, "value": number})
+        return spark or None
 
     @staticmethod
     def _resolve_convert_targets(monitor_object_id, monitor_obj):

@@ -34,7 +34,7 @@ Status: implemented
 
 ## Out of Scope
 
-- 把 `manual`、`policy_deleted` 等原因翻译成中文。
+- 把 `manual`、`policy_deleted` 等原因翻译成中文。后续记在 `specs/changes/monitor-probe-list-sparkline-close-reason/spec.md`。
 - 告警中心分派、恢复模板。
 - 通知渠道、接收人、幂等键。
 

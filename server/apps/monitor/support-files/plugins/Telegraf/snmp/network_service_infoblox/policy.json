@@ -4,7 +4,7 @@
   "templates": [
     {
       "name": "Infoblox网络服务CPU使用率过高",
-      "alert_name": "网络服务${resource_name} CPU 使用率过高",
+      "alert_name": "网络服务${resource_name} CPU 使用率过高，当前 ${value}",
       "description": "监控 Infoblox 平台 CPU 使用率，持续高于阈值时触发告警。",
       "metric_name": "device_cpu_usage",
       "algorithm": "last_over_time",
@@ -29,7 +29,7 @@
     },
     {
       "name": "Infoblox网络服务内存使用率过高",
-      "alert_name": "网络服务${resource_name} 内存使用率过高",
+      "alert_name": "网络服务${resource_name} 内存使用率过高，当前 ${value}",
       "description": "监控 Infoblox 平台内存使用率，超过阈值时触发告警。",
       "metric_name": "device_memory_usage",
       "algorithm": "last_over_time",

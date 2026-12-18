@@ -4,7 +4,7 @@
   "templates": [
     {
       "name": "LANCOM交换机温度过高",
-      "alert_name": "交换机${resource_name} 温度过高",
+      "alert_name": "交换机${resource_name} 温度过高，当前 ${value}",
       "description": "监控 LANCOM LCOS-SX 交换机机箱温度，当持续高于阈值时触发告警，提示散热不良或环境过热，避免触发热保护或硬件损坏。",
       "metric_name": "device_temperature_celsius",
       "algorithm": "last_over_time",

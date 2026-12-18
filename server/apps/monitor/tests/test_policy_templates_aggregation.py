@@ -1,15 +1,8 @@
 import json
 from pathlib import Path
 
-from apps.monitor.services.policy_bulk import (
-    build_bulk_policy_payloads,
-    normalize_template_algorithms,
-)
-from apps.monitor.tasks.utils.policy_methods import (
-    GROUP_AGGREGATION_ALGORITHMS,
-    WINDOW_AGGREGATION_ALGORITHMS,
-)
-
+from apps.monitor.services.policy_bulk import build_bulk_policy_payloads, normalize_template_algorithms
+from apps.monitor.tasks.utils.policy_methods import GROUP_AGGREGATION_ALGORITHMS, WINDOW_AGGREGATION_ALGORITHMS
 
 VALID_GROUP_ALGORITHMS = GROUP_AGGREGATION_ALGORITHMS
 VALID_WINDOW_ALGORITHMS = WINDOW_AGGREGATION_ALGORITHMS

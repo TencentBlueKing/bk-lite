@@ -34,6 +34,11 @@ import { buildMonitorObjectSidebarTree } from '@/app/monitor/utils/monitorObject
 import assetStyle from '../strategy/index.module.scss';
 import ScanResultDrawer from '@/app/monitor/components/scanResultDrawer';
 import SelectCard from '../strategy/detail/selectCard';
+import {
+  readPolicyGroupFocus,
+  stripPolicyGroupFocus,
+  type GroupRuleFocus,
+} from '../strategy/detail/groupRuleLinks';
 import { seedNoticeUsersFromHandlers, shouldRequireNoticeUsers } from '../strategy/detail/strategyDetailUtils';
 import { buildPolicyGroupNoticePayload, policyGroupListBadges } from './policyGroupNotice';
 import {
@@ -349,6 +354,38 @@ const PolicyGroupPage: React.FC = () => {
     }
   }, [groups, searchParams, selectedGroupId]);
 
+  const focusHandled = useRef(false);
+
+  useEffect(() => {
+    if (focusHandled.current || groups.length === 0) return;
+    const focus = readPolicyGroupFocus(searchParams);
+    if (!focus) return;
+    const targetId = searchParams.get('groupId');
+    const group = groups.find((item) => String(item.id) === String(targetId || ''));
+    if (!group) return;
+    focusHandled.current = true;
+    setSelectedGroupId(group.id);
+    setViewMode('rules');
+    if (focus === 'members') {
+      void openMembers(group);
+    } else {
+      openConfig(group, focus);
+    }
+    router.replace(stripPolicyGroupFocus(searchParams.toString()));
+  }, [groups, searchParams]);
+
+  useEffect(() => {
+    const focus = pendingConfigFocus.current;
+    if (!configGroup || !focus) return;
+    const timer = window.setTimeout(() => {
+      document
+        .querySelector(`[data-policy-focus="${focus}"]`)
+        ?.scrollIntoView({ block: 'start' });
+      pendingConfigFocus.current = null;
+    }, 50);
+    return () => window.clearTimeout(timer);
+  }, [configGroup]);
+
   const openMembers = async (group: PolicyGroupRow) => {
     setMemberGroup(group);
     setMemberKeyword('');
@@ -658,7 +695,10 @@ const PolicyGroupPage: React.FC = () => {
     }
   };
 
-  const openConfig = (group: PolicyGroupRow) => {
+  const pendingConfigFocus = useRef<Exclude<GroupRuleFocus, 'members'> | null>(null);
+
+  const openConfig = (group: PolicyGroupRow, focus?: 'schedule' | 'notice') => {
+    pendingConfigFocus.current = focus || null;
     loadDetection(group);
     loadNotice(group);
     setConfigGroup(group);
@@ -1460,7 +1500,10 @@ const PolicyGroupPage: React.FC = () => {
           return (
             <div className="space-y-6">
               {/* 第一部分：检测与评估周期 */}
-              <div className="border-b border-[var(--color-border-1)] pb-5">
+              <div
+                className="border-b border-[var(--color-border-1)] pb-5"
+                data-policy-focus="schedule"
+              >
                 <div className="mb-2 text-[13px] font-semibold text-[var(--color-text-1)]">
                   评估周期 (Evaluation Interval)
                 </div>
@@ -1492,7 +1535,7 @@ const PolicyGroupPage: React.FC = () => {
               </div>
 
               {/* 第二部分：告警通知与分派 */}
-              <div>
+              <div data-policy-focus="notice">
                 <div className="mb-3 text-[13px] font-semibold text-[var(--color-text-1)]">
                   告警通知与分派 (Routing & Notification)
                 </div>

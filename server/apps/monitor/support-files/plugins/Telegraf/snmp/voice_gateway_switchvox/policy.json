@@ -4,7 +4,7 @@
   "templates": [
     {
       "name": "Switchvox CPU使用率过高",
-      "alert_name": "语音网关${resource_name} CPU 使用率过高",
+      "alert_name": "语音网关${resource_name} CPU 使用率过高，当前 ${value}",
       "description": "监控 Switchvox IP-PBX 的整机 CPU 使用率（100 − ssCpuIdle），持续高于阈值时触发告警，提示呼叫处理负载过高，可能影响通话质量。",
       "metric_name": "device_cpu_usage",
       "algorithm": "last_over_time",
@@ -29,7 +29,7 @@
     },
     {
       "name": "Switchvox内存使用率过高",
-      "alert_name": "语音网关${resource_name} 内存使用率过高",
+      "alert_name": "语音网关${resource_name} 内存使用率过高，当前 ${value}",
       "description": "监控 Switchvox IP-PBX 的内存使用率（已用 / 总量），超过阈值时触发告警，便于及时发现内存压力。设备约每 10 分钟刷新一次内存数据。",
       "metric_name": "device_memory_usage",
       "algorithm": "last_over_time",

@@ -4,7 +4,7 @@
   "templates": [
     {
       "name": "Topic消费能力",
-      "alert_name": "Topic ${resource_name} 消费者不足",
+      "alert_name": "Topic ${resource_name} 消费者不足，当前 ${value}",
       "description": "监控Topic消费者数量，过少可能导致消息积压。需检查消费者应用状态。",
       "metric_name": "activemq_topics_consumer_count",
       "algorithm": "min_over_time",
@@ -29,7 +29,7 @@
     },
     {
       "name": "Topic积压量",
-      "alert_name": "Topic ${resource_name} 消息堆积",
+      "alert_name": "Topic ${resource_name} 消息堆积，当前 ${value}",
       "description": "检测当前积压消息数，过多会占用内存和存储资源。需扩容消费者。",
       "metric_name": "activemq_topics_size",
       "algorithm": "max_over_time",

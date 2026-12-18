@@ -125,6 +125,49 @@ const resolveSeriesStyleInput = (
   index: number
 ) => seriesStyles.find((item) => item.dataKey === dataKey) || seriesStyles[index] || {};
 
+const renderAlertTriggerDot = (
+  color: string,
+  active: boolean,
+  props: {
+    cx?: number;
+    cy?: number;
+    index?: number;
+    payload?: { trigger?: boolean };
+  }
+) => {
+  const { cx, cy, index, payload } = props;
+  if (typeof cx !== 'number' || typeof cy !== 'number') {
+    return <g />;
+  }
+  if (payload?.trigger === true) {
+    return (
+      <circle
+        key={`trigger-${active ? 'active' : 'dot'}-${index ?? cx}`}
+        cx={cx}
+        cy={cy}
+        r={active ? 4.5 : 3.5}
+        fill="var(--color-bg-1)"
+        stroke={color}
+        strokeWidth={active ? 2 : 1.5}
+      />
+    );
+  }
+  if (!active) {
+    return <g key={`trigger-empty-${index ?? cx}`} />;
+  }
+  return (
+    <circle
+      key={`trigger-active-${index ?? cx}`}
+      cx={cx}
+      cy={cy}
+      r={4}
+      fill={color}
+      stroke={color}
+      strokeWidth={2}
+    />
+  );
+};
+
 const resolveSeriesDot = (style: ResolvedSeriesStyle, active = false) => {
   if (style.dotStyle === 'solid') {
     return {
@@ -280,6 +323,10 @@ const LineChart: React.FC<LineChartProps> = memo(
     }, []);
 
     const chartAreaKeys = useMemo(() => getChartAreaKeys(data), [data]);
+    const hasTriggerPoints = useMemo(
+      () => data.some((item) => item.trigger === true),
+      [data]
+    );
 
     const details = useMemo(() => getDetails(data), [data]);
 
@@ -922,8 +969,28 @@ const LineChart: React.FC<LineChartProps> = memo(
                     fillOpacity={1}
                     fill={`url(#${gradientId}-${index})`}
                     strokeWidth={resolvedSeriesStyles[index]?.strokeWidth ?? DEFAULT_STROKE_WIDTH}
-                    dot={resolveSeriesDot(resolvedSeriesStyles[index])}
-                    activeDot={resolveSeriesDot(resolvedSeriesStyles[index], true)}
+                    dot={
+                      resolvedSeriesStyles[index]?.dotStyle
+                        ? resolveSeriesDot(resolvedSeriesStyles[index])
+                        : hasTriggerPoints
+                          ? (props) =>
+                            renderAlertTriggerDot(
+                              resolvedSeriesStyles[index]?.color || '',
+                              false,
+                              props
+                            )
+                          : false
+                    }
+                    activeDot={
+                      hasTriggerPoints && !resolvedSeriesStyles[index]?.dotStyle
+                        ? (props) =>
+                          renderAlertTriggerDot(
+                            resolvedSeriesStyles[index]?.color || '',
+                            true,
+                            props
+                          )
+                        : resolveSeriesDot(resolvedSeriesStyles[index], true)
+                    }
                     connectNulls={false}
                     isAnimationActive={false}
                     strokeLinecap={resolvedSeriesStyles[index]?.dotStyle === 'hollow' ? 'butt' : 'round'}

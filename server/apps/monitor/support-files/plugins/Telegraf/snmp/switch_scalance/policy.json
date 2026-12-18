@@ -19,7 +19,7 @@
     },
     {
       "name": "SCALANCE交换机温度过高",
-      "alert_name": "交换机${resource_name} 传感器 ${metric__sensor_name} 温度过高",
+      "alert_name": "交换机${resource_name} 传感器 ${metric__sensor_name} 温度过高，当前 ${value}",
       "description": "监控 SCALANCE 工业交换机各温度传感器读数，当持续高于阈值时触发告警，提示散热不良、环境过热或传感器告警。",
       "metric_name": "device_temperature_celsius",
       "algorithm": "last_over_time",

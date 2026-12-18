@@ -4,7 +4,7 @@
   "templates": [
     {
       "name": "CERN White Rabbit交换机内存使用率过高",
-      "alert_name": "CERN White Rabbit交换机${resource_name} 内存使用率过高",
+      "alert_name": "CERN White Rabbit交换机${resource_name} 内存使用率过高，当前 ${value}",
       "description": "监控 CERN White Rabbit 交换机内存使用率，当持续高于阈值时触发告警，提示可能存在内存压力或容量不足。",
       "metric_name": "device_memory_usage",
       "algorithm": "last_over_time",
@@ -29,7 +29,7 @@
     },
     {
       "name": "CERN White Rabbit交换机温度过高",
-      "alert_name": "CERN White Rabbit交换机${resource_name} 传感器 ${metric__sensor_name} 温度过高",
+      "alert_name": "CERN White Rabbit交换机${resource_name} 传感器 ${metric__sensor_name} 温度过高，当前 ${value}",
       "description": "监控 CERN White Rabbit 交换机 FPGA / PLL / 电源传感器温度，当持续高于阈值时触发告警。",
       "metric_name": "device_temperature_celsius",
       "algorithm": "last_over_time",

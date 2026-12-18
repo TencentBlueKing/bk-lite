@@ -67,29 +67,55 @@ const MetricOperandRow: React.FC<MetricOperandRowProps> = ({
     const value = t(key);
     return value === key ? fallback : value;
   };
-  const metricSelectOptions = useMemo(
-    () =>
-      metricOptions.map((group) => ({
-        label: group.label,
-        title: group.title,
-        options: group.options.map((option) => ({
-          value: option.value,
-          name: option.name,
-          displayLabel: option.displayLabel,
-          label: (
-            <div className="flex flex-col gap-[2px] py-[2px] leading-[18px]">
-              <span className="text-[13px] text-[var(--color-text-1)]">
-                {option.displayLabel}
-              </span>
-              <span className="text-[12px] text-[var(--color-text-3)]">
-                {option.name}
-              </span>
-            </div>
-          )
-        }))
-      })),
-    [metricOptions]
-  );
+  const metricSelectOptions = useMemo(() => {
+    const groups = metricOptions.map((group) => ({
+      label: group.label,
+      title: group.title,
+      options: group.options.map((option) => ({
+        value: option.value,
+        name: option.name,
+        displayLabel: option.displayLabel,
+        label: (
+          <div className="flex flex-col gap-[2px] py-[2px] leading-[18px]">
+            <span className="text-[13px] text-[var(--color-text-1)]">
+              {option.displayLabel}
+            </span>
+            <span className="text-[12px] text-[var(--color-text-3)]">
+              {option.name}
+            </span>
+          </div>
+        )
+      }))
+    }));
+    const known = new Set(
+      groups.flatMap((group) => group.options.map((option) => option.value))
+    );
+    if (row.metricName && !known.has(row.metricName)) {
+      const displayLabel = row.metricLabel || row.metricName;
+      groups.push({
+        label: '',
+        title: '',
+        options: [
+          {
+            value: row.metricName,
+            name: row.metricName,
+            displayLabel,
+            label: (
+              <div className="flex flex-col gap-[2px] py-[2px] leading-[18px]">
+                <span className="text-[13px] text-[var(--color-text-1)]">
+                  {displayLabel}
+                </span>
+                <span className="text-[12px] text-[var(--color-text-3)]">
+                  {row.metricName}
+                </span>
+              </div>
+            )
+          }
+        ]
+      });
+    }
+    return groups;
+  }, [metricOptions, row.metricLabel, row.metricName]);
 
   return (
     <div

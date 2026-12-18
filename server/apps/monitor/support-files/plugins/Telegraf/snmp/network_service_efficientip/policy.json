@@ -4,7 +4,7 @@
   "templates": [
     {
       "name": "EfficientIP网络服务CPU负载过高",
-      "alert_name": "网络服务${resource_name} CPU 负载过高",
+      "alert_name": "网络服务${resource_name} CPU 负载过高，当前 ${value}",
       "description": "监控 EfficientIP DDI 设备的每核 CPU load average（eipHwCpuLoadInt，查询已除以 100），当持续高于阈值时触发告警。",
       "metric_name": "cpu_load",
       "algorithm": "last_over_time",
@@ -29,7 +29,7 @@
     },
     {
       "name": "EfficientIP网络服务内存使用过高",
-      "alert_name": "网络服务${resource_name} 内存使用过高",
+      "alert_name": "网络服务${resource_name} 内存使用过高，当前 ${value}",
       "description": "监控 EfficientIP DDI 设备的已用物理内存百分比（eipHwMemUsed），当持续高于阈值时触发告警。",
       "metric_name": "memory_used",
       "algorithm": "last_over_time",
@@ -54,7 +54,7 @@
     },
     {
       "name": "EfficientIP网络服务温度过高",
-      "alert_name": "网络服务${resource_name} CPU 温度过高",
+      "alert_name": "网络服务${resource_name} CPU 温度过高，当前 ${value}",
       "description": "监控 EfficientIP DDI 设备的 CPU 温度（eipHwTempCpu），当温度持续偏高时触发告警。",
       "metric_name": "device_temperature_celsius",
       "algorithm": "last_over_time",
