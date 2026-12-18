@@ -136,7 +136,7 @@ const EffectiveGrantPreview: React.FC<EffectiveGrantPreviewProps> = ({
           <CloseOutlined />
         </button>
       </div>
-      <p className="m-0 shrink-0 px-4 pb-4 pt-2 text-xs leading-5 text-[var(--color-text-3)]">
+      <p className="m-0 shrink-0 px-4 pb-4 pt-2 text-sm leading-[22px] text-[var(--color-text-3)]">
         {t('system.permission.mergedGrantHint')}
       </p>
       <div className="min-h-0 flex-1 overflow-auto px-4 pb-4">

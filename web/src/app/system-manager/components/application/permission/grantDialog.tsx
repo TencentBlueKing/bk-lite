@@ -143,7 +143,7 @@ const GrantDialog: React.FC<GrantDialogProps> = ({
             label: t('system.permission.allInstances'),
             children: (
               <div className="py-2">
-                <p className="mb-4 text-[var(--color-text-3)]">{t('system.permission.allInstancesScope')}</p>
+                <p className="mb-4 text-sm leading-[22px] text-[var(--color-text-3)]">{t('system.permission.allInstancesScope')}</p>
                 <Radio.Group
                   value={draft.permission}
                   onChange={(event) => setDraft((current) => ({ ...current, permission: event.target.value }))}
