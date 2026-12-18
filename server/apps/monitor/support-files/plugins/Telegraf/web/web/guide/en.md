@@ -40,7 +40,7 @@ Both commands must exit with status `0`. If a non-2xx response is expected, use 
 | Field | Required | Default | Description |
 | --- | --- | --- | --- |
 | URL | Yes | None | HTTP/HTTPS URL without a query string; IPv6 example: `https://[2001:db8::1]/`. The base URL is not editable later. |
-| Interval | Yes | `60` seconds | Collection interval, minimum `1` second; short intervals increase target traffic. |
+| Interval | Yes | `60` seconds | Collection interval, minimum `1` second; short intervals increase target traffic. Default alerts judge three consecutive failures at a 60-second interval; change the aggregation period when you change the interval. |
 | Skip Certificate Verification | No | Off | Disables HTTPS server-certificate verification. Keep it off in production. |
 | Request Method | Yes | `GET` | Supports `GET`, `HEAD`, and `POST`. The body field is shown only for POST. |
 | Request Body | No | None | Raw POST body; declare JSON, XML, or form format with `Content-Type`. |

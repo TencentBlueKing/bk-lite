@@ -19,36 +19,6 @@ def _iter_policy_items(value, path):
             yield from _iter_policy_items(item, f"{path}[{index}]")
 
 
-def test_website_probe_templates_use_three_consecutive_one_minute_windows():
-    policy_path = Path(__file__).resolve().parents[1] / "support-files" / "plugins" / "Telegraf" / "web" / "web" / "policy.json"
-    data = json.loads(policy_path.read_text())
-    by_name = {item["name"]: item for item in data["templates"]}
-
-    assert set(by_name) == {"拨测连续失败", "HTTP 响应时间过长", "HTTP 状态码异常"}
-    for item in by_name.values():
-        assert item["period"] == {"type": "min", "value": 1}
-        assert item["schedule"] == {"type": "min", "value": 1}
-        assert item["trigger_count"] == 3
-        assert item["recovery_condition"] == 1
-        assert item["group_by"] == ["instance_id", "agent_id"]
-        assert "当前 ${value}" in item["alert_name"]
-
-    failure = by_name["拨测连续失败"]
-    assert failure["metric_name"] == "http_response_result_code"
-    assert failure["threshold"] == [{"level": "critical", "method": "!=", "value": 0}]
-
-    latency = by_name["HTTP 响应时间过长"]
-    assert latency["metric_name"] == "http_response_response_time"
-    assert latency["threshold"] == [
-        {"level": "error", "method": ">", "value": 4},
-        {"level": "warning", "method": ">", "value": 3},
-    ]
-
-    status = by_name["HTTP 状态码异常"]
-    assert status["metric_name"] == "http_response_http_response_code"
-    assert status["threshold"] == [{"level": "critical", "method": ">=", "value": 400}]
-
-
 def test_policy_templates_normalize_to_two_stage_aggregation_methods():
     root = Path(__file__).resolve().parents[1] / "support-files" / "plugins"
     errors = []

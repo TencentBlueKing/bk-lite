@@ -3,8 +3,9 @@
   "plugin": "Website",
   "templates": [
     {
+      "key": "拨测成功率过低",
       "name": "拨测连续失败",
-      "description": "同一拨测节点连续 3 次结果不是成功才告警，覆盖超时、连接失败、DNS、内容不匹配和状态码不匹配。按节点判断，单次失败不告警。",
+      "description": "同一拨测节点连续 3 次结果不是成功才告警，覆盖超时、连接失败、DNS、内容不匹配和状态码不匹配。按节点判断，单次失败不告警。按 60 秒拨测间隔设计；间隔更长时请把汇聚周期改成与间隔相同。",
       "alert_name": "HTTP 拨测目标 ${resource_name} 连续拨测失败，当前 ${value}",
       "metric_name": "http_response_result_code",
       "algorithm": "last_over_time",
@@ -20,7 +21,7 @@
     },
     {
       "name": "HTTP 响应时间过长",
-      "description": "同一拨测节点连续 3 次响应偏慢才告警。警告大于 3 秒，严重大于 4 秒。默认请求超时是 5 秒，超时记为拨测失败，由「拨测连续失败」告警。",
+      "description": "同一拨测节点连续 3 次响应偏慢才告警。警告大于 3 秒，错误大于 4 秒。默认请求超时是 5 秒，超时记为拨测失败，由「拨测连续失败」告警。按 60 秒拨测间隔设计；间隔更长时请把汇聚周期改成与间隔相同。",
       "alert_name": "HTTP 拨测目标 ${resource_name} 响应时间过长，当前 ${value}",
       "metric_name": "http_response_response_time",
       "algorithm": "last_over_time",
@@ -37,7 +38,7 @@
     },
     {
       "name": "HTTP 状态码异常",
-      "description": "同一拨测节点连续 3 次 HTTP 状态码大于等于 400 才告警。重定向、204 和 304 不告警。没有状态码的失败由「拨测连续失败」接住。",
+      "description": "同一拨测节点连续 3 次 HTTP 状态码大于等于 400 才告警。重定向、204 和 304 不告警。没有状态码的失败由「拨测连续失败」接住。按 60 秒拨测间隔设计；间隔更长时请把汇聚周期改成与间隔相同。",
       "alert_name": "HTTP 拨测目标 ${resource_name} 状态码异常，当前 ${value}",
       "metric_name": "http_response_http_response_code",
       "algorithm": "last_over_time",
