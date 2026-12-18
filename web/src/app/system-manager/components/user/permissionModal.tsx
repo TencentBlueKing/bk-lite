@@ -219,7 +219,7 @@ const PermissionModal: React.FC<PermissionModalProps> = ({
       destroyOnClose
       confirmLoading={isAnyAppLoading}
       width={550}
-      styles={{ body: { overflowY: 'auto', maxHeight: 'calc(52vh - 48px)' } }}
+      styles={{ body: { overflowY: 'auto', maxHeight: 'calc(55vh - 48px)' } }}
       footer={onCreate ? (
         <div className="flex items-center justify-between">
           <button

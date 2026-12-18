@@ -21,6 +21,7 @@ import CompactEmptyState from '@/components/compact-empty-state';
 import {
   USER_INSTANCE_ACTION_COL_WIDTH,
   USER_INSTANCE_APP_COL_WIDTH,
+  USER_INSTANCE_EMPTY,
   USER_INSTANCE_RANGE_COL_WIDTH,
   USER_INSTANCE_RULE_COL_WIDTH,
   orgKindChipClass,
@@ -474,7 +475,7 @@ const UserInstancePermissionTab: React.FC<UserInstancePermissionTabProps> = ({
                 {!canViewRules && !canAddRules ? (
                   <div className="mt-2 text-[13px] leading-5 text-[var(--color-text-3)]">{t('common.noAuth')}</div>
                 ) : rows.length === 0 ? (
-                  <p className="m-0 mt-2 text-[13px] leading-5 text-[var(--color-text-3)]">{t('system.user.form.unspecifiedRule')}</p>
+                  <p className={USER_INSTANCE_EMPTY}>{t('system.user.form.unspecifiedRuleDefaultAll')}</p>
                 ) : (
                   <div className="mt-2">
                     <CustomTable
