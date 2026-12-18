@@ -10,16 +10,6 @@ from apps.core.models.maintainer_info import maintainer_kwargs
 from apps.system_mgmt.models.channel import Channel, ChannelChoices
 
 OPERATION_TEMPLATE_KEY_PREFIX = "alert_operation:"
-SUPPORTED_CHANNEL_TYPES = {
-    ChannelChoices.EMAIL,
-    ChannelChoices.ENTERPRISE_WECHAT,
-    ChannelChoices.ENTERPRISE_WECHAT_BOT,
-    ChannelChoices.DINGTALK_BOT,
-    ChannelChoices.FEISHU_BOT,
-    ChannelChoices.TEAMS_BOT,
-    ChannelChoices.CUSTOM_WEBHOOK,
-    ChannelChoices.NATS,
-}
 MANAGED_NATS_SOURCES = {"opspilot", "workflow"}
 ALERT_DETAIL_PATH = "/alarm/alarms?alert_id="
 ALERT_DETAIL_GUIDE = "该链接由站点前缀加上告警 ID 拼接而成，主要变量是 {{ alert.alert_id }}。访问地址变化时只修改前缀。"
@@ -31,9 +21,9 @@ def is_managed_nats_channel(channel: Channel) -> bool:
 
 
 def is_supported_operation_channel(channel: Channel) -> bool:
-    if channel.channel_type not in SUPPORTED_CHANNEL_TYPES:
-        return False
-    return channel.channel_type != ChannelChoices.NATS or is_managed_nats_channel(channel)
+    from apps.alerts.notification_templates.channel_format import DEDICATED_BODY, GENERIC_BODY, TEMPLATE_PARAMS, classify_channel
+
+    return classify_channel(channel) in {DEDICATED_BODY, GENERIC_BODY, TEMPLATE_PARAMS}
 
 
 def _legacy_default_content(channel_type: str) -> tuple[str, str]:

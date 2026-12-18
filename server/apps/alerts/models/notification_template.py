@@ -64,7 +64,8 @@ class NotificationTemplateContent(models.Model):
     template = models.ForeignKey(NotificationTemplate, related_name="contents", on_delete=models.CASCADE)
     channel_type = models.CharField(max_length=30, help_text="通知渠道类型")
     subject_template = models.CharField(max_length=500, blank=True, default="", help_text="标题模板")
-    body_template = models.TextField(help_text="正文模板")
+    body_template = models.TextField(help_text="正文模板", blank=True, default="")
+    parameter_templates = models.JSONField(default=dict, blank=True, help_text="模板类渠道的变量表")
 
     class Meta:
         db_table = "alerts_notification_template_content"

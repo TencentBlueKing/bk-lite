@@ -1,6 +1,7 @@
 """
 操作日志工具函数
 """
+from django.db import transaction
 from ipware import get_client_ip
 
 from apps.core.logger import system_mgmt_logger as logger
@@ -10,7 +11,20 @@ from apps.system_mgmt.models.operation_log import OperationLog
 
 OPERATION_LOG_WRITE_FAILED = "event=operation_log_write_failed failed_stage=persist error_type=%s"
 SENSITIVE_VALUE_PLACEHOLDER = "已修改"
-_SENSITIVE_KEY_MARKERS = ("password", "token", "secret", "otp", "access_key", "private_key")
+DETAIL_LIST_LIMIT = 50
+_SENSITIVE_KEY_MARKERS = (
+    "password",
+    "token",
+    "secret",
+    "otp",
+    "access_key",
+    "private_key",
+    "command",
+    "passwd",
+    "authorization",
+)
+# token_id 是规格要求保留的令牌引用。片段 token 会命中这个键，读接口还会再脱敏一次。
+_REFERENCE_ID_KEYS = frozenset({"token_id"})
 _RECORDED_OUTCOMES = frozenset(
     {
         OperationLog.OUTCOME_SUCCESS,
@@ -22,6 +36,8 @@ _RECORDED_OUTCOMES = frozenset(
 
 def _key_is_sensitive(key):
     lowered = str(key).lower()
+    if lowered in _REFERENCE_ID_KEYS:
+        return False
     return any(marker in lowered for marker in _SENSITIVE_KEY_MARKERS)
 
 
@@ -40,6 +56,38 @@ def sanitize_operation_detail(value):
     if isinstance(value, tuple):
         return [sanitize_operation_detail(item) for item in value]
     return value
+
+
+def _truncate_detail_lists(value):
+    """列表超过 50 项时只留前 50 项，并在同一层带上原始长度。"""
+    if isinstance(value, dict):
+        output = {}
+        overflow = []
+        for key, child in value.items():
+            if isinstance(child, list):
+                if len(child) > DETAIL_LIST_LIMIT:
+                    overflow.append((key, len(child)))
+                    child = child[:DETAIL_LIST_LIMIT]
+                output[key] = [_truncate_detail_lists(item) for item in child]
+            else:
+                output[key] = _truncate_detail_lists(child)
+        if overflow and "total" not in output:
+            if len(overflow) == 1:
+                output["total"] = overflow[0][1]
+            else:
+                for key, length in overflow:
+                    total_key = f"{key}_total"
+                    if total_key not in output:
+                        output[total_key] = length
+        return output
+    if isinstance(value, list):
+        return [_truncate_detail_lists(item) for item in value]
+    return value
+
+
+def bound_operation_detail(value):
+    """写入前脱敏，并把超长列表截断。读接口只脱敏，不改已经落库的列表。"""
+    return _truncate_detail_lists(sanitize_operation_detail(value))
 
 
 def normalize_outcome(outcome):
@@ -111,13 +159,19 @@ def persist_operation_log(
         "target_type": target_type or "",
         "target_id": str(target_id or ""),
         "target_name": target_name or "",
-        "detail": sanitize_operation_detail(detail or {}),
+        "detail": bound_operation_detail(detail or {}),
         "outcome": recorded_outcome,
         "failure_reason": normalize_failure_reason(recorded_outcome, failure_reason),
     }
     if idempotency_key is not None:
         fields["idempotency_key"] = idempotency_key
-    return OperationLog.objects.create(**fields)
+    # 嵌套 atomic 只建保存点。插入失败只回滚这一条，外层业务事务保持可用。
+    with transaction.atomic():
+        return OperationLog.objects.create(**fields)
+
+
+def record_operation_log_failure(exc):
+    logger.error(OPERATION_LOG_WRITE_FAILED, type(exc).__name__, exc_info=True)
 
 
 def log_operation(
@@ -154,5 +208,5 @@ def log_operation(
             failure_reason=failure_reason,
         )
     except Exception as exc:
-        logger.error(OPERATION_LOG_WRITE_FAILED, type(exc).__name__, exc_info=True)
+        record_operation_log_failure(exc)
         return None

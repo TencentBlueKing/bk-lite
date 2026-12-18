@@ -23,6 +23,7 @@ interface ReportToolbarProps {
     panelBorderColor: string;
   };
   exporting: boolean;
+  exportDisabled?: boolean;
   isFullscreen: boolean;
   editing: boolean;
   saving: boolean;
@@ -48,6 +49,7 @@ const ReportToolbar: React.FC<ReportToolbarProps> = ({
   selectedReport,
   chartTheme,
   exporting,
+  exportDisabled,
   isFullscreen,
   editing,
   saving,
@@ -173,6 +175,7 @@ const ReportToolbar: React.FC<ReportToolbarProps> = ({
               type="text"
               icon={<DownloadOutlined style={{ fontSize: 16 }} />}
               loading={exporting}
+              disabled={exportDisabled}
               aria-label={t('dashboard.exportPdf')}
               onClick={onExportPdf}
               className="rounded-full!"

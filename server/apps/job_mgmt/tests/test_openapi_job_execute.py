@@ -9,7 +9,7 @@ from rest_framework.test import APIClient
 from apps.base.models import User, UserAPISecret
 from apps.job_mgmt.constants import ExecutionStatus, JobType
 from apps.job_mgmt.models import JobExecution, Script, Target
-from apps.system_mgmt.models import Group
+from apps.system_mgmt.models import Group, Menu, Role
 from apps.system_mgmt.models import User as SystemUser
 
 pytestmark = [pytest.mark.integration, pytest.mark.django_db]
@@ -19,6 +19,27 @@ ASYNC_EXECUTE_URL = "/openapi/v1/job-mgmt/script-execute-async"
 STATUS_URL = "/openapi/v1/job-mgmt/job-status"
 DETAIL_URL = "/openapi/v1/job-mgmt/job-detail"
 SCRIPTS_URL = "/openapi/v1/job-mgmt/scripts"
+_JOB_OPENAPI_MENUS = ("script_library-View", "quick_exec-Add", "job_record-View")
+
+
+def _grant_job_openapi_menus(system_user):
+    menu_ids = []
+    for name in _JOB_OPENAPI_MENUS:
+        menu, _ = Menu.objects.get_or_create(
+            name=name,
+            app="job",
+            defaults={"display_name": name, "url": "", "menu_type": "button"},
+        )
+        menu_ids.append(menu.id)
+    role, _ = Role.objects.get_or_create(
+        name="job-openapi-operator",
+        app="job",
+        defaults={"menu_list": menu_ids},
+    )
+    role.menu_list = menu_ids
+    role.save(update_fields=["menu_list"])
+    system_user.role_list = [role.id]
+    system_user.save(update_fields=["role_list"])
 
 
 @pytest.fixture
@@ -26,7 +47,8 @@ def tenant():
     team = Group.objects.create(name="job-exec-a")
     other_team = Group.objects.create(name="job-exec-b")
     user = User.objects.create(username="job-exec-a", domain="a.test.com")
-    SystemUser.objects.create(username=user.username, domain=user.domain, group_list=[team.id])
+    system_user = SystemUser.objects.create(username=user.username, domain=user.domain, group_list=[team.id])
+    _grant_job_openapi_menus(system_user)
     token = UserAPISecret.generate_api_secret()
     UserAPISecret.objects.create(
         username=user.username,
@@ -35,11 +57,12 @@ def tenant():
         team=team.id,
     )
     other_user = User.objects.create(username="job-exec-b", domain="b.test.com")
-    SystemUser.objects.create(
+    other_system_user = SystemUser.objects.create(
         username=other_user.username,
         domain=other_user.domain,
         group_list=[other_team.id],
     )
+    _grant_job_openapi_menus(other_system_user)
     other_token = UserAPISecret.generate_api_secret()
     UserAPISecret.objects.create(
         username=other_user.username,
@@ -79,6 +102,39 @@ def _execute_body(tenant, **overrides):
     }
     payload.update(overrides)
     return payload
+
+
+def test_job_openapi_without_menu_returns_perm_missing_before_validation():
+    """有效令牌但没有作业菜单时，网关在参数校验和执行之前返回 403。"""
+    team = Group.objects.create(name="job-no-menu")
+    user = User.objects.create(username="job-no-menu", domain="no-menu.test")
+    SystemUser.objects.create(username=user.username, domain=user.domain, group_list=[team.id])
+    token = UserAPISecret.generate_api_secret()
+    UserAPISecret.objects.create(
+        username=user.username,
+        domain=user.domain,
+        api_secret=UserAPISecret.hash_api_secret(token),
+        team=team.id,
+    )
+    client = APIClient()
+    auth = {"HTTP_AUTHORIZATION": f"Bearer {token}"}
+    cases = [
+        ("post", SCRIPTS_URL),
+        ("post", EXECUTE_URL),
+        ("post", ASYNC_EXECUTE_URL),
+        ("post", STATUS_URL),
+        ("get", DETAIL_URL),
+        ("post", "/openapi/v1/job-mgmt/file-distribute"),
+    ]
+    with patch("apps.job_mgmt.nats_api.execute_script_task.delay") as execute_delay, patch(
+        "apps.job_mgmt.nats_api.distribute_files_task.delay"
+    ) as distribute_delay:
+        for method, url in cases:
+            response = getattr(client, method)(url, {}, format="json", **auth)
+            assert response.status_code == 403, (url, response.status_code, response.json())
+            assert response.json()["code"] == "PERM_MISSING", (url, response.json())
+        execute_delay.assert_not_called()
+        distribute_delay.assert_not_called()
 
 
 def test_api_tenant_can_execute_script_on_own_target(tenant):

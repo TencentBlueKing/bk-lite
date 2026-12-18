@@ -525,6 +525,11 @@ class ChannelViewSet(viewsets.ModelViewSet, GenericViewSetFun):
             receivers = [user.id]
             title, content = self._fixed_template_test_copy(channel, user)
             template_params = self._saved_template_test_params(channel, capability.parameter_mode)
+        elif capability is not None and capability.delivery == "body":
+            domain = getattr(request.user, "domain", None) or "domain.com"
+            user = User.objects.filter(username=request.user.username, domain=domain).first()
+            if user is not None:
+                receivers = [user.id]
         result = send_loaded_notification_channel(channel, title, content, receivers, template_params=template_params)
         return Response(
             {"result": result.get("result"), "message": result.get("message"), "recipients": result.get("recipients")},

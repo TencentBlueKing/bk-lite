@@ -36,6 +36,11 @@
   padding: 0 !important;
 }
 
+/* 列宽是固定布局，不换行的链接放不下会画进隔壁列。固定列交界的阴影画在格子外，不能裁。 */
+.customTable :global(.ant-table-tbody > tr > td:not(.ant-table-cell-fix-left-first):not(.ant-table-cell-fix-left-last):not(.ant-table-cell-fix-right-first):not(.ant-table-cell-fix-right-last)) {
+  overflow: hidden;
+}
+
 .pager {
   :global(.ant-pagination) {
     align-items: center;
@@ -270,10 +275,12 @@
   transform: translateY(-50%);
   width: 1px;
   height: 1.4em;
-  background: var(--color-border);
-  transition: background 0.2s;
+  background: var(--table-header-split);
+  opacity: 0.6;
+  transition: background 0.2s, opacity 0.2s;
 }
 
 .customTable :global(.react-resizable-handle):hover::after {
+  opacity: 1;
   background: var(--color-primary);
 }

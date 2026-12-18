@@ -147,6 +147,7 @@ interface DashboardWidgetCardProps {
   onWidgetRenderStatus?: DashboardCanvasProps['onWidgetRenderStatus'];
   renderMode?: boolean;
   pdfExportPreparing?: boolean;
+  exportReadinessProbe?: number;
   csvExportHidden?: boolean;
 }
 
@@ -179,6 +180,7 @@ const DashboardWidgetCard = React.memo(function DashboardWidgetCard({
   onWidgetRenderStatus,
   renderMode = false,
   pdfExportPreparing = false,
+  exportReadinessProbe = 0,
   csvExportHidden = false,
 }: DashboardWidgetCardProps) {
   const { t } = useTranslation();
@@ -311,6 +313,7 @@ const DashboardWidgetCard = React.memo(function DashboardWidgetCard({
               filterDefinitions={appliedFilterDefinitions}
               builtinNamespaceId={appliedNamespaceId}
               onRenderStatus={onWidgetRenderStatus}
+              readinessProbeVersion={exportReadinessProbe}
               onRawData={setExportRawData}
               runtimeActive={runtimeActive}
               runtimePriority={runtimePriority}
@@ -373,6 +376,7 @@ interface DashboardCanvasProps {
   ) => void;
   renderMode?: boolean;
   pdfExportPreparing?: boolean;
+  exportReadinessProbe?: number;
   csvExportHidden?: boolean;
   playbackMode?: boolean;
   /** 浅色首页透出系统背景。运营分析模块不走这套。 */
@@ -416,6 +420,7 @@ const DashboardCanvas: React.FC<DashboardCanvasProps> = ({
   onTopologyLayoutChange,
   renderMode = false,
   pdfExportPreparing = false,
+  exportReadinessProbe = 0,
   csvExportHidden = false,
   playbackMode = false,
   homepageSurface = false,
@@ -481,7 +486,7 @@ const DashboardCanvas: React.FC<DashboardCanvasProps> = ({
   const runtimeSchedulerRef = useRef<DashboardRuntimeScheduler | null>(null);
 
   useEffect(() => {
-    if (renderMode) {
+    if (renderMode || pdfExportPreparing) {
       const widgetIds = gridStackLayout.topLevelNodes
         .filter((node) => node.kind === 'widget')
         .map((node) => node.id)
@@ -539,7 +544,7 @@ const DashboardCanvas: React.FC<DashboardCanvasProps> = ({
       resizeObserver.disconnect();
       if (frame !== null) window.cancelAnimationFrame(frame);
     };
-  }, [layout, portalVersion, renderMode, scrollRootRef, gridStackLayout]);
+  }, [layout, portalVersion, renderMode, pdfExportPreparing, scrollRootRef, gridStackLayout]);
 
   useEffect(() => {
     layoutRef.current = layout;
@@ -1064,12 +1069,14 @@ const DashboardCanvas: React.FC<DashboardCanvasProps> = ({
       nextGridStackLayout.topLevelNodes.forEach((node) => {
         if (node.kind === 'group') {
           const itemElement = createGroupShell(node);
+          itemElement.dataset.pdfExportBlock = 'true';
           rootItemElementsRef.current.set(node.id, itemElement);
           gridRootRef.current?.appendChild(itemElement);
           return;
         }
 
         const itemElement = createWidgetShell(node.id);
+        itemElement.dataset.pdfExportBlock = 'true';
         rootItemElementsRef.current.set(node.id, itemElement);
         gridRootRef.current?.appendChild(itemElement);
       });
@@ -1359,7 +1366,10 @@ const DashboardCanvas: React.FC<DashboardCanvasProps> = ({
 
   if (!layout.length) {
     return (
-      <div className="h-full flex flex-col items-center justify-center">
+      <div
+        className="h-full flex flex-col items-center justify-center"
+        data-pdf-export-block="true"
+      >
         <Empty
           image={Empty.PRESENTED_IMAGE_SIMPLE}
           description={
@@ -1464,6 +1474,7 @@ const DashboardCanvas: React.FC<DashboardCanvasProps> = ({
         onWidgetRenderStatus={onWidgetRenderStatus}
         renderMode={renderMode}
         pdfExportPreparing={pdfExportPreparing}
+        exportReadinessProbe={exportReadinessProbe}
         csvExportHidden={csvExportHidden}
       />,
       host,
@@ -1644,7 +1655,7 @@ const DashboardCanvas: React.FC<DashboardCanvasProps> = ({
           filter: invert(1) opacity(0.65);
         }
       `}</style>
-      <div ref={gridRootRef} className="grid-stack relative z-10 w-full" />
+      <div ref={gridRootRef} inert={pdfExportPreparing || undefined} className="grid-stack relative z-10 w-full" />
       {groupHeaderPortals as unknown as React.ReactNode}
       {widgetPortals as unknown as React.ReactNode}
       </div>

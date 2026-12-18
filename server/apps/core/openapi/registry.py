@@ -10,6 +10,7 @@ ImproperlyConfigured，阻断启动——契约错误属代码缺陷，不适用
 
 import inspect
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from django.core.exceptions import ImproperlyConfigured
@@ -28,6 +29,15 @@ METHODS = {"GET", "POST", "PUT", "DELETE"}
 
 # 锚点式注入下，serializer 中会被抽入 user_info 的业务参数（组织锚点与级联开关）
 USER_INFO_ANCHOR_FIELDS = ("team", "include_children")
+
+
+@dataclass(frozen=True)
+class OperationLogSpec:
+    """网关端点上的操作日志声明。describe 只读取已校验参数和返回值。"""
+
+    action: str
+    summary: str
+    describe: Callable | None = None
 
 
 def _validate_serializer_contract(func_name, serializer_class, *, response=False):
@@ -52,6 +62,7 @@ class Endpoint:
     param_map: dict = field(default_factory=dict)
     dispatch: str = DISPATCH_LOCAL
     summary: str = ""
+    operation_log: OperationLogSpec | None = None
 
     @property
     def path(self) -> str:
@@ -76,6 +87,7 @@ class OpenAPIRegistry:
         team_free: bool = False,
         param_map: dict = None,
         summary: str = "",
+        operation_log: OperationLogSpec | None = None,
     ) -> Endpoint:
         func_name = getattr(func, "__name__", repr(func))
 
@@ -132,6 +144,8 @@ class OpenAPIRegistry:
             raise ImproperlyConfigured(
                 f"openapi_expose({func_name}): 声明 permission 时必须同时声明 permission_app" "（取值为该应用菜单定义的 client_id，如 patch_mgmt → 'patch'）"
             )
+        if operation_log is not None and not permission_app:
+            raise ImproperlyConfigured(f"openapi_expose({func_name}): 声明 operation_log 时必须同时声明 permission_app")
 
         key = (service, sub_path, method)
         if key in self._endpoints:
@@ -150,6 +164,7 @@ class OpenAPIRegistry:
             team_free=team_free,
             param_map=dict(param_map or {}),
             summary=summary,
+            operation_log=operation_log,
         )
         self._endpoints[key] = endpoint
         return endpoint

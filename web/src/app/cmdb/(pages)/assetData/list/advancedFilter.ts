@@ -254,7 +254,7 @@ export function optionItems(option: unknown): Array<{ label: string; value: stri
   });
 }
 
-function organizationLabels(nodes: FilterGroupNode[] | undefined): ValueLabel[] {
+export function organizationLabels(nodes: FilterGroupNode[] | undefined): ValueLabel[] {
   const labels: ValueLabel[] = [];
   const walk = (list: FilterGroupNode[] | undefined, prefix: string[]) => {
     for (const node of list || []) {

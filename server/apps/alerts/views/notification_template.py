@@ -404,10 +404,27 @@ class NotificationTemplateViewSet(ModelViewSet):
     @action(detail=False, methods=["post"])
     @HasPermission("notification_templates-View")
     def preview(self, request):
+        from apps.alerts.notification_templates.channel_format import GENERIC_TEXT, TEMPLATE_PARAMS
+        from apps.alerts.serializers.notification_template import content_delivery, normalize_parameter_templates
+
         channel_type = request.data.get("channel_type", "")
         scope = request.data.get("scope", NotificationTemplate.SCOPE_SINGLE_ALERT)
         context = _preview_context(request.data.get("sample"))
         try:
+            if content_delivery(channel_type) == TEMPLATE_PARAMS:
+                parameter_templates = normalize_parameter_templates(request.data.get("parameter_templates") or {})
+                if not parameter_templates:
+                    raise ValidationError({"parameter_templates": alerts_message(request, "error.template_parameters_required")})
+                values = parameter_templates["values"]
+                sources = list(values.values() if isinstance(values, dict) else values)
+                rendered = [render_source(source, context, channel_type=GENERIC_TEXT, scope=scope) for source in sources]
+                template_params = (
+                    dict(zip(values, (item.value for item in rendered))) if isinstance(values, dict) else [item.value for item in rendered]
+                )
+                missing_fields = [field for item in rendered for field in item.missing_fields]
+                return Response(
+                    {"subject": "", "body": "", "template_params": template_params, "missing_fields": list(dict.fromkeys(missing_fields))}
+                )
             subject_result = render_source(request.data.get("subject_template", ""), context, channel_type=channel_type, is_subject=True, scope=scope)
             body_result = render_source(request.data.get("body_template", ""), context, channel_type=channel_type, scope=scope)
         except TemplateValidationError as exc:
@@ -423,10 +440,16 @@ class NotificationTemplateViewSet(ModelViewSet):
     @action(detail=False, methods=["get"])
     @HasPermission("notification_templates-View,alert_assign-View")
     def options(self, request):
+        from apps.alerts.notification_templates.channel_format import GENERIC_BODY, GENERIC_TEXT
+        from apps.alerts.serializers.notification_template import content_delivery
+
         channel_type = request.query_params.get("channel_type")
         queryset = self.get_queryset().filter(scope=NotificationTemplate.SCOPE_SINGLE_ALERT)
         if channel_type:
-            queryset = queryset.filter(contents__channel_type=channel_type)
+            if content_delivery(channel_type) == GENERIC_BODY:
+                queryset = queryset.filter(contents__channel_type__in=[channel_type, GENERIC_TEXT])
+            else:
+                queryset = queryset.filter(contents__channel_type=channel_type)
         return Response(list(queryset.values("id", "name", "scope", "is_global", "revision").distinct().order_by("name")[:200]))
 
     @action(detail=False, methods=["get"])

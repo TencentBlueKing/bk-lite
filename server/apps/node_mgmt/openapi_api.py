@@ -1,6 +1,6 @@
 """节点管理统一 OpenAPI 网关端点。"""
 
-from apps.core.openapi.decorators import openapi_expose
+from apps.core.openapi.decorators import OperationLogSpec, openapi_expose
 from apps.node_mgmt.openapi_serializers import (
     NodeCloudRegionQuerySerializer,
     NodeCollectorInstallSerializer,
@@ -27,6 +27,15 @@ from apps.node_mgmt.openapi_service import (
     operate_collector,
     uninstall_collector,
 )
+from apps.node_mgmt.operation_log import (
+    describe_bind_configuration,
+    describe_controller_install,
+    describe_controller_install_command,
+    describe_install_collector,
+    describe_operate_collector,
+    describe_uninstall_collector,
+)
+from apps.system_mgmt.models.operation_log import OperationLog
 
 _ORG_SCOPE = "组织口径：API 令牌绑定组织精确匹配，不级联子组织"
 _CATALOG_SCOPE = "云区域是平台目录，不按组织拆分；调用仍须绑定组织"
@@ -111,6 +120,7 @@ def openapi_list_packages(page=1, page_size=20, keyword="", package_type=None, o
     permission="cloud_region_node-Edit",
     permission_app="node",
     summary=f"远程安装控制器并返回任务号；目标组织强制为令牌绑定组织（{_ORG_SCOPE}）",
+    operation_log=OperationLogSpec(OperationLog.ACTION_EXECUTE, "远程安装控制器", describe=describe_controller_install),
 )
 def openapi_install_controller(cloud_region_id, work_node, package_id, cpu_architecture, nodes, *, team=None, user_info=None):
     return install_controller(
@@ -132,6 +142,11 @@ def openapi_install_controller(cloud_region_id, work_node, package_id, cpu_archi
     permission="cloud_region_node-Edit",
     permission_app="node",
     summary=f"生成在目标主机上手动安装控制器的命令（{_ORG_SCOPE}）",
+    operation_log=OperationLogSpec(
+        OperationLog.ACTION_EXECUTE,
+        "生成控制器安装命令",
+        describe=describe_controller_install_command,
+    ),
 )
 def openapi_controller_install_command(
     ip,
@@ -180,6 +195,7 @@ def openapi_install_task(task_type, task_id, *, team=None, user_info=None):
     permission="cloud_region_node-OperateCollector",
     permission_app="node",
     summary=f"在已有节点上安装采集器并返回任务号（{_ORG_SCOPE}）",
+    operation_log=OperationLogSpec(OperationLog.ACTION_EXECUTE, "安装采集器", describe=describe_install_collector),
 )
 def openapi_install_collector(package_id, node_ids, *, team=None, user_info=None):
     del user_info
@@ -194,6 +210,7 @@ def openapi_install_collector(package_id, node_ids, *, team=None, user_info=None
     permission="cloud_region_node-OperateCollector",
     permission_app="node",
     summary=f"操作本组织节点上的采集器。start/stop/restart 只动进程；start_component 恢复下发，stop_component 留下暂不下发（{_ORG_SCOPE}）",
+    operation_log=OperationLogSpec(OperationLog.ACTION_EXECUTE, "操作采集器", describe=describe_operate_collector),
 )
 def openapi_operate_collector(node_ids, collector_id, operation, *, team=None, user_info=None):
     return operate_collector(
@@ -213,6 +230,7 @@ def openapi_operate_collector(node_ids, collector_id, operation, *, team=None, u
     permission="cloud_region_node-OperateCollector",
     permission_app="node",
     summary=f"卸载本组织节点上的采集器并返回任务号（{_ORG_SCOPE}）",
+    operation_log=OperationLogSpec(OperationLog.ACTION_EXECUTE, "卸载采集器", describe=describe_uninstall_collector),
 )
 def openapi_uninstall_collector(node_ids, collector_id, *, team=None, user_info=None):
     return uninstall_collector(
@@ -231,6 +249,7 @@ def openapi_uninstall_collector(node_ids, collector_id, *, team=None, user_info=
     permission="cloud_region_node-EditMainConfiguration",
     permission_app="node",
     summary=f"把采集配置绑定到本组织节点并下发（{_ORG_SCOPE}）",
+    operation_log=OperationLogSpec(OperationLog.ACTION_EXECUTE, "绑定采集配置", describe=describe_bind_configuration),
 )
 def openapi_bind_configuration(node_ids, collector_configuration_id, *, team=None, user_info=None):
     del user_info

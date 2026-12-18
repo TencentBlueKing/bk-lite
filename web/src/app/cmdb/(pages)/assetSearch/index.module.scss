@@ -286,10 +286,12 @@
     }
 }
 
-.exactMatch {
+.heroSearchRow .exactMatch {
     flex: 0 0 auto;
+    align-items: center;
     height: 32px;
-    padding: 3px 0 3px 2px;
+    line-height: 20px;
+    padding-inline-start: 2px;
     color: var(--color-text-1);
     font-size: 13px;
     font-weight: 400;

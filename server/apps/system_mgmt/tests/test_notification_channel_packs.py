@@ -251,6 +251,13 @@ def test_reserved_key_and_dependency_file_are_rejected(authenticated_user):
     )
     assert reserved.status_code == 400
     assert not UploadedProviderPack.objects.filter(key="email").exists()
+    generic_text = client.post(
+        UPLOAD_URL,
+        {"file": io.BytesIO(_zip_bytes(_channel_pack_files("generic_text", delivery="body"))), "purpose": "notification_channel"},
+        format="multipart",
+    )
+    assert generic_text.status_code == 400
+    assert not UploadedProviderPack.objects.filter(key="generic_text").exists()
 
     with_dep = _channel_pack_files("deptpack", delivery="body", extra={"deptpack/requirements.txt": "requests\n"})
     rejected = client.post(UPLOAD_URL, {"file": io.BytesIO(_zip_bytes(with_dep)), "purpose": "notification_channel"}, format="multipart")
@@ -560,7 +567,7 @@ def test_body_pack_sends_title_and_body_once(authenticated_user):
     result = send_loaded_notification_channel(channel, "Title", "Rendered body", [1, 2])
     assert result["result"] is True
     assert len(adapter.calls) == 1
-    assert adapter.calls[0][1:] == ("Title", "Rendered body")
+    assert adapter.calls[0][1:] == ("Title", "Rendered body", [])
     assert adapter.calls[0][0]["api_secret"] == "body-secret"
     adapter.calls.clear()
     tested = client.post(
@@ -572,7 +579,87 @@ def test_body_pack_sends_title_and_body_once(authenticated_user):
     assert adapter.calls[0][1:] == (
         "[渠道甲] Test Message",
         "This is a test message from channel '渠道甲'. Receiver: testuser",
+        [],
     )
+
+
+def _receiver_row(user) -> dict:
+    return {
+        "id": user.id,
+        "username": user.username,
+        "display_name": user.display_name or "",
+        "email": user.email or "",
+        "phone": user.phone or "",
+    }
+
+
+@requires_enterprise_upload
+@pytest.mark.django_db
+def test_body_pack_passes_found_receivers_and_still_sends_when_none_match(authenticated_user):
+    from apps.system_mgmt.models import User
+
+    client = _client(authenticated_user)
+    assert _upload(client, "bodyrecv", delivery="body", purpose="notification_channel").status_code == 201
+    created = client.post(
+        CHANNEL_URL,
+        _channel_payload("bodyrecv", endpoint="https://hook.example", secret="body-secret"),
+        format="json",
+    )
+    channel = Channel.objects.get(id=created.data["id"])
+    first = User.objects.create(
+        username="alice",
+        display_name="爱丽丝",
+        email="alice@example.com",
+        phone="13800000001",
+        password="x",
+        domain="domain.com",
+    )
+    second = User.objects.create(
+        username="bob",
+        display_name="",
+        email="",
+        phone="",
+        password="x",
+        domain="domain.com",
+        disabled=True,
+    )
+    adapter = _adapter("bodyrecv")
+    adapter.calls.clear()
+    sent = send_loaded_notification_channel(channel, "Title", "Body", [second.id, 999999, first.id])
+    assert sent["result"] is True
+    assert adapter.calls[0][3] == [_receiver_row(second), _receiver_row(first)]
+
+    adapter.calls.clear()
+    by_name = send_loaded_notification_channel(channel, "Title", "Body", ["bob", "missing", "alice"])
+    assert by_name["result"] is True
+    assert [item["username"] for item in adapter.calls[0][3]] == ["bob", "alice"]
+
+    adapter.calls.clear()
+    mixed = send_loaded_notification_channel(channel, "Title", "Body", [first.id, "alice"])
+    assert mixed["result"] is True
+    assert adapter.calls[0][3] == []
+
+    adapter.calls.clear()
+    empty = send_loaded_notification_channel(channel, "Title", "Body", [])
+    assert empty["result"] is True
+    assert adapter.calls[0][3] == []
+
+    login = User.objects.create(
+        username="testuser",
+        display_name="登录用户",
+        email="login@example.com",
+        phone=None,
+        password="x",
+        domain="domain.com",
+    )
+    adapter.calls.clear()
+    tested = client.post(
+        f"{CHANNEL_URL}test_send/",
+        {"channel_id": channel.id, "channel_type": "bodyrecv", "title": "不会使用", "content": "不会使用"},
+        format="json",
+    )
+    assert tested.status_code == 200, tested.data
+    assert adapter.calls[0][3] == [_receiver_row(login)]
 
 
 @requires_enterprise_upload
@@ -743,7 +830,11 @@ def test_template_pack_forwards_params_and_body_pack_uses_title(authenticated_us
     body_adapter.calls.clear()
     sent_body = send_loaded_notification_channel(body_channel, "标题甲", "正文甲", [user.id], template_params=15)
     assert sent_body["result"] is True
-    assert body_adapter.calls[0][1:] == ("标题甲", "正文甲")
+    assert body_adapter.calls[0][1:] == (
+        "标题甲",
+        "正文甲",
+        [{"id": user.id, "username": "testuser", "display_name": "Tester", "email": "tester@example.com", "phone": _PHONE}],
+    )
 
     assert _upload(client, "namedpack", delivery="template", parameter_mode="named", purpose="notification_channel").status_code == 201
     created = client.post(

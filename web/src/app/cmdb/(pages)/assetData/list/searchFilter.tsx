@@ -21,6 +21,7 @@ import {
   applyMultiIpPaste,
   collectMultiIpSearchNotices,
   isMultiIpSearchAttr,
+  parseMultiIpSearchInput,
   resolveMultiIpSearch,
 } from './multiIpSearch';
 import dayjs from 'dayjs';
@@ -42,6 +43,16 @@ export function toTagSearchCondition(
 
 const SAVED_FILTERS_CONFIG_KEY = 'cmdb_saved_filters';
 
+const TEXT_VALUE_FLEX = 'value w-60 min-w-[120px] max-w-60 shrink';
+const MULTI_IP_VALUE_FLEX = 'value w-[300px] min-w-[160px] max-w-[300px] shrink';
+const WIDE_VALUE_FLEX = 'value w-[200px] min-w-[140px] max-w-[200px] shrink';
+const TIME_VALUE_FLEX = 'value w-[360px] min-w-[320px] max-w-[360px] shrink';
+const TAG_VALUE_FLEX = 'value w-[260px] min-w-[160px] max-w-[260px] shrink';
+
+function valueClass(allowShrink: boolean, fixedClassName: string, flexClassName: string) {
+  return allowShrink ? flexClassName : fixedClassName;
+}
+
 const SearchFilter: React.FC<SearchFilterProps> = ({
   attrList,
   userList,
@@ -50,7 +61,6 @@ const SearchFilter: React.FC<SearchFilterProps> = ({
   displayFieldKeys,
   allowShrink = false,
   syncSearchAttr = true,
-  beforeExactSearch,
   onSearch,
 }) => {
   const searchAttr_store = useAssetDataStore((state) => state.searchAttr);
@@ -68,7 +78,7 @@ const SearchFilter: React.FC<SearchFilterProps> = ({
     });
   };
 
-  // 是否折叠收藏的筛选条件
+  // 空间不足时缩写精确匹配
   const [isCompact, setIsCompact] = useState<boolean>(false);
 
   // 列表头记住当前字段。关联弹窗不读这份缓存，避免把列表字段拉进来。
@@ -96,15 +106,16 @@ const SearchFilter: React.FC<SearchFilterProps> = ({
     }));
   }, [searchAttr, searchableAttrs, syncSearchAttr]);
 
-  // 监听窗口大小变化，更新是否折叠收藏的筛选条件
+  // 关联弹窗的外置复选框仍按视口宽度缩写。
   useEffect(() => {
+    if (allowShrink) return;
     if (typeof window === 'undefined') return;
     const mediaQuery = window.matchMedia('(max-width: 1430px)');
     const updateCompact = () => setIsCompact(mediaQuery.matches);
     updateCompact();
     mediaQuery.addEventListener('change', updateCompact);
     return () => mediaQuery.removeEventListener('change', updateCompact);
-  }, []);
+  }, [allowShrink]);
 
   const onSearchValueChange = (value: any, isExact?: boolean) => {
     setSearchValue(value);
@@ -200,8 +211,11 @@ const SearchFilter: React.FC<SearchFilterProps> = ({
     onSearchValueChange(searchValue, isExactSearch);
   };
 
+  const selectedAttr = attrList.find((attr) => attr.attr_id === searchAttr);
+  const multipleIps = isMultiIpSearchAttr(searchAttr) && parseMultiIpSearchInput(searchValue).ips.length > 1;
+  const showToolbarExact = allowShrink && showExactSearch && selectedAttr?.attr_type === 'str' && !isCloudRegionAttr(searchAttr);
+
   const renderSearchInput = () => {
-    const selectedAttr = attrList.find((attr) => attr.attr_id === searchAttr);
     // 特殊处理-主机的云区域为下拉选项
     if (isCloudRegionAttr(selectedAttr?.attr_id) && proxyOptions.length) {
       return (
@@ -209,7 +223,7 @@ const SearchFilter: React.FC<SearchFilterProps> = ({
           placeholder={t('common.selectTip')}
           allowClear
           showSearch
-          className="value w-[200px]"
+          className={valueClass(allowShrink, 'value w-[200px]', TEXT_VALUE_FLEX)}
           value={toCloudSelectValue(searchValue)}
           onChange={stageSearchValue}
           onClear={() => stageSearchValue('')}
@@ -230,11 +244,11 @@ const SearchFilter: React.FC<SearchFilterProps> = ({
             mode="multiple"
             allowClear
             showSearch
-            className="value min-w-[200px]"
+            className={valueClass(allowShrink, 'value min-w-[200px]', WIDE_VALUE_FLEX)}
             value={Array.isArray(searchValue) ? searchValue : searchValue ? [searchValue] : []}
             onChange={stageSearchValue}
             onClear={() => stageSearchValue([])}
-            maxTagCount={2}
+            maxTagCount={allowShrink ? 'responsive' : 2}
             maxTagPlaceholder={(omittedValues) => `+${omittedValues.length}`}
             filterOption={(input, opt: any) => {
               if (typeof opt?.children?.props?.text === 'string') {
@@ -264,11 +278,11 @@ const SearchFilter: React.FC<SearchFilterProps> = ({
               mode="multiple"
               allowClear
               showSearch
-              className="value min-w-[200px]"
+              className={valueClass(allowShrink, 'value min-w-[200px]', WIDE_VALUE_FLEX)}
               value={Array.isArray(searchValue) ? searchValue : searchValue ? [searchValue] : []}
               onChange={stageSearchValue}
               onClear={() => stageSearchValue([])}
-              maxTagCount={2}
+              maxTagCount={allowShrink ? 'responsive' : 2}
               maxTagPlaceholder={(omittedValues) => `+${omittedValues.length}`}
               filterOption={(input, opt: any) => {
                 if (typeof opt?.children === 'string') {
@@ -291,7 +305,7 @@ const SearchFilter: React.FC<SearchFilterProps> = ({
           <Select
             allowClear
             showSearch
-            className="value w-[200px]"
+            className={valueClass(allowShrink, 'value w-[200px]', TEXT_VALUE_FLEX)}
             value={searchValue}
             onChange={stageSearchValue}
             onClear={() => stageSearchValue('')}
@@ -317,11 +331,11 @@ const SearchFilter: React.FC<SearchFilterProps> = ({
             mode="multiple"
             allowClear
             showSearch
-            className="value min-w-[260px]"
+            className={valueClass(allowShrink, 'value min-w-[260px]', TAG_VALUE_FLEX)}
             value={Array.isArray(searchValue) ? searchValue : searchValue ? [searchValue] : []}
             onChange={stageSearchValue}
             onClear={() => stageSearchValue([])}
-            maxTagCount={2}
+            maxTagCount={allowShrink ? 'responsive' : 2}
             maxTagPlaceholder={(omittedValues) => `+${omittedValues.length}`}
             options={getTagOptions(selectedAttr)}
           />
@@ -330,7 +344,7 @@ const SearchFilter: React.FC<SearchFilterProps> = ({
         return (
           <Select
             allowClear
-            className="value w-[200px]"
+            className={valueClass(allowShrink, 'value w-[200px]', TEXT_VALUE_FLEX)}
             value={searchValue}
             onChange={stageSearchValue}
             onClear={() => stageSearchValue('')}
@@ -348,7 +362,7 @@ const SearchFilter: React.FC<SearchFilterProps> = ({
       case 'organization':
         return (
           <GroupTreeSelector
-            style={{ width: 200 }}
+            style={allowShrink ? { width: 200, minWidth: 140, maxWidth: 200, flex: '0 1 200px' } : { width: 200 }}
             value={searchValue}
             onChange={stageSearchValue}
           />
@@ -375,7 +389,7 @@ const SearchFilter: React.FC<SearchFilterProps> = ({
         return (
           <RangePicker
             allowClear
-            className="w-[320px]"
+            className={valueClass(allowShrink, 'w-[320px]', TIME_VALUE_FLEX)}
             showTime={{ format: 'HH:mm' }}
             format="YYYY-MM-DD HH:mm"
             value={getTimeValue() as any}
@@ -387,7 +401,7 @@ const SearchFilter: React.FC<SearchFilterProps> = ({
       case 'int':
         return (
           <InputNumber
-            className="value w-[200px]"
+            className={valueClass(allowShrink, 'value w-[200px]', TEXT_VALUE_FLEX)}
             value={searchValue}
             onChange={(val) => {
               setSearchValue(val);
@@ -407,15 +421,13 @@ const SearchFilter: React.FC<SearchFilterProps> = ({
         return (
           <Input
             allowClear
-            className={
-              multiIp
-                ? allowShrink
-                  ? 'value w-[360px] min-w-[140px] max-w-full shrink'
-                  : 'value w-[360px]'
-                : 'value w-[200px] shrink-0'
-            }
+            className={valueClass(
+              allowShrink,
+              multiIp ? 'value w-[300px]' : 'value w-[200px] shrink-0',
+              multiIp && showToolbarExact ? MULTI_IP_VALUE_FLEX : WIDE_VALUE_FLEX,
+            )}
             value={searchValue}
-            placeholder={multiIp ? t('FilterBar.multiIpPlaceholder') : undefined}
+            placeholder={multiIp ? t('FilterBar.multiIpPlaceholder') : allowShrink ? t('FilterBar.keyword') : undefined}
             onChange={(e) => setSearchValue(e.target.value)}
             onPaste={(e) => {
               if (!multiIp) return;
@@ -444,11 +456,24 @@ const SearchFilter: React.FC<SearchFilterProps> = ({
     }
   };
 
+  const rootClassName = allowShrink
+    ? `${searchFilterStyle.searchFilter} flex min-w-0 shrink items-center gap-2 ${searchFilterStyle.toolbarSearch}`
+    : `${searchFilterStyle.searchFilter} flex shrink-0 items-center`;
+  const joinedClassName = allowShrink
+    ? 'flex min-w-0 shrink items-center'
+    : 'flex shrink-0 items-center';
+
   return (
-    <>
-      <div className={`${searchFilterStyle.searchFilter} flex shrink-0 items-center`}>
+    <div
+      data-toolbar-cluster={allowShrink ? 'true' : undefined}
+      className={rootClassName}
+    >
+      <div
+        data-toolbar-cluster={allowShrink ? 'true' : undefined}
+        className={joinedClassName}
+      >
         <Select
-          className={`${searchFilterStyle.attrList} w-[120px] shrink-0`}
+          className={`${searchFilterStyle.attrList} w-[120px] min-w-[120px] max-w-[120px] shrink-0`}
           value={searchAttr}
           popupMatchSelectWidth={false}
           onChange={onSearchAttrChange}
@@ -460,30 +485,40 @@ const SearchFilter: React.FC<SearchFilterProps> = ({
           ))}
         </Select>
         {renderSearchInput()}
-        {/* 搜索按钮 */}
         <Button
           type="primary"
+          aria-label={t('common.search')}
           icon={<SearchOutlined />}
           onClick={handleSearchClick}
-          className="ml-0 mr-2 shrink-0 rounded-l-none!"
-        ></Button>
-        {beforeExactSearch ? (
-          <span className="mr-2 shrink-0">{beforeExactSearch}</span>
-        ) : null}
-        {showExactSearch && searchAttr !== 'tag' && (
+          className={allowShrink ? 'shrink-0 rounded-l-none!' : 'ml-0 mr-2 shrink-0 rounded-l-none!'}
+        />
+      </div>
+      {showToolbarExact && (
+        <Checkbox
+          className="shrink-0"
+          aria-label={t('Model.isExactSearch')}
+          disabled={multipleIps}
+          checked={multipleIps || isExactSearch}
+          onChange={onExactSearchChange}
+        >
+          <span className="@max-[1280px]/asset-toolbar:hidden">{t('Model.isExactSearch')}</span>
+          <span className="hidden @max-[1280px]/asset-toolbar:inline">{t('Model.isExactSearch_abbreviation')}</span>
+        </Checkbox>
+      )}
+      {!allowShrink && showExactSearch && searchAttr !== 'tag' && (
+        <Tooltip trigger={['hover', 'focus']} title={isCompact ? t('Model.isExactSearch') : undefined}>
           <span className="shrink-0">
-            <Checkbox onChange={onExactSearchChange}>
+            <Checkbox checked={isExactSearch} onChange={onExactSearchChange}>
               {isCompact ? t('Model.isExactSearch_abbreviation') : t('Model.isExactSearch')}
             </Checkbox>
           </span>
-        )}
-
-      </div>
-    </>
+        </Tooltip>
+      )}
+    </div>
   );
 };
 
-export function SavedFiltersMenu({ modelId }: { modelId: string }) {
+export function useSavedFilterItems(modelId: string) {
   const { t } = useTranslation();
   const userConfigs = useAssetDataStore((state) => state.user_configs);
   const updateUserConfig = useAssetDataStore((state) => state.updateUserConfig);
@@ -532,12 +567,17 @@ export function SavedFiltersMenu({ modelId }: { modelId: string }) {
     }))
     : [{ key: 'empty', disabled: true, label: t('FilterBar.noSavedFilters', '暂无已收藏条件') }];
 
+  return items;
+}
+
+export function SavedFiltersMenu({ items }: { items: MenuProps['items'] }) {
+  const { t } = useTranslation();
   return (
-    <Dropdown menu={{ items }} trigger={['hover']}>
-      <Tooltip title={t('FilterBar.savedFilters')}>
+    <Dropdown menu={{ items }} trigger={['hover', 'click']}>
+      <Tooltip title={t('FilterBar.savedFilters')} trigger={['hover', 'focus']}>
         <Button
           type="text"
-          className="shrink-0"
+          className="size-7! shrink-0 hover:bg-[var(--color-fill-1)]!"
           aria-label={t('FilterBar.savedFilters')}
           icon={<StarFilled className={searchFilterStyle.starIcon} />}
         />

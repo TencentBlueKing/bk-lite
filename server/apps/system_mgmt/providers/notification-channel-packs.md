@@ -164,9 +164,13 @@ PROVIDER_MANIFEST = ProviderManifest.model_validate(
 
 对方接受一段已经写好的标题和正文。Webhook、机器人和自建邮件网关属于这类：上游先把通知渲染成文字，包负责送出。配置页只有地址、密钥这类连接字段，没有参数表。
 
-一次发送只调用一次 `send`，参数是解密后的配置、标题和正文。包收不到接收人，也收不到电话；收件地址写在渠道配置里，例如 Webhook 地址。调用方即使带了 `template_params`，包也看不到。标题或正文不是字符串，或者正文是空白时，平台不调用包。
+一次发送只调用一次 `send`。参数是解密后的配置、标题、正文，以及本次查到的接收人名单。调用方即使带了 `template_params`，包也看不到。标题或正文不是字符串，或者正文是空白时，平台不调用包。
 
-页面上的测试发送会忽略请求里填写的标题和正文，改用一段固定英文，用来确认地址和密钥是否可用。
+接收人名单按用户 ID 或用户名解析。只放入查到的用户，顺序与调用方传入的一致。对不上的标识不出现。一个都没查到时传入空列表，仍然调用包。用户 ID 和用户名混在同一份列表里时不查库，传入空列表。禁用用户、空邮箱、空电话仍在名单里。
+
+每一项是字典，字段只有 `id`、`username`、`display_name`、`email`、`phone`。包可以忽略这份名单，把消息发到渠道配置里的地址。要按用户投递时，包自己读取这些字段。名单为空却必须有收件人时，包返回 `rejected` 并写明原因。
+
+页面上的测试发送会忽略请求里填写的标题和正文，改用一段固定英文。接收人名单放当前登录用户。这个用户查不到时传入空列表，仍然调用包。
 
 ## 4. `send`
 
@@ -189,7 +193,11 @@ class AcmeSmsSendAdapter:
 ```python
 class AcmeHookSendAdapter:
     @classmethod
-    def send(cls, config, title, content):
+    def send(cls, config, title, content, receivers):
+        # config: 解密后的实例字段，不含 parameters
+        # title, content: 平台已经生成的标题和正文
+        # receivers: 查到的用户列表。每项含 id、username、display_name、email、phone
+        # 可以忽略 receivers，只使用 config 里的地址
         return {"status": "accepted", "request_id": "req-1", "reason": ""}
 ```
 
@@ -238,9 +246,9 @@ templates:
 
 渠道首页用包的 `name` 作为卡片名，表单渲染实例字段。模板类再显示参数表：具名模式显示参数名，顺序模式显示槽位，每行有测试值。正文类不显示参数表。
 
-页面测试发送忽略请求里的标题和正文。正文类使用固定英文：标题是 `[{渠道名}] Test Message`，正文是 `This is a test message from channel '{渠道名}'. Receiver: {接收人}`。模板类用渠道上已保存的 `test_value` 组装 `template_params`；没有登记变量时，具名模式传空对象，顺序模式传空数组。正式发送不看这次测试的结果。
+页面测试发送忽略请求里的标题和正文。正文类使用固定英文：标题是 `[{渠道名}] Test Message`，正文是 `This is a test message from channel '{渠道名}'. Receiver: {接收人}`。接收人名单放当前登录用户，查不到时为空列表。模板类用渠道上已保存的 `test_value` 组装 `template_params`；没有登记变量时，具名模式传空对象，顺序模式传空数组。正式发送不看这次测试的结果。
 
-告警模板和流程通知的渠道类别仍是各自写死的列表，上传新包不会自动出现在那些列表里。
+正文类包使用告警模板的「其他正文渠道」，也可以为这个包的 key 单独写一份纯文本。模板类包在告警模板里配置变量表，变量名和槽位以渠道实例上的声明为准。流程通知仍使用自己的渠道名单，上传新包不会自动出现在流程通知里。
 
 ## 7. 安全和日志
 

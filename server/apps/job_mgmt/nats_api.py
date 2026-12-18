@@ -801,6 +801,8 @@ def _run_openapi_source_file_distribute(
     method="POST",
     schema=FileDistributeRequestSerializer,
     inject="team_list_with_user",
+    permission="file_dist-Add",
+    permission_app="job",
     summary=(
         "提交文件分发作业。已上传文件只传 file_keys；从源主机拉取不要传 file_keys，"
         "节点管理传 source_node_ids，目标管理传 source_target_ids，并传 source_file_path。"

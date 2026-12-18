@@ -9,8 +9,10 @@ from apps.node_mgmt.constants.collector import CollectorConstants
 from apps.node_mgmt.constants.language import LanguageConstants
 from apps.node_mgmt.filters.collector import CollectorFilter
 from apps.node_mgmt.models.sidecar import Collector
+from apps.node_mgmt.operation_log import log_node, succeeded
 from apps.node_mgmt.serializers.collector import CollectorSerializer
 from apps.node_mgmt.utils.architecture import display_cpu_architecture
+from apps.system_mgmt.models.operation_log import OperationLog
 
 
 class CollectorViewSet(ModelViewSet):
@@ -18,6 +20,7 @@ class CollectorViewSet(ModelViewSet):
     serializer_class = CollectorSerializer
     filterset_class = CollectorFilter
 
+    @HasPermission("collector_list-View")
     def list(self, request, *args, **kwargs):
         queryset = self.filter_queryset(self.get_queryset())
         serializer = self.get_serializer(queryset, many=True)
@@ -36,6 +39,7 @@ class CollectorViewSet(ModelViewSet):
 
         return Response(results)
 
+    @HasPermission("collector_list-View")
     def retrieve(self, request, *args, **kwargs):
         response = super().retrieve(request, *args, **kwargs)
         lan = LanguageLoader(app=LanguageConstants.APP, default_lang=request.user.locale)
@@ -75,16 +79,45 @@ class CollectorViewSet(ModelViewSet):
         self._invalidate_collectors_etag()
 
         headers = self.get_success_headers(serializer.data)
+        _log_collector(request, OperationLog.ACTION_CREATE, "新增采集器", serializer.data)
         return Response(serializer.data, status=status.HTTP_201_CREATED, headers=headers)
 
     @HasPermission("collector_list-Edit")
     def update(self, request, *args, **kwargs):
         response = super().update(request, *args, **kwargs)
         self._invalidate_collectors_etag()
+        if succeeded(response):
+            _log_collector(request, OperationLog.ACTION_UPDATE, "编辑采集器", getattr(response, "data", None))
         return response
 
     @HasPermission("collector_list-Delete")
     def destroy(self, request, *args, **kwargs):
+        instance = self.get_object()
+        collector_id = instance.id
+        collector_name = instance.name
         response = super().destroy(request, *args, **kwargs)
         self._invalidate_collectors_etag()
+        if succeeded(response):
+            log_node(
+                request,
+                OperationLog.ACTION_DELETE,
+                "删除采集器",
+                target_type="collector",
+                target_id=collector_id,
+                target_name=collector_name,
+                detail={"id": collector_id},
+            )
         return response
+
+
+def _log_collector(request, action_type, summary, payload):
+    data = payload if isinstance(payload, dict) else {}
+    log_node(
+        request,
+        action_type,
+        summary,
+        target_type="collector",
+        target_id=data.get("id") or "",
+        target_name=data.get("name") or "",
+        detail={"id": data.get("id")},
+    )

@@ -1043,6 +1043,11 @@ class Sidecar:
         if configuration_data.get("env_config"):
             variables.update(configuration_data["env_config"])
         variables.update(child_render_variables)
+        # 子配置里的网卡是用户原样输入；真正下发值只在这里按节点系统决定一次。
+        variables["PACKETBEAT_DEVICE"] = Sidecar.resolve_packetbeat_device(
+            variables.get("PACKETBEAT_DEVICE"),
+            node.operating_system,
+        )
 
         # 渲染配置模板
         configuration_data["template"] = Sidecar.render_template(
@@ -1133,6 +1138,35 @@ class Sidecar:
         )
 
     @staticmethod
+    def default_packetbeat_device(operating_system: str) -> str:
+        """Windows 默认按默认路由选网卡。
+
+        写死索引 0 会落到 WAN Miniport，link type 是 Raw，Packetbeat 8.15 直接退出；
+        默认路由指向的是实际上外网的 Ethernet/Wi-Fi，换网卡、换插口也仍然成立。
+        """
+        return "default_route" if operating_system == "windows" else "any"
+
+    @staticmethod
+    def resolve_packetbeat_device(device, operating_system) -> str:
+        """按节点系统决定 Packetbeat 实际监听的网卡。
+
+        Windows 不接受 any，空值和 any 都会让采集器启动退出，所以回到默认路由所在网卡。
+        其他系统多个网卡折叠成 any，才能采到全部网卡。
+        """
+        normalized_os = str(operating_system or "").strip().lower()
+        is_windows = normalized_os == NodeConstants.WINDOWS_OS
+        raw_device = "" if device is None else str(device)
+        devices = [item.strip() for item in raw_device.split(",") if item.strip()]
+        if is_windows:
+            devices = [item for item in devices if item.lower() != "any"]
+            if devices:
+                return devices[0]
+            return Sidecar.default_packetbeat_device(normalized_os)
+        if len(devices) == 1:
+            return devices[0]
+        return "any" if devices else Sidecar.default_packetbeat_device(normalized_os)
+
+    @staticmethod
     def get_variables(node_obj):
         """获取变量"""
         variables = Sidecar.get_cloud_region_envconfig(node_obj)
@@ -1144,7 +1178,7 @@ class Sidecar:
             "node__ip_filter": node_obj.ip.replace(".", "-").replace("*", "-").replace("*", ">"),
             "node__operating_system": node_obj.operating_system,
             "node__collector_configuration_directory": node_obj.collector_configuration_directory,
-            "PACKETBEAT_DEVICE": "0" if node_obj.operating_system == "windows" else "any",
+            "PACKETBEAT_DEVICE": Sidecar.default_packetbeat_device(node_obj.operating_system),
         }
         variables.update(node_dict)
         return variables
