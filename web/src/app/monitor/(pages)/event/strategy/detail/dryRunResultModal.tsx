@@ -262,7 +262,10 @@ const DryRunResultModal = ({
           {
             title: t('monitor.events.dryRunReason', '原因'),
             key: 'reason',
-            ellipsis: true,
+            width: 240,
+            onCell: () => ({
+              className: 'h-auto whitespace-normal break-words',
+            }),
             render: (_value: unknown, record: DryRunItem) =>
               resolveDryRunReason(record) || '—',
           } satisfies ColumnsType<DryRunItem>[number],
@@ -311,7 +314,7 @@ const DryRunResultModal = ({
       open={open}
       onCancel={onClose}
       footer={null}
-      width={960}
+      width={1100}
     >
       {data?.truncated || (data?.warnings || []).length ? (
         <Alert
