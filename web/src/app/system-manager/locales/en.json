@@ -268,6 +268,7 @@
         "permissionSourceFrom": "From: {roles}",
         "menuAppMissing": "No application",
         "unspecifiedRule": "No rule specified",
+        "unspecifiedRuleDefaultAll": "No rule specified. All data by default.",
         "pickExistingRule": "Select rule",
         "addRule": "Add rule",
         "searchRule": "Search rules",

@@ -51,9 +51,9 @@ export function orgKindOf(syncSource: number | null | undefined, isVirtual?: boo
 }
 
 const ORG_KIND_COLOR: Record<OrgKind, string> = {
-  normal: 'bg-[var(--color-fill-2)] text-[var(--color-text-2)]',
-  virtual: 'bg-[var(--color-count-bg)] text-[var(--color-count)]',
-  synced: 'bg-[color-mix(in_srgb,var(--color-warning)_18%,var(--color-bg))] text-[var(--color-warning)]',
+  normal: 'bg-[var(--color-fill-4)] text-[var(--color-text-2)]',
+  virtual: 'bg-[var(--color-category-virtual-bg)] text-[var(--color-category-virtual)]',
+  synced: 'bg-[var(--color-primary-bg-active)] text-[var(--color-primary)]',
 };
 
 export function orgKindChipClass(kind: OrgKind, size: 'compact' | 'field' = 'compact'): string {

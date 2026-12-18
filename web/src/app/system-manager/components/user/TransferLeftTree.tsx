@@ -1,6 +1,6 @@
 import React from 'react';
 import { Tree, Input, Checkbox } from 'antd';
-import { SearchOutlined } from '@ant-design/icons';
+import { CaretDownFilled, SearchOutlined } from '@ant-design/icons';
 import type { DataNode as TreeDataNode } from 'antd/lib/tree';
 import {
   isFullySelected,
@@ -270,6 +270,8 @@ const TransferLeftTree: React.FC<TransferLeftTreeProps> = ({
                   blockNode
                   virtual
                   height={resolvedTreeHeight}
+                  showLine={mode === 'group' ? { showLeafIcon: false } : undefined}
+                  switcherIcon={mode === 'group' ? <CaretDownFilled className="!text-[12px] text-[var(--color-text-3)]" /> : undefined}
                   checkable={mode === 'group'}
                   selectable={false}
                   checkStrictly={mode === 'group'}
@@ -290,6 +292,8 @@ const TransferLeftTree: React.FC<TransferLeftTreeProps> = ({
             blockNode
             virtual
             height={resolvedTreeHeight}
+            showLine={mode === 'group' ? { showLeafIcon: false } : undefined}
+            switcherIcon={mode === 'group' ? <CaretDownFilled className="!text-[12px] text-[var(--color-text-3)]" /> : undefined}
             checkable={mode === 'group'}
             selectable={false}
             checkStrictly={mode === 'group'}

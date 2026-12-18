@@ -507,7 +507,7 @@ const UserModal = forwardRef<ModalRef, ModalProps>(({ onSuccess, treeData }, ref
                                 <CompactEmptyState description={t('system.user.form.noJoinedOrganizations')} />
                               </div>
                             ) : (
-                              <div className="flex flex-col px-1 pb-1 pt-3">
+                              <div className="flex flex-col gap-2 px-3 py-3">
                                 {selectedOrgNodes.map((org) => {
                                   const path = groupPath(filteredTreeData, org.key) || org.title;
                                   const orgKind = orgKindOf(org.syncSource, org.isVirtual);
@@ -517,7 +517,7 @@ const UserModal = forwardRef<ModalRef, ModalProps>(({ onSuccess, treeData }, ref
                                       ? t('system.user.detail.virtualGroup')
                                       : t('system.user.detail.normalGroup');
                                   return (
-                                    <div key={String(org.key)} className="flex h-8 min-w-0 items-center gap-2 px-2">
+                                    <div key={String(org.key)} className="flex min-h-8 min-w-0 items-center gap-2 rounded-md bg-[var(--color-fill-1)] px-2.5 py-1.5">
                                       <div className="flex min-w-0 flex-1 items-center gap-1.5">
                                         <span title={path} className="min-w-0 truncate text-sm leading-5 text-[var(--color-text-1)]">
                                           {path}

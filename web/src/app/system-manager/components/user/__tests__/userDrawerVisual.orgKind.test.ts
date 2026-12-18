@@ -12,9 +12,11 @@ describe('org kind chips', () => {
     const synced = orgKindChipClass('synced');
     expect(normal).not.toBe(virtual);
     expect(virtual).not.toBe(synced);
-    expect(normal).toContain('--color-fill-2');
-    expect(virtual).toContain('--color-count');
-    expect(virtual).not.toContain('--color-primary');
-    expect(synced).toContain('--color-warning');
+    expect(normal).toContain('--color-fill-4');
+    expect(normal).toContain('--color-text-2');
+    expect(virtual).toContain('--color-category-virtual');
+    expect(virtual).not.toContain('--color-count');
+    expect(synced).toContain('--color-primary');
+    expect(synced).not.toContain('--color-warning');
   });
 });

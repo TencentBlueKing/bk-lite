@@ -268,6 +268,7 @@
         "permissionSourceFrom": "来自：{roles}",
         "menuAppMissing": "未归入应用",
         "unspecifiedRule": "未指定规则",
+        "unspecifiedRuleDefaultAll": "未指定规则，默认全部数据",
         "pickExistingRule": "选择规则",
         "addRule": "添加规则",
         "searchRule": "搜索规则",
