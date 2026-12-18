@@ -161,31 +161,38 @@ def _require_ip(ip_text):
         raise _column(COL_IP, "IP 地址不合法") from exc
 
 
-def _one_organization(org_name, organizations, writable_org_ids):
+def _one_organization(org_name, organizations):
     matched = organizations.get(org_name) or []
     if not matched:
         raise _column(COL_ORG, f"找不到组织「{org_name}」")
     distinct = list(dict.fromkeys(matched))
     if len(distinct) != 1:
         raise _column(COL_ORG, "组织名称不唯一")
-    org_id = distinct[0]
-    if writable_org_ids is not None and org_id not in writable_org_ids:
-        raise _column(COL_ORG, f"无权使用组织「{org_name}」")
-    return org_id
+    return distinct[0]
 
 
-def _require_organizations(raw_orgs, organizations, writable_org_ids):
+def _require_organizations(raw_orgs, organizations):
     if "，" in raw_orgs:
         raise _column(COL_ORG, "所属组织请使用英文逗号分隔")
     org_names = [part.strip() for part in raw_orgs.split(",")] if raw_orgs else []
     if not org_names or any(not part for part in org_names):
         raise _column(COL_ORG, "所属组织必填")
     org_ids = []
+    kept_names = []
     for org_name in org_names:
-        org_id = _one_organization(org_name, organizations, writable_org_ids)
+        org_id = _one_organization(org_name, organizations)
         if org_id not in org_ids:
             org_ids.append(org_id)
-    return org_ids
+            kept_names.append(org_name)
+    return org_ids, kept_names
+
+
+def _assert_writable_orgs(org_ids, org_names, writable_org_ids):
+    if writable_org_ids is None:
+        return
+    for org_id, org_name in zip(org_ids, org_names):
+        if org_id not in writable_org_ids:
+            raise _column(COL_ORG, f"无权使用组织「{org_name}」")
 
 
 def _require_region_name(cloud_region_name):
@@ -233,7 +240,7 @@ def _require_username(username):
         raise _column(COL_USER, "用户名最长 64 个字符")
 
 
-def _resolve_row(values, *, organizations, writable_org_ids):
+def _resolve_row(values, *, organizations):
     (
         raw_id,
         name,
@@ -251,7 +258,7 @@ def _resolve_row(values, *, organizations, writable_org_ids):
     os_type = _require_os(raw_os)
     _require_region_name(cloud_region_name)
     _require_ip(ip_text)
-    org_ids = _require_organizations(raw_orgs, organizations, writable_org_ids)
+    org_ids, org_names = _require_organizations(raw_orgs, organizations)
     scheme = _require_scheme(os_type, raw_scheme)
     port = _require_port(raw_port)
     _require_username(username)
@@ -263,6 +270,7 @@ def _resolve_row(values, *, organizations, writable_org_ids):
         "os_type": os_type,
         "cloud_region_name": cloud_region_name,
         "org_ids": org_ids,
+        "org_names": org_names,
         "scheme": scheme,
         "port": port,
         "username": username,
@@ -340,19 +348,33 @@ def _create_target(parsed, user):
     return target
 
 
-def _update_target(parsed, user, assert_can_update):
-    matches = _targets_for_id(parsed["id"])
-    if len(matches) > 1:
-        raise _column(COL_ID, "匹配到多个目标")
-    if not matches:
-        raise _column(COL_ID, "找不到目标编号")
-    assert_can_update(matches[0])
+def _matches_by_name_or_ip(parsed):
+    """同一组织下的名称，或任意相同 IP，都指向已有目标。"""
+    found = {}
+    org_ids = set(parsed["org_ids"])
+    for target in PatchTarget.objects.filter(name=parsed["name"]):
+        if org_ids.intersection(_team_ids(target.team)):
+            found[target.pk] = target
+    for target in PatchTarget.objects.filter(ip=parsed["ip"]):
+        found[target.pk] = target
+    return list(found.values())
+
+
+def _update_target(parsed, user, assert_can_update, matched=None):
+    if matched is None:
+        matches = _targets_for_id(parsed["id"])
+        if not matches:
+            raise _column(COL_ID, "找不到目标编号")
+        matched = matches[0]
+    assert_can_update(matched)
     with transaction.atomic():
         try:
-            locked = PatchTarget.objects.select_for_update().get(pk=parsed["id"])
+            locked = PatchTarget.objects.select_for_update().get(pk=matched.pk)
         except PatchTarget.DoesNotExist as exc:
             raise TargetImportRowError("目标已变更，请刷新后重试") from exc
         if locked.source_type == PatchTargetSource.NODE_MGMT:
+            if parsed["id"] is None:
+                raise TargetImportRowError(NODE_IMPORT_LOCKED)
             raise _column(COL_ID, NODE_IMPORT_LOCKED)
         _ensure_unique_name(parsed["name"], parsed["org_ids"], exclude_id=locked.id)
         reset_connectivity = _connection_changed(locked, parsed)
@@ -373,8 +395,13 @@ def _region_id(name, regions):
     return matched[0]
 
 
+def _empty_import(failed):
+    logger.info("event=patch_target_import created=%s updated=%s failed=%s", 0, 0, len(failed))
+    return {"created": [], "updated": [], "failed": failed}
+
+
 def import_target_workbook(upload, request, *, can_add: bool, can_edit: bool, assert_can_update):
-    """导入一个 xlsx。文件级错误抛 TargetImportFileError；行级错误写入 failed。"""
+    """导入一个 xlsx。格式或取值有错时整批不写入。权限和节点来源按行失败。"""
     if upload is None:
         raise TargetImportFileError("请上传 xlsx 文件")
     filename = str(getattr(upload, "name", "") or "")
@@ -397,7 +424,7 @@ def import_target_workbook(upload, request, *, can_add: bool, can_edit: bool, as
     allow_add = can_add and _can(user, "patch_target-Add")
     allow_edit = can_edit and _can(user, "patch_target-Edit")
 
-    created, updated, failed = [], [], []
+    validated, failed = [], []
     seen_ids = set()
     for row_number, values in rows:
         try:
@@ -409,13 +436,40 @@ def import_target_workbook(upload, request, *, can_add: bool, can_edit: bool, as
                 if target_number in seen_ids:
                     raise _column(COL_ID, "表格内目标编号重复")
                 seen_ids.add(target_number)
-            parsed = _resolve_row(values, organizations=organizations, writable_org_ids=writable_org_ids)
+            parsed = _resolve_row(values, organizations=organizations)
             parsed["cloud_region_id"] = _region_id(parsed["cloud_region_name"], regions)
+            validated.append((row_number, values, parsed))
+        except TargetImportRowError as exc:
+            failed.append({"row": row_number, "reason": str(exc), "values": values})
+        except Exception as exc:
+            logger.error(
+                "event=patch_target_import_row_failed row=%s failed_stage=validate error_type=%s",
+                row_number,
+                type(exc).__name__,
+                exc_info=safe_exception_info(exc),
+            )
+            failed.append({"row": row_number, "reason": "导入失败", "values": values})
+    if failed:
+        return _empty_import(failed)
+
+    created, updated = [], []
+    for row_number, values, parsed in validated:
+        try:
+            _assert_writable_orgs(parsed["org_ids"], parsed["org_names"], writable_org_ids)
             if parsed["id"] is None:
-                if not allow_add:
-                    raise TargetImportRowError("无权新增目标")
-                target = _create_target(parsed, user)
-                created.append({"row": row_number, "id": target.id, "name": target.name})
+                matches = _matches_by_name_or_ip(parsed)
+                if len(matches) > 1:
+                    raise TargetImportRowError("名称和 IP 匹配到多个不同目标")
+                if matches:
+                    if not allow_edit:
+                        raise TargetImportRowError("无权修改该目标")
+                    target = _update_target(parsed, user, assert_can_update, matched=matches[0])
+                    updated.append({"row": row_number, "id": target.id, "name": target.name})
+                else:
+                    if not allow_add:
+                        raise TargetImportRowError("无权新增目标")
+                    target = _create_target(parsed, user)
+                    created.append({"row": row_number, "id": target.id, "name": target.name})
             else:
                 if not allow_edit:
                     raise TargetImportRowError("无权修改该目标")

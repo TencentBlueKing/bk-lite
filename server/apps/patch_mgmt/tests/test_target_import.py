@@ -11,7 +11,7 @@ from openpyxl import Workbook, load_workbook
 from apps.node_mgmt.models import CloudRegion
 from apps.patch_mgmt.constants import ConnectivityStatus, PatchTargetSource
 from apps.patch_mgmt.models import PatchTarget
-from apps.patch_mgmt.services.target_import import NODE_IMPORT_LOCKED, _targets_for_id
+from apps.patch_mgmt.services.target_import import NODE_IMPORT_LOCKED
 from apps.patch_mgmt.services.target_import_excel import (
     FAILURE_REASON_HEADER,
     TARGET_HEADERS,
@@ -125,7 +125,7 @@ class TestPatchTargetImport:
         existing.refresh_from_db()
         assert (existing.name, existing.ip, existing.ssh_password, existing.updated_at) == before
 
-    def test_create_update_unknown_duplicate_and_same_ip_is_not_the_key(self, su_client):
+    def test_blank_id_updates_same_name_or_ip_without_duplicating(self, su_client):
         region = _prepare()
         existing = PatchTarget.objects.create(
             name="web-01",
@@ -140,59 +140,63 @@ class TestPatchTargetImport:
         response = _post(
             su_client,
             [
-                _line(name="web-01", ip="10.0.0.8"),
-                _line(name="web-02", ip="10.0.0.8"),
-                _line(target_id=existing.id, name="renamed", ip="10.0.0.9", username="ops"),
+                _line(name="web-01", ip="10.0.0.11", username="ops"),
+                _line(name="web-02", ip="10.0.0.11"),
+                _line(name="fresh", ip="10.0.0.10"),
                 _line(target_id=999999, name="missing", ip="10.0.0.7"),
-                _line(target_id=existing.id, name="again", ip="10.0.0.6"),
             ],
         )
         assert response.status_code == 200
-        assert [item["name"] for item in response.data["created"]] == ["web-02"]
-        assert response.data["updated"][0]["id"] == existing.id
-        assert response.data["updated"][0]["name"] == "renamed"
-        reasons = _reasons(response)
-        assert reasons[2] == "「目标名称」同组织下已存在同名目标"
-        assert reasons[5] == "「目标编号」找不到目标编号"
-        assert reasons[6] == "「目标编号」表格内目标编号重复"
+        assert [item["name"] for item in response.data["created"]] == ["fresh"]
+        assert [item["id"] for item in response.data["updated"]] == [existing.id, existing.id]
+        assert _reasons(response)[5] == "「目标编号」找不到目标编号"
         assert not PatchTarget.objects.filter(name="missing").exists()
-        created = PatchTarget.objects.get(name="web-02")
-        assert created.ip == "10.0.0.8"
-        assert created.ssh_password == ""
-        assert created.source_type == PatchTargetSource.MANUAL
-        assert created.node_id == ""
+        assert PatchTarget.objects.filter(ip="10.0.0.11").count() == 1
+        existing.refresh_from_db()
+        assert existing.name == "web-02"
+        assert existing.ip == "10.0.0.11"
+        assert existing.ssh_user == "root"
+        assert existing.ssh_password == "keep-secret"
+        assert existing.connectivity_status == ConnectivityStatus.UNKNOWN
+        renamed = _post(su_client, [_line(target_id=existing.id, name="renamed", ip="10.0.0.9")])
+        assert renamed.data["updated"][0]["id"] == existing.id
         existing.refresh_from_db()
         assert existing.name == "renamed"
         assert existing.ip == "10.0.0.9"
-        assert existing.ssh_user == "ops"
-        assert existing.ssh_password == "keep-secret"
-        assert existing.connectivity_status == ConnectivityStatus.UNKNOWN
-        assert PatchTarget.objects.filter(name="web-01").count() == 0
 
-    def test_multiple_target_matches_fail_only_that_row(self, su_client, monkeypatch):
-        _prepare()
-        first = PatchTarget(name="one")
-        second = PatchTarget(name="two")
-
-        def many(target_id):
-            if target_id == 42:
-                return [first, second]
-            return _targets_for_id(target_id)
-
-        monkeypatch.setattr("apps.patch_mgmt.services.target_import._targets_for_id", many)
+    def test_duplicate_target_id_writes_nothing(self, su_client):
+        region = _prepare()
+        existing = PatchTarget.objects.create(name="web-01", ip="10.0.0.8", team=[1], cloud_region_id=region.id, ssh_password="keep")
         response = _post(
             su_client,
             [
-                _line(name="created", ip="10.1.0.1"),
-                _line(target_id=42, name="ambiguous", ip="10.1.0.2"),
+                _line(target_id=existing.id, name="first", ip="10.0.0.8"),
+                _line(name="fresh", ip="10.0.0.10"),
+                _line(target_id=existing.id, name="again", ip="10.0.0.6"),
             ],
         )
+        assert response.data["created"] == []
+        assert response.data["updated"] == []
+        assert _reasons(response)[4] == "「目标编号」表格内目标编号重复"
+        existing.refresh_from_db()
+        assert existing.name == "web-01"
+        assert not PatchTarget.objects.filter(name="fresh").exists()
+
+    def test_name_and_ip_matching_different_targets_does_not_create(self, su_client):
+        region = _prepare()
+        alpha = PatchTarget.objects.create(name="alpha", ip="10.1.0.1", team=[1], cloud_region_id=region.id)
+        beta = PatchTarget.objects.create(name="beta", ip="10.1.0.2", team=[1], cloud_region_id=region.id)
+        response = _post(su_client, [_line(name="created", ip="10.1.0.9"), _line(name="alpha", ip="10.1.0.2")])
         assert response.status_code == 200
         assert response.data["created"][0]["name"] == "created"
-        assert _reasons(response)[3] == "「目标编号」匹配到多个目标"
-        assert not PatchTarget.objects.filter(name="ambiguous").exists()
+        assert _reasons(response)[3] == "名称和 IP 匹配到多个不同目标"
+        alpha.refresh_from_db()
+        beta.refresh_from_db()
+        assert alpha.ip == "10.1.0.1"
+        assert beta.name == "beta"
+        assert not PatchTarget.objects.filter(name="alpha", ip="10.1.0.2").exists()
 
-    def test_validation_locates_row_and_column_while_other_rows_succeed(self, su_client):
+    def test_validation_error_writes_nothing_and_names_the_column(self, su_client):
         _prepare()
         response = _post(
             su_client,
@@ -221,7 +225,11 @@ class TestPatchTargetImport:
         assert reasons[8] == "「协议」Windows 目标必须填写协议"
         assert reasons[9] == "「用户名」用户名必填"
         assert reasons[10] == "「端口」端口必须是 1 到 65535 的整数"
-        created = {item["name"]: item["id"] for item in response.data["created"]}
+        assert response.data["created"] == []
+        assert response.data["updated"] == []
+        assert not PatchTarget.objects.filter(name__in=["good-linux", "good-windows", "bad-ip", "bad-os"]).exists()
+        accepted = _post(su_client, [_line(name="good-linux", ip="10.2.0.10"), _windows(name="good-windows", ip="10.2.0.11")])
+        created = {item["name"]: item["id"] for item in accepted.data["created"]}
         assert set(created) == {"good-linux", "good-windows"}
         linux = PatchTarget.objects.get(id=created["good-linux"])
         assert linux.os_type == "linux"
@@ -237,9 +245,8 @@ class TestPatchTargetImport:
         assert windows.winrm_user == "Administrator"
         assert windows.winrm_password == ""
         assert windows.ssh_user == ""
-        assert not PatchTarget.objects.filter(name__in=["bad-ip", "bad-os", "linux-scheme", "win-type"]).exists()
 
-    def test_missing_region_and_org_do_not_block_other_rows(self, su_client):
+    def test_missing_region_or_org_writes_nothing(self, su_client):
         _prepare()
         Group.objects.create(name="运维组", parent_id=99)
         Group.objects.create(name="平台组", parent_id=0)
@@ -258,8 +265,9 @@ class TestPatchTargetImport:
         assert reasons[4] == "「所属组织」所属组织必填"
         Group.objects.filter(name="运维组", parent_id=99).delete()
         response = _post(su_client, [_line(name="ok", ip="10.3.1.1"), _line(name="bad", ip="10.3.1.2", region="没有区域")])
-        assert [item["name"] for item in response.data["created"]] == ["ok"]
+        assert response.data["created"] == []
         assert _reasons(response)[3] == "「云区域」云区域对不上"
+        assert not PatchTarget.objects.filter(name="ok").exists()
 
     def test_permission_rows_fail_without_blocking_allowed_rows(self, api_client, authenticated_user, monkeypatch):
         region = _prepare()
@@ -349,6 +357,7 @@ class TestPatchTargetImport:
             su_client,
             [
                 _line(name="manual-ok", ip="10.8.0.2"),
+                _line(name="copy-node", ip="10.8.0.1"),
                 _line(
                     target_id=node.id,
                     name="rewritten",
@@ -363,7 +372,10 @@ class TestPatchTargetImport:
         )
         assert [item["name"] for item in response.data["created"]] == ["manual-ok"]
         assert response.data["updated"] == []
-        assert _reasons(response)[3] == f"「目标编号」{NODE_IMPORT_LOCKED}"
+        reasons = _reasons(response)
+        assert reasons[3] == NODE_IMPORT_LOCKED
+        assert reasons[4] == f"「目标编号」{NODE_IMPORT_LOCKED}"
+        assert not PatchTarget.objects.filter(name="copy-node").exists()
         node.refresh_from_db()
         assert (
             node.name,
