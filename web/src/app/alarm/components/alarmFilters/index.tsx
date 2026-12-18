@@ -2,14 +2,12 @@ import React, { useEffect, useState } from 'react';
 import Collapse from '@/components/collapse';
 import alertStyle from './index.module.scss';
 import { Checkbox, Select, Space, Spin, Tooltip } from 'antd';
-import { ClearOutlined } from '@ant-design/icons';
 import { useTranslation } from '@/utils/i18n';
 import { FiltersConfig } from '@/app/alarm/types/alarms';
 import { useSourceApi } from '@/app/alarm/api/integration';
 import { AlertSourceOption } from '@/app/alarm/types/integration';
 import { useCommon } from '@/app/alarm/context/common';
 import { normalizeRuleTags } from '@/app/alarm/utils/multivalueRules';
-
 interface Props {
   filters: FiltersConfig;
   filterSource?: boolean;
@@ -68,6 +66,27 @@ const AlarmFilters: React.FC<Props> = ({
   const selectedPush = filters.push_source_ids.filter((item) => pushCatalogSet.has(item));
   const manualPush = filters.push_source_ids.filter((item) => !pushCatalogSet.has(item));
   const publishPush = (next: string[]) => onFilterChange(normalizeRuleTags(next).slice(0, 50), 'push_source_ids');
+  const hasApplied = (field: keyof FiltersConfig) => filters[field].length > 0;
+  const clearControl = (field: keyof FiltersConfig) => {
+    const visible = hasApplied(field);
+    return (
+      <button
+        type="button"
+        className={`${alertStyle.clearButton} ${visible ? '' : alertStyle.clearHidden}`}
+        aria-label={t('common.clear')}
+        aria-hidden={visible ? undefined : true}
+        tabIndex={visible ? 0 : -1}
+        onClick={(event) => {
+          event.stopPropagation();
+          if (!visible) return;
+          clearFilters(field);
+        }}
+      >
+        {t('common.clear')}
+      </button>
+    );
+  };
+
   const filterConfigs = [
     {
       field: 'level' as keyof FiltersConfig,
@@ -83,25 +102,15 @@ const AlarmFilters: React.FC<Props> = ({
 
   return (
     <div className={alertStyle.filters}>
-      <h3 className="font-[800] mb-[16px] text-[15px]">
+      <h3 className="mb-1 flex min-h-8 items-center text-[15px] font-semibold leading-none text-[var(--color-text-1)]">
         {t('alarms.filterItems')}
       </h3>
       <div className={alertStyle.container}>
         {filterConfigs.map(({ field, title, options }) => (
           <div key={field} className={alertStyle.item}>
             <Collapse
-              title={
-                <div className={alertStyle.header}>
-                  <span>{title}</span>
-                  <ClearOutlined
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      clearFilters(field);
-                    }}
-                    className={alertStyle.clearIcon}
-                  />
-                </div>
-              }
+              icon={clearControl(field)}
+              title={<span>{title}</span>}
             >
               <Checkbox.Group
                 className={alertStyle.group}
@@ -113,9 +122,9 @@ const AlarmFilters: React.FC<Props> = ({
                     <Checkbox key={value} value={value}>
                       {levelMap[value] && (
                         <span
-                          className={alertStyle.levelBar}
+                          className={alertStyle.levelMark}
                           style={{
-                            backgroundColor: `${levelMap[value]}`,
+                            backgroundColor: levelMap[value],
                           }}
                         ></span>
                       )}
@@ -129,18 +138,8 @@ const AlarmFilters: React.FC<Props> = ({
         ))}
         <div className={alertStyle.item}>
           <Collapse
-            title={
-              <div className={alertStyle.header}>
-                <span>{t('alarms.alertObject')}</span>
-                <ClearOutlined
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    clearFilters('resource_names');
-                  }}
-                  className={alertStyle.clearIcon}
-                />
-              </div>
-            }
+            icon={clearControl('resource_names')}
+            title={<span>{t('alarms.alertObject')}</span>}
           >
             <Select<string[]>
               className="w-full"
@@ -160,18 +159,8 @@ const AlarmFilters: React.FC<Props> = ({
         {filterSource && (
           <div className={alertStyle.item}>
             <Collapse
-              title={
-                <div className={alertStyle.header}>
-                  <span>{t('alarms.source')}</span>
-                  <ClearOutlined
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      clearFilters('alarm_source');
-                    }}
-                    className={alertStyle.clearIcon}
-                  />
-                </div>
-              }
+              icon={clearControl('alarm_source')}
+              title={<span>{t('alarms.source')}</span>}
             >
               <Spin size="small" spinning={loadingSources}>
                 <Checkbox.Group
@@ -193,18 +182,8 @@ const AlarmFilters: React.FC<Props> = ({
         )}
         <div className={alertStyle.item}>
           <Collapse
-            title={
-              <div className={alertStyle.header}>
-                <span>{t('alarmCommon.ruleFields.push_source_ids')}</span>
-                <ClearOutlined
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    clearFilters('push_source_ids');
-                  }}
-                  className={alertStyle.clearIcon}
-                />
-              </div>
-            }
+            icon={clearControl('push_source_ids')}
+            title={<span>{t('alarmCommon.ruleFields.push_source_ids')}</span>}
           >
             <Spin size="small" spinning={loadingPushCatalog}>
               <Checkbox.Group

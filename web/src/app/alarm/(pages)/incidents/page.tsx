@@ -1,15 +1,18 @@
 'use client';
 import './register-incidents-pilot';
 import React, { useState, useEffect } from 'react';
+import AlarmStatusText from '@/app/alarm/components/alarm-status-text';
+import EventLevelTag from '@/app/alarm/components/event-level-tag';
 import LevelIcon from '@/app/alarm/components/levelIcon';
 import AlarmFilters from '@/app/alarm/components/alarm-filters';
+import ResizableSidebar from '@/components/resizable-sidebar';
 import CustomTable from '@/components/custom-table';
 import alertStyle from './index.module.scss';
 import TimeSelector from '@/components/time-selector';
 import UserAvatar from '@/components/user-avatar';
 import type { ColumnsType } from 'antd/es/table';
 import { useIncidentsApi } from '@/app/alarm/api/incidents';
-import { Button, Tag } from 'antd';
+import { Button } from 'antd';
 import SearchActionBar from '@/components/search-action-bar';
 import { Pagination, TimeSelectorDefaultValue } from '@/app/alarm/types/types';
 import { IncidentTableDataItem } from '@/app/alarm/types/incidents';
@@ -76,12 +79,11 @@ const IncidentsPage: React.FC = () => {
           (item) => item.level_id === Number(level)
         );
         return (
-          <Tag color={levelMapIncident[level || '']}>
-            <div className="flex items-center">
-              <LevelIcon icon={target?.icon || ''} className="mr-1 w-4 h-4" />
-              {target?.level_display_name || '--'}
-            </div>
-          </Tag>
+          <EventLevelTag
+            color={levelMapIncident[level || '']}
+            label={target?.level_display_name || '--'}
+            icon={<LevelIcon icon={target?.icon || ''} className="h-3.5 w-3.5" />}
+          />
         );
       },
     },
@@ -122,7 +124,9 @@ const IncidentsPage: React.FC = () => {
       width: 120,
       onCell: (record) =>
         getIncidentDetailTriggerCellProps(record, 'status', onOpenDetail),
-      render: (val: string) => t(`alarms.${val}`),
+      render: (val: string) => (
+        <AlarmStatusText quiet status={val} label={val ? t(`alarms.${val}`) : '--'} />
+      ),
     },
     {
       title: t('alarms.duration'),
@@ -219,8 +223,15 @@ const IncidentsPage: React.FC = () => {
 
   return (
     <div className={alertStyle.container}>
-      <div className={alertStyle.filters}>
+      <ResizableSidebar
+        storageKey="alarm.filters.width"
+        collapseStorageKey="alarm.filters.collapsed"
+        defaultWidth={210}
+        minWidth={180}
+        maxWidth={420}
+      >
         <AlarmFilters
+          fill
           filterSource={false}
           stateOptions={stateOptions}
           levelOptions={toIncidentLevelFilterOptions(levelListIncident)}
@@ -228,7 +239,7 @@ const IncidentsPage: React.FC = () => {
           onFilterChange={onFilterChange}
           clearFilters={clearFilters}
         />
-      </div>
+      </ResizableSidebar>
       <div className={alertStyle.content}>
         <SearchActionBar
           searchProps={{

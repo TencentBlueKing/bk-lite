@@ -1,12 +1,14 @@
 import React from 'react';
-import { Tag } from 'antd';
 import { AlertOutlined } from '@ant-design/icons';
+import { levelTagColorVars } from '@/app/alarm/utils/levelTagColor';
+import styles from './index.module.scss';
 
 interface EventLevelTagProps {
   label: React.ReactNode;
-  color: string;
+  color?: string;
   withIcon?: boolean;
   icon?: React.ReactNode;
+  compact?: boolean;
 }
 
 const EventLevelTag: React.FC<EventLevelTagProps> = ({
@@ -14,11 +16,22 @@ const EventLevelTag: React.FC<EventLevelTagProps> = ({
   color,
   withIcon = true,
   icon,
+  compact = false,
 }) => {
+  const palette = levelTagColorVars(color);
+  const mark = icon ?? (withIcon ? <AlertOutlined /> : null);
+
   return (
-    <Tag icon={icon ?? (withIcon ? <AlertOutlined /> : undefined)} color={color}>
-      {label}
-    </Tag>
+    <span
+      className={`${styles.tag} ${compact ? styles.compact : ''}`}
+      style={{
+        ['--level-foreground' as string]: palette.foreground,
+        ['--level-background' as string]: palette.background,
+      }}
+    >
+      {mark ? <span className={styles.icon}>{mark}</span> : null}
+      <span className={styles.label}>{label}</span>
+    </span>
   );
 };
 

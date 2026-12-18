@@ -7,6 +7,8 @@ import EventTable from '@/app/alarm/components/eventTable';
 import ActionTimeline from './actionTimeline';
 import AlarmAction from './alarmAction';
 import { canManuallyTriggerAlertAction } from '@/app/alarm/utils/alertActionAccess';
+import AlarmStatusText from '@/app/alarm/components/alarm-status-text';
+import EventLevelTag from '@/app/alarm/components/event-level-tag';
 import Icon from '@/components/icon';
 import DeclareIncident from './declareIncident';
 import RelatedAlertsPanel from './relatedAlertsPanel';
@@ -405,21 +407,24 @@ const AlertDetail = forwardRef<ModalRef, ModalConfig & { readonly?: boolean }>(
         <div className="shrink-0">
           <div className="flex min-w-0 items-center gap-3">
             <div className="flex min-w-0 flex-1 items-center gap-2">
-              <Tag className="shrink-0" color={levelMap[formData.level] as string}>
-                <div className="flex items-center">
+              <EventLevelTag
+                color={levelMap[formData.level] as string}
+                label={
+                  levelList.find(
+                    (item) => item.level_id === Number(formData.level)
+                  )?.level_display_name || '--'
+                }
+                icon={
                   <Icon
                     type={
                       levelList.find(
                         (item) => item.level_id === Number(formData.level)
                       )?.icon || ''
                     }
-                    className="mr-1 text-sm"
+                    className="text-sm"
                   />
-                  {levelList.find(
-                    (item) => item.level_id === Number(formData.level)
-                  )?.level_display_name || '--'}
-                </div>
-              </Tag>
+                }
+              />
               <EllipsisWithTooltip
                 className="min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-nowrap font-semibold"
                 text={formData.content || '--'}
@@ -452,7 +457,11 @@ const AlertDetail = forwardRef<ModalRef, ModalConfig & { readonly?: boolean }>(
           </div>
           <ul className="flex mt-[10px] mb-[14px] space-x-2">
             <li>
-              <Tag>{STATE_MAP[formData.status as keyof StateMap] || '--'}</Tag>
+              <AlarmStatusText
+                quiet
+                status={formData.status}
+                label={STATE_MAP[formData.status as keyof StateMap] || '--'}
+              />
             </li>
             <li className="flex items-center space-x-1">
               <Tag>
