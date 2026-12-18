@@ -82,18 +82,18 @@ export function TicketCollaboration({ ticketId, extraTabs = [], historyFirst = f
     } catch (error) { failed(error); } finally { setPublishing(false); }
   };
   return <>
-    <Tabs tabBarGutter={8} className="h-full min-h-0 [&>.ant-tabs-nav]:shrink-0 [&>.ant-tabs-content-holder]:min-h-0 [&>.ant-tabs-content-holder]:flex-1 [&>.ant-tabs-content-holder]:overflow-y-auto [&>.ant-tabs-content-holder]:overscroll-contain" defaultActiveKey={historyFirst && extraTabs.some(item => item.key === 'history') ? 'history' : 'comments'} items={[
+    <Tabs tabBarGutter={12} className="h-full min-h-0 [&>.ant-tabs-nav]:shrink-0 [&>.ant-tabs-content-holder]:min-h-0 [&>.ant-tabs-content-holder]:flex-1 [&>.ant-tabs-content-holder]:overflow-y-auto [&>.ant-tabs-content-holder]:overscroll-contain" defaultActiveKey={historyFirst && extraTabs.some(item => item.key === 'history') ? 'history' : 'comments'} items={[
       ...(historyFirst ? extraTabs.filter((item) => item.key === 'history' || item.key === 'sla') : []),
-      { key: 'comments', label: t('itsm.ticketCollaboration.comments', undefined, { count: notes.length }), children: <div className="flex flex-col gap-4">
+      { key: 'comments', label: t('itsm.ticketCollaboration.comments', undefined, { count: notes.length }), children: <div className="flex flex-col gap-3">
         {notes.length ? notes.map((item) => {
           const parent = notes.find((note) => note.id === item.parent_id);
-          return <article key={item.id} className="border-b border-[var(--color-border)] pb-3">
-            <div className="flex items-center justify-between gap-2 text-xs text-[var(--color-text-3)]">
+          return <article key={item.id} className="border-b border-[var(--color-border)] pb-2">
+            <div className="flex items-center justify-between gap-2 text-xs leading-4 text-[var(--color-text-3)]">
               <span><span className="font-medium text-[var(--color-text-1)]">{item.operator}</span> · {formatTicketTime(item.created_at, locale)}</span>
-              <Button type="link" size="small" onClick={() => setReply(item)}>{t('itsm.ticketCollaboration.reply')}</Button>
+              <Button type="link" size="small" className="!h-4 !px-0 !leading-4" onClick={() => setReply(item)}>{t('itsm.ticketCollaboration.reply')}</Button>
             </div>
-            {parent ? <blockquote className="my-2 border-l-2 border-[var(--color-border)] bg-[var(--color-fill-1)] px-3 py-2 text-xs text-[var(--color-text-3)]">{t('itsm.ticketCollaboration.replyFrom', undefined, { name: parent.operator })}: {parent.content || t('itsm.ticketCollaboration.attachmentComment')}</blockquote> : null}
-            <p className="my-2 whitespace-pre-wrap break-words text-sm text-[var(--color-text-1)]">{item.content}</p>
+            {parent ? <blockquote className="my-1 border-l-2 border-[var(--color-border)] bg-[var(--color-fill-1)] px-3 py-1.5 text-xs text-[var(--color-text-3)]">{t('itsm.ticketCollaboration.replyFrom', undefined, { name: parent.operator })}: {parent.content || t('itsm.ticketCollaboration.attachmentComment')}</blockquote> : null}
+            <p className="mb-0 mt-1 whitespace-pre-wrap break-words text-sm text-[var(--color-text-1)]">{item.content}</p>
             {files.filter((file) => item.attachment_ids.includes(file.id)).map(fileLink)}
           </article>;
         }) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('itsm.ticketCollaboration.noComments')} />}

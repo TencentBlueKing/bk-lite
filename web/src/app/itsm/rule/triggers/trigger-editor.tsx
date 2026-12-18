@@ -84,9 +84,14 @@ function ConditionGroup({ group, change, catalog, depth = 0, position = '', onRe
             <ConditionGroup group={row} change={update} catalog={catalog} depth={depth + 1} position={rowPosition} onRemove={remove} />
           </li>;
         }
-        return <li className="flex min-w-0 items-end gap-1" key={row.id}>
+        return <li className="flex min-w-0 items-start gap-1" key={row.id}>
           <ConditionFields row={row} change={update} position={rowPosition} catalog={catalog} />
-          <ConditionRemoveButton label={t('itsm.rule.triggerRemoveCondition', undefined, { position: rowPosition })} onClick={remove} />
+          <div className="flex shrink-0 flex-col gap-2">
+            <span aria-hidden="true" className="text-sm leading-5">&nbsp;</span>
+            <span className="flex h-8 items-center">
+              <ConditionRemoveButton label={t('itsm.rule.triggerRemoveCondition', undefined, { position: rowPosition })} onClick={remove} />
+            </span>
+          </div>
         </li>;
       })}
     </ul>}

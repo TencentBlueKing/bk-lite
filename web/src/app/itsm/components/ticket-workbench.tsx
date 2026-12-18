@@ -255,6 +255,7 @@ export function TicketWorkbench({ initialTab = 'all', initialStatus = '', restor
   const sortable = new Set(['sn', 'title', 'status', 'creator', 'created_at', 'updated_at']);
   const tableColumns: TableColumnsType<TicketListItem> = columns.map(key => ({
     title: FIELD_LABEL_KEYS[key] ? t(FIELD_LABEL_KEYS[key]) : key, key, dataIndex: key, width: key === 'title' ? 260 : key === 'sn' ? 230 : key.endsWith('_at') ? 180 : 150,
+    ...(key === 'sn' ? { fixed: 'left' as const } : {}),
     className: key.endsWith('_at') || key === 'sla' ? 'tabular-nums' : undefined,
     sorter: sortable.has(key), sortOrder: query.ordering.replace('-', '') === key ? query.ordering.startsWith('-') ? 'descend' : 'ascend' : null,
     render: (value: unknown, record: TicketListItem) => {
@@ -306,7 +307,7 @@ export function TicketWorkbench({ initialTab = 'all', initialStatus = '', restor
     <div ref={tableContainer} className="relative min-h-0 flex-1 overflow-hidden [&_.ant-table-body]:overflow-y-auto [&_.ant-table-column-sorters]:!justify-start [&_.ant-table-column-title]:!flex-none">
     <CustomTable<TicketListItem> rowKey="id" loading={loading} dataSource={items} columns={tableColumns}
       onSettingClick={() => { setColumnDraft(columns); setColumnOpen(true); }} settingLabel={t('itsm.ticketCenter.displayFields')}
-      rowSelection={{ selectedRowKeys: selected, onChange: keys => { if (keys.length > 50) message.warning(t('itsm.ticketCenter.maxSelection')); setSelected(keys.slice(0, 50)); }, preserveSelectedRowKeys: false, getCheckboxProps: () => ({ disabled: loading }) }}
+      rowSelection={{ fixed: 'left', selectedRowKeys: selected, onChange: keys => { if (keys.length > 50) message.warning(t('itsm.ticketCenter.maxSelection')); setSelected(keys.slice(0, 50)); }, preserveSelectedRowKeys: false, getCheckboxProps: () => ({ disabled: loading }) }}
       pagination={{ current: page, pageSize, total, showSizeChanger: true, pageSizeOptions: [10, 20, 50, 100], onChange: (next, size) => { setPage(size === pageSize ? next : 1); setPageSize(size); setSelected([]); } }}
       onChange={(_pagination, _filters, sort, extra) => { if (extra.action === 'sort') { const value = Array.isArray(sort) ? sort[0] : sort; apply({ ...query, ordering: value.order ? `${value.order === 'descend' ? '-' : ''}${String(value.columnKey)}` : '-created_at' }); } }}
       locale={{ emptyText: itsmTableEmpty(t('itsm.ticketCenter.emptySearch')) }} />

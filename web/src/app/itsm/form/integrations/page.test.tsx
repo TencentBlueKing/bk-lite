@@ -75,12 +75,25 @@ it('列表不预加载网关目录，调试页仅加载一次所需目录', asyn
   await waitFor(() => expect(api.integrationCatalog).toHaveBeenCalledTimes(1));
 });
 
+it('待办配置抽屉按表单收窄', async () => {
+  api.listIntegrations.mockResolvedValue({ items: [
+    { id: 8, name: '办公待办', kind: 'todo', is_enabled: true, config: { url: 'https://example.com/itsm/todo' }, updated_by: 'admin' },
+  ], can_add: true, can_edit: true });
+  api.getIntegration.mockResolvedValue({ id: 8, name: '办公待办', kind: 'todo', is_enabled: true, config: { url: 'https://example.com/itsm/todo', token: '' }, runs: [], deliveries: [] });
+  render(<Page />);
+  fireEvent.click(await screen.findByRole('tab', { name: /待办推送/ }));
+  fireEvent.click(await screen.findByRole('button', { name: '编辑' }));
+  await screen.findByRole('textbox', { name: '待办接收地址' });
+  expect((document.querySelector('.ant-drawer-content-wrapper') as HTMLElement).style.width).toBe('640px');
+});
+
 it('编辑在列表页的抽屉里打开，不离开当前页', async () => {
   render(<Page />); await screen.findByText('查询工单');
   fireEvent.click(screen.getByRole('button', { name: '编辑' }));
   expect(router.push).not.toHaveBeenCalled();
   expect((await screen.findByRole('textbox', { name: '集成名称' }) as HTMLInputElement).value).toBe('查询工单');
   expect(api.getIntegration).toHaveBeenCalledWith(1);
+  expect((document.querySelector('.ant-drawer-content-wrapper') as HTMLElement).style.width).toBe('960px');
 });
 
 it('只读用户打开配置抽屉时不能保存', async () => {

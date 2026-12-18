@@ -83,11 +83,11 @@ export function ServiceTiles({ items, portal, onFavorite, pending, fromTicketCen
   return <QuickEntries items={items} portal={portal} onFavorite={onFavorite} pending={pending} fromTicketCenter={fromTicketCenter} onNavigate={onNavigate} />;
 }
 
-export function QuickEntries({ items, portal, onFavorite, pending, fromTicketCenter, onNavigate }: ServiceActions & { items: PortalService[] }) {
+export function QuickEntries({ items, portal, onFavorite, pending, fromTicketCenter, onNavigate, expand = false }: ServiceActions & { items: PortalService[]; expand?: boolean }) {
   const { t } = useTranslation();
   const favorites = new Set(portal.favorites.map(item => item.id));
   if (!items.length) return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('itsm.quickSubmit.emptyHots')} />;
-  return <div className="portal-quick-grid">{items.map(item => {
+  return <div className={expand ? 'portal-quick-grid is-fit' : 'portal-quick-grid'}>{items.map(item => {
     const hint = item.description || item.workflow_name || t('itsm.serviceBrowser.description');
     const text = <>
       <EllipsisWithTooltip text={item.name} className="portal-name truncate" />
