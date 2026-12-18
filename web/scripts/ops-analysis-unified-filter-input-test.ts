@@ -130,7 +130,7 @@ assert.match(
 );
 assert.match(
   editorSource,
-  /void fetchDynamicPreview\(dynamicSourceId\);/,
+  /void fetchDynamicPreviewRef\.current\(dynamicSourceId\);/,
   '选择动态数据源后应自动拉取预览字段，不能要求用户再手动刷新',
 );
 assert.match(
@@ -170,12 +170,12 @@ assert.match(
 );
 assert.match(
   editorSource,
-  /form\.setFieldValue\('dynamicSourceId', resolvedSourceId\)/,
+  /form\.setFieldValue\('dynamicSourceId', classified\.id\)[\s\S]{0,900}sourceRef: source\.sourceRef\.value/,
   'sourceRef 解析出数据源后应同步 Form 字段，保证默认绑定可回显并通过校验',
 );
 assert.match(
   editorSource,
-  /sourceRef[\s\S]{0,240}selectedSource\.rest_api/,
+  /sourceSnapshot:\s*\{\s*name: selectedSource\?\.name \|\| '',\s*restApi: selectedSource\?\.rest_api \|\| '',\s*\}/,
   '动态选项保存时应优先保留 rest_api 引用，避免跨环境数据源 ID 不一致',
 );
 assert.match(
@@ -479,13 +479,8 @@ assert.match(
 );
 assert.match(
   editorSource,
-  /disabled=\{componentSwitch\}/,
-  '已开 componentSwitch 时应禁用多选',
-);
-assert.match(
-  editorSource,
-  /multiple[\s\S]{0,80}disabled/,
-  'multiple 与 componentSwitch 应互斥禁用',
+  /componentSwitchOwner\.name !== editingParamName/,
+  '组件切换已被其他参数占用时应禁用，避免两个参数同时打开切换',
 );
 
 assert.deepEqual(
