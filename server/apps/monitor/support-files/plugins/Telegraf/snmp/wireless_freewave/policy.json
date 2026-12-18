@@ -4,7 +4,7 @@
   "templates": [
     {
       "name": "FreeWave电台温度过高",
-      "alert_name": "无线设备${resource_name} 电台 ${metric__index} 温度过高",
+      "alert_name": "无线设备${resource_name} 电台 ${metric__index} 温度过高，当前 ${value}",
       "description": "监控 FreeWave ZumLink / Plus 电台内部温度，持续高于阈值时提示散热不良、阳光直晒或环境温度过高。",
       "metric_name": "device_temperature_celsius",
       "algorithm": "last_over_time",

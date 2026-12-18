@@ -4,7 +4,7 @@
   "templates": [
     {
       "name": "Calix E5设备温度过高",
-      "alert_name": "接入设备${resource_name} ${metric__sensor} 温度过高",
+      "alert_name": "接入设备${resource_name} ${metric__sensor} 温度过高，当前 ${value}",
       "description": "监控 Calix E5-111 各系统温度传感器，持续高于阈值时提示机箱散热异常或环境温度过高。",
       "metric_name": "device_temperature_celsius",
       "algorithm": "last_over_time",

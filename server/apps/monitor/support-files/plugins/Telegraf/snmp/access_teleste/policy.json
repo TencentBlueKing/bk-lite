@@ -4,14 +4,16 @@
   "templates": [
     {
       "metric_name": "device_temperature_celsius",
-      "alert_name": "Module temperature high",
+      "name": "Module temperature high",
+      "alert_name": "Module temperature high，当前 ${value}",
       "algorithm": "Threshold",
       "threshold": 70,
       "level": "warning"
     },
     {
       "metric_name": "device_fan_state",
-      "alert_name": "Fan failure",
+      "name": "Fan failure",
+      "alert_name": "Fan failure，当前 ${value}",
       "algorithm": "Threshold",
       "threshold": 1,
       "level": "warning"

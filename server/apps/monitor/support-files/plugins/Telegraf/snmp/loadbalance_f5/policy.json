@@ -4,7 +4,7 @@
   "templates": [
     {
       "name": "F5负载均衡CPU使用率过高",
-      "alert_name": "负载均衡${resource_name} CPU 使用率过高",
+      "alert_name": "负载均衡${resource_name} CPU 使用率过高，当前 ${value}",
       "description": "监控 F5 BIG-IP 负载均衡的主机 CPU 使用率，当持续高于阈值时触发告警，提示可能存在流量处理负载过高，避免转发与管理响应受影响。",
       "metric_name": "device_cpu_usage",
       "algorithm": "last_over_time",
@@ -29,7 +29,7 @@
     },
     {
       "name": "F5负载均衡内存使用率过高",
-      "alert_name": "负载均衡${resource_name} 内存使用率过高",
+      "alert_name": "负载均衡${resource_name} 内存使用率过高，当前 ${value}",
       "description": "监控 F5 BIG-IP 负载均衡的主机内存使用率（按 已用/总量 计算），当超过阈值时触发告警，便于及时发现内存压力导致连接处理性能下降的风险。",
       "metric_name": "device_memory_usage",
       "algorithm": "last_over_time",
@@ -54,7 +54,7 @@
     },
     {
       "name": "接口接收错误包过高",
-      "alert_name": "负载均衡${resource_name} 接口 ${metric_ifDescr} 每秒接收错误包数过高",
+      "alert_name": "负载均衡${resource_name} 接口 ${metric_ifDescr} 每秒接收错误包数过高，当前 ${value}",
       "description": "监控设备接口接收的错误包数情况，当每秒错误包数超出设定阈值时触发告警，便于发现网络接口隐患。",
       "metric_name": "interface_ifInErrors",
       "algorithm": "last_over_time",
@@ -79,7 +79,7 @@
     },
     {
       "name": "接口发送错误包过高",
-      "alert_name": "负载均衡${resource_name} 接口 ${metric_ifDescr} 每秒发送错误包数过高",
+      "alert_name": "负载均衡${resource_name} 接口 ${metric_ifDescr} 每秒发送错误包数过高，当前 ${value}",
       "description": "监控设备接口发送端错误包数，每秒发送错误包数量超出限制时发出告警，及时定位和处理网络发送问题。",
       "metric_name": "interface_ifOutErrors",
       "algorithm": "last_over_time",
@@ -104,7 +104,7 @@
     },
     {
       "name": "接口接收丢包数过高",
-      "alert_name": "负载均衡${resource_name} 接口 ${metric_ifDescr} 每秒接收丢包数过高",
+      "alert_name": "负载均衡${resource_name} 接口 ${metric_ifDescr} 每秒接收丢包数过高，当前 ${value}",
       "description": "实时监控设备机接口的丢包情况，当接收丢包速率超过阈值时告警，帮助排查网络接收质量问题并优化链路性能。",
       "metric_name": "interface_ifInDiscards",
       "algorithm": "last_over_time",
@@ -129,7 +129,7 @@
     },
     {
       "name": "接口发送丢包数过高",
-      "alert_name": "负载均衡${resource_name} 接口 ${metric_ifDescr} 每秒发送丢包数过高",
+      "alert_name": "负载均衡${resource_name} 接口 ${metric_ifDescr} 每秒发送丢包数过高，当前 ${value}",
       "description": "监测接口发送丢包速率是否异常，当发送丢包数量高于预设阈值时触发告警，为网络发送端问题提供及时反馈。",
       "metric_name": "interface_ifOutDiscards",
       "algorithm": "last_over_time",
@@ -154,7 +154,7 @@
     },
     {
       "name": "F5负载均衡故障切换异常",
-      "alert_name": "负载均衡${resource_name} 故障切换异常",
+      "alert_name": "负载均衡${resource_name} 故障切换异常，当前 ${value}",
       "description": "监控 F5 BIG-IP 的故障切换角色。主用或备用为正常；离线、强制离线或角色未知时告警，提示高可用可能已经失效。",
       "metric_name": "failover_ok",
       "algorithm": "last_over_time",
@@ -169,7 +169,7 @@
     },
     {
       "name": "F5负载均衡配置同步异常",
-      "alert_name": "负载均衡${resource_name} 配置同步异常",
+      "alert_name": "负载均衡${resource_name} 配置同步异常，当前 ${value}",
       "description": "监控 F5 BIG-IP 的设备组配置同步。已同步、正在同步和单机视为正常，其余状态告警。单机不算故障。同步失败、对端失联和版本不兼容同时触发严重告警。",
       "metric_name": "sync_ok",
       "algorithm": "last_over_time",
@@ -184,7 +184,7 @@
     },
     {
       "name": "F5负载均衡配置同步失败",
-      "alert_name": "负载均衡${resource_name} 配置同步失败",
+      "alert_name": "负载均衡${resource_name} 配置同步失败，当前 ${value}",
       "description": "监控 F5 BIG-IP 的配置同步状态。同步失败表示本机与设备组不一致，需要人工处理。",
       "metric_name": "sync_status",
       "algorithm": "last_over_time",
@@ -199,7 +199,7 @@
     },
     {
       "name": "F5负载均衡配置同步失联",
-      "alert_name": "负载均衡${resource_name} 配置同步失联",
+      "alert_name": "负载均衡${resource_name} 配置同步失联，当前 ${value}",
       "description": "监控 F5 BIG-IP 的配置同步状态。对端失联表示设备没有连上任何同步对端，设备组配置无法保持一致。",
       "metric_name": "sync_status",
       "algorithm": "last_over_time",
@@ -214,7 +214,7 @@
     },
     {
       "name": "F5负载均衡配置版本不兼容",
-      "alert_name": "负载均衡${resource_name} 配置版本不兼容",
+      "alert_name": "负载均衡${resource_name} 配置版本不兼容，当前 ${value}",
       "description": "监控 F5 BIG-IP 的配置同步状态。版本不兼容表示本机软件版本与设备组内其他成员不一致，配置无法同步。",
       "metric_name": "sync_status",
       "algorithm": "last_over_time",

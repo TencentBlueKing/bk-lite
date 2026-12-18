@@ -4,35 +4,40 @@
   "templates": [
     {
       "metric_name": "device_cpu_usage",
-      "alert_name": "CPU usage high",
+      "name": "CPU usage high",
+      "alert_name": "CPU usage high，当前 ${value}",
       "algorithm": "Threshold",
       "threshold": 85,
       "level": "warning"
     },
     {
       "metric_name": "device_memory_usage",
-      "alert_name": "Memory usage high",
+      "name": "Memory usage high",
+      "alert_name": "Memory usage high，当前 ${value}",
       "algorithm": "Threshold",
       "threshold": 85,
       "level": "warning"
     },
     {
       "metric_name": "device_temperature_celsius",
-      "alert_name": "Temperature high",
+      "name": "Temperature high",
+      "alert_name": "Temperature high，当前 ${value}",
       "algorithm": "Threshold",
       "threshold": 70,
       "level": "warning"
     },
     {
       "metric_name": "device_fan_state",
-      "alert_name": "Fan state abnormal",
+      "name": "Fan state abnormal",
+      "alert_name": "Fan state abnormal，当前 ${value}",
       "algorithm": "Threshold",
       "threshold": 1,
       "level": "warning"
     },
     {
       "metric_name": "device_psu_state",
-      "alert_name": "Power supply state abnormal",
+      "name": "Power supply state abnormal",
+      "alert_name": "Power supply state abnormal，当前 ${value}",
       "algorithm": "Threshold",
       "threshold": 1,
       "level": "warning"

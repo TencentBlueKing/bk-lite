@@ -4,7 +4,7 @@
   "templates": [
     {
       "name": "UHP无线设备CPU使用率过高",
-      "alert_name": "无线设备${resource_name} CPU 使用率过高",
+      "alert_name": "无线设备${resource_name} CPU 使用率过高，当前 ${value}",
       "description": "监控 UHP VSAT 终端的 CPU 使用率，当持续高于阈值时触发告警，提示可能存在处理过载或异常负载。",
       "metric_name": "device_cpu_usage",
       "algorithm": "last_over_time",
@@ -29,7 +29,7 @@
     },
     {
       "name": "UHP无线设备温度过高",
-      "alert_name": "无线设备${resource_name} 温度过高",
+      "alert_name": "无线设备${resource_name} 温度过高，当前 ${value}",
       "description": "监控 UHP VSAT 终端的机箱温度，当持续高于阈值时触发告警，提示可能存在散热不良或环境温度过高。",
       "metric_name": "device_temperature_celsius",
       "algorithm": "last_over_time",

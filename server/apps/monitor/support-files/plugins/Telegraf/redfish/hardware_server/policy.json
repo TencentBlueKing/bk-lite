@@ -4,7 +4,7 @@
   "templates": [
     {
       "name": "系统健康异常",
-      "alert_name": "硬件服务器${resource_name} Redfish 系统健康异常",
+      "alert_name": "硬件服务器${resource_name} Redfish 系统健康异常，当前 ${value}",
       "description": "BMC 上报的 System.Status.Health 不是 OK 时告警。",
       "metric_name": "redfish_system_health",
       "algorithm": "last_over_time",
@@ -28,7 +28,7 @@
     },
     {
       "name": "系统关机",
-      "alert_name": "硬件服务器${resource_name} 已关机",
+      "alert_name": "硬件服务器${resource_name} 已关机，当前 ${value}",
       "description": "Redfish System.PowerState 为 Off 时告警。",
       "metric_name": "redfish_system_power_state",
       "algorithm": "last_over_time",
@@ -52,7 +52,7 @@
     },
     {
       "name": "进风口温度过高",
-      "alert_name": "硬件服务器${resource_name} 进风口温度过高",
+      "alert_name": "硬件服务器${resource_name} 进风口温度过高，当前 ${value}",
       "description": "Redfish 进风口温度超过机房常用阈值时告警。",
       "metric_name": "redfish_inlet_temperature_celsius",
       "algorithm": "last_over_time",
@@ -76,7 +76,7 @@
     },
     {
       "name": "风扇健康异常",
-      "alert_name": "硬件服务器${resource_name} 风扇 ${metric_name} 健康异常",
+      "alert_name": "硬件服务器${resource_name} 风扇 ${metric_name} 健康异常，当前 ${value}",
       "description": "Redfish Thermal.Fans.Status.Health 不是 OK 时告警。",
       "metric_name": "redfish_fan_health",
       "algorithm": "last_over_time",
@@ -100,7 +100,7 @@
     },
     {
       "name": "存储健康异常",
-      "alert_name": "硬件服务器${resource_name} 存储 ${metric_name} 健康异常",
+      "alert_name": "硬件服务器${resource_name} 存储 ${metric_name} 健康异常，当前 ${value}",
       "description": "Redfish Storage.Status.HealthRollup 不是 OK 时告警。",
       "metric_name": "redfish_storage_health",
       "algorithm": "last_over_time",
@@ -124,7 +124,7 @@
     },
     {
       "name": "电源模块健康异常",
-      "alert_name": "硬件服务器${resource_name} 电源 ${metric_name} 健康异常",
+      "alert_name": "硬件服务器${resource_name} 电源 ${metric_name} 健康异常，当前 ${value}",
       "description": "Redfish 电源模块 Status.Health 不是 OK 时告警。",
       "metric_name": "redfish_psu_health",
       "algorithm": "last_over_time",
@@ -148,7 +148,7 @@
     },
     {
       "name": "电源冗余丢失",
-      "alert_name": "硬件服务器${resource_name} 电源冗余丢失",
+      "alert_name": "硬件服务器${resource_name} 电源冗余丢失，当前 ${value}",
       "description": "正在供电的电源少于两路时告警。Health=OK 的空闲电源不计入冗余。",
       "metric_name": "redfish_psu_redundant",
       "algorithm": "last_over_time",
@@ -172,7 +172,7 @@
     },
     {
       "name": "功耗超限",
-      "alert_name": "硬件服务器${resource_name} 功耗超过功率上限",
+      "alert_name": "硬件服务器${resource_name} 功耗超过功率上限，当前 ${value}",
       "description": "PowerConsumedWatts 超过 PowerLimit.LimitInWatts 时告警。",
       "metric_name": "redfish_power_over_limit",
       "algorithm": "last_over_time",
@@ -196,7 +196,7 @@
     },
     {
       "name": "磁盘健康异常",
-      "alert_name": "硬件服务器${resource_name} 磁盘 ${metric_name} 健康异常",
+      "alert_name": "硬件服务器${resource_name} 磁盘 ${metric_name} 健康异常，当前 ${value}",
       "description": "Redfish Storage.Drives.Status.Health 不是 OK 时告警。",
       "metric_name": "redfish_drive_health",
       "algorithm": "last_over_time",
