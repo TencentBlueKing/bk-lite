@@ -12,6 +12,7 @@ import { TrendChartPanel } from '../../shared/widgets';
 import { getBrandLabel } from '@/app/monitor/utils/common';
 import { resolveCapability, isMetricVisible } from '../../shared/capability-matrix';
 import { FIREWALL_DASHBOARD_CONFIG } from './config';
+import InterfaceBoard from '../common/interface-board';
 import styles from './index.module.scss';
 
 // 所有防火墙品牌都采集 CPU / 会话或连接 / 接口流量 / 运行时长，故健康面板恒显示。
@@ -100,6 +101,7 @@ export default function FirewallDashboardPage() {
           </FlexiblePanelSection>
         </>
       }
+      interfaceContent={<InterfaceBoard dashboard={dashboard} styles={styles} />}
     />
   );
 }

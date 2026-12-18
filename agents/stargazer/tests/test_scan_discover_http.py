@@ -108,6 +108,88 @@ async def test_collect_scan_plugin_reuses_mysql_info(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_login_capable_hosts_keep_agent_nodes_without_port_hits(monkeypatch):
+    from core.scan.process_list import login_capable_hosts
+
+    async def fake_load_node_infos(ips, *, collect_task_id=None, cloud_region_id=None, timeout_seconds=10.0):
+        del timeout_seconds
+        assert list(ips) == ["172.18.102.62", "172.18.102.63"]
+        assert collect_task_id == 44
+        assert cloud_region_id == 1
+        return [
+            {"id": "node-62", "ip": "172.18.102.62", "operating_system": "linux"},
+            {"id": "", "ip": "172.18.102.63"},
+        ]
+
+    monkeypatch.setattr("service.node_info_loader.load_node_infos", fake_load_node_infos)
+    hosts = await login_capable_hosts(
+        ["172.18.102.62", "172.18.102.63"],
+        {"pool": [{"credential_id": "agent"}], "execution_id": 44, "cloud_region": {"id": 1}},
+    )
+    assert hosts == ["172.18.102.62"]
+
+
+@pytest.mark.asyncio
+async def test_login_capable_hosts_chunks_above_batch_limit(monkeypatch):
+    from core.scan.process_list import NODE_LOOKUP_BATCH_SIZE, login_capable_hosts
+
+    calls = []
+
+    async def fake_load_node_infos(ips, *, collect_task_id=None, cloud_region_id=None, timeout_seconds=10.0):
+        del collect_task_id, cloud_region_id, timeout_seconds
+        batch = list(ips)
+        calls.append(batch)
+        return [{"id": f"node-{ip}", "ip": ip, "operating_system": "linux"} for ip in (batch[0], batch[-1])]
+
+    monkeypatch.setattr("service.node_info_loader.load_node_infos", fake_load_node_infos)
+    hosts = [f"10.{index // 256}.{index % 256}.1" for index in range(NODE_LOOKUP_BATCH_SIZE + 1)]
+    found = await login_capable_hosts(hosts, {"execution_id": 44, "cloud_region": {"id": 1}})
+    assert [len(batch) for batch in calls] == [NODE_LOOKUP_BATCH_SIZE, 1]
+    assert found[0] == hosts[0]
+    assert hosts[NODE_LOOKUP_BATCH_SIZE] in found
+    assert hosts[1] not in found
+
+
+@pytest.mark.asyncio
+async def test_login_capable_hosts_lookup_failure_raises(monkeypatch):
+    from core.scan.process_list import NODE_LOOKUP_BATCH_SIZE, ScanNodeLookupError, login_capable_hosts
+
+    async def fake_load_node_infos(ips, *, collect_task_id=None, cloud_region_id=None, timeout_seconds=10.0):
+        del collect_task_id, cloud_region_id, timeout_seconds
+        if list(ips)[0].endswith(".1") and len(ips) < NODE_LOOKUP_BATCH_SIZE:
+            raise RuntimeError("nats down")
+        return [{"id": "node-0", "ip": list(ips)[0], "operating_system": "linux"}]
+
+    monkeypatch.setattr("service.node_info_loader.load_node_infos", fake_load_node_infos)
+    hosts = [f"10.{index // 256}.{index % 256}.1" for index in range(NODE_LOOKUP_BATCH_SIZE + 1)]
+    with pytest.raises(ScanNodeLookupError):
+        await login_capable_hosts(hosts, {"execution_id": 44, "cloud_region": {"id": 1}})
+
+
+@pytest.mark.asyncio
+async def test_list_scan_processes_uses_prefetched_node(monkeypatch):
+    from core.scan.process_list import list_scan_processes
+
+    async def fake_load_node_infos(*args, **kwargs):
+        del args, kwargs
+        raise AssertionError("prefetched node must skip lookup")
+
+    async def fake_nats_request(subject, payload, timeout=30.0):
+        del payload, timeout
+        assert subject == "local.execute.node-62"
+        return {"success": True, "result": "/usr/sbin/mysqld\n"}
+
+    monkeypatch.setattr("service.node_info_loader.load_node_infos", fake_load_node_infos)
+    monkeypatch.setattr("core.infra.nats_utils.nats_request", fake_nats_request)
+    lines = await list_scan_processes(
+        "172.18.102.62",
+        {"pool": [{"credential_id": "agent"}], "execution_id": 44},
+        node={"id": "node-62", "ip": "172.18.102.62", "operating_system": "linux"},
+    )
+    assert lines == ["/usr/sbin/mysqld"]
+
+
+@pytest.mark.asyncio
 async def test_list_scan_processes_skips_agent_placeholder():
     from core.scan.process_list import list_scan_processes
 

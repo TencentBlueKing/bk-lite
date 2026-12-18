@@ -74,6 +74,53 @@ async def test_ssh_script_loading_does_not_stall_event_loop(tmp_path, monkeypatc
 
 
 @pytest.mark.asyncio
+async def test_unparsed_script_output_is_reported(monkeypatch):
+    plugin = SSHPlugin({"node_id": "node-1", "host": "10.0.0.1", "script_content": "echo", "model_id": "docker"})
+
+    async def fake_nats_request(*_args, **_kwargs):
+        return {"success": True, "result": "<<<not-json weird output %%%\nhello from a broken docker script"}
+
+    monkeypatch.setattr(script_executor_module, "nats_request", fake_nats_request)
+
+    result = await plugin.list_all_resources()
+
+    assert result["success"] is False
+    assert result["result"]["cmdb_collect_error"] == ("脚本输出不符合解析条件，无法解析。脚本输出：" "<<<not-json weird output %%% hello from a broken docker script")
+
+
+@pytest.mark.asyncio
+async def test_script_exit_code_is_reported_with_output(monkeypatch):
+    plugin = SSHPlugin({"node_id": "node-1", "host": "10.0.0.1", "script_content": "echo", "model_id": "docker"})
+
+    async def fake_nats_request(*_args, **_kwargs):
+        return {
+            "success": False,
+            "error": "Command execution failed: Process exited with status 7",
+            "result": "docker script failed on purpose",
+        }
+
+    monkeypatch.setattr(script_executor_module, "nats_request", fake_nats_request)
+
+    result = await plugin.list_all_resources()
+
+    assert result["result"]["cmdb_collect_error"] == "脚本退出码为 7。脚本输出：docker script failed on purpose"
+
+
+@pytest.mark.asyncio
+async def test_empty_json_list_stays_success(monkeypatch):
+    plugin = SSHPlugin({"node_id": "node-1", "host": "10.0.0.1", "script_content": "echo", "model_id": "docker"})
+
+    async def fake_nats_request(*_args, **_kwargs):
+        return {"success": True, "result": "[]"}
+
+    monkeypatch.setattr(script_executor_module, "nats_request", fake_nats_request)
+
+    result = await plugin.list_all_resources()
+
+    assert result == {"success": True, "result": {}}
+
+
+@pytest.mark.asyncio
 async def test_ssh_probe_accepts_empty_port_header(monkeypatch):
     captured = {}
 

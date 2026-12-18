@@ -2,6 +2,7 @@
   display: flex;
   overflow: hidden;
   flex-direction: row;
+  gap: 12px;
   width: 100%;
   min-width: 0;
   height: 100%;
@@ -10,7 +11,7 @@
   .chartWrapper {
     flex-shrink: 0;
     background-color: var(--color-bg-1);
-    padding: 16px 20px 0 10px;
+    padding: 12px 20px 0 10px;
     margin-bottom: 10px;
 
     .chart {
@@ -33,6 +34,24 @@
       flex-direction: column;
       padding: 0 20px 12px;
       background-color: var(--color-bg-1);
+    }
+
+    .listTabs {
+      :global(.ant-tabs-nav) {
+        flex-wrap: nowrap;
+        margin-bottom: 8px;
+      }
+
+      :global(.ant-tabs-nav-wrap) {
+        flex: none;
+      }
+
+      :global(.ant-tabs-extra-content) {
+        flex: 1 1 auto;
+        min-width: 0;
+        display: flex;
+        justify-content: flex-end;
+      }
     }
   }
 }

@@ -10,7 +10,7 @@ import { ItsmRowActions, ItsmListToolbar, ItsmCreateButton } from '@/app/itsm/co
 
 import { Alert, Button, Input, InputNumber, Switch, Tag, message } from 'antd';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ItsmModal as OperateModal, ItsmDrawer, confirmLeave } from '@/app/itsm/components/interaction-surfaces';
+import { ItsmModal as OperateModal, ItsmDrawer } from '@/app/itsm/components/interaction-surfaces';
 import CustomTable from '@/app/itsm/components/itsm-list-table';
 import { useItsmApi } from '../../api/useItsmApi';
 import { FieldRow } from '../../components/field-row';
@@ -53,7 +53,6 @@ export default function DictionariesPage() {
   const [canImport, setCanImport] = useState(false);
   const [canEditEntries, setCanEditEntries] = useState(false);
   const [entryOpen, setEntryOpen] = useState(false);
-  const [entryBaseline,setEntryBaseline]=useState('');
   const [editingEntry, setEditingEntry] = useState<EntryItem | null>(null);
   const [order, setOrder] = useState(0);
   const [enabled, setEnabled] = useState(true);
@@ -64,7 +63,6 @@ export default function DictionariesPage() {
   const sequence = useRef(0);
   const showError = (error: unknown) => showItsmError(error, t('itsm.common.operationFailed'), message.error);
   const editEntry = (entry: EntryItem | null) => {
-    setEntryBaseline(JSON.stringify([entry?.key || '',entry?.label || '',entry?.order || 0,entry?.is_enabled ?? true]));
     setEditingEntry(entry); setEntryKey(entry?.key || ''); setEntryLabel(entry?.label || '');
     setOrder(entry?.order || 0); setEnabled(entry?.is_enabled ?? true); setEntryNameError(''); setEntryKeyError(''); setEntryOpen(true);
   };
@@ -178,34 +176,31 @@ export default function DictionariesPage() {
           </FieldRow>
         </div>
       </OperateModal>
-      <ItsmDrawer fill={!entryOpen} title={entryOpen ? `${editingEntry ? t('itsm.common.edit') : t('itsm.common.create')} ${t('itsm.form.dictionaries.dictionaryItem')}` : `${t('itsm.form.dictionaries.dictionaryItems')} · ${current?.name || ''}`} open={Boolean(current)} width={900}
-        confirmLoading={busy} footer={entryOpen ? <><Button disabled={busy} onClick={()=>confirmLeave(entryBaseline!==JSON.stringify([entryKey,entryLabel,order,enabled]),()=>setEntryOpen(false), t)}>{t('itsm.form.dictionaries.backToItems')}</Button><Button type="primary" loading={busy} onClick={()=>void saveEntry()}>{t('itsm.common.save')}</Button></> : null}
-        onCancel={() => confirmLeave(entryOpen && entryBaseline!==JSON.stringify([entryKey,entryLabel,order,enabled]),()=>{ sequence.current++; setCurrent(null); setEntries([]); setEntryOpen(false); }, t)}>
-        {!entryOpen && <>
+      <ItsmDrawer fill title={`${t('itsm.form.dictionaries.dictionaryItems')} · ${current?.name || ''}`} open={Boolean(current)} width={900} footer={null}
+        onCancel={() => { sequence.current++; setCurrent(null); setEntries([]); setEntryOpen(false); }}>
         {canEditEntries && <div className="shrink-0"><ItsmListToolbar actions={<ItsmCreateButton onClick={() => editEntry(null)}>{t('itsm.form.dictionaries.addItem')}</ItsmCreateButton>} /></div>}
         {error ? <Alert type="error" message={error} action={<Button onClick={() => { if (current) void openItems(current); }}>{t('itsm.common.tryAgain')}</Button>} /> :
           <div className="min-h-0 flex-1"><CustomTable fill queryKey={keyword} rowKey="id" loading={loading} dataSource={entries} columns={[
-            { title: t('itsm.form.dictionaries.name'), dataIndex: 'label', key: 'label' },
-            { title: t('itsm.admin.key'), dataIndex: 'key', key: 'key' },
-            { title: t('itsm.form.dictionaries.parentItem'), key: 'parent', render: (_: unknown, item: EntryItem) => entries.find(parent => parent.id === item.parent_id)?.label || '—' },
-            { title: t('itsm.form.dictionaries.order'), dataIndex: 'order', key: 'order' },
-            { title: t('itsm.admin.state'), key: 'status', render: (_: unknown, item: EntryItem) => <Tag bordered={false} color={item.is_enabled === false ? 'default' : 'green'}>{item.is_enabled === false ? t('itsm.integration.disabled') : t('itsm.admin.enabled')}</Tag> },
-            ...(canEditEntries ? [{ fixed: 'right' as const, width: 160, title: t('itsm.common.action'), key: 'actions', render: (_: unknown, item: EntryItem) => <ItsmRowActions items={[{key: 'action-2', label: t('itsm.common.edit'), kind: 'edit' as const, onClick: () => editEntry(item)},
+            { title: t('itsm.form.dictionaries.name'), dataIndex: 'label', key: 'label', ellipsis: true },
+            { title: t('itsm.admin.key'), dataIndex: 'key', key: 'key', ellipsis: true },
+            { title: t('itsm.form.dictionaries.parentItem'), key: 'parent', ellipsis: true, render: (_: unknown, item: EntryItem) => entries.find(parent => parent.id === item.parent_id)?.label || '—' },
+            { title: t('itsm.form.dictionaries.order'), dataIndex: 'order', key: 'order', width: 72, lockWidth: true },
+            { title: t('itsm.admin.state'), key: 'status', width: 96, lockWidth: true, render: (_: unknown, item: EntryItem) => <Tag bordered={false} color={item.is_enabled === false ? 'default' : 'green'}>{item.is_enabled === false ? t('itsm.integration.disabled') : t('itsm.admin.enabled')}</Tag> },
+            ...(canEditEntries ? [{ fixed: 'right' as const, width: 112, title: t('itsm.common.action'), key: 'actions', render: (_: unknown, item: EntryItem) => <ItsmRowActions items={[{key: 'action-2', label: t('itsm.common.edit'), kind: 'edit' as const, onClick: () => editEntry(item)},
               {key: 'action-3', label: t('itsm.common.delete'), kind: 'delete' as const, disabled: entries.some(child => child.parent_id === item.id), danger: true, confirm: {title: t('itsm.form.dictionaries.deleteItemConfirm'), content: undefined }, onClick: async () => {
                 if (!current) return;
                 try { await api.deleteDictionaryItem(current.id, item.id); await openItems(current); } catch (error) { showError(error); }
               }}]} /> }] : []),
           ]} /></div>}
-        </>}
-      {entryOpen && <>
+      </ItsmDrawer>
+      <OperateModal zIndex={1400} formValue={{ entryKey, entryLabel, order, enabled }} title={`${editingEntry ? t('itsm.common.edit') : t('itsm.common.create')} ${t('itsm.form.dictionaries.dictionaryItem')}`} open={entryOpen} confirmLoading={busy} onCancel={() => setEntryOpen(false)} onOk={() => saveEntry()}>
         <div className="flex flex-col gap-6">
           <FieldRow label={t('itsm.form.dictionaries.name')} required error={entryNameError}><Input aria-label={t('itsm.form.dictionaries.itemName')} status={entryNameError ? 'error' : undefined} maxLength={128} value={entryLabel} onChange={event => { setEntryLabel(event.target.value); setEntryNameError(''); }} /></FieldRow>
           <FieldRow label={t('itsm.admin.key')} required={!editingEntry} error={entryKeyError} tip={t('itsm.form.dictionaries.itemKeyHint')}><Input aria-label={t('itsm.form.dictionaries.itemKey')} status={entryKeyError ? 'error' : undefined} maxLength={64} disabled={Boolean(editingEntry)} value={entryKey} onChange={event => { setEntryKey(event.target.value); setEntryKeyError(''); }} /></FieldRow>
           <FieldRow label={t('itsm.form.dictionaries.order')}><InputNumber aria-label={t('itsm.form.dictionaries.order')} min={0} max={2147483647} precision={0} value={order} onChange={value => setOrder(value ?? 0)} /></FieldRow>
           <FieldRow label={t('itsm.admin.enabled')}><Switch aria-label={t('itsm.admin.enabled')} checked={enabled} onChange={setEnabled} /></FieldRow>
         </div>
-      </>}
-      </ItsmDrawer>
+      </OperateModal>
     </div>
   );
 }

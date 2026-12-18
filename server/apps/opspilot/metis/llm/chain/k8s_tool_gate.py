@@ -16,9 +16,8 @@ that the DeepAgent tool assembly can gate the two report tools behind it. The
 decision is intentionally based on the agent's actual tool pool rather than on
 the request's ``tools_servers`` list, because:
 
-* the production K8s tool servers (``langchain:kubernetes`` /
-  ``langchain:kubernetes_data_collection``) load tools whose names contain
-  ``kubernetes`` and/or the config-analysis trigger
+* the production K8s tool server (``langchain:kubernetes``) loads tools whose
+  names contain ``kubernetes`` and/or the config-analysis trigger
   ``analyze_deployment_configurations``; and
 * focused tests can drive the tool pool directly with
   ``node_builder.tools = [analyze_deployment_configurations]`` without calling

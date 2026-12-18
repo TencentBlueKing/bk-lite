@@ -291,6 +291,39 @@ def test_process_stage_empty_port_upgrades_existing_same_host_model_row():
     assert "process" in hits[0].evidence
 
 
+def test_process_stage_keeps_each_port_row_and_existing_instance_name():
+    family_run = _scan_family_run(target_count=4, model_id="nginx")
+    execution = family_run.execution
+    for port, name in ((80, "edge-80"), (443, "edge-443")):
+        receive_scan_credential_result(
+            data={
+                "collect_task_id": execution.id,
+                "stage": "port",
+                "status": "success",
+                "host": "10.0.1.60",
+                "port": port,
+                "target_type": "nginx",
+                "snapshot": {"inst_name": name, "port": port},
+            }
+        )
+    receive_scan_credential_result(
+        data={
+            "collect_task_id": execution.id,
+            "stage": "process",
+            "status": "success",
+            "host": "10.0.1.60",
+            "port": 0,
+            "target_type": "nginx",
+            "snapshot": {"process": "/usr/sbin/nginx", "inst_name": "renamed", "port": 0},
+        }
+    )
+
+    hits = list(ScanHit.objects.filter(execution=execution, cmdb_model_id="nginx").order_by("port"))
+    assert [(hit.port, hit.snapshot["inst_name"]) for hit in hits] == [(80, "edge-80"), (443, "edge-443")]
+    assert all(hit.snapshot["process"] == "/usr/sbin/nginx" for hit in hits)
+    assert all("process" in hit.evidence for hit in hits)
+
+
 def test_collect_stage_failed_does_not_delete_discovery_hit():
     family_run = _scan_family_run(target_count=4)
     execution = family_run.execution

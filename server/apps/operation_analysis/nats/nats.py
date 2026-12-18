@@ -104,24 +104,37 @@ def _bounded_dashboard_proposal(proposal):
 
 
 @nats_client.register
-def search_dashboard_data_sources(requirements, team_id, user_info=None, _internal_auth=None):
+def search_dashboard_data_sources(requirements, team_id, user_info=None, utterance="", conversation_key="", _internal_auth=None):
     from apps.operation_analysis.services.dashboard_proposal_service import list_visible_briefs, option_list_briefs, search_briefs
+    from apps.operation_analysis.services.dashboard_proposal_service import utterance_supplies_origin
 
     verified_team = verify_dashboard_request(_internal_auth, team_id, "search_dashboard_data_sources", user_info)
     items = _dashboard_requirements(requirements)
     group_ids = _dashboard_group_ids(verified_team, user_info)
     briefs = list_visible_briefs(verified_team, group_ids)
     catalog = bool(items) and all(isinstance(item, dict) and item.get("purpose") == "catalog" for item in items)
-    payload = {"candidates": search_briefs(items, briefs)}
+    spoken = str(utterance or "")
+    payload = {"candidates": search_briefs(items, briefs, utterance=spoken)}
     if not catalog:
         option_sources = option_list_briefs(briefs)
         if option_sources:
             payload["optionSources"] = option_sources
+    if not catalog and not payload["candidates"] and not utterance_supplies_origin(spoken):
+        from apps.operation_analysis.services.dashboard_datasource_acquisition import actor_for_user_info
+        from apps.operation_analysis.services.dashboard_datasource_acquisition import note_unusable_datasource_search
+
+        note_unusable_datasource_search(
+            actor=actor_for_user_info(user_info if isinstance(user_info, dict) else {}),
+            team_id=verified_team,
+            conversation_key=str(conversation_key or ""),
+        )
     return payload
 
 
 @nats_client.register
-def prepare_dashboard_proposal(proposal, team_id, user_info=None, utterance="", canvas=None, _internal_auth=None):
+def prepare_dashboard_proposal(
+    proposal, team_id, user_info=None, utterance="", current_utterance="", canvas=None, conversation_key="", _internal_auth=None
+):
     from apps.operation_analysis.services.dashboard_proposal_service import list_visible_briefs
     from apps.operation_analysis.services.dashboard_proposal_service import prepare_dashboard_proposal as prepare
 
@@ -135,11 +148,50 @@ def prepare_dashboard_proposal(proposal, team_id, user_info=None, utterance="", 
     def option_rows(source_id, source_ref, query):
         return load_declared_option_rows(source_id, source_ref, query, team_id=verified_team, user_info=identity)
 
-    return prepare(
+    prepared = prepare(
         body,
         list_visible_briefs(verified_team, group_ids),
         option_rows=option_rows,
         utterance=utterance or "",
+        current_utterance=current_utterance or "",
         canvas=canvas if isinstance(canvas, dict) else None,
         user_info=identity,
+        conversation_key=conversation_key or "",
+    )
+    if isinstance(prepared, dict) and prepared.get("ok") is True and isinstance(prepared.get("proposal"), dict):
+        from apps.operation_analysis.services.dashboard_datasource_acquisition import bound_origin_facts, proposal_source_ids
+
+        source_ids = proposal_source_ids(prepared["proposal"])
+        if source_ids:
+            prepared = {**prepared, "origins": bound_origin_facts(source_ids, group_ids)}
+    return prepared
+
+
+@nats_client.register
+def resolve_dashboard_data_origin(
+    intent,
+    team_id,
+    user_info=None,
+    utterance="",
+    ledger="",
+    conversation_key="",
+    editing_dashboard_id=None,
+    edit_state_too_long=False,
+    _internal_auth=None,
+):
+    from apps.operation_analysis.services.dashboard_datasource_acquisition import actor_for_user_info
+    from apps.operation_analysis.services.dashboard_datasource_acquisition import resolve_dashboard_data_origin as resolve
+
+    verified_team = verify_dashboard_request(_internal_auth, team_id, "resolve_dashboard_data_origin", user_info)
+    group_ids = _dashboard_group_ids(verified_team, user_info)
+    return resolve(
+        utterance=utterance or "",
+        intent=intent if isinstance(intent, dict) else {},
+        ledger=ledger or "",
+        actor=actor_for_user_info(user_info if isinstance(user_info, dict) else {}),
+        team_id=verified_team,
+        group_ids=group_ids,
+        conversation_key=conversation_key or "",
+        editing_dashboard_id=editing_dashboard_id,
+        edit_state_too_long=edit_state_too_long is True,
     )

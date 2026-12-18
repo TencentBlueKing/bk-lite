@@ -1,7 +1,6 @@
 from rest_framework import serializers
 
 from apps.cmdb.models.collect_model import ProcessFingerprint
-from apps.cmdb.services.process_fingerprint import FINGERPRINT_TARGET_TYPES
 from apps.core.utils.serializers import UsernameSerializer
 
 
@@ -20,8 +19,6 @@ class ProcessFingerprintSerializer(UsernameSerializer):
         target_type = str(value or "").strip()
         if not target_type:
             raise serializers.ValidationError("类型不能为空")
-        if target_type not in FINGERPRINT_TARGET_TYPES:
-            raise serializers.ValidationError("该类型不支持网段进程指纹")
         return target_type
 
     def validate(self, attrs):

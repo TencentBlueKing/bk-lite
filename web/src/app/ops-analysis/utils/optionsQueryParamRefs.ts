@@ -4,6 +4,7 @@ import type {
   OptionsQueryParamValue,
 } from '@/app/ops-analysis/types/dataSource';
 import { isBindableDataSourceParamType } from '@/app/ops-analysis/utils/dataSourceParamContract';
+import { parseDatasourceFilterId } from '@/app/ops-analysis/utils/filterSourceIdentity';
 
 /** 依赖链最多 3 个参数（A→B→C）。A→B→C→D 拒绝。 */
 export const MAX_OPTIONS_QUERY_CHAIN_NODES = 3;
@@ -62,10 +63,45 @@ export interface ResolvedOptionsQuery {
 /** lookup 返回这个标记表示引用无法对应到唯一上游，而不是上游值为空。 */
 export const OPTIONS_QUERY_INVALID = Symbol('optionsQueryInvalid');
 
+/**
+ * 旧写法 `name__type` 在筛选 id 已按数据源拆开、且这一行本身已经不在时，对到新 id。
+ * 同一个旧写法对上多条时，只用引用方自己的数据源。对不上唯一一条就保持原样。
+ * 引用已经等于某一行的当前 id 时不改，机房和应用拓扑这类仍用旧身份的筛选因此留在原地。
+ */
+export const resolveStoredFilterRef = <T extends { id: string; enabled?: boolean }>(
+  ref: string,
+  ownerId: string | undefined,
+  definitions: readonly T[],
+  origins: ReadonlyMap<string, readonly number[]> = new Map(),
+): string => {
+  const trimmed = ref.trim();
+  if (!trimmed) return trimmed;
+  if (definitions.some((item) => item.enabled !== false && item.id === trimmed)) return trimmed;
+  const hits = definitions.filter((item) => (
+    item.enabled !== false
+    && item.id !== ownerId
+    && parseDatasourceFilterId(item.id)?.legacyId === trimmed
+  ));
+  if (hits.length === 1) return hits[0].id;
+  if (hits.length < 2 || !ownerId) return trimmed;
+  const ownerHandle = parseDatasourceFilterId(ownerId)?.handle;
+  if (ownerHandle) {
+    const sameSource = hits.filter((item) => parseDatasourceFilterId(item.id)?.handle === ownerHandle);
+    if (sameSource.length === 1) return sameSource[0].id;
+  }
+  const ownerSources = origins.get(ownerId) ?? [];
+  if (!ownerSources.length) return trimmed;
+  const linked = hits.filter((item) => (
+    (origins.get(item.id) ?? []).some((id) => ownerSources.includes(id))
+  ));
+  return linked.length === 1 ? linked[0].id : trimmed;
+};
+
 export const readOptionsQueryUpstream = (
   ref: string,
   definitions: Array<{ id: string; key: string; enabled?: boolean }>,
   readValue: (id: string) => unknown,
+  ownerId?: string,
 ): { found: true; invalid: true } | { found: true; invalid: false; value: unknown } | { found: false } => {
   const enabled = definitions.filter((item) => item.enabled !== false);
   const byId = enabled.find((item) => item.id === ref);
@@ -73,12 +109,18 @@ export const readOptionsQueryUpstream = (
   const byKey = enabled.filter((item) => item.key === ref);
   if (byKey.length > 1) return { found: true, invalid: true };
   if (byKey.length === 1) return { found: true, invalid: false, value: readValue(byKey[0].id) };
-  return { found: false };
+  const legacyHits = enabled.filter((item) => parseDatasourceFilterId(item.id)?.legacyId === ref);
+  if (legacyHits.length === 0) return { found: false };
+  const stored = resolveStoredFilterRef(ref, ownerId, enabled);
+  if (stored !== ref.trim()) {
+    return { found: true, invalid: false, value: readValue(stored) };
+  }
+  return { found: true, invalid: true };
 };
 
 /**
- * 裸参数名在保存或布局同步时收成筛选 id。
- * 同名只有一条时用那条；多条时只接受与引用方同一数据源的那条。对不上就保持原样。
+ * 裸参数名，以及仍指向旧写法的上游，在保存或布局同步时收成筛选 id。
+ * 同名或同一个旧写法只有一条时用那条；多条时只接受与引用方同一数据源的那条。对不上就保持原样。
  */
 export const resolveBareFilterRef = <T extends { id: string; key: string; enabled?: boolean }>(
   ref: string,
@@ -88,6 +130,8 @@ export const resolveBareFilterRef = <T extends { id: string; key: string; enable
 ): string => {
   const trimmed = ref.trim();
   if (!trimmed) return trimmed;
+  const stored = resolveStoredFilterRef(trimmed, ownerId, definitions, origins);
+  if (stored !== trimmed) return stored;
   if (definitions.some((item) => item.enabled !== false && item.id === trimmed)) return trimmed;
   const hits = definitions.filter((item) =>
     item.enabled !== false && item.id !== ownerId && item.key === trimmed);

@@ -9,6 +9,13 @@ const { getPackages, getControllerList } = vi.hoisted(() => ({
   getControllerList: vi.fn()
 }));
 
+vi.mock('@/hooks/useLocalizedTime', () => ({
+  useLocalizedTime: () => ({
+    convertToLocalizedTime: (value: string) => value,
+    timeZone: 'Asia/Shanghai'
+  })
+}));
+
 vi.mock('@/utils/i18n', () => ({
   useTranslation: () => ({
     t: (key: string) =>

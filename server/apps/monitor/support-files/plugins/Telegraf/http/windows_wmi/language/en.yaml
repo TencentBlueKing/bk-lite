@@ -51,7 +51,7 @@ monitor_object_metric:
       name: Disk Usage
       desc: Represents the percentage of disk space that has been consumed, a core metric for disk capacity
         monitoring.
-    processes_running:
+    processes_total:
       name: Process Count
       desc: Total Windows process table size, not Linux run-queue size.
     windows_service_state:

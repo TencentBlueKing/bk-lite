@@ -10,11 +10,14 @@ from jsonschema import Draft202012Validator, SchemaError
 from apps.workflow.services.health_summary_sql import health_transform_input
 from apps.workflow.services.job_execution_inputs import (
     JOB_EXECUTE_ATOM,
+    JOB_TEMPORARY_SCRIPT_REQUIRED,
     MAX_PARAM_LENGTH,
     PARAM_BINDINGS_FIELD,
+    PLAYBOOK_NODE_TARGET_ERROR,
     decode_job_literal,
     encode_job_literal,
     job_bound_params,
+    job_execution_source,
     job_script_content,
 )
 
@@ -318,6 +321,25 @@ def _validate_approval_branches(tasks: list[dict[str, Any]]) -> None:
             nested = task.get(key)
             if isinstance(nested, list):
                 _validate_approval_branches(nested)
+
+
+def _validate_job_execution_source(task: dict[str, Any], *, strict: bool) -> None:
+    inputs = task.get("inputParameters") if isinstance(task.get("inputParameters"), dict) else {}
+    try:
+        job_execution_source(inputs, require_temporary_script=strict)
+    except ValueError as error:
+        message = str(error)
+        if message == JOB_TEMPORARY_SCRIPT_REQUIRED:
+            missing = [field for field in ("script_type", "script_content") if field not in inputs]
+            raise DefinitionValidationError(
+                f"节点 {task['taskReferenceName']} 缺少必填输入: {', '.join(missing)}",
+                code="node_missing_required_input",
+                node_reference=task["taskReferenceName"],
+                atom_key=JOB_EXECUTE_ATOM,
+                field_keys=missing,
+            ) from None
+        field = "targets" if message == PLAYBOOK_NODE_TARGET_ERROR else "script_id"
+        raise _invalid_job_input(task, field, message) from None
 
 
 def _invalid_job_input(task: dict[str, Any], field: str, detail: str) -> DefinitionValidationError:
@@ -730,6 +752,8 @@ def validate_conductor_definition(  # noqa: C901
         references.add(reference)
         if task_type == "SIMPLE" and name not in supported_atoms:
             raise DefinitionValidationError(f"不支持的原子: {name}")
+        if task_type == "SIMPLE" and name == JOB_EXECUTE_ATOM:
+            _validate_job_execution_source(task, strict=strict_inputs)
         if task_type == "SIMPLE" and strict_inputs:
             _validate_atom_inputs(task, atom_catalog)
         if task_type != "SIMPLE" and task_type not in SUPPORTED_SYSTEM_TASKS:
@@ -822,29 +846,53 @@ def _compile_job_execution_inputs(definition: dict[str, Any]) -> None:
         if task.get("name") != JOB_EXECUTE_ATOM or task.get("type") != "SIMPLE":
             continue
         inputs = task["inputParameters"]
-        if "${" in inputs["script_content"]:
+        script_content = inputs.get("script_content")
+        if isinstance(script_content, str) and "${" in script_content:
             try:
-                inputs["script_content"] = {"encoded": encode_job_literal(inputs["script_content"])}
+                inputs["script_content"] = {"encoded": encode_job_literal(script_content)}
             except ValueError:
                 raise _invalid_job_input(task, "script_content", "脚本无法编码") from None
         if PARAM_BINDINGS_FIELD in inputs:
             inputs[PARAM_BINDINGS_FIELD] = _compile_job_param_bindings(task, inputs[PARAM_BINDINGS_FIELD])
 
 
-def _compile_job_param_bindings(task: dict[str, Any], bindings: list[dict[str, Any]]) -> list[dict[str, str]]:
+def _template_binding_name(binding: dict[str, Any]) -> str:
+    name = binding.get("name")
+    if isinstance(name, str) and name.strip():
+        return name.strip()
+    return ""
+
+
+def _compile_job_param_bindings(task: dict[str, Any], bindings: list[dict[str, Any]]) -> list[dict[str, Any]]:
     compiled = []
     for position, binding in enumerate(bindings, 1):
+        name = _template_binding_name(binding)
+        # 带名字但未标记改过的值不进入流程；加密默认值和脱敏占位符都留在作业平台。
+        if name and binding.get("is_modified") is not True:
+            compiled.append({"kind": "literal", "name": name, "is_modified": False})
+            continue
+        extra = {"name": name} if name else {}
+        if binding.get("is_modified") is True:
+            extra["is_modified"] = True
         if binding["kind"] == "literal":
             try:
                 encoded = encode_job_literal(binding["value"])
             except (TypeError, ValueError, RecursionError):
                 raise _invalid_job_input(task, PARAM_BINDINGS_FIELD, f"执行参数 {position} 的字面量无法编码") from None
-            compiled.append({"kind": "literal", "encoded": encoded})
+            compiled.append({"kind": "literal", "encoded": encoded, **extra})
         else:
             expression = re.sub(r"\$\{system\.([a-z_]+)}", r"${workflow.input.__system.\1}", binding["expression"])
-            compiled.append({"kind": "reference", "value": expression})
+            compiled.append({"kind": "reference", "value": expression, **extra})
+    probe = []
+    for binding in compiled:
+        if binding.get("is_modified") is False:
+            probe.append({"kind": "reference", "value": ""})
+        elif binding["kind"] == "literal":
+            probe.append({"kind": "literal", "encoded": binding["encoded"]})
+        else:
+            probe.append({"kind": "reference", "value": ""})
     try:
-        job_bound_params([binding if binding["kind"] == "literal" else {"kind": "reference", "value": ""} for binding in compiled])
+        job_bound_params(probe)
     except ValueError as error:
         raise _invalid_job_input(task, PARAM_BINDINGS_FIELD, str(error)) from None
     return compiled
@@ -870,13 +918,23 @@ def restore_job_execution_inputs(definition: dict[str, Any]) -> dict[str, Any]:
 
 
 def _restore_job_param_binding(binding: dict[str, Any]) -> dict[str, Any]:
-    if binding["kind"] == "literal":
+    if binding.get("is_modified") is False:
+        restored = {"kind": "literal", "value": "", "is_modified": False}
+    elif binding["kind"] == "literal":
         value = decode_job_literal(binding["encoded"], MAX_PARAM_LENGTH, "执行参数字面量无效")
-        return {"kind": "literal", "value": value}
-    if binding["kind"] == "reference":
+        restored = {"kind": "literal", "value": value}
+        if binding.get("is_modified") is True:
+            restored["is_modified"] = True
+    elif binding["kind"] == "reference":
         expression = re.sub(r"\$\{workflow\.input\.__system\.([a-z_]+)}", r"${system.\1}", binding["value"])
-        return {"kind": "reference", "expression": expression}
-    raise ValueError("执行参数绑定无效")
+        restored = {"kind": "reference", "expression": expression}
+        if binding.get("is_modified") is True:
+            restored["is_modified"] = True
+    else:
+        raise ValueError("执行参数绑定无效")
+    if binding.get("name"):
+        restored["name"] = binding["name"]
+    return restored
 
 
 def build_blank_definition() -> dict[str, Any]:

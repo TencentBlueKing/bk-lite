@@ -18,6 +18,7 @@ from apps.core.services.legacy_third_login_service import (
     extract_bearer_token,
     is_safe_legacy_external_callback_url,
     json_error,
+    peek_legacy_third_login_code,
 )
 from apps.core.services.login_auth_request_service import (
     AUTH_REQUEST_TTL,
@@ -106,23 +107,13 @@ def _attach_rotated_token_cookie(response, payload):
 
 
 def _set_auth_cookie_on_response(response, token):
-    """
-    统一设置认证 cookie。
-
-    在所有登录入口成功后调用此函数，确保 cookie 设置的一致性。
-    """
-    login_expired_time = 3600 * 24  # default 24h
-    try:
-        setting = SystemSettings.objects.filter(key="login_expired_time").first()
-        if setting:
-            login_expired_time = int(float(setting.value) * 3600)
-    except Exception:
-        pass
+    """统一设置认证 cookie。存活时间是控制台凭证的 7 天硬上限。"""
+    from apps.system_mgmt.utils.login_session import CONSOLE_CREDENTIAL_MAX_AGE_SECONDS
 
     response.set_cookie(
         "bklite_token",
         token,
-        max_age=login_expired_time,
+        max_age=CONSOLE_CREDENTIAL_MAX_AGE_SECONDS,
         path="/",
         secure=not django_settings.DEBUG,
         httponly=True,
@@ -717,6 +708,28 @@ def reset_pwd(request):
         )
 
 
+@api_view(["POST"])
+def login_session_heartbeat(request):
+    token = extract_bearer_token(request)
+    if not token:
+        return JsonResponse({"result": False, "message": "Authentication required"}, status=401)
+    try:
+        from apps.system_mgmt.utils.login_session import TOKEN_USE_CONSOLE, TOKEN_USE_EXTERNAL, decode_claims, refresh_console_activity
+
+        claims = decode_claims(token)
+        if claims.get("token_use") == TOKEN_USE_EXTERNAL:
+            return JsonResponse({"result": False, "message": "Token is invalid"}, status=401)
+        if claims.get("token_use") != TOKEN_USE_CONSOLE:
+            exp = claims.get("exp")
+            if exp is None:
+                return JsonResponse({"result": False, "message": "Token is invalid"}, status=401)
+            return JsonResponse({"result": True, "data": {"idle_deadline": int(exp)}})
+        deadline = refresh_console_activity(claims)
+    except Exception:
+        return JsonResponse({"result": False, "message": "Token is invalid"}, status=401)
+    return JsonResponse({"result": True, "data": {"idle_deadline": deadline}})
+
+
 @api_view(["GET"])
 def login_info(request):
     try:
@@ -751,6 +764,15 @@ def login_info(request):
                 "timezone": getattr(request.user, "timezone", "Asia/Shanghai"),
             },
         }
+        token = extract_bearer_token(request)
+        if token:
+            from apps.system_mgmt.utils.login_session import TOKEN_USE_CONSOLE, decode_claims, idle_deadline
+
+            claims = decode_claims(token)
+            if claims.get("token_use") == TOKEN_USE_CONSOLE:
+                deadline = idle_deadline(claims)
+                if deadline is not None:
+                    response_data["data"]["idle_deadline"] = deadline
 
         return JsonResponse(response_data)
     except Exception as e:
@@ -1519,12 +1541,27 @@ def legacy_third_login_exchange(request):
         data = _parse_request_data(request)
         code = (data.get("code") or "").strip()
         origin = request.META.get("HTTP_ORIGIN", "")
-        payload = consume_legacy_third_login_code(code, origin)
+        payload = peek_legacy_third_login_code(code, origin)
         if not payload:
             return apply_exchange_cors(request, json_error(GENERIC_EXCHANGE_ERROR, status=400))
+        from django.db import InterfaceError, OperationalError
+
+        from apps.system_mgmt.nats.common import _verify_token
+        from apps.system_mgmt.utils.login_session import encode_claims, external_claims
+
+        try:
+            user = _verify_token(payload["token"])
+        except (OperationalError, InterfaceError):
+            raise
+        except Exception:
+            consume_legacy_third_login_code(code, origin)
+            return apply_exchange_cors(request, json_error(GENERIC_EXCHANGE_ERROR, status=400))
+        if not consume_legacy_third_login_code(code, origin):
+            return apply_exchange_cors(request, json_error(GENERIC_EXCHANGE_ERROR, status=400))
+        issued = encode_claims(external_claims(user.id))
         return apply_exchange_cors(
             request,
-            JsonResponse({"result": True, "data": {"token": payload["token"]}}),
+            JsonResponse({"result": True, "data": {"token": issued}}),
         )
     except Exception as error:
         logger.error(

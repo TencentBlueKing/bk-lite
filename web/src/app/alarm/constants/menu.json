@@ -1,6 +1,12 @@
 {
   "zh": [
     {
+      "title": "告警",
+      "icon": "warning-solid",
+      "url": "/alarm/alarms",
+      "name": "Alarms"
+    },
+    {
       "title": "事故",
       "icon": "qitashigu",
       "url": "/alarm/incidents",
@@ -13,12 +19,6 @@
           "isNotMenuItem": true
         }
       ]
-    },
-    {
-      "title": "告警",
-      "icon": "warning-solid",
-      "url": "/alarm/alarms",
-      "name": "Alarms"
     },
     {
       "title": "集成",
@@ -99,6 +99,12 @@
   ],
   "en": [
     {
+      "title": "Alarms",
+      "icon": "warning-solid",
+      "url": "/alarm/alarms",
+      "name": "Alarms"
+    },
+    {
       "title": "Incident",
       "icon": "qitashigu",
       "url": "/alarm/incidents",
@@ -111,12 +117,6 @@
           "isNotMenuItem": true
         }
       ]
-    },
-    {
-      "title": "Alarms",
-      "icon": "warning-solid",
-      "url": "/alarm/alarms",
-      "name": "Alarms"
     },
     {
       "title": "Integration",

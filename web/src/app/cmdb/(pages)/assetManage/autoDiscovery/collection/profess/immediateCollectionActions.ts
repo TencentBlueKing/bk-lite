@@ -11,6 +11,7 @@ export interface CollectionActions {
   collectNowEnabled: boolean;
   testEnabled: boolean;
   viewEnabled: boolean;
+  editEnabled: boolean;
 }
 
 function isKubernetes(input: CollectionActionInput) {
@@ -24,5 +25,6 @@ export function collectionActions(input: CollectionActionInput): CollectionActio
     collectNowEnabled: !kubernetes && !input.testing,
     testEnabled: !input.testing && !input.collecting,
     viewEnabled: true,
+    editEnabled: !input.collecting,
   };
 }

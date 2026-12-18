@@ -7485,6 +7485,8 @@
       ],
       instrumentations
     });
+    if (!faro2)
+      throw new TypeError("Faro initialization failed");
     installNamedClicks(faro2);
     function syncViewFromLocation() {
       faro2.api.setView({ name: window.location.pathname || "/" });
@@ -7531,4 +7533,4 @@
   root.initCoreRum = initCoreRum;
 })();
 
-//# debugId=8F3C4D5383ECDA7164756E2164756E21
+//# debugId=645167B947DE6DE264756E2164756E21

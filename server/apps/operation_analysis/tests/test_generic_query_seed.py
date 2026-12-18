@@ -288,6 +288,25 @@ def test_generic_query_seed_enums_match_module_constants():
         assert "created_at" in _option_values(_param(shared, "time_field"))
         assert "received_at" in _option_values(_param(shared, "time_field"))
     distribution = sources["alert/query_alert_center_distribution"]
+    keyword_aliases = {"title": "告警名称", "resource_name": "告警对象", "content": "告警内容"}
+    for rest_api in (
+        "alert/query_alert_center",
+        "alert/query_alert_center_counts",
+        "alert/query_alert_center_distribution",
+    ):
+        shared = sources[rest_api]
+        names = [param["name"] for param in shared["params"]]
+        status_at = names.index("status")
+        assert names[status_at + 1 : status_at + 4] == ["title", "resource_name", "content"]
+        for name, alias in keyword_aliases.items():
+            param = _param(shared, name)
+            assert param["alias_name"] == alias
+            assert param["type"] == "string"
+            assert param["value"] == ""
+            assert param.get("required") is not True
+            assert param["filterType"] == "params"
+            assert param["inputConfig"] == {"control": "input"}
+            assert "不填则不过滤" in param["desc"]
     assert "source_name" in _option_values(_param(distribution, "group_by"))
     assert "level" in _option_values(_param(distribution, "group_by"))
     assert "group_by" not in {param["name"] for param in center["params"]}

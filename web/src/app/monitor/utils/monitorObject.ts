@@ -731,3 +731,9 @@ const POD_MONITOR_OBJECT_NAMES = new Set(['Pod', 'K3SPod']);
 
 export const isPodMonitorObject = (name?: string | null): boolean =>
   Boolean(name && POD_MONITOR_OBJECT_NAMES.has(name));
+
+/** 实例名随采集上报的 resource_name 刷新，列表直接展示实例名而不是身份键第二段。 */
+const RESOURCE_NAMED_OBJECT_NAMES = new Set(['Wireless AP']);
+
+export const isResourceNamedObject = (name?: string | null): boolean =>
+  Boolean(name && RESOURCE_NAMED_OBJECT_NAMES.has(name));

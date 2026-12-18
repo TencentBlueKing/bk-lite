@@ -63,6 +63,12 @@ function openEditor(
   </IntlProvider></StrictMode>);
 }
 
+async function openAddMenu(name: '添加条件' | '添加条件组') {
+  const buttons = screen.getAllByRole('button', { name: '添加' });
+  fireEvent.mouseEnter(buttons[buttons.length - 1]);
+  fireEvent.click(await screen.findByRole('menuitem', { name }));
+}
+
 async function selectOption(name: string, label: string) {
   const input = screen.getByRole('combobox', { name });
   fireEvent.mouseDown(input);
@@ -81,10 +87,10 @@ it('保存组合条件和调整后的动作顺序', async () => {
   openEditor(onSave);
   fireEvent.change(screen.getByLabelText('名称'), { target: { value: '工单规则' } });
 
-  fireEvent.click(screen.getByRole('button', { name: '添加条件' }));
+  await openAddMenu('添加条件');
   await selectOption('字段 1', '工单标题');
   fireEvent.change(screen.getByLabelText('值 1'), { target: { value: '工单' } });
-  fireEvent.click(screen.getByRole('button', { name: '添加条件组' }));
+  await openAddMenu('添加条件组');
   await selectOption('字段 2.1', '工单状态');
   await selectOption('值 2.1', '待处理');
 
@@ -172,7 +178,7 @@ it('按生效范围搜索表单字段并以数值保存条件', async () => {
   await selectOption('流程', '采购流程');
   fireEvent.change(screen.getByLabelText('名称'), { target: { value: '流程条件' } });
   fireEvent.change(screen.getByLabelText('标签名称 1'), { target: { value: '大额采购' } });
-  fireEvent.click(screen.getByRole('button', { name: '添加条件' }));
+  await openAddMenu('添加条件');
 
   const fields = screen.getByRole('combobox', { name: '字段 1' });
   fireEvent.mouseDown(fields);
@@ -197,7 +203,7 @@ it('旧条件展示字段名称并保留原有标识，也可显式选择手动�
     config: { when: { field: 'amount', op: '=', value: 300 }, actions: [{ type: 'tag', value: '采购工单' }] },
   });
   expect(await screen.findByText('申请金额', { exact: true })).toBeTruthy();
-  fireEvent.click(screen.getByRole('button', { name: '添加条件' }));
+  await openAddMenu('添加条件');
   await selectOption('字段 2', '手动输入字段');
   fireEvent.change(screen.getByLabelText('字段标识 2'), { target: { value: 'custom.amount' } });
   fireEvent.change(screen.getByLabelText('值 2'), { target: { value: '旧系统' } });

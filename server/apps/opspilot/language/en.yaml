@@ -263,7 +263,7 @@ tools:
       monitor_list_objects:
         description: List managed monitor object types.
       monitor_list_object_instances:
-        description: List monitor instances for an object type (name, IP, etc.).
+        description: List monitor instances for an object type one page at a time (name, IP). At most 100 per page; keyword is applied before paging.
       monitor_list_object_metrics:
         description: List metric definitions for an object type.
       monitor_list_instance_metrics:
@@ -280,6 +280,22 @@ tools:
         description: Query host CPU/memory/disk avg and max snapshot.
       monitor_get_host_resource_top_by_time:
         description: Rank all hosts by CPU/memory/disk usage within a time window (Top N). Times without a timezone use the current user's timezone.
+      monitor_list_policy_groups:
+        description: List monitor policy groups visible to the current organization.
+      monitor_get_policy_group:
+        description: Show a policy group's rules, check interval, and notification.
+      monitor_list_standalone_policies:
+        description: List standalone policies. Rules inside a policy group are excluded.
+      monitor_get_standalone_policy:
+        description: Show one standalone policy's alert condition.
+      monitor_get_instance_policy:
+        description: Show the policy group and standalone policies covering an instance.
+      monitor_list_condition_metrics:
+        description: List metrics that can be used to write an alert condition.
+      monitor_preview_policy_change:
+        description: Preview a monitor policy change without saving it.
+      monitor_apply_policy_change:
+        description: Save a monitor policy change that matches a confirmed preview.
   mlops:
     name: MLOps
     description: |
@@ -323,7 +339,7 @@ tools:
       Query and change BK-Lite CMDB assets with caller identity: models, instance CRUD, associations, topology, and full-text search. Permissions are enforced server-side.
     tools:
       cmdb_list_models:
-        description: List accessible CMDB models.
+        description: List accessible CMDB models without attribute definitions.
       cmdb_get_model_info:
         description: Get model details by model_id.
       cmdb_list_model_attrs:
@@ -358,12 +374,10 @@ tools:
         description: Create an instance association.
       cmdb_delete_instance_association:
         description: Delete an instance association.
-      cmdb_fulltext_search:
-        description: Full-text search instances.
       cmdb_fulltext_search_stats:
-        description: Full-text search stats.
+        description: Cross-model full-text stats. Returns the total and per-model counts, not instances.
       cmdb_fulltext_search_by_model:
-        description: Full-text search instances by model.
+        description: Paged full-text search within one model. model_id comes from stats or the user, at most 100 instances per page.
   alerts:
     name: Alert Center
     description: |
@@ -383,18 +397,20 @@ tools:
       log_list_groups:
         description: List accessible log groups.
       log_search_structured:
-        description: Search logs by content keywords. Content keywords must appear verbatim in the user text. Pass Chinese content in the keyword. Status, time, and query phrasing, such as current, which, active, or hours, are not keywords. Ordinary words and output formats are not keywords. error, hostnames, IPs, and metric names still count. Times without a timezone use the current user's timezone, for example 2026-10-22 14:28:00. Z or ±HH:MM keeps that offset. Omit both to search the last 24 hours.
+        description: Search logs by content keywords. At most 100 rows, default 10. Content keywords must appear verbatim in the user text. Pass Chinese content in the keyword. Status, time, and query phrasing, such as current, which, active, or hours, are not keywords. Ordinary words and output formats are not keywords. error, hostnames, IPs, and metric names still count. Times without a timezone use the current user's timezone, for example 2026-10-22 14:28:00. Z or ±HH:MM keeps that offset. Omit both to search the last 24 hours.
       log_search_raw:
-        description: Search logs with native LogsQL. Times without a timezone use the current user's timezone, for example 2026-10-22 14:28:00. Z or ±HH:MM keeps that offset. Omit both to search the last 24 hours.
+        description: Search logs with native LogsQL. At most 100 rows, default 10. Times without a timezone use the current user's timezone, for example 2026-10-22 14:28:00. Z or ±HH:MM keeps that offset. Omit both to search the last 24 hours.
   ops_analysis_dashboard:
     name: Operations Analytics Dashboard
     description: |
       Search operations analytics data sources with the current user's identity, and apply a validated proposal to the current dashboard.
     tools:
       search_data_sources:
-        description: Search data sources the current organization can use to build an operations analytics dashboard. candidates[].id is the only legal dataSource, and fields[].name is the only legal field name. Do not invent either. Use fields[].title for the widget title and fields[].description for the caption. chart_type lists the charts that source allows. Mix the types the catalog actually supports instead of making every widget single. Use at most two single or gauge widgets from an overview source; use pie, topN, line, or table from other sources for the rest. The next step must call prepare_dashboard_proposal. Do not reply with text only, and do not ask the user to add widgets by hand.
+        description: Search data sources the current organization can use to build an operations analytics dashboard. candidates[].id is the only legal dataSource, and fields[].name is the only legal field name. Do not invent either. Use fields[].title for the widget title and fields[].description for the caption. chart_type lists the charts that source allows. Mix the types the catalog actually supports instead of making every widget single. Use at most two single or gauge widgets from an overview source; use pie, topN, line, or table from other sources for the rest. Do not call resolve_dashboard_data_origin for a vague request that names no address, SQL, interface, or full source name. When candidates exist, call prepare_dashboard_proposal. When none are usable, say so and ask whether to add one. Call resolve_dashboard_data_origin only after the user gives an address, SQL, or interface. When the user named a source and several match, list the names and queries and wait. Do not write the canvas before the user chooses. Do not reply with text only, and do not ask the user to add widgets by hand.
       prepare_dashboard_proposal:
         description: Validate an operations analytics dashboard proposal and apply it to the current canvas. Do not call it again after it succeeds. proposal.schemaVersion must be "1.0". layout is a flat widget array; do not use row or children. dataSource must be a numeric id returned by search_data_sources, and fields must be names from that source. chartType must belong to that source's chart_type. single and gauge selectedFields must contain one field. pie uses dimensionField and valueField. The canvas has 12 columns, and widths on one row must sum to at most 12. dashboard_id is current. When the user asks to build a dashboard, this tool must be called; a text-only plan is not enough.
+      resolve_dashboard_data_origin:
+        description: Decide where a dashboard widget's data comes from. Reuse an existing data source when it can express the request. Do not call this tool for a vague build that has no locating facts, and do not ask for a source type. When the user gave an address, SQL, or interface and the current organization has no match, ask whether to add one before asking to save. Confirmation does not replace that question. Ask only for missing required fields, and do not default the port. Do not create a namespace or modify a builtin data source.
   attachment_file:
     name: Workflow Attachment File
     description: |
@@ -632,7 +648,7 @@ tools:
       - get_current_time: Get the current time in the current user's timezone
     tools:
       get_current_time:
-        description: Get the current time in the current user's timezone. Falls back to Asia/Shanghai when the timezone is missing or invalid.
+        description: Get the current time in the current user's timezone. Falls back to Asia/Shanghai when the timezone is missing or invalid. When the question depends on time, call get_current_time and calculate from that result instead of recalling the clock.
   duckduckgo:
     name: DuckDuckGo Search
     description: |
@@ -1040,12 +1056,6 @@ tools:
       Elasticsearch Operations Tool Module
 
       Provides Elasticsearch connection management, index inspection, and search/query capabilities for Agent to inspect and operate Elasticsearch clusters.
-  kubernetes_data_collection:
-    name: Kubernetes Data Collection
-    description: |
-      Kubernetes Data Collection Tool Module
-
-      Collects Kubernetes cluster resources, metrics, and events for inspection, observability, and analysis scenarios.
   agent_browser:
     name: Agent Browser
     description: |

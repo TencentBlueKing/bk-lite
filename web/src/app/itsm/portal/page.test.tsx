@@ -135,7 +135,8 @@ it('工作台展示真实工单、公告与趋势，移除目录后仍能搜索�
   expect(screen.getByText('未完成').closest('.ant-tag')).toBeTruthy();
   expect(screen.getByText('未完成').closest('.ant-tag-success')).toBeNull();
   expect(screen.getByRole('img', { name: '近 14 天新建与完成工单趋势' })).toBeTruthy();
-  fireEvent.click(screen.getByText('维护公告'));
+  const announcement = screen.getByText('维护公告').closest('details');
+  expect(announcement?.open).toBe(true);
   expect(screen.getByText('请提前保存工作')).toBeTruthy();
   const searchBox = screen.getByRole('textbox', { name: '搜索服务' });
   fireEvent.change(searchBox, { target: { value: '电脑' } });

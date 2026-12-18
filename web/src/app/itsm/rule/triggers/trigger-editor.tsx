@@ -7,6 +7,7 @@ import { FieldRow } from '@/app/itsm/components/field-row';
 import { ItsmDrawer } from '@/app/itsm/components/interaction-surfaces';
 import { ItsmInputError } from '@/app/itsm/components/error-feedback';
 import { useTranslation } from '@/utils/i18n';
+import { ConditionAddMenu, ConditionRemoveButton } from '@/app/itsm/components/condition-builder';
 import { ConditionFields } from './condition-fields';
 import { conditionFieldCatalog, type ConditionFieldCatalog } from './trigger-condition-fields';
 import { TriggerNotification } from './trigger-notification';
@@ -63,17 +64,12 @@ function ConditionGroup({ group, change, catalog, depth = 0, position = '', onRe
       {hasRows && <Radio.Group aria-label={t('itsm.rule.triggerMatchMode')} value={group.logic}
         options={[{ value: 'and', label: t('itsm.rule.triggerMatchAll') }, { value: 'or', label: t('itsm.rule.triggerMatchAny') }]}
         onChange={event => change({ ...group, logic: event.target.value })} />}
-      <div className="ml-auto flex shrink-0 items-center gap-1">
-        <Button type="text" size="small" className="px-1" icon={<PlusOutlined />} aria-label={t('itsm.rule.triggerAddCondition')}
-          onClick={() => change({ ...group, items: [...group.items, newCondition()] })}>
-          {t('itsm.rule.triggerAddCondition')}
-        </Button>
-        {depth < 2 && hasRows && <Button type="text" size="small" className="px-1" icon={<PlusOutlined />} aria-label={t('itsm.rule.triggerAddConditionGroup')}
-          onClick={() => change({ ...group, items: [...group.items, newConditionGroup([newCondition()])] })}>
-          {t('itsm.rule.triggerAddConditionGroup')}
-        </Button>}
-        {onRemove && <Button type="text" size="small" icon={<DeleteOutlined />} aria-label={t('itsm.rule.triggerRemoveCondition', undefined, { position })}
-          onClick={onRemove} />}
+      <div className="ml-auto flex items-center gap-1">
+        <ConditionAddMenu addLabel={t('itsm.condition.add')} conditionLabel={t('itsm.condition.addCondition')}
+          groupLabel={depth < 2 ? t('itsm.condition.addGroup') : undefined}
+          onAddCondition={() => change({ ...group, items: [...group.items, newCondition()] })}
+          onAddGroup={depth < 2 ? () => change({ ...group, items: [...group.items, newConditionGroup([newCondition()])] }) : undefined} />
+        {onRemove ? <ConditionRemoveButton label={t('itsm.rule.triggerRemoveCondition', undefined, { position })} onClick={onRemove} /> : null}
       </div>
     </div>
     {hasRows && <ul className="m-0 flex list-none flex-col gap-3 p-0">
@@ -88,10 +84,9 @@ function ConditionGroup({ group, change, catalog, depth = 0, position = '', onRe
             <ConditionGroup group={row} change={update} catalog={catalog} depth={depth + 1} position={rowPosition} onRemove={remove} />
           </li>;
         }
-        return <li className="flex items-end gap-2" key={row.id}>
+        return <li className="flex min-w-0 items-end gap-1" key={row.id}>
           <ConditionFields row={row} change={update} position={rowPosition} catalog={catalog} />
-          <Button type="text" icon={<DeleteOutlined />} aria-label={t('itsm.rule.triggerRemoveCondition', undefined, { position: rowPosition })}
-            onClick={remove} />
+          <ConditionRemoveButton label={t('itsm.rule.triggerRemoveCondition', undefined, { position: rowPosition })} onClick={remove} />
         </li>;
       })}
     </ul>}
@@ -204,8 +199,7 @@ export function TriggerEditor({ item, getOptions, onCancel, onSave }: TriggerEdi
           </div>)}
         </div>}
       </Section>
-      <Section title={t('itsm.rule.when')} tip={conditionTip} extra={draft.when.items.length === 0 && <Button type="text" size="small" className="px-1" icon={<PlusOutlined />}
-        aria-label={t('itsm.rule.triggerAddCondition')} onClick={addCondition}>{t('itsm.rule.triggerAddCondition')}</Button>}>
+      <Section title={t('itsm.rule.when')} tip={conditionTip} extra={draft.when.items.length === 0 && <ConditionAddMenu addLabel={t('itsm.condition.add')} conditionLabel={t('itsm.condition.addCondition')} groupLabel={t('itsm.condition.addGroup')} onAddCondition={addCondition} onAddGroup={() => patch({ when: { ...draft.when, items: [newConditionGroup([newCondition()])] } })} />}>
         {draft.when.items.length > 0 && <ConditionGroup group={draft.when} change={when => patch({ when })} catalog={catalog} />}
       </Section>
       <Section title={t('itsm.rule.response')} tip={t('itsm.rule.triggerActionHint')} extra={<Button type="text" size="small" className="px-1" icon={<PlusOutlined />}
@@ -229,24 +223,22 @@ export function TriggerEditor({ item, getOptions, onCancel, onSave }: TriggerEdi
               return { ...current, actions };
             });
             return <li key={action.id} className="flex flex-col gap-3">
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
-                <div className="flex w-full min-w-0 flex-col gap-2 sm:w-52 sm:shrink-0">
-                  <span className={fieldLabel}>{t('itsm.rule.triggerAction')} {position}</span>
-                  <Select className="w-full" aria-label={`${t('itsm.rule.triggerAction')} ${position}`} value={action.type}
-                    options={TRIGGER_ACTIONS.map(option => ({ value: option.value, label: t(`itsm.rule.${option.labelKey}`) }))}
-                    onChange={type => update({ type, value: '', notice: type === 'notice' ? newTriggerNotice() : undefined })} />
-                </div>
-                {action.type !== 'notice' && <div className="flex min-w-0 flex-1 flex-col gap-2">
-                  <span className={fieldLabel}>{parameter}</span>
+              <div className="flex min-w-0 items-center gap-3">
+                <span className={`${fieldLabel} shrink-0`}>{t('itsm.rule.triggerAction')} {position}</span>
+                <Select className="w-40 shrink-0" aria-label={`${t('itsm.rule.triggerAction')} ${position}`} value={action.type}
+                  options={TRIGGER_ACTIONS.map(option => ({ value: option.value, label: t(`itsm.rule.${option.labelKey}`) }))}
+                  onChange={type => update({ type, value: '', notice: type === 'notice' ? newTriggerNotice() : undefined })} />
+                {action.type !== 'notice' && <>
+                  <span className={`${fieldLabel} shrink-0`}>{parameter}</span>
                   {action.type === 'status'
-                    ? <Select className="w-full" aria-label={`${parameter} ${position}`} value={action.value || undefined}
+                    ? <Select className="min-w-0 flex-1" aria-label={`${parameter} ${position}`} value={action.value || undefined}
                       showSearch optionFilterProp="label" loading={!choices && !choicesError} disabled={readOnly || !choices}
                       options={choices?.statuses.map(status => ({ label: status.name, value: status.key }))}
                       onChange={value => update({ value })} />
-                    : <Input aria-label={`${parameter} ${position}`} maxLength={64}
+                    : <Input className="min-w-0 flex-1" aria-label={`${parameter} ${position}`} maxLength={64}
                       value={action.value} onChange={event => update({ value: event.target.value })} />}
-                </div>}
-                <div className={`flex shrink-0 gap-1 ${action.type === 'notice' ? 'sm:ml-auto' : ''}`}>
+                </>}
+                <div className="ml-auto flex shrink-0 gap-1">
                   <Button type="text" icon={<ArrowUpOutlined />} disabled={readOnly || index === 0}
                     aria-label={t('itsm.rule.triggerMoveUp', undefined, { position })} onClick={() => move(-1)} />
                   <Button type="text" icon={<ArrowDownOutlined />} disabled={readOnly || position === draft.actions.length}
@@ -267,7 +259,7 @@ export function TriggerEditor({ item, getOptions, onCancel, onSave }: TriggerEdi
     </div>
   );
 
-  return <ItsmDrawer open destroyOnHidden width="min(860px, 100vw)" title={title}
+  return <ItsmDrawer open destroyOnHidden width="min(720px, 100vw)" title={title}
     formValue={draft} onCancel={onCancel} onOk={readOnly ? undefined : save}>
     <ConfigProvider componentDisabled={readOnly || undefined}>{form}</ConfigProvider>
   </ItsmDrawer>;

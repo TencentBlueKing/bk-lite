@@ -93,9 +93,9 @@ def test_single_k8s_instance_sets_default_instance_name(mocker):
 
     skill_tool = mocker.Mock()
     skill_tool.id = 1
-    skill_tool.name = "kubernetes_data_collection"
+    skill_tool.name = "kubernetes"
     skill_tool.is_build_in = False
-    skill_tool.params = {"name": "kubernetes_data_collection"}
+    skill_tool.params = {"name": "kubernetes"}
     mocker.patch("apps.opspilot.services.chat_service.SkillTools.objects.filter", return_value=[skill_tool])
 
     kwargs = {
@@ -113,7 +113,7 @@ def test_single_k8s_instance_sets_default_instance_name(mocker):
         "tools": [
             {
                 "id": 1,
-                "name": "kubernetes_data_collection",
+                "name": "kubernetes",
                 "kwargs": [
                     {
                         "key": "kubernetes_instances",
@@ -149,9 +149,9 @@ def test_multiple_k8s_instances_requires_real_instance_choice_without_all_option
 
     skill_tool = mocker.Mock()
     skill_tool.id = 1
-    skill_tool.name = "kubernetes_data_collection"
+    skill_tool.name = "kubernetes"
     skill_tool.is_build_in = False
-    skill_tool.params = {"name": "kubernetes_data_collection"}
+    skill_tool.params = {"name": "kubernetes"}
     mocker.patch("apps.opspilot.services.chat_service.SkillTools.objects.filter", return_value=[skill_tool])
 
     kwargs = {
@@ -168,7 +168,7 @@ def test_multiple_k8s_instances_requires_real_instance_choice_without_all_option
         "tools": [
             {
                 "id": 1,
-                "name": "kubernetes_data_collection",
+                "name": "kubernetes",
                 "kwargs": [
                     {
                         "key": "kubernetes_instances",

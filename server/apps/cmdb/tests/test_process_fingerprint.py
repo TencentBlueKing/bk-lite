@@ -82,12 +82,13 @@ def test_batch_init_calls_init_process_fingerprint():
     assert 'call_command("init_process_fingerprint")' in text
 
 
-def test_create_rejects_cloud_account(superuser):
-    request = _req("post", superuser, data={"target_type": "aliyun_account", "linux_process": "foo"})
+def test_create_accepts_custom_model(superuser):
+    request = _req("post", superuser, data={"target_type": "pos_terminal", "linux_process": "pos-agent"})
     response = ProcessFingerprintViewSet.as_view({"post": "create"})(request)
-    body = _body(response)
-    assert body["result"] is False
-    assert "不支持" in body["message"]
+    assert response.status_code == 201
+    row = ProcessFingerprint.objects.get(linux_process="pos-agent")
+    assert row.target_type == "pos_terminal"
+    assert row.built_in is False
 
 
 def test_create_mysql_process_allowed(superuser):

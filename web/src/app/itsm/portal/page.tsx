@@ -44,6 +44,19 @@ function forgetSearch(key: string, keyword: string) {
   return next;
 }
 
+function PortalAnnouncement({ item }: { item: PortalDashboard['announcements'][number] }) {
+  const [expanded, setExpanded] = useState(true);
+  return (
+    <details className="portal-announce" open={expanded} onToggle={(event) => {
+      const next = event.currentTarget.open;
+      setExpanded((current) => (current === next ? current : next));
+    }}>
+      <summary><CaretRightOutlined className="portal-announce-arrow" aria-hidden /><span className="portal-name truncate">{item.title}</span><time className="portal-meta shrink-0 tabular-nums">{item.created_at.slice(0, 10)}</time></summary>
+      <p className="portal-desc portal-announce-body mb-0 whitespace-pre-wrap break-words">{item.content}</p>
+    </details>
+  );
+}
+
 const bone = 'animate-neutral-pulse motion-reduce:animate-none bg-[var(--color-fill-2)]';
 const heroBone = 'portal-hero-bone animate-neutral-pulse motion-reduce:animate-none';
 const titleIcons: Record<WidgetType, ReactNode> = { stats: <AppstoreOutlined />, services: <AppstoreOutlined />, todo: <ClockCircleOutlined />, tickets: <FileTextOutlined />, trend: <CheckCircleOutlined />, announcements: <BellOutlined />, quick: <ThunderboltOutlined />, recents: <ClockCircleOutlined />, favorites: <StarOutlined /> };
@@ -64,50 +77,60 @@ function PortalHeroArt() {
 function PortalWidgetSkeleton({ kind }: { kind: 'rows' | 'tiles' }) {
   return <section className="portal-card portal-widget col-span-12 flex min-w-0 flex-col gap-3 overflow-hidden p-4 lg:col-span-6">
     <div className="portal-head flex h-8 shrink-0 items-center justify-between gap-3">
-      <div className="flex min-w-0 items-center">
-        <Bone className="mr-2 size-4 rounded-sm" />
-        <Bone className="h-4 w-20 rounded-md" />
+      <div className="portal-card-title flex min-w-0 items-center">
+        <Bone className="portal-title-icon size-4 rounded-sm" />
+        <Bone className="h-6 w-20 rounded-md" />
       </div>
-      <Bone className="h-3.5 w-14 rounded-md" />
+      <Bone className="h-5 w-14 rounded-md" />
     </div>
-    {kind === 'rows' ? <div className="flex min-h-0 flex-col">
-      {Array.from({ length: 3 }, (_, index) => <div key={index} className="portal-row flex flex-col gap-2">
-        <div className="flex items-center justify-between gap-3">
-          <Bone className="h-4 w-2/5 rounded-md" />
-          <Bone className="h-5 w-12 rounded-full" />
-        </div>
-        <div className="flex items-center gap-2">
-          <Bone className="h-3 w-24 rounded-md" />
-          <Bone className="h-3 w-14 rounded-md" />
-          <Bone className="size-3.5 rounded-full" />
-          <Bone className="h-3 w-16 rounded-md" />
-        </div>
-      </div>)}
-    </div> : <div className="portal-quick-grid">
-      {Array.from({ length: 4 }, (_, index) => <div key={index} className="portal-tile portal-quick">
-        <Bone className="size-9 shrink-0 rounded-[10px]" />
-        <div className="min-w-0 flex-1 space-y-2">
-          <Bone className="h-4 w-2/3 rounded-md" />
-          <Bone className="h-3 w-4/5 rounded-md" />
-        </div>
-      </div>)}
-    </div>}
+    <div className="portal-body flex min-h-0 flex-1 flex-col">
+      {kind === 'rows' ? <div className="flex min-h-0 flex-col">
+        {Array.from({ length: 3 }, (_, index) => <div key={index} className="portal-row flex min-w-0 flex-col gap-1">
+          <div className="flex items-center gap-3">
+            <Bone className="h-5 min-w-0 flex-1 rounded-md" />
+            <Bone className="h-[22px] w-12 shrink-0 rounded" />
+          </div>
+          <div className="flex items-center gap-2">
+            <Bone className="h-4 w-24 rounded-md" />
+            <Bone className="h-[18px] w-14 rounded" />
+            <Bone className="size-3.5 rounded-full" />
+            <Bone className="h-4 w-16 rounded-md" />
+          </div>
+        </div>)}
+      </div> : <div className="portal-quick-grid">
+        {Array.from({ length: 4 }, (_, index) => <div key={index} className="portal-tile portal-quick">
+          <Bone className="size-9 shrink-0 rounded-[10px]" />
+          <div className="min-w-0 flex-1">
+            <Bone className="h-5 w-2/3 rounded-md" />
+            <Bone className="mt-0.5 h-5 w-4/5 rounded-md" />
+          </div>
+          <Bone className="size-6 shrink-0 rounded-md" />
+        </div>)}
+      </div>}
+    </div>
   </section>;
 }
 
 function PortalSkeleton({ label }: { label: string }) {
   return <div role="status" aria-busy="true" aria-label={label} className="itsm-portal is-blue flex flex-col gap-4">
     <div aria-hidden="true" className="portal-hero">
-      <Bone hero className="h-8 w-48 rounded-md" />
-      <Bone hero className="mt-2 h-4 w-72 max-w-full rounded-md" />
-      <Bone hero className="portal-hero-search mt-4 h-11 w-full max-w-[600px] rounded-[10px]" />
+      <div className="portal-hero-copy min-w-0">
+        <Bone hero className="h-[34px] w-36 rounded-md" />
+        <Bone hero className="mt-3 h-[22px] w-64 max-w-full rounded-md" />
+        <Bone hero className="portal-search-bar" />
+        <div className="portal-recent-searches">
+          <Bone hero className="h-[22px] w-14 rounded-md" />
+          <Bone hero className="h-[26px] w-20 rounded-full" />
+          <Bone hero className="h-[26px] w-20 rounded-full" />
+        </div>
+      </div>
     </div>
     <div aria-hidden="true" className="grid grid-cols-2 gap-4 md:grid-cols-4">
       {Array.from({ length: 4 }, (_, index) => <div key={index} className="portal-card portal-stat flex min-h-[80px] items-center gap-3 px-4">
-        <Bone className="size-10 shrink-0 rounded-[10px]" />
+        <Bone className="portal-glyph rounded-[10px]" />
         <div className="min-w-0">
-          <Bone className="h-3.5 w-16 rounded-md" />
-          <Bone className="mt-2 h-7 w-10 rounded-md" />
+          <Bone className="h-[18px] w-16 rounded-md" />
+          <Bone className="mt-1.5 h-8 w-10 rounded-md" />
         </div>
       </div>)}
     </div>
@@ -203,7 +226,7 @@ export default function PortalPage() {
       case 'favorites': return <ServiceListRows variant="memory" empty={t('itsm.quickSubmit.emptyFavorites')} portal={portal} items={portal.favorites} onFavorite={favorite} pending={favoriteBusy} />;
       case 'todo': case 'tickets': return <TicketRows items={dashboard[type]} allowed={dashboard.can_view_tickets} />;
       case 'trend': return <TrendChart data={dashboard.trend} />;
-      case 'announcements': return dashboard.announcements.length ? <div className="portal-announce-list">{dashboard.announcements.map(item => <details key={item.id} className="portal-announce"><summary><CaretRightOutlined className="portal-announce-arrow" aria-hidden /><span className="portal-name truncate">{item.title}</span><time className="portal-meta shrink-0 tabular-nums">{item.created_at.slice(0, 10)}</time></summary><p className="portal-desc portal-announce-body mb-0 whitespace-pre-wrap break-words">{item.content}</p></details>)}</div> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('itsm.portalWidget.emptyAnnouncements')} />;
+      case 'announcements': return dashboard.announcements.length ? <div className="portal-announce-list">{dashboard.announcements.map(item => <PortalAnnouncement key={item.id} item={item} />)}</div> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('itsm.portalWidget.emptyAnnouncements')} />;
       case 'stats': return <PortalStatsGrid stats={dashboard.stats} half={half} />;
     }
   };

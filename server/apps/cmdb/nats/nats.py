@@ -760,6 +760,18 @@ def _serialize_instance_for_transport(instance):
     return {key: value for key, value in dict(instance or {}).items() if key not in {"_id", "_labels", "permission"}}
 
 
+# 属性定义存在模型节点的 attrs 上，全量目录带上后会超过 NATS 1MB。
+_MODEL_LIST_SCHEMA_FIELDS = frozenset({"attrs", "unique_rules"})
+
+
+def _serialize_model_list_item(model):
+    """模型目录只保留标识字段。属性定义用 search_model_attrs，单模型节点用 get_model_info。"""
+    item = _serialize_instance_for_transport(model)
+    for key in _MODEL_LIST_SCHEMA_FIELDS:
+        item.pop(key, None)
+    return item
+
+
 @nats_client.register
 def update_instance(params):
     """
@@ -960,21 +972,21 @@ def search_model_attrs(params):
 @nats_client.register
 @_accept_legacy_rpc_kwargs
 def search_models(params=None):
-    """
-    查询模型列表
+    """查询可见模型目录。
 
-    params={
-        "classification_id": "host_mgmt",  # 可选；按分类过滤
-    }
-    -> [<模型定义>, ...]
+    params={"classification_id": "host_mgmt"}  # 可选；按分类过滤
+    -> [{model_id, model_name, classification_id, icn, ...}, ...]
+
+    不含 attrs、unique_rules。属性定义用 search_model_attrs。
     """
     params = params or {}
     classification_id = params.get("classification_id")
     classification_ids = [classification_id] if classification_id else None
-    return ModelManage.search_model(
+    models = ModelManage.search_model(
         classification_ids=classification_ids,
         include_hidden=False,
     )
+    return [_serialize_model_list_item(item) for item in models]
 
 
 @nats_client.register
@@ -3270,7 +3282,7 @@ def search_models_for_llm(params=None):
     if classification_id:
         models = [item for item in models if item.get("classification_id") == classification_id]
     models = [item for item in models if _llm_has_model_view(item, permission_map)]
-    return [_serialize_instance_for_transport(item) for item in models]
+    return [_serialize_model_list_item(item) for item in models]
 
 
 @nats_client.register
@@ -3341,7 +3353,12 @@ def list_instances_for_llm(params):
     )
     need_format = params.get("format", True)
     raw_items = _format_asset_instances_response(model_id, instances) if need_format else instances
-    return {"count": count, "items": [_serialize_instance_for_transport(item) for item in raw_items]}
+    return {
+        "count": count,
+        "page": page,
+        "page_size": page_size,
+        "items": [_serialize_instance_for_transport(item) for item in raw_items],
+    }
 
 
 @nats_client.register

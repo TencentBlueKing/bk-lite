@@ -71,7 +71,7 @@
       "type": "input",
       "required": false,
       "editable": false,
-      "default": "lanplus",
+      "default_value": "lanplus",
       "description": "表示使用 LAN+ 协议进行访问（通常用于较新版本的 IPMI）",
       "widget_props": {
         "placeholder": "协议",

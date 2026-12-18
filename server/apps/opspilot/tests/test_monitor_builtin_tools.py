@@ -79,7 +79,6 @@ def test_builtin_tool_display_name_keys_exist_in_en_and_zh():
         "github",
         "jenkins",
         "kubernetes",
-        "kubernetes_data_collection",
         "postgres",
         "mysql",
         "oracle",

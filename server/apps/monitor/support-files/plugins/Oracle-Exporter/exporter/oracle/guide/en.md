@@ -54,7 +54,8 @@ GRANT SELECT ON V_$ASM_ALIAS TO <monitor_user>;
 GRANT SELECT ON V_$ASM_DISKGROUP TO <monitor_user>;
 GRANT SELECT ON V_$ASM_FILE TO <monitor_user>;
 -- Collect archive logs: V_$ARCHIVE_DEST, and V_$DATABASE to confirm archive mode. A single instance that already uses archive logging can receive these grants on its own.
--- When the archive destination is an ASM disk group, also grant V_$ASM_DISKGROUP. Disk group capacity already uses V_$ASM_DISKGROUP_STAT in the default grants.
+-- A filesystem fast recovery area also needs V_$RECOVERY_FILE_DEST. An ASM disk group also needs V_$ASM_DISKGROUP.
+GRANT SELECT ON V_$RECOVERY_FILE_DEST TO <monitor_user>;
 -- Collect Data Guard: V_$DATAGUARD_STATS. V_$DATABASE is also required when Data Guard is on.
 -- Transport lag and apply lag exist only on the physical standby. Grant on the paired primary, and point the collector at the standby.
 GRANT SELECT ON V_$DATAGUARD_STATS TO <monitor_user>;
@@ -105,9 +106,9 @@ When the role is `PHYSICAL STANDBY` and the open mode is `MOUNTED`, missing tabl
 
 ### RAC and ASM
 
-RAC users and grants belong to the database, not to one node. Grant once on any open instance. Create a separate collector for each instance you want to show, using that instance's host and `service_name` and the same account.
+RAC users and grants belong to the database, not to one node. Grant once on any open instance. Create a separate collector for each instance you want to show, using that instance's host and `service_name` and the same account. Oracle 11.2 and later can turn on Collect RAC with the same `GV_$INSTANCE` grant.
 
-ASM metrics are queried through the database session on `V$ASM_` views. Do not log in to `+ASM` separately. Keep Collect ASM off when ASM is not in use. When the archive destination is an ASM disk group, Collect Archive Logs also needs `V_$ASM_DISKGROUP`.
+ASM metrics are queried through the database session on `V$ASM_` views. Do not log in to `+ASM` separately. Keep Collect ASM off when ASM is not in use. Grant `V_$ASM_DISKGROUP` when archives sit on an ASM disk group; the metrics report disk group capacity. Grant `V_$RECOVERY_FILE_DEST` when archives sit in a filesystem fast recovery area; the metrics report the area limit and used space. A directory outside the recovery area has no archive space metrics.
 
 ## Pre-checks
 
@@ -136,7 +137,7 @@ nc -vz db.example.com 1521
 | Interval | Yes | Collection interval in seconds; default `60`. |
 | Collect ASM | No | Off by default. Keep it off when ASM is not in use. Grant the matching views before turning it on, to avoid useless queries and extra overhead. |
 | Collect RAC | No | Off by default. Keep it off on a single instance without RAC. Grant the matching views before turning it on, to avoid useless queries and extra overhead. |
-| Collect Archive Logs | No | Off by default. Keep it off when archive logging is not enabled. A single instance that already uses archive logging can turn this on by itself. Grant the matching views first. |
+| Collect Archive Logs | No | Off by default. Keep it off when archive logging is not enabled. A single instance that already uses archive logging can turn this on by itself. Grant `V_$ASM_DISKGROUP` for an ASM disk group, or `V_$RECOVERY_FILE_DEST` for a filesystem fast recovery area. |
 | Collect Data Guard | No | Off by default. Keep it off when Data Guard is not deployed. Transport lag and apply lag are collected on the physical standby. Grant in the same container on the paired primary, and turn the switch on after that redo is applied on the standby. |
 | Query Timeout | No | Maximum wait for a single query, in seconds. The default is `5`. |
 | Max Open Connections | No | Maximum number of database connections open at once. The default is `10`. |
@@ -177,6 +178,6 @@ Then confirm that these metrics are queryable in the platform:
 
 - A successful login does not prove access to every dynamic performance view. Use the actual query error in the collector log to grant the minimum required read access.
 - Disk group capacity, free space, and usage are collected by default. Disk reads, writes, and space by file type appear only when Collect ASM is on and the account can read the matching views. RAC and Data Guard metrics appear only when the matching switch is on and the account can read the corresponding views. On a single instance without those components, keep the matching switches off.
-- Archive log metrics appear when Collect Archive Logs is on and the account can read the archive views. A single instance that already uses archive logging can turn that switch on by itself.
+- Archive space appears when Collect Archive Logs is on. An ASM disk group reports disk group capacity. A filesystem fast recovery area reports the area limit. A directory outside the recovery area has none of these three metrics.
 - Keep an unused feature off to avoid useless queries and extra overhead.
 - Tablespace, session, and resource metrics depend on different views; verify both privileges and whether the target instance provides the data. A physical standby that stays `MOUNTED` has no tablespace, unusable-index, or invalid-object metrics. See "Where to grant, by architecture".

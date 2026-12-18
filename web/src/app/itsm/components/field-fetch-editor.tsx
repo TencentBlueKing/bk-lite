@@ -1,6 +1,6 @@
 'use client';
 import { ItsmModal as Modal } from '@/app/itsm/components/interaction-surfaces';
-import { cloneElement, isValidElement, useEffect, useRef, useState, type CSSProperties, type ReactElement } from 'react';
+import { cloneElement, isValidElement, useEffect, useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from 'react';
 import { ArrowRightOutlined, CaretRightOutlined, CheckCircleOutlined, CloseOutlined, DeleteOutlined, PlayCircleOutlined, PlusOutlined, SafetyCertificateOutlined } from '@ant-design/icons';
 import { Alert, Button, Checkbox, Input, Select } from 'antd';
 import { useItsmApi } from '../api/useItsmApi';
@@ -34,6 +34,21 @@ function JsonInput({ label, value, onChange }: { label: string; value: Record<st
     setText(e.target.value);
     try { const next = JSON.parse(e.target.value); if (!next || Array.isArray(next) || typeof next !== 'object') throw Error(); setError(false); onChange(next); } catch { setError(true); }
   }} />{error && <span className="text-[var(--color-fail)]">{t('itsm.fetchEditor.invalidJson')}</span>}</label>;
+}
+
+function pathName(path: { value?: string | number; label?: string; type?: string }) {
+  const value = path.value == null ? '' : String(path.value);
+  if (value) return value;
+  const suffix = path.type ? ` · ${path.type}` : '';
+  const label = path.label || '';
+  return suffix && label.endsWith(suffix) ? label.slice(0, -suffix.length) : label;
+}
+
+function PathChoice({ name, type }: { name: string; type?: string }) {
+  return <span className="flex w-full min-w-0 items-center justify-between gap-3">
+    <span className="min-w-0 truncate">{name}</span>
+    {type ? <span className="shrink-0 text-xs text-[var(--color-text-3)]">{type}</span> : null}
+  </span>;
 }
 
 function sampleCell(value: unknown) {
@@ -158,10 +173,29 @@ export function FieldFetchSettings({ field, fields, patch, initialCatalog, table
   const rowPaths = Array.isArray(sampleList) && sampleList.length ? localizeRootPath(samplePaths(sampleList[0])) : [];
   const columnPaths: SamplePath[] = tableColumns.map(c => ({ value: c.key, label: `${c.key} · ${c.type}`, type: ['number', 'integer', 'float'].includes(c.type) ? 'number' : c.type }));
   const optionsFor = (type: string) => compatiblePaths(directTable ? columnPaths : rowPaths.filter(p => capability?.shape !== 'tree' || !p.value.startsWith('children.')), type);
-  const mappingSelect = (label: string, value: string | undefined, options: SamplePath[], change: (v: string) => void, className = '') => row(label,
-    <Select aria-label={label} showSearch optionFilterProp="label" allowClear value={value === '' && options.some(o => o.value === '') ? '' : value || undefined} placeholder={sample || directTable ? t('itsm.fetchEditor.searchResponseField') : t('itsm.fetchEditor.testFirst')}
-      options={value && !options.some(o => o.value === value) ? [{ value, label: t('itsm.fetchEditor.currentConfiguration', undefined, { value }) }, ...options] : options}
-      onChange={v => change(v || '')} />, className);
+  const displayType = (type?: string) => {
+    if (!type) return undefined;
+    if (type === 'string') return t('itsm.fetchGuide.text');
+    if (['number', 'integer', 'float'].includes(type)) return t('itsm.fetchGuide.number');
+    const fieldKey = `itsm.field.${type}`;
+    const named = t(fieldKey);
+    return named === fieldKey ? type : named;
+  };
+  const choiceProps = (options: { value?: string | number; label?: string; type?: string; name?: string }[]) => ({
+    className: 'min-w-0 [&_.ant-select-selection-item]:w-full',
+    optionRender: (option: { data: { value?: string | number; label?: string; type?: string; name?: string } }) => <PathChoice name={option.data.name || pathName(option.data)} type={displayType(option.data.type)} />,
+    labelRender: (option: { value?: string | number; label?: ReactNode }) => {
+      const current = options.find(item => item.value === option.value);
+      return current ? <PathChoice name={current.name || pathName(current)} type={displayType(current.type)} /> : option.label;
+    },
+  });
+  const mappingSelect = (label: string, value: string | undefined, options: SamplePath[], change: (v: string) => void, className = '') => {
+    const mapped = value && !options.some(o => o.value === value) ? [{ value, label: t('itsm.fetchEditor.currentConfiguration', undefined, { value }), type: '' }, ...options] : options;
+    return row(label,
+      <Select aria-label={label} showSearch optionFilterProp="label" allowClear value={value === '' && options.some(o => o.value === '') ? '' : value || undefined} placeholder={sample || directTable ? t('itsm.fetchEditor.searchResponseField') : t('itsm.fetchEditor.testFirst')}
+        options={mapped} {...choiceProps(mapped)}
+        onChange={v => change(v || '')} />, className);
+  };
   if (!capability) return error ? <Alert type="error" message={error} /> : null;
   if ((tableKey ? !capability.sources.includes('api') : !capability.sources.length) || (cfg && (!capability.sources.includes(sourceValue) || cfg.mode !== capability.mode))) return cfg ? <Alert type="warning" message={t('itsm.fetchEditor.unsupported')} action={<Button onClick={() => patch(field.key, { fetch: undefined })}>{t('itsm.fetchEditor.removeInvalid')}</Button>} /> : null;
 
@@ -258,7 +292,7 @@ export function FieldFetchSettings({ field, fields, patch, initialCatalog, table
         {isTable && (targetColumns.length ? targetColumns.map(c => mappingSelect(t('itsm.fetchEditor.columnLabel', undefined, { name: c.label }), cfg.columns?.[c.key], optionsFor(c.type), path => { const columns = { ...cfg.columns }; if (path) columns[c.key] = path; else delete columns[c.key]; update({ columns }); })) : <span className="text-xs md:col-span-2">{t('itsm.fetchEditor.defineColumnsFirst')}</span>)}
         {capability.shape === 'tree' && <span className="text-xs text-[var(--color-text-3)] md:col-span-2">{t('itsm.fetchEditor.childrenHint')}</span>}
       </div></div></details>}
-      {capability.fill && <details className="group" ref={startOpen(Object.keys(cfg.fill || {}).length > 0)}><summary className={sectionSummary}><span className="inline-flex items-center gap-2"><CaretRightOutlined aria-hidden className="text-xs text-[var(--color-text-2)] transition-transform duration-150 group-open:rotate-90" />{t('itsm.fetchEditor.fillOtherFields')}<span onClick={event => event.stopPropagation()}><FieldTip tip={t('itsm.fetchEditor.fillOtherFieldsHint')} /></span></span><Button size="small" className="shrink-0 cursor-pointer px-1" color="primary" variant="text" icon={<PlusOutlined />} aria-label={t('itsm.fetchEditor.addFill')} onClick={event => { event.preventDefault(); event.stopPropagation(); const details = event.currentTarget.closest('details'); if (details) details.open = true; const f = dependencyFields.find(item => ['input', 'textarea', 'number'].includes(item.type) && !['readonly', 'disabled'].includes(item.state || '') && !(item.key in (cfg.fill || {}))); if (f) update({ fill: { ...cfg.fill, [f.key]: 'value' } }); }}>{t('itsm.fetchEditor.addFill')}</Button></summary><div className="mt-2 overflow-hidden rounded-md border border-[var(--color-border)]"><div className="grid grid-cols-[minmax(0,1fr)_28px_minmax(0,1fr)_32px] items-center gap-x-2 bg-[var(--color-fill-1)] px-3 py-2 text-xs font-medium text-[var(--color-text-2)]"><span>{t('itsm.fetchEditor.sourceField')}</span><span /><span>{t('itsm.fetchEditor.targetField')}</span><span /></div>{Object.keys(cfg.fill || {}).length ? Object.entries(cfg.fill || {}).map(([target, path]) => <div key={target} className="grid grid-cols-[minmax(0,1fr)_28px_minmax(0,1fr)_32px] items-center gap-x-2 border-t border-[var(--color-border)] px-3 py-2"><Select className="min-w-0" aria-label={t('itsm.fetchEditor.fillValueSource')} showSearch optionFilterProp="label" allowClear value={typeof path === 'string' && path ? path : undefined} placeholder={sample || directTable ? t('itsm.fetchEditor.searchResponseField') : t('itsm.fetchEditor.testFirst')} options={(() => { const opts = optionsFor(dependencyFields.find(f => f.key === target)?.type === 'number' ? 'number' : 'string'); return typeof path === 'string' && path && !opts.some(o => o.value === path) ? [{ value: path, label: t('itsm.fetchEditor.currentConfiguration', undefined, { value: path }) }, ...opts] : opts; })()} onChange={value => update({ fill: { ...cfg.fill, [target]: value || '' } })} /><ArrowRightOutlined aria-hidden className="justify-self-center text-sm text-[var(--color-text-3)]" /><Select className="min-w-0" aria-label={t('itsm.fetchEditor.fillTarget')} showSearch optionFilterProp="label" value={target} options={dependencyFields.filter(f => ['input', 'textarea', 'number'].includes(f.type) && !['readonly', 'disabled'].includes(f.state || '')).map(f => ({ value: f.key, label: f.label }))} onChange={key => { const fill = { ...cfg.fill }; delete fill[target]; fill[key] = ''; update({ fill }); }} /><Button type="text" size="small" className="justify-self-center !text-[var(--color-text-3)] hover:!text-[var(--color-fail)]" icon={<DeleteOutlined />} aria-label={t('itsm.common.delete')} onClick={() => { const fill = { ...cfg.fill }; delete fill[target]; update({ fill }); }} /></div>) : <div className="border-t border-[var(--color-border)] px-3 py-3 text-center text-sm text-[var(--color-text-3)]">{t('itsm.design.form.noData')}</div>}</div></details>}
+      {capability.fill && <details className="group" ref={startOpen(Object.keys(cfg.fill || {}).length > 0)}><summary className={sectionSummary}><span className="inline-flex items-center gap-2"><CaretRightOutlined aria-hidden className="text-xs text-[var(--color-text-2)] transition-transform duration-150 group-open:rotate-90" /><span className="inline-flex items-center">{t('itsm.fetchEditor.fillOtherFields')}<span className="inline-flex items-center leading-none" onClick={event => event.stopPropagation()}><FieldTip tip={t('itsm.fetchEditor.fillOtherFieldsHint')} /></span></span></span><Button size="small" className="shrink-0 cursor-pointer px-1" color="primary" variant="text" icon={<PlusOutlined />} aria-label={t('itsm.fetchEditor.addFill')} onClick={event => { event.preventDefault(); event.stopPropagation(); const details = event.currentTarget.closest('details'); if (details) details.open = true; const f = dependencyFields.find(item => ['input', 'textarea', 'number'].includes(item.type) && !['readonly', 'disabled'].includes(item.state || '') && !(item.key in (cfg.fill || {}))); if (f) update({ fill: { ...cfg.fill, [f.key]: 'value' } }); }}>{t('itsm.fetchEditor.addFill')}</Button></summary><div className="mt-2 overflow-hidden rounded-md border border-[var(--color-border)]"><div className="grid grid-cols-[minmax(0,1fr)_28px_minmax(0,1fr)_32px] items-center gap-x-2 bg-[var(--color-fill-1)] px-3 py-2 text-xs font-medium text-[var(--color-text-2)]"><span>{t('itsm.fetchEditor.sourceField')}</span><span /><span>{t('itsm.fetchEditor.targetField')}</span><span /></div>{Object.keys(cfg.fill || {}).length ? Object.entries(cfg.fill || {}).map(([target, path]) => <div key={target} className="grid grid-cols-[minmax(0,1fr)_28px_minmax(0,1fr)_32px] items-center gap-x-2 border-t border-[var(--color-border)] px-3 py-2">{(() => { const sourceChoices = (() => { const opts = optionsFor(dependencyFields.find(f => f.key === target)?.type === 'number' ? 'number' : 'string'); return typeof path === 'string' && path && !opts.some(o => o.value === path) ? [{ value: path, label: t('itsm.fetchEditor.currentConfiguration', undefined, { value: path }), type: '' }, ...opts] : opts; })(); return <Select aria-label={t('itsm.fetchEditor.fillValueSource')} showSearch optionFilterProp="label" allowClear value={typeof path === 'string' && path ? path : undefined} placeholder={sample || directTable ? t('itsm.fetchEditor.searchResponseField') : t('itsm.fetchEditor.testFirst')} options={sourceChoices} {...choiceProps(sourceChoices)} onChange={value => update({ fill: { ...cfg.fill, [target]: value || '' } })} />; })()}<ArrowRightOutlined aria-hidden className="justify-self-center text-sm text-[var(--color-text-3)]" />{(() => { const targetChoices = dependencyFields.filter(f => ['input', 'textarea', 'number'].includes(f.type) && !['readonly', 'disabled'].includes(f.state || '')).map(f => ({ value: f.key, label: f.label, name: f.label, type: f.type })); return <Select aria-label={t('itsm.fetchEditor.fillTarget')} showSearch optionFilterProp="label" value={target} options={targetChoices} {...choiceProps(targetChoices)} onChange={key => { const fill = { ...cfg.fill }; const previous = typeof fill[target] === 'string' ? fill[target] : ''; delete fill[target]; const nextType = dependencyFields.find(item => item.key === key)?.type === 'number' ? 'number' : 'string'; fill[key] = optionsFor(nextType).some(option => option.value === previous) ? previous : ''; update({ fill }); }} />; })()}<Button type="text" size="small" className="justify-self-center !text-[var(--color-text-3)] hover:!text-[var(--color-fail)]" icon={<DeleteOutlined />} aria-label={t('itsm.common.delete')} onClick={() => { const fill = { ...cfg.fill }; delete fill[target]; update({ fill }); }} /></div>) : <div className="border-t border-[var(--color-border)] px-3 py-3 text-center text-sm text-[var(--color-text-3)]">{t('itsm.design.form.noData')}</div>}</div></details>}
       <div className="flex flex-col gap-3">
       {cfg.mode !== 'options' && <Checkbox checked={!cfg.enforce} onChange={e => update({ enforce: !e.target.checked })}>{t('itsm.fetchEditor.allowManualChanges')}</Checkbox>}
       <div className="flex items-center justify-end gap-3">

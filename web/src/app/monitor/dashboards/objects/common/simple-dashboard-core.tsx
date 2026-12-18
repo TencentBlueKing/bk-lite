@@ -1414,7 +1414,11 @@ export function useSimpleDashboardData(
   const collectionStatusTimelineHint = activeTimeRange
     ? formatCollectionStatusTimelineHint(activeTimeRange.startMs, activeTimeRange.endMs)
     : undefined;
-  const pageTitle = displayMode === 'metrics' ? `${objectDisplayText} 全量指标` : config.pageTitle;
+  const pageTitle = displayMode === 'metrics'
+    ? `${objectDisplayText} 全量指标`
+    : displayMode === 'interfaces'
+      ? `${objectDisplayText} 接口视图`
+      : config.pageTitle;
   // 标题头 meta-metric chips:有数据则「label: 值」放对象名后,无数据自动跳过(通用能力)。
   const metaMetricChips = (config.metaMetrics || [])
     .filter((m) => hasMetricData(m.metric))

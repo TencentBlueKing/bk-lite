@@ -12,6 +12,7 @@ import Permission from '@/components/permission';
 import { IntegrationAccessProps } from '@/app/monitor/types/integration';
 import { useMonitorConfig } from '@/app/monitor/hooks/integration/index';
 import { cloneDeep } from 'lodash';
+import { appendSentence } from '@/app/monitor/hooks/integration/collectionFieldHints';
 
 const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({
   showInterval = true,
@@ -106,9 +107,15 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({
                 }
               />
             </Form.Item>
-            <span className="text-[12px] text-[var(--color-text-3)]">
-              {t('monitor.integrations.intervalDes')}
-            </span>
+            <div className="mt-1 max-w-[640px] text-[12px] leading-[18px] text-[var(--color-text-3)]">
+              {appendSentence(
+                t('monitor.integrations.intervalDes'),
+                t(
+                  'monitor.integrations.intervalRelationSupplement',
+                  '指标采集的时间间隔。建议不大于告警策略的汇聚周期，否则单个汇聚窗口内的样本可能不足。该参数与告警策略的检测频率相互独立。'
+                )
+              )}
+            </div>
           </Form.Item>
         )}
       </Form>

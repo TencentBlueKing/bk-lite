@@ -76,6 +76,49 @@ def _vendor(name="v"):
 # LLMViewSet
 # ---------------------------------------------------------------------------
 class TestLLMViewSet:
+    def test_retrieve_shows_only_bound_vendor_name_and_availability_across_teams(self, mocker):
+        from apps.base.models import User
+        from apps.opspilot.viewsets.model_vendor_view import ModelVendorViewSet
+
+        user = User.objects.create_user(username="skill_viewer", group_list=[{"id": 1, "name": "Default"}])
+        user.permission = {"opspilot": {"skill_list-View", "provide_list-View"}}
+        mocker.patch("apps.core.utils.permission_utils.SystemMgmt.get_user_rules_by_app", return_value={"team": [1], "instance": []})
+        vendor = ModelVendor.objects.create(name="绑定供应商", team=[2], api_base="https://private.example.org", api_key="test-secret")
+        other = ModelVendor.objects.create(name="其他供应商", team=[2])
+        model = LLMModel.objects.create(name="巡检模型", team=[2], vendor=vendor)
+        skill = LLMSkill.objects.create(name="巡检助手", team=[1, 2], llm_model=model)
+        hidden = LLMSkill.objects.create(name="其他助手", team=[2], llm_model=model)
+
+        assert _body(_dispatch(ModelVendorViewSet, "list", "get", user=user))["data"] == []
+        assert _body(_dispatch(LLMViewSet, "retrieve", "get", pk=hidden.pk, user=user))["result"] is False
+        [listed] = _body(_dispatch(LLMViewSet, "list", "get", user=user))
+        assert "llm_model_vendor_name" not in listed
+        assert "llm_model_available" not in listed
+
+        detail = _body(_dispatch(LLMViewSet, "retrieve", "get", pk=skill.pk, user=user))
+        assert detail["llm_model"] == model.pk
+        assert detail["llm_model_name"] == model.name
+        assert detail["llm_model_vendor_name"] == vendor.name
+        assert detail["llm_model_available"] is True
+        assert detail.keys() - listed.keys() == {"llm_model_vendor_name", "llm_model_available"}
+        rendered = json.dumps(detail, ensure_ascii=False)
+        for forbidden in (other.name, vendor.api_base, vendor.api_key, "test-secret"):
+            assert forbidden not in rendered
+
+    @pytest.mark.parametrize(
+        ("model_enabled", "vendor_enabled", "available"),
+        [(True, False, False), (False, True, False), (True, None, None), (None, None, None)],
+    )
+    def test_retrieve_distinguishes_disabled_and_missing_model_bindings(self, model_enabled, vendor_enabled, available):
+        vendor = ModelVendor.objects.create(name="供应商", enabled=vendor_enabled) if vendor_enabled is not None else None
+        model = LLMModel.objects.create(name="模型", enabled=model_enabled, vendor=vendor) if model_enabled is not None else None
+        skill = LLMSkill.objects.create(name="助手", team=[1], llm_model=model)
+
+        detail = _body(_dispatch(LLMViewSet, "retrieve", "get", pk=skill.pk))
+        assert detail["llm_model_name"] == (model.name if model else "")
+        assert detail["llm_model_vendor_name"] == (vendor.name if vendor else "")
+        assert detail["llm_model_available"] is available
+
     def test_get_template_list(self):
         LLMSkill.objects.create(name="tpl", team=[], is_template=True, is_builtin=True)
         LLMSkill.objects.create(name="normal", team=[1], is_template=False)

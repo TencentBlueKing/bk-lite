@@ -55,6 +55,7 @@ APPLICATION_CONNECT_TARGETS = frozenset(
         "tonglinkq",
         "aliyun_mysql",
         "aliyun_pgsql",
+        "aliyun_polardb",
         "aliyun_redis",
         "aliyun_mongodb",
         "aliyun_kafka_inst",

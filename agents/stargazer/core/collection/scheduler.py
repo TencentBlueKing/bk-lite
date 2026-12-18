@@ -148,23 +148,25 @@ class CollectionScheduler:
             raise ValueError(f"workload is not configured: {workload_class.value}")
         capacity_group_name = str(capacity_group or "default").strip()
         length_hint = operator.length_hint(items, -1)
-        state = _RunState(
-            items=iter(items),
-            handler=handler,
-            results=[] if consume_result is None else None,
-            done=loop.create_future(),
-            consume_result=consume_result,
-            workload=workload_class,
-            capacity_group=capacity_group_name,
-            enqueued_at=time.monotonic(),
-            pending=max(0, length_hint),
-            pending_known=length_hint >= 0,
-        )
         async with self._condition:
             if self._closing:
                 raise RuntimeError("collection scheduler is shutting down")
             if run_id in self._runs:
                 raise ValueError(f"run already registered: {run_id}")
+            if length_hint == 0:
+                return ()
+            state = _RunState(
+                items=iter(items),
+                handler=handler,
+                results=[] if consume_result is None else None,
+                done=loop.create_future(),
+                consume_result=consume_result,
+                workload=workload_class,
+                capacity_group=capacity_group_name,
+                enqueued_at=time.monotonic(),
+                pending=max(0, length_hint),
+                pending_known=length_hint >= 0,
+            )
             self._runs[run_id] = state
             # 新 Run 优先获得下一空闲槽位，避免大 Run 的剩余目标插队。
             self._order.appendleft(run_id)

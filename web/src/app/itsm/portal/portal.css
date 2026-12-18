@@ -48,20 +48,20 @@ main.main-content:has(.itsm-portal) {
 
 .itsm-portal.is-blue::before {
   background-image:
-    radial-gradient(ellipse 48% 22rem at 100% 0%, #cee8fc 0%, rgba(206, 232, 252, 0) 70%),
-    linear-gradient(180deg, #f0f8ff 0%, #f3f9fe 46%, #f6fafe 100%);
+    radial-gradient(ellipse 48% 22rem at 100% 0%, #c4e3fa 0%, rgba(196, 227, 250, 0) 70%),
+    linear-gradient(180deg, #eaf5fe 0%, #f1f8fe 72%, #f5f9fe 100%);
 }
 
 .itsm-portal.is-violet::before {
   background-image:
     radial-gradient(ellipse at 95% 0%, rgba(186, 206, 250, 0.32) 0%, rgba(186, 206, 250, 0) 48%),
-    linear-gradient(180deg, #e8eefd 0%, #f3f6fd 38%, #f7f8fd 100%);
+    linear-gradient(180deg, #e8eefd 0%, #f3f6fd 72%, #f7f8fd 100%);
 }
 
 .itsm-portal.is-mint::before {
   background-image:
     radial-gradient(ellipse at 95% 0%, rgba(168, 216, 210, 0.3) 0%, rgba(168, 216, 210, 0) 48%),
-    linear-gradient(180deg, #e7f7f4 0%, #f3faf8 38%, #f7fbfa 100%);
+    linear-gradient(180deg, #e7f7f4 0%, #f3faf8 72%, #f7fbfa 100%);
 }
 
 .itsm-portal.is-image::before {
@@ -95,7 +95,7 @@ main.main-content:has(.itsm-portal) {
   position: absolute;
   z-index: 0;
   top: -12px;
-  right: clamp(16px, 2vw, 40px);
+  right: calc(clamp(16px, 2vw, 40px) + 80px);
   width: min(420px, 36%);
   height: calc(100% + 24px);
   object-fit: contain;
@@ -817,7 +817,7 @@ main.main-content:has(.itsm-portal) {
 
 .itsm-portal .portal-quick-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 180px), 260px));
   gap: 10px;
 }
 
@@ -1003,19 +1003,19 @@ html.dark .itsm-portal .portal-hero-bone.portal-hero-search {
 html.dark .itsm-portal.is-blue::before {
   background-image:
     radial-gradient(ellipse 48% 22rem at 100% 0%, color-mix(in srgb, var(--color-primary) 28%, transparent) 0%, transparent 70%),
-    linear-gradient(180deg, var(--color-portal-surface-soft) 0%, var(--color-bg-1) 100%);
+    linear-gradient(180deg, var(--color-portal-surface-soft) 0%, var(--color-portal-surface-soft) 48%, var(--color-bg-1) 100%);
 }
 
 html.dark .itsm-portal.is-violet::before {
   background-image:
     radial-gradient(ellipse at 95% 0%, rgba(148, 163, 230, 0.22) 0%, transparent 48%),
-    linear-gradient(180deg, var(--color-portal-surface-soft) 0%, var(--color-bg-1) 100%);
+    linear-gradient(180deg, var(--color-portal-surface-soft) 0%, var(--color-portal-surface-soft) 48%, var(--color-bg-1) 100%);
 }
 
 html.dark .itsm-portal.is-mint::before {
   background-image:
     radial-gradient(ellipse at 95% 0%, rgba(94, 234, 212, 0.16) 0%, transparent 48%),
-    linear-gradient(180deg, var(--color-portal-surface-soft) 0%, var(--color-bg-1) 100%);
+    linear-gradient(180deg, var(--color-portal-surface-soft) 0%, var(--color-portal-surface-soft) 48%, var(--color-bg-1) 100%);
 }
 
 html.dark .itsm-portal.is-image::before {

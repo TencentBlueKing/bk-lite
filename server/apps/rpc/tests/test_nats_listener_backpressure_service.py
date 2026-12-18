@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+
 from nats_client.management.commands import nats_listener
 
 from .nats_listener_test_utils import cancel_tasks_created_after
@@ -132,18 +133,12 @@ async def test_listener_does_not_report_ready_without_an_active_subscription(
 
     await command.nats_coroutine()
 
-    assert not any(
-        call.args[0].startswith("event=nats_listener_ready")
-        for call in info.call_args_list
-    )
+    assert not any(call.args[0].startswith("event=nats_listener_ready") for call in info.call_args_list)
     warning.assert_called_once_with(
         "event=nats_listener_no_active_subscriptions configured_subscriptions=%s",
         1,
     )
-    assert not any(
-        call.args[0].startswith("event=nats_listener_subscription_ready")
-        for call in debug.call_args_list
-    )
+    assert not any(call.args[0].startswith("event=nats_listener_subscription_ready") for call in debug.call_args_list)
 
 
 async def test_core_listener_bounds_slow_handlers_and_backpressures_callback(monkeypatch, settings, mocker, capsys):
@@ -217,13 +212,16 @@ async def test_core_listener_bounds_slow_handlers_and_backpressures_callback(mon
         assert completed == 6
         assert max_active == 2
         assert capsys.readouterr().out == ""
-        assert debug.call_args_list.count(
-            mocker.call(
-                "event=nats_core_message_received subject=%s payload_bytes=%s",
-                "bklite.slow_handler",
-                len(_message("bklite.slow_handler").data),
+        assert (
+            debug.call_args_list.count(
+                mocker.call(
+                    "event=nats_core_message_received subject=%s payload_bytes=%s",
+                    "bklite.slow_handler",
+                    len(_message("bklite.slow_handler").data),
+                )
             )
-        ) == 6
+            == 6
+        )
     finally:
         release.set()
         with suppress(asyncio.CancelledError):
@@ -597,14 +595,62 @@ async def test_core_worker_preserves_success_and_failure_reply_envelopes(monkeyp
         assert str(safe_error) == "ValueError"
         assert str(error) == secret
         rendered = output.getvalue()
-        assert (
-            "event=nats_handler_failed failed_stage=handler_dispatch transport=core "
-            "subject=bklite.failure error_type=ValueError"
-        ) in rendered
+        assert ("event=nats_handler_failed failed_stage=handler_dispatch transport=core " "subject=bklite.failure error_type=ValueError") in rendered
         assert "call_chain=" in rendered
         assert "Traceback" in rendered
         assert "handler" in rendered
         assert secret not in rendered
+    finally:
+        await command.shutdown()
+        await cancel_tasks_created_after(existing_tasks)
+
+
+async def test_oversized_success_reply_is_replaced_before_publish(monkeypatch, settings):
+    existing_tasks = set(asyncio.all_tasks())
+    published = []
+    secret = "oversized-result-secret-must-not-enter-logs"
+
+    class FakeNats:
+        def max_payload(self):
+            return 512
+
+        async def publish(self, reply, payload):
+            published.append((reply, payload))
+
+    dispatch = AsyncMock(return_value={"blob": "x" * 2000, "secret": secret})
+    monkeypatch.setattr(nats_listener, "nats_handler", dispatch)
+    settings.NATS_HANDLER_CONCURRENCY = 1
+    settings.NATS_HANDLER_QUEUE_SIZE = 1
+
+    command = nats_listener.Command()
+    command.nats = FakeNats()
+    command._start_workers()
+    output = io.StringIO()
+    handler = logging.StreamHandler(output)
+    handler.setFormatter(logging.Formatter("%(message)s"))
+    nats_listener.logger.addHandler(handler)
+    try:
+        await command._enqueue("bklite.too_large", '{"args": [], "kwargs": {}}', reply="_INBOX.too_large")
+        await asyncio.wait_for(command._message_queue.join(), timeout=1)
+    finally:
+        nats_listener.logger.removeHandler(handler)
+
+    try:
+        assert len(published) == 1
+        assert published[0][0] == "_INBOX.too_large"
+        failure = nats_listener.json.loads(published[0][1])
+        assert failure["success"] is False
+        assert failure["error"] == "ReplyTooLarge"
+        assert failure["message"] == "结果超出单条消息上限，请缩小范围"
+        encoded = published[0][1].decode()
+        assert secret not in encoded
+        assert "x" * 2000 not in encoded
+        rendered = output.getvalue()
+        assert ("event=nats_reply_too_large failed_stage=reply subject=bklite.too_large " "payload_bytes=") in rendered
+        assert "limit_bytes=512" in rendered
+        assert secret not in rendered
+        assert "Traceback" not in rendered
+        assert "event=nats_handler_failed" not in rendered
     finally:
         await command.shutdown()
         await cancel_tasks_created_after(existing_tasks)

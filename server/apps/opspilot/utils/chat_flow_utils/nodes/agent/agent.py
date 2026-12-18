@@ -13,6 +13,7 @@ from django.db import transaction
 from apps.core.logger import opspilot_logger as logger
 from apps.core.logger import safe_exception_info
 from apps.core.utils.safe_template import TemplateSecurityError, safe_render
+from apps.opspilot.enum import SkillTypeChoices
 from apps.opspilot.metis.llm.common.llm_client_factory import DEFAULT_CHAT_TEMPERATURE
 from apps.opspilot.metis.llm.common.token_usage import TokenUsageAccumulator
 from apps.opspilot.models import LLMModel, LLMSkill, SkillConversation, SkillConversationMessage, SkillRequestLog, WorkflowAttachmentAsset
@@ -371,7 +372,11 @@ class AgentNode(BaseNodeExecutor):
 
     @staticmethod
     def _skill_supports_attachment_generation(skill: LLMSkill) -> bool:
-        return any(isinstance(tool, dict) and tool.get("name") == BUILTIN_ATTACHMENT_FILE_TOOL_NAME for tool in (skill.tools or []))
+        listed = any(isinstance(tool, dict) and tool.get("name") == BUILTIN_ATTACHMENT_FILE_TOOL_NAME for tool in (skill.tools or []))
+        if listed:
+            return True
+        # 运维类会话会常驻装入附件工具。列表里没有时，仍回填本次实际生成的附件。
+        return skill.skill_type != SkillTypeChoices.KNOWLEDGE_TOOL
 
     def _sync_generated_attachment_link(self, node_id: str, execution_id: str) -> Dict[str, Any]:
         normalized_node_id = str(node_id or "").strip()
