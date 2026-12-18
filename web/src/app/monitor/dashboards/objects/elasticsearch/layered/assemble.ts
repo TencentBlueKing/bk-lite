@@ -166,9 +166,9 @@ export interface EsView {
 
 const NODE_ROLES = [
   ['master', '主节点'],
-  ['data', '数据'],
-  ['ingest', '预处理'],
-  ['coordinating', '协调'],
+  ['data', '数据节点'],
+  ['ingest', '摄取节点'],
+  ['coordinating', '协调节点'],
   ['ml', '机器学习']
 ] as const;
 
