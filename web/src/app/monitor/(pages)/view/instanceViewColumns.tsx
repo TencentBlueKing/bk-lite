@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { Progress, Radio } from 'antd';
+import { Progress, Radio, theme } from 'antd';
 import {
   ChartData,
   ColumnItem,
@@ -133,38 +133,8 @@ export const resolveDisplayCell = (record: TableDataItem, col: DisplayCol) => {
   };
 };
 
-const FALLBACK_SPARK_COLOR = '#2f6bff';
-
-const sparkColorFromToken = () => {
-  if (typeof document === 'undefined') return FALLBACK_SPARK_COLOR;
-  const raw = getComputedStyle(document.documentElement)
-    .getPropertyValue('--color-primary')
-    .trim();
-  if (/^#(?:[0-9a-fA-F]{6})$/.test(raw)) return raw;
-  if (/^#(?:[0-9a-fA-F]{3})$/.test(raw)) {
-    return `#${raw[1]}${raw[1]}${raw[2]}${raw[2]}${raw[3]}${raw[3]}`;
-  }
-  if (!raw) return FALLBACK_SPARK_COLOR;
-  const probe = document.createElement('span');
-  probe.style.color = raw;
-  document.body.appendChild(probe);
-  const resolved = getComputedStyle(probe).color;
-  probe.remove();
-  const matched = resolved.match(/^rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)/i);
-  if (!matched) return FALLBACK_SPARK_COLOR;
-  return `#${matched
-    .slice(1, 4)
-    .map((part) => Number(part).toString(16).padStart(2, '0'))
-    .join('')}`;
-};
-
-const DisplaySpark = ({
-  points,
-  color
-}: {
-  points?: DisplaySparkPoint[];
-  color: string;
-}) => {
+const DisplaySpark = ({ points }: { points?: DisplaySparkPoint[] }) => {
+  const { token } = theme.useToken();
   if (!points?.length) return null;
   const data: ChartData[] = points.map((point) => ({
     time: point.time,
@@ -175,7 +145,7 @@ const DisplaySpark = ({
       className="inline-block h-5 w-24 shrink-0"
       data-testid="instance-metric-spark"
     >
-      <MiniTrendChart data={data} color={color} styles={{}} />
+      <MiniTrendChart data={data} color={token.colorPrimary} styles={{}} />
     </span>
   );
 };
@@ -332,7 +302,6 @@ export const buildDisplayFieldColumns = ({
   activeSort = null,
   includeSpark = false
 }: BuildDisplayFieldColumnsOptions): ColumnItem[] => {
-  const sparkColor = includeSpark ? sparkColorFromToken() : '';
   const displayCols = (displayFields || [])
     .slice()
     .sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0));
@@ -409,7 +378,7 @@ export const buildDisplayFieldColumns = ({
             return (
               <div className="flex items-center justify-between gap-2">
                 <div className="flex min-w-0 items-center gap-2">
-                  <DisplaySpark points={cell.spark} color={sparkColor} />
+                  <DisplaySpark points={cell.spark} />
                   <span className="whitespace-nowrap text-[var(--color-text-1)]">
                     {formatSparkPercent(cell.value)}
                   </span>
@@ -482,7 +451,7 @@ export const buildDisplayFieldColumns = ({
           <div className="flex items-center justify-between gap-2">
             <div className="flex min-w-0 items-center gap-2">
               {includeSpark && colType === 'value' ? (
-                <DisplaySpark points={cell.spark} color={sparkColor} />
+                <DisplaySpark points={cell.spark} />
               ) : null}
               <span style={{ color }}>
                 <EllipsisWithTooltip

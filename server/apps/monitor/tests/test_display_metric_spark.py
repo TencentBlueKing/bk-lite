@@ -10,7 +10,12 @@ from apps.monitor.models.plugin import MonitorPlugin
 from apps.monitor.services.metrics import Metrics
 from apps.monitor.services.monitor_object import MonitorObjectService
 from apps.monitor.services.range_step import query_range_point_count
-from apps.monitor.utils.display_fields_metrics import DISPLAY_SPARK_MAX_POINTS, DISPLAY_SPARK_STEP, DISPLAY_SPARK_WINDOW_SECONDS
+from apps.monitor.utils.display_fields_metrics import (
+    DISPLAY_SPARK_MAX_POINTS,
+    DISPLAY_SPARK_STEP,
+    DISPLAY_SPARK_TIMEOUT_SECONDS,
+    DISPLAY_SPARK_WINDOW_SECONDS,
+)
 from apps.monitor.utils.unit_converter import UnitConverter
 
 FROZEN_END = 1_700_000_900
@@ -27,8 +32,9 @@ def test_query_metric_sparks_keeps_latest_sixteen_points(monkeypatch):
     calls = {}
 
     class FakeVM:
-        def query_range(self, query, start, end, step="5m"):
+        def query_range(self, query, start, end, step="5m", timeout=None):
             calls["args"] = (query, start, end, step)
+            calls["timeout"] = timeout
             base = start
             return {
                 "data": {
@@ -57,6 +63,7 @@ def test_query_metric_sparks_keeps_latest_sixteen_points(monkeypatch):
     assert start == FROZEN_END - DISPLAY_SPARK_WINDOW_SECONDS
     assert end == FROZEN_END
     assert step == DISPLAY_SPARK_STEP
+    assert calls["timeout"] == DISPLAY_SPARK_TIMEOUT_SECONDS
     points = sparks[SITE_ID]
     assert len(points) == 16
     assert [point["value"] for point in points] == list(range(4, 20))
@@ -65,7 +72,7 @@ def test_query_metric_sparks_keeps_latest_sixteen_points(monkeypatch):
 
 def test_query_metric_sparks_picks_one_series_and_drops_empty(monkeypatch):
     class FakeVM:
-        def query_range(self, query, start, end, step="5m"):
+        def query_range(self, query, start, end, step="5m", timeout=None):
             return {
                 "data": {
                     "result": [
@@ -184,7 +191,7 @@ class _ListVM:
             raise AssertionError(query)
         return {"data": {"result": [{"metric": {"instance_id": "site"}, "value": [1, value]}]}}
 
-    def query_range(self, query, start, end, step="5m"):
+    def query_range(self, query, start, end, step="5m", timeout=None):
         self.range_calls.append((query, start, end, step))
         return self.range_handler(query, start, end, step)
 

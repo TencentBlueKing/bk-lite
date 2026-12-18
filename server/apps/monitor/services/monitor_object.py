@@ -25,6 +25,7 @@ from apps.monitor.utils.display_fields_metrics import (
     DISPLAY_SPARK_ATTR,
     DISPLAY_SPARK_MAX_POINTS,
     DISPLAY_SPARK_STEP,
+    DISPLAY_SPARK_TIMEOUT_SECONDS,
     DISPLAY_SPARK_WINDOW_SECONDS,
     display_field_key,
     extract_field_bindings,
@@ -724,7 +725,13 @@ class MonitorObjectService:
         query = MonitorObjectService._scoped_metric_query(metric_obj, target_instances)
         end = int(time.time())
         start = end - DISPLAY_SPARK_WINDOW_SECONDS
-        payload = VictoriaMetricsAPI().query_range(query, start, end, step=DISPLAY_SPARK_STEP)
+        payload = VictoriaMetricsAPI().query_range(
+            query,
+            start,
+            end,
+            step=DISPLAY_SPARK_STEP,
+            timeout=DISPLAY_SPARK_TIMEOUT_SECONDS,
+        )
         if not isinstance(payload, dict):
             return {}
         series_list = (payload.get("data") or {}).get("result") or []

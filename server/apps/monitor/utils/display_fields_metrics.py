@@ -14,6 +14,8 @@ DISPLAY_SPARK_ATTR = "__display_spark__"
 DISPLAY_SPARK_MAX_POINTS = 16
 DISPLAY_SPARK_WINDOW_SECONDS = 15 * 60
 DISPLAY_SPARK_STEP = "60s"
+# 趋势只是装饰，慢查询宁可不画，也不拖住这一批展示值。
+DISPLAY_SPARK_TIMEOUT_SECONDS = 5
 
 
 def display_field_key(plugin, metric, field=None):

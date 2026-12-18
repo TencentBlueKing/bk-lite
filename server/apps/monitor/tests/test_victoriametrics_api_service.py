@@ -55,6 +55,16 @@ def test_query_range_posts_form_params():
     assert kwargs["data"] == {"query": "cpu", "start": "s", "end": "e", "step": "30s"}
     assert "params" not in kwargs
     assert kwargs["auth"] == (api.username, api.password)
+    assert kwargs["timeout"] == api.timeout
+
+
+def test_query_range_timeout_cancels_on_server_and_bounds_read():
+    api = VictoriaMetricsAPI()
+    with patch("apps.monitor.utils.victoriametrics_api._SESSION.post", return_value=_resp({"r": []})) as p:
+        api.query_range("cpu", "s", "e", step="60s", timeout=5)
+    kwargs = p.call_args.kwargs
+    assert kwargs["data"] == {"query": "cpu", "start": "s", "end": "e", "step": "60s", "timeout": "5.000s"}
+    assert kwargs["timeout"] == (3.0, 5.0)
 
 
 def test_timeout_is_propagated():
