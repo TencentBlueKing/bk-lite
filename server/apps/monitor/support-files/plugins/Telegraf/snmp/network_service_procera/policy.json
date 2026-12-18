@@ -29,7 +29,7 @@
     },
     {
       "name": "Procera网络服务风扇异常",
-      "alert_name": "网络服务设备${resource_name} 风扇 ${metric__fanSensorId} 状态异常，当前 ${value}",
+      "alert_name": "网络服务设备${resource_name} 风扇 ${metric__fanSensorId} 状态异常",
       "description": "监控 Procera PacketLogic BMC 风扇状态，当风扇处于异常时触发告警，散热故障可能迅速导致过热。",
       "metric_name": "device_fan_state",
       "algorithm": "last_over_time",

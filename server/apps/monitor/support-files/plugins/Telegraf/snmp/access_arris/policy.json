@@ -36,24 +36,21 @@
     },
     {
       "metric_name": "device_card_state",
-      "name": "Card state abnormal",
-      "alert_name": "Card state abnormal，当前 ${value}",
+      "alert_name": "Card state abnormal",
       "algorithm": "Threshold",
       "threshold": 1,
       "level": "warning"
     },
     {
       "metric_name": "device_psu_state",
-      "name": "Power module state abnormal",
-      "alert_name": "Power module state abnormal，当前 ${value}",
+      "alert_name": "Power module state abnormal",
       "algorithm": "Threshold",
       "threshold": 1,
       "level": "warning"
     },
     {
       "metric_name": "device_disk_state",
-      "name": "Disk volume state abnormal",
-      "alert_name": "Disk volume state abnormal，当前 ${value}",
+      "alert_name": "Disk volume state abnormal",
       "algorithm": "Threshold",
       "threshold": 1,
       "level": "warning"

@@ -19,7 +19,7 @@
     },
     {
       "name": "磁盘告警",
-      "alert_name": "RabbitMQ节点 ${resource_name} 磁盘告警，当前 ${value}",
+      "alert_name": "RabbitMQ节点 ${resource_name} 磁盘告警",
       "description": "使用节点 disk_free_alarm。RabbitMQ 在剩余磁盘低于自身限制时置位，写满会导致消息持久化失败。",
       "metric_name": "rabbitmq_node_disk_free_alarm",
       "algorithm": "last_over_time",
@@ -84,7 +84,7 @@
     },
     {
       "name": "内存告警",
-      "alert_name": "RabbitMQ节点 ${resource_name} 内存告警，当前 ${value}",
+      "alert_name": "RabbitMQ节点 ${resource_name} 内存告警",
       "description": "使用节点 mem_alarm。接近内存限制时 RabbitMQ 会触发流控并阻塞生产者。",
       "metric_name": "rabbitmq_node_mem_alarm",
       "algorithm": "last_over_time",

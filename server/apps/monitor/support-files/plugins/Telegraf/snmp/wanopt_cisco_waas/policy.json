@@ -54,7 +54,7 @@
     },
     {
       "name": "Cisco WAAS TFO负载异常",
-      "alert_name": "WAN优化${resource_name} TFO 负载异常，当前 ${value}",
+      "alert_name": "WAN优化${resource_name} TFO 负载异常",
       "description": "监控 Cisco WAAS / WAVE 设备 TFO 负载健康（1=绿色健康，2=未知/黄/红）。值为 2 表示加速负载已偏离绿色，新连接可能排队或改为直通。",
       "metric_name": "tfo_load_ok",
       "algorithm": "last_over_time",
@@ -69,7 +69,7 @@
     },
     {
       "name": "Cisco WAAS TFO负载严重",
-      "alert_name": "WAN优化${resource_name} TFO 负载严重，当前 ${value}",
+      "alert_name": "WAN优化${resource_name} TFO 负载严重",
       "description": "监控 Cisco WAAS / WAVE 设备 TFO 负载状态。值为 4（红色）表示加速负载已到严重级别，应立即排查优化连接与对端。",
       "metric_name": "tfo_load_status",
       "algorithm": "last_over_time",
@@ -84,7 +84,7 @@
     },
     {
       "name": "Cisco WAAS DRE缓存异常",
-      "alert_name": "WAN优化${resource_name} DRE 缓存异常，当前 ${value}",
+      "alert_name": "WAN优化${resource_name} DRE 缓存异常",
       "description": "监控 Cisco WAAS / WAVE 设备 DRE 缓存健康（1=可用，2=不可用/初始化/临时失败/失败）。值为 2 表示数据缩减能力受损。",
       "metric_name": "dre_cache_ok",
       "algorithm": "last_over_time",
@@ -99,7 +99,7 @@
     },
     {
       "name": "Cisco WAAS DRE缓存失败",
-      "alert_name": "WAN优化${resource_name} DRE 缓存失败，当前 ${value}",
+      "alert_name": "WAN优化${resource_name} DRE 缓存失败",
       "description": "监控 Cisco WAAS / WAVE 设备 DRE 缓存状态。值为 5（失败）表示缓存不可用，应立即排查磁盘与缓存服务。",
       "metric_name": "dre_cache_status",
       "algorithm": "last_over_time",

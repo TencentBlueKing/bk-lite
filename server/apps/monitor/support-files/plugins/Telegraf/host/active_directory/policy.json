@@ -4,7 +4,7 @@
   "templates": [
     {
       "name": "LDAP 端口探测失败",
-      "alert_name": "Active Directory ${resource_name} LDAP 端口不可达，当前 ${value}",
+      "alert_name": "Active Directory ${resource_name} LDAP 端口不可达",
       "description": "域控制器本机 LDAP TCP 探测失败，服务可能未监听或 telegraf_windows 未装在 DC 上。",
       "metric_name": "ad_ldap_probe_result_code",
       "algorithm": "last_over_time",

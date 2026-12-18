@@ -79,7 +79,7 @@
     },
     {
       "name": "Yeastar语音网关电话引擎异常",
-      "alert_name": "语音网关${resource_name} 电话引擎状态异常，当前 ${value}",
+      "alert_name": "语音网关${resource_name} 电话引擎状态异常",
       "description": "监控 Yeastar P 系列语音网关电话引擎状态（pAsteriskStatus，归一后 1=正常，>1=异常），当引擎非运行态时触发告警。",
       "metric_name": "asterisk_status",
       "algorithm": "last_over_time",

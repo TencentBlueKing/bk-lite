@@ -29,7 +29,7 @@
     },
     {
       "name": "EtherWAN交换机电源告警",
-      "alert_name": "交换机${resource_name} 电源状态异常，当前 ${value}",
+      "alert_name": "交换机${resource_name} 电源状态异常",
       "description": "监控 EtherWAN 设备双路电源输入状态（ewnPowerSupplyStatus，归一后 1=正常，>1=异常），当任一路电源失电或缺省时提示电源异常。",
       "metric_name": "device_psu_state",
       "algorithm": "last_over_time",

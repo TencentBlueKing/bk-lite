@@ -79,7 +79,7 @@
     },
     {
       "name": "Cyan传输设备馈电异常",
-      "alert_name": "传输设备${resource_name} 模块 ${metric__index} 馈电 ${metric__feed} 异常，当前 ${value}",
+      "alert_name": "传输设备${resource_name} 模块 ${metric__index} 馈电 ${metric__feed} 异常",
       "description": "监控 Cyan BOSS 模块双路馈电开关状态，非正常状态表示对应馈电关闭或输入丢失。",
       "metric_name": "device_psu_state",
       "algorithm": "last_over_time",

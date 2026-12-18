@@ -79,7 +79,7 @@
     },
     {
       "name": "APRESIA交换机风扇异常",
-      "alert_name": "交换机${resource_name} 风扇状态异常，当前 ${value}",
+      "alert_name": "交换机${resource_name} 风扇状态异常",
       "description": "监控 APRESIA 设备风扇状态（npFanStatus，归一为 1=正常/2=异常），当出现异常风扇时触发告警，风扇故障会导致设备过热，需尽快处理。",
       "metric_name": "device_fan_state",
       "algorithm": "last_over_time",
@@ -94,7 +94,7 @@
     },
     {
       "name": "APRESIA交换机电源异常",
-      "alert_name": "交换机${resource_name} 电源状态异常，当前 ${value}",
+      "alert_name": "交换机${resource_name} 电源状态异常",
       "description": "监控 APRESIA 设备电源状态（npPowerStatus，归一为 1=正常/2=异常），当出现故障电源时触发告警，提示电源失效或供电中断风险，需及时排查。",
       "metric_name": "device_psu_state",
       "algorithm": "last_over_time",

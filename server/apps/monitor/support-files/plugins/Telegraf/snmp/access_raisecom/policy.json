@@ -28,16 +28,14 @@
     },
     {
       "metric_name": "device_fan_state",
-      "name": "Fan state abnormal",
-      "alert_name": "Fan state abnormal，当前 ${value}",
+      "alert_name": "Fan state abnormal",
       "algorithm": "Threshold",
       "threshold": 1,
       "level": "warning"
     },
     {
       "metric_name": "device_psu_state",
-      "name": "Power supply state abnormal",
-      "alert_name": "Power supply state abnormal，当前 ${value}",
+      "alert_name": "Power supply state abnormal",
       "algorithm": "Threshold",
       "threshold": 1,
       "level": "warning"

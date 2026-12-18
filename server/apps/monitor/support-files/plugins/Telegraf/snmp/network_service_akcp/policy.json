@@ -4,7 +4,7 @@
   "templates": [
     {
       "name": "AKCP温度传感器告警",
-      "alert_name": "网络服务设备${resource_name} 温度传感器 ${metric__sensor} 告警，当前 ${value}",
+      "alert_name": "网络服务设备${resource_name} 温度传感器 ${metric__sensor} 告警",
       "description": "监控 AKCP 各温度传感器状态，读数越过设备上配置的告警阈值或传感器故障时触发，提示机房或机柜温度异常。",
       "metric_name": "env_temperature_state",
       "algorithm": "last_over_time",
@@ -19,7 +19,7 @@
     },
     {
       "name": "AKCP湿度传感器告警",
-      "alert_name": "网络服务设备${resource_name} 湿度传感器 ${metric__sensor} 告警，当前 ${value}",
+      "alert_name": "网络服务设备${resource_name} 湿度传感器 ${metric__sensor} 告警",
       "description": "监控 AKCP 各湿度传感器状态，读数越过设备上配置的告警阈值或传感器故障时触发，提示机房湿度异常。",
       "metric_name": "env_humidity_state",
       "algorithm": "last_over_time",

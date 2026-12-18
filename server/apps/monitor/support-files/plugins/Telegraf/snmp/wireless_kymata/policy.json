@@ -29,7 +29,7 @@
     },
     {
       "name": "Kymata放大器告警",
-      "alert_name": "Kymata放大器${resource_name} 告警状态异常，当前 ${value}",
+      "alert_name": "Kymata放大器${resource_name} 告警状态异常",
       "description": "监控 Kymata 放大器 alarmStatus，当存在 AP 告警、输出功率过低、射频板电源故障或高温告警时触发。",
       "metric_name": "kymata_alarm_state",
       "algorithm": "last_over_time",
@@ -44,7 +44,7 @@
     },
     {
       "name": "Kymata放大器射频板电源故障",
-      "alert_name": "Kymata放大器${resource_name} 射频板电源故障，当前 ${value}",
+      "alert_name": "Kymata放大器${resource_name} 射频板电源故障",
       "description": "监控 Kymata 放大器 pcbPowerProblem，当射频板电源故障位置位时触发严重告警。",
       "metric_name": "kymata_pcb_power_state",
       "algorithm": "last_over_time",

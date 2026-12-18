@@ -79,7 +79,7 @@
     },
     {
       "name": "ZDNS DNS服务异常",
-      "alert_name": "网络服务${resource_name} DNS 服务异常，当前 ${value}",
+      "alert_name": "网络服务${resource_name} DNS 服务异常",
       "description": "监控 ZDNS DNS 服务状态，非正常状态时触发告警。",
       "metric_name": "network_service_dns_service_state",
       "algorithm": "last_over_time",

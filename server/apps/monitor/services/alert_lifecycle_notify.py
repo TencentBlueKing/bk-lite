@@ -986,6 +986,31 @@ class AlertLifecycleNotifier:
         display_unit = UnitConverter.get_display_unit(source_unit) if source_unit else ""
         return source_unit, display_unit
 
+    @staticmethod
+    def _notice_level_threshold(policy, level, source_unit):
+        """单指标告警名称里 ${value} 和该级别阈值一起选单位档，通知也带上同一个阈值。"""
+        from apps.monitor.tasks.utils.policy_methods import resolve_result_unit
+        from apps.monitor.utils.unit_converter import UnitConverter
+
+        item = next(
+            (t for t in (getattr(policy, "threshold", None) or []) if isinstance(t, dict) and t.get("level") == level),
+            None,
+        )
+        if item is None:
+            return None
+        try:
+            value = float(item.get("value"))
+        except (TypeError, ValueError):
+            return None
+        if not math.isfinite(value):
+            return None
+        if not resolve_result_unit(policy).conversion_enabled:
+            return value
+        threshold_unit = getattr(policy, "threshold_unit", "") or source_unit
+        if threshold_unit and source_unit and threshold_unit != source_unit and UnitConverter.is_convertible(threshold_unit, source_unit):
+            value = UnitConverter.convert_values([value], threshold_unit, source_unit)[0]
+        return value
+
     def _notice_compared_value(self, alert):
         """比较值展示，与告警名称变量 ${value} 同一套格式。无数据或没有比较值时不写。"""
         if getattr(alert, "alert_type", "") == "no_data" or getattr(alert, "level", "") == "no_data":
@@ -1005,16 +1030,19 @@ class AlertLifecycleNotifier:
         query = getattr(policy, "query_condition", None) if policy is not None else None
         if isinstance(query, dict) and query.get("type") == "multi":
             primary = self._primary_level_condition(query)
+        threshold = None
         if policy is None:
             source_unit, display_unit, enum_map = "", "", {}
         else:
             source_unit, display_unit = self._notice_value_units(policy, primary)
             enum_map = self._notice_enum_map(policy, primary)
+            if primary is None:
+                threshold = self._notice_level_threshold(policy, getattr(alert, "level", ""), source_unit)
 
         from apps.monitor.tasks.utils.policy_calculate import _format_content_numbers
 
         formatted = _format_content_numbers(
-            [number],
+            [number, threshold],
             display_unit,
             source_unit=source_unit,
             enum_value_map=enum_map or None,

@@ -4,7 +4,7 @@
   "templates": [
     {
       "name": "实例存活状态",
-      "alert_name": "Oracle 实例 ${resource_name} 服务宕机，当前 ${value}",
+      "alert_name": "Oracle 实例 ${resource_name} 服务宕机",
       "description": "监测Oracle数据库服务存活状态，实例宕机将导致所有业务中断。需立即检查监听器状态和alert日志。",
       "metric_name": "oracledb_up_gauge",
       "algorithm": "last_over_time",

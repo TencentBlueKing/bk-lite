@@ -30,7 +30,7 @@
     },
     {
       "name": "Ribbon语音网关电源异常",
-      "alert_name": "语音网关${resource_name} 电源状态异常，当前 ${value}",
+      "alert_name": "语音网关${resource_name} 电源状态异常",
       "description": "监控 Ribbon/Sonus 语音网关电源在位与电源故障（归一后 1=正常，>1=异常），当任一在位电源故障时触发告警。",
       "metric_name": "device_psu_state",
       "algorithm": "last_over_time",
@@ -40,7 +40,7 @@
     },
     {
       "name": "Ribbon语音网关磁盘异常",
-      "alert_name": "语音网关${resource_name} 磁盘状态异常，当前 ${value}",
+      "alert_name": "语音网关${resource_name} 磁盘状态异常",
       "description": "监控 Ribbon/Sonus 语音网关硬盘状态（归一后 1=在线正常，>1=缺失/失败/未知），当任一磁盘异常时触发告警。",
       "metric_name": "device_disk_state",
       "algorithm": "last_over_time",

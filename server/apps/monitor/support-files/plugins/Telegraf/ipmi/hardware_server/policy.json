@@ -104,7 +104,7 @@
     },
     {
       "name": "电源状态异常",
-      "alert_name": "设备 ${resource_name} 电源状态异常，当前 ${value}",
+      "alert_name": "设备 ${resource_name} 电源状态异常",
       "description": "监控设备电源的工作状态，若出现断电、电源损坏或其他异常情况，将触发告警以防止设备运行异常。",
       "metric_name": "ipmi_chassis_power_state",
       "algorithm": "last_over_time",

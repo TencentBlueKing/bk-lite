@@ -5,7 +5,7 @@
     "templates": [
       {
         "name": "Meraki组织API不可用",
-        "alert_name": "Meraki组织${instance_id} Dashboard API 不可用，当前 ${value}",
+        "alert_name": "Meraki组织${instance_id} Dashboard API 不可用",
         "description": "组织级 Dashboard API 连通性为异常时告警。",
         "metric_name": "meraki_org_connect_status",
         "algorithm": "last_over_time",
@@ -59,7 +59,7 @@
     "templates": [
       {
         "name": "Meraki设备离线",
-        "alert_name": "Meraki设备${resource_id} 离线，当前 ${value}",
+        "alert_name": "Meraki设备${resource_id} 离线",
         "description": "设备可用性状态为 offline 时告警。",
         "metric_name": "meraki_device_availability_status",
         "algorithm": "last_over_time",

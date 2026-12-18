@@ -79,7 +79,7 @@
     },
     {
       "name": "ZTE OLT接入设备风扇异常",
-      "alert_name": "接入设备${resource_name} 风扇状态异常，当前 ${value}",
+      "alert_name": "接入设备${resource_name} 风扇状态异常",
       "description": "监控 ZTE ZXA10 风扇运行状态（1=正常或不在位，2=停转，3=未知）；不在位风扇记为正常，仅停转（=2）时触发告警，未知不告警。",
       "metric_name": "device_fan_state",
       "algorithm": "last_over_time",
@@ -94,7 +94,7 @@
     },
     {
       "name": "ZTE OLT接入设备电源异常",
-      "alert_name": "接入设备${resource_name} 电源状态异常，当前 ${value}",
+      "alert_name": "接入设备${resource_name} 电源状态异常",
       "description": "监控 ZTE ZXA10 电源输入电压状态（1=正常，2=过压、欠压或关机），电压异常或关机时触发告警。",
       "metric_name": "device_psu_state",
       "algorithm": "last_over_time",

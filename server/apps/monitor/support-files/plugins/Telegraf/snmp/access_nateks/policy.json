@@ -12,8 +12,7 @@
     },
     {
       "metric_name": "device_psu_state",
-      "name": "Power supply abnormal",
-      "alert_name": "Power supply abnormal，当前 ${value}",
+      "alert_name": "Power supply abnormal",
       "algorithm": "Threshold",
       "threshold": 1,
       "level": "warning"

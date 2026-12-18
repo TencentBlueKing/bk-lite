@@ -44,7 +44,7 @@
     },
     {
       "name": "站点探测失败",
-      "alert_name": "IIS ${resource_name} 站点探测失败，当前 ${value}",
+      "alert_name": "IIS ${resource_name} 站点探测失败",
       "description": "本机 http_response 探测站点 URL 失败，网站可能不可用。",
       "metric_name": "iis_site_probe_result_code",
       "algorithm": "last_over_time",

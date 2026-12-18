@@ -54,7 +54,7 @@
     },
     {
       "name": "Ecreso发射机风扇告警",
-      "alert_name": "传输设备${resource_name} 风扇 ${metric__index} 告警，当前 ${value}",
+      "alert_name": "传输设备${resource_name} 风扇 ${metric__index} 告警",
       "description": "监控 Ecreso FM 发射机各风扇的转速告警状态（maMoFanAlarms，已归一化为 1=正常 / 2=异常）。当风扇上报告警或未定义状态时触发告警。",
       "metric_name": "ecreso_fan_alarm_state",
       "algorithm": "last_over_time",

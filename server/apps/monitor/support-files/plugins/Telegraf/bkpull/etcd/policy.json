@@ -4,7 +4,7 @@
   "templates": [
     {
       "name": "Etcd 集群无 Leader",
-      "alert_name": "Etcd ${resource_name} 集群无Leader，当前 ${value}",
+      "alert_name": "Etcd ${resource_name} 集群无Leader",
       "description": "检测 etcd 是否存在 leader，返回 0 表示当前成员无法观察到 leader，集群可能不可写或处于异常选主状态。",
       "metric_name": "etcd_server_has_leader_gauge",
       "algorithm": "last_over_time",
@@ -79,7 +79,7 @@
     },
     {
       "name": "Etcd Backend 急需整理",
-      "alert_name": "Etcd ${resource_name} Backend 急需整理，当前 ${value}",
+      "alert_name": "Etcd ${resource_name} Backend 急需整理",
       "description": "当 backend 已分配空间达到紧急阈值时触发，提示尽快执行 compact 或 defrag，避免配额耗尽。",
       "metric_name": "etcd_backend_urgent_defrag",
       "algorithm": "last_over_time",

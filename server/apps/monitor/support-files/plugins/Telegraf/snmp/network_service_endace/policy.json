@@ -54,7 +54,7 @@
     },
     {
       "name": "Endace网络服务RAID状态异常",
-      "alert_name": "网络服务${resource_name} RAID 状态异常，当前 ${value}",
+      "alert_name": "网络服务${resource_name} RAID 状态异常",
       "description": "监控 Endace RAID 控制器状态（raidStatusCode），归一后 1=正常，>1=异常。",
       "metric_name": "device_raid_state",
       "algorithm": "last_over_time",

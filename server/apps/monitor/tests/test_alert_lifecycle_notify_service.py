@@ -308,6 +308,80 @@ class TestBuildContent:
         content = notifier._build_content(_alert(value=1), "created", "", "")
         assert "告警值：已停止" in content
 
+    @pytest.mark.parametrize(
+        ("value", "threshold", "unit", "expected"),
+        [
+            (0.9, 1.2, "s", "告警值：0.90s"),
+            (950, 1100, "mebibytes", "告警值：0.93GiB"),
+        ],
+    )
+    def test_告警值与告警名称同一单位档(self, value, threshold, unit, expected):
+        from apps.monitor.tasks.utils.policy_calculate import _format_content_numbers
+        from apps.monitor.utils.unit_converter import UnitConverter
+
+        policy = SimpleNamespace(
+            name="单位档",
+            calculation_unit=unit,
+            metric_unit=unit,
+            threshold=[{"level": "critical", "method": ">", "value": threshold}],
+        )
+        notifier = AlertLifecycleNotifier(policy=policy)
+        content = notifier._build_content(_alert(value=value, level="critical"), "created", "", "")
+
+        name_value, _ = _format_content_numbers([value, threshold], UnitConverter.get_display_unit(unit), source_unit=unit)
+        assert expected == f"告警值：{name_value}"
+        assert expected in content
+
+    def test_阈值单位不同先换到结果单位再选档(self):
+        policy = SimpleNamespace(
+            name="响应时间",
+            calculation_unit="s",
+            metric_unit="s",
+            threshold_unit="ms",
+            threshold=[{"level": "critical", "method": ">", "value": 1200}],
+        )
+        notifier = AlertLifecycleNotifier(policy=policy)
+        content = notifier._build_content(_alert(value=0.9, level="critical"), "created", "", "")
+        assert "告警值：0.90s" in content
+
+    def test_没有该级别阈值时只按告警值选档(self):
+        policy = SimpleNamespace(
+            name="响应时间",
+            calculation_unit="s",
+            metric_unit="s",
+            threshold=[{"level": "warning", "method": ">", "value": 1.2}],
+        )
+        notifier = AlertLifecycleNotifier(policy=policy)
+        content = notifier._build_content(_alert(value=0.9, level="critical"), "created", "", "")
+        assert "告警值：900.00ms" in content
+
+    def test_枚举名称读取失败只记一条告警并按数值显示(self, monkeypatch, caplog):
+        import logging
+
+        def boom(**kwargs):
+            raise RuntimeError("db down secret-sentinel")
+
+        monkeypatch.setattr("apps.monitor.models.Metric", SimpleNamespace(objects=SimpleNamespace(filter=boom)))
+        policy = SimpleNamespace(name="服务", query_condition={"type": "metric", "metric_id": 5})
+        notifier = AlertLifecycleNotifier(policy=policy)
+
+        with caplog.at_level(logging.WARNING, logger="monitor"):
+            content = notifier._build_content(_alert(value=1), "created", "", "")
+
+        assert "告警值：1.00" in content
+        records = [
+            record
+            for record in caplog.records
+            if record.name == "monitor" and record.msg == "event=notice_compared_value_enum_skipped metric_id=%s failed_stage=load_enum error_type=%s"
+        ]
+        assert len(records) == 1
+        assert records[0].levelno == logging.WARNING
+        assert records[0].args == (5, "RuntimeError")
+        assert records[0].getMessage() == "event=notice_compared_value_enum_skipped metric_id=5 failed_stage=load_enum error_type=RuntimeError"
+        assert records[0].exc_info is None
+        assert not any("secret-sentinel" in record.getMessage() for record in caplog.records)
+        assert not any(record.levelno >= logging.ERROR for record in caplog.records)
+
 
 class TestResolveNoticeTimezone:
     def test_取第一个通知人的账号时区(self, monkeypatch):

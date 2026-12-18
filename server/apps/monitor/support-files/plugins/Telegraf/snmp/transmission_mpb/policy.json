@@ -54,7 +54,7 @@
     },
     {
       "name": "MPB光放大器单元故障",
-      "alert_name": "MPB光放大器${resource_name} 单元故障，当前 ${value}",
+      "alert_name": "MPB光放大器${resource_name} 单元故障",
       "description": "监控 MPB 2RU 光放大器单元状态，当 mpbc2RUPxxUnitState 为故障时触发严重告警。",
       "metric_name": "mpb_unit_state",
       "algorithm": "last_over_time",

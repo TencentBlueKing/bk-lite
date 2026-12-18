@@ -79,7 +79,7 @@
     },
     {
       "name": "Edgecore交换机电源异常",
-      "alert_name": "交换机${resource_name} 电源状态异常，当前 ${value}",
+      "alert_name": "交换机${resource_name} 电源状态异常",
       "description": "监控 Edgecore ECS4510 交换机的电源模块状态，当电源未在位或故障（非 green）时触发告警，提示需检查供电冗余，避免单电源失效导致设备宕机。",
       "metric_name": "device_psu_state",
       "algorithm": "last_over_time",

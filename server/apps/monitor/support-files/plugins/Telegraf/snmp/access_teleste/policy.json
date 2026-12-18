@@ -12,8 +12,7 @@
     },
     {
       "metric_name": "device_fan_state",
-      "name": "Fan failure",
-      "alert_name": "Fan failure，当前 ${value}",
+      "alert_name": "Fan failure",
       "algorithm": "Threshold",
       "threshold": 1,
       "level": "warning"

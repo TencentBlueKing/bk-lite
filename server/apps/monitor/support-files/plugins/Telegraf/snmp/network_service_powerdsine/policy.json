@@ -4,7 +4,7 @@
   "templates": [
     {
       "name": "PowerDsine PoE中跨电源异常",
-      "alert_name": "网络服务设备${resource_name} ${metric__psu} 电源异常，当前 ${value}",
+      "alert_name": "网络服务设备${resource_name} ${metric__psu} 电源异常",
       "description": "监控 PowerDsine PoE 中跨内部 / 外部电源状态，出现故障时提示供电模块损坏或外部电源中断，可能影响下游 PoE 设备供电。",
       "metric_name": "device_psu_state",
       "algorithm": "last_over_time",

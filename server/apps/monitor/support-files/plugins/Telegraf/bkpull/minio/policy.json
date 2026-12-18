@@ -4,7 +4,7 @@
   "templates": [
     {
       "name": "MinIO v2 集群健康异常",
-      "alert_name": "MinIO ${resource_name} v2 集群不健康，当前 ${value}",
+      "alert_name": "MinIO ${resource_name} v2 集群不健康",
       "description": "Metrics v2 集群健康状态非 1，请检查节点、磁盘和网络。",
       "metric_name": "minio_cluster_health_status_gauge",
       "algorithm": "last_over_time",
@@ -13,7 +13,7 @@
     },
     {
       "name": "MinIO v3 纠删集整体健康异常",
-      "alert_name": "MinIO ${resource_name} v3 纠删集不健康，当前 ${value}",
+      "alert_name": "MinIO ${resource_name} v3 纠删集不健康",
       "description": "Metrics v3 纠删集整体健康状态非 1，集群冗余或可写能力可能受损。",
       "metric_name": "minio_cluster_erasure_set_overall_health_gauge",
       "algorithm": "last_over_time",

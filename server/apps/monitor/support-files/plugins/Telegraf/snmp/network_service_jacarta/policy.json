@@ -29,7 +29,7 @@
     },
     {
       "name": "Jacarta温度状态异常",
-      "alert_name": "网络服务${resource_name} 传感器 ${metric__sensor} 温度状态异常，当前 ${value}",
+      "alert_name": "网络服务${resource_name} 传感器 ${metric__sensor} 温度状态异常",
       "description": "监控 Jacarta interSeptor Pro 温度告警状态，非正常时触发告警。",
       "metric_name": "env_temperature_status",
       "algorithm": "last_over_time",
@@ -44,7 +44,7 @@
     },
     {
       "name": "Jacarta湿度状态异常",
-      "alert_name": "网络服务${resource_name} 传感器 ${metric__sensor} 湿度状态异常，当前 ${value}",
+      "alert_name": "网络服务${resource_name} 传感器 ${metric__sensor} 湿度状态异常",
       "description": "监控 Jacarta interSeptor Pro 湿度告警状态，非正常时触发告警。",
       "metric_name": "env_humidity_status",
       "algorithm": "last_over_time",

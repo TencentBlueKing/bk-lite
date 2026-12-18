@@ -54,7 +54,7 @@
     },
     {
       "name": "Riverbed SteelHead系统健康异常",
-      "alert_name": "WAN优化${resource_name} 系统健康异常，当前 ${value}",
+      "alert_name": "WAN优化${resource_name} 系统健康异常",
       "description": "监控 Riverbed SteelHead 系统健康（systemHealth，归一为 1=healthy / 2=非 healthy）。值大于 1 表示 degraded、admissionControl 或 critical，应立即排查优化服务与准入控制。",
       "metric_name": "device_health_state",
       "algorithm": "last_over_time",
@@ -69,7 +69,7 @@
     },
     {
       "name": "Riverbed SteelHead优化服务未运行",
-      "alert_name": "WAN优化${resource_name} 优化服务未运行，当前 ${value}",
+      "alert_name": "WAN优化${resource_name} 优化服务未运行",
       "description": "监控 Riverbed SteelHead 优化服务健康（optServiceStatus 派生，1=running，2=其余状态）。值为 2 表示优化服务不是 running，加速可能已停止。",
       "metric_name": "opt_service_ok",
       "algorithm": "last_over_time",

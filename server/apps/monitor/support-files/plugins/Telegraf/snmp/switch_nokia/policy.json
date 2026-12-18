@@ -79,7 +79,7 @@
     },
     {
       "name": "Nokia交换机风扇异常",
-      "alert_name": "交换机${resource_name} 风扇状态异常，当前 ${value}",
+      "alert_name": "交换机${resource_name} 风扇状态异常",
       "description": "监控 Nokia OmniSwitch 交换机的风扇状态，当风扇故障或停转时触发告警，提示散热能力下降，避免器件过热导致宕机。",
       "metric_name": "device_fan_state",
       "algorithm": "last_over_time",
@@ -94,7 +94,7 @@
     },
     {
       "name": "Nokia交换机电源异常",
-      "alert_name": "交换机${resource_name} 电源状态异常，当前 ${value}",
+      "alert_name": "交换机${resource_name} 电源状态异常",
       "description": "监控 Nokia OmniSwitch 交换机的电源模块状态，当电源故障或未就绪时触发告警，提示需检查供电冗余，避免单电源失效导致设备宕机。",
       "metric_name": "device_psu_state",
       "algorithm": "last_over_time",

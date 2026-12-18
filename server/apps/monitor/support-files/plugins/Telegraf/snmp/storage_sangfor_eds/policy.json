@@ -154,7 +154,7 @@
     },
     {
       "name": "块存储池状态异常",
-      "alert_name": "存储${resource_name} 块存储池状态异常，当前 ${value}",
+      "alert_name": "存储${resource_name} 块存储池状态异常",
       "description": "块存储池状态映射为 1 正常 / 2 异常 / 3 未知；仅当值为 2 时告警，未知不告警。",
       "metric_name": "sangfor_eds_block_pool_status",
       "algorithm": "last_over_time",
@@ -169,7 +169,7 @@
     },
     {
       "name": "容量池状态异常",
-      "alert_name": "存储${resource_name} 容量池状态异常，当前 ${value}",
+      "alert_name": "存储${resource_name} 容量池状态异常",
       "description": "容量池状态映射为 1 正常 / 2 异常 / 3 未知；仅当值为 2 时告警，未知不告警。",
       "metric_name": "sangfor_eds_capacity_pool_status",
       "algorithm": "last_over_time",
@@ -184,7 +184,7 @@
     },
     {
       "name": "存储守护进程状态异常",
-      "alert_name": "存储${resource_name} 存储守护进程状态异常，当前 ${value}",
+      "alert_name": "存储${resource_name} 存储守护进程状态异常",
       "description": "容量池 daemon 状态映射为 1 正常 / 2 异常 / 3 未知；仅当值为 2 时告警。",
       "metric_name": "sangfor_eds_capacity_pool_daemon_status",
       "algorithm": "last_over_time",
@@ -199,7 +199,7 @@
     },
     {
       "name": "副本组状态异常",
-      "alert_name": "存储${resource_name} 副本组状态异常，当前 ${value}",
+      "alert_name": "存储${resource_name} 副本组状态异常",
       "description": "容量池 PG/副本组状态映射为 1 正常 / 2 异常 / 3 未知；仅当值为 2 时告警。",
       "metric_name": "sangfor_eds_capacity_pool_pg_status",
       "algorithm": "last_over_time",
@@ -214,7 +214,7 @@
     },
     {
       "name": "磁盘状态异常",
-      "alert_name": "存储${resource_name} 磁盘 ${metric_disk_name} 状态异常，当前 ${value}",
+      "alert_name": "存储${resource_name} 磁盘 ${metric_disk_name} 状态异常",
       "description": "磁盘状态 online→1、offline→2、未知→3；仅当值为 2 时告警。",
       "metric_name": "sangfor_eds_disk_status",
       "algorithm": "last_over_time",
@@ -229,7 +229,7 @@
     },
     {
       "name": "磁盘坏道状态异常",
-      "alert_name": "存储${resource_name} 磁盘 ${metric_disk_name} 坏道状态异常，当前 ${value}",
+      "alert_name": "存储${resource_name} 磁盘 ${metric_disk_name} 坏道状态异常",
       "description": "磁盘坏道 normal→1、warn/error→2、未知→3；仅当值为 2 时告警。",
       "metric_name": "sangfor_eds_disk_bad_sector",
       "algorithm": "last_over_time",
@@ -269,7 +269,7 @@
     },
     {
       "name": "存储主机离线",
-      "alert_name": "存储${resource_name} 主机 ${metric_host_name} 离线，当前 ${value}",
+      "alert_name": "存储${resource_name} 主机 ${metric_host_name} 离线",
       "description": "主机在线状态 online→1、offline→2、未知→3；仅当值为 2 时告警。",
       "metric_name": "sangfor_eds_host_online_status",
       "algorithm": "last_over_time",

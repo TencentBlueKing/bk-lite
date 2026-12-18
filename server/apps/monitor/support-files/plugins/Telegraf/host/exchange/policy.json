@@ -44,7 +44,7 @@
     },
     {
       "name": "OWA 探测失败",
-      "alert_name": "Exchange ${resource_name} OWA 探测失败，当前 ${value}",
+      "alert_name": "Exchange ${resource_name} OWA 探测失败",
       "description": "本机 http_response 探测 OWA 失败，Outlook Web App 可能不可用。",
       "metric_name": "exchange_owa_probe_result_code",
       "algorithm": "last_over_time",

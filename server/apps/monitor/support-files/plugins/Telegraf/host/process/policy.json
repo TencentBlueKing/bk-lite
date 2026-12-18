@@ -4,7 +4,7 @@
   "templates": [
     {
       "name": "进程失活",
-      "alert_name": "进程 ${resource_name} 失活，当前 ${value}",
+      "alert_name": "进程 ${resource_name} 失活",
       "description": "检测指定进程是否仍有指标上报；低于存活(1)时触发告警。",
       "metric_name": "process_alive",
       "algorithm": "last_over_time",
@@ -69,7 +69,7 @@
     },
     {
       "name": "进程端口失活",
-      "alert_name": "进程 ${resource_name} 端口存活异常，当前 ${value}",
+      "alert_name": "进程 ${resource_name} 端口存活异常",
       "description": "检测进程关联端口存活状态，低于存活(1)时触发告警（含部分失活与全部失活）。",
       "metric_name": "process_port_alive",
       "algorithm": "last_over_time",
