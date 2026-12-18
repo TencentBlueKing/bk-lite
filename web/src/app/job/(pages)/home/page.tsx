@@ -9,6 +9,7 @@ import { useTranslation } from '@/utils/i18n';
 import CustomTable from '@/components/custom-table';
 import useApiClient from '@/utils/request';
 import useJobApi from '@/app/job/api';
+import { RECORD_ENTRY, recordDetailHref } from '@/app/job/utils/record-return';
 import {
   DashboardExecutionStatusDistributionItem,
   DashboardJobTypeDistributionItem,
@@ -733,7 +734,7 @@ const JobHomePage = () => {
   };
 
   const handleViewDetail = (record: JobRecord) => {
-    router.push(`/job/execution/job-record?id=${record.id}`);
+    router.push(recordDetailHref(record.id, RECORD_ENTRY.home));
   };
 
   const recentJobColumns = [

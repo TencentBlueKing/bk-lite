@@ -158,6 +158,8 @@ class QuickExecuteSerializer(serializers.Serializer):
 
     # 作业模版模式 - Playbook
     playbook_id = serializers.IntegerField(required=False, help_text="Playbook ID（作业模版-Playbook）")
+    playbook_version = serializers.CharField(required=False, allow_blank=True, max_length=32, help_text="要执行的 Playbook 版本号；为空则用当前版本")
+    playbook_as_of = serializers.DateTimeField(required=False, allow_null=True, help_text="再次执行时原执行的创建时间；快照晚于该时间则拒绝")
 
     # 临时输入模式
     script_type = serializers.ChoiceField(choices=["shell", "bash", "python", "powershell", "bat"], required=False, help_text="脚本类型（临时输入模式必填）")
