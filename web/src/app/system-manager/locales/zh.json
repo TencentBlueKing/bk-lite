@@ -237,7 +237,7 @@
         "tabRolePermissions": "角色权限",
         "tabInstancePermissions": "实例权限",
         "accountIdentity": "账号身份",
-        "assignInstancePermissions": "配实例权限",
+        "assignInstancePermissions": "实例权限",
         "availableOrganizations": "可选组织",
         "joinedOrganizations": "已加入",
         "noJoinedOrganizations": "暂无组织",

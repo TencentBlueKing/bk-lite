@@ -153,7 +153,7 @@ describe('UserRolePermissionTab', () => {
     expect(screen.queryByTestId('user-role-detail-panel')).not.toBeNull();
   });
 
-  it('checks an idle role and opens its preview from the name', async () => {
+  it('opens an idle role preview from the name without selecting it', async () => {
     const { onRoleChange } = renderTab({
       roleTreeData: [{
         key: 'cmdb',
@@ -168,8 +168,40 @@ describe('UserRolePermissionTab', () => {
       organizationRoleSourceMap: {},
     });
     await userEvent.click(screen.getByText('viewer'));
-    expect(onRoleChange).toHaveBeenCalledWith([12, 21]);
+    expect(onRoleChange).not.toHaveBeenCalled();
     expect(await screen.findByTestId('user-role-detail-panel')).not.toBeNull();
+  });
+
+  it('selects an idle role from the checkbox without opening the preview', async () => {
+    const { onRoleChange } = renderTab({
+      roleTreeData: [{
+        key: 'cmdb',
+        title: 'CMDB',
+        children: [
+          { key: 12, title: 'ops' },
+          { key: 21, title: 'viewer' },
+        ],
+      }],
+      personalRoleIds: [12],
+      organizationRoleIds: [],
+      organizationRoleSourceMap: {},
+    });
+    const checkbox = screen.getByText('viewer').parentElement?.querySelector('input[type="checkbox"]');
+    expect(checkbox).not.toBeNull();
+    await userEvent.click(checkbox!);
+    expect(onRoleChange).toHaveBeenCalledWith([12, 21]);
+    expect(screen.queryByTestId('user-role-detail-panel')).toBeNull();
+  });
+
+  it('closes the detail panel when the open role is unchecked', async () => {
+    const { onRoleChange } = renderTab();
+    await userEvent.click(screen.getByText('ops'));
+    expect(await screen.findByTestId('user-role-detail-panel')).not.toBeNull();
+    const checkbox = screen.getByText('ops').parentElement?.querySelector('input[type="checkbox"]');
+    expect(checkbox).not.toBeNull();
+    await userEvent.click(checkbox!);
+    expect(onRoleChange).toHaveBeenCalledWith([]);
+    expect(screen.queryByTestId('user-role-detail-panel')).toBeNull();
   });
 
   it('opens the detail panel from the role name without toggling assignment', async () => {
