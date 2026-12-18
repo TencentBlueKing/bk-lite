@@ -1,6 +1,6 @@
 import pytest
 
-from apps.cmdb.constants.constants import CollectPluginTypes, PERMISSION_TASK
+from apps.cmdb.constants.constants import PERMISSION_TASK, CollectPluginTypes
 from apps.cmdb.models.collect_model import CollectModels
 from apps.cmdb.nats.nats import get_cmdb_module_data
 
@@ -16,6 +16,14 @@ def test_permission_task_enum_returns_total_count_across_pages():
             cycle_value_type="cycle",
             team=[1],
         )
+    CollectModels.objects.create(
+        name="其他组织",
+        task_type=CollectPluginTypes.HOST,
+        model_id="host",
+        driver_type="ordinary",
+        cycle_value_type="cycle",
+        team=[2],
+    )
 
     result = get_cmdb_module_data(PERMISSION_TASK, CollectPluginTypes.HOST, 1, 2, 1)
 

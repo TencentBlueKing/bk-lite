@@ -76,7 +76,7 @@ function RulePermissionField({
           <div className="text-sm text-[var(--color-text-3)]">{unconfiguredText}</div>
         ) : showPermissionRule ? (
           <PermissionRule
-            key={`${orgId}-${app}`}
+            key={app}
             value={value}
             modules={modulesForRule}
             moduleConfigs={moduleConfigs}

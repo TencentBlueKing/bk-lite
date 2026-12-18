@@ -109,6 +109,43 @@ export function getFirstLeafModule(module: ModuleItem): string {
   return getFirstLeafModule(module.children[0]);
 }
 
+export interface PermissionLeaf {
+  module: string;
+  subModule?: string;
+  label: string;
+}
+
+export function listPermissionLeaves(
+  modules: string[],
+  moduleTree: Record<string, ModuleItem>,
+): PermissionLeaf[] {
+  const rows: PermissionLeaf[] = [];
+
+  const walk = (module: string, node: ModuleItem, parents: string[]) => {
+    const name = node.display_name || node.name;
+    if (!node.children?.length) {
+      rows.push({
+        module,
+        subModule: parents.length === 0 ? undefined : node.name,
+        label: parents.length === 0 ? name : [...parents, name].join(' / '),
+      });
+      return;
+    }
+    node.children.forEach((child) => walk(module, child, [...parents, name]));
+  };
+
+  modules.forEach((module) => {
+    const node = moduleTree[module];
+    if (!node) {
+      rows.push({ module, label: module });
+      return;
+    }
+    walk(module, node, []);
+  });
+
+  return rows;
+}
+
 /**
  * Check if a subModule belongs to a module by recursively searching children.
  */
@@ -260,8 +297,9 @@ export function updateNestedSpecificData(
           item.operate = false;
         }
       } else if (permissionType === 'operate') {
-        if (item.view) {
-          item.operate = record.operate;
+        item.operate = record.operate;
+        if (record.operate) {
+          item.view = true;
         }
       }
       specificData[dataIndex] = item;
@@ -305,6 +343,17 @@ export function hasSubModules(modulePermission: ModulePermissionConfig | Provide
  * Convert form permission config to API format (PermissionRuleItem[]).
  * Handles both 'all' and 'specific' permission types.
  */
+function permissionFlags(permission: string[] | undefined, missingIsOperate: boolean) {
+  if (!Array.isArray(permission) || permission.length === 0) {
+    return missingIsOperate
+      ? { view: true, operate: true }
+      : { view: false, operate: false };
+  }
+  const names = permission.map((item) => String(item).toLowerCase());
+  const operate = names.includes('operate');
+  return { view: names.includes('view') || operate, operate };
+}
+
 export function convertPermissionsForApi(
   moduleConfig: PermissionConfig | undefined
 ): PermissionRuleItem[] {
@@ -312,58 +361,39 @@ export function convertPermissionsForApi(
 
   if (!moduleConfig) return permissionArray;
 
-  if (moduleConfig.type === 'all') {
-    const permissions: string[] = [];
-
-    if (moduleConfig.allPermissions?.view) {
-      permissions.push('View');
-
-      if (moduleConfig.allPermissions?.operate) {
-        permissions.push('Operate');
-      }
+  if (moduleConfig.allEnabled && moduleConfig.allPermissions?.view) {
+    const permissions = ['View'];
+    if (moduleConfig.allPermissions.operate) {
+      permissions.push('Operate');
     }
-
-    if (permissions.length > 0) {
-      permissionArray.push({
-        id: '0',
-        name: 'All',
-        permission: permissions
-      });
-    }
+    permissionArray.push({
+      id: '0',
+      name: 'All',
+      permission: permissions,
+    });
   }
 
-  if (moduleConfig.type === 'specific') {
-    if (moduleConfig.specificData && moduleConfig.specificData.length > 0) {
-      moduleConfig.specificData.forEach((item: DataPermission) => {
-        const permissions: string[] = [];
-
-        if (item.view) {
-          permissions.push('View');
-
-          if (item.operate) {
-            permissions.push('Operate');
-          }
-        }
-
-        if (permissions.length > 0) {
-          permissionArray.push({
-            id: item.id,
-            name: item.name,
-            permission: permissions
-          });
-        }
-      });
+  (moduleConfig.specificData || []).forEach((item: DataPermission) => {
+    if (!item.view && !item.operate) {
+      return;
     }
-
-    // When specificData is empty or has no valid permissions, add placeholder
-    // to indicate user selected specific type
-    if (permissionArray.length === 0) {
-      permissionArray.push({
-        id: '-1',
-        name: 'specific',
-        permission: []
-      });
+    const permissions = ['View'];
+    if (item.operate) {
+      permissions.push('Operate');
     }
+    permissionArray.push({
+      id: item.id,
+      name: item.name,
+      permission: permissions,
+    });
+  });
+
+  if (permissionArray.length === 0) {
+    permissionArray.push({
+      id: '-1',
+      name: 'specific',
+      permission: [],
+    });
   }
 
   return permissionArray;
@@ -375,36 +405,27 @@ export function convertPermissionsForApi(
 export function convertApiDataToFormData(
   items: PermissionRuleItem[]
 ): PermissionConfig {
-  const hasWildcard = items.some(item => item.id === '0');
-  const hasEmptySpecific = items.some(item => item.id === '-1');
-
-  let wildcardItem;
-  if (hasWildcard) {
-    wildcardItem = items.find(item => item.id === '0');
-  }
-
-  const wildcardPermissions = wildcardItem?.permission || [];
-  const hasView = wildcardPermissions.includes('View');
-  const hasOperate = wildcardPermissions.includes('Operate');
+  const list = Array.isArray(items) ? items : [];
+  const allItem = list.find((item) => String(item.id) === '0');
+  const allFlags = allItem
+    ? permissionFlags(allItem.permission, true)
+    : { view: true, operate: false };
 
   return {
-    type: hasWildcard ? 'all' : 'specific',
-    allPermissions: hasWildcard ? {
-      view: hasView,
-      operate: hasOperate
-    } : { view: true, operate: true },
-    specificData: hasEmptySpecific ? [] : items
-      .filter(item => item.id !== '0')
-      .map(item => {
-        const hasItemView = item.permission.includes('View');
-        const hasItemOperate = item.permission.includes('Operate');
+    type: 'specific',
+    allEnabled: Boolean(allItem),
+    allPermissions: allFlags,
+    specificData: list
+      .filter((item) => !['0', '-1'].includes(String(item.id)))
+      .map((item) => {
+        const flags = permissionFlags(item.permission, true);
         return {
           id: item.id,
           name: item.name,
-          view: hasItemView,
-          operate: hasItemOperate
+          view: flags.view,
+          operate: flags.operate,
         };
-      })
+      }),
   };
 }
 
@@ -458,7 +479,8 @@ export function createDefaultPermissionRule(
           if (!child.children || child.children.length === 0) {
             nestedStructure[child.name] = {
               type: 'specific',
-              allPermissions: { view: true, operate: true },
+              allEnabled: false,
+              allPermissions: { view: true, operate: false },
               specificData: []
             };
           } else {
@@ -473,7 +495,8 @@ export function createDefaultPermissionRule(
     } else {
       defaultPermissionRule[module] = {
         type: 'specific',
-        allPermissions: { view: true, operate: true },
+        allEnabled: false,
+        allPermissions: { view: true, operate: false },
         specificData: []
       };
     }
