@@ -237,7 +237,7 @@
         "tabRolePermissions": "Role permissions",
         "tabInstancePermissions": "Instance permissions",
         "accountIdentity": "Account identity",
-        "assignInstancePermissions": "Set instance permissions",
+        "assignInstancePermissions": "Instance permissions",
         "availableOrganizations": "Available organizations",
         "joinedOrganizations": "Joined",
         "noJoinedOrganizations": "No organizations",

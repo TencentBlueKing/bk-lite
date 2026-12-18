@@ -107,13 +107,6 @@ const UserRolePermissionTab: React.FC<UserRolePermissionTabProps> = ({
     });
   };
 
-  const activateRole = (appNode: TreeDataNode, role: TreeDataNode) => {
-    if (!hasId(organizationRoleIds, role.key) && !hasId(personalRoleIds, role.key)) {
-      togglePersonal(role.key, true);
-    }
-    showRole(appNode, role);
-  };
-
   const openCreate = (
     appNode: TreeDataNode,
     options?: { templateRoleId?: number; mode?: 'create' | 'edit'; editingRoleId?: number },
@@ -279,11 +272,7 @@ const UserRolePermissionTab: React.FC<UserRolePermissionTabProps> = ({
                                 onChange={(event) => {
                                   const checked = event.target.checked;
                                   togglePersonal(role.key, checked);
-                                  if (checked) {
-                                    showRole(record.appNode, role);
-                                    return;
-                                  }
-                                  if (selectedRole?.id === Number(role.key)) {
+                                  if (!checked && selectedRole?.id === Number(role.key)) {
                                     setSelectedRole(null);
                                   }
                                 }}
@@ -293,7 +282,7 @@ const UserRolePermissionTab: React.FC<UserRolePermissionTabProps> = ({
                                 title={labelText || t('system.user.form.previewRolePermission')}
                                 aria-label={t('system.user.form.previewRolePermission')}
                                 className={`cursor-pointer border-0 bg-transparent p-0 text-left text-[13px] leading-5 hover:text-[var(--color-primary)] ${selected ? 'text-[var(--color-primary)]' : 'text-[var(--color-text-1)]'}`}
-                                onClick={() => activateRole(record.appNode, role)}
+                                onClick={() => showRole(record.appNode, role)}
                               >
                                 {label}
                               </button>
