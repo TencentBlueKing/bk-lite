@@ -613,6 +613,13 @@ class PolicyService:
         return portable
 
     @staticmethod
+    def _template_trigger_count(config):
+        value = (config or {}).get("trigger_count", 1)
+        if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+            return 1
+        return value
+
+    @staticmethod
     def _default_duration(value):
         if isinstance(value, dict) and value.get("value") not in (None, ""):
             duration = copy.deepcopy(value)
@@ -774,6 +781,7 @@ class PolicyService:
             "forecast_lookback": copy.deepcopy(config.get("forecast_lookback") or {}),
             "recovery_threshold": copy.deepcopy(config.get("recovery_threshold") or {}),
             "period": copy.deepcopy(config.get("period") or PolicyService._default_duration(None)),
+            "trigger_count": PolicyService._template_trigger_count(config),
             "enable_alerts": PolicyService._recipe_enable_alerts(config.get("enable_alerts")),
         }
 
