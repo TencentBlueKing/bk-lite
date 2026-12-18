@@ -37,6 +37,7 @@ import {
   type ResourceGrant,
 } from '@/app/system-manager/utils/grantEditor';
 import GrantDialog from './permission/grantDialog';
+import EffectiveGrantPreview from './permission/effectiveGrantPreview';
 
 const EMPTY_PERMISSION_VALUE: PermissionsState = {};
 
@@ -207,6 +208,7 @@ const PermissionRule: React.FC<PermissionRuleProps> = ({
   const [typeQuery, setTypeQuery] = useState('');
   const [pickerOpen, setPickerOpen] = useState(false);
   const [grantEdit, setGrantEdit] = useState<{ leaf: PermissionLeaf; grant: ResourceGrant } | null>(null);
+  const [grantPreviewOpen, setGrantPreviewOpen] = useState(false);
 
   const onRowsLoadedRef = useRef<(module: string, subModule: string | undefined, rows: DataPermission[]) => void>(() => undefined);
   const handleRowsLoaded = useCallback((
@@ -534,8 +536,15 @@ const PermissionRule: React.FC<PermissionRuleProps> = ({
         </div>
         {activeLeaf ? (
           <div>
-            {!preview ? (
-              <div className="mb-2 flex justify-end">
+            <div className="mb-2 flex justify-end gap-3">
+              <Button
+                type="link"
+                className="px-0"
+                onClick={() => setGrantPreviewOpen(true)}
+              >
+                {t('system.permission.previewResourceScope')}
+              </Button>
+              {!preview ? (
                 <Button
                   type="link"
                   className="px-0"
@@ -548,8 +557,8 @@ const PermissionRule: React.FC<PermissionRuleProps> = ({
                 >
                   {t('system.permission.addGrant')}
                 </Button>
-              </div>
-            ) : null}
+              ) : null}
+            </div>
             <CustomTable
               rowKey="key"
               size="middle"
@@ -585,6 +594,14 @@ const PermissionRule: React.FC<PermissionRuleProps> = ({
           }}
         />
       ) : null}
+      <EffectiveGrantPreview
+        open={grantPreviewOpen && Boolean(activeLeaf)}
+        grants={activeGrants}
+        leaf={activeLeaf}
+        clientId={clientId}
+        formGroupId={formGroupId}
+        onClose={() => setGrantPreviewOpen(false)}
+      />
     </ConfigProvider>
   );
 };

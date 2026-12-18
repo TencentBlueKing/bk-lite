@@ -198,6 +198,114 @@ export function pageSelection<T extends { id: string }>(selectedIds: Iterable<st
   return pageRows.filter((row) => selected.has(String(row.id))).map((row) => row.id);
 }
 
+export const EFFECTIVE_PREVIEW_LIMIT = 1000;
+
+export interface EffectiveInstance {
+  id: string;
+  name: string;
+  missing: boolean;
+  permission: GrantPermission;
+  sources: string[];
+}
+
+export interface EffectiveGrantMerge {
+  rows: EffectiveInstance[];
+  futurePermission: GrantPermission | null;
+}
+
+export function grantScopeText(grant: ResourceGrant, allLabel: string): string {
+  if (grant.scope === 'all') {
+    return allLabel;
+  }
+  return grant.instances.map((row) => row.name || row.id).filter(Boolean).join('、');
+}
+
+export function mergeEffectiveGrants(
+  grants: ResourceGrant[],
+  population: PickerRow[],
+  options: { allLabel: string; populationComplete: boolean },
+): EffectiveGrantMerge {
+  const rows = new Map<string, EffectiveInstance & { hits: number }>();
+  const allGrants = grants.filter((grant) => grant.scope === 'all');
+
+  const ensure = (instance: PickerRow, missing: boolean) => {
+    const id = String(instance.id);
+    const current = rows.get(id);
+    if (current) {
+      if (!missing) {
+        current.missing = false;
+      }
+      if (instance.name) {
+        current.name = instance.name;
+      }
+      return current;
+    }
+    const created = {
+      id,
+      name: instance.name || id,
+      missing,
+      permission: 'view' as GrantPermission,
+      sources: [] as string[],
+      hits: 0,
+    };
+    rows.set(id, created);
+    return created;
+  };
+
+  const hit = (row: EffectiveInstance & { hits: number }, grant: ResourceGrant) => {
+    const source = grantScopeText(grant, options.allLabel);
+    if (source && !row.sources.includes(source)) {
+      row.sources.push(source);
+    }
+    row.hits += 1;
+    row.permission = row.hits === 1
+      ? grant.permission
+      : (higherGrantPermission(row.permission, grant.permission) || grant.permission);
+  };
+
+  if (allGrants.length > 0) {
+    population.forEach((instance) => {
+      const row = ensure(instance, false);
+      allGrants.forEach((grant) => hit(row, grant));
+    });
+  }
+
+  grants.filter((grant) => grant.scope === 'specific').forEach((grant) => {
+    grant.instances.forEach((instance) => {
+      const inOrg = population.some((item) => String(item.id) === String(instance.id));
+      const missing = allGrants.length > 0 && options.populationComplete && !inOrg;
+      hit(ensure(instance, missing), grant);
+    });
+  });
+
+  const populationIds = new Set(population.map((item) => String(item.id)));
+  const visible = (row: EffectiveInstance & { hits: number } | undefined): EffectiveInstance | undefined => {
+    if (!row || row.hits === 0) {
+      return undefined;
+    }
+    return {
+      id: row.id,
+      name: row.name,
+      missing: row.missing,
+      permission: row.permission,
+      sources: row.sources,
+    };
+  };
+  const ordered = [
+    ...population.map((item) => visible(rows.get(String(item.id)))).filter((row): row is EffectiveInstance => Boolean(row)),
+    ...[...rows.values()].filter((row) => !populationIds.has(row.id)).map((row) => visible(row)).filter((row): row is EffectiveInstance => Boolean(row)),
+  ];
+  const futurePermission = allGrants.reduce<GrantPermission | null>(
+    (current, grant) => higherGrantPermission(current, grant.permission),
+    null,
+  );
+
+  return {
+    rows: ordered,
+    futurePermission,
+  };
+}
+
 export function keepSelection(
   selected: Map<string, GrantFlags>,
   id: string,

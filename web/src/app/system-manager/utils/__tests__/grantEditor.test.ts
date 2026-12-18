@@ -13,6 +13,7 @@ import {
   rowMatches,
   configFromGrants,
   grantsFromConfig,
+  mergeEffectiveGrants,
   typeGrantSummary,
 } from '../grantEditor';
 
@@ -170,6 +171,57 @@ describe('grant editor', () => {
     }, []);
     expect(convertPermissionsForApi(flat)).toEqual([
       { id: '-1', name: 'specific', permission: [] },
+    ]);
+  });
+
+  it('merges the higher permission and keeps the grant scope text', () => {
+    const population = [
+      { id: 'A', name: '主机 A' },
+      { id: 'B', name: '主机 B' },
+      { id: 'C', name: '主机 C' },
+      { id: 'D', name: '主机 D' },
+    ];
+    const grants = [
+      { key: '1', scope: 'all' as const, permission: 'view' as const, instances: [] },
+      {
+        key: '2',
+        scope: 'specific' as const,
+        permission: 'operate' as const,
+        instances: [{ id: 'A', name: '主机 A' }, { id: 'B', name: '主机 B' }],
+      },
+      {
+        key: '3',
+        scope: 'specific' as const,
+        permission: 'view' as const,
+        instances: [
+          { id: 'B', name: '主机 B' },
+          { id: 'C', name: '主机 C' },
+          { id: 'E', name: '主机 E' },
+        ],
+      },
+    ];
+    const merged = mergeEffectiveGrants(grants, population, {
+      allLabel: '全部实例',
+      populationComplete: true,
+    });
+
+    expect(merged.futurePermission).toBe('view');
+    expect(merged.rows.map((row) => [row.id, row.permission, row.missing, row.sources.join('|')])).toEqual([
+      ['A', 'operate', false, '全部实例|主机 A、主机 B'],
+      ['B', 'operate', false, '全部实例|主机 A、主机 B|主机 B、主机 C、主机 E'],
+      ['C', 'view', false, '全部实例|主机 B、主机 C、主机 E'],
+      ['D', 'view', false, '全部实例'],
+      ['E', 'view', true, '主机 B、主机 C、主机 E'],
+    ]);
+
+    const specificOnly = mergeEffectiveGrants([grants[1]], [], {
+      allLabel: '全部实例',
+      populationComplete: true,
+    });
+    expect(specificOnly.futurePermission).toBeNull();
+    expect(specificOnly.rows.map((row) => [row.id, row.missing])).toEqual([
+      ['A', false],
+      ['B', false],
     ]);
   });
 
