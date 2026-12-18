@@ -149,6 +149,8 @@ export interface EsView {
   healthLabel: string;
   healthTone: 'green' | 'yellow' | 'red' | 'unknown';
   collectionLabel: string;
+  /** 从节点名识别出的角色。没有可识别角色时为空。 */
+  roles: string[];
   tabs: Array<{ id: EsTabId; title: string }>;
   kpis: EsKpi[];
   focuses: EsFocus[];
@@ -157,6 +159,20 @@ export interface EsView {
   pairs: Record<'jvm' | 'disk' | 'queues', EsPair[]>;
   retry: () => void;
 }
+
+const NODE_ROLES = [
+  ['master', '主节点'],
+  ['data', '数据'],
+  ['ingest', '预处理'],
+  ['coordinating', '协调'],
+  ['ml', '机器学习']
+] as const;
+
+/** 节点名里的角色词。采集没有单独的角色字段，只认名字里写明的角色。 */
+export const elasticsearchNodeRoles = (names: readonly string[]): string[] => {
+  const tokens = new Set(names.flatMap((name) => name.toLowerCase().split(/[^a-z]+/).filter(Boolean)));
+  return NODE_ROLES.filter(([token]) => tokens.has(token)).map(([, label]) => label);
+};
 
 const NO_RETRY = () => undefined;
 
@@ -606,7 +622,7 @@ export const assembleElasticsearch = (bag: EsBag): EsView => {
   const live = (rows: readonly NodePoint[]) => rows.filter((row) => !row.stale);
   const tightest = (rows: readonly NodePoint[]) => live(rows)[0] ?? null;
   const noteName = (row: NodePoint | null, rows: readonly NodePoint[]) => (
-    row && showNode(rows.length) ? (namesOf(rows.map((item) => item.label)).get(row.label) || row.label) : ''
+    row && showNode(rows.length) ? `节点 ${namesOf(rows.map((item) => item.label)).get(row.label) || row.label}` : ''
   );
 
   const gaugeKpi = (
@@ -676,7 +692,6 @@ export const assembleElasticsearch = (bag: EsBag): EsView => {
         note: ''
       });
     }
-    const tone = healthTone(healthCode);
     return kpi({
       id: 'health',
       title: '集群健康',
@@ -685,7 +700,6 @@ export const assembleElasticsearch = (bag: EsBag): EsView => {
       status: 'value',
       value: healthLabel(healthCode),
       note: '',
-      dot: tone === 'unknown' ? undefined : tone,
       tone: healthCode === 1 ? 'success' : healthCode === 2 ? 'warning' : 'fail'
     });
   };
@@ -753,8 +767,8 @@ export const assembleElasticsearch = (bag: EsBag): EsView => {
       hint: ES_HINT.alerts,
       status: 'value',
       value: String(count),
-      note: '点击查看',
-      tone: count > 0 ? 'fail' : undefined,
+      note: '',
+      tone: count > 0 ? 'fail' : 'success',
       opensAlerts: true
     });
   };
@@ -828,19 +842,19 @@ export const assembleElasticsearch = (bag: EsBag): EsView => {
 
   const httpOpen = trendOf('http-open', 'HTTP 当前连接', ES_HINT.httpOpen, 'httpOpenAgg', 'counts', 'step', 'line', metricCapability(bag, 'httpOpen'), ['当前连接'], { integerAxis: true, legend: 'hidden' });
   const httpRate = trendOf('http-rate', 'HTTP 新建连接速率', ES_HINT.httpRate, 'httpRateAgg', 'cps', 'linear', 'line', metricCapability(bag, 'httpOpened'), ['新建连接'], { legend: 'hidden' });
-  const heapTrend = trendOf('heap-nodes', 'JVM 堆使用率 · 各节点', ES_HINT.heapNodes, 'heapNodes', 'percent', 'linear', 'line', metricCapability(bag, 'heap'), [], {
+  const heapTrend = trendOf('heap-nodes', 'JVM 堆使用率', ES_HINT.heapNodes, 'heapNodes', 'percent', 'linear', 'line', metricCapability(bag, 'heap'), [], {
     valueBounds: { min: 0, max: 100 },
     references: [75, 85],
     unit: '%'
   });
-  const cpuTrend = trendOf('cpu-nodes', '进程 CPU · 各节点', ES_HINT.cpuRank, 'cpuRateNodes', 'percent', 'linear', 'line', metricCapability(bag, 'cpuMillis'));
-  const gcTrend = trendOf('gc-nodes', '年轻代 GC 耗时 · 各节点', ES_HINT.gc, 'gcNodes', 'msps', 'linear', 'line', metricCapability(bag, 'gc'));
-  const diskTrend = trendOf('disk-nodes', '节点可用磁盘 · 各节点', ES_HINT.diskRank, 'diskNodes', 'bytes', 'linear', 'line', metricCapability(bag, 'disk'));
-  const writeTrend = trendOf('write-nodes', '节点磁盘写入速率 · 各节点', ES_HINT.write, 'writeNodes', 'byteps', 'linear', 'line', metricCapability(bag, 'write'));
-  const fdTrend = trendOf('fd-nodes', '打开文件描述符 · 各节点', ES_HINT.fdRank, 'fdNodes', 'counts', 'linear', 'line', metricCapability(bag, 'fd'), [], { integerAxis: true });
-  const deletedTrend = trendOf('deleted-nodes', '未合并删除文档 · 各节点', ES_HINT.deletedRank, 'deletedNodes', 'counts', 'linear', 'line', metricCapability(bag, 'deleted'), [], { integerAxis: true });
-  const writeQueueTrend = trendOf('write-queue-nodes', '写入排队 · 各节点', ES_HINT.queueTrend, 'writeQueueNodes', 'counts', 'step', 'line', metricCapability(bag, 'writeQueue'), [], { integerAxis: true });
-  const searchQueueTrend = trendOf('search-queue-nodes', '搜索排队 · 各节点', ES_HINT.queueTrend, 'searchQueueNodes', 'counts', 'step', 'line', metricCapability(bag, 'searchQueue'), [], { integerAxis: true });
+  const cpuTrend = trendOf('cpu-nodes', '进程 CPU', ES_HINT.cpuRank, 'cpuRateNodes', 'percent', 'linear', 'line', metricCapability(bag, 'cpuMillis'));
+  const gcTrend = trendOf('gc-nodes', '年轻代 GC 耗时', ES_HINT.gc, 'gcNodes', 'msps', 'linear', 'line', metricCapability(bag, 'gc'));
+  const diskTrend = trendOf('disk-nodes', '节点可用磁盘', ES_HINT.diskRank, 'diskNodes', 'bytes', 'linear', 'line', metricCapability(bag, 'disk'));
+  const writeTrend = trendOf('write-nodes', '节点磁盘写入速率', ES_HINT.write, 'writeNodes', 'byteps', 'linear', 'line', metricCapability(bag, 'write'));
+  const fdTrend = trendOf('fd-nodes', '打开文件描述符', ES_HINT.fdRank, 'fdNodes', 'counts', 'linear', 'line', metricCapability(bag, 'fd'), [], { integerAxis: true });
+  const deletedTrend = trendOf('deleted-nodes', '未合并删除文档', ES_HINT.deletedRank, 'deletedNodes', 'counts', 'linear', 'line', metricCapability(bag, 'deleted'), [], { integerAxis: true });
+  const writeQueueTrend = trendOf('write-queue-nodes', '写入', ES_HINT.queueTrend, 'writeQueueNodes', 'counts', 'step', 'line', metricCapability(bag, 'writeQueue'), [], { integerAxis: true });
+  const searchQueueTrend = trendOf('search-queue-nodes', '搜索', ES_HINT.queueTrend, 'searchQueueNodes', 'counts', 'step', 'line', metricCapability(bag, 'searchQueue'), [], { integerAxis: true });
   const unassignedTrend = trendOf('unassigned-trend', '未分配分片', ES_HINT.unassigned, 'unassignedTrend', 'counts', 'step', 'line', metricCapability(bag, 'unassigned'), ['未分配分片'], { integerAxis: true, legend: 'hidden' });
 
   const breakerLabels = ['Fielddata', '请求', '父级'] as const;
@@ -863,7 +877,7 @@ export const assembleElasticsearch = (bag: EsBag): EsView => {
     return values.length === 0 || values.every((value) => value === 0);
   });
   const breakerTrend: EsTrend = {
-    ...blankTrend('breaker-trend', '熔断触发 · 每步次数', ES_HINT.breakerTrend, 'counts', 'linear', 'bar'),
+    ...blankTrend('breaker-trend', '熔断触发', ES_HINT.breakerTrend, 'counts', 'linear', 'bar'),
     status: breakerFailed ? 'error' : breakerLoading ? 'loading' : breakerPlotted ? 'value' : 'empty',
     emptyText: metricCapability(bag, 'breakerField') === 'absent' ? '尚未接入采集' : '暂无数据',
     series: breakerSeries,
@@ -949,13 +963,13 @@ export const assembleElasticsearch = (bag: EsBag): EsView => {
       },
       {
         id: 'cpu',
-        section: '进程 CPU',
+        section: 'CPU',
         trend: cpuTrend,
         rank: rankOf('cpu-rank', '进程 CPU 排行', ES_HINT.cpuRank, cpu, 'percent', cpuRankState)
       },
       {
         id: 'gc',
-        section: '年轻代 GC',
+        section: 'GC',
         trend: gcTrend,
         rank: rankOf('gc-rank', '年轻代 GC 耗时排行', ES_HINT.gc, gcRankRows, 'msps', seriesRankState('gcNodes', gcRankRows))
       }
@@ -989,13 +1003,13 @@ export const assembleElasticsearch = (bag: EsBag): EsView => {
     queues: [
       {
         id: 'write-queue',
-        section: '写入排队',
+        section: '写入',
         trend: writeQueueTrend,
         rank: rankOf('write-queue-rank', '写入排队排行', ES_HINT.queueTrend, writeQueueRankRows, 'counts', seriesRankState('writeQueueNodes', writeQueueRankRows))
       },
       {
         id: 'search-queue',
-        section: '搜索排队',
+        section: '搜索',
         trend: searchQueueTrend,
         rank: rankOf('search-queue-rank', '搜索排队排行', ES_HINT.queueTrend, searchQueueRankRows, 'counts', seriesRankState('searchQueueNodes', searchQueueRankRows))
       },
@@ -1135,6 +1149,12 @@ export const assembleElasticsearch = (bag: EsBag): EsView => {
     healthLabel: bag.pending ? '' : healthLabel(healthCode),
     healthTone: bag.pending ? 'unknown' : healthTone(healthCode),
     collectionLabel: bag.pending ? '' : collectionLabel(collection.kind === 'unknown' && !bag.hasInstance ? { kind: 'not-attached' } : collection),
+    roles: bag.pending ? [] : elasticsearchNodeRoles([
+      ...heapRows,
+      ...cpu,
+      ...diskRows,
+      ...fdRows
+    ].map((row) => row.label)),
     tabs,
     kpis,
     focuses: [shardFocus(), pressureFocus(), blockedFocus()],

@@ -24,8 +24,10 @@ import { ClusterHealthCard } from './cluster-health-card';
 import { ELASTICSEARCH_DASHBOARD_CONFIG } from './config';
 import { ES_TOP_NODE_QUERIES } from './queries';
 import { topNodeBars } from './parse';
-import ElasticsearchCategoryLayout, { EsIdentityChip } from './layered/category-layout';
+import ElasticsearchCategoryLayout from './layered/category-layout';
 import { useElasticsearchProData } from './layered/use-pro-data';
+
+const roleChipClass = 'inline-flex h-5 shrink-0 items-center rounded-full border border-[color-mix(in_srgb,var(--color-primary)_32%,var(--color-border))] bg-[color-mix(in_srgb,var(--color-primary)_10%,var(--color-bg))] px-2 text-[12px] font-medium leading-none text-[var(--color-text-1)]';
 import styles from './index.module.scss';
 
 const HEALTH_CARD_TITLE = '集群健康状态';
@@ -146,7 +148,13 @@ export default function ElasticsearchDashboardPage() {
       styles={styles}
       preserveLayouts
       unifiedChrome
-      identityExtra={layout === 'category' ? <EsIdentityChip view={proView} /> : undefined}
+      identityExtra={layout === 'category' && proView.roles.length ? (
+        <span className="inline-flex h-5 max-w-full items-center gap-1" data-es-roles="">
+          {proView.roles.map((role) => (
+            <span key={role} className={roleChipClass} data-es-role={role}>{role}</span>
+          ))}
+        </span>
+      ) : undefined}
       viewSwitcher={{
         mode: layout,
         onChange: onLayoutChange,

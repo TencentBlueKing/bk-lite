@@ -6,22 +6,16 @@ import useMonitorApi from '@/app/monitor/api';
 import type { TimeValuesProps } from '@/app/monitor/types';
 import HostAlertDrawer from '../../host/layered/host-alert-drawer';
 import EventsRail, { hostAlertRailEvents, type HostAlertRailEvent } from '../../host/layered/events-rail';
+import { EVENT_RAIL_HINT_LINES, ProInfoHint } from '../../host/layered/alert-event-hint';
+import { KpiStrip, type KpiCardModel } from '../../host/layered/signal-bar';
 import { ES_ALERT_DRAWER_COPY, esAlertWindow, esOverviewAlertParams } from './es-alert';
 import { ProTimeWindowProvider } from '../../host/layered/pro-time-window';
 import layered from '../../host/layered/layered.module.scss';
 import type { EsTabId, EsView } from './assemble';
-import { FocusCard, KpiCard, RankCard, spanClass, TrendCard } from './board';
-import NodePair from './node-pair';
+import { EsHintIcon, FocusCard, KpiCard, spanClass, TrendCard } from './board';
 import { proChromeClass } from '../../host/layered/focus-card';
 import { ProSection } from '../../host/layered/section-title';
 import hostLayered from '../../host/layered/layered.module.scss';
-
-const HEALTH_COLOR = {
-  green: 'var(--color-success)',
-  yellow: 'var(--color-warning)',
-  red: 'var(--color-fail)',
-  unknown: 'var(--color-text-3)'
-} as const;
 
 function useContentWidth() {
   const ref = useRef<HTMLDivElement>(null);
@@ -47,27 +41,6 @@ function RetryBanner({ count, onRetry }: { count: number; onRetry: () => void })
       <span>有 {count} 张卡加载失败</span>
       <button type="button" className="text-[var(--color-primary)]" onClick={onRetry}>全部重试</button>
     </div>
-  );
-}
-
-export function EsIdentityChip({ view }: { view: EsView }) {
-  const pending = view.pending || view.healthLabel === '';
-  return (
-    <span className="inline-flex min-w-0 items-center gap-2 text-[12px]" data-es-identity="">
-      {pending ? (
-        <span className="inline-block h-4 w-24 animate-pulse rounded bg-[var(--color-fill-2)]" />
-      ) : (
-        <>
-          <span data-es-health={view.healthTone} style={{ color: HEALTH_COLOR[view.healthTone] }}>
-            {view.healthTone === 'unknown' ? '—' : view.healthLabel}
-          </span>
-          <span className="text-[var(--color-text-4)]" aria-hidden>·</span>
-          <span data-es-collection={view.collectionLabel} className="text-[var(--color-text-3)]">
-            {view.collectionLabel}
-          </span>
-        </>
-      )}
-    </span>
   );
 }
 
@@ -181,25 +154,43 @@ export default function ElasticsearchCategoryLayout({
           {activeTab === 'overview' ? (
             <>
               <ProSection title="健康概览">
-                <div className="grid grid-cols-12 gap-4">
-                  {view.kpis.slice(0, 4).map((card) => (
-                    <div key={card.id} className={spanClass('quarter', width)}>
-                      <KpiCard card={card} onOpenAlerts={openAlerts} onRetry={retry} height={72} />
-                    </div>
-                  ))}
+                <div data-es-kpi-row="health">
+                  <KpiStrip columns={4} items={view.kpis.slice(0, 4).map((card): KpiCardModel => ({
+                    key: card.id,
+                    label: card.title,
+                    value: card.status === 'value' ? card.value : card.status === 'empty' ? (card.emptyText || '暂无数据') : '--',
+                    busy: card.status === 'loading',
+                    tone: card.tone === 'success'
+                      ? 'var(--color-success)'
+                      : card.tone === 'warning'
+                        ? 'var(--color-warning)'
+                        : card.tone === 'fail'
+                          ? 'var(--color-fail)'
+                          : undefined,
+                    subtitle: card.unit || undefined,
+                    onActivate: card.opensAlerts ? openAlerts : undefined,
+                    info: card.id === 'alerts' ? undefined : (
+                      <EsHintIcon title={card.hint.title} body={card.hint.body} kind={`es-${card.id}`} />
+                    )
+                  }))} />
                 </div>
               </ProSection>
-              <ProSection title="事件">
-                <div className="h-[72px] [&_[data-events-rail]]:h-full [&_[data-events-rail]]:min-h-[72px]" data-es-card="events">
+              <ProSection
+                title="事件"
+                hint={<ProInfoHint kind="events" lines={EVENT_RAIL_HINT_LINES} />}
+              >
+                <div data-es-card="events">
                   <EventsRail events={events} loading={eventsLoading} onFocusAlert={() => openAlerts()} />
                 </div>
               </ProSection>
-              <ProSection title="最紧节点">
-                <div className="grid grid-cols-12 gap-4">
-                  {view.kpis.slice(4).map((card) => (
-                    <div key={card.id} className={spanClass('quarter', width)}>
-                      <KpiCard card={card} onOpenAlerts={openAlerts} onRetry={retry} height={80} />
-                    </div>
+              <ProSection title="最忙节点">
+                <div
+                  className={hostLayered.kpiGrid}
+                  data-es-kpi-row="nodes"
+                  style={{ gridTemplateColumns: 'repeat(3, minmax(0, 1fr))' }}
+                >
+                  {view.kpis.slice(4).filter((card) => card.id !== 'heap').map((card) => (
+                    <KpiCard key={card.id} card={card} onOpenAlerts={openAlerts} onRetry={retry} split />
                   ))}
                 </div>
               </ProSection>
@@ -217,24 +208,71 @@ export default function ElasticsearchCategoryLayout({
                 </div>
               </ProSection>
             </>
-          ) : (
-            view.pairs[activeTab].map((pair) => (
-              <ProSection key={pair.id} title={pair.section}>
-                {pair.trend.legend === 'node' ? (
-                  <NodePair trend={pair.trend} rank={pair.rank} onRetry={retry} width={width} />
-                ) : (
-                  <div className="grid grid-cols-12 gap-4">
-                    <div className={spanClass('half', width)} data-es-width="1/2">
-                      <TrendCard card={pair.trend} onRetry={retry} />
+          ) : activeTab === 'jvm' ? (
+            <>
+              {view.pairs.jvm.filter((pair) => pair.id === 'cpu').map((pair) => (
+                <ProSection key={pair.id} title={pair.section}>
+                  <TrendCard card={pair.trend} onRetry={retry} />
+                </ProSection>
+              ))}
+              <div className="grid grid-cols-12 gap-4">
+                {([
+                  ['heap', width > 0 && width < 720 ? 'col-span-12' : 'col-span-8'],
+                  ['gc', width > 0 && width < 720 ? 'col-span-12' : 'col-span-4']
+                ] as const).map(([id, span]) => {
+                  const pair = view.pairs.jvm.find((item) => item.id === id);
+                  if (!pair) return null;
+                  return (
+                    <div key={pair.id} className={span}>
+                      <ProSection title={pair.section}>
+                        <TrendCard card={pair.trend} onRetry={retry} />
+                      </ProSection>
                     </div>
-                    <div className={spanClass('half', width)} data-es-width="1/2">
-                      <RankCard card={pair.rank} onRetry={retry} />
-                    </div>
-                  </div>
-                )}
+                  );
+                })}
+              </div>
+            </>
+          ) : activeTab === 'disk' ? (
+            [
+              { title: '磁盘', ids: ['disk', 'write'] },
+              { title: '文件', ids: ['fd', 'deleted'] }
+            ].map((row) => (
+              <ProSection key={row.title} title={row.title}>
+                <div className="grid grid-cols-12 gap-4">
+                  {row.ids.map((id) => {
+                    const pair = view.pairs.disk.find((item) => item.id === id);
+                    if (!pair) return null;
+                    return (
+                      <div key={pair.id} className={spanClass('half', width)} data-es-width="1/2">
+                        <TrendCard card={pair.trend} onRetry={retry} />
+                      </div>
+                    );
+                  })}
+                </div>
               </ProSection>
             ))
-          )}
+          ) : activeTab === 'queues' ? (
+            <>
+              <ProSection title="队列">
+                <div className="grid grid-cols-12 gap-4">
+                  {(['write-queue', 'search-queue'] as const).map((id) => {
+                    const pair = view.pairs.queues.find((item) => item.id === id);
+                    if (!pair) return null;
+                    return (
+                      <div key={pair.id} className={spanClass('half', width)} data-es-width="1/2">
+                        <TrendCard card={pair.trend} onRetry={retry} />
+                      </div>
+                    );
+                  })}
+                </div>
+              </ProSection>
+              {view.pairs.queues.filter((pair) => pair.id === 'breakers').map((pair) => (
+                <ProSection key={pair.id} title={pair.section}>
+                  <TrendCard card={pair.trend} onRetry={retry} />
+                </ProSection>
+              ))}
+            </>
+          ) : null}
         </div>
         <HostAlertDrawer
           open={alertOpen}

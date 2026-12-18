@@ -212,9 +212,9 @@ export const collectionLabel = (face: CollectionFace): string => {
 };
 
 export const healthLabel = (code: HealthCode | null): string => {
-  if (code === 1) return '绿色';
-  if (code === 2) return '黄色';
-  if (code === 3) return '红色';
+  if (code === 1) return '正常';
+  if (code === 2) return '警告';
+  if (code === 3) return '严重';
   return '—';
 };
 
