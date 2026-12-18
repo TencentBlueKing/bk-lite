@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { orgKindChipClass, orgKindOf, orgTransferListHeight } from '../userDrawerVisual';
+import { orgKindChipClass, orgKindOf } from '../userDrawerVisual';
 
 describe('org kind chips', () => {
   it('keeps the three organization kinds on different colors', () => {
@@ -16,10 +16,5 @@ describe('org kind chips', () => {
     expect(virtual).toContain('--color-count');
     expect(virtual).not.toContain('--color-primary');
     expect(synced).toContain('--color-warning');
-  });
-
-  it('fills the organization list down to a floor', () => {
-    expect(orgTransferListHeight(1200)).toBe(960);
-    expect(orgTransferListHeight(400)).toBe(280);
   });
 });

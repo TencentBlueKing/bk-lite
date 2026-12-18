@@ -233,6 +233,9 @@ func run(args []string, stdout io.Writer, wait func()) error {
 	if cfg.NATSInstanceID == "" || isPlaceholder(cfg.NATSInstanceID) {
 		return fmt.Errorf("invalid NATSInstanceID %q: must be a resolved non-empty value", cfg.NATSInstanceID)
 	}
+	if strings.TrimSpace(cfg.NATSUrls) == "" || isPlaceholder(strings.TrimSpace(cfg.NATSUrls)) {
+		return fmt.Errorf("invalid nats_urls: must be a resolved non-empty value")
+	}
 
 	opts, err := buildNATSOptionsFn(cfg)
 	if err != nil {

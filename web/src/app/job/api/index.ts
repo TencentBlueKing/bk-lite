@@ -434,11 +434,15 @@ const useJobApi = () => {
   const previewPlaybookFile = async (
     id: number,
     filePath: string,
-    config?: AxiosRequestConfig
+    revision?: string,
+    asOf?: string,
   ): Promise<PlaybookFilePreview> => {
     return await get(`/job_mgmt/api/playbook/${id}/preview_file/`, {
-      params: { file_path: filePath },
-      ...config,
+      params: {
+        file_path: filePath,
+        ...(revision ? { revision } : {}),
+        ...(asOf ? { as_of: asOf } : {}),
+      },
     });
   };
 
@@ -599,6 +603,8 @@ const useJobApi = () => {
   const playbookExecute = async (data: {
     name?: string;
     playbook_id: number;
+    playbook_version?: string;
+    playbook_as_of?: string;
     target_source: ExecutionTargetSource;
     target_list: TargetListItem[];
     params?: TemplateParamItem[];

@@ -194,6 +194,20 @@ assert.ok(
   '告警对象列定义在告警内容之前'
 );
 assert.match(pageSource, /resource_names/);
+const eventCountColumn = tableSource.slice(
+  tableSource.indexOf("key: 'event_count'"),
+  tableSource.indexOf("key: 'status'")
+);
+assert.match(
+  eventCountColumn,
+  /<span className="text-\[var\(--color-primary\)\]">\{record\.event_count\}<\/span>/,
+  '事件数量整列使用主色，不按数量再分深浅'
+);
+assert.doesNotMatch(
+  eventCountColumn,
+  /color-text-4/,
+  '事件数量为 0 不再单独用次要占位色'
+);
 assert.match(tableSource, /getAlarmDetailTriggerCellProps/);
 assert.match(
   tableSource,

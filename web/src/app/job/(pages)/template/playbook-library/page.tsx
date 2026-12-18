@@ -33,6 +33,7 @@ import usePermissions from '@/hooks/usePermissions';
 import LibraryBatchMenu from '../library-batch-menu';
 import useTemplateLibraryList from '../use-template-library-list';
 import useJobApi from '@/app/job/api';
+import { RECORD_ENTRY } from '@/app/job/utils/record-return';
 import { Playbook, FileTreeNode, PlaybookFilePreview } from '@/app/job/types';
 import { ColumnItem } from '@/types';
 import GroupTreeSelect from '@/components/group-tree-select';
@@ -500,7 +501,7 @@ const PlaybookLibrary = () => {
           <Permission requiredPermissions={['Add']} permissionPath="/job/execution/quick-exec">
             <a
               className="text-[var(--color-primary)] cursor-pointer"
-              onClick={() => router.push(`/job/execution/quick-exec?playbook_id=${record.id}`)}
+              onClick={() => router.push(`/job/execution/quick-exec?playbook_id=${record.id}&from=${RECORD_ENTRY.playbookLibrary}`)}
             >
               {t('job.executeScript')}
             </a>

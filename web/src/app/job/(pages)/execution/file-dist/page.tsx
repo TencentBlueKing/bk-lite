@@ -14,7 +14,7 @@ import {
   Switch,
 } from 'antd';
 import { InboxOutlined, FileOutlined, CloseOutlined, ExclamationCircleOutlined } from '@ant-design/icons';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { useTranslation } from '@/utils/i18n';
 import useJobApi from '@/app/job/api';
 import FileDistFlow from '@/app/job/components/file-dist-flow';
@@ -24,6 +24,15 @@ import { AddTargetHostButton, TargetSourceSelector } from '@/app/job/components/
 import { EnabledDangerousPaths, JobRecordFile } from '@/app/job/types';
 import { createDefaultExecutionName } from '@/app/job/utils/execution-name';
 import { previewPath, sourceOverlap, sourceReplay } from '@/app/job/utils/source-distribution';
+import {
+  FILE_DIST_RETURN_KEY,
+  RECORD_ENTRY,
+  isNamedDraft,
+  keepFileDistUploads,
+  recordDetailHref,
+  takeFileDistUploads,
+  takeStoredDraft,
+} from '@/app/job/utils/record-return';
 import Permission from '@/components/permission';
 
 const extractExecutionId = (response: any): number | undefined => {
@@ -46,6 +55,8 @@ const extractExecutionId = (response: any): number | undefined => {
 const { Dragger } = Upload;
 const FILE_DIST_REPLAY_STORAGE_KEY = 'job.file-dist.replay';
 
+type FileSource = 'upload' | 'target';
+
 interface FileDistReplayDraft {
   jobName?: string;
   timeout?: string;
@@ -54,13 +65,21 @@ interface FileDistReplayDraft {
   targetPath?: string;
   overwriteStrategy?: string;
   files?: JobRecordFile[];
+  fileSource?: FileSource;
+  sourceHosts?: HostItem[];
+  sourceOrigin?: TargetSourceType | null;
+  grouped?: boolean;
+  sourceFilePath?: string;
 }
 
-type FileSource = 'upload' | 'target';
+function isFileDistDraft(value: unknown): value is FileDistReplayDraft {
+  return isNamedDraft(value);
+}
 
 const FileDistPage = () => {
   const { t } = useTranslation();
   const router = useRouter();
+  const searchParams = useSearchParams();
   const { uploadDistributionFile, createFileDistribution, getEnabledDangerousPaths } = useJobApi();
   const [form] = Form.useForm();
   const [defaultJobName] = useState(() => createDefaultExecutionName(t('job.fileDistribution')));
@@ -93,15 +112,46 @@ const FileDistPage = () => {
       return;
     }
 
-    const replayDraftRaw = window.sessionStorage.getItem(FILE_DIST_REPLAY_STORAGE_KEY);
-    if (!replayDraftRaw) {
+    if (searchParams.get('restore') === '1') {
+      const stored = takeStoredDraft(FILE_DIST_RETURN_KEY, isFileDistDraft);
+      if (stored.present) {
+        const returnDraft = stored.draft;
+        if (!returnDraft) {
+          return;
+        }
+        try {
+          const hosts = returnDraft.selectedHosts || [];
+          setTargetSource(returnDraft.targetSource || 'target_manager');
+          setSelectedHostKeys(hosts.map((host) => host.key));
+          setSelectedHosts(hosts);
+          setFileSource(returnDraft.fileSource || 'upload');
+          setSourceHosts(returnDraft.sourceHosts || []);
+          setSourceOrigin(returnDraft.sourceOrigin || null);
+          setGroupOverride(returnDraft.grouped);
+          setSourceFilePath(returnDraft.sourceFilePath || '');
+          const uploads = takeFileDistUploads();
+          setLocalFiles(uploads);
+          setHistoryFiles(uploads.length ? [] : (returnDraft.files || []));
+          form.setFieldsValue({
+            jobName: returnDraft.jobName,
+            targetPath: returnDraft.targetPath,
+            timeout: returnDraft.timeout || '600',
+            overwriteStrategy: returnDraft.overwriteStrategy || 'overwrite',
+          });
+          return;
+        } catch {
+          // ignore broken return payload
+        }
+      }
+    }
+
+    const replay = takeStoredDraft(FILE_DIST_REPLAY_STORAGE_KEY, isFileDistDraft);
+    if (!replay.present || !replay.draft) {
       return;
     }
 
-    window.sessionStorage.removeItem(FILE_DIST_REPLAY_STORAGE_KEY);
-
     try {
-      const replayDraft = JSON.parse(replayDraftRaw) as FileDistReplayDraft;
+      const replayDraft = replay.draft;
       const hosts = replayDraft.selectedHosts || [];
       setTargetSource(replayDraft.targetSource || 'target_manager');
       setSelectedHostKeys(hosts.map((host) => host.key));
@@ -260,7 +310,24 @@ const FileDistPage = () => {
 
     message.success(t('job.fileDistSuccess'));
     const executionId = extractExecutionId(executionResult);
-    router.replace(executionId ? `/job/execution/job-record?id=${executionId}` : '/job/execution/job-record');
+    if (typeof window !== 'undefined') {
+      if (fileSource === 'upload') keepFileDistUploads(localFiles);
+      window.sessionStorage.setItem(FILE_DIST_RETURN_KEY, JSON.stringify({
+        jobName: values.jobName,
+        timeout: values.timeout,
+        targetSource,
+        selectedHosts,
+        targetPath: values.targetPath,
+        overwriteStrategy: values.overwriteStrategy,
+        fileSource,
+        sourceHosts,
+        sourceOrigin,
+        grouped,
+        sourceFilePath,
+        files: historyFiles,
+      }));
+    }
+    router.push(executionId ? recordDetailHref(executionId, RECORD_ENTRY.fileDist) : '/job/execution/job-record');
   };
 
   const handleExecute = async () => {

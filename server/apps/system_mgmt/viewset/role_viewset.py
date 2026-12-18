@@ -36,6 +36,14 @@ class RoleViewSet(LanguageViewSet, ViewSetUtils):
     def destroy(self, request, *args, **kwargs):
         raise MethodNotAllowed(request.method)
 
+    @HasPermission("application_role-View")
+    def list(self, request, *args, **kwargs):
+        return super().list(request, *args, **kwargs)
+
+    @HasPermission("application_role-View")
+    def retrieve(self, request, *args, **kwargs):
+        return super().retrieve(request, *args, **kwargs)
+
     def _loader(self, request):
         return getattr(self, "loader", None) or LanguageLoader(
             app="system_mgmt", default_lang=getattr(getattr(request, "user", None), "locale", "en") or "en"

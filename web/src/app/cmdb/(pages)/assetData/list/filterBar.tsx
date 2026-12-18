@@ -1,8 +1,8 @@
 "use client";
 
 import React, { useState } from 'react';
-import { Tag, Button, Popover, Form, Input, InputNumber, Select, DatePicker, Checkbox, Space, Modal, message } from 'antd';
-import { FunnelPlotFilled, CloseOutlined, StarOutlined, BellOutlined } from '@ant-design/icons';
+import { Tag, Button, Popover, Tooltip, Form, Input, InputNumber, Select, DatePicker, Checkbox, Space, Modal, message } from 'antd';
+import { CloseCircleOutlined, CloseOutlined, StarOutlined, BellOutlined } from '@ant-design/icons';
 import type { AttrFieldType } from '@/app/cmdb/types/assetManage';
 import { displayMappedValue, labelsForField, type FilterGroupNode } from './advancedFilter';
 import dayjs from 'dayjs';
@@ -34,6 +34,7 @@ export interface FilterBarProps {
   modelId?: string;
   onChange?: (filters: FilterItem[]) => void;
   onFilterChange?: (filters: FilterItem[]) => void;
+  advancedChips?: React.ReactNode;
   onSubscribe?: () => void;
 }
 
@@ -45,13 +46,13 @@ const FilterBar: React.FC<FilterBarProps> = ({
   modelId = '',
   onChange,
   onFilterChange,
+  advancedChips,
   onSubscribe,
 }) => {
   const { t } = useTranslation();
   const queryList = useAssetDataStore((state) => state.query_list);
   const advancedFilter = useAssetDataStore((state) => state.advanced_filter);
   const remove = useAssetDataStore((state) => state.remove);
-  const clear = useAssetDataStore((state) => state.clear);
   const update = useAssetDataStore((state) => state.update);
   const userConfigs = useAssetDataStore((state) => state.user_configs);
   const updateUserConfig = useAssetDataStore((state) => state.updateUserConfig);
@@ -165,7 +166,8 @@ const FilterBar: React.FC<FilterBarProps> = ({
   };
 
   const handleClear = () => {
-    const newFilters = clear();
+    const newFilters: FilterItem[] = [];
+    useAssetDataStore.setState({ query_list: newFilters, advanced_filter: null });
     onChange?.(newFilters);
     onFilterChange?.(newFilters);
   };
@@ -535,20 +537,24 @@ const FilterBar: React.FC<FilterBarProps> = ({
     }
   };
 
-  const hasActiveFilters = queryList.length > 0;
+  const hasBasic = queryList.length > 0;
+  const hasAdvanced = Boolean(advancedFilter?.conditions.length);
 
   // 只显示当前激活的筛选条件，不显示收藏的筛选条件
-  if (!hasActiveFilters) return null;
+  if (!hasBasic && !hasAdvanced) return null;
 
   return (
     <>
       <div className={styles.filterBarWrapper}>
-        {hasActiveFilters && (
+        {hasAdvanced && (
           <div className={styles.filterBar}>
-            <div className={styles.header}>
-              <FunnelPlotFilled className={styles.headerIcon} />
-              <span className={styles.headerLabel}>{t('FilterBar.filterItems')}</span>
-            </div>
+            <span className={styles.headerLabel}>{t('FilterBar.advancedItems')}</span>
+            {advancedChips}
+          </div>
+        )}
+        {hasBasic && (
+          <div className={styles.filterBar}>
+            <span className={styles.headerLabel}>{t('FilterBar.filterItems')}</span>
             <div className={styles.tagsContainer}>
               {queryList.map((filter, index) => (
                 <Popover
@@ -591,21 +597,29 @@ const FilterBar: React.FC<FilterBarProps> = ({
                 </Popover>
               ))}
             </div>
-            <Button type="link" onClick={handleClear} className={styles.clearButton}>
-              {t('FilterBar.clearConditions')}
-            </Button>
-            <Button type="link" onClick={handleOpenSaveModal} className={styles.saveButton}>
-              <StarOutlined />
-              {t('FilterBar.saveFilters')}
-            </Button>
-            {onSubscribe ? (
-              <Button type="link" onClick={onSubscribe} className={styles.saveButton}>
-                <BellOutlined aria-hidden="true" />
-                {t('subscription.subscribe')}
-              </Button>
-            ) : null}
           </div>
         )}
+        <div className="flex shrink-0 items-center gap-3">
+          {hasBasic && onSubscribe && (
+            <span className="relative me-1 inline-flex items-center">
+              <Tooltip title={t('FilterBar.subscribeHint')} trigger={['hover', 'focus']}>
+                <Button type="link" onClick={onSubscribe} className={styles.actionButton}>
+                  <BellOutlined aria-hidden="true" />
+                  {t('subscription.subscribe')}
+                </Button>
+              </Tooltip>
+              <span aria-hidden="true" className="absolute -end-2 h-3 w-px bg-[var(--color-border)]" />
+            </span>
+          )}
+          <Button type="link" onClick={handleClear} className={styles.actionButton}>
+            <CloseCircleOutlined aria-hidden="true" />
+            {t('FilterBar.clearConditions')}
+          </Button>
+          <Button type="link" onClick={handleOpenSaveModal} className={styles.actionButton}>
+            <StarOutlined aria-hidden="true" />
+            {t('FilterBar.saveAction')}
+          </Button>
+        </div>
       </div>
 
       <Modal

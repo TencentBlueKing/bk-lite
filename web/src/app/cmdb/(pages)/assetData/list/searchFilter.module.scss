@@ -12,7 +12,30 @@
   border-radius: 0;
 }
 
-.searchFilter :global(.ant-checkbox-wrapper) {
+.searchFilter.toolbarSearch :global(.ant-input-clear-icon-hidden) {
+  display: none;
+}
+
+.searchFilter.toolbarSearch :global(.ant-checkbox-wrapper) {
+  display: inline-flex;
+  align-items: center;
+  box-sizing: border-box;
+  height: 32px;
+  margin: 0;
+  padding: 0 8px;
+  border: var(--ant-line-width) var(--ant-line-type) var(--ant-color-border);
+  border-radius: 6px;
+  font-size: 13px;
+  line-height: 20px;
+  white-space: nowrap;
+  background: var(--color-bg);
+}
+
+.searchFilter.toolbarSearch :global(.ant-checkbox-label) {
+  padding-inline: 4px 0;
+}
+
+.searchFilter:not(.toolbarSearch) :global(.ant-checkbox-wrapper) {
   border: var(--ant-line-width) var(--ant-line-type) var(--ant-color-border);
   padding: 4px 4px 4px 8px;
   height: 32px;

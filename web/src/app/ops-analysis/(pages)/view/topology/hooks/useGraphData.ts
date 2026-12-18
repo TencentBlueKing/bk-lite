@@ -10,7 +10,8 @@ import { message } from 'antd';
 import { deliverWidgetCsvExport } from '@/app/ops-analysis/context/widgetCsvExportRegistry';
 import { isTablePageOnlyChange } from '@/app/ops-analysis/utils/widgetCsvExport';
 import { readExplicitPagePair } from '@/app/ops-analysis/utils/tablePagination';
-import { buildWidgetRequestParams, fetchWidgetData, resolveEffectiveFilterBindings } from '@/app/ops-analysis/utils/widgetDataTransform';
+import { requiredParamsMessage } from '@/app/ops-analysis/utils/requiredParams';
+import { fetchWidgetData, resolveWidgetRequest, resolveEffectiveFilterBindings } from '@/app/ops-analysis/utils/widgetDataTransform';
 import { getRequestErrorMessage } from '@/app/ops-analysis/utils/requestError';
 import { isTransportCanceled } from '@/utils/requestCancellation';
 import { normalizeCanvasRefreshInterval } from '@/app/ops-analysis/utils/canvasRefreshInterval';
@@ -322,7 +323,7 @@ export const useGraphData = (
         Object.assign(extraParams, tableQueryParams);
       }
       const requestExtraParams = Object.keys(extraParams).length > 0 ? extraParams : undefined;
-      const csvRequestParams = buildWidgetRequestParams({
+      const request = {
         config: valueConfig,
         dataSource,
         extraParams: requestExtraParams,
@@ -331,17 +332,24 @@ export const useGraphData = (
         filterDefinitions,
         chartType: valueConfig.chartType,
         t,
-      });
-      
+      };
+      const { params: csvRequestParams, missing } = resolveWidgetRequest(request);
+      if (!csvRequestParams) {
+        node.setData({
+          ...node.getData(),
+          isLoading: false,
+          rawData: null,
+          csvRequestParams: null,
+          hasError: true,
+          errorMessage: requiredParamsMessage(missing, t, filterDefinitions, effectiveFilterBindings)
+            || t('dashboard.noData'),
+        }, { overwrite: true });
+        return;
+      }
       const chartData = await fetchWidgetData({
-        config: valueConfig,
+        ...request,
         getSourceDataByApiId: (sourceId, params) =>
           getRuntimeSourceDataByApiId(sourceId, params, controller.signal),
-        unifiedFilterValues,
-        filterBindings: effectiveFilterBindings,
-        filterDefinitions,
-        extraParams: requestExtraParams,
-        chartType: valueConfig.chartType,
         throwError: true,
       });
 

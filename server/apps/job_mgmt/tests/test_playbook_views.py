@@ -5,12 +5,14 @@ create / upgrade 的归档解析逻辑在 serializers/playbook 的专项测试�
 
 import io
 import zipfile
+from datetime import datetime
 from unittest.mock import patch
 
 import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.utils import timezone
 
-from apps.job_mgmt.models import Playbook
+from apps.job_mgmt.models import Playbook, PlaybookRevision
 from apps.job_mgmt.views import playbook as playbook_views
 
 pytestmark = [pytest.mark.unit, pytest.mark.django_db]
@@ -135,6 +137,41 @@ class TestPlaybookSimpleActions:
         pb = _make()
         resp = su_client.get(f"{URL}{pb.id}/preview_file/")
         assert resp.status_code == 400
+
+    def test_retrieve_missing_revision_does_not_show_current_files(self, su_client):
+        pb = _make(file_list=[{"name": "playbook.yml", "type": "file"}], readme="current-readme", params=[{"name": "env"}])
+        PlaybookRevision.objects.create(playbook=pb, label="v-old", name="pb", content_hash="abc")
+        resp = su_client.get(f"{URL}{pb.id}/?revision=v-old")
+        assert resp.status_code == 200
+        assert resp.data["revision_missing"] is True
+        assert resp.data["file_list"] == []
+        assert resp.data["readme"] == ""
+        assert resp.data["params"] == []
+
+    def test_retrieve_later_snapshot_with_same_label_stays_empty(self, su_client):
+        pb = _make(file_list=[{"name": "current.yml", "type": "file"}], readme="current-readme")
+        revision = PlaybookRevision.objects.create(
+            playbook=pb,
+            label="v2026.12.17",
+            name="pb",
+            content_hash="abc",
+            readme="later",
+            file_list=[{"name": "later.yml", "type": "file"}],
+            created_at=datetime(2026, 12, 17, 8, tzinfo=timezone.utc),
+        )
+        revision.file.name = "playbooks/later.zip"
+        revision.save(update_fields=["file"])
+        resp = su_client.get(f"{URL}{pb.id}/?revision=v2026.12.17&as_of=2026-12-17T01:00:00Z")
+        assert resp.status_code == 200
+        assert resp.data["revision_missing"] is True
+        assert resp.data["file_list"] == []
+        preview = su_client.get(f"{URL}{pb.id}/preview_file/?file_path=later.yml&revision=v2026.12.17&as_of=2026-12-17T01:00:00Z")
+        assert preview.status_code == 404
+
+    def test_preview_missing_revision_returns_404(self, su_client):
+        pb = _make()
+        resp = su_client.get(f"{URL}{pb.id}/preview_file/?file_path=playbook.yml&revision=v-old")
+        assert resp.status_code == 404
 
     def test_preview_file_without_file_returns_404(self, su_client):
         pb = _make()

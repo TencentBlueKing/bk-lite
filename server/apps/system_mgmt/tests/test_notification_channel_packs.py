@@ -251,6 +251,13 @@ def test_reserved_key_and_dependency_file_are_rejected(authenticated_user):
     )
     assert reserved.status_code == 400
     assert not UploadedProviderPack.objects.filter(key="email").exists()
+    generic_text = client.post(
+        UPLOAD_URL,
+        {"file": io.BytesIO(_zip_bytes(_channel_pack_files("generic_text", delivery="body"))), "purpose": "notification_channel"},
+        format="multipart",
+    )
+    assert generic_text.status_code == 400
+    assert not UploadedProviderPack.objects.filter(key="generic_text").exists()
 
     with_dep = _channel_pack_files("deptpack", delivery="body", extra={"deptpack/requirements.txt": "requests\n"})
     rejected = client.post(UPLOAD_URL, {"file": io.BytesIO(_zip_bytes(with_dep)), "purpose": "notification_channel"}, format="multipart")

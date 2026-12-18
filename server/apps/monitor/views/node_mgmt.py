@@ -9,11 +9,13 @@ from apps.core.utils.team_utils import get_current_team
 from apps.core.utils.user_group import normalize_user_group_ids
 from apps.core.utils.web_utils import WebUtils
 from apps.monitor.models import MonitorPlugin
+from apps.monitor.operation_log import credential_id, log_monitor, onboarding_credential_id
 from apps.monitor.services.host_deployment import HostDeploymentStatus
 from apps.monitor.services.node_mgmt import InstanceConfigService
 from apps.monitor.utils.node_selector import merge_node_query_with_selector
 from apps.monitor.utils.pagination import parse_page_params
 from apps.rpc.node_mgmt import NodeMgmt
+from apps.system_mgmt.models.operation_log import OperationLog
 
 
 def _build_actor_context(request):
@@ -97,7 +99,22 @@ class NodeMgmtView(ViewSet):
             request.user.username,
             get_current_team(request),
         )
+        submitted = request.data if isinstance(request.data, dict) else {}
+        # 业务会弹掉 configs 上的凭据键，引用必须先取出来。
+        ref = onboarding_credential_id(submitted.get("configs"))
         instance_ids = InstanceConfigService.create_monitor_instance_by_node_mgmt(request.data, actor_context)
+        created_ids = list(instance_ids or [])
+        detail = {"instance_ids": created_ids, "total": len(created_ids)}
+        if ref not in ("", None):
+            detail["credential_id"] = ref
+        log_monitor(
+            request,
+            OperationLog.ACTION_CREATE,
+            "创建监控接入",
+            target_type="monitor_instance",
+            target_id=created_ids[0] if len(created_ids) == 1 else "",
+            detail=detail,
+        )
         return WebUtils.response_success(
             {
                 "instance_ids": list(instance_ids or []),
@@ -139,10 +156,19 @@ class NodeMgmtView(ViewSet):
 
         actor_context = _build_actor_context(request)
         payload = request.data if isinstance(request.data, dict) else {}
+        ref = credential_id(payload.get("credential"))
         try:
             update_instance_collect_config(payload.get("child"), payload.get("base"), payload.get("credential"), actor_context)
         except VaultCredentialError as exc:
             raise_client(exc)
+        child = payload.get("child") if isinstance(payload.get("child"), dict) else {}
+        detail = {}
+        instance_ref = child.get("instance_id") or child.get("monitor_instance_id")
+        if instance_ref not in (None, ""):
+            detail["instance_id"] = instance_ref
+        if ref not in ("", None):
+            detail["credential_id"] = ref
+        log_monitor(request, OperationLog.ACTION_UPDATE, "修改采集配置", target_type="monitor_instance", target_id=instance_ref or "", detail=detail)
         return WebUtils.response_success()
 
     @action(methods=["post"], detail=False, url_path="update_collect_template_configs")
@@ -156,5 +182,19 @@ class NodeMgmtView(ViewSet):
             actor_context,
             discard_hand_edited=request.data.get("discard_hand_edited") in (True, 1, "1", "true", "True"),
             force_redispatch=request.data.get("force_redispatch") in (True, 1, "1", "true", "True"),
+        )
+        instance_ids = request.data.get("instance_ids") if isinstance(request.data, dict) else []
+        if not isinstance(instance_ids, list):
+            instance_ids = []
+        log_monitor(
+            request,
+            OperationLog.ACTION_UPDATE,
+            "按模板更新采集配置",
+            target_type="monitor_instance",
+            detail={
+                "instance_ids": [str(item) for item in instance_ids],
+                "total": len(instance_ids),
+                "monitor_plugin_id": request.data.get("monitor_plugin_id") if isinstance(request.data, dict) else None,
+            },
         )
         return WebUtils.response_success(result)

@@ -32,6 +32,13 @@ import {
   replayTemplateParamFields,
   type ExecutionParams,
 } from '@/app/job/utils/execution-record';
+import {
+  QUICK_EXEC_RETURN_KEY,
+  isNamedDraft,
+  recordDetailHref,
+  submitEntry,
+  takeStoredDraft,
+} from '@/app/job/utils/record-return';
 import Password from '@/components/password';
 import ParamTipText from '@/app/job/components/param-tip-text';
 
@@ -58,6 +65,7 @@ const extractExecutionId = (response: any): number | undefined => {
 };
 
 interface QuickExecReplayDraft {
+  contentSource?: ContentSource;
   jobName?: string;
   timeout?: string;
   targetSource?: TargetSourceType;
@@ -65,9 +73,15 @@ interface QuickExecReplayDraft {
   templateType?: TemplateType;
   scriptId?: number;
   playbookId?: number;
+  playbookVersion?: string;
+  playbookAsOf?: string;
   params?: ExecutionParams;
   scriptType?: ScriptLang;
   scriptContent?: string;
+}
+
+function isQuickExecDraft(value: unknown): value is QuickExecReplayDraft {
+  return isNamedDraft(value);
 }
 
 const QuickExecPage = () => {
@@ -102,6 +116,8 @@ const QuickExecPage = () => {
   const [editedTemplateParams, setEditedTemplateParams] = useState<Record<string, boolean>>({});
   const [initialized, setInitialized] = useState(false);
   const [scriptLang, setScriptLang] = useState<ScriptLang>('shell');
+  const [playbookRevision, setPlaybookRevision] = useState<string | undefined>(undefined);
+  const [playbookAsOf, setPlaybookAsOf] = useState<string | undefined>(undefined);
 
   const fetchScriptList = useCallback(async () => {
     try {
@@ -124,6 +140,8 @@ const QuickExecPage = () => {
   }, []);
 
   const handleTemplateSelect = useCallback(async (id: number | undefined, type?: TemplateType) => {
+    setPlaybookRevision(undefined);
+    setPlaybookAsOf(undefined);
     setSelectedTemplate(id);
     if (!id) {
       setTemplateParams([]);
@@ -151,9 +169,12 @@ const QuickExecPage = () => {
     setSelectedHostKeys(hosts.map((host) => host.key));
     setSelectedHosts(hosts);
 
-    if (draft.scriptContent) {
+    const useTemplate = draft.contentSource !== 'manual' && Boolean(draft.playbookId || draft.scriptId);
+    if (!useTemplate && draft.scriptContent) {
       const draftScriptType = draft.scriptType || 'shell';
       setContentSource('manual');
+      setPlaybookRevision(undefined);
+      setPlaybookAsOf(undefined);
       setScriptLang(draftScriptType);
       form.setFieldsValue({
         jobName: draft.jobName,
@@ -173,29 +194,41 @@ const QuickExecPage = () => {
 
     if (resolvedTemplateType === 'playbook' && draft.playbookId) {
       const playbookId = draft.playbookId;
-      const playbook = playbooks.find((item) => item.id === playbookId) || (await getPlaybookDetail(playbookId).catch(() => null));
-      if (playbook) {
+      setPlaybookRevision(draft.playbookVersion || undefined);
+      setPlaybookAsOf(draft.playbookVersion ? draft.playbookAsOf : undefined);
+      const listed = playbooks.find((item) => item.id === playbookId) || null;
+      const detail = await getPlaybookDetail(
+        playbookId,
+        draft.playbookVersion ? { params: { revision: draft.playbookVersion } } : undefined,
+      ).catch(() => listed);
+      if (detail) {
         setSelectedTemplate(playbookId);
-        setTemplateParams(playbook.params || []);
+        setTemplateParams(detail.params || []);
         form.setFieldsValue({
-          jobName: draft.jobName || playbook.name,
+          jobName: draft.jobName || detail.name,
           timeout: draft.timeout || '600',
+          ...replayTemplateParamFields(draft.params, detail.params),
         });
       }
-    } else if (draft.scriptId) {
+      return;
+    }
+
+    setPlaybookRevision(undefined);
+    setPlaybookAsOf(undefined);
+    if (draft.scriptId) {
       const scriptId = draft.scriptId;
-      const script = scripts.find((item) => item.id === scriptId) || (await getScriptDetail(scriptId).catch(() => null));
+      const listed = scripts.find((item) => item.id === scriptId) || null;
+      const script = await getScriptDetail(scriptId).catch(() => listed);
       if (script) {
         setSelectedTemplate(scriptId);
         setTemplateParams(script.params || []);
         form.setFieldsValue({
           jobName: draft.jobName || script.name,
           timeout: draft.timeout || '600',
+          ...replayTemplateParamFields(draft.params, script.params),
         });
       }
     }
-
-    form.setFieldsValue(replayTemplateParamFields(draft.params));
   }, [form, getPlaybookDetail, getScriptDetail]);
 
   // Initialize: fetch lists and handle script_id from URL
@@ -205,16 +238,29 @@ const QuickExecPage = () => {
 
     const init = async () => {
       const [scripts, playbooks] = await Promise.all([fetchScriptList(), fetchPlaybookList()]);
-      const replayDraftRaw = typeof window !== 'undefined' ? window.sessionStorage.getItem(QUICK_EXEC_REPLAY_STORAGE_KEY) : null;
-      if (replayDraftRaw) {
-        window.sessionStorage.removeItem(QUICK_EXEC_REPLAY_STORAGE_KEY);
-        try {
-          const replayDraft = JSON.parse(replayDraftRaw) as QuickExecReplayDraft;
-          await applyReplayDraft(replayDraft, scripts, playbooks);
+      if (searchParams.get('restore') === '1') {
+        const stored = takeStoredDraft(QUICK_EXEC_RETURN_KEY, isQuickExecDraft);
+        if (stored.present) {
+          if (stored.draft) {
+            try {
+              await applyReplayDraft(stored.draft, scripts, playbooks);
+            } catch {
+              // ignore broken return payload
+            }
+          }
           return;
-        } catch {
-          // ignore broken draft payload
         }
+      }
+      const replay = takeStoredDraft(QUICK_EXEC_REPLAY_STORAGE_KEY, isQuickExecDraft);
+      if (replay.present) {
+        if (replay.draft) {
+          try {
+            await applyReplayDraft(replay.draft, scripts, playbooks);
+          } catch {
+            // ignore broken draft payload
+          }
+        }
+        return;
       }
 
       const scriptIdParam = searchParams.get('script_id');
@@ -380,9 +426,15 @@ const QuickExecPage = () => {
           timeout,
         });
       } else {
+        if (searchParams.get('mode') === 'reexecute' && !playbookRevision) {
+          message.warning(t('job.playbookSnapshotMissing'));
+          return;
+        }
         executionResult = await playbookExecute({
           name: values.jobName,
           playbook_id: selectedTemplate!,
+          playbook_version: playbookRevision,
+          playbook_as_of: playbookAsOf,
           target_source,
           target_list,
           params: templateParamsPayload,
@@ -404,7 +456,26 @@ const QuickExecPage = () => {
 
     message.success(t('job.executeSuccess'));
     const executionId = extractExecutionId(executionResult);
-    router.replace(executionId ? `/job/execution/job-record?id=${executionId}` : '/job/execution/job-record');
+    if (typeof window !== 'undefined') {
+      const returnDraft: QuickExecReplayDraft = {
+        contentSource,
+        jobName: values.jobName,
+        timeout: String(values.timeout || '600'),
+        targetSource,
+        selectedHosts,
+        templateType,
+        scriptId: contentSource === 'template' && templateType === 'scriptLibrary' ? selectedTemplate : undefined,
+        playbookId: contentSource === 'template' && templateType === 'playbook' ? selectedTemplate : undefined,
+        playbookVersion: contentSource === 'template' && templateType === 'playbook' ? playbookRevision : undefined,
+        playbookAsOf: contentSource === 'template' && templateType === 'playbook' ? playbookAsOf : undefined,
+        params: contentSource === 'template' ? templateParamsPayload : values.execParams,
+        scriptType: scriptLang,
+        scriptContent: contentSource === 'manual' ? scriptContent : undefined,
+      };
+      window.sessionStorage.setItem(QUICK_EXEC_RETURN_KEY, JSON.stringify(returnDraft));
+    }
+    const entry = submitEntry(searchParams.get('from'));
+    router.push(executionId ? recordDetailHref(executionId, entry) : '/job/execution/job-record');
   };
 
   const handleExecute = async () => {

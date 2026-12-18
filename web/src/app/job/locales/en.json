@@ -356,6 +356,7 @@
     "uploadPlaybookSuccess": "Playbook uploaded successfully",
     "downloadPlaybookTemplateSuccess": "Template downloaded successfully",
     "loadPlaybookDetailFailed": "Failed to load playbook details",
+    "playbookSnapshotMissing": "This run has no Playbook snapshot and cannot be executed again",
     "confirmUpload": "Confirm Upload",
     "uploadFile": "Upload File",
     "dragUploadText": "Click or drag ZIP file here to upload",

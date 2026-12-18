@@ -1056,12 +1056,6 @@ tools:
       Elasticsearch Operations Tool Module
 
       Provides Elasticsearch connection management, index inspection, and search/query capabilities for Agent to inspect and operate Elasticsearch clusters.
-  kubernetes_data_collection:
-    name: Kubernetes Data Collection
-    description: |
-      Kubernetes Data Collection Tool Module
-
-      Collects Kubernetes cluster resources, metrics, and events for inspection, observability, and analysis scenarios.
   agent_browser:
     name: Agent Browser
     description: |

@@ -1,26 +1,39 @@
-if python3 manage.py migrate; then
-    :
-else
-    migrate_status=$?
-    echo "数据库迁移失败，停止启动；请修复迁移问题后重新启动容器" >&2
-    exit "$migrate_status"
-fi
-python3 manage.py createcachetable django_cache
-python3 manage.py collectstatic --noinput
-
-# 读取 INSTALL_APPS 环境变量
+# 读取 INSTALL_APPS 环境变量（初始化与运行期都要用）
 INSTALL_APPS=${INSTALL_APPS:-""}
 
 # 去除空白字符
 INSTALL_APPS=$(echo "$INSTALL_APPS" | tr -d ' ')
 
-# 使用统一的批量初始化命令，在单个 Python 进程中完成所有初始化
-# 大幅减少启动时间（从原来的多次 Python 进程启动优化为单次启动）
-echo "开始批量初始化..."
-if ! python3 manage.py batch_init --apps="$INSTALL_APPS"; then
-    echo "批量初始化失败，停止启动"
-    exit 1
+# 多副本/滚动发布场景：迁移与数据初始化必须由唯一的 init 容器（或 Job）执行，
+# 应用容器只负责起进程。否则 N 个副本会同时 migrate —— Django 的迁移没有全局
+# 互斥锁，contenttypes/权限这类表的并发插入存在竞争。
+# 默认 false，单容器一键部署的行为保持不变。
+BK_SKIP_INIT=${BK_SKIP_INIT:-false}
+
+if [ "$BK_SKIP_INIT" = "true" ]; then
+    echo "BK_SKIP_INIT=true：跳过 migrate / createcachetable / batch_init；"
+    echo "请确认已由独立 init 容器完成数据库迁移与批量初始化。"
+else
+    if python3 manage.py migrate; then
+        :
+    else
+        migrate_status=$?
+        echo "数据库迁移失败，停止启动；请修复迁移问题后重新启动容器" >&2
+        exit "$migrate_status"
+    fi
+    python3 manage.py createcachetable django_cache
+
+    # 使用统一的批量初始化命令，在单个 Python 进程中完成所有初始化
+    # 大幅减少启动时间（从原来的多次 Python 进程启动优化为单次启动）
+    echo "开始批量初始化..."
+    if ! python3 manage.py batch_init --apps="$INSTALL_APPS"; then
+        echo "批量初始化失败，停止启动"
+        exit 1
+    fi
 fi
+
+# collectstatic 产出的是本副本容器内的静态文件，属于运行期产物，不随 init 拆分。
+python3 manage.py collectstatic --noinput
 
 # 检查是否包含 opspilot 模块
 opspilot_installed=false

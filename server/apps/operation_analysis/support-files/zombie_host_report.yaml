@@ -381,6 +381,7 @@ datasources:
     value: []
     alias_name: 应用系统
     filterType: filter
+    required: true
     inputConfig:
       control: select
       multiple: true

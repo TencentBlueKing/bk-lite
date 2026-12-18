@@ -1,4 +1,3 @@
-import type { ReactNode } from 'react';
 import {
   AttrFieldType,
   ModelItem,
@@ -98,15 +97,13 @@ export interface SearchFilterProps {
   showExactSearch?: boolean;
   modelId?: string;
   displayFieldKeys?: string[];
-  /** 列表工具条空间不够时，多 IP 输入框可以收缩，避免整行换行。 */
+  /** 列表工具条空间不够时，搜索和筛选控件在最小/最大宽度之间伸缩。 */
   allowShrink?: boolean;
   /**
    * 为 false 时，字段选择和精确匹配只留在本组件，不读写列表 store。
    * 关联弹窗使用，避免和列表头对写 searchAttr。
    */
   syncSearchAttr?: boolean;
-  /** 插在搜索按钮和「精确匹配」之间。 */
-  beforeExactSearch?: ReactNode;
   onSearch: (condition: FilterItem | null, value: any) => void;
   onChange?: (filters: FilterItem[]) => void;
   onFilterChange?: (filters: FilterItem[]) => void;

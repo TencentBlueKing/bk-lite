@@ -52,3 +52,32 @@ describe('prepared widget params become dashboard filters', () => {
     expect(time?.defaultValue).toMatchObject({ selectValue: 60 });
   });
 });
+
+it.each([
+  { range: [1700000000000, 1700000060000] },
+  { range: ['2023-11-14T22:13:20.000Z', '2023-11-14T22:14:20.000Z'] },
+])('only a following widget supplies initial filter values for $range', ({ range }) => {
+  const card = (name: string, linked: boolean): DashboardLayoutItem => ({
+    i: name, x: 0, y: 0, w: 6, h: 4, name,
+    valueConfig: {
+      chartType: 'single', dataSource: 2,
+      filterBindings: { host__string: linked, time__timeRange: linked },
+      dataSourceParams: [
+        { name: 'host', type: 'string', filterType: 'filter', value: name, alias_name: '主机' },
+        { name: 'time', type: 'timeRange', filterType: 'filter', value: range, alias_name: '时间' },
+      ],
+    },
+  });
+  const local = card('web-01', false);
+  const input = { previousDefinitions: [], dataSources: [] };
+  expect(buildFiltersFromDashboardLayout({ ...input, layout: [local] })).toEqual([]);
+  const filters = buildFiltersFromDashboardLayout({ ...input, layout: [local, card('web-02', true)] });
+  expect(filters.find((item) => item.key === 'host')?.defaultValue).toBe('web-02');
+  expect(filters.find((item) => item.key === 'time')?.defaultValue).toEqual({
+    selectValue: 0, start: '2023-11-14T22:13:20.000Z', end: '2023-11-14T22:14:20.000Z',
+  });
+  const updated = buildFiltersFromDashboardLayout({
+    ...input, previousDefinitions: filters, layout: [local, card('web-03', true)],
+  });
+  expect(updated.find((item) => item.key === 'host')?.defaultValue).toBe('web-02');
+});

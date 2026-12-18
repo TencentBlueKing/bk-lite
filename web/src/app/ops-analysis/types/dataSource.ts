@@ -254,6 +254,8 @@ export interface ParamItem {
   /**
    * 新字段：参数输入控件配置（文本输入 / 静态选项 / 动态数据源 / 组织树）。
    */
+  /** 组件主动设置的筛选控件，可用于创建全局项。旧组件的数据源快照没有此标志。 */
+  filterInputCustomized?: boolean;
   inputConfig?: InputControlConfig;
   /**
    * 兼容只读：旧组织筛旁路字段。读取时归一为 inputConfig.control=organization。

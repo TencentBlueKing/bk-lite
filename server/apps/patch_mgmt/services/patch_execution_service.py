@@ -441,11 +441,13 @@ def _execute_command(
     executor = Executor(route.instance_id)
 
     if route.transport == TargetTransport.NODE_EXECUTOR:
+        # 执行器空 shell 默认 sh。Windows 节点没有 sh，评估、安装和重启都要显式用 powershell。
+        local_shell = "powershell" if shell is None and target.os_type == OSType.WINDOWS else shell
         return _normalize_result(
             executor.execute_local_stream(
                 command,
                 timeout=timeout,
-                shell=shell,
+                shell=local_shell,
                 execution_id=execution_id,
                 stream_log_topic=stream_log_topic,
             )

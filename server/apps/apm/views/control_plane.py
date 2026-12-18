@@ -36,6 +36,7 @@ from apps.apm.models import (
     ApmServiceOrganization,
     ApmSlo,
 )
+from apps.apm.operation_log import log_apm
 from apps.apm.pagination import ApmCatalogPagination
 from apps.apm.renderers import ApmRenderer
 from apps.apm.serializers import (
@@ -92,6 +93,7 @@ from apps.core.exceptions.base_app_exception import BaseAppException
 from apps.core.logger import apm_logger as logger
 from apps.core.utils.user_group import normalize_user_group_ids
 from apps.rpc.node_mgmt import NodeMgmt
+from apps.system_mgmt.models.operation_log import OperationLog
 
 MAX_CATALOG_KEYWORD_TOKENS = 8
 MAX_METRIC_BATCH_TARGETS = 40
@@ -301,6 +303,15 @@ class ApmApplicationViewSet(viewsets.GenericViewSet):
             organization_ids=data["organization_ids"],
             actor=request.user.username,
         )
+        log_apm(
+            request,
+            OperationLog.ACTION_CREATE,
+            "新增 APM 应用",
+            target_type="apm_application",
+            target_id=application.id,
+            target_name=application.name,
+            detail={"application_id": application.application_id},
+        )
         return Response(self.get_serializer(application).data, status=status.HTTP_201_CREATED)
 
     @HasPermission("applications-Operate")
@@ -321,6 +332,15 @@ class ApmApplicationViewSet(viewsets.GenericViewSet):
             organization_ids=data["organization_ids"],
             actor=request.user.username,
         )
+        log_apm(
+            request,
+            OperationLog.ACTION_UPDATE,
+            "编辑 APM 应用",
+            target_type="apm_application",
+            target_id=updated.id,
+            target_name=updated.name,
+            detail={"application_id": updated.application_id},
+        )
         return Response(self.get_serializer(updated).data)
 
     partial_update = update
@@ -328,10 +348,22 @@ class ApmApplicationViewSet(viewsets.GenericViewSet):
     @HasPermission("applications-Operate")
     def destroy(self, request, *args, **kwargs):
         application = self.get_object()
+        application_id = application.application_id
+        application_name = application.name
+        target_id = application.id
         try:
             self.service.delete(application.id, actor=request.user.username)
         except ValueError as exc:
             raise ValidationError({"detail": str(exc)}) from exc
+        log_apm(
+            request,
+            OperationLog.ACTION_DELETE,
+            "删除 APM 应用",
+            target_type="apm_application",
+            target_id=target_id,
+            target_name=application_name,
+            detail={"application_id": application_id},
+        )
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
@@ -509,6 +541,15 @@ class ApmServiceViewSet(viewsets.ReadOnlyModelViewSet):
             organization_ids,
             actor=request.user.username,
         )
+        log_apm(
+            request,
+            OperationLog.ACTION_UPDATE,
+            "修改 APM 服务组织",
+            target_type="apm_service",
+            target_id=service.id,
+            target_name=service.name,
+            detail={"organization_ids": organization_ids},
+        )
         return Response(self.get_serializer(updated).data)
 
     @action(methods=("post",), detail=True)
@@ -520,6 +561,15 @@ class ApmServiceViewSet(viewsets.ReadOnlyModelViewSet):
             reason=str(request.data.get("reason", "manual")),
             actor=request.user.username,
         )
+        log_apm(
+            request,
+            OperationLog.ACTION_UPDATE,
+            "归档 APM 服务",
+            target_type="apm_service",
+            target_id=service.id,
+            target_name=service.name,
+            detail={"id": str(service.id)},
+        )
         return Response(self.get_serializer(archived).data)
 
     @action(methods=("post",), detail=True)
@@ -527,6 +577,15 @@ class ApmServiceViewSet(viewsets.ReadOnlyModelViewSet):
     def restore(self, request, *args, **kwargs):
         service = self.get_object()
         restored = self.catalog.restore_service(service.id, actor=request.user.username)
+        log_apm(
+            request,
+            OperationLog.ACTION_UPDATE,
+            "恢复 APM 服务",
+            target_type="apm_service",
+            target_id=service.id,
+            target_name=service.name,
+            detail={"id": str(service.id)},
+        )
         return Response(self.get_serializer(restored).data)
 
     @action(methods=("get",), detail=True)
@@ -815,6 +874,15 @@ class ApmServiceInstanceViewSet(viewsets.ReadOnlyModelViewSet):
             organization_ids,
             actor=request.user.username,
         )
+        log_apm(
+            request,
+            OperationLog.ACTION_UPDATE,
+            "修改 APM 服务实例组织",
+            target_type="apm_service_instance",
+            target_id=instance.id,
+            target_name=instance.instance_id,
+            detail={"organization_ids": organization_ids},
+        )
         return Response(self.get_serializer(updated).data)
 
 
@@ -885,6 +953,15 @@ class ApmSloViewSet(viewsets.GenericViewSet):
             updated_by=request.user.username,
             **data,
         )
+        log_apm(
+            request,
+            OperationLog.ACTION_CREATE,
+            "新增 SLO",
+            target_type="apm_slo",
+            target_id=slo.id,
+            target_name=slo.name,
+            detail={"id": str(slo.id), "sli_type": slo.sli_type},
+        )
         return Response(self._serialize(slo), status=status.HTTP_201_CREATED)
 
     def _update(self, request, *, partial):
@@ -899,6 +976,15 @@ class ApmSloViewSet(viewsets.GenericViewSet):
             setattr(slo, field, value)
         slo.updated_by = request.user.username
         slo.save()
+        log_apm(
+            request,
+            OperationLog.ACTION_UPDATE,
+            "编辑 SLO",
+            target_type="apm_slo",
+            target_id=slo.id,
+            target_name=slo.name,
+            detail={"id": str(slo.id), "sli_type": slo.sli_type},
+        )
         return Response(self._serialize(slo))
 
     @HasPermission("services-Operate")
@@ -912,9 +998,20 @@ class ApmSloViewSet(viewsets.GenericViewSet):
     @HasPermission("services-Operate")
     def destroy(self, request, *args, **kwargs):
         slo = self.get_object()
+        slo_id = slo.id
+        slo_name = slo.name
         with transaction.atomic():
             DjangoApmPolicyService(None, None).retire_policies_for_slo(slo, evaluated_at=timezone.now())
             slo.delete()
+        log_apm(
+            request,
+            OperationLog.ACTION_DELETE,
+            "删除 SLO",
+            target_type="apm_slo",
+            target_id=slo_id,
+            target_name=slo_name,
+            detail={"id": str(slo_id)},
+        )
         return Response(status=status.HTTP_204_NO_CONTENT)
 
     def _set_enabled(self, request, *, enabled):
@@ -922,6 +1019,15 @@ class ApmSloViewSet(viewsets.GenericViewSet):
         slo.is_enabled = enabled
         slo.updated_by = request.user.username
         slo.save(update_fields=("is_enabled", "updated_by", "updated_at"))
+        log_apm(
+            request,
+            OperationLog.ACTION_EXECUTE,
+            "启用 SLO" if enabled else "停用 SLO",
+            target_type="apm_slo",
+            target_id=slo.id,
+            target_name=slo.name,
+            detail={"id": str(slo.id)},
+        )
         return Response(self._serialize(slo))
 
     @action(methods=("post",), detail=True)
@@ -1161,6 +1267,15 @@ class ApmPolicyViewSet(viewsets.GenericViewSet):
             self._replace_organizations(policy, organizations, actor=request.user.username)
             self._replace_notification_targets(policy, targets or [], actor=request.user.username)
             self._service().save_policy(policy)
+        log_apm(
+            request,
+            OperationLog.ACTION_CREATE,
+            "新增 APM 策略",
+            target_type="apm_policy",
+            target_id=policy.id,
+            target_name=policy.name,
+            detail={"id": str(policy.id)},
+        )
         return Response(self.get_serializer(policy).data, status=status.HTTP_201_CREATED)
 
     @HasPermission("policies-Operate")
@@ -1193,6 +1308,15 @@ class ApmPolicyViewSet(viewsets.GenericViewSet):
             if targets is not None:
                 self._replace_notification_targets(policy, targets, actor=request.user.username)
             policy.target_states.all().delete()
+        log_apm(
+            request,
+            OperationLog.ACTION_UPDATE,
+            "编辑 APM 策略",
+            target_type="apm_policy",
+            target_id=policy.id,
+            target_name=policy.name,
+            detail={"id": str(policy.id)},
+        )
         return Response(self.get_serializer(policy).data)
 
     @HasPermission("policies-Operate")
@@ -1202,7 +1326,19 @@ class ApmPolicyViewSet(viewsets.GenericViewSet):
 
     @HasPermission("policies-Operate")
     def destroy(self, request, *args, **kwargs):
-        self.get_object().delete()
+        policy = self.get_object()
+        policy_id = policy.id
+        policy_name = policy.name
+        policy.delete()
+        log_apm(
+            request,
+            OperationLog.ACTION_DELETE,
+            "删除 APM 策略",
+            target_type="apm_policy",
+            target_id=policy_id,
+            target_name=policy_name,
+            detail={"id": str(policy_id)},
+        )
         return Response(status=status.HTTP_204_NO_CONTENT)
 
     @action(methods=("post",), detail=True)
@@ -1212,6 +1348,15 @@ class ApmPolicyViewSet(viewsets.GenericViewSet):
         policy.is_enabled = True
         policy.updated_by = request.user.username
         policy.save(update_fields=("is_enabled", "updated_by", "updated_at"))
+        log_apm(
+            request,
+            OperationLog.ACTION_EXECUTE,
+            "启用 APM 策略",
+            target_type="apm_policy",
+            target_id=policy.id,
+            target_name=policy.name,
+            detail={"id": str(policy.id)},
+        )
         return Response(self.get_serializer(policy).data)
 
     @action(methods=("post",), detail=True)
@@ -1221,6 +1366,15 @@ class ApmPolicyViewSet(viewsets.GenericViewSet):
         policy.is_enabled = False
         policy.updated_by = request.user.username
         policy.save(update_fields=("is_enabled", "updated_by", "updated_at"))
+        log_apm(
+            request,
+            OperationLog.ACTION_EXECUTE,
+            "停用 APM 策略",
+            target_type="apm_policy",
+            target_id=policy.id,
+            target_name=policy.name,
+            detail={"id": str(policy.id)},
+        )
         return Response(self.get_serializer(policy).data)
 
     @action(methods=("post",), detail=True, url_path="test-query")

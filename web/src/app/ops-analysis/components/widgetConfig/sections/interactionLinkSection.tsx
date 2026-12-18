@@ -3,8 +3,6 @@ import { QuestionCircleOutlined } from '@ant-design/icons';
 import { Form, Input, Segmented, Tooltip } from 'antd';
 
 import { FilterTokenInput } from '@/app/ops-analysis/components/filterTokenInput';
-import { useFilterDataSources } from '@/app/ops-analysis/context/filterTemplate';
-import { filterSourceColumn } from '@/app/ops-analysis/utils/filterSourceIdentity';
 import type {
   UnifiedFilterDefinition,
   ValueConfig,
@@ -59,7 +57,6 @@ const InteractionLinkSection: React.FC<InteractionLinkSectionProps> = ({
   namePrefix = DEFAULT_INTERACTION_PREFIX,
 }) => {
   const form = Form.useFormInstance();
-  const dataSources = useFilterDataSources();
   const kindPath = useMemo(() => [...namePrefix, 'kind'], [namePrefix]);
   const watchedKind = Form.useWatch(kindPath, form) as InteractionChoice | undefined;
   const kind = watchedKind ?? (form.getFieldValue(kindPath) as InteractionChoice | undefined);
@@ -123,12 +120,8 @@ const InteractionLinkSection: React.FC<InteractionLinkSectionProps> = ({
       filterGroup: t('dashboard.interactionGroupFilter', '画布筛选'),
       timeStartLabel: (name) => t('dashboard.interactionTimeStart', '{name} 开始', { name }),
       timeEndLabel: (name) => t('dashboard.interactionTimeEnd', '{name} 结束', { name }),
-      sourceLabel: (definition) => filterSourceColumn(definition, definitions, dataSources, {
-        room: t('dataSource.room3D'),
-        topology: t('dashboard.applicationTopology'),
-      }).label,
     });
-  }, [chartType, dataSources, definitions, fieldConfig, rawData, selectedKind, t]);
+  }, [chartType, definitions, fieldConfig, rawData, selectedKind, t]);
 
   const selectKind = (next: InteractionChoice) => {
     if (next === 'title' && titleLinkUnavailable) return;

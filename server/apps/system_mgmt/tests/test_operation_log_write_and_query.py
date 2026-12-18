@@ -114,6 +114,107 @@ def test_log_operation_redacts_sensitive_detail_before_persist():
     assert payload["Password"] == SENTINEL
 
 
+def test_log_operation_redacts_command_passwd_and_authorization_but_keeps_token_id():
+    payload = {
+        "command": SENTINEL,
+        "install_command": SENTINEL,
+        "passwd": SENTINEL,
+        "Authorization": SENTINEL,
+        "token": SENTINEL,
+        "token_id": 42,
+        "name": "keep",
+    }
+    log = log_operation(_request(), "update", "monitor", "脱敏", detail=payload, outcome="success")
+    raw = json.dumps(log.detail, ensure_ascii=False)
+    assert SENTINEL not in raw
+    assert log.detail["command"] == SENSITIVE_VALUE_PLACEHOLDER
+    assert log.detail["install_command"] == SENSITIVE_VALUE_PLACEHOLDER
+    assert log.detail["passwd"] == SENSITIVE_VALUE_PLACEHOLDER
+    assert log.detail["Authorization"] == SENSITIVE_VALUE_PLACEHOLDER
+    assert log.detail["token"] == SENSITIVE_VALUE_PLACEHOLDER
+    assert log.detail["token_id"] == 42
+    assert log.detail["name"] == "keep"
+    assert payload["command"] == SENTINEL
+
+
+def test_log_operation_truncates_detail_list_over_50_and_records_total():
+    ids = list(range(60))
+    log = log_operation(
+        _request(),
+        "update",
+        "node",
+        "批量修改节点组织: 60 个",
+        detail={"ids": ids, "name": "batch"},
+        outcome="success",
+    )
+    assert log.detail["ids"] == list(range(50))
+    assert log.detail["total"] == 60
+    assert log.detail["name"] == "batch"
+    assert len(ids) == 60
+
+
+def test_log_operation_keeps_short_detail_list_without_total():
+    log = log_operation(_request(), "update", "node", "短列表", detail={"ids": [1, 2]}, outcome="success")
+    assert log.detail == {"ids": [1, 2]}
+
+
+def test_log_operation_preserves_existing_total_when_truncating():
+    log = log_operation(
+        _request(),
+        "update",
+        "node",
+        "自带总数",
+        detail={"ids": list(range(60)), "total": 60},
+        outcome="success",
+    )
+    assert log.detail["ids"] == list(range(50))
+    assert log.detail["total"] == 60
+
+
+def test_log_operation_records_separate_totals_when_several_lists_overflow():
+    log = log_operation(
+        _request(),
+        "update",
+        "node",
+        "两个列表",
+        detail={"left": list(range(60)), "right": list(range(55))},
+        outcome="success",
+    )
+    assert log.detail["left"] == list(range(50))
+    assert log.detail["right"] == list(range(50))
+    assert log.detail["left_total"] == 60
+    assert log.detail["right_total"] == 55
+    assert "total" not in log.detail
+
+
+def test_log_operation_write_failure_does_not_abort_outer_transaction(monkeypatch):
+    from django.db import transaction
+
+    real_create = OperationLog.objects.create
+
+    def _conflict(**kwargs):
+        row = {
+            "username": "sp",
+            "source_ip": "127.0.0.1",
+            "app": "monitor",
+            "action_type": "create",
+            "idempotency_key": "page-savepoint-key",
+        }
+        real_create(**row)
+        real_create(**row)
+
+    with transaction.atomic():
+        app = App.objects.create(name="page-savepoint-app", display_name="before", url="/page-sp", is_build_in=False)
+        monkeypatch.setattr(OperationLog.objects, "create", _conflict)
+        result = log_operation(_request(), "create", "monitor", "不应阻断", outcome="success")
+        assert result is None
+        app.display_name = "after"
+        app.save(update_fields=["display_name"])
+        app.refresh_from_db()
+        assert app.display_name == "after"
+    assert not OperationLog.objects.filter(idempotency_key="page-savepoint-key").exists()
+
+
 def test_log_operation_write_failure_logs_template_without_payload(monkeypatch, caplog):
     def _boom(*args, **kwargs):
         raise RuntimeError("persist-failed")

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { pendingFilterOptions } from '../componentFilterOptions';
 
 import { buildFiltersFromDashboardLayout, syncDashboardLayoutFilterBindings } from '@/app/ops-analysis/(pages)/view/dashBoard/hooks/useDashboardLayoutSync';
 import {
@@ -13,7 +14,6 @@ import type {
 } from '@/app/ops-analysis/types/dashBoard';
 import type { DatasourceItem, InputControlConfig, ParamItem } from '@/app/ops-analysis/types/dataSource';
 import type { ScreenViewSets } from '@/app/ops-analysis/types/screen';
-import { datasourceFilterId } from '@/app/ops-analysis/utils/filterSourceIdentity';
 
 const FILTER_ID = 'organization__string';
 
@@ -233,6 +233,70 @@ const queryRef = (definition: UnifiedFilterDefinition | undefined, name: string)
 };
 
 describe('same data source filter discovery', () => {
+  it('uses explicit widget options and defaults only when creating a filter', () => {
+    const catalog = filterParam('host', '主机', { control: 'input' });
+    const custom: ParamItem = {
+      ...catalog,
+      filterInputCustomized: true,
+      inputConfig: {
+        control: 'select', multiple: true,
+        optionsSource: { type: 'static', staticItems: [{ label: '主机 A', value: 'a' }] },
+      },
+      value: ['a'],
+    };
+    const input = {
+      layout: chartLayout([{ dataSource: 7, params: [custom] }]),
+      dataSources: [chartSource(7, '主机趋势', [catalog])],
+    };
+    const created = buildFiltersFromDashboardLayout({ ...input, previousDefinitions: [] });
+    expect(created[0]).toMatchObject({ inputConfig: custom.inputConfig, defaultValue: ['a'] });
+    const existing = { ...created[0], inputConfig: catalog.inputConfig, defaultValue: 'b' };
+    expect(buildFiltersFromDashboardLayout({ ...input, previousDefinitions: [existing] })[0])
+      .toMatchObject({ inputConfig: catalog.inputConfig, defaultValue: 'b' });
+  });
+
+  it('首次创建优先使用本次确认的值，未编辑控件也不回退到旧组件', () => {
+    const old = filterParam('host', '主机', { control: 'input' });
+    const fresh = { ...old, value: 'B' };
+    const layout = chartLayout([{ dataSource: 7, params: [old] }, { dataSource: 7, params: [fresh] }]);
+    const input = { layout, previousDefinitions: [], dataSources: [], confirmedWidgetId: 'chart-1' };
+    expect(buildFiltersFromDashboardLayout(input)[0].defaultValue).toBe('B');
+    const custom = { ...fresh, inputConfig: dynamicSource('demo/hosts'), filterInputCustomized: true };
+    const changed = chartLayout([{ dataSource: 7, params: [old] }, { dataSource: 7, params: [custom] }]);
+    expect(buildFiltersFromDashboardLayout({ ...input, layout: changed })[0])
+      .toMatchObject({ inputConfig: custom.inputConfig, defaultValue: 'B' });
+    expect(buildFiltersFromDashboardLayout({ ...input, layout: changed, confirmedWidgetId: undefined })[0])
+      .toMatchObject({ inputConfig: custom.inputConfig, defaultValue: 'B' });
+  });
+
+  it('目录提供的动态选项也检查依赖，组合图可引用另一侧一起创建的筛选', () => {
+    const host = filterParam('host', '主机', dynamicSource('demo/hosts', { region: { ref: 'region' } }));
+    const region = filterParam('region', '地域', { control: 'input' });
+    expect(pendingFilterOptions([host], []).invalid.has('host__string')).toBe(true);
+    expect(pendingFilterOptions([host], [], {}, [region]).invalid.size).toBe(0);
+    expect(pendingFilterOptions([host], [], { host__string: false }).invalid.size).toBe(0);
+  });
+
+  it('重新联动后，动态选项只能依赖已启用的全局项或一起创建的筛选项', () => {
+    const host = {
+      ...filterParam('host', '主机', dynamicSource('demo/hosts', { region: { ref: 'region' } })),
+      filterInputCustomized: true,
+    };
+    const region = filterParam('region', '地域', { control: 'input' });
+    const params = [host, region];
+    const global: UnifiedFilterDefinition = {
+      id: 'region__string', key: 'region', type: 'string', enabled: true, name: '地域', order: 0,
+    };
+    expect(pendingFilterOptions(params, []).invalid.size).toBe(0);
+    expect(pendingFilterOptions(params, [global]).invalid.size).toBe(0);
+    expect(pendingFilterOptions(params, [{ ...global, enabled: false }]).invalid.has('host__string')).toBe(true);
+    const independent = pendingFilterOptions(params, [], { region__string: false });
+    expect(independent.pending.map((param) => param.name)).toEqual(['host']);
+    expect(independent.invalid.has('host__string')).toBe(true);
+    expect(pendingFilterOptions([host, { ...region, filterType: 'params' }], []).invalid.has('host__string')).toBe(true);
+    expect(pendingFilterOptions([host], [], { host__string: false }).invalid.size).toBe(0);
+  });
+
   it('builds one definition when two charts share a data source id', () => {
     const catalog = filterParam(
       'object_id',
@@ -460,46 +524,26 @@ describe('same data source filter discovery', () => {
       : undefined;
     expect(storedRef).toEqual({ ref: 'object_id__string' });
   });
+});
 
-  it('rewrites a legacy upstream ref when the filter id splits by datasource', () => {
-    const object = filterParam(
-      'monitor_object_id',
-      '监控对象',
-      dynamicSource('demo/objects'),
-    );
-    const instance = filterParam(
-      'instance_ids',
-      '实例范围',
-      dynamicSource('demo/instances', { monitor_object_id: { ref: 'monitor_object_id' } }),
-    );
-    const layout = chartLayout([{ dataSource: 7, params: [object, instance] }]);
-    const folded = buildFiltersFromDashboardLayout({
-      layout,
-      previousDefinitions: [],
-      dataSources: [chartSource(7, '监控实例查询', [object, instance])],
-    });
-    expect(folded.map((item) => item.id).sort()).toEqual([
-      'instance_ids__string',
-      'monitor_object_id__string',
-    ]);
-    expect(queryRef(folded.find((item) => item.key === 'instance_ids'), 'monitor_object_id'))
-      .toBe('monitor_object_id__string');
-
-    const handle = 'portable::b4168df5-6b54-469e-a753-94e919e5f866';
-    const objectId = datasourceFilterId(handle, 'monitor_object_id', 'string');
-    const instanceId = datasourceFilterId(handle, 'instance_ids', 'string');
-    const upgraded = buildFiltersFromDashboardLayout({
-      layout,
-      previousDefinitions: folded,
-      dataSources: [{
-        ...chartSource(7, '监控实例查询', [object, instance]),
-        portable_key: 'b4168df5-6b54-469e-a753-94e919e5f866',
-      }],
-    });
-    expect(upgraded.map((item) => item.id).sort()).toEqual([instanceId, objectId].sort());
-    expect(queryRef(upgraded.find((item) => item.key === 'instance_ids'), 'monitor_object_id'))
-      .toBe(objectId);
-    expect(queryRef(upgraded.find((item) => item.key === 'monitor_object_id'), 'monitor_object_id'))
-      .toBeUndefined();
+it('大屏和拓扑均使用本次确认的组件初始化筛选，不改变页面顺序', () => {
+  const view = screenView([undefined, undefined]);
+  const items = view.items.map((item) => ({
+    ...item,
+    valueConfig: {
+      chartType: 'single' as const,
+      dataSourceParams: [{ ...organizationParam, value: item.id }],
+    },
+  }));
+  const screen = buildFiltersFromScreenItems({
+    viewSets: { ...view, items }, previousDefinitions: [], dataSources: [], confirmedWidgetId: 'screen-1',
   });
+  expect(screen[0].defaultValue).toBe('screen-1');
+  const graph = {
+    getNodes: () => items.map(({ id, valueConfig }) => ({
+      id, getData: () => ({ type: 'single-value', valueConfig }),
+    })),
+  };
+  expect(buildFiltersFromNodes(graph as never, [], [], 'screen-1')[0].defaultValue).toBe('screen-1');
+  expect(items.map((item) => item.id)).toEqual(['screen-0', 'screen-1']);
 });

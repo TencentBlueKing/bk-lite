@@ -26,15 +26,18 @@ import SearchActionBar from '@/components/search-action-bar';
 import TopSection from '@/components/top-section';
 import Permission from '@/components/permission';
 import OrganizationTags, { getOrganizationColumnWidth } from '@/app/job/components/organization-tags';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { RECORD_ENTRY, recordDetailHref } from '@/app/job/utils/record-return';
 import dayjs from 'dayjs';
 
 const CronTaskPage = () => {
   const { t } = useTranslation();
   const router = useRouter();
+  const searchParams = useSearchParams();
   const { isLoading: isApiReady } = useApiClient();
   const {
     getScheduledTaskList,
+    getScheduledTaskDetail,
     getJobRecordList,
     patchScheduledTask,
     deleteScheduledTask,
@@ -95,6 +98,28 @@ const CronTaskPage = () => {
       fetchData();
     }
   }, [pagination.current, pagination.pageSize]);
+
+  useEffect(() => {
+    const recordsId = searchParams.get('records');
+    if (isApiReady || !recordsId || !/^\d+$/.test(recordsId)) {
+      return;
+    }
+    let cancelled = false;
+    void getScheduledTaskDetail(Number(recordsId))
+      .then((task) => {
+        if (!cancelled) {
+          void loadRecords(task, 1);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setRecordsFailed(true);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isApiReady, searchParams]);
 
   const handleSearch = useCallback((value: string) => {
     setSearchKey(value);
@@ -183,14 +208,17 @@ const CronTaskPage = () => {
     setRecordsTask(null);
     setRecordsLoading(false);
     setRecordsFailed(false);
+    if (searchParams.get('records')) {
+      router.replace('/job/execution/cron-task');
+    }
   };
 
   const openRecordDetail = (id: number) => {
-    window.open(
-      `/job/execution/job-record?id=${id}`,
-      '_blank',
-      'noopener,noreferrer'
-    );
+    if (!recordsTask) return;
+    router.push(recordDetailHref(id, RECORD_ENTRY.cronTask, {
+      scheduled_task: String(recordsTask.id),
+      task_name: recordsTask.name,
+    }));
   };
 
   const getExecutionStatusLabel = (status: JobRecordStatus | string) => {

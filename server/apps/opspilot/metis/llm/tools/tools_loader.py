@@ -44,7 +44,6 @@ class ToolsLoader:
         "jenkins": ("apps.opspilot.metis.llm.tools.jenkins", True),
         "job_mgmt": ("apps.opspilot.metis.llm.tools.job_mgmt", False),
         "kubernetes": ("apps.opspilot.metis.llm.tools.kubernetes", True),
-        "kubernetes_data_collection": ("apps.opspilot.metis.llm.tools.kubernetes_data_collection", True),
         "mssql": ("apps.opspilot.metis.llm.tools.mssql", True),
         "mysql": ("apps.opspilot.metis.llm.tools.mysql", True),
         "monitor": ("apps.opspilot.metis.llm.tools.monitor", False),
@@ -61,6 +60,8 @@ class ToolsLoader:
     }
     # 运行时按 langchain: 名称加载，但不进入工具目录，也不能被智能体勾选。
     CATALOG_HIDDEN_TOOL_NAMES = frozenset({"wiki_material"})
+    # 已从目录撤下的内置工具。同步时删除残留行，避免旧卡片继续出现。
+    RETIRED_BUILTIN_TOOL_NAMES = frozenset({"kubernetes_data_collection"})
 
     @staticmethod
     def _discover_tools():

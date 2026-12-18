@@ -15,7 +15,6 @@ import {
 import { isMultipleSelectInputConfig } from '@/app/ops-analysis/utils/stringParamMultipleMigrate';
 import { isDynamicOptionFilter } from '@/app/ops-analysis/utils/optionBackedFilterValue';
 import { isOrganizationFilterDefinition } from '@/app/ops-analysis/utils/unifiedFilterState';
-import { filterSourceMarker } from '@/app/ops-analysis/utils/filterSourceIdentity';
 
 const FILTER_TYPES = new Set(['string', 'number', 'timeRange', 'dateRange']);
 
@@ -38,13 +37,11 @@ export interface FilterTemplateLabels {
 export interface FilterTemplateVariable {
   definition: UnifiedFilterDefinition;
   token: string;
-  sourceLabel?: string;
 }
 
 interface ParsedFilterToken {
   key: string;
   type?: UnifiedFilterDefinition['type'];
-  marker?: string;
   end: number;
 }
 
@@ -62,27 +59,13 @@ const readFilterToken = (text: string, start: number): ParsedFilterToken | null 
 
   if (text[cursor] === ':') {
     const typeStart = cursor + 1;
-    let typeEnd = typeStart;
-    while (text[typeEnd] && text[typeEnd] !== '$' && text[typeEnd] !== ':') typeEnd += 1;
-    const type = text.slice(typeStart, typeEnd);
-    if (!FILTER_TYPES.has(type)) return null;
-    if (text[typeEnd] === '$') {
-      return {
-        key,
-        type: type as UnifiedFilterDefinition['type'],
-        end: typeEnd + 1,
-      };
-    }
-    if (text[typeEnd] !== ':') return null;
-    const markerStart = typeEnd + 1;
-    const closing = text.indexOf('$', markerStart);
+    const closing = text.indexOf('$', typeStart);
     if (closing < 0) return null;
-    const marker = text.slice(markerStart, closing);
-    if (!/^[0-9a-f]{8}$/.test(marker)) return null;
+    const type = text.slice(typeStart, closing);
+    if (!FILTER_TYPES.has(type)) return null;
     return {
       key,
       type: type as UnifiedFilterDefinition['type'],
-      marker,
       end: closing + 1,
     };
   }
@@ -110,19 +93,14 @@ const enabledFilters = (definitions: UnifiedFilterDefinition[]) => {
 const tokenFor = (
   definition: UnifiedFilterDefinition,
   peers: Array<{ definition: UnifiedFilterDefinition }>,
-) => {
-  const sameType = peers.filter((item) => item.definition.type === definition.type);
-  const firstOfKey = peers[0]?.definition.id === definition.id;
-  const firstOfType = sameType[0]?.definition.id === definition.id;
-  if (sameType.length <= 1 || firstOfType) {
-    return firstOfKey ? `$${definition.key}$` : `$${definition.key}:${definition.type}$`;
-  }
-  return `$${definition.key}:${definition.type}:${filterSourceMarker(definition.id)}$`;
-};
+) => (
+  peers[0]?.definition.id === definition.id
+    ? `$${definition.key}$`
+    : `$${definition.key}:${definition.type}$`
+);
 
 export const listFilterTemplateVariables = (
   definitions: UnifiedFilterDefinition[],
-  sourceLabel?: (definition: UnifiedFilterDefinition) => string | undefined,
 ): FilterTemplateVariable[] => {
   const grouped = enabledFilters(definitions);
   return definitions
@@ -131,31 +109,19 @@ export const listFilterTemplateVariables = (
     .sort(
       (left, right) => left.definition.order - right.definition.order || left.index - right.index,
     )
-    .map((item) => {
-      const peers = grouped.get(item.definition.key) ?? [];
-      const sameType = peers.filter((peer) => peer.definition.type === item.definition.type);
-      const label = sameType.length > 1 ? sourceLabel?.(item.definition)?.trim() : undefined;
-      return {
-        definition: item.definition,
-        token: tokenFor(item.definition, peers),
-        ...(label ? { sourceLabel: label } : {}),
-      };
-    });
+    .map((item) => ({
+      definition: item.definition,
+      token: tokenFor(item.definition, grouped.get(item.definition.key) ?? []),
+    }));
 };
 
 const findEnabledFilter = (
   definitions: UnifiedFilterDefinition[],
   key: string,
   type?: UnifiedFilterDefinition['type'],
-  marker?: string,
 ) => {
   const peers = enabledFilters(definitions).get(key) ?? [];
   if (!peers.length) return undefined;
-  if (marker) {
-    return peers.find((item) =>
-      item.definition.type === type && filterSourceMarker(item.definition.id) === marker,
-    )?.definition;
-  }
   if (type) return peers.find((item) => item.definition.type === type)?.definition;
   return peers[0]?.definition;
 };
@@ -331,7 +297,7 @@ export const filterTemplateAsyncDependencies = (
       const token = readFilterToken(text, cursor);
       if (!token) continue;
       cursor = token.end - 1;
-      const definition = findEnabledFilter(definitions, token.key, token.type, token.marker);
+      const definition = findEnabledFilter(definitions, token.key, token.type);
       if (!definition) continue;
       if (isDynamicOptionFilter(definition)) dynamic.add(definition.id);
       if (isOrganizationFilterDefinition(definition)) needsOrganization = true;
@@ -367,7 +333,7 @@ export const listUnmatchedFilterTokens = (
     if (!token) continue;
     const raw = text.slice(cursor, token.end);
     cursor = token.end - 1;
-    if (findEnabledFilter(definitions, token.key, token.type, token.marker)) continue;
+    if (findEnabledFilter(definitions, token.key, token.type)) continue;
     if (seen.has(raw)) continue;
     seen.add(raw);
     unmatched.push(raw);
@@ -404,7 +370,7 @@ export const resolveFilterTemplate = (
       resolved += current;
       continue;
     }
-    const definition = findEnabledFilter(definitions, token.key, token.type, token.marker);
+    const definition = findEnabledFilter(definitions, token.key, token.type);
     if (!definition) {
       resolved += text.slice(cursor, token.end);
       cursor = token.end - 1;

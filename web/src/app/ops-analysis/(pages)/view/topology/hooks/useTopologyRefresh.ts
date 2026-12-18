@@ -2,7 +2,6 @@ import { useCallback, useEffect } from 'react';
 import type React from 'react';
 import type { Graph } from '@antv/x6';
 import { buildDefaultFilterBindings } from '@/app/ops-analysis/utils/widgetDataTransform';
-import { datasourceSourceHandle } from '@/app/ops-analysis/utils/filterSourceIdentity';
 import type { DatasourceItem } from '@/app/ops-analysis/types/dataSource';
 import type {
   FilterValue,
@@ -127,7 +126,6 @@ export const useTopologyRefresh = ({
               : dataSource?.params,
             nextDefinitions,
             nodeData.valueConfig?.filterBindings,
-            dataSource ? datasourceSourceHandle(dataSource) : undefined,
           );
           const hasActiveFilterBinding = Boolean(
             bindings && Object.values(bindings).some((enabled) => enabled),
@@ -295,12 +293,13 @@ export const useTopologyRefresh = ({
   );
 
   const scheduleTopologyPostMutation = useCallback(
-    (callback?: (payload: PostMutationPayload) => void) => {
+    (callback?: (payload: PostMutationPayload) => void, confirmedNodeId?: string) => {
       setTimeout(() => {
         const newDefinitions = buildFiltersFromNodes(
           graphInstance,
           dataSources,
           definitions,
+          confirmedNodeId,
         );
         const syncedValues = syncFilterValuesWithDefinitions(
           newDefinitions,

@@ -4,10 +4,10 @@
  */
 import { useState, useCallback, useEffect } from 'react';
 import type { FormInstance } from 'antd';
-import { Form, message } from 'antd';
+import { message } from 'antd';
 import { useTranslation } from '@/utils/i18n';
 import type { DatasourceItem } from '@/app/ops-analysis/types/dataSource';
-import { processDataSourceParams } from '@/app/ops-analysis/utils/widgetDataTransform';
+import { resolveWidgetRequest } from '@/app/ops-analysis/utils/widgetDataTransform';
 import { DEFAULT_THRESHOLD_COLORS } from '@/app/ops-analysis/constants/threshold';
 import { ThresholdColorConfig } from '@/app/ops-analysis/utils/thresholdUtils';
 import {
@@ -16,11 +16,15 @@ import {
   mergeFieldTrees,
 } from '@/app/ops-analysis/(pages)/view/topology/utils/dataTreeUtils';
 import { canEnableCompare } from '@/app/ops-analysis/utils/compareQuery';
-import { getDateRangeTimezone } from '@/app/ops-analysis/utils/dateRange';
-import { collectVariableIds } from '@/app/ops-analysis/utils/dataVariable';
+import type { FilterBindings, UnifiedFilterDefinition, FilterValue } from '@/app/ops-analysis/types/dashBoard';
+import { processDataSourceFormParamsForSubmit } from '@/app/ops-analysis/utils/dataSourceFormParams';
+import { requiredParamsMessage } from '@/app/ops-analysis/utils/requiredParams';
 
 interface UseSingleValueConfigProps {
   form: FormInstance;
+  filterBindings?: FilterBindings;
+  filterDefinitions?: UnifiedFilterDefinition[];
+  unifiedFilterValues?: Record<string, FilterValue>;
   selectedDataSource: DatasourceItem | undefined;
   builtinNamespaceId?: number;
   /** 显式传入数据源 ID（当 selectedDataSource 可能尚未加载时使用） */
@@ -39,6 +43,9 @@ interface UseSingleValueConfigProps {
 
 export function useSingleValueConfig({
   form,
+  filterBindings,
+  filterDefinitions,
+  unifiedFilterValues,
   selectedDataSource,
   builtinNamespaceId,
   dataSourceId,
@@ -193,21 +200,23 @@ export function useSingleValueConfig({
 
     setLoadingSingleValueData(true);
     try {
-      const formValues = form.getFieldsValue();
-      const userParams = formValues?.params || {};
-      // 拓扑单值面板没有数据变量运行时，不能把 { dataVariableId } 原样发出去。
-      if (collectVariableIds(userParams).length > 0) return;
-      const requestParams = processDataSourceParams({
-        sourceParams: selectedDataSource.params,
-        definitionParams: selectedDataSource.params,
-        userParams,
-        chartType,
-        resolutionContext: {
-          referenceNow: Date.now(),
-          timezone: getDateRangeTimezone(),
+      const { params: requestParams, missing } = resolveWidgetRequest({
+        config: {
+          dataSourceParams: processDataSourceFormParamsForSubmit(
+            form.getFieldsValue()?.params ?? {}, selectedDataSource.params ?? [],
+          ),
         },
+        dataSource: selectedDataSource,
+        filterDefinitions,
+        filterBindings,
+        unifiedFilterValues,
+        chartType,
         t,
       });
+      if (!requestParams) {
+        if (missing.length) message.warning(requiredParamsMessage(missing, t, filterDefinitions, filterBindings));
+        return;
+      }
 
       if (
         builtinNamespaceId !== undefined &&
@@ -225,7 +234,7 @@ export function useSingleValueConfig({
     } finally {
       setLoadingSingleValueData(false);
     }
-  }, [selectedDataSource, dataSourceId, form, getSourceDataByApiId, builtinNamespaceId, chartType, t]);
+  }, [selectedDataSource, dataSourceId, form, getSourceDataByApiId, builtinNamespaceId, chartType, t, filterBindings, filterDefinitions, unifiedFilterValues]);
 
   const handleSingleValueFieldChange = useCallback(
     (checkedKeys: any) => {

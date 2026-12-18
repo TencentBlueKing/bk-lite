@@ -108,20 +108,19 @@ const controlSource = readFileSync(
   new URL('../src/app/ops-analysis/components/paramInputControl.tsx', import.meta.url),
   'utf8',
 );
-const filterBindingPanelSource = readFileSync(
-  new URL('../src/app/ops-analysis/components/unifiedFilter/filterBindingPanel.tsx', import.meta.url),
-  'utf8',
-);
-
-assert.match(
-  filterBindingPanelSource,
-  /<Switch[\s\S]{0,160}checked=\{canBind && isEnabled\}[\s\S]{0,80}disabled/,
-  'filter 类型参数应仅展示当前画布联动状态，开关不可关闭',
-);
-assert.doesNotMatch(
-  filterBindingPanelSource,
-  /onChange=\{\(checked\).*handleBindingChange/,
-  'filter 联动开关不应再向组件层暴露关闭交互',
+assert.deepEqual(
+  buildWidgetRequestParams({
+    config: {
+      dataSourceParams: [
+        { name: 'department', alias_name: '部门', type: 'string', filterType: 'filter', value: '研发部' },
+      ],
+      filterBindings: { [departmentFilter.id]: false },
+    },
+    unifiedFilterValues: { [departmentFilter.id]: '数据部' },
+    filterDefinitions: [departmentFilter],
+  }),
+  { department: '研发部' },
+  '关闭联动后查询使用组件独立值',
 );
 
 assert.match(
@@ -131,7 +130,7 @@ assert.match(
 );
 assert.match(
   editorSource,
-  /void fetchDynamicPreview\(dynamicSourceId\);/,
+  /void fetchDynamicPreviewRef\.current\(dynamicSourceId\);/,
   '选择动态数据源后应自动拉取预览字段，不能要求用户再手动刷新',
 );
 assert.match(
@@ -171,12 +170,12 @@ assert.match(
 );
 assert.match(
   editorSource,
-  /form\.setFieldValue\('dynamicSourceId', resolvedSourceId\)/,
+  /form\.setFieldValue\('dynamicSourceId', classified\.id\)[\s\S]{0,900}sourceRef: source\.sourceRef\.value/,
   'sourceRef 解析出数据源后应同步 Form 字段，保证默认绑定可回显并通过校验',
 );
 assert.match(
   editorSource,
-  /sourceRef[\s\S]{0,240}selectedSource\.rest_api/,
+  /sourceSnapshot:\s*\{\s*name: selectedSource\?\.name \|\| '',\s*restApi: selectedSource\?\.rest_api \|\| '',\s*\}/,
   '动态选项保存时应优先保留 rest_api 引用，避免跨环境数据源 ID 不一致',
 );
 assert.match(
@@ -480,13 +479,8 @@ assert.match(
 );
 assert.match(
   editorSource,
-  /disabled=\{componentSwitch\}/,
-  '已开 componentSwitch 时应禁用多选',
-);
-assert.match(
-  editorSource,
-  /multiple[\s\S]{0,80}disabled/,
-  'multiple 与 componentSwitch 应互斥禁用',
+  /componentSwitchOwner\.name !== editingParamName/,
+  '组件切换已被其他参数占用时应禁用，避免两个参数同时打开切换',
 );
 
 assert.deepEqual(
@@ -701,8 +695,8 @@ assert.deepEqual(
     filterBindings: { [orgFilter.id]: false },
     filterDefinitions: [orgFilter],
   }),
-  {},
-  '绑定被禁用时不得发组织参数或标记',
+  { org_id: '12', organization_param: 'org_id' },
+  '关闭联动后使用组件自己的组织参数和标记',
 );
 
 assert.equal(

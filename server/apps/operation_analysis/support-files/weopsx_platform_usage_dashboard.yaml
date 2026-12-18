@@ -1453,6 +1453,7 @@ datasources:
     value: 10080
     alias_name: 时间范围
     filterType: filter
+    required: true
   - name: limit
     type: number
     value: 10
@@ -1573,6 +1574,7 @@ datasources:
     value: 10080
     alias_name: 时间范围
     filterType: filter
+    required: true
   tags:
   - 其他
   chart_type:
@@ -1660,6 +1662,7 @@ datasources:
     value: 10080
     alias_name: 时间范围
     filterType: filter
+    required: true
   - name: ranking
     type: string
     value: most_alerts
@@ -1707,6 +1710,7 @@ datasources:
     value: 10080
     alias_name: 时间范围
     filterType: filter
+    required: true
   - name: limit
     type: number
     value: 10

@@ -9,35 +9,59 @@
   border-radius: 4px;
 }
 
-.header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  width: 142px;
+.fill {
+  width: 100%;
+  min-width: 0;
+  margin-right: 0;
+  border-radius: 0;
 }
 
-.clearIcon {
-  color: var(--color-text-3);
+.clearButton {
+  margin-left: 12px;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  color: #86909C;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 20px;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.clearButton:hover {
+  color: var(--color-primary);
+}
+
+.clearHidden {
+  visibility: hidden;
+  pointer-events: none;
 }
 
 .group {
-  margin-left: 28px;
-  margin-bottom: 14px;
+  margin-left: 18px;
+  margin-bottom: 6px;
 }
 
-.levelBar {
+.levelMark {
   display: inline-block;
   margin: 0 8px 0 4px;
   width: 4px;
-  height: 16px;
+  height: 14px;
   vertical-align: middle;
 }
 
 .filters :global(.collapse-title) {
-  padding: 3px 10px;
-  border-radius: 2px;
+  background: transparent;
+  padding: 4px 0;
 }
 
-.filters :global(.collapse-title .title) {
-  font-weight: 500 !important;
+.filters :global(.collapse-title) .title {
+  font-weight: 600 !important;
+  color: var(--color-text-2);
+}
+
+.filters :global(.collapse-content) {
+  padding-top: 2px;
+  padding-bottom: 8px;
 }

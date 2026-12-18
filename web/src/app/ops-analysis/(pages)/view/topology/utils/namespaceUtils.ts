@@ -8,7 +8,6 @@ import {
   discoverFollowedFilterParams,
 } from '@/app/ops-analysis/utils/widgetDataTransform';
 import { findReusableFilterDefinition } from '@/app/ops-analysis/utils/scanUnifiedFilterParams';
-import { datasourceSourceHandle } from '@/app/ops-analysis/utils/filterSourceIdentity';
 import { validateDateRangeValue } from '@/app/ops-analysis/utils/dateRange';
 import {
   syncFilterValuesWithDefinitions,
@@ -117,6 +116,7 @@ export const buildFiltersFromNodes = (
   graphInstance: Graph | null,
   dataSources: DatasourceItem[],
   previousDefinitions: UnifiedFilterDefinition[],
+  confirmedNodeId?: string,
 ): UnifiedFilterDefinition[] => {
   if (!graphInstance) return previousDefinitions;
 
@@ -141,11 +141,11 @@ export const buildFiltersFromNodes = (
         : undefined;
 
       return [{
+        confirmed: confirmedNodeId != null && node.id === confirmedNodeId,
         params,
         filterBindings: nodeData?.valueConfig?.filterBindings,
         sourceLabel: dataSource?.name || dataSource?.rest_api,
         dataSourceId: resolvedSourceId,
-        sourceHandle: datasourceSourceHandle(dataSource ?? {}),
         catalogParams: dataSource?.params,
       }];
     }),

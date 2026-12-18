@@ -32,8 +32,8 @@ export function DashboardProtocolBarSlotProvider({
   );
 }
 
-/** 挂在实例卡片下方，供 layout 级 CollectProtocolBar portal 定位。 */
-export function DashboardProtocolBarSlot() {
+/** 挂在标题行胶囊旁，供 layout 级 CollectProtocolBar portal 定位。 */
+export function DashboardProtocolBarSlot({ className }: { className?: string }) {
   const context = useContext(DashboardProtocolBarSlotContext);
   const setSlotRef = useCallback(
     (node: HTMLDivElement | null) => {
@@ -42,7 +42,7 @@ export function DashboardProtocolBarSlot() {
     [context],
   );
 
-  return <div ref={setSlotRef} />;
+  return <div ref={setSlotRef} className={className} />;
 }
 
 export function DashboardProtocolBarPortal({

@@ -22,7 +22,7 @@ from apps.job_mgmt.services.script_normalize import normalize_script_line_ending
 from apps.job_mgmt.services.script_params_service import ScriptParamsService
 from apps.job_mgmt.services.source_distribution_plan import SourceFileError, plan_sources
 from apps.job_mgmt.services.target_vault import uses_vault_targets
-from apps.job_mgmt.services.template_revision import display_revision_label
+from apps.job_mgmt.services.template_revision import TemplateRevisionService, execution_playbook_label, resolve_playbook_archive
 from apps.job_mgmt.utils.team_authz import is_team_authorized, normalize_team
 
 # 快速执行 / 文件分发的默认超时（秒），与序列化器 / 历史行为保持一致
@@ -316,14 +316,23 @@ class ExecutionService:
         resolved_params = ScriptParamsService.resolve_params(submitted_params, script=default_source)
 
         if playbook is not None:
-            # Playbook 模式：params 存为 JSON 字符串，保留完整 key-value 关系
+            # Playbook 模式：params 存为 JSON 字符串，保留完整 key-value 关系。
+            # 点名历史版本时不补当前包快照，避免空版本或同日版本号改跑升级后的包。
+            requested_label = (data.get("playbook_version") or "").strip()
+            if playbook.file and not requested_label:
+                TemplateRevisionService.ensure_playbook_history(playbook)
+            stored_label = execution_playbook_label(playbook, requested_label)
+            if stored_label is None:
+                raise ExecutionAuthorizationError("指定的 Playbook 版本不存在", status_code=400)
+            if requested_label and resolve_playbook_archive(playbook, stored_label, not_after=data.get("playbook_as_of")) is None:
+                raise ExecutionAuthorizationError("执行时的 Playbook 版本快照不存在", status_code=400)
             params = json.dumps(ScriptParamsService.params_to_dict(resolved_params), ensure_ascii=False)
             execution = JobExecution.objects.create(
                 name=name,
                 job_type=JobType.PLAYBOOK,
                 status=ExecutionStatus.PENDING,
                 playbook=playbook,
-                playbook_version=display_revision_label(playbook),
+                playbook_version=stored_label,
                 params=params,
                 timeout=timeout,
                 total_count=len(target_list),
@@ -478,13 +487,17 @@ class ExecutionService:
         elif original.job_type == JobType.PLAYBOOK:
             if not original.playbook:
                 raise ExecutionAuthorizationError("原关联 Playbook 已不存在", status_code=400)
+            recorded_label = (original.playbook_version or "").strip()
+            recorded = resolve_playbook_archive(original.playbook, recorded_label, not_after=original.created_at)
+            if recorded is None:
+                raise ExecutionAuthorizationError("原执行没有 Playbook 版本快照，不能重跑", status_code=400)
             execution = JobExecution.objects.create(
                 name=original.name,
                 job_type=JobType.PLAYBOOK,
                 trigger_source=TriggerSource.MANUAL,
                 status=ExecutionStatus.PENDING,
                 playbook=original.playbook,
-                playbook_version=display_revision_label(original.playbook),
+                playbook_version=recorded_label,
                 params=original.params,
                 timeout=original.timeout,
                 total_count=len(target_list),

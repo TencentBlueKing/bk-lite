@@ -1,3 +1,4 @@
+import '@ant-design/v5-patch-for-react-19';
 import { cleanup, render, screen } from '@testing-library/react';
 import { Form } from 'antd';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -127,4 +128,53 @@ describe('ComposedLineBarFields', () => {
     expect(screen.getByText('折线')).toBeTruthy();
     expect(screen.getByDisplayValue('https://example.com/b')).toBeTruthy();
   });
+});
+
+it('组合图两个数据源的同名筛选项可分别关闭联动，缺参时拦截刷新', async () => {
+  const user = (await import('@testing-library/user-event')).default.setup();
+  const ensureDataSource = vi.fn(async () => dataSource);
+  const t = (key: string, fallback?: string, values?: { label: string }) =>
+    fallback?.replace('{label}', values?.label ?? '') ?? translate(key);
+  const onFilterChange = vi.fn();
+  const linkedSources = [dataSource, otherSource].map((source) => ({
+    ...source,
+    params: [{ ...dataSource.params[0], filterType: 'filter' as const, required: true }],
+  }));
+  const definition = { id: 'org__string', key: 'org', name: '组织', type: 'string' as const, enabled: true, order: 0 };
+  render(
+    <IntlProvider locale="zh" messages={{}}>
+      <Form initialValues={{ sources }}>
+        {([0, 1] as const).map((slot) => (
+          <ComposedLineBarFields
+            key={slot}
+            t={t}
+            slot={slot}
+            dataSources={linkedSources}
+            filterDefinitions={[definition]}
+            onFilterChange={onFilterChange}
+            globalFilterValues={{ [definition.id]: 'global' }}
+            ensureDataSource={ensureDataSource}
+            onPickDataSource={() => undefined}
+          />
+        ))}
+      </Form>
+    </IntlProvider>,
+  );
+  const [first, second] = await screen.findAllByDisplayValue('global');
+  const [toggle] = screen.getAllByRole('switch', { name: /组织/ });
+  expect(screen.queryByText('paramInput.editButton')).toBeNull();
+  await user.click(toggle);
+  expect(onFilterChange).toHaveBeenCalled();
+  expect(screen.getAllByText('paramInput.editButton')).toHaveLength(1);
+  expect(first.hasAttribute('disabled')).toBe(false);
+  expect(second.hasAttribute('disabled')).toBe(true);
+  await user.clear(first);
+  const [refresh] = screen.getAllByText('dashboard.refreshFields');
+  await user.click(refresh);
+  expect(ensureDataSource).not.toHaveBeenCalled();
+  expect(await screen.findByText(/请补充必填参数.*组织/)).toBeTruthy();
+  await user.type(first, 'local');
+  await user.click(refresh);
+  expect(ensureDataSource).toHaveBeenCalledWith(11);
+  expect(screen.getByDisplayValue('global')).toBe(second);
 });

@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { gmFetch } from "@/utils/gmTransport";
-import { toSafeRelativeCallbackUrl } from "@/utils/authRedirect";
+import { replaceSigninProviderParam, toSafeRelativeCallbackUrl } from "@/utils/authRedirect";
 import { createLoginAuthRequestGuard } from "./loginAuthRequestGuard";
 import {
   resolveBindingsLoadState,
@@ -34,6 +34,8 @@ interface UseLoginAuthValidationOptions {
   enabled: boolean;
   callbackUrl: string;
   legacyThirdLoginCode?: string;
+  preferredProviderKey?: string | null;
+  followUrlProvider?: boolean;
   onOtpRequired: (loginResult: LoginAuthLoginResult) => void;
   messages: LoginAuthValidationMessages;
   onSessionSync: (loginResult: LoginAuthLoginResult) => Promise<boolean>;
@@ -57,6 +59,8 @@ export function useLoginAuthValidation({
   enabled,
   callbackUrl,
   legacyThirdLoginCode,
+  preferredProviderKey,
+  followUrlProvider = false,
   messages,
   onOtpRequired,
   onSessionSync,
@@ -66,14 +70,31 @@ export function useLoginAuthValidation({
   const [isLoadingBindings, setIsLoadingBindings] = useState(false);
   const [viewState, setViewState] = useState<LoginAuthValidationViewState>("idle");
   const [errorMessage, setErrorMessage] = useState("");
-  const [selectedBindingId, setSelectedBindingId] = useState<number | null>(null);
+  const [urlProvider, setUrlProvider] = useState<string | null>(preferredProviderKey ?? null);
+  const [manualBindingId, setManualBindingId] = useState<number | null>(null);
   const [activeBindingId, setActiveBindingId] = useState<number | null>(null);
   const [activeBindingName, setActiveBindingName] = useState("");
   const [activeRequest, setActiveRequest] = useState<ActiveRequestMeta | null>(null);
   const pollingTimerRef = useRef<number | null>(null);
   const pollingInFlightRef = useRef(false);
   const [requestGuard] = useState(createLoginAuthRequestGuard);
+  const selectedBindingId = followUrlProvider
+    ? resolveInitialBindingId(bindings, urlProvider)
+    : (manualBindingId ?? resolveInitialBindingId(bindings));
   const selectedBinding = resolveSelectedBinding(bindings, selectedBindingId);
+
+  useEffect(() => {
+    if (!followUrlProvider) {
+      return;
+    }
+
+    const syncFromUrl = () => {
+      setUrlProvider(new URLSearchParams(window.location.search).get('provider'));
+    };
+
+    window.addEventListener('popstate', syncFromUrl);
+    return () => window.removeEventListener('popstate', syncFromUrl);
+  }, [followUrlProvider]);
 
   const stopPolling = () => {
     if (pollingTimerRef.current !== null) {
@@ -121,19 +142,12 @@ export function useLoginAuthValidation({
       const nextBindings = responseData.data as LoginAuthBindingItem[];
       setBindings(nextBindings);
       setBindingsLoadState(resolveBindingsLoadState(nextBindings, false));
-      setSelectedBindingId((current) => {
-        if (current && nextBindings.some((binding) => binding.id === current)) {
-          return current;
-        }
-
-        return resolveInitialBindingId(nextBindings);
-      });
     } catch (error) {
       console.error("Failed to fetch login auth bindings:", error);
       setBindings([]);
       setBindingsLoadState("bindings-error");
       setErrorMessage(messages.loadMethodsFailed);
-      setSelectedBindingId(null);
+      setManualBindingId(null);
     } finally {
       setIsLoadingBindings(false);
     }
@@ -264,7 +278,18 @@ export function useLoginAuthValidation({
       return;
     }
 
-    setSelectedBindingId(bindingId);
+    const binding = bindings.find((item) => item.id === bindingId);
+    if (!binding) {
+      return;
+    }
+
+    if (followUrlProvider) {
+      const nextSearch = replaceSigninProviderParam(window.location.search, binding.provider_key);
+      window.history.replaceState(window.history.state, '', `${window.location.pathname}${nextSearch}${window.location.hash}`);
+      setUrlProvider(binding.provider_key);
+    } else {
+      setManualBindingId(binding.id);
+    }
     setErrorMessage("");
   };
 
@@ -273,7 +298,13 @@ export function useLoginAuthValidation({
     requestGuard.invalidate();
     const generation = requestGuard.begin();
     setErrorMessage("");
-    setSelectedBindingId(binding.id);
+    if (followUrlProvider) {
+      const nextSearch = replaceSigninProviderParam(window.location.search, binding.provider_key);
+      window.history.replaceState(window.history.state, '', `${window.location.pathname}${nextSearch}${window.location.hash}`);
+      setUrlProvider(binding.provider_key);
+    } else {
+      setManualBindingId(binding.id);
+    }
     setActiveBindingId(binding.id);
     setActiveBindingName(binding.name);
     setViewState("starting");

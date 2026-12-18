@@ -62,17 +62,46 @@
   --bk-webchat-dock-width: 0px;
 }
 
-/* 表格文字层级只作用于表。浅色按指定色值，暗色按同一层级用白色透明度。 */
+/* 表格专用配色，避免改变菜单、弹窗等组件的交互状态。 */
 :root {
+  --table-header-bg: #F7F8F9;
+  --table-header-text: #64748B;
+  --table-sort-icon: #C4C7CC;
+  --table-header-split: #E8ECF1;
+  --table-row-border: #EFF2F6;
+  --table-row-hover: #F8FAFD;
+  --table-row-selected: #EDF4FF;
+  --table-row-selected-hover: #E5EFFF;
   --table-text: #344054;
   --table-text-secondary: #667085;
   --table-text-placeholder: #98a2b3;
+  --table-action-bar-border: #DDE2E9;
+  /* 批量条用实色炭黑，避免中灰叠在白表格上发灰发白。阴影只托住底边。 */
+  --table-selection-bg: #2C3340;
+  --table-selection-fg: #FFFFFF;
+  --table-selection-muted: #C8CDD4;
+  --table-selection-line: rgba(255, 255, 255, 0.18);
+  --table-selection-hover: rgba(255, 255, 255, 0.1);
+  --table-selection-danger: #FF7B72;
+  --table-selection-danger-hover: rgba(255, 123, 114, 0.16);
+  --table-selection-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
 }
 
 html.dark {
+  --table-header-bg: var(--color-fill-1);
+  --table-header-text: rgba(255, 255, 255, 0.5);
+  --table-header-split: var(--color-border);
+  --table-sort-icon: var(--color-text-3);
+  --table-row-border: var(--color-border-1);
+  --table-row-hover: var(--color-modal-header-color);
+  --table-row-selected: var(--color-primary-bg-active);
+  --table-row-selected-hover: color-mix(in srgb, var(--color-primary-bg-active) 90%, var(--color-primary));
   --table-text: rgba(255, 255, 255, 0.88);
   --table-text-secondary: rgba(255, 255, 255, 0.55);
   --table-text-placeholder: rgba(255, 255, 255, 0.38);
+  --table-action-bar-border: var(--color-border);
+  --table-selection-bg: #3A4250;
+  --table-selection-shadow: 0 2px 6px rgba(0, 0, 0, 0.5);
 }
 
 /* 行框 20px。small 字号 13px，middle、large 14px。行高按 24px 控件锁定，按钮不再把行撑高。 */
@@ -99,6 +128,7 @@ html.dark {
 /* :where 把优先级压到 0，仍用 !important 压过 Ant Design 的单元格内边距。
    页面上的 !py-* 特异性更高，嵌套表和弹窗表可以保持自己的行距。 */
 :where(.ant-table-wrapper .ant-table-thead > tr > th) {
+  font-size: 13px !important;
   font-weight: 500 !important;
   /* large：上下 10 + 行框 20 + 底边 1 = 41。 */
   height: 41px;
@@ -139,10 +169,36 @@ html.dark {
   line-height: 20px;
 }
 
-/* 排序箭头不继承 20px 行框，否则两个箭头各占一行，对不齐文字。 */
-.ant-table-wrapper .ant-table-column-sorter,
-.ant-table-wrapper .ant-table-column-sorter-up,
-.ant-table-wrapper .ant-table-column-sorter-down {
+/* 标题和箭头整体跟随列对齐方式，仅标题在窄列中省略。排序事件仍由 th 处理。 */
+.ant-table-wrapper .ant-table-thead .ant-table-column-sorters {
+  display: inline-flex;
+  max-width: 100%;
+  min-width: 0;
+  vertical-align: top;
+  justify-content: flex-start;
+}
+
+.ant-table-wrapper .ant-table-column-sorters > .ant-table-column-title {
+  flex: 0 1 auto;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.ant-table-wrapper .ant-table-column-sorters > .ant-table-column-sorter {
+  flex: none;
+  margin-inline-start: 6px;
+  color: var(--table-sort-icon);
+  line-height: 1;
+}
+
+.ant-table-wrapper .ant-table-column-sorters:hover > .ant-table-column-sorter {
+  color: var(--table-header-text);
+}
+
+.ant-table-wrapper .ant-table-column-sorter .ant-table-column-sorter-up,
+.ant-table-wrapper .ant-table-column-sorter .ant-table-column-sorter-down {
+  font-size: 10px;
   line-height: 1;
 }
 

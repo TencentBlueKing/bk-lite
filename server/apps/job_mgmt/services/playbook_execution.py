@@ -7,6 +7,7 @@ from django.utils import timezone
 from apps.core.logger import job_logger as logger
 from apps.job_mgmt.constants import CredentialSource, ExecutionStatus
 from apps.job_mgmt.services.execution_base_service import ExecutionTaskBaseService, call_target_executor
+from apps.job_mgmt.services.template_revision import resolve_playbook_archive
 from apps.job_mgmt.utils.playbook_archive import enforce_archive_limits
 from apps.node_mgmt.utils.s3 import delete_s3_file, upload_file_to_s3
 from apps.rpc.ansible import AnsibleExecutor
@@ -82,6 +83,9 @@ class PlaybookExecution(ExecutionTaskBaseService):
         """
         task_name = "execute_playbook_via_ansible"
         playbook = execution.playbook
+        package = resolve_playbook_archive(playbook, execution.playbook_version, not_after=execution.created_at)
+        if package is None:
+            raise ValueError("执行时的 Playbook 版本快照不存在")
         nats_file_key = None
 
         # 获取目标 Target 对象
@@ -103,14 +107,15 @@ class PlaybookExecution(ExecutionTaskBaseService):
         callback_config = build_ansible_callback_config(execution, f"{NATS_NAMESPACE}.ansible_task_callback")
 
         # 构建 extra_vars（从 execution.params 和 playbook.params 还原）
-        extra_vars = cls._build_extra_vars(execution.params, playbook.params)
+        extra_vars = cls._build_extra_vars(execution.params, package.params)
 
         # 将 Playbook ZIP 从 MinIO 中转到 NATS JetStream Object Store
         # ansible-executor 只能从 NATS OS 下载文件，而 Playbook 存储在 MinIO 中
         files = []
-        if playbook.file:
-            nats_file_key = f"job-playbooks/{execution.id}/{playbook.file_name}"
-            logger.info(f"[{task_name}] 中转 Playbook ZIP: MinIO({playbook.bucket_name}/{playbook.file_key}) -> NATS OS({nats_file_key})")
+        archive = package.file
+        if archive:
+            archive_name = archive.name.split("/")[-1]
+            nats_file_key = f"job-playbooks/{execution.id}/{archive_name}"
             try:
                 # 先固定资源边界并预留超时清理，再执行外部上传。这样 worker 在上传后
                 # 任一点硬退出，Beat 都能按持久化意图完成幂等清理。
@@ -119,7 +124,7 @@ class PlaybookExecution(ExecutionTaskBaseService):
                 from apps.job_mgmt.services.completion_outbox_service import reserve_playbook_cleanup
 
                 reserve_playbook_cleanup(execution, nats_file_key)
-                minio_file = playbook.file
+                minio_file = archive
                 minio_file.open("rb")
                 archive_info = enforce_archive_limits(minio_file)
                 logger.info(f"[{task_name}] 从 MinIO 校验成功: size={archive_info.raw_size} bytes")
@@ -133,7 +138,7 @@ class PlaybookExecution(ExecutionTaskBaseService):
 
             files.append(
                 {
-                    "name": playbook.file_name,
+                    "name": archive_name,
                     "file_key": nats_file_key,
                     "bucket_name": NATS_NAMESPACE,
                 }
