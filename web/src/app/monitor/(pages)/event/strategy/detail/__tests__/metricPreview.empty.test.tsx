@@ -108,7 +108,7 @@ beforeEach(() => {
 });
 
 describe('策略组指标预览', () => {
-  it('用这条规则的汇聚和分组预览，默认第一台实例，没有点时写暂无数据', async () => {
+  it('用这条规则的汇聚和分组预览，默认第一台实例，没有点时用共享空态', async () => {
     const user = userEvent.setup();
     renderPreview();
 
@@ -123,7 +123,9 @@ describe('策略组指标预览', () => {
     expect(firstPayload.group_algorithm).toBe('avg');
     expect(firstPayload.group_by).toEqual(['instance_id', 'agent_id']);
     expect(firstPayload.preview.instance_id).toBe('web-1');
-    expect(await screen.findByText('暂无数据')).toBeTruthy();
+    await waitFor(() => {
+      expect(document.querySelector('.ant-empty')).toBeTruthy();
+    });
     expect(screen.queryByTestId('line-chart')).toBeNull();
 
     await user.click(screen.getByText('第一台'));

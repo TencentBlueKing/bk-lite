@@ -2,6 +2,7 @@
 import React, { useState, useEffect, useRef, useMemo, RefObject } from 'react';
 import { Select, Spin, Alert, Tabs } from 'antd';
 import { useTranslation } from '@/utils/i18n';
+import ChartEmptyState from '@/components/chart-empty-state';
 import useMonitorApi from '@/app/monitor/api';
 import useEventApi from '@/app/monitor/api/event';
 import LineChart from '@/app/monitor/components/charts/lineChart';
@@ -711,9 +712,7 @@ const MetricPreview: React.FC<MetricPreviewProps> = ({
           ) : loading ? (
             <div className="h-full" />
           ) : (
-            <div className="flex h-full items-center justify-center text-[12px] text-[var(--color-text-3)]">
-              暂无数据
-            </div>
+            <ChartEmptyState compact />
           )}
         </div>
       </Spin>

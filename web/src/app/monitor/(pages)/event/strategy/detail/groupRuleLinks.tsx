@@ -1,21 +1,19 @@
 import React from 'react';
+import { useTranslation } from '@/utils/i18n';
 import { STRATEGY_HINT_TEXT_CLASS } from './alertDurationFields';
-
-export const GROUP_RULE_UNSAVED_MESSAGE =
-  '这条规则还有未保存的修改，离开后不会保存。';
 
 export type GroupRuleFocus = 'schedule' | 'notice' | 'members';
 
 export const confirmLeaveGroupRule = (
   dirty: boolean,
   leave: () => void,
-  confirm: (message: string, onOk: () => void) => void
+  confirm: (onOk: () => void) => void
 ) => {
   if (!dirty) {
     leave();
     return;
   }
-  confirm(GROUP_RULE_UNSAVED_MESSAGE, leave);
+  confirm(leave);
 };
 
 export const buildPolicyGroupFocusUrl = ({
@@ -71,9 +69,14 @@ export const GroupRuleTextLink = ({
   </button>
 );
 
-export const GroupRuleNoticeHint = ({ onEdit }: { onEdit: () => void }) => (
-  <div className={`mb-6 ${STRATEGY_HINT_TEXT_CLASS}`}>
-    <span>通知和处理人在策略组上设置，保存这条规则不会改它们。</span>
-    <GroupRuleTextLink onClick={onEdit}>去策略组修改</GroupRuleTextLink>
-  </div>
-);
+export const GroupRuleNoticeHint = ({ onEdit }: { onEdit: () => void }) => {
+  const { t } = useTranslation();
+  return (
+    <div className={`mb-6 ${STRATEGY_HINT_TEXT_CLASS}`}>
+      <span>{t('monitor.events.groupRuleNoticeTip')}</span>
+      <GroupRuleTextLink onClick={onEdit}>
+        {t('monitor.events.groupRuleEditInGroup')}
+      </GroupRuleTextLink>
+    </div>
+  );
+};

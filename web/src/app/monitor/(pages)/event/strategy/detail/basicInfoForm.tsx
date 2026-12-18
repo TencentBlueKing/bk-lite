@@ -206,11 +206,13 @@ const BasicInfoForm = forwardRef<BasicInfoFormRef, BasicInfoFormProps>(
                   </div>
                   <div className={`mt-[10px] ${STRATEGY_HINT_TEXT_CLASS}`}>
                     <span>
-                      {groupLocked ? '实例范围由策略组的成员决定。' : t('monitor.events.setAssets')}
+                      {groupLocked
+                        ? t('monitor.events.groupRuleAssetsTip')
+                        : t('monitor.events.setAssets')}
                     </span>
                     {groupLocked && onEditGroupMembers ? (
                       <GroupRuleTextLink onClick={onEditGroupMembers}>
-                        去管理成员
+                        {t('monitor.events.groupRuleManageMembers')}
                       </GroupRuleTextLink>
                     ) : null}
                   </div>
@@ -231,12 +233,12 @@ const BasicInfoForm = forwardRef<BasicInfoFormRef, BasicInfoFormProps>(
             <div className={STRATEGY_HINT_TEXT_CLASS}>
               <span>
                 {groupLocked
-                  ? '检测频率在策略组上设置，这里保持原值。'
+                  ? t('monitor.events.groupRuleScheduleTip')
                   : t('monitor.events.scheduleTip')}
               </span>
               {groupLocked && onEditGroupSchedule ? (
                 <GroupRuleTextLink onClick={onEditGroupSchedule}>
-                  去策略组修改
+                  {t('monitor.events.groupRuleEditInGroup')}
                 </GroupRuleTextLink>
               ) : null}
             </div>

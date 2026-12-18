@@ -1651,11 +1651,11 @@ const StrategyOperation = () => {
           })
         );
       },
-      (content, onOk) => {
+      (onOk) => {
         Modal.confirm({
-          content,
-          okText: '离开',
-          cancelText: '取消',
+          content: t('monitor.events.groupRuleUnsaved'),
+          okText: t('monitor.events.groupRuleLeave'),
+          cancelText: t('common.cancel'),
           onOk
         });
       }
@@ -2428,7 +2428,9 @@ const StrategyOperation = () => {
                 }
                 metricsLoading={metricsLoading}
                 emptyScopeMessage={
-                  isGroupRule ? '策略组还没有实例，无法预览' : undefined
+                  isGroupRule
+                    ? t('monitor.events.groupRuleNoInstances')
+                    : undefined
                 }
               />
             </div>

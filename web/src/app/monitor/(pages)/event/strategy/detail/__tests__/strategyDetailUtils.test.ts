@@ -1,11 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import { MetricItem } from '@/app/monitor/types';
+import zh from '@/app/monitor/locales/zh.json';
 import {
   buildMetricExpressionPreviewPayload,
   createMetricRow,
 } from '../formulaExpressionUtils';
 import {
-  GROUP_RULE_UNSAVED_MESSAGE,
   buildPolicyGroupFocusUrl,
   confirmLeaveGroupRule,
   readPolicyGroupFocus,
@@ -75,8 +75,8 @@ describe('组内规则离开确认和焦点地址', () => {
     leave.mockClear();
     confirmLeaveGroupRule(true, leave, confirm);
     expect(leave).not.toHaveBeenCalled();
-    expect(confirm).toHaveBeenCalledWith(GROUP_RULE_UNSAVED_MESSAGE, leave);
-    expect(GROUP_RULE_UNSAVED_MESSAGE).toBe(
+    expect(confirm).toHaveBeenCalledWith(leave);
+    expect(zh.monitor.events.groupRuleUnsaved).toBe(
       '这条规则还有未保存的修改，离开后不会保存。'
     );
   });
