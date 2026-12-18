@@ -5,7 +5,10 @@ import type { ChartData } from '@/app/monitor/types';
 import { HorizontalBarPanel, TitleWithGuide } from '../../../shared/widgets';
 import { mergeChartSeries } from '../../../shared/utils/chart-data';
 import { ProFocusCard, proChromeClass } from '../../host/layered/focus-card';
-import { ALERT_KPI_HINT_LINES, ProInfoHint } from '../../host/layered/alert-event-hint';
+import { ProInfoHint } from '../../host/layered/alert-event-hint';
+import { ProCardStatus } from '../../host/layered/pro-card-status';
+import { ProTrendFrame } from '../../host/layered/pro-trend-frame';
+export { proChartSpan as spanClass } from '../../host/layered/pro-chart-span';
 import { ThinTimeSeries } from '../../host/layered/pro-chrome';
 import esStyles from '../index.module.scss';
 import { ES_LINE_COLORS } from './palette';
@@ -74,128 +77,6 @@ export function EsHintIcon({ title, body, kind }: { title: string; body: string;
   );
 }
 
-function CardState({
-  status,
-  emptyText,
-  onRetry
-}: {
-  status: EsKpi['status'];
-  emptyText?: string;
-  onRetry?: () => void;
-}) {
-  if (status === 'loading') {
-    return <div className="flex flex-1 items-center justify-center text-[13px] text-[var(--color-text-3)]">加载中</div>;
-  }
-  if (status === 'error') {
-    return (
-      <div className="flex flex-1 items-center justify-center gap-2 text-[13px] text-[var(--color-text-3)]">
-        <span>加载失败</span>
-        {onRetry ? (
-          <button type="button" className="text-[var(--color-primary)]" onClick={onRetry}>重试</button>
-        ) : null}
-      </div>
-    );
-  }
-  if (status === 'empty') {
-    return (
-      <div className="flex flex-1 items-center justify-center px-2 text-center text-[13px] text-[var(--color-text-3)]">
-        {emptyText || '暂无数据'}
-      </div>
-    );
-  }
-  return null;
-}
-
-export function KpiCard({
-  card,
-  onOpenAlerts,
-  onRetry,
-  split = false
-}: {
-  card: EsKpi;
-  onOpenAlerts: () => void;
-  onRetry: () => void;
-  /** 最忙节点：节点名在左，数字在右。 */
-  split?: boolean;
-}) {
-  const body = (
-    <>
-      <div className={split
-        ? 'flex min-w-0 items-center gap-1 text-[12px] font-normal leading-4 text-[var(--color-text-3)]'
-        : `${proChromeClass.kpiLabel} inline-flex max-w-full items-center gap-1 !overflow-visible`}>
-        <span className="min-w-0 truncate">{card.title}</span>
-        {card.id === 'alerts' ? (
-          <ProInfoHint kind="alert" lines={ALERT_KPI_HINT_LINES} />
-        ) : (
-          <EsHintIcon title={card.hint.title} body={card.hint.body} kind={`es-${card.id}`} />
-        )}
-      </div>
-      <CardState status={card.status} emptyText={card.emptyText} onRetry={onRetry} />
-      {card.status === 'value' ? (
-        split ? (
-          <div className="mt-1 flex w-full min-w-0 items-baseline justify-between gap-3">
-            <span className="min-w-0 truncate text-[13px] font-medium leading-5 text-[var(--color-text-1)]" data-es-kpi-note="">
-              {card.note || '—'}
-            </span>
-            <span className="inline-flex shrink-0 items-baseline gap-1">
-              <span
-                className={`${proChromeClass.kpiValue} !mt-0`}
-                style={card.tone ? { color: TONE_COLOR[card.tone] } : undefined}
-                data-es-kpi-value={card.value}
-              >
-                {card.value}
-              </span>
-              {card.unit ? (
-                <span className={proChromeClass.kpiAside} data-es-kpi-unit={card.unit}>{card.unit}</span>
-              ) : null}
-            </span>
-          </div>
-        ) : (
-          <>
-            <div className={card.unit ? proChromeClass.kpiValueRow : undefined}>
-              <div
-                className={proChromeClass.kpiValue}
-                style={card.tone ? { color: TONE_COLOR[card.tone] } : undefined}
-                data-es-kpi-value={card.value}
-              >
-                {card.value}
-              </div>
-              {card.unit ? (
-                <div className={proChromeClass.kpiAside} data-es-kpi-unit={card.unit}>{card.unit}</div>
-              ) : null}
-            </div>
-            {card.note ? (
-              <div className="truncate text-[13px] font-medium leading-5 text-[var(--color-text-1)]" data-es-kpi-note="">{card.note}</div>
-            ) : null}
-          </>
-        )
-      ) : null}
-    </>
-  );
-  if (card.opensAlerts) {
-    return (
-      <button
-        type="button"
-        className={proChromeClass.kpiCard}
-        data-es-card={card.id}
-        data-es-card-state={card.status}
-        onClick={onOpenAlerts}
-      >
-        {body}
-      </button>
-    );
-  }
-  return (
-    <section
-      className={proChromeClass.kpiCard}
-      data-es-card={card.id}
-      data-es-card-state={card.status}
-    >
-      {body}
-    </section>
-  );
-}
-
 export function FocusCard({
   card,
   onOpen,
@@ -213,7 +94,7 @@ export function FocusCard({
         data-es-card={card.id}
         data-es-card-state={card.status}
       >
-        <div className="flex min-w-0 items-center gap-1 text-[12px] leading-4 text-[var(--color-text-3)]">
+        <div className={proChromeClass.quietTitle}>
           <span className="truncate">{card.title}</span>
           <EsHintIcon title={card.hint.title} body={card.hint.body} kind={`es-${card.id}`} />
         </div>
@@ -264,7 +145,7 @@ export function FocusCard({
             </button>
           </>
         ) : (
-          <CardState status={card.status} emptyText={card.emptyText} onRetry={onRetry} />
+          <ProCardStatus status={card.status} emptyText={card.emptyText} onRetry={onRetry} />
         )}
       </div>
       <div className={proChromeClass.focusChart}>
@@ -328,7 +209,7 @@ export function RankCard({
         items={card.status === 'value' ? rankItems(card, colors) : []}
         isEmpty={card.status === 'empty' || (card.status === 'value' && card.rows.length === 0)}
         emptyDescription={card.emptyText || '暂无数据'}
-        placeholder={waiting ? <CardState status={card.status} onRetry={onRetry} /> : undefined}
+        placeholder={waiting ? <ProCardStatus status={card.status} onRetry={onRetry} /> : undefined}
       />
     </div>
   );
@@ -349,26 +230,67 @@ export function TrendFrame({
   fill?: boolean;
 }) {
   return (
-    <section
-      className={`flex min-w-0 flex-col overflow-hidden rounded-xl border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-2 ${fill ? 'h-full w-full' : ''}`}
+    <ProTrendFrame
+      title={card.title}
+      titleClassName={esStyles.cardTitle}
+      hint={<EsHintIcon title={card.hint.title} body={card.hint.body} kind={`es-${card.id}`} />}
+      extra={extra}
+      fill={fill}
+      status={card.status}
+      emptyText={card.emptyText}
+      onRetry={onRetry}
+      overlay={card.zeroOverlay}
       data-es-card={card.id}
       data-es-card-state={card.status}
     >
-      <div className="flex h-5 min-w-0 items-center gap-2">
-        <span className={`truncate ${esStyles.cardTitle}`}>{card.title}</span>
-        <EsHintIcon title={card.hint.title} body={card.hint.body} kind={`es-${card.id}`} />
-        {extra}
+      {children}
+    </ProTrendFrame>
+  );
+}
+
+/** 最忙节点：左侧读数，右侧只画这个节点的折线。节点名在折线维度里，不再另起一行。 */
+export function BusiestNodeCard({ card, trend }: { card: EsKpi; trend?: EsTrend }) {
+  const line = card.spark;
+  const series = line ? [line] : [];
+  const colorIndex = line && trend ? Math.max(0, trend.series.findIndex((item) => item.id === line.id)) : 0;
+  const chart = chartOf(series, line ? new Map([[line.id, seriesColor(colorIndex)]]) : undefined);
+  const unit = card.sparkUnit ?? trend?.metricUnit;
+  const tone = card.tone ? TONE_COLOR[card.tone] : undefined;
+  return (
+    <ProFocusCard className="min-h-[132px]" data-es-card={card.id} data-es-card-state={card.status}>
+      <div className={`${proChromeClass.shortcutCopy} !w-auto !max-w-none shrink-0`}>
+        <div className={`${proChromeClass.quietTitle} !min-w-max`}>
+          <span className="whitespace-nowrap">{card.title}</span>
+          <EsHintIcon title={card.hint.title} body={card.hint.body} kind={`es-${card.id}`} />
+        </div>
+        {card.status === 'value' ? (
+          <span className="inline-flex items-baseline gap-1">
+            <span className={`${proChromeClass.shortcutValue} !mt-0`} style={tone ? { color: tone } : undefined}>
+              {card.value}
+            </span>
+            {card.unit ? <span className="text-[12px] font-normal text-[var(--color-text-3)]">{card.unit}</span> : null}
+          </span>
+        ) : (
+          <ProCardStatus status={card.status} emptyText={card.emptyText} />
+        )}
       </div>
-      <div className={fill ? 'relative mt-1 min-h-[156px] flex-1' : 'relative mt-1'}>
-        <CardState status={card.status} emptyText={card.emptyText} onRetry={onRetry} />
-        {children}
-        {card.status === 'value' && card.zeroOverlay ? (
-          <div className="pointer-events-none absolute inset-0 flex items-center justify-center text-[13px] text-[var(--color-text-3)]">
-            {card.zeroOverlay}
-          </div>
+      <div className={proChromeClass.focusChart}>
+        {card.status === 'value' && line && unit ? (
+          <ThinTimeSeries
+            bare
+            hideLegend
+            numericAxis={unit === 'percent'}
+            className="min-w-0"
+            title=""
+            unit={unit}
+            valueBounds={card.sparkBounds ?? trend?.valueBounds}
+            pinAxisZero={unit !== 'percent'}
+            data={chart.data}
+            legends={chart.legends}
+          />
         ) : null}
       </div>
-    </section>
+    </ProFocusCard>
   );
 }
 
@@ -393,19 +315,4 @@ export function TrendCard({ card, onRetry }: { card: EsTrend; onRetry: () => voi
       ) : null}
     </TrendFrame>
   );
-}
-
-export function spanClass(kind: 'quarter' | 'third' | 'half' | 'full', width: number): string {
-  if (kind === 'half') {
-    if (width > 0 && width < 720) return 'col-span-12';
-    return 'col-span-6';
-  }
-  if (width > 0 && width < 1024) return 'col-span-12';
-  if (width > 0 && width < 1280) {
-    if (kind === 'quarter') return 'col-span-6';
-    return 'col-span-12';
-  }
-  if (kind === 'quarter') return 'col-span-3';
-  if (kind === 'third') return 'col-span-4';
-  return 'col-span-12';
 }

@@ -12,7 +12,8 @@ import { ES_ALERT_DRAWER_COPY, esAlertWindow, esOverviewAlertParams } from './es
 import { ProTimeWindowProvider } from '../../host/layered/pro-time-window';
 import layered from '../../host/layered/layered.module.scss';
 import type { EsTabId, EsView } from './assemble';
-import { EsHintIcon, FocusCard, KpiCard, spanClass, TrendCard } from './board';
+import { BusiestNodeCard, EsHintIcon, FocusCard, TrendCard } from './board';
+import { proChartSpan as spanClass } from '../../host/layered/pro-chrome';
 import { proChromeClass } from '../../host/layered/focus-card';
 import { ProSection } from '../../host/layered/section-title';
 import hostLayered from '../../host/layered/layered.module.scss';
@@ -184,14 +185,17 @@ export default function ElasticsearchCategoryLayout({
                 </div>
               </ProSection>
               <ProSection title="最忙节点">
-                <div
-                  className={hostLayered.kpiGrid}
-                  data-es-kpi-row="nodes"
-                  style={{ gridTemplateColumns: 'repeat(3, minmax(0, 1fr))' }}
-                >
-                  {view.kpis.slice(4).filter((card) => card.id !== 'heap').map((card) => (
-                    <KpiCard key={card.id} card={card} onOpenAlerts={openAlerts} onRetry={retry} split />
-                  ))}
+                <div className={`${proChromeClass.shortcutGrid} ${hostLayered.shortcutGrid3}`} data-es-kpi-row="nodes">
+                  {view.kpis.slice(4).filter((card) => card.id !== 'heap').map((card) => {
+                    const pairs = card.id === 'cpu' ? view.pairs.jvm : view.pairs.disk;
+                    return (
+                      <BusiestNodeCard
+                        key={card.id}
+                        card={card}
+                        trend={pairs.find((pair) => pair.id === card.id)?.trend}
+                      />
+                    );
+                  })}
                 </div>
               </ProSection>
               <ProSection title="重点关注">

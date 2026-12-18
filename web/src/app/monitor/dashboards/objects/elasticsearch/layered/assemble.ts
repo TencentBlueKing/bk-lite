@@ -60,6 +60,10 @@ export interface EsKpi {
   dot?: 'green' | 'yellow' | 'red';
   emptyText: string;
   opensAlerts?: boolean;
+  /** 最忙节点那张卡上的单节点折线。 */
+  spark?: EsSeries;
+  sparkUnit?: MetricUnit;
+  sparkBounds?: { min: number; max: number };
 }
 
 export interface EsFocusReading {
@@ -852,6 +856,21 @@ export const assembleElasticsearch = (bag: EsBag): EsView => {
   const diskTrend = trendOf('disk-nodes', '节点可用磁盘', ES_HINT.diskRank, 'diskNodes', 'bytes', 'linear', 'line', metricCapability(bag, 'disk'));
   const writeTrend = trendOf('write-nodes', '节点磁盘写入速率', ES_HINT.write, 'writeNodes', 'byteps', 'linear', 'line', metricCapability(bag, 'write'));
   const fdTrend = trendOf('fd-nodes', '打开文件描述符', ES_HINT.fdRank, 'fdNodes', 'counts', 'linear', 'line', metricCapability(bag, 'fd'), [], { integerAxis: true });
+  const pinSpark = (id: string, trend: EsTrend, pick: NodePoint | null) => {
+    const card = kpis.find((item) => item.id === id);
+    if (!card || card.status !== 'value' || !pick || trend.status !== 'value') return;
+    const short = namesOf([pick.label]).get(pick.label) || pick.label;
+    const line = trend.series.find((item) => (
+      item.id === pick.label || item.fullName === pick.label || item.label === short
+    ));
+    if (!line) return;
+    card.spark = line;
+    card.sparkUnit = trend.metricUnit;
+    card.sparkBounds = trend.valueBounds;
+  };
+  pinSpark('cpu', cpuTrend, cpuPick);
+  pinSpark('disk', diskTrend, diskPick);
+  pinSpark('fd', fdTrend, fdPick);
   const deletedTrend = trendOf('deleted-nodes', '未合并删除文档', ES_HINT.deletedRank, 'deletedNodes', 'counts', 'linear', 'line', metricCapability(bag, 'deleted'), [], { integerAxis: true });
   const writeQueueTrend = trendOf('write-queue-nodes', '写入', ES_HINT.queueTrend, 'writeQueueNodes', 'counts', 'step', 'line', metricCapability(bag, 'writeQueue'), [], { integerAxis: true });
   const searchQueueTrend = trendOf('search-queue-nodes', '搜索', ES_HINT.queueTrend, 'searchQueueNodes', 'counts', 'step', 'line', metricCapability(bag, 'searchQueue'), [], { integerAxis: true });
