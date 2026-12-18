@@ -82,6 +82,10 @@ const CustomTooltip: React.FC<CustomToolTipProps> = ({
       return null;
     }
 
+    const isTriggerPoint = payload.some(
+      (item) => item?.payload?.trigger === true
+    );
+
     return (
       <div
         className={customTooltipStyle.customTooltip}
@@ -102,6 +106,9 @@ const CustomTooltip: React.FC<CustomToolTipProps> = ({
             : {})
         }}
       >
+        {isTriggerPoint ? (
+          <p className="label font-[600]">{t('monitor.events.eventTriggered')}</p>
+        ) : null}
         <p className="label font-[600]">{`${convertToLocalizedTime(
           new Date(label * 1000) + ''
         )}`}</p>

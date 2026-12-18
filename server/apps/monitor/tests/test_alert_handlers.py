@@ -144,7 +144,7 @@ def test_alert_list_marks_group_policy(api_client, grant_all):
     policy = _policy(name="磁盘写入速率过高")
     plugin = MonitorPlugin.objects.create(name="alert-group-plugin", collector="Telegraf", collect_type="host")
     group = PolicyGroup.objects.create(organization=1, monitor_object=policy.monitor_object, name="Host默认告警")
-    PolicyGroupRule.objects.create(group=group, plugin=plugin, policy=policy, name="磁盘写入速率过高")
+    rule = PolicyGroupRule.objects.create(group=group, plugin=plugin, policy=policy, name="磁盘写入速率过高")
     MonitorAlert.objects.create(
         policy_id=policy.id,
         organizations=[1],
@@ -162,7 +162,11 @@ def test_alert_list_marks_group_policy(api_client, grant_all):
     assert resp.status_code == 200
     result = resp.json()["data"]["results"][0]
     assert result["policy"]["name"] == "磁盘写入速率过高"
-    assert result["policy"]["policy_group"] == {"id": group.id, "name": "Host默认告警"}
+    assert result["policy"]["policy_group"] == {
+        "id": group.id,
+        "name": "Host默认告警",
+        "rule_id": rule.id,
+    }
 
 
 def test_my_alert_filters_handlers_not_operator(api_client, grant_all):
@@ -259,9 +263,7 @@ def test_claim_empty_active_alert_then_second_claim_conflicts(api_client, grant_
     assert alert.status == "new"
 
 
-def test_assign_org_user_succeeds_and_rejects_outsiders(
-    api_client, grant_all, mocker, django_capture_on_commit_callbacks
-):
+def test_assign_org_user_succeeds_and_rejects_outsiders(api_client, grant_all, mocker, django_capture_on_commit_callbacks):
     Group.objects.get_or_create(id=1, defaults={"name": "Default Team", "parent_id": 0})
     notify = mocker.patch("apps.monitor.services.alert_lifecycle_notify.AlertLifecycleNotifier.notify_assigned")
     inside = _org_user()
@@ -392,9 +394,7 @@ def test_inactive_alert_cannot_claim_or_assign(api_client, grant_all):
         assert MonitorEvent.objects.filter(alert_id=alert.id).count() == 0
 
 
-def test_deleted_policy_allows_claim_and_skips_assign_notify(
-    api_client, grant_all, mocker, django_capture_on_commit_callbacks
-):
+def test_deleted_policy_allows_claim_and_skips_assign_notify(api_client, grant_all, mocker, django_capture_on_commit_callbacks):
     Group.objects.get_or_create(id=1, defaults={"name": "Default Team", "parent_id": 0})
     actor = _actor_user()
     notify = mocker.patch("apps.monitor.services.alert_lifecycle_notify.AlertLifecycleNotifier.notify_assigned")
@@ -422,9 +422,7 @@ def test_deleted_policy_allows_claim_and_skips_assign_notify(
     notify.assert_not_called()
 
 
-def test_claim_does_not_send_assign_notify(
-    api_client, grant_all, mocker, django_capture_on_commit_callbacks
-):
+def test_claim_does_not_send_assign_notify(api_client, grant_all, mocker, django_capture_on_commit_callbacks):
     Group.objects.get_or_create(id=1, defaults={"name": "Default Team", "parent_id": 0})
     _actor_user()
     notify = mocker.patch("apps.monitor.services.alert_lifecycle_notify.AlertLifecycleNotifier.notify_assigned")
@@ -479,9 +477,7 @@ def _alert_center_channel():
     )
 
 
-def test_assign_sends_notice_to_handlers_not_notice_users(
-    api_client, grant_all, mocker, django_capture_on_commit_callbacks
-):
+def test_assign_sends_notice_to_handlers_not_notice_users(api_client, grant_all, mocker, django_capture_on_commit_callbacks):
     Group.objects.get_or_create(id=1, defaults={"name": "Default Team", "parent_id": 0})
     channel = _person_channel()
     send = mocker.patch(
@@ -516,9 +512,7 @@ def test_assign_sends_notice_to_handlers_not_notice_users(
     assert any(entry.get("action") == "assigned" for entry in (alert.notice_logs or []))
 
 
-def test_assign_notice_skips_alert_center_and_nats(
-    api_client, grant_all, mocker, django_capture_on_commit_callbacks
-):
+def test_assign_notice_skips_alert_center_and_nats(api_client, grant_all, mocker, django_capture_on_commit_callbacks):
     Group.objects.get_or_create(id=1, defaults={"name": "Default Team", "parent_id": 0})
     email = _person_channel()
     nats = _alert_center_channel()
@@ -544,9 +538,7 @@ def test_assign_notice_skips_alert_center_and_nats(
     assert send.call_args.args[3] == [str(inside.id)]
 
 
-def test_assign_notice_off_does_not_send(
-    api_client, grant_all, mocker, django_capture_on_commit_callbacks
-):
+def test_assign_notice_off_does_not_send(api_client, grant_all, mocker, django_capture_on_commit_callbacks):
     Group.objects.get_or_create(id=1, defaults={"name": "Default Team", "parent_id": 0})
     send = mocker.patch(
         "apps.monitor.services.alert_lifecycle_notify.SystemMgmtUtils.send_msg_with_channel",
@@ -601,11 +593,7 @@ def test_assign_logs_lifecycle_template_without_handler_payload(grant_all, caplo
 
     assigned = assign_alert_service(alert, handlers=[inside.id], actor=actor)
 
-    records = [
-        record
-        for record in caplog.records
-        if record.msg == "event=alert_assigned alert_id=%s handler_count=%s"
-    ]
+    records = [record for record in caplog.records if record.msg == "event=alert_assigned alert_id=%s handler_count=%s"]
     assert assigned.handlers == [inside.id]
     assert len(records) == 1
     assert records[0].args == (alert.pk, 1)
@@ -632,9 +620,7 @@ def test_assign_notify_failed_omits_traceback_and_channel_payload(grant_all, cap
     AlertLifecycleNotifier(policy).notify_assigned([alert])
 
     records = [
-        record
-        for record in caplog.records
-        if record.msg == "event=assign_notify_failed action=%s channel_id=%s failed_stage=send error_type=%s"
+        record for record in caplog.records if record.msg == "event=assign_notify_failed action=%s channel_id=%s failed_stage=send error_type=%s"
     ]
     assert len(records) == 1
     assert records[0].args == ("assigned", channel.id, "RuntimeError")
@@ -644,9 +630,7 @@ def test_assign_notify_failed_omits_traceback_and_channel_payload(grant_all, cap
     assert "password" not in rendered.lower()
 
 
-def test_current_handler_can_reassign_to_multiple_people(
-    api_client, grant_all, mocker, django_capture_on_commit_callbacks
-):
+def test_current_handler_can_reassign_to_multiple_people(api_client, grant_all, mocker, django_capture_on_commit_callbacks):
     Group.objects.get_or_create(id=1, defaults={"name": "Default Team", "parent_id": 0})
     notify = mocker.patch("apps.monitor.services.alert_lifecycle_notify.AlertLifecycleNotifier.notify_assigned")
     actor = _actor_user()
@@ -748,11 +732,7 @@ def test_reassign_logs_lifecycle_template_without_handler_payload(grant_all, cap
 
     reassigned = reassign_alert_service(alert, handlers=[inside.id], actor=actor)
 
-    records = [
-        record
-        for record in caplog.records
-        if record.msg == "event=alert_reassigned alert_id=%s handler_count=%s"
-    ]
+    records = [record for record in caplog.records if record.msg == "event=alert_reassigned alert_id=%s handler_count=%s"]
     assert reassigned.handlers == [inside.id]
     assert len(records) == 1
     assert records[0].args == (alert.pk, 1)
@@ -762,9 +742,7 @@ def test_reassign_logs_lifecycle_template_without_handler_payload(grant_all, cap
     assert "handlers" not in rendered
 
 
-def test_reassign_sends_notice_to_new_handlers(
-    api_client, grant_all, mocker, django_capture_on_commit_callbacks
-):
+def test_reassign_sends_notice_to_new_handlers(api_client, grant_all, mocker, django_capture_on_commit_callbacks):
     Group.objects.get_or_create(id=1, defaults={"name": "Default Team", "parent_id": 0})
     channel = _person_channel()
     send = mocker.patch(

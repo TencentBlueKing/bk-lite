@@ -251,7 +251,7 @@ class MonitorAlertViewSet(
         _policy_ids = [alert["policy_id"] for alert in results if alert["policy_id"]]
         policies = list(MonitorPolicy.objects.filter(id__in=_policy_ids).prefetch_related("policyorganization_set"))
         policy_dict = {policy.id: policy for policy in policies}
-        group_by_policy = {rule.policy_id: rule.group for rule in PolicyGroupRule.objects.filter(policy_id__in=_policy_ids).select_related("group")}
+        rule_by_policy = {rule.policy_id: rule for rule in PolicyGroupRule.objects.filter(policy_id__in=_policy_ids).select_related("group")}
         policy_permission_map = self._build_policy_permission_map(request, policies)
         data_team_ids = self._get_data_scope(request).data_team_ids
 
@@ -278,8 +278,16 @@ class MonitorAlertViewSet(
                 else None
             )
             if alert["policy"] is not None:
-                group = group_by_policy.get(policy_id)
-                alert["policy"]["policy_group"] = {"id": group.id, "name": group.name} if group is not None else None
+                rule = rule_by_policy.get(policy_id)
+                alert["policy"]["policy_group"] = (
+                    {
+                        "id": rule.group.id,
+                        "name": rule.group.name,
+                        "rule_id": rule.id,
+                    }
+                    if rule is not None
+                    else None
+                )
 
         enrich_alerts_notice_users_display(results)
         enrich_alerts_handlers_display(results)

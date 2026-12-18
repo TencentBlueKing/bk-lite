@@ -42,7 +42,10 @@ import {
   buildAlertDetailMetricQuery,
   buildAlertSnapshotChartModel,
   decorateAlertSnapshotChartData,
+  listAlertConditionCatalogMetricIds,
   listAlertSnapshotSeriesRefs,
+  markAlertChartTriggers,
+  resolveAlertConditionChartUnit,
   resolveAlertDetailChartUnit,
   resolveAlertDetailMetric,
   type AlertConditionChart,
@@ -180,36 +183,76 @@ const AlertDetail = forwardRef<ModalRef, ModalConfig>(
             title: form.metric?.display_name || '--'
           }
         ];
-        const rendered = renderChart(
-          [{ values: snapshotChart.dataValues, metric: form.metric }],
-          config
+        const rendered = markAlertChartTriggers(
+          renderChart(
+            [{ values: snapshotChart.dataValues, metric: form.metric }],
+            config
+          ),
+          snapshotChart.triggerPoints
         );
         if (seriesRefs.length) {
           const queries = (form.policy?.query_condition?.queries || []) as Array<{
             ref?: string;
+            metric_id?: number | null;
             metric_name?: string;
+            metric_unit?: string | null;
             role?: string;
-            calculation_unit?: string;
-            threshold_unit?: string;
+            calculation_unit?: string | null;
+            threshold_unit?: string | null;
             threshold?: Array<{ level?: string; method?: string; value?: number | null }>;
           }>;
+          const catalogMetricIds = listAlertConditionCatalogMetricIds(queries);
+          const objectId = form.policy?.monitor_object;
+          let catalogUnits = new Map<number, string>();
+          if (
+            catalogMetricIds.length &&
+            objectId != null &&
+            objectId !== '' &&
+            objectId !== 'all'
+          ) {
+            try {
+              const { items } = await getMonitorMetrics({
+                monitor_object_id: objectId,
+                id_in: catalogMetricIds.join(','),
+                page_size: catalogMetricIds.length
+              });
+              catalogUnits = new Map(
+                (items || []).map((item: MetricItem) => [
+                  Number(item.id),
+                  String(item.unit || '')
+                ])
+              );
+            } catch {
+              catalogUnits = new Map();
+            }
+          }
           setConditionCharts(
             seriesRefs.map((ref) => {
               const query = queries.find((item) => item.ref === ref);
-              const model = buildAlertSnapshotChartModel(snapshots, { seriesRef: ref });
+              const model = buildAlertSnapshotChartModel(snapshots, {
+                seriesRef: ref,
+                ...(isNoDataAlert ? { alertType: 'no_data' } : {})
+              });
               const gate = query?.role === 'gate';
+              const catalogUnit =
+                query?.metric_id != null
+                  ? catalogUnits.get(Number(query.metric_id))
+                  : undefined;
               return {
                 ref,
                 label: query?.metric_name || ref,
-                unit: query?.calculation_unit || query?.threshold_unit || '',
+                unit: resolveAlertConditionChartUnit(query, catalogUnit),
                 threshold: (query?.threshold || []).map((item) => ({
                   level: item.level || (gate ? 'gate' : ''),
                   method: item.method || '>',
                   value: item.value ?? null,
                 })),
-                data: renderChart(
-                  [{ values: model.dataValues, metric: form.metric }],
-                  config
+                data: markAlertChartTriggers(
+                  renderChart(
+                    [{ values: model.dataValues, metric: form.metric }],
+                    config
+                  ),
+                  model.triggerPoints
                 ),
                 overlay: model.overlay,
               };
