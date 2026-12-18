@@ -922,6 +922,10 @@ class UserViewSet(ViewSetUtils):
                     user_rule_filter |= Q(username=user_info["username"], domain=user_info["domain"])
                 UserRule.objects.filter(user_rule_filter).delete()
 
+            from apps.console_mgmt.services.user_preference import delete_preferences_for_accounts
+
+            delete_preferences_for_accounts([(user_info["username"], user_info["domain"]) for user_info in user_info_list])
+
             users.delete()
 
             # 独立权限代际不会随 User 删除，必须与删除事务一并推进。

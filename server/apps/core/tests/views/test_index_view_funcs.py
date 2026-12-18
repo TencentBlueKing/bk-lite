@@ -302,6 +302,7 @@ class TestLogoutView:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.django_db
 class TestLoginInfoView:
     """login_info 用 @api_view(['GET']) 装饰，需经 DRF APIRequestFactory 调用并强制认证。"""
 
@@ -335,6 +336,7 @@ class TestLoginInfoView:
         assert data["data"]["user_id"] == 42
         assert data["data"]["username"] == "alice"
         assert data["data"]["is_superuser"] is True
+        assert data["data"]["active_group_id"] is None
 
     def test_returns_auditor_flag_without_superuser(self):
         user = MagicMock(
