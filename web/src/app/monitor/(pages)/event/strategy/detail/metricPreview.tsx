@@ -2,7 +2,6 @@
 import React, { useState, useEffect, useRef, useMemo, RefObject } from 'react';
 import { Select, Spin, Alert, Tabs } from 'antd';
 import { useTranslation } from '@/utils/i18n';
-import ChartEmptyState from '@/components/chart-empty-state';
 import useMonitorApi from '@/app/monitor/api';
 import useEventApi from '@/app/monitor/api/event';
 import LineChart from '@/app/monitor/components/charts/lineChart';
@@ -61,6 +60,8 @@ interface MetricPreviewProps {
   anchorRef?: RefObject<HTMLDivElement | null>;
   fixedGroupByList?: string[];
   onSelectedInstanceChange?: (instanceId: string) => void;
+  metricsLoading?: boolean;
+  emptyScopeMessage?: string;
 }
 
 const normalizePreviewWarnings = (warnings: unknown): string[] => {
@@ -111,7 +112,9 @@ const MetricPreview: React.FC<MetricPreviewProps> = ({
   scrollContainerRef,
   anchorRef,
   fixedGroupByList = [],
-  onSelectedInstanceChange
+  onSelectedInstanceChange,
+  metricsLoading = false,
+  emptyScopeMessage
 }) => {
   const { t } = useTranslation();
   const { getInstanceList } = useMonitorApi();
@@ -262,6 +265,14 @@ const MetricPreview: React.FC<MetricPreviewProps> = ({
       (item) => item.instance_id === selectedInstance
     );
     if (!selectedInst) return null;
+    const ruleGroupBy =
+      metricExpressionMode === 'metric' && metricRows[0]?.groupBy?.length
+        ? metricRows[0].groupBy
+        : groupBy;
+    const ruleGroupAlgorithm =
+      metricExpressionMode === 'metric' && metricRows[0]?.groupAlgorithm
+        ? metricRows[0].groupAlgorithm
+        : groupAlgorithm;
     return buildMetricExpressionPreviewPayload({
       monitorObjId,
       source,
@@ -274,8 +285,8 @@ const MetricPreview: React.FC<MetricPreviewProps> = ({
       period,
       periodUnit,
       algorithm,
-      groupAlgorithm,
-      groupBy,
+      groupAlgorithm: ruleGroupAlgorithm,
+      groupBy: ruleGroupBy,
       threshold,
       calculationUnit,
       thresholdUnit,
@@ -330,6 +341,11 @@ const MetricPreview: React.FC<MetricPreviewProps> = ({
   };
 
   const fetchData = async () => {
+    if (metricsLoading) {
+      setLoading(true);
+      setPreviewError('');
+      return;
+    }
     const spanIssue = compareSpanIssue({
       mode: compareMode,
       amount: compareOffsetHours,
@@ -508,7 +524,8 @@ const MetricPreview: React.FC<MetricPreviewProps> = ({
     metricRows,
     metricExpressionMode,
     resultName,
-    expression
+    expression,
+    metricsLoading
   ]);
 
   // 清理
@@ -522,6 +539,26 @@ const MetricPreview: React.FC<MetricPreviewProps> = ({
   const handleInstanceChange = (value: string) => {
     setSelectedInstance(value);
   };
+
+  const groupHasNoInstances =
+    Boolean(emptyScopeMessage) &&
+    source?.type === 'instance' &&
+    (!Array.isArray(source.values) || source.values.length === 0);
+  if (groupHasNoInstances) {
+    return (
+      <div
+        ref={previewRef}
+        className="w-full sticky h-fit self-start border border-[var(--color-border-2)] rounded-md p-4 bg-[var(--color-bg-1)] shadow-md"
+      >
+        <div className="mb-3 font-medium text-[14px]">
+          {t('monitor.events.metricPreview')}
+        </div>
+        <div className="flex h-[160px] items-center justify-center px-4 text-center text-[12px] text-[var(--color-text-3)]">
+          {emptyScopeMessage}
+        </div>
+      </div>
+    );
+  }
 
   // 如果不满足显示条件，返回 null
   if (
@@ -671,8 +708,12 @@ const MetricPreview: React.FC<MetricPreviewProps> = ({
               allowSelect={false}
               showDimensionFilter={true}
             />
+          ) : loading ? (
+            <div className="h-full" />
           ) : (
-            <ChartEmptyState compact />
+            <div className="flex h-full items-center justify-center text-[12px] text-[var(--color-text-3)]">
+              暂无数据
+            </div>
           )}
         </div>
       </Spin>

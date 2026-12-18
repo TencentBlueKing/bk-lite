@@ -1,6 +1,7 @@
 import {
   CascaderItem,
   GroupedUnitList,
+  IndexViewItem,
   MetricItem,
   SegmentedItem,
   UnitListItem
@@ -1751,6 +1752,68 @@ export const buildMetricSelectOption = (
     name: metric.name,
     value: metric.name
   };
+};
+
+export const mergeMetricsById = (
+  current: MetricItem[],
+  incoming: MetricItem[]
+): MetricItem[] => {
+  const map = new Map<string, MetricItem>();
+  (current || []).forEach((item) => {
+    if (item?.id == null) return;
+    map.set(String(item.id), item);
+  });
+  (incoming || []).forEach((item) => {
+    if (item?.id == null) return;
+    const key = String(item.id);
+    const previous = map.get(key);
+    map.set(key, previous ? { ...previous, ...item } : item);
+  });
+  return [...map.values()];
+};
+
+/** 打开已保存规则时，把这条指标挂进下拉。分组 id 对不上也不丢掉。 */
+export const buildMetricSelectGroups = (
+  groups: Array<Pick<IndexViewItem, 'id' | 'name' | 'display_name'>>,
+  metrics: MetricItem[]
+): IndexViewItem[] => {
+  const next: IndexViewItem[] = (groups || []).map((group) => ({
+    ...group,
+    id: Number(group.id),
+    display_name: group.display_name || group.name || '',
+    child: []
+  }));
+  const placed = new Set<string>();
+  (metrics || []).forEach((metric) => {
+    if (metric?.id == null || placed.has(String(metric.id))) return;
+    const groupId = Number(metric.metric_group);
+    let target = next.find((group) => Number(group.id) === groupId);
+    if (!target) {
+      target = {
+        id: Number.isFinite(groupId) ? groupId : -1,
+        name: '',
+        display_name: '',
+        child: []
+      };
+      next.push(target);
+    }
+    target.child = [...(target.child || []), metric];
+    placed.add(String(metric.id));
+  });
+  return next.filter((group) => (group.child || []).length > 0);
+};
+
+export const attachMetricsToSelectGroups = (
+  groups: IndexViewItem[],
+  incoming: MetricItem[]
+): IndexViewItem[] => {
+  const existing = (groups || []).flatMap((group) =>
+    Array.isArray(group.child) ? (group.child as MetricItem[]) : []
+  );
+  return buildMetricSelectGroups(
+    groups,
+    mergeMetricsById(existing, incoming)
+  );
 };
 
 const metricSelectSearchText = (value: unknown): string =>
