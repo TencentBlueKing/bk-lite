@@ -178,13 +178,7 @@ def get_user_rules_by_app(group_id, username, domain, app, module, child_module=
             target_data = find_child_module_data(module_data, child_module)
         else:
             target_data = module_data
-        # 处理规则数据
-        has_all_permission, instance_data = process_rule_data(target_data)
-
-        if has_all_permission:
-            return_data["team"].append(rule.group_rule.group_id)
-        else:
-            return_data["instance"].extend(instance_data)
+        _apply_processed_rule(return_data, rule.group_rule.group_id, target_data)
 
     return return_data
 
@@ -206,16 +200,45 @@ def find_child_module_data(module_data, target_child_module):
 
 
 def process_rule_data(rule_data):
-    """处理规则数据，返回是否为全部权限和具体实例数据"""
+    """Return (append_org_to_team, specific_rows).
+
+    An empty value is unstated and still appends the org. The no-instances
+    marker does not. An all-instances row appends the org and keeps sibling
+    rows. View-only all joins team as well: team has no permission field.
+    """
     if not rule_data:
         return True, []
-    if isinstance(rule_data, list):
-        rule_data = [item for item in rule_data if isinstance(item, dict) and item.get("id") not in ["-1", -1]]
-        ids = [item.get("id") for item in rule_data]
-        has_all_permission = 0 in ids or "0" in ids
-        return has_all_permission, rule_data if not has_all_permission else []
+    if not isinstance(rule_data, list):
+        return True, []
 
-    return True, []
+    all_row = None
+    specifics = []
+    saw_dict = False
+    for item in rule_data:
+        if not isinstance(item, dict):
+            continue
+        saw_dict = True
+        item_id = item.get("id")
+        if item_id in (-1, "-1"):
+            continue
+        if item_id in (0, "0"):
+            all_row = item
+            continue
+        specifics.append(item)
+
+    if not saw_dict:
+        return False, []
+    if all_row is None:
+        return False, specifics
+    return True, specifics
+
+
+def _apply_processed_rule(bucket, group_id, rule_data):
+    append_team, instance_rows = process_rule_data(rule_data)
+    if append_team and group_id not in bucket["team"]:
+        bucket["team"].append(group_id)
+    if instance_rows:
+        bucket["instance"].extend(instance_rows)
 
 
 def _accumulate_rule_result(result, key, rule_data, group_id, all_permission_team):
@@ -227,20 +250,10 @@ def _accumulate_rule_result(result, key, rule_data, group_id, all_permission_tea
     :param group_id: 组 ID
     :param all_permission_team: 全权限团队列表
     """
-    # 初始化结果键
     if key not in result:
         result[key] = {"instance": [], "team": all_permission_team[:]}
 
-    # 处理规则数据
-    has_all_permission, instance_data = process_rule_data(rule_data)
-
-    if has_all_permission:
-        # 如果有全部权限，添加组 ID 到团队列表
-        if group_id not in result[key]["team"]:
-            result[key]["team"].append(group_id)
-    else:
-        # 否则添加实例数据
-        result[key]["instance"].extend(instance_data)
+    _apply_processed_rule(result[key], group_id, rule_data)
 
 
 @nats_client.register

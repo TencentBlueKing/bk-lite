@@ -1,5 +1,3 @@
-import type { RadioChangeEvent } from 'antd';
-import type { CheckboxChangeEvent } from 'antd/es/checkbox';
 import type { DataNode as TreeDataNode } from 'antd/lib/tree';
 import type { ModuleItem } from '@/app/system-manager/constants/application';
 
@@ -9,6 +7,7 @@ export interface DataPermission {
   name: string;
   view: boolean;
   operate: boolean;
+  ip?: string;
   [key: string]: any; // Allow additional properties
 }
 
@@ -32,6 +31,7 @@ export interface PermissionRuleItem {
 // Permission configuration interfaces
 export interface PermissionConfig {
   type: string;
+  allEnabled?: boolean;
   allPermissions: {
     view: boolean;
     operate: boolean;
@@ -60,93 +60,12 @@ export interface PaginationInfo {
   current: number;
   pageSize: number;
   total: number;
+  query?: string;
 }
 
 // Interface for handling nested pagination
 export interface IndexedPagination {
   [key: string]: PaginationInfo;
-}
-
-// SubModuleTabs component props interface
-export interface SubModuleTabsProps {
-  module: string;
-  activeSubModule: string | null;
-  setActiveSubModule: (subModule: string) => void;
-  permissions: PermissionsState;
-  moduleData: Record<string, DataPermission[]>;
-  loadSpecificData: (module: string, subModule?: string) => void; // 将 subModule 改为可选参数
-  loading: { [key: string]: boolean };
-  pagination: { [key: string]: PaginationInfo };
-  activeKey: string;
-  handleTypeChange: (e: RadioChangeEvent, module: string, subModule?: string) => void;
-  handleAllPermissionChange: (e: CheckboxChangeEvent, module: string, type: 'view' | 'operate', subModule?: string) => void;
-  handleSpecificDataChange: (record: DataPermission | DataPermission[], module: string, type: 'view' | 'operate', subModule?: string) => void;
-  handleTableChange: (pagination: PaginationInfo, filters: any, sorter: any, module?: string, subModule?: string) => void;
-  subModuleMap: { [key: string]: string[] }; // 动态子模块配置
-  moduleTree?: { [key: string]: ModuleItem }; // 新增：模块树用于获取 display_name
-  readOnly?: boolean;
-}
-
-// ModuleContent component props interface
-export interface ModuleContentProps {
-  module: string;
-  subModule?: string;
-  permissions: PermissionsState;
-  loading: { [key: string]: boolean };
-  moduleData: { [key: string]: DataPermission[] };
-  pagination: { [key: string]: PaginationInfo };
-  activeKey: string;
-  activeSubModule: string;
-  handleTypeChange: (e: RadioChangeEvent, module: string, subModule?: string) => void;
-  handleAllPermissionChange: (e: CheckboxChangeEvent, module: string, type: 'view' | 'operate', subModule?: string) => void;
-  handleSpecificDataChange: (record: DataPermission | DataPermission[], module: string, type: 'view' | 'operate', subModule?: string) => void;
-  handleTableChange: (pagination: PaginationInfo, filters: any, sorter: any, module?: string, subModule?: string) => void;
-  readOnly?: boolean;
-}
-
-// PermissionTypeSelector component props interface
-export interface PermissionTypeSelectorProps {
-  type: string;
-  module: string;
-  subModule?: string;
-  handleTypeChange: (e: RadioChangeEvent, module: string, subModule?: string) => void;
-  isEditable: boolean;
-}
-
-// AllPermissionsSelector component props interface
-export interface AllPermissionsSelectorProps {
-  currentModule?: PermissionConfig | ModulePermissionConfig;
-  module: string;
-  subModule?: string;
-  handleAllPermissionChange: (e: CheckboxChangeEvent, module: string, type: 'view' | 'operate', subModule?: string) => void;
-  isEditable: boolean;
-}
-
-// PermissionTableColumns props interface
-export interface PermissionTableColumnsProps {
-  handleSpecificDataChange: (record: DataPermission | DataPermission[], module: string, type: 'view' | 'operate', subModule?: string) => void;
-  activeKey: string;
-  activeSubModule: string;
-  module: string;
-  subModule?: string;
-  isEditable: boolean;
-}
-
-// SpecificDataTable component props interface
-export interface SpecificDataTableProps {
-  isEditable: boolean;
-  isModuleLoading: boolean;
-  dataKey: string;
-  moduleData: { [key: string]: DataPermission[] };
-  fallbackSpecificData?: DataPermission[];
-  columns: any[];
-  pagination: PaginationInfo;
-  handleTableChange: (pagination: PaginationInfo, filters: any, sorter: any, module?: string, subModule?: string) => void;
-  module: string;
-  subModule?: string;
-  activeKey: string;
-  activeSubModule: string;
-  handleSpecificDataChange: (record: DataPermission | DataPermission[], module: string, type: 'view' | 'operate', subModule?: string) => void;
 }
 
 export interface PermissionRuleProps {

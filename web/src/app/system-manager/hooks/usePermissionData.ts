@@ -115,10 +115,33 @@ interface UsePermissionDataResult {
   updateModuleDataItem: (module: string, record: DataPermission, subModule?: string) => void;
 }
 
+function grantsFor(
+  permissions: PermissionsState,
+  module: string,
+  subModule?: string,
+): DataPermission[] {
+  const modulePermission = permissions[module];
+  if (!modulePermission) {
+    return [];
+  }
+  if (subModule) {
+    return findPermissionInTree(modulePermission as ProviderPermissionConfig, subModule)?.specificData || [];
+  }
+  return (modulePermission as ModulePermissionConfig).specificData || [];
+}
+
+function matchGrant(grants: DataPermission[], item: DataPermission): DataPermission | undefined {
+  return grants.find((grant) => (
+    String(grant.id) === String(item.id)
+    || (item.name != null && (String(grant.id) === String(item.name) || String(grant.name) === String(item.name)))
+  ));
+}
+
 export function usePermissionData(
   clientId: string | null,
   permissions: PermissionsState,
-  formGroupId?: string
+  formGroupId?: string,
+  onRowsLoaded?: (module: string, subModule: string | undefined, rows: DataPermission[]) => void,
 ): UsePermissionDataResult {
   const { getAppData } = useRoleApi();
   const [loading, setLoading] = useState<Record<string, boolean>>({});
@@ -127,12 +150,11 @@ export function usePermissionData(
 
   const permissionsRef = useRef(permissions);
   permissionsRef.current = permissions;
-  const loadingRef = useRef(loading);
-  loadingRef.current = loading;
   const paginationRef = useRef(pagination);
   paginationRef.current = pagination;
   const getAppDataRef = useRef(getAppData);
   getAppDataRef.current = getAppData;
+  const fetchSeq = useRef<Record<string, number>>({});
 
   const loadSpecificData = useCallback(async (module: string, subModule?: string) => {
     if (formGroupId === undefined || formGroupId === null || formGroupId === '') {
@@ -140,15 +162,15 @@ export function usePermissionData(
     }
 
     const dataKey = subModule ? `${module}_${subModule}` : module;
-
-    if (loadingRef.current[dataKey]) {
-      return;
-    }
+    const seq = (fetchSeq.current[dataKey] || 0) + 1;
+    fetchSeq.current[dataKey] = seq;
 
     try {
       setLoading(prev => ({ ...prev, [dataKey]: true }));
 
-      const paginationInfo = paginationRef.current[dataKey] || { current: 1, pageSize: 10, total: 0 };
+      const previous = paginationRef.current[dataKey] || { current: 1, pageSize: 10, total: 0 };
+      const paginationInfo = { ...previous, current: 1, query: '' };
+      paginationRef.current = { ...paginationRef.current, [dataKey]: paginationInfo };
 
       const params: Record<string, unknown> = {
         app: clientId,
@@ -158,23 +180,18 @@ export function usePermissionData(
         page_size: paginationInfo.pageSize,
         group_id: formGroupId
       };
+      if (clientId === 'cmdb' && paginationInfo.query) {
+        params.query = paginationInfo.query;
+      }
 
       const data = await getAppDataRef.current({ params });
+      if (fetchSeq.current[dataKey] !== seq) {
+        return;
+      }
+      const grants = grantsFor(permissionsRef.current, module, subModule);
 
       const formattedData = data.items.map((item: DataPermission) => {
-        let currentPermission: DataPermission | undefined;
-
-        if (subModule) {
-          const modulePermission = permissionsRef.current[module];
-          if (modulePermission && typeof (modulePermission as ModulePermissionConfig).type === 'undefined') {
-            const providerConfig = modulePermission as ProviderPermissionConfig;
-            const subModuleConfig = findPermissionInTree(providerConfig, subModule);
-            currentPermission = subModuleConfig?.specificData?.find(p => p.id === item.id);
-          }
-        } else {
-          const moduleConfig = permissionsRef.current[module] as ModulePermissionConfig;
-          currentPermission = moduleConfig.specificData?.find(p => p.id === item.id);
-        }
+        const currentPermission = matchGrant(grants, item);
 
         return {
           ...item,
@@ -195,12 +212,15 @@ export function usePermissionData(
           total: data.count
         }
       }));
+      onRowsLoaded?.(module, subModule, formattedData);
     } catch (error) {
       console.error('Failed to load specific data:', error);
     } finally {
-      setLoading(prev => ({ ...prev, [dataKey]: false }));
+      if (fetchSeq.current[dataKey] === seq) {
+        setLoading(prev => ({ ...prev, [dataKey]: false }));
+      }
     }
-  }, [clientId, formGroupId]);
+  }, [clientId, formGroupId, onRowsLoaded]);
 
   const handleTableChange = useCallback(async (
     paginationInfo: PaginationInfo,
@@ -215,13 +235,16 @@ export function usePermissionData(
     }
 
     const dataKey = subModule ? `${module}_${subModule}` : module;
+    const seq = (fetchSeq.current[dataKey] || 0) + 1;
+    fetchSeq.current[dataKey] = seq;
 
     setPagination(prev => ({
       ...prev,
       [dataKey]: {
         current: paginationInfo.current,
         pageSize: paginationInfo.pageSize,
-        total: prev[dataKey]?.total || 0
+        total: prev[dataKey]?.total || 0,
+        query: paginationInfo.query,
       }
     }));
 
@@ -236,19 +259,18 @@ export function usePermissionData(
         page_size: paginationInfo.pageSize,
         group_id: formGroupId
       };
+      if (clientId === 'cmdb' && paginationInfo.query) {
+        params.query = paginationInfo.query;
+      }
 
       const data = await getAppDataRef.current({ params });
+      if (fetchSeq.current[dataKey] !== seq) {
+        return;
+      }
+      const grants = grantsFor(permissionsRef.current, module, subModule);
 
       const formattedData = data.items.map((item: DataPermission) => {
-        let currentPermission: DataPermission | undefined;
-        if (subModule) {
-          const providerConfig = permissionsRef.current[module] as ProviderPermissionConfig;
-          const subModuleConfig = providerConfig[subModule] as PermissionConfig;
-          currentPermission = subModuleConfig.specificData?.find(p => p.id === item.id);
-        } else {
-          const moduleConfig = permissionsRef.current[module] as ModulePermissionConfig;
-          currentPermission = moduleConfig.specificData?.find(p => p.id === item.id);
-        }
+        const currentPermission = matchGrant(grants, item);
 
         return {
           ...item,
@@ -261,12 +283,24 @@ export function usePermissionData(
         ...prev,
         [dataKey]: formattedData
       }));
+      setPagination(prev => ({
+        ...prev,
+        [dataKey]: {
+          current: paginationInfo.current,
+          pageSize: paginationInfo.pageSize,
+          total: data.count,
+          query: paginationInfo.query,
+        }
+      }));
+      onRowsLoaded?.(module, subModule, formattedData);
     } catch (error) {
       console.error('Failed to load specific data:', error);
     } finally {
-      setLoading(prev => ({ ...prev, [dataKey]: false }));
+      if (fetchSeq.current[dataKey] === seq) {
+        setLoading(prev => ({ ...prev, [dataKey]: false }));
+      }
     }
-  }, [clientId, formGroupId]);
+  }, [clientId, formGroupId, onRowsLoaded]);
 
   const updateModuleDataItem = useCallback((
     module: string,
@@ -355,14 +389,15 @@ function createFlatModulePermission(
 ): ModulePermissionConfig {
   const moduleValue = value[module] as ModulePermissionConfig | undefined;
   return {
-    type: (hasValue && moduleValue?.type) || 'specific',
+    type: 'specific',
+    allEnabled: Boolean(hasValue && moduleValue?.allEnabled),
     allPermissions: {
       view: hasValue && moduleValue?.allPermissions?.view !== undefined
         ? moduleValue.allPermissions.view
         : true,
       operate: hasValue && moduleValue?.allPermissions?.operate !== undefined
         ? moduleValue.allPermissions.operate
-        : true
+        : false
     },
     specificData: hasValue && moduleValue?.specificData
       ? moduleValue.specificData.map((item: DataPermission) => ({
@@ -375,14 +410,15 @@ function createFlatModulePermission(
 
 function createLeafPermission(valueConfig: PermissionConfig | undefined): PermissionConfig {
   return {
-    type: valueConfig?.type || 'all',
+    type: 'specific',
+    allEnabled: Boolean(valueConfig?.allEnabled),
     allPermissions: {
       view: valueConfig?.allPermissions?.view !== undefined
         ? valueConfig.allPermissions.view
         : true,
       operate: valueConfig?.allPermissions?.operate !== undefined
         ? valueConfig.allPermissions.operate
-        : true
+        : false
     },
     specificData: valueConfig?.specificData
       ? valueConfig.specificData.map((item: DataPermission) => ({

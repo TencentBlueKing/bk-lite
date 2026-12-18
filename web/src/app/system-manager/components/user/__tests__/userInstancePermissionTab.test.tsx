@@ -5,14 +5,19 @@ import UserInstancePermissionTab, { ruleReplaceConfirmConfig } from '../userInst
 
 vi.mock('@/utils/i18n', () => ({
   useTranslation: () => ({
-    t: (key: string, _fallback?: string, values?: Record<string, string>) => {
-      if (key === 'system.user.form.ruleRangeCount') {
-        return `${values?.name}：${values?.count} 个`;
-      }
-      if (key === 'system.user.form.ruleRangeAll') {
-        return `${values?.name}：所有数据`;
-      }
-      return key;
+    t: (key: string, fallback?: string, values?: Record<string, string>) => {
+      const templates: Record<string, string> = {
+        'system.user.form.ruleRangeCount': '{name}：{count} 个',
+        'system.user.form.ruleRangeAll': '{name}：所有数据',
+        'system.user.form.ruleRangeViewOnly': '{count} 台仅查看',
+        'system.user.form.ruleRangeOperate': '{count} 台可操作',
+        'system.user.form.ruleRangeAllView': '{name} 全部仅查看',
+        'system.user.form.ruleRangeAllOperate': '{name} 全部可操作',
+      };
+      const template = templates[key] || fallback || key;
+      return template
+        .replace('{name}', values?.name || '')
+        .replace('{count}', values?.count || '');
     },
   }),
 }));
@@ -334,7 +339,7 @@ describe('UserInstancePermissionTab', () => {
       />,
     );
     await waitFor(() => {
-      expect(screen.getByText('Agent：1 个')).not.toBeNull();
+      expect(screen.getByText('Agent 1 台可操作')).not.toBeNull();
     });
     expect(screen.queryByText(/Studio/)).toBeNull();
     expect(screen.queryByText(/skill/)).toBeNull();

@@ -8,11 +8,12 @@ Issue #3662: 原先 permission_map={} 硬编码绕过权限，本测试验证修
 revert 修复后测试必须失败（验证覆盖修复点本身）。
 """
 
-import pytest
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
-from apps.cmdb.nats.nats import get_cmdb_module_data
+import pytest
+
 from apps.cmdb.constants.constants import PERMISSION_INSTANCES
+from apps.cmdb.nats.nats import get_cmdb_module_data
 
 
 @pytest.mark.unit
@@ -29,9 +30,7 @@ class TestGetCmdbModuleDataPermission:
             group_id=1,
             user_info=None,
         )
-        assert result == {"count": 0, "items": []}, (
-            "缺少 user_info 时应返回空列表，不得泄露实例名称"
-        )
+        assert result == {"count": 0, "items": []}, "缺少 user_info 时应返回空列表，不得泄露实例名称"
 
     def test_permission_map_none_returns_empty(self):
         """_build_nats_permission_map 返回 None（用户无权或信息不完整）时返回空列表。"""
@@ -44,18 +43,16 @@ class TestGetCmdbModuleDataPermission:
                 group_id=1,
                 user_info={"user": "alice", "team": 1},
             )
-        assert result == {"count": 0, "items": []}, (
-            "_build_nats_permission_map 返回 None 时应返回空列表"
-        )
+        assert result == {"count": 0, "items": []}, "_build_nats_permission_map 返回 None 时应返回空列表"
 
     def test_valid_user_info_uses_real_permission_map(self):
         """有效 user_info 时将真实 permission_map 传入 InstanceManage.instance_list。"""
         fake_permission_map = {1: {"inst_names": ["host-001"], "permission_instances_map": {}}}
-        fake_instances = [{"inst_name": "host-001"}]
+        fake_instances = [{"inst_name": "host-001", "inst_uuid": "uuid-host-001"}]
 
-        with patch("apps.cmdb.nats.nats._build_nats_permission_map", return_value=fake_permission_map) as mock_build, \
-             patch("apps.cmdb.nats.nats.InstanceManage.instance_list", return_value=(fake_instances, 1)) as mock_list:
-
+        with patch("apps.cmdb.nats.nats._build_nats_permission_map", return_value=fake_permission_map) as mock_build, patch(
+            "apps.cmdb.nats.nats.InstanceManage.instance_list", return_value=(fake_instances, 1)
+        ) as mock_list:
             result = get_cmdb_module_data(
                 module=PERMISSION_INSTANCES,
                 child_module="host",
@@ -72,12 +69,8 @@ class TestGetCmdbModuleDataPermission:
         )
         # 验证 instance_list 收到的 permission_map 是真实的，而非空字典
         call_kwargs = mock_list.call_args[1]
-        assert call_kwargs["permission_map"] is fake_permission_map, (
-            "instance_list 必须使用从 user_info 构建的真实 permission_map，不得传入 {}"
-        )
-        assert call_kwargs["permission_map"] != {}, (
-            "permission_map 不得为空字典（空字典会绕过权限过滤）"
-        )
+        assert call_kwargs["permission_map"] is fake_permission_map, "instance_list 必须使用从 user_info 构建的真实 permission_map，不得传入 {}"
+        assert call_kwargs["permission_map"] != {}, "permission_map 不得为空字典（空字典会绕过权限过滤）"
         assert result == {"count": 1, "items": [{"name": "host-001", "id": "host-001"}]}
 
     def test_empty_permission_map_dict_would_bypass_filter(self):
@@ -88,6 +81,7 @@ class TestGetCmdbModuleDataPermission:
         """
         # 使用空字典验证 _build_format_permission_dict 的语义
         from apps.cmdb.services.instance import InstanceManage
+
         # 空 permission_map 产生空 format_permission_dict → 无权限条件 → 越权
         result = InstanceManage._build_format_permission_dict({})
         assert result == {}, "空 permission_map 产生空过滤条件，验证旁路场景"
