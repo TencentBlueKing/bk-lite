@@ -549,7 +549,20 @@
       "winrmPassword": "WinRM Password",
       "winrmPasswordRequired": "Enter the WinRM password",
       "nodeImportHelp": "Node Management targets reuse the platform connection and use Ansible through NATS/executors.",
-      "searchHost": "Search host name / IP"
+      "searchHost": "Search host name / IP",
+      "targetNumber": "Target No.",
+      "importTargets": "Import",
+      "importTargetsTitle": "Import Targets",
+      "downloadTargetTemplate": "Download Template",
+      "importTargetsUpload": "Click or drag a file here to upload",
+      "importTargetsClickUpload": "Click Upload",
+      "importTargetsLimitHint": "Only xlsx files are supported, up to 5MB, and at most 1000 rows (excluding the header).",
+      "onlyXlsxAllowed": "Only .xlsx files are supported",
+      "importTargetsResult": "Created {created}, updated {updated}, failed {failed}",
+      "importTargetsRow": "Row {row}: {reason}",
+      "downloadFailureDetails": "Download failure details",
+      "checkImportedConnectivity": "Check connectivity of this import",
+      "connectivityBatchResult": "Started connectivity checks for {queued} targets, {failed} not started"
     },
     "baseline": {
       "invalidateTitle": "Assessment in progress",

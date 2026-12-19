@@ -1,22 +1,32 @@
 """补丁管理目标视图"""
 
+from urllib.parse import quote
+
+from django.db import transaction
+from django.http import HttpResponse
+from rest_framework import status
+from rest_framework.decorators import action
+from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
+from rest_framework.response import Response
+
 from apps.core.decorators.api_permission import HasPermission
 from apps.core.logger import patch_mgmt_logger as logger
+from apps.core.logger import safe_exception_info
 from apps.core.utils.viewset_utils import AuthViewSet
-from apps.patch_mgmt.constants import GovernanceTaskStatus
+from apps.patch_mgmt.constants import ConnectivityStatus, GovernanceTaskStatus
 from apps.patch_mgmt.filters.patch_target import PatchTargetFilter
 from apps.patch_mgmt.models import GovernanceTaskHost, HostBaselineBinding, PatchTarget
 from apps.patch_mgmt.serializers.patch_target import PatchTargetConnectivitySerializer, PatchTargetSerializer
 from apps.patch_mgmt.services.target_access import TargetRootedResourceMixin, require_target_ids
 from apps.patch_mgmt.services.target_connectivity import probe_target_data, target_connection_data
 from apps.patch_mgmt.services.target_deletion import purge_target_governance_history
+from apps.patch_mgmt.services.target_import import TargetImportRowError, import_target_workbook
+from apps.patch_mgmt.services.target_import_excel import TEMPLATE_FILENAME, TargetImportFileError, build_target_import_template
 from apps.patch_mgmt.utils.i18n import patch_message
-from apps.patch_mgmt.utils.operation_log import log_target_created, log_target_purged, log_target_updated
-from django.db import transaction
-from rest_framework import status
-from rest_framework.decorators import action
-from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
-from rest_framework.response import Response
+from apps.patch_mgmt.utils.operation_log import log_target_created, log_target_purged, log_target_updated, log_targets_imported
+
+_CONNECTIVITY_BATCH_LIMIT = 1000
 
 
 class PatchTargetViewSet(TargetRootedResourceMixin, AuthViewSet):
@@ -87,11 +97,7 @@ class PatchTargetViewSet(TargetRootedResourceMixin, AuthViewSet):
         context["assessment_failure_reason_by_target"] = project_latest_assessment_failure_reasons(failed_ids)
         counts = {}
         if need_requirement_counts:
-            rows = (
-                BaselineRequirement.objects.filter(baseline_id__in=need_requirement_counts)
-                .values("baseline_id")
-                .annotate(total=Count("id"))
-            )
+            rows = BaselineRequirement.objects.filter(baseline_id__in=need_requirement_counts).values("baseline_id").annotate(total=Count("id"))
             counts = {row["baseline_id"]: row["total"] for row in rows}
         context["baseline_requirement_counts"] = counts
 
@@ -122,8 +128,6 @@ class PatchTargetViewSet(TargetRootedResourceMixin, AuthViewSet):
         response = super().update(request, *args, **kwargs)
         log_target_updated(request, response.data.get("name", ""))
         if changed_connection:
-            from apps.patch_mgmt.constants import ConnectivityStatus
-
             target = self.get_object()
             target.connectivity_status = ConnectivityStatus.UNKNOWN
             target.last_checked_at = None
@@ -281,9 +285,9 @@ class PatchTargetViewSet(TargetRootedResourceMixin, AuthViewSet):
     @HasPermission("patch_target-Edit")
     def check_connectivity(self, request, pk=None):
         """执行真实 SSH/WinRM 认证探测并写回结果。"""
-        from apps.patch_mgmt.constants import ConnectivityStatus
-        from apps.patch_mgmt.services.target_connectivity import probe_target
         from django.utils import timezone
+
+        from apps.patch_mgmt.services.target_connectivity import probe_target
 
         target = self.get_object()
         require_target_ids(request, [target.id], "Operate")
@@ -315,3 +319,121 @@ class PatchTargetViewSet(TargetRootedResourceMixin, AuthViewSet):
                 "reason_code": result.reason_code,
             }
         )
+
+    @action(detail=False, methods=["get"], url_path="import_template")
+    @HasPermission("patch_target-View,patch_target-Add,patch_target-Edit")
+    def import_template(self, request):
+        """下载补丁目标导入模板。表头固定中文，不随界面语言切换。"""
+        content = build_target_import_template()
+        response = HttpResponse(
+            content,
+            content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+        response["Content-Disposition"] = f"attachment; filename=\"target-import-template.xlsx\"; filename*=UTF-8''{quote(TEMPLATE_FILENAME)}"
+        return response
+
+    @action(detail=False, methods=["post"], url_path="import", parser_classes=[MultiPartParser, FormParser])
+    @HasPermission("patch_target-Add,patch_target-Edit")
+    def import_targets(self, request):
+        """按行导入目标。整文件错误返回 4xx；行级失败仍返回 200 和 failed 列表。"""
+        self._validate_current_team_permission(request)
+
+        def assert_can_update(target):
+            try:
+                require_target_ids(request, [target.id], "Operate")
+            except (PermissionDenied, ValidationError) as exc:
+                raise TargetImportRowError("无权修改该目标") from exc
+
+        try:
+            result = import_target_workbook(
+                request.FILES.get("file"),
+                request,
+                can_add=True,
+                can_edit=True,
+                assert_can_update=assert_can_update,
+            )
+        except TargetImportFileError as exc:
+            return Response({"message": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        created_count = len(result["created"])
+        updated_count = len(result["updated"])
+        if created_count or updated_count:
+            log_targets_imported(request, created_count, updated_count)
+        return Response(result)
+
+    @action(detail=False, methods=["post"], url_path="batch_check_connectivity")
+    @HasPermission("patch_target-Edit")
+    def batch_check_connectivity(self, request):
+        """对已保存目标批量触发既有连通性探测，不新增探测实现。"""
+        raw_ids = request.data.get("target_ids")
+        if not isinstance(raw_ids, list) or not raw_ids:
+            return Response({"message": "请选择要检测的目标"}, status=status.HTTP_400_BAD_REQUEST)
+        if len(raw_ids) > _CONNECTIVITY_BATCH_LIMIT:
+            return Response({"message": "一次最多检测 1000 个目标"}, status=status.HTTP_400_BAD_REQUEST)
+
+        queued, failed = [], []
+        seen = set()
+        for raw in raw_ids:
+            target_id = _positive_target_id(raw)
+            if target_id is None:
+                failed.append({"target_id": raw, "reason": "目标编号必须是正整数"})
+                continue
+            if target_id in seen:
+                failed.append({"target_id": target_id, "reason": "目标编号重复"})
+                continue
+            seen.add(target_id)
+            try:
+                require_target_ids(request, [target_id], "Operate")
+            except (PermissionDenied, ValidationError):
+                failed.append({"target_id": target_id, "reason": "无权检测该目标"})
+                continue
+            target = PatchTarget.objects.filter(pk=target_id).first()
+            if target is None:
+                failed.append({"target_id": target_id, "reason": "无权检测该目标"})
+                continue
+            previous_status = target.connectivity_status
+            previous_checked_at = target.last_checked_at
+            target.connectivity_status = ConnectivityStatus.UNKNOWN
+            target.last_checked_at = None
+            target.save(update_fields=["connectivity_status", "last_checked_at", "updated_at"])
+            if _enqueue_connectivity_probe(target.id):
+                queued.append({"target_id": target.id})
+            else:
+                PatchTarget.objects.filter(pk=target.id).update(
+                    connectivity_status=previous_status,
+                    last_checked_at=previous_checked_at,
+                )
+                failed.append({"target_id": target.id, "reason": "连通性检测发起失败"})
+
+        logger.info(
+            "event=patch_target_batch_connectivity queued=%s failed=%s",
+            len(queued),
+            len(failed),
+        )
+        return Response({"queued": queued, "failed": failed})
+
+
+def _positive_target_id(raw):
+    if isinstance(raw, bool):
+        return None
+    if isinstance(raw, int):
+        return raw if raw > 0 else None
+    if isinstance(raw, str) and raw.isdecimal():
+        value = int(raw)
+        return value if value > 0 else None
+    return None
+
+
+def _enqueue_connectivity_probe(target_id) -> bool:
+    try:
+        from apps.patch_mgmt.tasks import probe_target_connectivity
+
+        probe_target_connectivity.delay(target_id)
+    except Exception as exc:
+        logger.error(
+            "event=patch_target_batch_connectivity_failed target_id=%s failed_stage=enqueue error_type=%s",
+            target_id,
+            type(exc).__name__,
+            exc_info=safe_exception_info(exc),
+        )
+        return False
+    return True
