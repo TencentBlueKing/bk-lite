@@ -174,7 +174,7 @@ const usePatchManagerApi = () => {
     const qs = new URLSearchParams();
     if (page !== undefined) qs.append('page', String(page));
     if (page_size !== undefined) qs.append('page_size', String(page_size));
-    const body = name ? { filters: { name: [{ value: name, lookup_expr: 'icontains' }] } } : {};
+    const body = name ? { filters: { keyword: [{ value: name, lookup_expr: 'icontains' }] } } : {};
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
     return post(`/node_mgmt/api/node/search/${suffix}`, body, config);
   };

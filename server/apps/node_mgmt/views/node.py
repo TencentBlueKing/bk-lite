@@ -185,6 +185,21 @@ class NodeFilterHandler:
         return values
 
     @staticmethod
+    def handle_keyword_filter(queryset, conditions):
+        """主机名或 IP 的模糊匹配。固定 icontains，忽略调用方传入的 lookup。"""
+        keywords = []
+        for value in NodeFilterHandler._condition_values(conditions):
+            text = str(value).strip()
+            if text:
+                keywords.append(text)
+        if not keywords:
+            return queryset
+        matched = Q()
+        for keyword in keywords:
+            matched |= Q(name__icontains=keyword) | Q(ip__icontains=keyword)
+        return queryset.filter(matched)
+
+    @staticmethod
     def handle_active_filter(queryset, conditions):
         values = NodeFilterHandler._condition_values(conditions)
         wanted = set()
@@ -321,8 +336,7 @@ class NodeFilterHandler:
         SPECIAL_FIELDS = {
             "upgradeable": cls.handle_upgradeable_filter,
             "active": cls.handle_active_filter,
-            # 未来可以在这里添加其他特殊字段处理器
-            # 'custom_field': cls.handle_custom_field_filter,
+            "keyword": cls.handle_keyword_filter,
         }
 
         # 分离特殊字段和标准字段
