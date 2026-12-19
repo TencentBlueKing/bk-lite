@@ -1,6 +1,8 @@
 import logging
 from typing import Any, Dict, Optional, Union
 
+from apps.core.logger import logger
+
 
 class BaseAppException(Exception):
     ERROR_CODE = "0000000"
@@ -25,9 +27,7 @@ class BaseAppException(Exception):
         if not log:
             return
 
-        # 仅记录异常发生的关键信息
-        logger = logging.getLogger(self.__class__.__module__)
-        logger.log(self.LOG_LEVEL, "异常 %s: %s [%s]", self.__class__.__name__, self.message, self.ERROR_CODE)
+        logger.log(self.LOG_LEVEL, "app_exception error_type=%s error_code=%s", type(self).__name__, self.ERROR_CODE)
 
     def render_data(self) -> Any:
         """
