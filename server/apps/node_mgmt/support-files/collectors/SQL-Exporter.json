@@ -1,0 +1,53 @@
+[
+  {
+    "id": "sql_exporter_linux",
+    "name": "SQL-Exporter",
+    "controller_default_run": false,
+    "icon": "",
+    "node_operating_system": "linux",
+    "service_type": "exec",
+    "executable_path": "/opt/fusion-collectors/bin/sql_exporter",
+    "execute_parameters": "--web.listen-address 127.0.0.1:$LISTEN_PORT --collector.file %s",
+    "validation_parameters": "",
+    "default_template": "",
+    "introduction": "SQL Exporter runs the custom SQL collector and exposes Prometheus metrics on a local port for Telegraf to scrape.",
+    "tags": ["linux", "exporter", "monitor", "x86_64"],
+    "package_name": "sql_exporter",
+    "cpu_architecture": "x86_64",
+    "default_config": {}
+  },
+  {
+    "id": "sql_exporter_linux_arm64",
+    "name": "SQL-Exporter",
+    "controller_default_run": false,
+    "icon": "",
+    "node_operating_system": "linux",
+    "service_type": "exec",
+    "executable_path": "/opt/fusion-collectors/bin/sql_exporter",
+    "execute_parameters": "--web.listen-address 127.0.0.1:$LISTEN_PORT --collector.file %s",
+    "validation_parameters": "",
+    "default_template": "",
+    "introduction": "SQL Exporter runs the custom SQL collector and exposes Prometheus metrics on a local port for Telegraf to scrape.",
+    "tags": ["linux", "exporter", "monitor", "arm64"],
+    "package_name": "sql_exporter",
+    "cpu_architecture": "arm64",
+    "default_config": {}
+  },
+  {
+    "id": "sql_exporter_windows",
+    "name": "SQL-Exporter",
+    "controller_default_run": false,
+    "icon": "",
+    "node_operating_system": "windows",
+    "service_type": "exec",
+    "executable_path": "C:\\fusion-collectors\\bin\\sql_exporter.exe",
+    "execute_parameters": "--web.listen-address 127.0.0.1:$LISTEN_PORT --collector.file %s",
+    "validation_parameters": "",
+    "default_template": "",
+    "introduction": "SQL Exporter runs the custom SQL collector and exposes Prometheus metrics on a local port for Telegraf to scrape.",
+    "tags": ["windows", "exporter", "monitor", "x86_64"],
+    "package_name": "sql_exporter",
+    "cpu_architecture": "x86_64",
+    "default_config": {}
+  }
+]

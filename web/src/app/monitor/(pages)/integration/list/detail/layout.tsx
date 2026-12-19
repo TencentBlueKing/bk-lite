@@ -92,7 +92,7 @@ const IntegrationDetailLayout = ({
       icon: 'guanli',
       operation: []
     },
-    ...(templateType === 'snmp'
+    ...(templateType === 'snmp' || templateType === 'sql'
       ? [
         {
           name: 'integration_collect',

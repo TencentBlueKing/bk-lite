@@ -9,6 +9,7 @@ import CompactEmptyState from '@/components/compact-empty-state';
 import PermissionWrapper from '@/components/permission';
 import useIntegrationApi from '@/app/monitor/api/integration';
 import { useTranslation } from '@/utils/i18n';
+import SqlCollectEditor from './sqlCollectEditor';
 
 const CollectPage = () => {
   const { t } = useTranslation();
@@ -83,6 +84,10 @@ const CollectPage = () => {
       }
     });
   };
+
+  if (templateType === 'sql') {
+    return <SqlCollectEditor pluginId={pluginId} />;
+  }
 
   if (templateType !== 'snmp') {
     return (

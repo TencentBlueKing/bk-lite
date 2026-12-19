@@ -1,10 +1,12 @@
 from django.db import transaction
 from rest_framework import serializers
 
+from apps.core.exceptions.base_app_exception import BaseAppException
 from apps.monitor.models import MonitorPlugin
 from apps.monitor.services.custom_pull_plugin import CustomPullPluginService
 from apps.monitor.services.custom_script_plugin import SCRIPT_COLLECT_OBJECT_TYPE_ERROR, CustomScriptPluginService, is_script_collect_allowed_object
 from apps.monitor.services.custom_snmp_plugin import CustomSnmpPluginService
+from apps.monitor.services.custom_sql_plugin import SQL_OBJECT_UNSUPPORTED, CustomSqlPluginService, db_for_object
 from apps.monitor.utils.node_selector import normalize_node_selector
 from apps.monitor.utils.plugin_source import CUSTOM_PLUGIN_TEMPLATE_TYPES, is_custom_plugin_template
 
@@ -51,6 +53,12 @@ class MonitorPluginSerializer(serializers.ModelSerializer):
                 for monitor_object in monitor_objects:
                     if not is_script_collect_allowed_object(monitor_object):
                         raise serializers.ValidationError({"monitor_object": SCRIPT_COLLECT_OBJECT_TYPE_ERROR})
+            if template_type == "sql" and monitor_objects:
+                for monitor_object in monitor_objects:
+                    try:
+                        db_for_object(monitor_object)
+                    except BaseAppException:
+                        raise serializers.ValidationError({"monitor_object": SQL_OBJECT_UNSUPPORTED})
 
         if "node_selector" in attrs:
             try:
@@ -126,6 +134,9 @@ class MonitorPluginSerializer(serializers.ModelSerializer):
             validated_data["collect_type"] = "script"
             validated_data["collector"] = "Telegraf"
             validated_data["support_collect_detect"] = True
+        elif template_type == "sql":
+            validated_data["collector"] = "SQL-Exporter"
+            validated_data["support_collect_detect"] = False
 
         with transaction.atomic():
             plugin = super().create(validated_data)
@@ -138,6 +149,8 @@ class MonitorPluginSerializer(serializers.ModelSerializer):
                 CustomSnmpPluginService.initialize_templates(plugin)
             elif template_type == "script":
                 CustomScriptPluginService.initialize_templates(plugin)
+            elif template_type == "sql":
+                CustomSqlPluginService.initialize_templates(plugin)
             return plugin
 
 

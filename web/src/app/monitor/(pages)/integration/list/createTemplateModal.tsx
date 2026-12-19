@@ -22,6 +22,10 @@ interface CreateTemplateModalProps {
   ) => Promise<void>;
 }
 
+const SQL_OBJECT_NAMES = new Set(['mysql', 'mssql', 'oracle', 'postgres', 'postgresql', 'sqlserver']);
+
+const isSqlObject = (item: ObjectItem) => SQL_OBJECT_NAMES.has((item.name || '').toLowerCase());
+
 const CreateTemplateModal = forwardRef<ModalRef, CreateTemplateModalProps>(
   ({ objects, onSubmit }, ref) => {
     const { t } = useTranslation();
@@ -36,6 +40,7 @@ const CreateTemplateModal = forwardRef<ModalRef, CreateTemplateModalProps>(
     const templateType = Form.useWatch('template_type', form);
 
     const isScriptTemplate = templateType === 'script';
+    const isSqlTemplate = templateType === 'sql';
 
     const objectTypeOptions = useMemo(() => {
       const typeMap = new Map<string, string>();
@@ -50,12 +55,13 @@ const CreateTemplateModal = forwardRef<ModalRef, CreateTemplateModalProps>(
         value,
         label,
         disabled:
-          isScriptTemplate &&
-          !objects.some(
-            (item) => item.type === value && isSingleKeyInstanceObject(item)
-          )
+          (isScriptTemplate &&
+            !objects.some(
+              (item) => item.type === value && isSingleKeyInstanceObject(item)
+            )) ||
+          (isSqlTemplate && !objects.some((item) => item.type === value && isSqlObject(item)))
       }));
-    }, [objects, isScriptTemplate]);
+    }, [objects, isScriptTemplate, isSqlTemplate]);
 
     const monitorObjectOptions = useMemo(
       () =>
@@ -64,13 +70,16 @@ const CreateTemplateModal = forwardRef<ModalRef, CreateTemplateModalProps>(
             if (isScriptTemplate && !isSingleKeyInstanceObject(item)) {
               return false;
             }
+            if (isSqlTemplate && !isSqlObject(item)) {
+              return false;
+            }
             return !selectedObjectType || item.type === selectedObjectType;
           })
           .map((item) => ({
             value: item.id,
             label: item.display_name || item.name
           })),
-      [objects, selectedObjectType, isScriptTemplate]
+      [objects, selectedObjectType, isScriptTemplate, isSqlTemplate]
     );
 
     const lockScriptMonitorObject = () => {
@@ -139,7 +148,9 @@ const CreateTemplateModal = forwardRef<ModalRef, CreateTemplateModalProps>(
                 ? 'snmp'
                 : initialForm?.template_type === 'script'
                   ? 'script'
-                  : 'api'
+                  : initialForm?.template_type === 'sql'
+                    ? 'sql'
+                    : 'api'
         });
       }
     }));
@@ -226,6 +237,7 @@ const CreateTemplateModal = forwardRef<ModalRef, CreateTemplateModalProps>(
               <Radio value="api">API</Radio>
               <Radio value="pull">PULL</Radio>
               <Radio value="snmp">SNMP</Radio>
+              <Radio value="sql">SQL</Radio>
               <Radio value="script">{t('monitor.integrations.script')}</Radio>
             </Radio.Group>
           </Form.Item>
@@ -240,6 +252,14 @@ const CreateTemplateModal = forwardRef<ModalRef, CreateTemplateModalProps>(
           {templateType === 'snmp' && (
             <Alert
               message={t('monitor.integrations.snmpTemplateHint')}
+              type="info"
+              showIcon
+              className="mb-[16px]"
+            />
+          )}
+          {isSqlTemplate && (
+            <Alert
+              message={t('monitor.integrations.sqlTemplateHint')}
               type="info"
               showIcon
               className="mb-[16px]"
