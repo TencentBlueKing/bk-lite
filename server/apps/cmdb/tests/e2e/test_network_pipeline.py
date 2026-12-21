@@ -9,6 +9,8 @@
     （instance_id/tag/ifindex/val/group），经 build_pipeline_aggregate →
     parse_aggregate_result 推断链路，再映射为 interface_connect_interface 关联
 """
+import re
+
 import jsonschema
 import pytest
 
@@ -118,12 +120,21 @@ def _arp_pair_rows():
     ]
 
 
+def _requested_metric_names(sql):
+    """从 CollectBase 查询语句取出本次请求的指标名。"""
+    match = re.search(r'__name__=~"\^\((.+)\)\$"', sql)
+    if match:
+        return set(match.group(1).split("|"))
+    name = sql.split("{", 1)[0].strip()
+    return {name} if name else set()
+
+
 def _run_network_pipeline(monkeypatch, vm_resp, *, topo_enabled, sql_calls=None, min_confidence=0.0):
     def fake_query(self, sql, timeout=60, retries=3, retry_interval=1, min_timestamp=None):
         if sql_calls is not None:
             sql_calls.append(sql)
         # 模拟真实 VM 行为：只返回 sql 实际请求的指标
-        requested = {part.split("{")[0].strip() for part in sql.split(" or ")}
+        requested = _requested_metric_names(sql)
         filtered = [item for item in vm_resp["data"]["result"] if item["metric"]["__name__"] in requested]
         return {**vm_resp, "data": {**vm_resp["data"], "result": filtered}}
 
@@ -390,10 +401,8 @@ def test_network_topology_disabled_keeps_existing_inventory_behavior(monkeypatch
     assert interface["name"] == "GigabitEthernet1/0/1"
     assert interface["description"] == "edge-uplink"
     assert sql_calls == [
-        "network_system_info_gauge{instance_id='cmdb_7001'} or "
-        "network_interfaces_info_gauge{instance_id='cmdb_7001'} or "
-        "network_info_gauge{instance_id='cmdb_7001'} or "
-        "network_sn_info_gauge{instance_id='cmdb_7001'}"
+        '{__name__=~"^(network_system_info_gauge|network_interfaces_info_gauge|'
+        "network_info_gauge|network_sn_info_gauge)$\",instance_id='cmdb_7001'}"
     ]
     assert runner.is_topo is False
     assert NETWORK_TOPOLOGY_METRIC not in "".join(sql_calls)
@@ -462,7 +471,7 @@ def test_network_a_b_alignment(load_fixture, load_schema, monkeypatch):
 
     # Mock VM 走 sql filter
     def fake_query(self, sql, timeout=60, retries=3, retry_interval=1, min_timestamp=None):
-        requested = {part.split("{")[0].strip() for part in sql.split(" or ")}
+        requested = _requested_metric_names(sql)
         filtered = [item for item in vm_resp["data"]["result"] if item["metric"]["__name__"] in requested]
         return {**vm_resp, "data": {**vm_resp["data"], "result": filtered}}
 
