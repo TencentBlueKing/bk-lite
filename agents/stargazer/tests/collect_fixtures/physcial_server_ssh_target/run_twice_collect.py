@@ -1,20 +1,18 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """对 live SSH 目标跑两次物理服务器 nic 入库路径（不另起 BK-Lite 产品栈）。
 
-1. ssh 上传并执行 physcial_server_default_discover.sh（两次）
+1. ssh 传输并执行 physcial_server_default_discover.sh（两次）
 2. parse_server_info → HostCollect / PhysicalServerCollectionPlugin.format_metrics
 3. Management.controller 两次（第二次 old_data=第一次已入库 nic）
 
-用法（在 server 目录、sqlite 即可）：
-
-  DB_ENGINE=sqlite DB_NAME=:memory: SECRET_KEY=cursor-cloud-dev ENABLE_CELERY=true \\
-    SSH_HOST=127.0.0.1 SSH_PORT=12226 SSH_USER=root SSH_PASSWORD=testpw \\
-    uv run python ../agents/stargazer/tests/collect_fixtures/physcial_server_ssh_target/run_twice_collect.py
+用法见同目录 run.sh。
 """
+
 from __future__ import annotations
 
 import os
+import secrets
+import shutil
 import subprocess
 import sys
 import time
@@ -26,81 +24,51 @@ STARGAZER_ROOT = REPO_ROOT / "agents" / "stargazer"
 DISCOVER_SCRIPT = STARGAZER_ROOT / "plugins" / "inputs" / "physcial_server" / "physcial_server_default_discover.sh"
 
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "settings")
-os.environ.setdefault("DB_ENGINE", "sqlite")
-os.environ.setdefault("DB_NAME", ":memory:")
-os.environ.setdefault("SECRET_KEY", "cursor-cloud-dev")
+os.environ["DB_ENGINE"] = "sqlite"
+os.environ["DB_NAME"] = ":memory:"
+os.environ["SECRET_KEY"] = secrets.token_hex(32)
 os.environ.setdefault("ENABLE_CELERY", "true")
+if not os.environ.get("QA_SECRET_FILE") or not Path(os.environ["QA_SECRET_FILE"]).is_file():
+    raise SystemExit("缺少临时凭据，请使用 bash run.sh")
 sys.path.insert(0, str(SERVER_ROOT))
 sys.path.insert(0, str(STARGAZER_ROOT))
 
-import django  # noqa: E402
+import django
 
 django.setup()
 
-from plugins.inputs.physcial_server.server_info_parse import parse_server_info  # noqa: E402
+from apps.cmdb.collection.common import Management
+from apps.cmdb.collection.plugins.community.host.physical_server import (
+    PhysicalServerCollectionPlugin,
+)
+from apps.cmdb.tests.test_collect_management_service import FakeGraph
+from plugins.inputs.physcial_server.server_info_parse import parse_server_info
 
-from apps.cmdb.collection.common import Management  # noqa: E402
-from apps.cmdb.collection.plugins.community.host.physical_server import PhysicalServerCollectionPlugin  # noqa: E402
-from apps.cmdb.tests.test_collect_management_service import FakeGraph  # noqa: E402
-
-SSH_HOST = os.environ.get("SSH_HOST", "127.0.0.1")
-SSH_PORT = os.environ.get("SSH_PORT", "12226")
-SSH_USER = os.environ.get("SSH_USER", "root")
-SSH_PASSWORD = os.environ.get("SSH_PASSWORD", "testpw")
 PARENT_NAME = os.environ.get("PHYS_SERVER_INST_NAME", "srv-live-1")
 
 
-def _ssh_base():
-    return [
-        "sshpass",
-        "-p",
-        SSH_PASSWORD,
+def ssh_discover() -> str:
+    compose = ["docker-compose"] if shutil.which("docker-compose") else ["docker", "compose"]
+    # 通过容器内回环 SSH 传输脚本，凭据仅由 askpass 从挂载文件读取。
+    command = [
+        *compose,
+        "exec",
+        "-T",
+        "physcial-server-ssh-target",
+        "env",
+        "SSH_ASKPASS_REQUIRE=force",
+        "SSH_ASKPASS=/run/qa_askpass",
         "ssh",
         "-o",
-        "StrictHostKeyChecking=no",
+        "StrictHostKeyChecking=yes",
         "-o",
-        "UserKnownHostsFile=/dev/null",
+        "UserKnownHostsFile=/run/qa_hosts",
         "-o",
-        "ConnectTimeout=10",
-        "-p",
-        str(SSH_PORT),
-        f"{SSH_USER}@{SSH_HOST}",
+        "HostKeyAlgorithms=ssh-ed25519",
+        "root@127.0.0.1",
+        "if test -d /run/qa-pci; then echo '使用模拟 PCI 映射' >&2; sed 's|/sys/bus/pci/devices|/run/qa-pci|g' | bash; else bash; fi",
     ]
-
-
-def ssh_run(remote_cmd: str, timeout: int = 120) -> str:
-    result = subprocess.run(
-        _ssh_base() + [remote_cmd],
-        check=True,
-        capture_output=True,
-        text=True,
-        timeout=timeout,
-    )
-    return result.stdout
-
-
-def upload_discover_script() -> None:
-    remote = "/tmp/physcial_server_default_discover.sh"
-    scp = [
-        "sshpass",
-        "-p",
-        SSH_PASSWORD,
-        "scp",
-        "-o",
-        "StrictHostKeyChecking=no",
-        "-o",
-        "UserKnownHostsFile=/dev/null",
-        "-P",
-        str(SSH_PORT),
-        str(DISCOVER_SCRIPT),
-        f"{SSH_USER}@{SSH_HOST}:{remote}",
-    ]
-    subprocess.run(scp, check=True, capture_output=True, text=True, timeout=30)
-    ssh_run(f"chmod +x {remote}")
-
-
-def ssh_discover() -> str:
-    return ssh_run("PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin " "bash /tmp/physcial_server_default_discover.sh")
+    return subprocess.run(command, input=DISCOVER_SCRIPT.read_text(), check=True, stdout=subprocess.PIPE, text=True, timeout=120).stdout
 
 
 def nics_to_vm_rows(parsed_nics, now: int):
@@ -132,8 +100,10 @@ def format_nics(vm_rows):
 def upsert_nics(nics, old_data, fake: FakeGraph):
     import apps.cmdb.services.auto_relation_reconcile as ar
     from apps.cmdb.collection import common as mod
+    from apps.cmdb.display_field.handler import DisplayFieldConverter
     from apps.cmdb.services.model import ModelManage
 
+    DisplayFieldConverter.convert_organization = staticmethod(lambda ids: "QA")
     mod.GraphClient = lambda *a, **k: fake
     ModelManage.search_model_attr = staticmethod(lambda model_id: [{"attr_id": "inst_name", "attr_name": "实例名", "is_only": True}])
     mod.write_collect_instance_change_records = lambda *a, **k: None
@@ -143,7 +113,7 @@ def upsert_nics(nics, old_data, fake: FakeGraph):
             return None
 
     mod.get_collect_enterprise_extension = lambda: _Ext()
-    ar.schedule_instance_auto_relation_reconcile = lambda ids: None
+    ar.schedule_instance_auto_relation_reconcile = lambda ids, **kwargs: None
     ar.schedule_incoming_rule_full_sync_by_model_ids = lambda ids: None
     mgmt = Management(
         organization=[1],
@@ -156,18 +126,12 @@ def upsert_nics(nics, old_data, fake: FakeGraph):
         task_id=9,
     )
     result = mgmt.controller()
+    if result["add"]["failed"] or result["update"]["failed"]:
+        raise RuntimeError(result["add"]["failed"] + result["update"]["failed"])
     return result
 
 
 def main() -> int:
-    print(f"SSH {SSH_USER}@{SSH_HOST}:{SSH_PORT}")
-    proof = ssh_run("echo ok").strip()
-    print(f"ssh_proof={proof}")
-    if proof != "ok":
-        print("SSH proof failed", file=sys.stderr)
-        return 1
-
-    upload_discover_script()
     now = int(time.time())
 
     stdout1 = ssh_discover()
@@ -221,7 +185,7 @@ def main() -> int:
         }
         ident = (edge["model_asst_id"], edge["src_inst_id"], edge["dst_inst_id"])
         if any((e["model_asst_id"], e["src_inst_id"], e["dst_inst_id"]) == ident for e in created_edges):
-            raise Exception("edge already exists")
+            raise RuntimeError("edge already exists")
         created_edges.append(edge)
         return {}
 
@@ -272,6 +236,16 @@ def main() -> int:
         )
 
     errors = []
+
+    def identities(parsed):
+        return sorted((str(n.get("nic_mac") or ""), str(n.get("nic_pci_addr") or "")) for n in parsed.get("nic", []))
+
+    first_ids = identities(parsed1)
+    print(f"两轮 MAC/PCI：{first_ids} / {identities(parsed2)}")
+    if not count1 or not first_ids or any(v in ("", "N/A") for pair in first_ids for v in pair):
+        errors.append("缺少有效网卡或 PCI 地址")
+    if first_ids != identities(parsed2):
+        errors.append("两轮 MAC 或 PCI 地址不一致")
     if count1 != count2:
         errors.append(f"nic count changed: {count1} -> {count2}")
     if second["add"]["success"]:

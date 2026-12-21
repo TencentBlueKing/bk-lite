@@ -2400,6 +2400,33 @@ class TestBuildDeepagentNodes:
         )
         assert len(captured["planner_calls"]) == 2
 
+    @pytest.mark.parametrize("failure_mode", ["exception", "repeated_receipt"])
+    def test_tool_404_keeps_resource_error_without_model_outage_notice(self, failure_mode):
+        from apps.opspilot.metis.llm.agent.tool_execution_planner import ToolPlanningError
+
+        node = ToolsNodes()
+        tool_name = "validate_probe_configuration"
+        node.all_tools = [_tool(tool_name)]
+        req = _request(user_message="验证 nacos 探针配置")
+        receipt = json.dumps({"error": "Deployment不存在: nacos-uat/nacos", "status_code": 404}, ensure_ascii=False)
+        failure = {"name": tool_name, "content": receipt, "status": "success"}
+
+        with patch.object(ToolsNodes, "_build_knowledge_retrieve_tool", return_value=None):
+            result = self._run_wrapper(
+                node,
+                req,
+                {},
+                plan_payload={"goal": req.user_message, "steps": [{"objective": "验证探针配置", "tools": [tool_name]}]},
+                raising_agent_calls={1: ToolPlanningError(f"工具 {tool_name} 执行失败: {receipt}")} if failure_mode == "exception" else None,
+                failing_agent_calls={1: failure, 2: failure} if failure_mode == "repeated_receipt" else (),
+            )
+
+        content = result["messages"][-1].content
+        assert tool_name in content
+        assert "Deployment不存在: nacos-uat/nacos" in content
+        assert "模型服务暂时不可用" not in content
+        assert "上游请求失败" not in content
+
     def test_json_tool_error_payload_triggers_replan(self):
         # 不用 list_kubernetes_pods：避免规划硬校验前置反查，干扰「JSON error → replan」断言。
         node = ToolsNodes()

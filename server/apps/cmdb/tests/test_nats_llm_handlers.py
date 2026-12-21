@@ -101,6 +101,42 @@ def test_search_models_for_llm_filters_in_process(mocker):
     assert [item["model_id"] for item in listed] == ["keep", "other_keep"]
 
 
+def test_search_models_for_llm_omits_attribute_schema(mocker):
+    mocker.patch(
+        "apps.cmdb.nats.nats._build_nats_model_permission_map",
+        return_value={1: {"permission_instances_map": {}, "inst_names": []}},
+    )
+    mocker.patch("apps.cmdb.nats.nats.get_default_group_id", return_value=[1])
+    mocker.patch(
+        "apps.cmdb.nats.nats.ModelManage.search_model",
+        return_value=[
+            {
+                "model_id": "host",
+                "model_name": "主机",
+                "classification_id": "compute",
+                "icn": "cc-host",
+                "attrs": "[...]",
+                "unique_rules": "[]",
+                "_id": 9,
+                "_labels": ["model"],
+                "permission": {"view": True},
+            }
+        ],
+    )
+    mocker.patch("apps.cmdb.nats.nats._llm_has_model_view", return_value=True)
+
+    listed = search_models_for_llm({"user_info": USER_INFO})
+
+    assert listed == [
+        {
+            "model_id": "host",
+            "model_name": "主机",
+            "classification_id": "compute",
+            "icn": "cc-host",
+        }
+    ]
+
+
 def _patch_create_permission_lookups(mocker, *, instance_operate=False, model_operate=False, permission_map=PERMISSION_MAP):
     mocker.patch("apps.cmdb.nats.nats._build_nats_permission_map", return_value=permission_map)
     mocker.patch("apps.cmdb.nats.nats.ModelManage.search_model_info", return_value={"model_id": "host", "group": [1]})
@@ -253,9 +289,7 @@ def test_create_instance_association_for_llm_rejects_without_operate(mocker):
     mocker.patch("apps.cmdb.nats.nats.InstanceManage.query_entity_by_uuids", return_value=_association_endpoints())
     create = mocker.patch("apps.cmdb.nats.nats.InstanceManage.instance_association_create_by_uuid")
     with pytest.raises(ValueError, match="insufficient instance permission"):
-        create_instance_association_for_llm(
-            _write_params(src_inst_uuid=INST_UUID, dst_inst_uuid=DST_UUID, model_asst_id="host_run_app")
-        )
+        create_instance_association_for_llm(_write_params(src_inst_uuid=INST_UUID, dst_inst_uuid=DST_UUID, model_asst_id="host_run_app"))
     create.assert_not_called()
 
 
@@ -265,9 +299,7 @@ def test_delete_instance_association_for_llm_rejects_without_operate(mocker):
     mocker.patch("apps.cmdb.nats.nats.InstanceManage.query_entity_by_uuids", return_value=_association_endpoints())
     delete = mocker.patch("apps.cmdb.nats.nats.InstanceManage.instance_association_delete_by_key")
     with pytest.raises(ValueError, match="insufficient instance permission"):
-        delete_instance_association_for_llm(
-            _write_params(src_inst_uuid=INST_UUID, dst_inst_uuid=DST_UUID, model_asst_id="host_run_app")
-        )
+        delete_instance_association_for_llm(_write_params(src_inst_uuid=INST_UUID, dst_inst_uuid=DST_UUID, model_asst_id="host_run_app"))
     delete.assert_not_called()
 
 
@@ -277,7 +309,5 @@ def test_create_instance_association_for_llm_allows_operate(mocker):
     mocker.patch("apps.cmdb.nats.nats.InstanceManage.query_entity_by_uuids", return_value=_association_endpoints())
     expected = {"src_inst_uuid": INST_UUID, "dst_inst_uuid": DST_UUID, "model_asst_id": "host_run_app"}
     mocker.patch("apps.cmdb.nats.nats.InstanceManage.instance_association_create_by_uuid", return_value=expected)
-    result = create_instance_association_for_llm(
-        _write_params(src_inst_uuid=INST_UUID, dst_inst_uuid=DST_UUID, model_asst_id="host_run_app")
-    )
+    result = create_instance_association_for_llm(_write_params(src_inst_uuid=INST_UUID, dst_inst_uuid=DST_UUID, model_asst_id="host_run_app"))
     assert result == expected

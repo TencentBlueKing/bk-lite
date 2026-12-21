@@ -1,7 +1,8 @@
-import type { InputControlConfig } from '@/app/ops-analysis/types/dataSource';
+import { optionsSourceSummary } from './optionsSourceIdentity';
+import type { InputControlConfig, ParamItem } from '@/app/ops-analysis/types/dataSource';
 import type { UnifiedFilterDefinition } from '@/app/ops-analysis/types/dashBoard';
 import { isBindableDataSourceParamType } from '@/app/ops-analysis/utils/dataSourceParamContract';
-import { OPTIONS_QUERY_INVALID } from '@/app/ops-analysis/utils/optionsQueryParamRefs';
+import { dynamicQueryParamsOf, OPTIONS_QUERY_INVALID } from '@/app/ops-analysis/utils/optionsQueryParamRefs';
 import { pickMatchingFilterDefinition } from '@/app/ops-analysis/utils/scanUnifiedFilterParams';
 
 export type OptionsQueryCandidateOrigin = 'globalFilter' | 'componentParam';
@@ -262,4 +263,40 @@ export const preferComponentSwitchLiveValue = (
 ): unknown => {
   if (!live || ref !== live.name) return upstream;
   return live.value;
+};
+
+export const optionQueryEditorContext = (
+  params: ParamItem[],
+  filters: UnifiedFilterDefinition[],
+  editingName?: string,
+) => {
+  const editingParam = params.find((param) => param.name === editingName);
+  const context: OptionsQueryEditorContext = {
+    scope: 'component',
+    self: {
+      key: editingName || '',
+      label: editingParam?.alias_name?.trim() || undefined,
+    },
+    componentParams: params.filter((param) => param.name).map((param) => ({
+      name: param.name,
+      label: param.alias_name || param.name,
+      type: param.type,
+      filterType: param.filterType,
+      value: param.value,
+      inputConfig: param.inputConfig,
+      inputMode: param.inputMode,
+      queryParams: dynamicQueryParamsOf(param.inputConfig),
+    })),
+    globalFilters: filters.filter((definition) => Boolean(definition.key)).map((definition) => ({
+      id: definition.id,
+      key: definition.key,
+      label: definition.name,
+      type: definition.type,
+      enabled: definition.enabled,
+      sourceHint: optionsSourceSummary(definition.inputConfig),
+      queryParams: dynamicQueryParamsOf(definition.inputConfig),
+      inputConfig: definition.inputConfig,
+    })),
+  };
+  return { optionsQueryContext: context };
 };

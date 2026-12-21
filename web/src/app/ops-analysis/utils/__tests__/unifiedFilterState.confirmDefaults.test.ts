@@ -4,7 +4,7 @@ import type {
   UnifiedFilterDefinition,
 } from '@/app/ops-analysis/types/dashBoard';
 import { buildRelativeTimeRangeFilterValue } from '@/app/ops-analysis/utils/filterValue';
-import { buildFilterConfigConfirmSnapshot } from '@/app/ops-analysis/utils/unifiedFilterState';
+import { buildFilterConfigConfirmSnapshot, syncFilterValuesWithDefinitions } from '@/app/ops-analysis/utils/unifiedFilterState';
 import { buildWidgetRequestParams } from '@/app/ops-analysis/utils/widgetDataTransform';
 
 const TIME_ID = 'time__timeRange';
@@ -36,6 +36,12 @@ const confirmTime = (
   );
 
 describe('buildFilterConfigConfirmSnapshot default override', () => {
+  test('新增组件时保留已清空的时间，首次创建才写入默认值', () => {
+    const definitions = [timeDefinition({ selectValue: 60 })];
+    expect(syncFilterValuesWithDefinitions(definitions, { [TIME_ID]: null })[TIME_ID]).toBeNull();
+    expect(syncFilterValuesWithDefinitions(definitions, {})[TIME_ID]).toMatchObject({ selectValue: 60 });
+  });
+
   test('timeRange 仍停在旧相对默认时，确认后改用新默认，忽略 start/end 毫秒差', () => {
     const previousDefault = buildRelativeTimeRangeFilterValue(
       360,

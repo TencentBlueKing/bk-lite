@@ -1,6 +1,6 @@
 import React from 'react';
 import { Tree, Input, Checkbox } from 'antd';
-import { SearchOutlined } from '@ant-design/icons';
+import { CaretDownFilled, SearchOutlined } from '@ant-design/icons';
 import type { DataNode as TreeDataNode } from 'antd/lib/tree';
 import {
   isFullySelected,
@@ -59,6 +59,8 @@ interface TransferLeftTreeProps {
   onChange: (keys: React.Key[]) => void;
   onSubGroupToggle: (node: TreeDataNode, includeAll: boolean) => void;
   treeHeight?: number;
+  /** 树高取自身容器的 clientHeight，不再使用外部像素高度。 */
+  fillHeight?: boolean;
   showSearch?: boolean;
 }
 
@@ -184,8 +186,31 @@ const TransferLeftTree: React.FC<TransferLeftTreeProps> = ({
   onChange,
   onSubGroupToggle,
   treeHeight = TRANSFER_TREE_HEIGHT,
+  fillHeight = false,
   showSearch = true,
 }) => {
+  const treeHostRef = React.useRef<HTMLDivElement>(null);
+  const [filledTreeHeight, setFilledTreeHeight] = React.useState(0);
+
+  React.useLayoutEffect(() => {
+    if (!fillHeight) {
+      return undefined;
+    }
+    const host = treeHostRef.current;
+    if (!host) {
+      return undefined;
+    }
+    const measure = () => {
+      const next = Math.floor(host.clientHeight);
+      if (next > 0) {
+        setFilledTreeHeight((prev) => (prev === next ? prev : next));
+      }
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(host);
+    return () => observer.disconnect();
+  }, [fillHeight]);
   const processedTreeData = React.useMemo(() => {
     if (mode === 'group' && enableSubGroupSelect) {
       return transformLeftTreeData(
@@ -221,8 +246,10 @@ const TransferLeftTree: React.FC<TransferLeftTreeProps> = ({
     onChange(newKeys);
   }, [disabled, loading, onChange]);
 
+  const resolvedTreeHeight = fillHeight ? filledTreeHeight : treeHeight;
+
   return (
-    <div className="flex flex-col">
+    <div className={fillHeight ? 'flex h-full min-h-0 flex-1 flex-col overflow-hidden' : 'flex flex-col'}>
       {showSearch ? (
         <div className="p-2">
           <Input
@@ -234,22 +261,51 @@ const TransferLeftTree: React.FC<TransferLeftTreeProps> = ({
           />
         </div>
       ) : null}
-      <div className={showSearch ? 'p-1' : 'px-1 pb-1 pt-3'}>
-        <Tree
-          blockNode
-          virtual
-          height={treeHeight}
-          checkable={mode === 'group'}
-          selectable={false}
-          checkStrictly={mode === 'group'}
-          expandedKeys={leftExpandedKeys}
-          onExpand={(keys) => onExpandedKeysChange(keys)}
-          checkedKeys={mode === 'group' ? { checked: selectedKeys, halfChecked: [] } : undefined}
-          treeData={processedTreeData}
-          disabled={disabled || loading}
-          onCheck={mode === 'group' ? handleCheck : undefined}
-        />
-      </div>
+      {fillHeight ? (
+        <div className="relative min-h-0 flex-1 overflow-hidden">
+          <div className="absolute inset-0 overflow-hidden px-1 pb-1 pt-3">
+            <div ref={treeHostRef} className="h-full overflow-hidden">
+              {resolvedTreeHeight > 0 ? (
+                <Tree
+                  blockNode
+                  virtual
+                  height={resolvedTreeHeight}
+                  showLine={mode === 'group' ? { showLeafIcon: false } : undefined}
+                  switcherIcon={mode === 'group' ? <CaretDownFilled className="!text-[12px] text-[var(--color-text-3)]" /> : undefined}
+                  checkable={mode === 'group'}
+                  selectable={false}
+                  checkStrictly={mode === 'group'}
+                  expandedKeys={leftExpandedKeys}
+                  onExpand={(keys) => onExpandedKeysChange(keys)}
+                  checkedKeys={mode === 'group' ? { checked: selectedKeys, halfChecked: [] } : undefined}
+                  treeData={processedTreeData}
+                  disabled={disabled || loading}
+                  onCheck={mode === 'group' ? handleCheck : undefined}
+                />
+              ) : null}
+            </div>
+          </div>
+        </div>
+      ) : (
+        <div className={showSearch ? 'p-1' : 'px-1 pb-1 pt-3'}>
+          <Tree
+            blockNode
+            virtual
+            height={resolvedTreeHeight}
+            showLine={mode === 'group' ? { showLeafIcon: false } : undefined}
+            switcherIcon={mode === 'group' ? <CaretDownFilled className="!text-[12px] text-[var(--color-text-3)]" /> : undefined}
+            checkable={mode === 'group'}
+            selectable={false}
+            checkStrictly={mode === 'group'}
+            expandedKeys={leftExpandedKeys}
+            onExpand={(keys) => onExpandedKeysChange(keys)}
+            checkedKeys={mode === 'group' ? { checked: selectedKeys, halfChecked: [] } : undefined}
+            treeData={processedTreeData}
+            disabled={disabled || loading}
+            onCheck={mode === 'group' ? handleCheck : undefined}
+          />
+        </div>
+      )}
     </div>
   );
 };

@@ -2,11 +2,16 @@ import assert from 'node:assert/strict';
 
 import {
   buildAlertDetailMetricQuery,
+  buildAlertPolicyNameUrl,
   buildAlertSnapshotChartModel,
   buildAlertSnapshotChartValues,
   alertConditionTabLabel,
+  formatAlertChartHeading,
+  formatAlertDetailOverlayValue,
   listAlertSnapshotSeriesRefs,
+  markAlertChartTriggers,
   decorateAlertSnapshotChartData,
+  resolveAlertConditionChartUnit,
   resolveAlertDetailChartUnit,
   resolveAlertDetailMetric
 } from '../src/app/monitor/(pages)/event/alert/alertDetailUtils';
@@ -588,6 +593,225 @@ assert.deepEqual(
     },
   ]).dataValues,
   [[200, '85']]
+);
+
+assert.deepEqual(buildAlertSnapshotChartModel(thresholdSnapshots).triggerPoints, [
+  { time: 260, value: '91' },
+  { time: 320, value: '95' },
+]);
+
+const successRateSnapshots = [
+  {
+    type: 'pre_alert',
+    event_time: 100,
+    raw_data: { values: [[100, '100']] },
+  },
+  {
+    type: 'event',
+    event_time: 200,
+    raw_data: { values: [[140, '100'], [180, '50']] },
+  },
+  {
+    type: 'info',
+    event_time: 320,
+    raw_data: { values: [[180, '50'], [320, '100']] },
+  },
+];
+const successRateChart = buildAlertSnapshotChartModel(successRateSnapshots);
+assert.deepEqual(successRateChart.triggerPoints, [{ time: 200, value: '50' }]);
+assert.deepEqual(
+  successRateChart.dataValues.find(([time]) => time === 200),
+  [200, '50']
+);
+assert.equal(
+  successRateChart.triggerPoints.some((point) => point.value === '100'),
+  false
+);
+assert.deepEqual(
+  buildAlertSnapshotChartModel([
+    {
+      type: 'event',
+      raw_data: { values: [[140, '100'], [180, '50']] },
+    },
+  ]).triggerPoints,
+  [{ time: 180, value: '50' }]
+);
+assert.deepEqual(
+  buildAlertSnapshotChartModel(successRateSnapshots, { alertType: 'no_data' }).triggerPoints,
+  []
+);
+assert.deepEqual(
+  buildAlertSnapshotChartModel([
+    { type: 'event', event_time: 200, raw_data: {} },
+    { type: 'no_data', event_time: 220, raw_data: { values: [[220, '1']] } },
+  ]).triggerPoints,
+  []
+);
+
+const multiTriggerSnapshots = [
+  {
+    type: 'event',
+    event_time: 250,
+    raw_data: {
+      series: {
+        a: { values: [[100, '90'], [200, '40']] },
+        b: { values: [[100, '10'], [220, '3']] },
+      },
+    },
+  },
+  {
+    type: 'info',
+    event_time: 300,
+    raw_data: {
+      series: {
+        a: { values: [[300, '80']] },
+        b: { values: [[300, '1']] },
+      },
+    },
+  },
+];
+assert.deepEqual(
+  buildAlertSnapshotChartModel(multiTriggerSnapshots, { seriesRef: 'a' }).triggerPoints,
+  [{ time: 250, value: '40' }]
+);
+assert.deepEqual(
+  buildAlertSnapshotChartModel(multiTriggerSnapshots, { seriesRef: 'b' }).triggerPoints,
+  [{ time: 250, value: '3' }]
+);
+assert.deepEqual(
+  buildAlertSnapshotChartModel(
+    [
+      {
+        type: 'event',
+        raw_data: {
+          series: {
+            a: { values: [[100, '90'], [200, '40']] },
+            b: { values: [[100, '10'], [220, '3']] },
+          },
+        },
+      },
+    ],
+    { seriesRef: 'b' }
+  ).triggerPoints,
+  [{ time: 220, value: '3' }]
+);
+assert.deepEqual(
+  markAlertChartTriggers(
+    [
+      { time: 100, value1: 100 },
+      { time: 200, value1: 50 },
+    ],
+    [{ time: 200, value: '50' }]
+  ),
+  [
+    { time: 100, value1: 100 },
+    { time: 200, value1: 50, trigger: true },
+  ]
+);
+
+assert.equal(formatAlertDetailOverlayValue(2.03112868), '2.03');
+assert.equal(formatAlertDetailOverlayValue(2.1), '2.1');
+assert.equal(formatAlertDetailOverlayValue(50), '50');
+assert.equal(formatAlertDetailOverlayValue(1000), '1000');
+assert.equal(formatAlertDetailOverlayValue(1000.126), '1000.13');
+assert.equal(formatAlertDetailOverlayValue(null), '—');
+
+assert.equal(
+  resolveAlertDetailChartUnit({ policy: {}, metric: { unit: 'percent' } }, ''),
+  'percent'
+);
+assert.equal(
+  resolveAlertDetailChartUnit({ policy: {}, metric: { unit: 's' } }, ''),
+  's'
+);
+assert.equal(
+  resolveAlertDetailChartUnit(
+    { policy: { threshold_unit: 's' }, metric: { unit: 'ms' } },
+    ''
+  ),
+  's'
+);
+assert.equal(
+  resolveAlertDetailChartUnit(
+    { policy: { threshold_unit: 'none' }, metric: { unit: 'percent' } },
+    ''
+  ),
+  'none'
+);
+assert.equal(
+  resolveAlertDetailChartUnit(
+    { policy: { calculation_unit: '', metric_unit: '' }, metric: { unit: 's' } },
+    null
+  ),
+  's'
+);
+assert.equal(
+  resolveAlertConditionChartUnit({ calculation_unit: '', threshold_unit: '' }, 'percent'),
+  'percent'
+);
+assert.equal(
+  resolveAlertConditionChartUnit({ calculation_unit: 's', threshold_unit: 'ms' }, 'percent'),
+  's'
+);
+assert.equal(
+  resolveAlertConditionChartUnit({ calculation_unit: 'none', threshold_unit: '' }, 'percent'),
+  'none'
+);
+assert.equal(
+  resolveAlertConditionChartUnit({
+    calculation_unit: '',
+    threshold_unit: '',
+    metric_unit: 's',
+  }),
+  's'
+);
+assert.equal(formatAlertChartHeading('单点成功率', '%'), '单点成功率（%）');
+assert.equal(formatAlertChartHeading('HTTP响应时间', 's'), 'HTTP响应时间（s）');
+assert.equal(formatAlertChartHeading('HTTP响应状态码', ''), 'HTTP响应状态码');
+assert.equal(formatAlertChartHeading('计数', '   '), '计数');
+
+const groupRuleUrl = new URL(
+  buildAlertPolicyNameUrl({
+    policy: {
+      id: 14,
+      name: '拨测成功率过低',
+      monitor_object: 3,
+      policy_group: { id: 8, rule_id: 21 },
+    },
+    monitorName: 'Website',
+  }) || '',
+  'http://localhost'
+);
+assert.equal(groupRuleUrl.pathname, '/monitor/event/strategy/detail');
+assert.equal(groupRuleUrl.searchParams.get('type'), 'groupRule');
+assert.equal(groupRuleUrl.searchParams.get('id'), '14');
+assert.equal(groupRuleUrl.searchParams.get('groupId'), '8');
+assert.equal(groupRuleUrl.searchParams.get('ruleId'), '21');
+assert.equal(groupRuleUrl.searchParams.get('monitorObjId'), '3');
+assert.equal(
+  buildAlertPolicyNameUrl({
+    policy: {
+      id: 14,
+      monitor_object: 3,
+      policy_group: { id: 8 },
+    },
+    monitorName: 'Website',
+  }),
+  '/monitor/event/policy-group?objId=3&groupId=8'
+);
+const editUrl = new URL(
+  buildAlertPolicyNameUrl({
+    policy: { id: 9, name: 'CPU 策略', monitor_object: 3, policy_group: null },
+    monitorName: 'Host',
+  }) || '',
+  'http://localhost'
+);
+assert.equal(editUrl.searchParams.get('type'), 'edit');
+assert.equal(editUrl.searchParams.get('id'), '9');
+assert.equal(buildAlertPolicyNameUrl({ policy: null }), null);
+assert.equal(
+  buildAlertPolicyNameUrl({ policy: { name: '已删除', monitor_object: 3 } }),
+  null
 );
 
 assert.equal(alertConditionTabLabel('a', '错误率'), 'a 错误率');

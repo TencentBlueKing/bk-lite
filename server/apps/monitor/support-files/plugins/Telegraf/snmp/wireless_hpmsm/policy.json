@@ -4,7 +4,7 @@
   "templates": [
     {
       "name": "HPE MSM无线设备CPU使用率过高",
-      "alert_name": "无线设备${resource_name} CPU 使用率过高",
+      "alert_name": "无线设备${resource_name} CPU 使用率过高，当前 ${value}",
       "description": "监控 HPE MSM / Colubris 无线设备的当前 CPU 使用率，当持续高于阈值时触发告警。",
       "metric_name": "device_cpu_usage",
       "algorithm": "last_over_time",
@@ -29,7 +29,7 @@
     },
     {
       "name": "HPE MSM无线设备内存使用率过高",
-      "alert_name": "无线设备${resource_name} 内存使用率过高",
+      "alert_name": "无线设备${resource_name} 内存使用率过高，当前 ${value}",
       "description": "监控 HPE MSM / Colubris 无线设备的内存使用率，当持续高于阈值时触发告警。",
       "metric_name": "device_memory_usage",
       "algorithm": "last_over_time",

@@ -126,6 +126,7 @@ export const DEFAULT_LABELS: IsoflowLabels = {
   description: 'Description',
   labelHeight: 'Label height',
   descriptionPlaceholder: 'Enter text...',
+  descriptionFormatWarning: 'This description has been reformatted. Editing it will remove unsupported content such as embedded images. Back up the diagram first.',
   delete: 'Delete',
   untitledNode: 'Untitled',
   width: 'Width',

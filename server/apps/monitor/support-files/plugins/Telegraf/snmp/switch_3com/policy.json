@@ -4,7 +4,7 @@
   "templates": [
     {
       "name": "3Com交换机CPU使用率过高",
-      "alert_name": "交换机${resource_name} CPU 使用率过高",
+      "alert_name": "交换机${resource_name} CPU 使用率过高，当前 ${value}",
       "description": "监控 3Com 交换机控制平面的 CPU 使用率，当持续高于阈值时触发告警，提示可能存在控制平面过载、路由震荡或异常流量，避免管理响应变慢或转发受影响。",
       "metric_name": "device_cpu_usage",
       "algorithm": "last_over_time",
@@ -29,7 +29,7 @@
     },
     {
       "name": "3Com交换机内存使用率过高",
-      "alert_name": "交换机${resource_name} 内存使用率过高",
+      "alert_name": "交换机${resource_name} 内存使用率过高，当前 ${value}",
       "description": "监控 3Com 交换机的内存使用率，当持续高于阈值时触发告警，提示可能存在内存泄漏或资源紧张，避免设备稳定性下降。",
       "metric_name": "device_memory_usage",
       "algorithm": "last_over_time",
@@ -84,7 +84,7 @@
     },
     {
       "name": "3Com交换机温度过高",
-      "alert_name": "交换机${resource_name} 槽位 ${metric__slot} 温度过高",
+      "alert_name": "交换机${resource_name} 槽位 ${metric__slot} 温度过高，当前 ${value}",
       "description": "监控 3Com 交换机各槽位温度读数，当温度超过安全阈值时触发告警，提示可能存在风扇故障、散热不良或环境过热。",
       "metric_name": "device_temperature_celsius",
       "algorithm": "last_over_time",

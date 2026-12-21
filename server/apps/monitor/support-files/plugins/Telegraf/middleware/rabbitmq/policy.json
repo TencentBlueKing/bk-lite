@@ -4,7 +4,7 @@
   "templates": [
     {
       "name": "节点存活状态",
-      "alert_name": "RabbitMQ节点 ${resource_name} 服务中断",
+      "alert_name": "RabbitMQ节点 ${resource_name} 服务中断，当前 ${value}",
       "description": "监测节点持续运行时间（秒）。Management API 的 uptime 为毫秒，策略已换算为秒；异常重启会导致连接中断。",
       "metric_name": "rabbitmq_node_uptime",
       "algorithm": "last_over_time",
@@ -34,7 +34,7 @@
     },
     {
       "name": "就绪消息堆积",
-      "alert_name": "RabbitMQ集群 ${resource_name} 消费延迟",
+      "alert_name": "RabbitMQ集群 ${resource_name} 消费延迟，当前 ${value}",
       "description": "检测待消费消息数，持续积压表明消费者处理能力不足。",
       "metric_name": "rabbitmq_overview_messages_ready",
       "algorithm": "last_over_time",
@@ -59,7 +59,7 @@
     },
     {
       "name": "发布速率突增",
-      "alert_name": "RabbitMQ交换器 ${resource_name} 写入过载",
+      "alert_name": "RabbitMQ交换器 ${resource_name} 写入过载，当前 ${value}",
       "description": "检测消息发布速率，异常增长可能导致积压。需评估生产者流量。",
       "metric_name": "rabbitmq_overview_messages_published_rate",
       "algorithm": "max_over_time",

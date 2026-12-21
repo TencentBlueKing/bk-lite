@@ -25,6 +25,7 @@ interface DashboardToolbarProps {
     panelBorderColor: string;
   };
   exporting: boolean;
+  exportDisabled?: boolean;
   isFullscreen: boolean;
   isEditMode: boolean;
   saving: boolean;
@@ -55,6 +56,7 @@ const DashboardToolbar: React.FC<DashboardToolbarProps> = ({
   selectedDashboard,
   chartTheme,
   exporting,
+  exportDisabled,
   isFullscreen,
   isEditMode,
   saving,
@@ -232,6 +234,7 @@ const DashboardToolbar: React.FC<DashboardToolbarProps> = ({
               type="text"
               icon={<DownloadOutlined style={{ fontSize: 16 }} />}
               loading={exporting}
+              disabled={exportDisabled}
               onClick={onExportPdf}
               className="rounded-full!"
             />

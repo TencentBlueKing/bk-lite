@@ -19,10 +19,39 @@
 | 长期架构决定 | `docs/adr/` |
 | Agent 工作流与技能清单 | `docs/agents/` |
 | 发布记录 | `docs/changelog/` |
+| 产品决策记忆 | `docs/design/product-decisions/` |
+| 评审、审计与排查记录 | `docs/reviews/` |
+| 现网验证 | `docs/validation/` |
+| 对外 API 接入 | `docs/openapi-gateway/` |
 
 按任务读取相关入口，并以当前代码、配置和测试为最终证据。修改 `server/` 或
 `agents/` 前，按影响范围阅读后端工程、安全、可靠性和质量 capability；只读取
 本次任务相关章节。
+
+## 文档落点
+
+新文档只写入下表。禁止在仓库根目录、`server/apps/**/docs/notes/`、`docs/superpowers/` 或源码目录新建计划、评审、设计或说明。
+
+| 要写的内容 | 落点 |
+|---|---|
+| 共享术语 | 改 `CONTEXT.md`，不另建 glossary |
+| 长期能力、验收、运行边界 | `specs/capabilities/` |
+| 跨会话变更 | `specs/changes/<feature>/spec.md`，ticket 只按 `docs/agents/issue-tracker.md` |
+| 难回滚取舍 | `docs/adr/` |
+| 已确认的产品决策 | `docs/design/product-decisions/` |
+| 模块架构、调用链、数据流 | `docs/design-docs/` |
+| 部署、发布、排障、热更新 | `docs/operations/` |
+| 评审、审计、排查记录 | `docs/reviews/<topic>/` |
+| 现网或真机验证 | `docs/validation/` |
+| 网关接入说明 | `docs/openapi-gateway/` |
+| 单个模块的接口清单 | `server/apps/<app>/docs/open_api.md` |
+| 测试写法 | 只改 `server/docs/testing-guide.md` |
+| 发布记录 | `docs/changelog/` |
+
+- 插件 guide、`deploy/` 里随部署单元阅读的说明、包 README，以及只解释紧邻源码的短说明，留在原目录。
+- 被该包代码或 README 引用的包内文档留在包内，例如 `agents/stargazer/docs/`。
+- `docs/superpowers/` 与 `openspec/` 只读，不再新增 plan、design、proposal、verification。
+- 一次变更最多一份主 spec。证据和评审放进 `docs/reviews/<topic>/` 或该 change 目录，不在应用下再建 `docs/notes/`。
 
 ## 工作风格：pstack / poteto mode
 

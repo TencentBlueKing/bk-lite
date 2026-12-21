@@ -1,6 +1,6 @@
 """UNASSIGNED 兜底节拍测试。
 
-对照 server/apps/alerts/docs/notes/2026-07-23-alert-unassigned-assignment-fix.md §4.2:
+对照 docs/reviews/alerts/2026-07-23-alert-unassigned-assignment-fix.md §4.2:
 周期扫描仍未分派的告警重新入 auto_assignment outbox,覆盖"告警变 UNASSIGNED 后
 没有新事件流入,主链路再无机会触发分派"的场景。
 """

@@ -4,7 +4,7 @@
   "templates": [
     {
       "name": "ACKSYS无线设备堆内存使用率过高",
-      "alert_name": "无线设备${resource_name} 堆内存使用率过高",
+      "alert_name": "无线设备${resource_name} 堆内存使用率过高，当前 ${value}",
       "description": "监控 ACKSYS WaveOS 无线设备的堆内存使用率（由堆总量与空闲字节推导），当持续高于阈值时触发告警，提示可能存在内存压力并影响转发或管理服务。",
       "metric_name": "device_memory_usage",
       "algorithm": "last_over_time",
@@ -29,7 +29,7 @@
     },
     {
       "name": "ACKSYS无线设备温度过高",
-      "alert_name": "无线设备${resource_name} 温度过高",
+      "alert_name": "无线设备${resource_name} 温度过高，当前 ${value}",
       "description": "监控 ACKSYS 无线设备主板温度（毫摄氏度标量换算为摄氏度；传感器不可用读数已排除），超过阈值时触发告警，提示可能存在机箱温升或射频硬件热压力。",
       "metric_name": "device_temperature_celsius",
       "algorithm": "last_over_time",

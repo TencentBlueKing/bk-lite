@@ -53,6 +53,25 @@ def _prefix_for_host(host_id: str) -> str:
     return host_id
 
 
+def process_instance_ids_for_host(host_monitor_id: str) -> list[str]:
+    """一台主机下全部监控视图可见的 Process 实例 ID，不受圆点 12 槽位限制。"""
+    host_id = str(host_monitor_id or "").strip()
+    if not host_id:
+        return []
+    prefix = _prefix_for_host(host_id)
+    rows = (
+        MonitorInstance.objects.filter(
+            monitor_object__name=_PROCESS_OBJECT_NAME,
+            is_deleted=False,
+            is_active=True,
+            id__startswith=prefix,
+        )
+        .order_by("id")
+        .values_list("id", flat=True)
+    )
+    return [storage_id for storage_id in rows if extract_monitor_instance_id(storage_id) == host_id]
+
+
 def list_processes_for_hosts(host_monitor_ids) -> list[dict]:
     host_ids = _host_ids(host_monitor_ids)
     if not host_ids:

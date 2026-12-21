@@ -34,7 +34,7 @@
     },
     {
       "name": "Kafka Broker 数量异常",
-      "alert_name": "Kafka ${resource_name} Broker 数量不足",
+      "alert_name": "Kafka ${resource_name} Broker 数量不足，当前 ${value}",
       "description": "监控集群 Broker 数量，若低于副本因子数可能导致数据不可用。",
       "metric_name": "kafka_brokers_gauge",
       "algorithm": "last_over_time",
@@ -74,7 +74,7 @@
     },
     {
       "name": "Kafka 消费者组延迟过高",
-      "alert_name": "Kafka ${resource_name} 消费延迟严重",
+      "alert_name": "Kafka ${resource_name} 消费延迟严重，当前 ${value}",
       "description": "监控消费者组延迟消息数，过高可能导致数据延迟处理。",
       "metric_name": "kafka_consumergroup_lag",
       "algorithm": "max_over_time",
@@ -114,7 +114,7 @@
     },
     {
       "name": "Kafka 分区偏移量停滞",
-      "alert_name": "Kafka ${resource_name} 分区无新数据",
+      "alert_name": "Kafka ${resource_name} 分区无新数据，当前 ${value}",
       "description": "检测分区最新偏移量增长率，停滞可能表明生产者异常。",
       "metric_name": "kafka_topic_partition_current_offset",
       "algorithm": "last_over_time",
@@ -139,7 +139,7 @@
     },
     {
       "name": "Kafka 虚拟内存过大",
-      "alert_name": "Kafka ${resource_name} 虚拟内存异常",
+      "alert_name": "Kafka ${resource_name} 虚拟内存异常，当前 ${value}",
       "description": "检测探针进程虚拟内存，过大可能发生内存交换。阈值单位为字节。",
       "metric_name": "process_virtual_memory_bytes_gauge",
       "algorithm": "max_over_time",

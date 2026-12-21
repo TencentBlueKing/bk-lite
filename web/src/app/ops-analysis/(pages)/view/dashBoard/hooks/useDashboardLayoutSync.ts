@@ -72,7 +72,9 @@ export const buildFiltersFromDashboardLayout = ({
   previousDefinitions,
   dataSources,
   dataVariables = [],
+  confirmedWidgetId,
 }: {
+  confirmedWidgetId?: string;
   layout: DashboardLayoutItem[];
   previousDefinitions: UnifiedFilterDefinition[];
   dataSources: DatasourceItem[];
@@ -98,6 +100,7 @@ export const buildFiltersFromDashboardLayout = ({
             filterBindings: querySource.filterBindings,
           };
           return {
+            confirmed: item.i === confirmedWidgetId,
             params: resolveWidgetBindableParams(sourceConfig, dataSource),
             filterBindings: querySource.filterBindings,
             sourceLabel: dataSource?.name || dataSource?.rest_api,
@@ -321,10 +324,12 @@ export const useDashboardLayoutSync = ({
     (
       nextLayout: DashboardLayoutItem[],
       previousDefinitions: UnifiedFilterDefinition[],
+      confirmedWidgetId?: string,
     ): UnifiedFilterDefinition[] =>
       relabelApplicationTopologyFilters({
         filters: buildFiltersFromDashboardLayout({
           layout: nextLayout,
+          confirmedWidgetId,
           previousDefinitions,
           dataSources,
           dataVariables,

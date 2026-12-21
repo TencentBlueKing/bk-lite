@@ -932,6 +932,15 @@ def test_node_mgmt_stale_version_message_is_rejected_before_worker_claim(monkeyp
         "_claim_collect_task_execution",
         lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("stale node message must not claim")),
     )
+    from apps.cmdb.models.immediate_collection_run import ImmediateCollectionRun
+
+    ImmediateCollectionRun.objects.create(
+        collect_task=task,
+        stage="upload",
+        operator="admin",
+        started_at=now(),
+        logs=[],
+    )
 
     ct.sync_collect_task(
         task.id,
@@ -943,6 +952,10 @@ def test_node_mgmt_stale_version_message_is_rejected_before_worker_claim(monkeyp
     task.refresh_from_db()
     assert task.exec_status == CollectRunStatusType.ERROR
     assert task.collect_digest == {"message": "NODE_MGMT_CONFIG_STALE"}
+    run = ImmediateCollectionRun.objects.get(collect_task=task)
+    assert run.stage == "failed"
+    assert run.error_code == "config_version_changed"
+    assert run.logs[-1]["result"] == "节点配置已变化，这一轮没有写入"
 
 
 @pytest.mark.django_db

@@ -1,5 +1,7 @@
 import React from 'react';
-import { cleanup, render, waitFor } from '@testing-library/react';
+import { cleanup, render, waitFor, within } from '@testing-library/react';
+import { message } from 'antd';
+import userEvent from '@testing-library/user-event';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import UserRuleFormModal from '../userRuleFormModal';
 
@@ -269,11 +271,11 @@ describe('UserRuleFormModal module fetch', () => {
     expect(getAppData).not.toHaveBeenCalled();
   });
 
-  it('disables type radios and operate checkboxes while previewing a rule', async () => {
+  it('shows the saved grant on the type list while previewing a rule', async () => {
     getAppModules.mockResolvedValue([{ name: 'skill', display_name: 'Agent' }]);
     getAppData.mockResolvedValue({ items: [], count: 0 });
 
-    const { getByRole, findByRole } = render(
+    const { findByRole, getByText, queryByRole } = render(
       <UserRuleFormModal
         open
         mode="preview"
@@ -294,11 +296,93 @@ describe('UserRuleFormModal module fetch', () => {
       />,
     );
 
-    const specific = await findByRole('radio', { name: 'system.permission.specificData' }) as HTMLInputElement;
-    expect(specific.disabled).toBe(true);
-    expect((getByRole('radio', { name: 'system.permission.allData' }) as HTMLInputElement).disabled).toBe(true);
-    expect((getByRole('checkbox', { name: 'system.permission.operate' }) as HTMLInputElement).disabled).toBe(true);
-    expect((getByRole('checkbox', { name: 'system.permission.view' }) as HTMLInputElement).disabled).toBe(true);
+    expect(await findByRole('tab', { name: 'Agent' })).toBeTruthy();
+    expect(queryByRole('button', { name: 'system.permission.addInstanceType' })).toBeNull();
+    expect(queryByRole('button', { name: 'system.permission.addGrant' })).toBeNull();
+    expect(getByText('Kubernetes 数据汇总')).toBeTruthy();
+    expect(getByText('system.permission.viewAndOperate')).toBeTruthy();
+  });
+
+  it('adds a type from search and saves one all-instances grant from the dialog', async () => {
+    getAppModules.mockResolvedValue([{ name: 'skill', display_name: 'Agent' }]);
+    getAppData.mockResolvedValue({ items: [], count: 0 });
+
+    const { findByRole, findByPlaceholderText, getByRole, getByText, queryByRole } = render(
+      <UserRuleFormModal
+        open
+        mode="create"
+        app="opspilot"
+        orgId="1"
+        orgName="默认"
+      />,
+    );
+
+    const user = userEvent.setup();
+    expect(await findByRole('tab', { name: /Agent/, selected: true })).toBeTruthy();
+    await user.click(await findByRole('button', { name: 'system.permission.addInstanceType' }));
+    const search = await findByPlaceholderText('system.permission.searchInstanceType');
+    await user.type(search, 'Ag');
+    expect((await findByRole('checkbox', { name: 'Agent' }) as HTMLInputElement).checked).toBe(true);
+    await user.click(await findByRole('button', { name: 'system.permission.addGrant' }));
+    const dialog = getByRole('dialog');
+    await user.click(within(dialog).getByRole('tab', { name: 'system.permission.specificInstances' }));
+    await user.click(dialog.querySelector('button.ant-btn-primary') as HTMLButtonElement);
+    expect(getByRole('dialog').textContent).toContain('system.permission.pickInstancesRequired');
+
+    await user.click(within(getByRole('dialog')).getByRole('tab', { name: 'system.permission.allInstances' }));
+    await user.click(getByRole('dialog').querySelector('button.ant-btn-primary') as HTMLButtonElement);
+    await waitFor(() => {
+      expect(queryByRole('dialog')).toBeNull();
+    });
+    expect(getByRole('tab', { name: /Agent/, selected: true })).toBeTruthy();
+    expect(getByText('system.permission.allInstances')).toBeTruthy();
+    expect(getByText('system.permission.viewOnly')).toBeTruthy();
+    if (!queryByRole('checkbox', { name: 'Agent' })) {
+      await user.click(getByRole('button', { name: 'system.permission.addInstanceType' }));
+    }
+    expect((getByRole('checkbox', { name: 'Agent' }) as HTMLInputElement).checked).toBe(true);
+
+    const warn = vi.spyOn(message, 'warning').mockImplementation(() => undefined as never);
+    await user.click(getByRole('button', { name: 'Agent system.permission.removeType' }));
+    expect(warn).toHaveBeenCalledWith('system.permission.keepOneInstanceType');
+    expect(getByRole('tab', { name: /Agent/, selected: true })).toBeTruthy();
+    expect((getByRole('checkbox', { name: 'Agent' }) as HTMLInputElement).checked).toBe(true);
+    warn.mockRestore();
+  });
+
+  it('keeps the current tab selected when another type is added', async () => {
+    getAppModules.mockResolvedValue([
+      { name: 'skill', display_name: 'Agent' },
+      { name: 'tool', display_name: 'Tool' },
+    ]);
+    getAppData.mockResolvedValue({ items: [], count: 0 });
+
+    const { findByRole, getByRole, queryByRole } = render(
+      <UserRuleFormModal
+        open
+        mode="create"
+        app="opspilot"
+        orgId="1"
+        orgName="默认"
+      />,
+    );
+
+    const user = userEvent.setup();
+    expect(await findByRole('tab', { name: /Agent/, selected: true })).toBeTruthy();
+    await user.click(getByRole('button', { name: 'system.permission.addInstanceType' }));
+    expect((await findByRole('checkbox', { name: 'Agent' }) as HTMLInputElement).checked).toBe(true);
+    await user.click(await findByRole('checkbox', { name: 'Tool' }));
+    expect(getByRole('tab', { name: /Agent/, selected: true })).toBeTruthy();
+    expect(getByRole('tab', { name: /Tool/, selected: false })).toBeTruthy();
+
+    await user.click(getByRole('checkbox', { name: 'Tool' }));
+    expect(queryByRole('tab', { name: /Tool/ })).toBeNull();
+    const warn = vi.spyOn(message, 'warning').mockImplementation(() => undefined as never);
+    await user.click(getByRole('checkbox', { name: 'Agent' }));
+    expect(warn).toHaveBeenCalledWith('system.permission.keepOneInstanceType');
+    expect((getByRole('checkbox', { name: 'Agent' }) as HTMLInputElement).checked).toBe(true);
+    expect(getByRole('tab', { name: /Agent/, selected: true })).toBeTruthy();
+    warn.mockRestore();
   });
 
   it('does not loop when the create-rule permission tree mounts', async () => {

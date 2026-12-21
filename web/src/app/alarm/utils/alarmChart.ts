@@ -100,3 +100,38 @@ export function processDataForStackedBarChart(
 
   return buckets;
 }
+
+export function chartColorsByLevelName(
+  levels: Array<{ level_display_name?: string; color?: string }>
+): Record<string, string> {
+  return Object.fromEntries(
+    levels.flatMap((level) => {
+      const name = level.level_display_name?.trim();
+      const color = level.color?.trim();
+      return name && color ? [[name, color]] : [];
+    })
+  );
+}
+
+const niceTickStep = (span: number) => {
+  if (span <= 1) return 1;
+  const rough = span / 3;
+  const magnitude = 10 ** Math.floor(Math.log10(rough));
+  const residual = rough / magnitude;
+  const base = residual <= 1 ? 1 : residual <= 2 ? 2 : residual <= 5 ? 5 : 10;
+  return base * magnitude;
+};
+
+/** 按数据峰值向上取整档，得到 0、20、40、60 这类整数刻度。 */
+export function chartValueTicks(minValue: number, maxValue: number): number[] {
+  if (!Number.isFinite(minValue) || !Number.isFinite(maxValue)) return [0];
+  const high = Math.max(minValue, maxValue, 0);
+  if (high <= 0) return [0];
+  const step = niceTickStep(high);
+  const top = Math.ceil(high / step) * step;
+  const ticks: number[] = [];
+  for (let value = 0; value <= top + step * 0.001; value += step) {
+    ticks.push(Math.round(value));
+  }
+  return Array.from(new Set(ticks));
+}

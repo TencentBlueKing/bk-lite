@@ -2,29 +2,13 @@
 
 import React from 'react';
 import PermissionWrapper from '@/components/permission';
+import EventLevelTag from '@/app/alarm/components/event-level-tag';
 import LevelIcon from '@/app/alarm/components/levelIcon';
 import { useTranslation } from '@/utils/i18n';
-import { Grid, Typography, Row, Col, Table, Tag, Button, Space } from 'antd';
+import { Grid, Typography, Row, Col, Table, Button, Space } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { PlusOutlined } from '@ant-design/icons';
 import { LevelItem, LevelMetaGroup } from '@/app/alarm/types/index';
-import { BRAND, NEUTRAL } from '@/app/alarm/constants/colors';
-
-const getLevelTagStyle = (color?: string, compact?: boolean) => ({
-  backgroundColor: color || BRAND.LEVEL_FALLBACK_AMBER,
-  color: NEUTRAL.ON_DARK_FG,
-  border: 'none',
-  borderRadius: compact ? 7 : 8,
-  display: 'inline-flex',
-  alignItems: 'center',
-  gap: compact ? 2 : 4,
-  paddingInline: compact ? 5 : 7,
-  paddingBlock: compact ? 2 : 3,
-  marginInlineEnd: 0,
-  fontSize: compact ? 11 : 12,
-  lineHeight: 1.4,
-  maxWidth: '100%',
-});
 
 interface LevelManagementPanelProps {
   levelMeta: Record<string, LevelMetaGroup>;
@@ -70,28 +54,25 @@ export default function LevelManagementPanel({
       key: 'level_display_name',
       width: isCompactLevelView ? 140 : 228,
       render: (_value, record) => (
-        <Tag style={getLevelTagStyle(record.color, isCompactLevelView)}>
-          <span
-            className={
-              isCompactLevelView
-                ? 'flex h-3 w-3 shrink-0 items-center justify-center leading-none'
-                : 'flex h-3.5 w-3.5 shrink-0 items-center justify-center leading-none'
-            }
-          >
+        <EventLevelTag
+          compact={isCompactLevelView}
+          color={record.color}
+          icon={
             <LevelIcon
               icon={record.icon}
               className={isCompactLevelView ? 'h-3 w-3' : 'h-3.5 w-3.5'}
-              style={{ color: NEUTRAL.ON_DARK_FG, lineHeight: 1 }}
             />
-          </span>
-          <span
-            className="truncate"
-            style={{ maxWidth: levelNameTextMaxWidth }}
-            title={record.level_display_name}
-          >
-            {record.level_display_name}
-          </span>
-        </Tag>
+          }
+          label={
+            <span
+              className="truncate"
+              style={{ maxWidth: levelNameTextMaxWidth }}
+              title={record.level_display_name}
+            >
+              {record.level_display_name}
+            </span>
+          }
+        />
       ),
     },
     {

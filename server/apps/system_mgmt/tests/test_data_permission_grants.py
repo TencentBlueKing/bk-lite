@@ -1,0 +1,282 @@
+"""数据权限：保存结果、复制，以及 NATS 仍返回的 team/instance。
+
+不断言规则 JSON 的字段名。team 仍表示可查看且可操作。
+仅查看的全部授权也把组织放进 team。
+"""
+
+import pytest
+from django.contrib.auth.hashers import make_password
+from rest_framework.test import APIClient
+
+from apps.system_mgmt import nats_api
+from apps.system_mgmt.models import Group, GroupDataRule, User, UserRule
+from apps.system_mgmt.services.data_rule_grants import copy_rule, fill_unadded_types
+from apps.system_mgmt.viewset.group_data_rule_viewset import GroupDataRuleViewSet
+
+pytestmark = pytest.mark.django_db
+
+HOST = [
+    {"id": "0", "name": "All", "permission": ["View"]},
+    {"id": "uuid-1", "name": "web-1", "permission": ["View", "Operate"]},
+    {"id": "uuid-2", "name": "web-2", "permission": ["Operate"]},
+]
+CATALOG = [
+    {
+        "name": "instances",
+        "children": [
+            {
+                "name": "network",
+                "children": [{"name": "host"}, {"name": "db"}],
+            }
+        ],
+    }
+]
+
+
+def _user(username, group_id):
+    return User.objects.create(
+        username=username,
+        display_name=username,
+        email=f"{username}@example.com",
+        password=make_password("secret-pass"),
+        domain="domain.com",
+        group_list=[group_id],
+        disabled=False,
+        otp_secret="",
+    )
+
+
+def _bind(username, rule):
+    UserRule.objects.create(username=username, domain="domain.com", group_rule=rule)
+
+
+def _rules(group, username, app, module, child=""):
+    return nats_api.get_user_rules_by_app(group.id, username, "domain.com", app, module, child)
+
+
+def _ids(payload):
+    return [item.get("id") for item in payload.get("instance") or []]
+
+
+def test_view_only_all_keeps_siblings_and_puts_the_org_on_team():
+    group = Group.objects.create(name="grant-view", parent_id=0)
+    user = _user("grant-view-user", group.id)
+    rule = GroupDataRule.objects.create(
+        name="view-all",
+        app="cmdb",
+        group_id=group.id,
+        group_name=group.name,
+        rules={"instances": {"network": {"host": HOST}}},
+    )
+    _bind(user.username, rule)
+
+    payload = _rules(group, user.username, "cmdb", "instances", "host")
+
+    assert group.id in payload["team"]
+    assert _ids(payload) == ["uuid-1", "uuid-2"]
+    assert [item.get("permission") for item in payload["instance"]] == [
+        ["View", "Operate"],
+        ["Operate"],
+    ]
+
+
+def test_operate_all_appends_team_and_keeps_a_view_sibling():
+    group = Group.objects.create(name="grant-operate", parent_id=0)
+    user = _user("grant-operate-user", group.id)
+    rule = GroupDataRule.objects.create(
+        name="operate-all",
+        app="cmdb",
+        group_id=group.id,
+        group_name=group.name,
+        rules={
+            "instances": {
+                "network": {
+                    "host": [
+                        {"id": 0, "name": "All", "permission": ["View", "Operate"]},
+                        {"id": "uuid-3", "name": "web-3", "permission": ["View"]},
+                    ]
+                }
+            }
+        },
+    )
+    _bind(user.username, rule)
+
+    payload = _rules(group, user.username, "cmdb", "instances", "host")
+
+    assert group.id in payload["team"]
+    assert _ids(payload) == ["uuid-3"]
+    assert payload["instance"][0].get("permission") == ["View"]
+
+
+def test_missing_type_stays_on_team_and_explicit_none_does_not():
+    group = Group.objects.create(name="grant-missing", parent_id=0)
+    user = _user("grant-missing-user", group.id)
+    rule = GroupDataRule.objects.create(
+        name="partial",
+        app="cmdb",
+        group_id=group.id,
+        group_name=group.name,
+        rules={"instances": {"network": {"router": [{"id": -1, "name": "specific", "permission": []}]}}},
+    )
+    _bind(user.username, rule)
+
+    missing = _rules(group, user.username, "cmdb", "instances", "host")
+    assert group.id in missing["team"]
+    assert missing["instance"] == []
+
+    none_type = _rules(group, user.username, "cmdb", "instances", "router")
+    assert group.id not in none_type["team"]
+    assert none_type["instance"] == []
+
+
+def test_string_none_marker_hides_the_type():
+    group = Group.objects.create(name="grant-none", parent_id=0)
+    user = _user("grant-none-user", group.id)
+    rule = GroupDataRule.objects.create(
+        name="none-rule",
+        app="opspilot",
+        group_id=group.id,
+        group_name=group.name,
+        rules={"bot": [{"id": "-1", "name": "specific", "permission": []}]},
+    )
+    _bind(user.username, rule)
+
+    payload = _rules(group, user.username, "opspilot", "bot")
+
+    assert group.id not in payload["team"]
+    assert payload["instance"] == []
+
+
+def test_save_writes_unopened_types_as_no_instances_and_leaves_other_rows():
+    group = Group.objects.create(name="grant-save", parent_id=0)
+    saved_user = _user("grant-save-user", group.id)
+    old_user = _user("grant-old-user", group.id)
+    submitted = {"instances": {"network": {"host": HOST}}}
+    saved_rules = fill_unadded_types(submitted, CATALOG)
+    saved = GroupDataRule.objects.create(
+        name="saved",
+        app="cmdb",
+        group_id=group.id,
+        group_name=group.name,
+        rules=saved_rules,
+    )
+    untouched = GroupDataRule.objects.create(
+        name="untouched",
+        app="cmdb",
+        group_id=group.id,
+        group_name=group.name,
+        rules=submitted,
+    )
+    _bind(saved_user.username, saved)
+    _bind(old_user.username, untouched)
+
+    saved_host = _rules(group, saved_user.username, "cmdb", "instances", "host")
+    saved_db = _rules(group, saved_user.username, "cmdb", "instances", "db")
+    old_db = _rules(group, old_user.username, "cmdb", "instances", "db")
+
+    assert group.id in saved_host["team"]
+    assert _ids(saved_host) == ["uuid-1", "uuid-2"]
+    assert group.id not in saved_db["team"]
+    assert saved_db["instance"] == []
+    assert group.id in old_db["team"]
+
+
+def test_perform_create_fills_catalog_gaps():
+    view = GroupDataRuleViewSet()
+    view._catalog_for = lambda app: [{"name": "bot"}, {"name": "skill"}]
+
+    class DummySerializer:
+        validated_data = {
+            "app": "opspilot",
+            "rules": {"bot": [{"id": "0", "name": "All", "permission": ["View"]}]},
+        }
+
+        def save(self, **kwargs):
+            self.saved = kwargs
+
+    serializer = DummySerializer()
+    view.perform_create(serializer)
+
+    group = Group.objects.create(name="grant-create", parent_id=0)
+    user = _user("grant-create-user", group.id)
+    rule = GroupDataRule.objects.create(
+        name="created",
+        app="opspilot",
+        group_id=group.id,
+        group_name=group.name,
+        rules=serializer.saved["rules"],
+    )
+    _bind(user.username, rule)
+
+    bot = _rules(group, user.username, "opspilot", "bot")
+    skill = _rules(group, user.username, "opspilot", "skill")
+    assert group.id in bot["team"]
+    assert group.id not in skill["team"]
+    assert skill["instance"] == []
+
+
+def test_copy_keeps_stored_rules_only_for_the_same_app_and_org():
+    group = Group.objects.create(name="grant-copy", parent_id=0)
+    other = Group.objects.create(name="grant-copy-other", parent_id=0)
+    source = GroupDataRule.objects.create(
+        name="source",
+        app="opspilot",
+        group_id=group.id,
+        group_name=group.name,
+        description="keep",
+        rules={"bot": [{"id": "0", "name": "All", "permission": ["View"]}]},
+    )
+    before = GroupDataRule.objects.count()
+
+    assert copy_rule(source, app="monitor", org_id=group.id, name="cross-app") is None
+    assert copy_rule(source, app="opspilot", org_id=other.id, name="cross-org") is None
+    assert GroupDataRule.objects.count() == before
+
+    created = copy_rule(source, app="opspilot", org_id=group.id, name="same-scope")
+    assert created is not None
+    assert created.id != source.id
+    assert created.rules == source.rules
+
+    user = _user("grant-copy-user", group.id)
+    _bind(user.username, created)
+    bot = _rules(group, user.username, "opspilot", "bot")
+    skill = _rules(group, user.username, "opspilot", "skill")
+    assert group.id in bot["team"]
+    assert group.id in skill["team"]
+
+
+def test_copy_endpoint_inserts_nothing_for_a_different_org():
+    from apps.base.models import User as BaseUser
+
+    admin = BaseUser.objects.create_user(username="grant-copy-admin", password="pw", domain="domain.com", locale="en")
+    admin.is_superuser = True
+    admin.save()
+    client = APIClient()
+    client.force_authenticate(user=admin)
+    group = Group.objects.create(name="grant-api", parent_id=0)
+    source = GroupDataRule.objects.create(
+        name="api-source",
+        app="opspilot",
+        group_id=group.id,
+        group_name=group.name,
+        rules={"bot": [{"id": "9", "permission": ["View"]}]},
+    )
+    before = GroupDataRule.objects.count()
+
+    denied = client.post(
+        f"/api/v1/system_mgmt/group_data_rule/{source.id}/copy/",
+        {"name": "elsewhere", "app": "monitor", "group_id": group.id},
+        format="json",
+    )
+    assert denied.status_code == 200
+    assert denied.json()["data"] is None
+    assert GroupDataRule.objects.count() == before
+
+    allowed = client.post(
+        f"/api/v1/system_mgmt/group_data_rule/{source.id}/copy/",
+        {"name": "same-place", "app": "opspilot", "group_id": group.id},
+        format="json",
+    )
+    assert allowed.status_code == 200
+    assert allowed.json()["data"]["name"] == "same-place"
+    assert GroupDataRule.objects.filter(name="same-place", app="opspilot", group_id=group.id).count() == 1

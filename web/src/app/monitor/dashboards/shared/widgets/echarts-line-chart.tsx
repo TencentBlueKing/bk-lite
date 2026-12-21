@@ -51,30 +51,36 @@ const formatAxisNumber = (value: number) => {
   return value.toFixed(2).replace(/\.0+$/, '').replace(/(\.\d*[1-9])0+$/, '$1');
 };
 
-const BINARY_SCALE_CONFIG: Record<string, string[]> = {
-  bytes: ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB'],
-  kibibytes: ['KiB', 'MiB', 'GiB', 'TiB', 'PiB'],
-  mebibytes: ['MiB', 'GiB', 'TiB', 'PiB'],
-  gibibytes: ['GiB', 'TiB', 'PiB'],
-  tebibytes: ['TiB', 'PiB'],
-  byteps: ['B/s', 'KiB/s', 'MiB/s', 'GiB/s', 'TiB/s', 'PiB/s'],
-  Bps: ['B/s', 'KiB/s', 'MiB/s', 'GiB/s', 'TiB/s', 'PiB/s'],
-  kibyteps: ['KiB/s', 'MiB/s', 'GiB/s', 'TiB/s', 'PiB/s'],
-  mibyteps: ['MiB/s', 'GiB/s', 'TiB/s', 'PiB/s'],
-  gibyteps: ['GiB/s', 'TiB/s', 'PiB/s'],
-  tibyteps: ['TiB/s', 'PiB/s']
+const SCALE_CONFIG: Record<string, { labels: string[]; base: number }> = {
+  bytes: { labels: ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB'], base: 1024 },
+  kibibytes: { labels: ['KiB', 'MiB', 'GiB', 'TiB', 'PiB'], base: 1024 },
+  mebibytes: { labels: ['MiB', 'GiB', 'TiB', 'PiB'], base: 1024 },
+  gibibytes: { labels: ['GiB', 'TiB', 'PiB'], base: 1024 },
+  tebibytes: { labels: ['TiB', 'PiB'], base: 1024 },
+  byteps: { labels: ['B/s', 'KiB/s', 'MiB/s', 'GiB/s', 'TiB/s', 'PiB/s'], base: 1024 },
+  Bps: { labels: ['B/s', 'KiB/s', 'MiB/s', 'GiB/s', 'TiB/s', 'PiB/s'], base: 1024 },
+  kibyteps: { labels: ['KiB/s', 'MiB/s', 'GiB/s', 'TiB/s', 'PiB/s'], base: 1024 },
+  mibyteps: { labels: ['MiB/s', 'GiB/s', 'TiB/s', 'PiB/s'], base: 1024 },
+  gibyteps: { labels: ['GiB/s', 'TiB/s', 'PiB/s'], base: 1024 },
+  tibyteps: { labels: ['TiB/s', 'PiB/s'], base: 1024 },
+  bitps: { labels: ['b/s', 'Kb/s', 'Mb/s', 'Gb/s', 'Tb/s'], base: 1000 },
+  kbitps: { labels: ['Kb/s', 'Mb/s', 'Gb/s', 'Tb/s'], base: 1000 },
+  mbitps: { labels: ['Mb/s', 'Gb/s', 'Tb/s'], base: 1000 },
+  gbitps: { labels: ['Gb/s', 'Tb/s'], base: 1000 },
+  cps: { labels: ['/s', 'k/s', 'M/s', 'G/s'], base: 1000 },
+  pps: { labels: ['/s', 'k/s', 'M/s', 'G/s'], base: 1000 }
 };
 
-const resolveBinaryScale = (maxValue: number, metricUnit: string) => {
-  const unitList = BINARY_SCALE_CONFIG[metricUnit];
-  if (!unitList) return { divisor: 1, displayUnit: metricUnit };
+const resolveValueScale = (maxValue: number, metricUnit: string) => {
+  const scale = SCALE_CONFIG[metricUnit];
+  if (!scale) return { divisor: 1, displayUnit: metricUnit };
   let divisor = 1;
   let idx = 0;
-  while (maxValue / divisor >= 1024 && idx < unitList.length - 1) {
-    divisor *= 1024;
+  while (maxValue / divisor >= scale.base && idx < scale.labels.length - 1) {
+    divisor *= scale.base;
     idx += 1;
   }
-  return { divisor, displayUnit: unitList[idx] };
+  return { divisor, displayUnit: scale.labels[idx] };
 };
 
 const EChartsLineChart: React.FC<EChartsLineChartProps> = ({
@@ -105,7 +111,7 @@ const EChartsLineChart: React.FC<EChartsLineChartProps> = ({
     if (!data.length || !areaKeys.length) return null;
 
     const yAxisUnit = seriesStyles[0]?.unit || unit || '';
-    const needsBinaryScale = yAxisUnit in BINARY_SCALE_CONFIG;
+    const needsBinaryScale = yAxisUnit in SCALE_CONFIG;
     const displayValues = data.flatMap((point) => areaKeys.map((key) => point[key] as number | null));
     const allSeriesValuesAreZero = displayValues.some((value) => value != null)
       && displayValues.every((value) => value == null || roundChartValueToDisplayPrecision(value) === 0);
@@ -123,7 +129,7 @@ const EChartsLineChart: React.FC<EChartsLineChartProps> = ({
           }
         });
       });
-      const scale = resolveBinaryScale(maxValue, yAxisUnit);
+      const scale = resolveValueScale(maxValue, yAxisUnit);
       scaleDivisor = scale.divisor;
       scaleDisplayUnit = scale.displayUnit;
     }
@@ -186,7 +192,7 @@ const EChartsLineChart: React.FC<EChartsLineChartProps> = ({
       };
     });
 
-    const leftWidth = leftAxisWidthOverride || 50;
+    const leftWidth = Math.max(leftAxisWidthOverride || 50, needsBinaryScale ? 92 : 0);
 
     return {
       animation: false,
@@ -215,7 +221,11 @@ const EChartsLineChart: React.FC<EChartsLineChartProps> = ({
         min: allSeriesValuesAreZero ? 0 : undefined,
         max: allSeriesValuesAreZero ? 1 : undefined,
         axisLabel: {
-          formatter: (val: number) => allSeriesValuesAreZero && val !== 0 ? '' : formatAxisNumber(val),
+          formatter: (val: number) => {
+            if (allSeriesValuesAreZero && val !== 0) return '';
+            const text = formatAxisNumber(val);
+            return needsBinaryScale && scaleDisplayUnit ? `${text} ${scaleDisplayUnit}` : text;
+          },
           fontSize: 11,
           color: '#475467'
         },

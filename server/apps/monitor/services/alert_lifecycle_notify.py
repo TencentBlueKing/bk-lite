@@ -1,3 +1,4 @@
+import math
 import os
 import re
 from collections import defaultdict
@@ -840,6 +841,17 @@ class AlertLifecycleNotifier:
         "recovered": "【告警恢复】",
     }
 
+    # 只翻译关闭通知正文。操作日志和告警中心 labels.reason 仍存原因码。
+    _CLOSE_REASON_LABELS = {
+        "manual": "手动关闭",
+        "manual_instance_deleted": "删除监控实例",
+        "policy_deleted": "删除策略",
+        "plugin_unbound": "解除采集插件",
+        "linked_node_removed": "采集节点已移除",
+        "auto_cleanup_instance_deleted": "实例已自动清理",
+        "source_closed": "告警中心关闭",
+    }
+
     def _build_title(self, alert, action):
         action_labels = {
             "created": "告警产生",
@@ -890,6 +902,155 @@ class AlertLifecycleNotifier:
             dt = dt.replace(tzinfo=timezone.utc)
         return dj_timezone.localtime(dt, tz).strftime("%Y-%m-%d %H:%M:%S")
 
+    def _close_reason_text(self, reason):
+        if not isinstance(reason, str):
+            return reason
+        return self._CLOSE_REASON_LABELS.get(reason, reason)
+
+    def _notice_policy(self, alert):
+        return self.policies_by_id.get(getattr(alert, "policy_id", None), self.policy)
+
+    @staticmethod
+    def _primary_level_condition(query):
+        queries = [item for item in (query.get("queries") or []) if isinstance(item, dict)]
+        for item in queries:
+            if item.get("role") == "level":
+                return item
+        return None
+
+    @staticmethod
+    def _parse_enum_unit(raw):
+        import json
+
+        try:
+            enum_list = json.loads(raw or "")
+        except (TypeError, ValueError):
+            return {}
+        if not isinstance(enum_list, list):
+            return {}
+        mapping = {}
+        for item in enum_list:
+            if isinstance(item, dict) and "id" in item and "name" in item:
+                mapping[item["id"]] = item["name"]
+        return mapping
+
+    def _notice_enum_map(self, policy, primary):
+        if primary is not None:
+            metric_id = None if primary.get("source") == "formula" else primary.get("metric_id")
+        else:
+            query = getattr(policy, "query_condition", None) if policy is not None else None
+            metric_id = query.get("metric_id") if isinstance(query, dict) and query.get("type", "metric") == "metric" else None
+        if metric_id in (None, ""):
+            return {}
+        try:
+            metric_key = int(metric_id)
+        except (TypeError, ValueError):
+            return {}
+        cache = self.__dict__.setdefault("_notice_enum_maps", {})
+        if metric_key in cache:
+            return cache[metric_key]
+        try:
+            from apps.monitor.models import Metric
+
+            metric = Metric.objects.filter(id=metric_key).only("data_type", "unit").first()
+        except Exception as exc:
+            logger.warning(
+                "event=notice_compared_value_enum_skipped metric_id=%s failed_stage=load_enum error_type=%s",
+                metric_key,
+                type(exc).__name__,
+            )
+            return {}
+        mapping = {}
+        if metric is not None and getattr(metric, "data_type", "") == "Enum":
+            mapping = self._parse_enum_unit(getattr(metric, "unit", ""))
+        cache[metric_key] = mapping
+        return mapping
+
+    def _notice_value_units(self, policy, primary):
+        from apps.monitor.tasks.utils.policy_methods import resolve_result_unit
+        from apps.monitor.utils.unit_converter import UnitConverter
+
+        subject = policy
+        if primary is not None:
+            from apps.monitor.tasks.utils.policy_multi import condition_policy_like
+
+            subject = condition_policy_like(policy, primary)
+        result = resolve_result_unit(subject)
+        if isinstance(subject, dict):
+            calculation_unit = subject.get("calculation_unit") or ""
+            metric_unit = subject.get("metric_unit") or ""
+        else:
+            calculation_unit = getattr(subject, "calculation_unit", None) or ""
+            metric_unit = getattr(subject, "metric_unit", None) or ""
+        source_unit = str(result.unit or calculation_unit or metric_unit or "")
+        display_unit = UnitConverter.get_display_unit(source_unit) if source_unit else ""
+        return source_unit, display_unit
+
+    @staticmethod
+    def _notice_level_threshold(policy, level, source_unit):
+        """单指标告警名称里 ${value} 和该级别阈值一起选单位档，通知也带上同一个阈值。"""
+        from apps.monitor.tasks.utils.policy_methods import resolve_result_unit
+        from apps.monitor.utils.unit_converter import UnitConverter
+
+        item = next(
+            (t for t in (getattr(policy, "threshold", None) or []) if isinstance(t, dict) and t.get("level") == level),
+            None,
+        )
+        if item is None:
+            return None
+        try:
+            value = float(item.get("value"))
+        except (TypeError, ValueError):
+            return None
+        if not math.isfinite(value):
+            return None
+        if not resolve_result_unit(policy).conversion_enabled:
+            return value
+        threshold_unit = getattr(policy, "threshold_unit", "") or source_unit
+        if threshold_unit and source_unit and threshold_unit != source_unit and UnitConverter.is_convertible(threshold_unit, source_unit):
+            value = UnitConverter.convert_values([value], threshold_unit, source_unit)[0]
+        return value
+
+    def _notice_compared_value(self, alert):
+        """比较值展示，与告警名称变量 ${value} 同一套格式。无数据或没有比较值时不写。"""
+        if getattr(alert, "alert_type", "") == "no_data" or getattr(alert, "level", "") == "no_data":
+            return ""
+        raw = getattr(alert, "value", None)
+        if raw is None:
+            return ""
+        try:
+            number = float(raw)
+        except (TypeError, ValueError):
+            return ""
+        if not math.isfinite(number):
+            return ""
+
+        policy = self._notice_policy(alert)
+        primary = None
+        query = getattr(policy, "query_condition", None) if policy is not None else None
+        if isinstance(query, dict) and query.get("type") == "multi":
+            primary = self._primary_level_condition(query)
+        threshold = None
+        if policy is None:
+            source_unit, display_unit, enum_map = "", "", {}
+        else:
+            source_unit, display_unit = self._notice_value_units(policy, primary)
+            enum_map = self._notice_enum_map(policy, primary)
+            if primary is None:
+                threshold = self._notice_level_threshold(policy, getattr(alert, "level", ""), source_unit)
+
+        from apps.monitor.tasks.utils.policy_calculate import _format_content_numbers
+
+        formatted = _format_content_numbers(
+            [number, threshold],
+            display_unit,
+            source_unit=source_unit,
+            enum_value_map=enum_map or None,
+        )[0]
+        if not formatted or formatted == "N/A":
+            return ""
+        return formatted
+
     def _build_content(self, alert, action, operator, reason, target_timezone=None):
         parts = [f"告警内容：{alert.content}"]
 
@@ -899,13 +1060,17 @@ class AlertLifecycleNotifier:
 
         parts.append(f"级别：{alert.level}")
 
+        compared_value = self._notice_compared_value(alert)
+        if compared_value:
+            parts.append(f"告警值：{compared_value}")
+
         if action == "upgraded":
             parts.append("状态：告警级别已升级")
         elif action == "closed":
             if operator:
                 parts.append(f"操作人：{operator}")
             if reason:
-                parts.append(f"原因：{reason}")
+                parts.append(f"原因：{self._close_reason_text(reason)}")
         elif action == "recovered":
             parts.append("状态：已自动恢复")
         elif action == "assigned":

@@ -316,3 +316,44 @@ describe('useTableConfig probe requests', () => {
     expect(calls[0]?.page_size).toBe(15);
   });
 });
+
+it('does not probe columns with a cleared linked value and respects restored independent bindings', async () => {
+  const query = vi.fn(async () => ({ data: [] }));
+  const source = {
+    id: 8,
+    params: [{ name: 'env', alias_name: '环境', type: 'string', filterType: 'filter', required: true, value: 'default' }],
+  } as never;
+  const { result } = renderHook(() => useTableConfig({
+    form: { getFieldValue: () => ({ env: 'local' }) } as never,
+    selectedDataSource: source, chartType: 'table', availableFields: [],
+    processFormParamsForSubmit: processDataSourceFormParamsForSubmit,
+    filterDefinitions: [{ id: 'env__string', key: 'env', type: 'string', name: '环境', enabled: true, order: 0 }],
+    unifiedFilterValues: { env__string: null },
+    getSourceDataByApiId: query,
+    t: (key) => key,
+  }));
+  await act(async () => { await result.current.handleReProbeColumns(); });
+  expect(query).not.toHaveBeenCalled();
+  await result.current.probeDefaultDisplayColumns(source, { env: 'local' }, 'table', { env__string: false });
+  expect(query).toHaveBeenCalledWith(8, { env: 'local' });
+});
+
+it.each(['table', 'eventTable'])('缺少必填参数切换到 %s 时保持列数组并允许补齐后探测', async (target) => {
+  const query = vi.fn(async () => ({ data: [{ size: 1 }] }));
+  const params = { host: '' };
+  const { result } = renderHook(() => useTableConfig({
+    form: { getFieldValue: () => params } as never,
+    selectedDataSource: {
+      id: 8, params: [{ name: 'host', alias_name: '主机', type: 'string', filterType: 'params', required: true }],
+    } as never,
+    chartType: 'line', availableFields: [],
+    processFormParamsForSubmit: processDataSourceFormParamsForSubmit,
+    getSourceDataByApiId: query, t: (key) => key,
+  }));
+  await act(async () => { await result.current.handleChartTypeChange(target); });
+  expect(query).not.toHaveBeenCalled();
+  expect(result.current.detectedDisplayColumns).toEqual([]);
+  params.host = 'A';
+  await act(async () => { await result.current.handleChartTypeChange(target); });
+  expect(result.current.detectedDisplayColumns.map((column) => column.key)).toEqual(['size']);
+});

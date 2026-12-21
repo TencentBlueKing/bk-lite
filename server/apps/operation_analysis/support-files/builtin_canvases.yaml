@@ -7015,6 +7015,7 @@ datasources:
     value: 10080
     alias_name: 时间范围
     filterType: filter
+    required: true
   - name: model_id
     type: string
     value: ''
@@ -7140,11 +7141,13 @@ datasources:
     value: host
     alias_name: 模型 ID
     filterType: fixed
+    required: true
   - name: field
     type: string
     value: os_type
     alias_name: 分组字段
     filterType: fixed
+    required: true
   tags:
   - CMDB
   chart_type:
@@ -7260,6 +7263,7 @@ datasources:
     value: 10080
     alias_name: 时间范围
     filterType: filter
+    required: true
   - name: organization
     type: string
     value: ''
@@ -7413,6 +7417,7 @@ datasources:
     value: 10080
     alias_name: 时间范围
     filterType: filter
+    required: true
   tags:
   - 告警
   chart_type:
@@ -7432,6 +7437,7 @@ datasources:
     value: 10080
     alias_name: 时间范围
     filterType: filter
+    required: true
   - name: organization
     type: string
     value: ''

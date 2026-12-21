@@ -325,24 +325,41 @@ def _stage_windows_file(
     relay_key_prefix: str,
     timeout: int,
 ) -> str:
-    """把对象存储中的文件分发到 Windows 目标机的补丁暂存目录。"""
-    from apps.patch_mgmt.models.patch import PATCH_PACKAGE_BUCKET
+    """把对象存储中的文件分发到 Windows 目标机的补丁暂存目录。
 
+    文件长期在 MinIO。节点执行器和 Ansible Executor 都只读 NATS JetStream
+    Object Store，所以两条路径都先做一次任务级中转，下载结束后删除。
+    """
     staged_filename = re.sub(r"[^A-Za-z0-9._-]", "_", staged_filename) or "package.bin"
     staged_path = f"{WINDOWS_PATCH_STAGE_DIR}/{staged_filename}"
 
     if target.source_type == PatchTargetSource.NODE_MGMT and target.node_id:
-        result = Executor(target.node_id).download_to_local(
-            bucket_name=PATCH_PACKAGE_BUCKET,
-            file_key=file_field.name,
-            file_name=staged_filename,
-            target_path=WINDOWS_PATCH_STAGE_DIR,
-            timeout=timeout,
-            overwrite=True,
-        )
-        if not _is_success(_normalize_result(result)):
-            raise RuntimeError(f"补丁文件分发失败: {_result_reason(_normalize_result(result))}")
-        return staged_path
+        task_id = f"patch-file-{target.id}-{uuid.uuid4().hex[:8]}"
+        nats_file_key = f"{relay_key_prefix}/{task_id}/{staged_filename}"
+        relay_attempted = False
+        try:
+            relay_attempted = True
+            try:
+                async_to_sync(upload_file_to_s3)(file_field, nats_file_key)
+            finally:
+                file_field.close()
+            result = Executor(target.node_id).download_to_local(
+                bucket_name=NATS_NAMESPACE,
+                file_key=nats_file_key,
+                file_name=staged_filename,
+                target_path=WINDOWS_PATCH_STAGE_DIR,
+                timeout=timeout,
+                overwrite=True,
+            )
+            if not _is_success(_normalize_result(result)):
+                raise RuntimeError(f"补丁文件分发失败: {_result_reason(_normalize_result(result))}")
+            return staged_path
+        finally:
+            if relay_attempted:
+                try:
+                    async_to_sync(delete_s3_file)(nats_file_key)
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("清理补丁中转文件失败 key=%s: %s", nats_file_key, exc)
 
     mode = getattr(settings, "PATCH_MGMT_WINDOWS_EXECUTION_MODE", "executor")
     if mode == "direct_winrm":
@@ -441,11 +458,13 @@ def _execute_command(
     executor = Executor(route.instance_id)
 
     if route.transport == TargetTransport.NODE_EXECUTOR:
+        # 执行器空 shell 默认 sh。Windows 节点没有 sh，评估、安装和重启都要显式用 powershell。
+        local_shell = "powershell" if shell is None and target.os_type == OSType.WINDOWS else shell
         return _normalize_result(
             executor.execute_local_stream(
                 command,
                 timeout=timeout,
-                shell=shell,
+                shell=local_shell,
                 execution_id=execution_id,
                 stream_log_topic=stream_log_topic,
             )

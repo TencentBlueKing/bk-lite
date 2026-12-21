@@ -486,6 +486,7 @@ def sync_notify(params):
                 content=content,
                 append_receivers=param.get("append_receivers", True),
                 channel_type=channel_type,
+                template_params=param.get("template_params"),
             )
             result = notify.notify()
         except Exception:

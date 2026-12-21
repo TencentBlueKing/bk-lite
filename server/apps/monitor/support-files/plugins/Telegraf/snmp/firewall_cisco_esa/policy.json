@@ -4,7 +4,7 @@
   "templates": [
     {
       "name": "Cisco ESA防火墙CPU使用率过高",
-      "alert_name": "防火墙${resource_name} CPU 使用率过高",
+      "alert_name": "防火墙${resource_name} CPU 使用率过高，当前 ${value}",
       "description": "监控 Cisco ESA 邮件安全网关的 CPU 使用率（perCentCPUUtilization），当持续高于阈值时触发告警，提示可能存在邮件处理负载过高。",
       "metric_name": "device_cpu_usage",
       "algorithm": "last_over_time",
@@ -29,7 +29,7 @@
     },
     {
       "name": "Cisco ESA防火墙内存使用率过高",
-      "alert_name": "防火墙${resource_name} 内存使用率过高",
+      "alert_name": "防火墙${resource_name} 内存使用率过高，当前 ${value}",
       "description": "监控 Cisco ESA 邮件安全网关的内存使用率（perCentMemoryUtilization），当超过阈值时触发告警，便于及时发现内存压力。",
       "metric_name": "device_memory_usage",
       "algorithm": "last_over_time",
@@ -54,7 +54,7 @@
     },
     {
       "name": "Cisco ESA防火墙温度过高",
-      "alert_name": "防火墙${resource_name} 温度传感器 ${metric__sensor_name} 过高",
+      "alert_name": "防火墙${resource_name} 温度传感器 ${metric__sensor_name} 过高，当前 ${value}",
       "description": "监控 Cisco ESA 邮件安全网关各温度传感器读数（degreesCelsius），当超过安全阈值时触发告警，提示可能存在散热不良或环境过热。",
       "metric_name": "device_temperature_celsius",
       "algorithm": "last_over_time",

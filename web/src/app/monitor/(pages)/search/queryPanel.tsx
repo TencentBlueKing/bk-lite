@@ -79,6 +79,9 @@ export type { QueryGroup, SearchPayload, QueryPanelRef, QueryPanelProps };
 
 const generateGroupName = (index: number) => `查询条件 ${index + 1}`;
 
+/** 条件值只抽样前若干个已选实例，避免全选后对每个实例各发一次查询。 */
+const CONDITION_VALUE_INSTANCE_LIMIT = 20;
+
 const INSTANCE_SELECT_TOOLTIP_STYLES = {
   body: {
     maxWidth: 480,
@@ -764,7 +767,7 @@ const QueryPanel = forwardRef<QueryPanelRef, QueryPanelProps>(
       setConditionValueLoadingMap((prev) => ({ ...prev, [cacheKey]: true }));
       try {
         const responses = await runWithConcurrency(
-          group.instanceIds,
+          (group.instanceIds || []).slice(0, CONDITION_VALUE_INSTANCE_LIMIT),
           4,
           (instanceId) =>
             getMetricsInstanceQuery({

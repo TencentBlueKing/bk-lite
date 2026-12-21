@@ -30,7 +30,8 @@ import TimeSelector from '@/components/time-selector';
 import { useLocalizedTime } from '@/hooks/useLocalizedTime';
 import { ListItem } from '@/types';
 import { OBJECT_DEFAULT_ICON } from '@/app/monitor/constants';
-import { resolveDashboardUrl } from '@/app/monitor/dashboards/registry';
+import { resolveEntryDashboardUrl } from '@/app/monitor/dashboards/registry';
+import { findProfessionalDashboardMeta, getProfessionalDashboardUrl } from '@/app/monitor/dashboards/metadata';
 import { withDashboardReturnContext } from '@/app/monitor/dashboards/shared/utils';
 import { encodeInstanceIdValuesParam } from '@/app/monitor/dashboards/shared/utils/instance';
 import {
@@ -51,7 +52,8 @@ import {
   buildInstanceViewColumns,
   buildReportTimeColumn,
   displayFieldKey,
-  displayFieldParamKey
+  displayFieldParamKey,
+  instanceListIncludesSpark
 } from './instanceViewColumns';
 import {
   readUrlColonyIds,
@@ -137,7 +139,7 @@ const ViewList: React.FC<ViewListProps> = ({
       title: t('common.action'),
       key: INSTANCE_VIEW_ACTION_KEY,
       dataIndex: INSTANCE_VIEW_ACTION_KEY,
-      width: 240,
+      width: 320,
       fixed: 'right',
       render: (_, record) => {
         const apObject = objects.find((item) => item.name === 'Wireless AP');
@@ -166,6 +168,21 @@ const ViewList: React.FC<ViewListProps> = ({
             >
               {t('monitor.views.dashboard')}
             </Button>
+            {interfaceViewUrl(record) ? (
+              <>
+                <span
+                  className="mx-2 h-3 w-px shrink-0 bg-[var(--color-border-2)]"
+                  aria-hidden
+                />
+                <Button
+                  className="h-auto px-0"
+                  type="link"
+                  onClick={() => router.push(interfaceViewUrl(record))}
+                >
+                  {t('monitor.views.interfaceView', '接口视图')}
+                </Button>
+              </>
+            ) : null}
             {showApList && apObject ? (
               <>
                 <span
@@ -786,7 +803,8 @@ const ViewList: React.FC<ViewListProps> = ({
             queryData: queryForm,
             ipFilterOptions: nextIpOptions,
             fieldFilterOptions: nextFieldOptions,
-            includeDimensionTooltip: true
+            includeDimensionTooltip: true,
+            includeSpark: instanceListIncludesSpark(objName)
           }),
           ...(actionColumn ? [actionColumn] : [])
         ]);
@@ -947,10 +965,14 @@ const ViewList: React.FC<ViewListProps> = ({
             currentRequestId === requestIdRef.current &&
             objectId === currentObjectIdRef.current,
           fetchBatch: async (instanceIds, signal) => {
+            const includeSpark = instanceListIncludesSpark(
+              findByMonitorId(objects, objectId)?.name
+            );
             const payload = await getInstanceDisplayMetrics(
               objectId,
               {
                 instance_ids: instanceIds,
+                ...(includeSpark ? { include_spark: true } : {}),
                 ...(unassignedOnlyRef.current ? { unassigned: true } : {})
               },
               { signal }
@@ -981,6 +1003,44 @@ const ViewList: React.FC<ViewListProps> = ({
     }
   };
 
+  const interfaceViewUrl = (app: TableDataItem) => {
+    const monitorItem = objects.find(
+      (item: ObjectItem) => sameMonitorId(item.id, objectId)
+    );
+    const meta = findProfessionalDashboardMeta(
+      monitorItem?.name,
+      monitorItem?.display_name
+    );
+    if (!meta || !['switch', 'router', 'firewall', 'loadbalance'].includes(meta.key)) {
+      return '';
+    }
+    const encodedIdValues = encodeInstanceIdValuesParam(
+      app.instance_id_values
+    );
+    const row: Record<string, string> = {
+      monitorObjId: String(objectId || ''),
+      name: monitorItem?.name || '',
+      monitorObjDisplayName: monitorItem?.display_name || '',
+      icon: monitorItem?.icon || OBJECT_DEFAULT_ICON,
+      instance_id: String(app.instance_id || ''),
+      instance_name: String(app.instance_name || ''),
+      instance_id_values: encodedIdValues,
+      instance_id_keys: Array.isArray(monitorItem?.instance_id_keys)
+        ? monitorItem.instance_id_keys.join(',')
+        : 'instance_id'
+    };
+    const params = withDashboardReturnContext(new URLSearchParams(row), {
+      objectId: String(objectId || ''),
+      objectName: String(monitorItem?.display_name || monitorItem?.name || '')
+    });
+    params.set('view', 'interfaces');
+    return getProfessionalDashboardUrl(
+      monitorItem?.name,
+      monitorItem?.display_name,
+      params.toString()
+    );
+  };
+
   const linkToDetial = (app: TableDataItem) => {
     const monitorItem = objects.find(
       (item: ObjectItem) => sameMonitorId(item.id, objectId)
@@ -1004,7 +1064,7 @@ const ViewList: React.FC<ViewListProps> = ({
       objectId: String(objectId || ''),
       objectName: String(monitorItem?.display_name || monitorItem?.name || '')
     });
-    const professionalDashboardUrl = resolveDashboardUrl({
+    const professionalDashboardUrl = resolveEntryDashboardUrl({
       monitorObjectName: monitorItem?.name,
       monitorObjectDisplayName: monitorItem?.display_name,
       instancePlugins: Array.isArray(app.plugins) ? app.plugins : undefined,

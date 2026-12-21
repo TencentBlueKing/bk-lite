@@ -1,35 +1,47 @@
-import Cookies from 'js-cookie';
-import { afterEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 
-import {
-  clearUserTeamPreference,
-  CURRENT_TEAM_COOKIE,
-  CURRENT_TEAM_OWNER_COOKIE,
-  persistUserTeamPreference,
-} from '@/utils/userTeamPreference';
+import { resolveInitialGroup } from '@/utils/userTeamPreference';
 
-afterEach(() => {
-  Cookies.remove(CURRENT_TEAM_COOKIE);
-  Cookies.remove(CURRENT_TEAM_OWNER_COOKIE);
-  Cookies.remove('include_children');
-});
+const groups = [
+  { id: '9', name: '广东分公司' },
+  { id: '10', name: '深圳分公司' },
+];
 
-describe('user team preference cookies', () => {
-  it('persists the current team together with its owning account', () => {
-    persistUserTeamPreference('2', 'kent');
+describe('resolveInitialGroup', () => {
+  it('keeps the open session when another device saved a different org', () => {
+    const selected = resolveInitialGroup({
+      groups,
+      defaultGroup: groups[0],
+      rememberedGroupId: '9',
+      rememberedOwnerId: 'admin',
+      currentUserId: 'admin',
+      savedGroupId: '10',
+    });
 
-    expect(Cookies.get(CURRENT_TEAM_COOKIE)).toBe('2');
-    expect(Cookies.get(CURRENT_TEAM_OWNER_COOKIE)).toBe('kent');
+    expect(selected?.id).toBe('9');
   });
 
-  it('clears only account-scoped team state during logout', () => {
-    persistUserTeamPreference('2', 'kent');
-    Cookies.set('include_children', '1');
+  it('restores the saved org when this browser has no usable session', () => {
+    const selected = resolveInitialGroup({
+      groups,
+      defaultGroup: groups[0],
+      rememberedOwnerId: 'someone-else',
+      rememberedGroupId: '9',
+      currentUserId: 'admin',
+      savedGroupId: '10',
+    });
 
-    clearUserTeamPreference();
+    expect(selected?.id).toBe('10');
+  });
 
-    expect(Cookies.get(CURRENT_TEAM_COOKIE)).toBeUndefined();
-    expect(Cookies.get(CURRENT_TEAM_OWNER_COOKIE)).toBeUndefined();
-    expect(Cookies.get('include_children')).toBe('1');
+  it('uses the first selectable org without discarding a saved org that is unavailable now', () => {
+    const selected = resolveInitialGroup({
+      groups,
+      defaultGroup: groups[0],
+      currentUserId: 'admin',
+      savedGroupId: 'missing',
+    });
+
+    expect(selected?.id).toBe('9');
   });
 });

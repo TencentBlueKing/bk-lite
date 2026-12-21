@@ -4,7 +4,7 @@
   "templates": [
     {
       "name": "HTTP 请求队列积压",
-      "alert_name": "IIS ${resource_name} 请求队列过长",
+      "alert_name": "IIS ${resource_name} 请求队列过长，当前 ${value}",
       "description": "HTTP Service Request Queues 当前队列长度持续偏高，请求可能排队超时。",
       "metric_name": "iis_queue_current_size",
       "algorithm": "max_over_time",
@@ -29,7 +29,7 @@
     },
     {
       "name": "工作进程近期故障",
-      "alert_name": "IIS ${resource_name} 工作进程发生故障",
+      "alert_name": "IIS ${resource_name} 工作进程发生故障，当前 ${value}",
       "description": "APP_POOL_WAS 快速失败保护窗口内出现工作进程故障。",
       "metric_name": "iis_recent_worker_process_failures",
       "algorithm": "last_over_time",

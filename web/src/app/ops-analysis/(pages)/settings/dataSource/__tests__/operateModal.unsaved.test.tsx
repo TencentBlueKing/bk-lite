@@ -29,7 +29,8 @@ const {
   dataConnectionApi,
   dataSourceApi,
 } = vi.hoisted(() => {
-  const translate = (key: string) => key;
+  const translate = (key: string, _default?: string, values?: { label: string }) =>
+    key === 'dataSource.missingRequiredParams' ? `请补充必填参数：${values?.label}` : key;
   const userInfo = {
     selectedGroup: { id: 1 },
     isSuperUser: true,
@@ -47,7 +48,7 @@ const {
     getDataConnectionList: async () => ({ items: [] }),
     createDataConnection: async () => undefined,
   };
-  const savedRow = {
+  const savedRow: Partial<DatasourceItem> = {
     id: 7,
     name: '验收-级联指标图',
     source_type: 'nats',
@@ -64,11 +65,11 @@ const {
     updateDataSource: async () => undefined,
     patchDataSource: async () => undefined,
     deleteDataSource: async () => undefined,
-    previewDataSource: async () => undefined,
+    previewDataSource: async () => ({ items: [], count: 0, fields: [] }),
     previewDataSourceConfig: async () => undefined,
     submitExcelMaterialization: async () => undefined,
     retryExcelMaterialization: async () => undefined,
-    getDataSourceDetail: async (id: number) =>
+    getDataSourceDetail: async (id: number): Promise<Partial<DatasourceItem>> =>
       id === 8 ? { ...savedRow, id: 8, groups: [1, 4] } : savedRow,
     testDataSourceConnection: async () => undefined,
     testDataSourceConnectionConfig: async () => undefined,
@@ -87,7 +88,7 @@ const {
 beforeAll(() => {
   Object.defineProperty(window, 'matchMedia', {
     writable: true,
-    value: vi.fn().mockImplementation((query: string) => ({
+    value: (query: string) => ({
       matches: false,
       media: query,
       onchange: null,
@@ -96,7 +97,7 @@ beforeAll(() => {
       addEventListener: vi.fn(),
       removeEventListener: vi.fn(),
       dispatchEvent: vi.fn(),
-    })),
+    }),
   });
   class ResizeObserverStub {
     observe() {}
@@ -114,7 +115,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  confirmSpy.mockRestore();
+  vi.restoreAllMocks();
   Modal.destroyAll();
   cleanup();
 });
@@ -144,6 +145,68 @@ vi.mock('@/app/ops-analysis/api/dataConnection', () => ({
 vi.mock('@/app/ops-analysis/api/dataSource', () => ({
   useDataSourceApi: () => dataSourceApi,
 }));
+
+describe('data source required parameters', () => {
+  it('restores the saved switch and allows required widget inputs without a default', async () => {
+    const user = userEvent.setup();
+    const params: DatasourceItem['params'] = [
+      { name: 'host', alias_name: '主机', type: 'string', filterType: 'filter', value: '' },
+      { name: 'region', alias_name: '地区', type: 'string', filterType: 'params', value: '', required: true },
+    ];
+    vi.spyOn(dataSourceApi, 'getDataSourceDetail').mockResolvedValueOnce({ ...row, params });
+    const save = vi.spyOn(dataSourceApi, 'updateDataSource');
+    render(<OperateModal open mode="edit" currentRow={row} onClose={vi.fn()} />);
+
+    const host = await screen.findByRole('switch', { name: '主机 dataSource.required' });
+    const region = screen.getByRole('switch', { name: '地区 dataSource.required' });
+    expect(host.getAttribute('aria-checked')).toBe('false');
+    expect(region.getAttribute('aria-checked')).toBe('true');
+    await user.click(host);
+    await user.click(region);
+    await user.click(screen.getByRole('button', { name: 'common.confirm' }));
+    await waitFor(() => expect(save).toHaveBeenCalledWith(row.id, expect.objectContaining({
+      params: [{ ...params[0], required: true }, { ...params[1], required: false }],
+    })));
+  });
+
+  it('blocks preview until all required defaults are provided and uses the PromQL preview query', async () => {
+    const user = userEvent.setup();
+    const source: DatasourceItem = {
+      ...row,
+      source_type: 'prometheus',
+      connection_config: { url: 'https://example.com' },
+      query_config: { query: 'up', query_type: 'instant' },
+      params: [
+        { name: 'query', alias_name: 'PromQL', type: 'string', filterType: 'params', value: '' },
+        { name: 'time_range', alias_name: '时间范围', type: 'timeRange', filterType: 'filter', value: [1704067200000, 1704070800000], required: true },
+        { name: 'host', alias_name: '主机', type: 'string', filterType: 'filter', value: ' ', required: true },
+      ],
+    };
+    vi.spyOn(dataSourceApi, 'getDataSourceDetail').mockResolvedValueOnce(source);
+    const preview = vi.spyOn(dataSourceApi, 'previewDataSource');
+    const previewNew = vi.spyOn(dataSourceApi, 'previewDataSourceConfig');
+    render(<OperateModal open mode="edit" currentRow={source} onClose={vi.fn()} />);
+
+    const query = await screen.findByRole('switch', { name: 'PromQL dataSource.required' });
+    expect(query.hasAttribute('disabled')).toBe(true);
+    expect(query.getAttribute('aria-checked')).toBe('true');
+    const button = screen.getByRole('button', { name: 'dataSource.samplePreview' });
+    await user.click(button);
+    expect(await screen.findByText('请补充必填参数：主机')).toBeTruthy();
+    expect(preview).not.toHaveBeenCalled();
+    expect(previewNew).not.toHaveBeenCalled();
+    const host = screen.getByDisplayValue(' ', { trim: false });
+    await user.clear(host);
+    await user.type(host, 'web-01');
+    await user.click(button);
+    await waitFor(() => expect(preview).toHaveBeenCalledWith(row.id, expect.objectContaining({
+      query_config: expect.objectContaining({
+        host: 'web-01', query: 'up',
+        time_range: ['2024-01-01T00:00:00.000Z', '2024-01-01T01:00:00.000Z'],
+      }),
+    })));
+  });
+});
 
 describe('data source drawer unsaved guard', () => {
   it('closes an untouched edit drawer without the discard prompt', async () => {

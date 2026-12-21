@@ -4,7 +4,7 @@
   "templates": [
     {
       "name": "EndRun NTP层级异常",
-      "alert_name": "网络服务${resource_name} EndRun NTP 层级异常",
+      "alert_name": "网络服务${resource_name} EndRun NTP 层级异常，当前 ${value}",
       "description": "监控 EndRun NTP stratum，非层级 1 时触发告警。",
       "metric_name": "network_service_endrun_ntp_stratum",
       "algorithm": "last_over_time",

@@ -4,7 +4,7 @@
   "templates": [
     {
       "name": "FireEye防火墙CPU使用率过高",
-      "alert_name": "防火墙${resource_name} CPU 使用率过高",
+      "alert_name": "防火墙${resource_name} CPU 使用率过高，当前 ${value}",
       "description": "监控 FireEye / Trellix 安全设备的 HOST-RESOURCES CPU 使用率，当持续高于阈值时触发告警，提示可能存在检测负载过高、攻击活动或控制平面瓶颈。",
       "metric_name": "device_cpu_usage",
       "algorithm": "last_over_time",

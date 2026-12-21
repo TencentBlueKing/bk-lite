@@ -18,6 +18,7 @@ from apps.core.utils.user_group import normalize_user_group_ids
 from apps.core.utils.web_utils import WebUtils
 from apps.monitor.constants.permission import PermissionConstants
 from apps.monitor.models import MonitorInstance, MonitorInstanceOrganization, MonitorObject
+from apps.monitor.operation_log import log_monitor
 from apps.monitor.services.collector_node_exit import MonitorCollectorNodeExit
 from apps.monitor.services.effective_plugins import MonitorEffectivePluginService
 from apps.monitor.services.metrics import Metrics as MetricsService
@@ -30,6 +31,7 @@ from apps.monitor.services.node_mgmt import InstanceConfigService
 from apps.monitor.services.user_query_slots import with_user_query_slot
 from apps.monitor.utils.dimension import normalize_instance_identity, parse_instance_id
 from apps.monitor.utils.pagination import parse_page_params
+from apps.system_mgmt.models.operation_log import OperationLog
 
 # 已选资产回填等批量精确查询的单次上限，避免超长 URL / 过大 IN 子句。
 _MAX_INSTANCE_ID_IN = 200
@@ -476,12 +478,14 @@ class MonitorInstanceViewSet(viewsets.ViewSet):
     @with_user_query_slot()
     def monitor_instance_display_metrics(self, request, monitor_object_id):
         """按实例 ID 批次回填展示指标；列表主路径不再同步打满。"""
-        raw_ids = request.data.get("instance_ids") if isinstance(getattr(request, "data", None), dict) else None
+        request_data = request.data if isinstance(getattr(request, "data", None), dict) else {}
+        raw_ids = request_data.get("instance_ids")
         if not isinstance(raw_ids, list):
             raise BaseAppException("instance_ids is required")
         keys = _normalize_storage_instance_keys(raw_ids[:_MAX_DISPLAY_METRICS_INSTANCE_IDS])
         if not keys:
             return WebUtils.response_success({"results": []})
+        include_spark = request_data.get("include_spark") is True
 
         scope = resolve_current_team_data_scope(request)
         permission = (
@@ -505,7 +509,11 @@ class MonitorInstanceViewSet(viewsets.ViewSet):
             ).values_list("id", flat=True)
         )
         ordered_ids = [instance_id for instance_id in keys if instance_id in authorized]
-        rows = MonitorObjectService.fill_display_metrics_for_instance_ids(int(monitor_object_id), ordered_ids)
+        rows = MonitorObjectService.fill_display_metrics_for_instance_ids(
+            int(monitor_object_id),
+            ordered_ids,
+            include_spark=include_spark,
+        )
         MetricsService.convert_instance_list_metrics(int(monitor_object_id), rows)
         return WebUtils.response_success({"results": rows})
 
@@ -737,7 +745,13 @@ class MonitorInstanceViewSet(viewsets.ViewSet):
             operator=actor_context.get("username") or getattr(request.user, "username", "system"),
             reason="manual_instance_deleted",
         )
-
+        log_monitor(
+            request,
+            OperationLog.ACTION_DELETE,
+            "删除监控实例",
+            target_type="monitor_instance",
+            detail={"instance_ids": list(instance_ids or []), "total": len(instance_ids or [])},
+        )
         return WebUtils.response_success()
 
     @action(methods=["post"], detail=False, url_path="clear_removed_collector")
@@ -748,6 +762,14 @@ class MonitorInstanceViewSet(viewsets.ViewSet):
         if not normalized_ids:
             raise BaseAppException("instance_id 不能为空")
         MonitorCollectorNodeExit.clear(normalized_ids[0])
+        log_monitor(
+            request,
+            OperationLog.ACTION_DELETE,
+            "清理已移除采集器",
+            target_type="monitor_instance",
+            target_id=normalized_ids[0],
+            detail={"instance_id": normalized_ids[0]},
+        )
         return WebUtils.response_success()
 
     @action(methods=["post"], detail=False, url_path="reassign_collector_node")
@@ -759,7 +781,16 @@ class MonitorInstanceViewSet(viewsets.ViewSet):
             raise BaseAppException("instance_id 不能为空")
         permission_data = InstanceConfigService._build_permission_data(actor_context)
         permission_data["is_superuser"] = bool(actor_context.get("is_superuser", False))
-        MonitorCollectorNodeExit.reassign(normalized_ids[0], request.data.get("node_id"), permission_data)
+        node_id = request.data.get("node_id")
+        MonitorCollectorNodeExit.reassign(normalized_ids[0], node_id, permission_data)
+        log_monitor(
+            request,
+            OperationLog.ACTION_UPDATE,
+            "调整采集节点",
+            target_type="monitor_instance",
+            target_id=normalized_ids[0],
+            detail={"instance_id": normalized_ids[0], "node_id": node_id},
+        )
         return WebUtils.response_success()
 
     @action(methods=["post"], detail=False, url_path="unbind_monitor_plugin")
@@ -780,6 +811,18 @@ class MonitorInstanceViewSet(viewsets.ViewSet):
             normalized_ids[0],
             monitor_plugin_id,
             operator=actor_context.get("username") or getattr(request.user, "username", "system"),
+        )
+        log_monitor(
+            request,
+            OperationLog.ACTION_UPDATE,
+            "解绑监控插件",
+            target_type="monitor_instance",
+            target_id=result.instance_id,
+            detail={
+                "instance_id": result.instance_id,
+                "monitor_plugin_id": result.monitor_plugin_id,
+                "deleted_config_ids": list(result.deleted_config_ids),
+            },
         )
         return WebUtils.response_success(
             {
@@ -808,6 +851,15 @@ class MonitorInstanceViewSet(viewsets.ViewSet):
             organizations,
             actor_context=actor_context,
         )
+        log_monitor(
+            request,
+            OperationLog.ACTION_UPDATE,
+            "编辑监控实例",
+            target_type="monitor_instance",
+            target_id=request.data.get("instance_id"),
+            target_name=request.data.get("name") or "",
+            detail={"instance_id": request.data.get("instance_id")},
+        )
         return WebUtils.response_success()
 
     @action(methods=["post"], detail=False, url_path="push_to_cmdb")
@@ -821,6 +873,14 @@ class MonitorInstanceViewSet(viewsets.ViewSet):
             result = MonitorToCmdbPushService.push_instance(str(instance_id), actor_scope=actor_scope)
         except ValueError as exc:
             raise BaseAppException(str(exc)) from exc
+        log_monitor(
+            request,
+            OperationLog.ACTION_EXECUTE,
+            "推送实例到 CMDB",
+            target_type="monitor_instance",
+            target_id=instance_id,
+            detail={"instance_id": instance_id},
+        )
         return WebUtils.response_success(result)
 
     @action(methods=["post"], detail=False, url_path="instances_remove_organizations")
@@ -835,6 +895,13 @@ class MonitorInstanceViewSet(viewsets.ViewSet):
         organizations = request.data.get("organizations", [])
         _ensure_target_organizations(organizations, actor_context, request)
         MonitorObjectService.remove_instances_organizations(instance_ids, organizations)
+        log_monitor(
+            request,
+            OperationLog.ACTION_UPDATE,
+            "修改实例组织",
+            target_type="monitor_instance",
+            detail={"instance_ids": list(instance_ids), "total": len(instance_ids), "mode": "remove"},
+        )
         return WebUtils.response_success()
 
     @action(methods=["post"], detail=False, url_path="instances_add_organizations")
@@ -849,6 +916,13 @@ class MonitorInstanceViewSet(viewsets.ViewSet):
         organizations = request.data.get("organizations", [])
         _ensure_target_organizations(organizations, actor_context, request)
         MonitorObjectService.add_instances_organizations(instance_ids, organizations)
+        log_monitor(
+            request,
+            OperationLog.ACTION_UPDATE,
+            "修改实例组织",
+            target_type="monitor_instance",
+            detail={"instance_ids": list(instance_ids), "total": len(instance_ids), "mode": "add"},
+        )
         return WebUtils.response_success()
 
     @action(methods=["post"], detail=False, url_path="set_instances_organizations")
@@ -863,4 +937,11 @@ class MonitorInstanceViewSet(viewsets.ViewSet):
         organizations = request.data.get("organizations", [])
         _ensure_target_organizations(organizations, actor_context, request)
         MonitorObjectService.set_instances_organizations(instance_ids, organizations)
+        log_monitor(
+            request,
+            OperationLog.ACTION_UPDATE,
+            "修改实例组织",
+            target_type="monitor_instance",
+            detail={"instance_ids": list(instance_ids), "total": len(instance_ids), "mode": "set"},
+        )
         return WebUtils.response_success()

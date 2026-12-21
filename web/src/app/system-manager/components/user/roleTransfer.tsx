@@ -44,6 +44,8 @@ interface TreeTransferProps {
   titles?: React.ReactNode[];
   targetContent?: React.ReactNode;
   treeHeight?: number;
+  /** 占满父级剩余高度，列表内部滚动，不把外层撑出滚动条。 */
+  fillHeight?: boolean;
   searchInHeader?: boolean;
   defaultExpandAll?: boolean;
 }
@@ -69,6 +71,7 @@ const RoleTransfer: React.FC<TreeTransferProps> = ({
   titles,
   targetContent,
   treeHeight,
+  fillHeight = false,
   searchInHeader = false,
   defaultExpandAll = false,
 }) => {
@@ -193,7 +196,10 @@ const RoleTransfer: React.FC<TreeTransferProps> = ({
 
   return (
     <>
-      <Spin spinning={loading}>
+      <Spin
+        spinning={loading}
+        wrapperClassName={fillHeight ? 'flex h-full min-h-0 flex-1 flex-col overflow-hidden [&_.ant-spin-container]:flex [&_.ant-spin-container]:h-full [&_.ant-spin-container]:min-h-0 [&_.ant-spin-container]:flex-1 [&_.ant-spin-container]:flex-col [&_.ant-spin-container]:overflow-hidden' : undefined}
+      >
         <Transfer
           oneWay
           dataSource={transferDataSource}
@@ -218,7 +224,7 @@ const RoleTransfer: React.FC<TreeTransferProps> = ({
             />,
             titles?.[1],
           ] : titles}
-          className={`tree-transfer${targetContent ? ' [&_.ant-transfer-list-header-selected]:hidden' : ''}${searchInHeader ? ' [&_.ant-transfer-list-header]:!h-auto [&_.ant-transfer-list-header]:!px-3 [&_.ant-transfer-list-header]:!py-3 [&_.ant-transfer-list-header-title]:min-w-0 [&_.ant-transfer-list-header-title]:flex-1 [&_.ant-transfer-list-header-title]:!overflow-visible [&_.ant-transfer-list-header-title]:!whitespace-normal' : ''}`}
+          className={`tree-transfer${fillHeight ? ' h-full min-h-0 flex-1 overflow-hidden [&_.ant-transfer-list]:!flex [&_.ant-transfer-list]:!h-full [&_.ant-transfer-list]:!min-h-0 [&_.ant-transfer-list]:!flex-col [&_.ant-transfer-list]:overflow-hidden [&_.ant-transfer-list-body]:!min-h-0 [&_.ant-transfer-list-body]:!flex-1 [&_.ant-transfer-list-body]:!overflow-hidden [&_.ant-transfer-list-body-customize-wrapper]:flex [&_.ant-transfer-list-body-customize-wrapper]:h-full [&_.ant-transfer-list-body-customize-wrapper]:min-h-0 [&_.ant-transfer-list-body-customize-wrapper]:flex-1 [&_.ant-transfer-list-body-customize-wrapper]:flex-col [&_.ant-transfer-list-body-customize-wrapper]:overflow-hidden' : ''}${targetContent ? ' [&_.ant-transfer-list-header-selected]:hidden' : ''}${searchInHeader ? ' [&_.ant-transfer-list-header]:!h-auto [&_.ant-transfer-list-header]:!px-3 [&_.ant-transfer-list-header]:!py-3 [&_.ant-transfer-list-header-title]:min-w-0 [&_.ant-transfer-list-header-title]:flex-1 [&_.ant-transfer-list-header-title]:!overflow-visible [&_.ant-transfer-list-header-title]:!whitespace-normal' : ''}`}
           render={(item) => item.title}
           showSelectAll={false}
           disabled={disabled || loading}
@@ -254,6 +260,7 @@ const RoleTransfer: React.FC<TreeTransferProps> = ({
                   onChange={onChange}
                   onSubGroupToggle={handleSubGroupToggle}
                   treeHeight={treeHeight}
+                  fillHeight={fillHeight}
                   showSearch={!searchInHeader}
                 />
               );

@@ -4,7 +4,7 @@
   "templates": [
     {
       "name": "BlueCoat WAN优化CPU使用率过高",
-      "alert_name": "WAN优化${resource_name} CPU 使用率过高",
+      "alert_name": "WAN优化${resource_name} CPU 使用率过高，当前 ${value}",
       "description": "监控 Blue Coat / Symantec Edge SWG / Broadcom ProxySG 的整机 CPU 使用率（sgProxyCpuCoreBusyPerCent 按核平均），当持续高于阈值时触发告警，提示可能存在代理、SSL 检查或策略评估负载过重。",
       "metric_name": "device_cpu_usage",
       "algorithm": "last_over_time",
@@ -29,7 +29,7 @@
     },
     {
       "name": "BlueCoat WAN优化内存使用率过高",
-      "alert_name": "WAN优化${resource_name} 内存使用率过高",
+      "alert_name": "WAN优化${resource_name} 内存使用率过高，当前 ${value}",
       "description": "监控 Blue Coat / Symantec Edge SWG / Broadcom ProxySG 的代理内存压力（sgProxyMemoryPressure），当超过阈值时触发告警，便于及时发现内存压力导致缓存或 SSL 检查性能下降的风险。",
       "metric_name": "device_memory_usage",
       "algorithm": "last_over_time",
@@ -54,7 +54,7 @@
     },
     {
       "name": "BlueCoat ProxySG温度过高",
-      "alert_name": "WAN优化${resource_name} 传感器 ${metric__sensor_name} 温度过高",
+      "alert_name": "WAN优化${resource_name} 传感器 ${metric__sensor_name} 温度过高，当前 ${value}",
       "description": "监控 Blue Coat / Symantec Edge SWG / Broadcom ProxySG 硬件温度传感器读数，当持续高于阈值时触发告警，提示散热不良或环境过热。",
       "metric_name": "bluecoat_sensor_celsius",
       "algorithm": "last_over_time",

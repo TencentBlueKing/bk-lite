@@ -38,24 +38,22 @@ import { ParamInputConfigEditor } from '@/app/ops-analysis/components/paramInput
 import { useDataSourceApi } from '@/app/ops-analysis/api/dataSource';
 import { buildLineBarValueFieldOptions, defaultDisplayFields, normalizeLineBarFieldList } from '@/app/ops-analysis/utils/lineBarFieldMapping';
 import {
-  getBindableFilterParams,
   buildDefaultFilterBindings,
   buildDataVariableRequestParams,
-  processDataSourceParams,
+  resolveWidgetRequest,
 } from '@/app/ops-analysis/utils/widgetDataTransform';
-import { getDateRangeTimezone } from '@/app/ops-analysis/utils/dateRange';
+import { requiredParamsMessage } from '@/app/ops-analysis/utils/requiredParams';
+import { readWidgetQuerySources } from '@/app/ops-analysis/composedLineBar/querySources';
 import { DataVariableRuntimeProvider, withDatasourceNamespace } from '@/app/ops-analysis/context/dataVariableRuntime';
 import {
   collectVariableIds,
   isDataVariableRef,
-  resolveParamRecord,
   runDataVariables,
   widgetQueryToDataVariable,
   type DataVariable,
 } from '@/app/ops-analysis/utils/dataVariable';
-import { dynamicQueryParamsOf } from '@/app/ops-analysis/utils/optionsQueryParamRefs';
-import type { OptionsQueryEditorContext } from '@/app/ops-analysis/utils/optionsQueryCandidates';
-import { optionsSourceSummary } from '@/app/ops-analysis/utils/optionsSourceIdentity';
+import { optionQueryEditorContext } from '@/app/ops-analysis/utils/optionsQueryCandidates';
+import { applyParamInputOverrides, discardLinkedFilterDrafts } from '@/app/ops-analysis/utils/componentFilterOptions';
 import {
   clearComponentParamSwitch,
   findComponentSwitchParams,
@@ -178,42 +176,6 @@ interface PendingSectionScroll {
 const readWidgetId = (item: ViewConfigItem | null | undefined) => (
   item && 'i' in item ? String(item.i || '') : ''
 );
-
-const optionQueryEditorContext = (
-  params: ParamItem[],
-  filters: UnifiedFilterDefinition[],
-  editingName?: string,
-) => {
-  const editingParam = params.find((param) => param.name === editingName);
-  const context: OptionsQueryEditorContext = {
-    scope: 'component',
-    self: {
-      key: editingName || '',
-      label: editingParam?.alias_name?.trim() || undefined,
-    },
-    componentParams: params.filter((param) => param.name).map((param) => ({
-      name: param.name,
-      label: param.alias_name || param.name,
-      type: param.type,
-      filterType: param.filterType,
-      value: param.value,
-      inputConfig: param.inputConfig,
-      inputMode: param.inputMode,
-      queryParams: dynamicQueryParamsOf(param.inputConfig),
-    })),
-    globalFilters: filters.filter((definition) => Boolean(definition.key)).map((definition) => ({
-      id: definition.id,
-      key: definition.key,
-      label: definition.name,
-      type: definition.type,
-      enabled: definition.enabled,
-      sourceHint: optionsSourceSummary(definition.inputConfig),
-      queryParams: dynamicQueryParamsOf(definition.inputConfig),
-      inputConfig: definition.inputConfig,
-    })),
-  };
-  return { optionsQueryContext: context };
-};
 
 interface ViewConfigPropsWithManager extends ViewConfigProps {
   dataSourceManager: ReturnType<typeof useDataSourceManager>;
@@ -431,34 +393,30 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
     [selectedDataSource],
   );
 
+  // 把组件级 inputConfig 覆盖合并到 selectedDataSource，供表单和查询使用。
+  const effectiveDataSource = useMemo(() => {
+    if (!canonicalSelectedDataSource) return undefined;
+    const sourceParams =
+      canonicalSelectedDataSource.source_type === 'prometheus'
+        ? ensurePrometheusQueryRequired(canonicalSelectedDataSource.params)
+        : canonicalSelectedDataSource.params;
+
+    if (widgetParamOverrides.length === 0) {
+      return sourceParams === canonicalSelectedDataSource.params
+        ? canonicalSelectedDataSource
+        : { ...canonicalSelectedDataSource, params: sourceParams };
+    }
+    return {
+      ...canonicalSelectedDataSource,
+      params: applyParamInputOverrides(sourceParams, widgetParamOverrides),
+    };
+  }, [canonicalSelectedDataSource, widgetParamOverrides]);
+
   const previewFilterDefinitions = useMemo(
     () => computePreviewDefinitions(filterDefinitions, canonicalSelectedDataSource),
     [canonicalSelectedDataSource, filterDefinitions],
   );
 
-  const queryConfigParams = useMemo(
-    () =>
-      (Array.isArray(canonicalSelectedDataSource?.params)
-        ? canonicalSelectedDataSource.params
-        : []
-      ).filter((param: ParamItem) =>
-        ['params', 'fixed'].includes(param.filterType || 'fixed'),
-      ),
-    [canonicalSelectedDataSource?.params],
-  );
-
-  const bindableFilterParams = useMemo(
-    () =>
-      Array.isArray(canonicalSelectedDataSource?.params)
-        ? getBindableFilterParams(canonicalSelectedDataSource.params)
-        : [],
-    [canonicalSelectedDataSource?.params],
-  );
-
-  const hasQueryParams = queryConfigParams.length > 0;
-  const shouldShowUnifiedFilterSection =
-    previewFilterDefinitions.length > 0 && Boolean(canonicalSelectedDataSource?.params);
-  const hasUnifiedFilterBindings = bindableFilterParams.length > 0;
   const effectiveNamespaceId = useMemo(() => {
     if (builtinNamespaceId !== undefined) {
       return builtinNamespaceId;
@@ -470,13 +428,13 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
   const tableConfig = useTableConfig({
     form,
     chartType,
-    selectedDataSource: canonicalSelectedDataSource,
+    selectedDataSource: effectiveDataSource,
     availableFields,
     getSourceDataByApiId,
     processFormParamsForSubmit,
     unifiedFilterValues,
     filterBindings,
-    filterDefinitions: previewFilterDefinitions,
+    filterDefinitions,
     builtinNamespaceId: effectiveNamespaceId,
     t,
   });
@@ -506,7 +464,10 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
 
   const singleValueConfig = useSingleValueConfig({
     form,
-    selectedDataSource: canonicalSelectedDataSource,
+    selectedDataSource: effectiveDataSource,
+    filterDefinitions,
+    filterBindings,
+    unifiedFilterValues,
     getSourceDataByApiId,
     builtinNamespaceId: effectiveNamespaceId,
     open,
@@ -557,6 +518,7 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
           dataSource: fullItem.id,
           params,
           dataSourceParams: fullItem.params || [],
+          filterBindings: buildDefaultFilterBindings(fullItem.params, computePreviewDefinitions(filterDefinitions, fullItem)),
           dimensionField: undefined,
           valueField: undefined,
           valueFields: undefined,
@@ -628,16 +590,10 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
       singleValueConfig.setSelectedFields(resetValues.selectedFields || []);
       settleInteractionSample(requestId, readWidgetId(widgetItem));
 
-      // 重建 filter bindings
-      if (fullItem.params?.length) {
-        const previewDefs = computePreviewDefinitions(
-          filterDefinitions,
-          fullItem,
-        );
-        setFilterBindings(
-          buildDefaultFilterBindings(fullItem.params, previewDefs),
-        );
-      }
+      const nextBindings = buildDefaultFilterBindings(
+        fullItem.params, computePreviewDefinitions(filterDefinitions, fullItem),
+      ) ?? {};
+      setFilterBindings(nextBindings);
 
       // 如果默认图表类型是 table-like，尝试探测列
       if (defaultChartType === 'table' || defaultChartType === 'eventTable') {
@@ -651,11 +607,12 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
             fullItem,
             params,
             defaultChartType,
+            nextBindings,
           );
           if (!isCurrentConfigRequest(requestId)) {
             return;
           }
-          tableConfig.setDetectedDisplayColumns(probedColumns);
+          tableConfig.setDetectedDisplayColumns(probedColumns ?? []);
         }
       }
     },
@@ -698,8 +655,8 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
   );
 
   const fetchRoleFields = useCallback(async () => {
-    const resolvedId = canonicalSelectedDataSource?.id;
-    if (!resolvedId || !canonicalSelectedDataSource) return;
+    const resolvedId = effectiveDataSource?.id;
+    if (!resolvedId || !effectiveDataSource) return;
 
     const ticket = nextInteractionSampleTicket(
       sampleReadRef.current,
@@ -708,14 +665,21 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
     sampleReadRef.current = ticket;
     setLoadingRoleFields(true);
     try {
-      const formValues = form.getFieldsValue();
-      const userParams = formValues?.params || {};
-      let requestUserParams = userParams;
-      const preserveArrayNames = new Set<string>();
-      if (collectVariableIds(userParams).length > 0) {
+      const formParams = form.getFieldValue('params') ?? {};
+      const request = {
+        config: { dataSourceParams: processFormParamsForSubmit(formParams, effectiveDataSource.params) },
+        dataSource: effectiveDataSource,
+        filterDefinitions,
+        unifiedFilterValues,
+        filterBindings,
+        chartType,
+        t,
+      };
+      let result = resolveWidgetRequest(request);
+      if (!result.missing.length && collectVariableIds(formParams).length > 0) {
         const run = await runDataVariables({
           variables: dataVariables ?? [],
-          roots: collectVariableIds(userParams),
+          roots: collectVariableIds(formParams),
           fetchRows: async (variable, params) => {
             const source = dataSourceManager.dataSources.find((item) => item.id === variable.dataSourceId);
             const shaped = buildDataVariableRequestParams({
@@ -733,34 +697,22 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
             return result.data;
           },
         });
-        const resolved = resolveParamRecord(userParams, run.columns);
-        if (resolved.blocked) {
-          setPreviewRawData(null);
-          setPreviewLoading(false);
-          return;
-        }
-        requestUserParams = (resolved as { blocked: false; params: Record<string, unknown> }).params;
-        Object.entries(userParams).forEach(([name, value]) => {
-          if (isDataVariableRef(value)) preserveArrayNames.add(name);
-        });
+        result = resolveWidgetRequest({ ...request, dataVariableColumns: run.columns });
       }
-      const requestParams = processDataSourceParams({
-        sourceParams: canonicalSelectedDataSource.params,
-        definitionParams: canonicalSelectedDataSource.params,
-        userParams: requestUserParams,
-        preserveArrayNames,
-        chartType,
-        resolutionContext: {
-          referenceNow: Date.now(),
-          timezone: getDateRangeTimezone(),
-        },
-        t,
-      });
+      const requestParams = result.params;
+      if (!requestParams) {
+        if (result.missing.length) {
+          message.warning(requiredParamsMessage(result.missing, t, filterDefinitions, filterBindings));
+        }
+        setPreviewRawData(null);
+        setPreviewLoading(false);
+        return;
+      }
 
       if (
         effectiveNamespaceId !== undefined &&
-        Array.isArray(canonicalSelectedDataSource.namespaces) &&
-        canonicalSelectedDataSource.namespaces.length > 0
+        Array.isArray(effectiveDataSource.namespaces) &&
+        effectiveDataSource.namespaces.length > 0
       ) {
         requestParams.namespace_id = effectiveNamespaceId;
       }
@@ -791,10 +743,12 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
       }
     }
   }, [
-    canonicalSelectedDataSource,
+    effectiveDataSource,
     chartType,
     dataVariables,
     filterDefinitions,
+    filterBindings,
+    processFormParamsForSubmit,
     dataSourceManager,
     builtinNamespaceId,
     unifiedFilterValues,
@@ -1052,6 +1006,10 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
         .filter((p) => p.inputConfig !== undefined)
         .map((p) => ({ ...p, options: undefined }));
       setWidgetParamOverrides(widgetOverrides);
+      const restoredDataSource = {
+        ...targetDataSource,
+        params: applyParamInputOverrides(targetDataSource.params ?? [], widgetOverrides),
+      };
       formValues.params = formValues.params || {};
 
       if (!formValues.chartType && targetDataSource.chart_type?.length) {
@@ -1060,6 +1018,7 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
         setChartType(formValues.chartType);
       }
 
+      let restoredBindings: FilterBindings = {};
       if (targetDataSource.params?.length) {
         setDefaultParamValues(targetDataSource.params, formValues.params);
         if (formValues.dataSourceParams?.length) {
@@ -1073,18 +1032,13 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
           filterDefinitions,
           targetDataSource,
         );
-        setFilterBindings(
-          buildDefaultFilterBindings(
-            formValues.dataSourceParams?.length
-              ? formValues.dataSourceParams
-              : targetDataSource.params,
-            previewDefs,
-            valueConfig?.filterBindings,
-          ),
-        );
-      } else {
-        setFilterBindings({});
+        restoredBindings = buildDefaultFilterBindings(
+          formValues.dataSourceParams?.length ? formValues.dataSourceParams : targetDataSource.params,
+          previewDefs,
+          valueConfig?.filterBindings,
+        ) ?? {};
       }
+      setFilterBindings(restoredBindings);
 
       const originalColumns = valueConfig?.tableConfig?.columns || [];
       const storedColumns = originalColumns.filter(
@@ -1098,15 +1052,16 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
         );
 
         const probedColumns = await tableConfig.probeDefaultDisplayColumns(
-          targetDataSource,
+          restoredDataSource,
           formValues.params || {},
           formValues.chartType,
-        );
+          restoredBindings,
+        ) ?? [];
         if (!isCurrentConfigRequest(requestId)) {
           return;
         }
         const probeDefaultKeys = new Set(
-          (probedColumns || []).map((col) => col.key),
+          probedColumns.map((col) => col.key),
         );
 
         tableConfig.setDetectedDisplayColumns(
@@ -1156,10 +1111,11 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
           }
         } else {
           const probedColumns = await tableConfig.probeDefaultDisplayColumns(
-            targetDataSource,
+            restoredDataSource,
             formValues.params || {},
             formValues.chartType,
-          );
+            restoredBindings,
+          ) ?? [];
           if (!isCurrentConfigRequest(requestId)) {
             return;
           }
@@ -1303,33 +1259,9 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
 
   const handleFilterBindingsChange = (bindings: FilterBindings) => {
     setFilterBindings(bindings);
+    if (isTableLikeChartType) tableConfig.setParamsChangedAfterProbe(true);
     noteUnappliedConfigChange();
   };
-
-  // 把组件级 inputConfig 覆盖合并到 selectedDataSource，供参数表渲染。
-  const effectiveDataSource = useMemo(() => {
-    if (!selectedDataSource) return undefined;
-    const sourceParams =
-      canonicalSelectedDataSource.source_type === 'prometheus'
-        ? ensurePrometheusQueryRequired(canonicalSelectedDataSource.params)
-        : canonicalSelectedDataSource.params;
-
-    if (widgetParamOverrides.length === 0) {
-      return sourceParams === selectedDataSource.params
-        ? canonicalSelectedDataSource
-        : { ...canonicalSelectedDataSource, params: sourceParams };
-    }
-    return {
-      ...canonicalSelectedDataSource,
-      params: sourceParams.map((p) => {
-        const override = widgetParamOverrides.find((o) => o.name === p.name);
-        if (override?.inputConfig === undefined) {
-          return p;
-        }
-        return { ...p, inputConfig: override.inputConfig };
-      }),
-    };
-  }, [canonicalSelectedDataSource, widgetParamOverrides]);
 
   const componentSwitchOwner = useMemo(() => {
     const owner = findComponentSwitchParams(effectiveDataSource?.params)[0];
@@ -1405,12 +1337,13 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
           if (!source || typeof source !== 'object') return source;
           return rewriteComposedSourceParams(source as Record<string, unknown>, (dataSource, formParams) => {
             const datasource = findDataSource(dataSource as string | number | undefined);
-            return datasource?.params?.length
-              ? processFormParamsForSubmit(
-                formParams as Parameters<typeof processFormParamsForSubmit>[0],
-                datasource.params,
-              )
-              : undefined;
+            if (!datasource?.params?.length) return undefined;
+            const { dataSourceParams, filterBindings: bindings } = source as ValueConfig;
+            const processed = processFormParamsForSubmit(
+              formParams as Parameters<typeof processFormParamsForSubmit>[0],
+              applyParamInputOverrides(datasource.params, dataSourceParams),
+            );
+            return discardLinkedFilterDrafts(processed, datasource.params, filterDefinitions, bindings);
           });
         });
       }
@@ -1441,12 +1374,9 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
           reconciledFormParams,
           effectiveDataSource.params,
         );
-        next.dataSourceParams = processed.map((param) => {
-          const override = widgetParamOverrides.find((o) => o.name === param.name);
-          return override?.inputConfig !== undefined
-            ? { ...param, inputConfig: override.inputConfig }
-            : param;
-        });
+        next.dataSourceParams = discardLinkedFilterDrafts(
+          processed, canonicalSelectedDataSource?.params ?? [], filterDefinitions, filterBindings,
+        );
         delete next.params;
       }
 
@@ -1471,7 +1401,9 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
       form,
       processFormParamsForSubmit,
       widgetItem?.valueConfig?.networkStatusTopology,
-      widgetParamOverrides,
+      canonicalSelectedDataSource,
+      filterDefinitions,
+      filterBindings,
     ],
   );
 
@@ -1562,7 +1494,7 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
     : effectiveDataSource;
   const previewRequestFilterDefinitions = hasDataFetchChanged
     ? previewSnapshotFilterDefinitions
-    : previewFilterDefinitions;
+    : filterDefinitions;
   const previewRequestNamespaceId = hasDataFetchChanged
     ? previewSnapshotNamespaceId
     : effectiveNamespaceId;
@@ -1573,6 +1505,27 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
   const drawerWidth = previewOpen
     ? `min(${formDrawerWidth + previewPaneWidth}px, 100vw)`
     : formDrawerWidth;
+
+  const validateQueryParams = useCallback((draft: unknown) => {
+    if (isSceneWidget) return true;
+    const messages = readWidgetQuerySources(draft).flatMap((source) => {
+      const dataSource = source.slot === 'only' ? effectiveDataSource : findDataSource(source.dataSource);
+      const { missing } = resolveWidgetRequest({
+        config: source,
+        dataSource,
+        filterDefinitions,
+        unifiedFilterValues,
+        t,
+      });
+      if (!missing.length) return [];
+      const hint = requiredParamsMessage(missing, t, filterDefinitions, source.filterBindings);
+      const label = dataSource?.name || source.mergeTitle;
+      return source.slot === 'only' || !label ? [hint] : [`${label}：${hint}`];
+    });
+    if (!messages.length) return true;
+    message.warning(messages.join(' '));
+    return false;
+  }, [effectiveDataSource, filterDefinitions, findDataSource, isSceneWidget, t, unifiedFilterValues]);
 
   const handlePreview = useCallback(() => {
     const storedSources = form.getFieldValue('sources');
@@ -1597,10 +1550,11 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
       ));
       return;
     }
+    if (!validateQueryParams(draft)) return;
     setPreviewLoading(true);
     setPreviewSnapshotConfig(draft);
     setPreviewSnapshotDataSource(effectiveDataSource);
-    setPreviewSnapshotFilterDefinitions(previewFilterDefinitions);
+    setPreviewSnapshotFilterDefinitions(filterDefinitions);
     setPreviewSnapshotNamespaceId(effectiveNamespaceId);
     setPreviewDataFetchSignature(buildDataFetchSignature(draft));
     setPreviewReloadVersion((version) => version + 1);
@@ -1612,7 +1566,8 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
     effectiveNamespaceId,
     form,
     isSceneWidget,
-    previewFilterDefinitions,
+    filterDefinitions,
+    validateQueryParams,
     t,
   ]);
 
@@ -1643,6 +1598,11 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
       const values: WidgetConfigFormValues = hydrateWidgetFormValues(
         await form.validateFields(),
       );
+      if (!validateQueryParams({ ...values, filterBindings })) {
+        setManualDataError(true);
+        revealConfigSection('data');
+        return;
+      }
       setFieldSectionErrors(emptySectionErrorFlags());
 
       if (isTableLikeChartType) {
@@ -2004,18 +1964,19 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
           </section>
         ) : isSceneWidget ? null : (
           <WidgetQueryFields
-            t={t}
-            selectedDataSource={selectedDataSource}
+            key={open ? configReloadKey : 'closed'}
             effectiveDataSource={effectiveDataSource}
-            hasQueryParams={hasQueryParams}
-            shouldShowUnifiedFilterSection={shouldShowUnifiedFilterSection}
-            hasUnifiedFilterBindings={hasUnifiedFilterBindings}
-            previewFilterDefinitions={previewFilterDefinitions}
             filterBindings={filterBindings}
             globalFilters={filterDefinitions}
             globalFilterValues={unifiedFilterValues}
             dataVariables={dataVariables}
             onFilterBindingsChange={handleFilterBindingsChange}
+            onFilterConfigChange={(param) => {
+              resolvedParamOptionsRef.current.delete(param.name);
+              setWidgetParamOverrides((prev) => [...prev.filter((item) => item.name !== param.name), param]);
+              if (isTableLikeChartType) tableConfig.setParamsChangedAfterProbe(true);
+              noteUnappliedConfigChange();
+            }}
             onEditInputConfig={handleEditInputConfig}
             canRepairOptionSource={canRepairOptionSource}
             onParamOptionsResolved={(param, options) =>
@@ -2126,6 +2087,7 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
                   filterDefinitions={filterDefinitions}
                   globalFilterValues={unifiedFilterValues}
                   ensureDataSource={ensureDataSource}
+                  onFilterChange={noteUnappliedConfigChange}
                   onPickDataSource={(picked) => {
                     setComposedPickSlot(picked);
                     setDataSourceSelectorVisible(true);

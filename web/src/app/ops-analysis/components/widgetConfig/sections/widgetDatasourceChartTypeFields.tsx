@@ -1,5 +1,5 @@
 import React from 'react';
-import { Form, Input, Radio, Tooltip } from 'antd';
+import { Form, Input, Radio } from 'antd';
 import {
   AppstoreOutlined,
   ApartmentOutlined,
@@ -11,7 +11,6 @@ import {
   NumberOutlined,
   OrderedListOutlined,
   PieChartOutlined,
-  QuestionCircleOutlined,
   RadarChartOutlined,
   SortDescendingOutlined,
   SwapOutlined,
@@ -26,8 +25,6 @@ import type {
 import type { DatasourceItem, InputOption, ParamItem } from '@/app/ops-analysis/types/dataSource';
 import type { DataVariable } from '@/app/ops-analysis/utils/dataVariable';
 import DataSourceParamsConfig from '@/app/ops-analysis/components/paramsConfig';
-import { FilterBindingPanel } from '@/app/ops-analysis/components/unifiedFilter';
-import { ConfigSectionTitle } from '../configTitles';
 
 const CHART_TYPE_CHIP =
   '!m-0 !inline-flex !h-8 !items-center !justify-center !rounded-md !px-2.5 !leading-none before:!hidden [&>span:last-child]:inline-flex [&>span:last-child]:h-full [&>span:last-child]:items-center [&>span:last-child]:gap-1.5 [&>span:last-child]:leading-none';
@@ -73,10 +70,6 @@ interface WidgetDatasourceChartTypeFieldsProps {
   t: (key: string, defaultValue?: string) => string;
   selectedDataSource?: DatasourceItem;
   effectiveDataSource?: DatasourceItem;
-  hasQueryParams: boolean;
-  shouldShowUnifiedFilterSection: boolean;
-  hasUnifiedFilterBindings: boolean;
-  previewFilterDefinitions: UnifiedFilterDefinition[];
   filterBindings: FilterBindings;
   globalFilters?: UnifiedFilterDefinition[];
   globalFilterValues?: Record<string, FilterValue>;
@@ -85,6 +78,7 @@ interface WidgetDatasourceChartTypeFieldsProps {
   onFilterBindingsChange: (bindings: FilterBindings) => void;
   onChartTypeChange: (event: any) => void | Promise<void>;
   onOpenDataSourceSelector: () => void;
+  onFilterConfigChange: (param: ParamItem) => void;
   onEditInputConfig: (param: ParamItem) => void;
   onParamOptionsResolved: (param: ParamItem, options: InputOption[]) => void;
   canRepairOptionSource?: boolean;
@@ -178,23 +172,16 @@ export const WidgetDatasourceChartTypeFields: React.FC<
 
 export const WidgetQueryFields: React.FC<
   Pick<WidgetDatasourceChartTypeFieldsProps,
-    't' | 'selectedDataSource' | 'effectiveDataSource' | 'hasQueryParams' |
-    'shouldShowUnifiedFilterSection' | 'hasUnifiedFilterBindings' |
-    'previewFilterDefinitions' | 'filterBindings' | 'globalFilters' | 'globalFilterValues' |
-    'onFilterBindingsChange' | 'onEditInputConfig' | 'onParamOptionsResolved' |
+    'effectiveDataSource' | 'filterBindings' | 'globalFilters' | 'globalFilterValues' |
+    'onFilterBindingsChange' | 'onFilterConfigChange' | 'onEditInputConfig' | 'onParamOptionsResolved' |
     'canRepairOptionSource' | 'dataVariables' | 'children'>
 > = ({
-  t,
-  selectedDataSource,
   effectiveDataSource,
-  hasQueryParams,
-  shouldShowUnifiedFilterSection,
-  hasUnifiedFilterBindings,
-  previewFilterDefinitions,
   filterBindings,
   globalFilters,
   globalFilterValues,
   onFilterBindingsChange,
+  onFilterConfigChange,
   onEditInputConfig,
   onParamOptionsResolved,
   canRepairOptionSource = false,
@@ -202,14 +189,12 @@ export const WidgetQueryFields: React.FC<
   children,
 }) => (
   <section>
-    {hasQueryParams ? (
+    {effectiveDataSource?.params?.length ? (
       <div className="mb-6">
-        <ConfigSectionTitle>
-          {t('dashboard.queryParams')}
-        </ConfigSectionTitle>
         <DataSourceParamsConfig
           selectedDataSource={effectiveDataSource}
-          includeFilterTypes={['params', 'fixed']}
+          onFilterBindingsChange={onFilterBindingsChange}
+          onFilterConfigChange={onFilterConfigChange}
           globalFilters={globalFilters}
           filterBindings={filterBindings}
           globalFilterValues={globalFilterValues}
@@ -219,33 +204,6 @@ export const WidgetQueryFields: React.FC<
           onParamOptionsResolved={(param, options) =>
             onParamOptionsResolved(param, options)
           }
-        />
-      </div>
-    ) : null}
-
-    {shouldShowUnifiedFilterSection && hasUnifiedFilterBindings ? (
-      <div className="mb-6">
-        <ConfigSectionTitle
-          extra={
-            <Tooltip
-              title={
-                <span className="whitespace-pre-line">
-                  {t('dashboard.unifiedFilterBindingTip')}
-                </span>
-              }
-              styles={{ body: { maxWidth: 340, width: 340 } }}
-            >
-              <QuestionCircleOutlined className="cursor-help text-(--color-text-3)" />
-            </Tooltip>
-          }
-        >
-          {t('dashboard.unifiedFilterLinkage')}
-        </ConfigSectionTitle>
-        <FilterBindingPanel
-          definitions={previewFilterDefinitions}
-          dataSourceParams={selectedDataSource!.params}
-          filterBindings={filterBindings}
-          onChange={onFilterBindingsChange}
         />
       </div>
     ) : null}

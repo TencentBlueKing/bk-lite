@@ -71,6 +71,42 @@ def _stored_revision_label(instance) -> str:
     return label or ""
 
 
+def execution_playbook_label(playbook, requested: str | None) -> str | None:
+    """新执行要记下的版本号。点名的历史版本必须已有压缩包，否则返回 None。"""
+    current = display_revision_label(playbook)
+    label = (requested or "").strip()
+    if not label or label == current:
+        return current
+    revision = PlaybookRevision.objects.filter(playbook_id=playbook.pk, label=label).first()
+    if revision is not None and revision.file:
+        return label
+    return None
+
+
+def current_playbook_execution_label(playbook) -> str:
+    """定时任务和立即执行跑当前包。先补上快照，再记下这个快照的版本号。"""
+    if playbook is None:
+        return ""
+    if playbook.file:
+        TemplateRevisionService.ensure_playbook_history(playbook)
+    return execution_playbook_label(playbook, None) or ""
+
+
+def resolve_playbook_archive(playbook, label: str | None, *, not_after=None):
+    """只返回带压缩包的版本快照。快照晚于 not_after 时视为当时还不存在。"""
+    if playbook is None:
+        return None
+    stored = (label or "").strip()
+    if not stored:
+        return None
+    revision = PlaybookRevision.objects.filter(playbook_id=playbook.pk, label=stored).first()
+    if revision is None or not revision.file:
+        return None
+    if not_after is not None and revision.created_at is not None and revision.created_at > not_after:
+        return None
+    return revision
+
+
 def version_label(when, existing_labels) -> str:
     """同一模板、同一天的第一条不带后缀，其后从 .2 开始。"""
     if timezone.is_naive(when):

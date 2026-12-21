@@ -7,11 +7,11 @@ import React, {
   useState,
   useRef,
   useCallback,
-  useMemo,
 } from 'react';
 import { useDataSourceManager } from '@/app/ops-analysis/hooks/useDataSource';
 import { useSingleValueConfig } from '@/app/ops-analysis/hooks/useSingleValueConfig';
 import { useDataSourceApi } from '@/app/ops-analysis/api/dataSource';
+import { applyParamInputOverrides, discardLinkedFilterDrafts } from '@/app/ops-analysis/utils/componentFilterOptions';
 import type { DatasourceItem, ParamItem } from '@/app/ops-analysis/types/dataSource';
 import type { FilterBindings } from '@/app/ops-analysis/types/dashBoard';
 import type {
@@ -23,14 +23,14 @@ import { NODE_DEFAULTS } from '../constants/nodeDefaults';
 import { initThresholdColors } from '@/app/ops-analysis/utils/thresholdUtils';
 import { canEnableCompare } from '@/app/ops-analysis/utils/compareQuery';
 import { SingleValueSettingsSection } from '@/app/ops-analysis/components/singleValueSettingsSection';
-import { FilterBindingPanel } from '@/app/ops-analysis/components/unifiedFilter';
+import { requiredParamsMessage } from '@/app/ops-analysis/utils/requiredParams';
 import { useTranslation } from '@/utils/i18n';
 import DataSourceParamsConfig from '@/app/ops-analysis/components/paramsConfig';
 import DataSourceSelect from '@/app/ops-analysis/components/dataSourceSelect';
 import { normalizeColorFields } from '../utils/formColorUtils';
 import {
   buildDefaultFilterBindings,
-  getBindableFilterParams,
+  resolveWidgetRequest,
 } from '@/app/ops-analysis/utils/widgetDataTransform';
 import { computePreviewDefinitions } from '@/app/ops-analysis/components/widgetConfig/utils/widgetConfigFormState';
 import {
@@ -41,11 +41,8 @@ import {
   Button,
   Drawer,
   ColorPicker,
-  Tooltip,
+  message,
 } from 'antd';
-import { QuestionCircleOutlined } from '@ant-design/icons';
-
-const QUERY_PARAM_FILTER_TYPES = ['params', 'fixed'];
 
 type SingleValueFormValues = NodeConfigFormValues & {
   params?: Record<string, unknown>;
@@ -76,13 +73,18 @@ const SingleValueNodePanel: React.FC<NodeConfPanelProps> = ({
 
   const {
     dataSourcesLoading,
-    selectedDataSource,
+    selectedDataSource: catalog,
     setSelectedDataSource,
     ensureDataSource,
     setDefaultParamValues,
     restoreUserParamValues,
     processFormParamsForSubmit,
   } = useDataSourceManager();
+
+  const [overrides, setOverrides] = useState<ParamItem[]>([]);
+  const selectedDataSource = React.useMemo(() => catalog && overrides.length
+    ? { ...catalog, params: applyParamInputOverrides(catalog.params, overrides) }
+    : catalog, [catalog, overrides]);
 
   const singleValueConfig = useSingleValueConfig({
     form,
@@ -92,36 +94,10 @@ const SingleValueNodePanel: React.FC<NodeConfPanelProps> = ({
     getSourceDataByApiId,
     open: visible,
     chartType: 'single',
+    filterDefinitions,
+    filterBindings,
+    unifiedFilterValues: globalFilterValues,
   });
-
-  const previewFilterDefinitions = useMemo(
-    () => computePreviewDefinitions(filterDefinitions, selectedDataSource),
-    [filterDefinitions, selectedDataSource],
-  );
-
-  const queryConfigParams = useMemo(
-    () =>
-      (Array.isArray(selectedDataSource?.params)
-        ? selectedDataSource.params
-        : []
-      ).filter((param: ParamItem) =>
-        QUERY_PARAM_FILTER_TYPES.includes(param.filterType || 'fixed'),
-      ),
-    [selectedDataSource?.params],
-  );
-
-  const bindableFilterParams = useMemo(
-    () =>
-      Array.isArray(selectedDataSource?.params)
-        ? getBindableFilterParams(selectedDataSource.params)
-        : [],
-    [selectedDataSource?.params],
-  );
-
-  const hasQueryParams = queryConfigParams.length > 0;
-  const hasUnifiedFilterBindings = bindableFilterParams.length > 0;
-  const shouldShowUnifiedFilterSection =
-    previewFilterDefinitions.length > 0 && Boolean(selectedDataSource?.params);
 
   const initializeNewNode = useCallback(() => {
     const defaultValues: SingleValueFormValues = {
@@ -142,6 +118,7 @@ const SingleValueNodePanel: React.FC<NodeConfPanelProps> = ({
 
     setCurrentDataSource(null);
     setSelectedDataSource(undefined);
+    setOverrides([]);
     setFilterBindings({});
     singleValueConfig.resetSingleValueConfig();
 
@@ -192,6 +169,7 @@ const SingleValueNodePanel: React.FC<NodeConfPanelProps> = ({
       if (valueConfig.dataSource) {
         const selectedSource = await ensureDataSource(valueConfig.dataSource);
         setSelectedDataSource(selectedSource);
+        setOverrides(valueConfig.dataSourceParams ?? []);
 
         // 如果数据源不再支持 compare，强制关闭
         if (formValues.compare && !canEnableCompare({
@@ -290,6 +268,7 @@ const SingleValueNodePanel: React.FC<NodeConfPanelProps> = ({
       setCurrentDataSource(dataSourceId);
       const selectedSource = await ensureDataSource(dataSourceId);
       setSelectedDataSource(selectedSource);
+      setOverrides([]);
       singleValueConfig.setSingleValueTreeData([]);
       singleValueConfig.setSelectedFields([]);
 
@@ -342,10 +321,24 @@ const SingleValueNodePanel: React.FC<NodeConfPanelProps> = ({
       );
 
       if (values.params && selectedDataSource?.params) {
-        values.dataSourceParams = processFormParamsForSubmit(
+        const processed = processFormParamsForSubmit(
           values.params as Parameters<typeof processFormParamsForSubmit>[0],
           selectedDataSource.params,
         );
+        values.dataSourceParams = discardLinkedFilterDrafts(
+          processed, catalog?.params ?? [], filterDefinitions, filterBindings,
+        );
+        const { missing } = resolveWidgetRequest({
+          config: { dataSourceParams: values.dataSourceParams, filterBindings },
+          dataSource: selectedDataSource,
+          filterDefinitions,
+          unifiedFilterValues: globalFilterValues,
+          t,
+        });
+        if (missing.length) {
+          message.warning(requiredParamsMessage(missing, t, filterDefinitions, filterBindings));
+          return;
+        }
         delete values.params;
       }
 
@@ -365,10 +358,14 @@ const SingleValueNodePanel: React.FC<NodeConfPanelProps> = ({
   }, [
     form,
     selectedDataSource,
+    catalog,
     processFormParamsForSubmit,
     onConfirm,
     singleValueConfig.thresholdColors,
     filterBindings,
+    filterDefinitions,
+    globalFilterValues,
+    t,
   ]);
 
   const handleCancel = () => {
@@ -385,6 +382,7 @@ const SingleValueNodePanel: React.FC<NodeConfPanelProps> = ({
       placement="right"
       width={680}
       open={visible}
+      destroyOnHidden
       onClose={onClose}
       footer={
         <div className="flex justify-end space-x-2">
@@ -432,17 +430,17 @@ const SingleValueNodePanel: React.FC<NodeConfPanelProps> = ({
           </Form.Item>
         </div>
 
-        {/* 查询参数：仅私有 params 与固定参数，筛选参数走统一筛选 */}
-        {hasQueryParams && (
+        {Boolean(selectedDataSource?.params?.length) && (
           <div className="mb-6">
-            <div className="font-bold text-(--color-text-1) mb-4">
-              {t('dashboard.queryParams')}
-            </div>
             <Spin size="small" spinning={dataSourcesLoading}>
               <DataSourceParamsConfig
+                key={editingNodeData?.id}
                 selectedDataSource={selectedDataSource}
                 readonly={readonly || dataSourcesLoading}
-                includeFilterTypes={['params', 'fixed']}
+                onFilterBindingsChange={setFilterBindings}
+                onFilterConfigChange={(param) => setOverrides((prev) => [
+                  ...prev.filter((item) => item.name !== param.name), param,
+                ])}
                 fieldPrefix="params"
                 globalFilters={filterDefinitions}
                 filterBindings={filterBindings}
@@ -450,30 +448,6 @@ const SingleValueNodePanel: React.FC<NodeConfPanelProps> = ({
                 canRepairOptionSource={canRepairOptionSource}
               />
             </Spin>
-          </div>
-        )}
-
-        {shouldShowUnifiedFilterSection && hasUnifiedFilterBindings && (
-          <div className="mb-6">
-            <div className="font-bold text-(--color-text-1) mb-4 flex items-center gap-1">
-              {t('dashboard.unifiedFilterLinkage')}
-              <Tooltip
-                title={
-                  <span className="whitespace-pre-line">
-                    {t('dashboard.unifiedFilterBindingTip')}
-                  </span>
-                }
-                overlayInnerStyle={{ maxWidth: 360 }}
-              >
-                <QuestionCircleOutlined className="text-(--color-text-3) cursor-help" />
-              </Tooltip>
-            </div>
-            <FilterBindingPanel
-              definitions={previewFilterDefinitions}
-              dataSourceParams={selectedDataSource?.params || []}
-              filterBindings={filterBindings}
-              onChange={setFilterBindings}
-            />
           </div>
         )}
 

@@ -4,7 +4,7 @@
   "templates": [
     {
       "name": "Inovonics监测接收机射频信号过低",
-      "alert_name": "传输设备${resource_name} 射频信号过低",
+      "alert_name": "传输设备${resource_name} 射频信号过低，当前 ${value}",
       "description": "监控 Inovonics Model 640/650 监测接收机的 RSSI，持续低于站点基线时提示天线、馈线或对端发射异常。",
       "metric_name": "inovonics_rssi_dbuv",
       "algorithm": "last_over_time",

@@ -4,7 +4,7 @@
   "templates": [
     {
       "name": "Alvarion终端平均接收信噪比过低",
-      "alert_name": "无线设备${resource_name} 平均接收信噪比过低",
+      "alert_name": "无线设备${resource_name} 平均接收信噪比过低，当前 ${value}",
       "description": "监控 Alvarion BreezeACCESS VL 终端（SU/RB）平均接收信噪比，持续低于门限时提示链路噪声偏高或接收质量下降。",
       "metric_name": "alvarion_avg_receive_snr_db",
       "algorithm": "last_over_time",

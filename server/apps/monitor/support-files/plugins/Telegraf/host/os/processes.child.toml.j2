@@ -1,3 +1,35 @@
+{% if operating_system == "windows" %}
+# inputs.processes 在 Windows 上只打 Current platform is not supported，Gather 不写指标。
+# System\Processes 是进程表总数。英文计数器名由 Telegraf 的 English counter 接口解析。
+# 不要在 Linux 渲染这段：win_perf_counters 会让 Telegraf 起不来。
+[[inputs.win_perf_counters]]
+    interval = "{{ interval }}s"
+    [[inputs.win_perf_counters.object]]
+        ObjectName = "System"
+        Counters = ["Processes"]
+        Instances = ["------"]
+        Measurement = "processes"
+        IncludeTotal = false
+    [inputs.win_perf_counters.tags]
+        instance_id = "{{ instance_id }}"
+        instance_type = "{{ instance_type }}"
+        collect_type = "host"
+        config_type = "processes"
+
+[[processors.starlark]]
+    namepass = ["processes"]
+    source = '''
+def apply(metric):
+    total = metric.fields.get("Processes")
+    if total == None:
+        total = metric.fields.get("processes")
+    if total != None:
+        metric.fields["total"] = total
+    if metric.fields.get("Processes") != None:
+        metric.fields.pop("Processes")
+    return metric
+'''
+{% else %}
 [[inputs.processes]]
     startup_error_behavior = "retry"
     interval = "{{ interval }}s"
@@ -6,18 +38,4 @@
         instance_type = "{{ instance_type }}"
         collect_type = "host"
         config_type = "processes"
-
-{% if operating_system == "windows" %}
-[[processors.starlark]]
-    namepass = ["processes"]
-    source = '''
-def apply(metric):
-    if metric.fields.get("blocked") != None:
-        metric.fields.pop("blocked")
-    if metric.fields.get("zombies") != None:
-        metric.fields.pop("zombies")
-    if metric.fields.get("sleeping") != None:
-        metric.fields.pop("sleeping")
-    return metric
-'''
 {% endif %}

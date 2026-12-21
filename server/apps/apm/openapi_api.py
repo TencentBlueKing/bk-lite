@@ -24,7 +24,9 @@ from apps.apm.openapi_service import (
     list_traces,
     query_service_metrics,
 )
-from apps.core.openapi.decorators import openapi_expose
+from apps.apm.operation_log import describe_create_application
+from apps.core.openapi.decorators import OperationLogSpec, openapi_expose
+from apps.system_mgmt.models.operation_log import OperationLog
 
 _ORG_SCOPE = "组织口径：API 令牌绑定组织精确匹配，不级联子组织"
 
@@ -175,6 +177,7 @@ def openapi_get_trace(trace_id, *, team=None, user_info=None):
     permission="applications-Operate",
     permission_app="apm",
     summary=f"在接入页创建应用，并绑定令牌所在组织（{_ORG_SCOPE}）",
+    operation_log=OperationLogSpec(OperationLog.ACTION_CREATE, "新增 APM 应用", describe=describe_create_application),
 )
 def openapi_create_application(application_id, name, description="", *, team=None, user_info=None):
     return create_application(

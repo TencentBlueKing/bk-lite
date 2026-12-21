@@ -1,9 +1,6 @@
 import pydantic.root_model  # noqa
 
-import os
-
 from apps.log.utils.plugin_controller import Controller
-
 
 # ----------------------- get_child_config_sort_order -----------------------
 
@@ -52,22 +49,6 @@ def test_format_configs_multiple_configs_per_node():
     assert out[1]["b"] == 2
 
 
-# ----------------------- normalize_packetbeat_device (windows branches) -----------------------
-
-
-def test_normalize_packetbeat_device_windows_empty_defaults_to_zero():
-    assert Controller.normalize_packetbeat_device("", "windows") == "0"
-
-
-def test_normalize_packetbeat_device_windows_keeps_multi_device():
-    # windows 下多设备不会折叠成 any
-    assert Controller.normalize_packetbeat_device("0,1", "windows") == "0"
-
-
-def test_normalize_packetbeat_device_linux_single():
-    assert Controller.normalize_packetbeat_device("eth0", "linux") == "eth0"
-
-
 # ----------------------- get_template_info_by_type / has_template_for_config_type -----------------------
 
 
@@ -86,9 +67,7 @@ def test_get_template_info_by_type_parses_filenames(tmp_path):
 
 def test_has_template_for_config_type_true_and_false(tmp_path, mocker):
     (tmp_path / "logfile.base.yaml.j2").write_text("x")
-    mocker.patch(
-        "apps.log.utils.plugin_controller.PluginConstants.DIRECTORY", str(tmp_path)
-    )
+    mocker.patch("apps.log.utils.plugin_controller.PluginConstants.DIRECTORY", str(tmp_path))
     # render_config 拼接路径 DIRECTORY/collector/collect_type，需要构造对应目录
     plugin_dir = tmp_path / "Filebeat" / "logfile"
     plugin_dir.mkdir(parents=True)

@@ -1,11 +1,14 @@
 from rest_framework.viewsets import ModelViewSet
+
 from apps.core.utils.permission_utils import get_instance_permission_map
 from apps.core.utils.web_utils import WebUtils
-from apps.log.models.log_group import LogGroup, LogGroupOrganization
-from apps.log.services.access_scope import LogAccessScopeService
-from apps.log.serializers.log_group import LogGroupSerializer
-from apps.log.filters.log_group import LogGroupFilter
 from apps.log.constants.permission import PermissionConstants
+from apps.log.filters.log_group import LogGroupFilter
+from apps.log.models.log_group import LogGroup, LogGroupOrganization
+from apps.log.operation_log import log_log
+from apps.log.serializers.log_group import LogGroupSerializer
+from apps.log.services.access_scope import LogAccessScopeService
+from apps.system_mgmt.models.operation_log import OperationLog
 
 
 class LogGroupViewSet(ModelViewSet):
@@ -71,7 +74,15 @@ class LogGroupViewSet(ModelViewSet):
         serializer.validated_data["created_by"] = request.user.username
 
         log_group = serializer.save()
-
+        log_log(
+            request,
+            OperationLog.ACTION_CREATE,
+            "新增日志分组",
+            target_type="log_group",
+            target_id=log_group.id,
+            target_name=log_group.name,
+            detail={"id": log_group.id},
+        )
         return WebUtils.response_success({"id": log_group.id, "name": log_group.name})
 
     def list(self, request, *args, **kwargs):
@@ -110,7 +121,15 @@ class LogGroupViewSet(ModelViewSet):
         serializer.validated_data["updated_by"] = request.user.username
 
         log_group = serializer.save()
-
+        log_log(
+            request,
+            OperationLog.ACTION_UPDATE,
+            "编辑日志分组",
+            target_type="log_group",
+            target_id=log_group.id,
+            target_name=log_group.name,
+            detail={"id": log_group.id},
+        )
         return WebUtils.response_success({"id": log_group.id, "name": log_group.name})
 
     def destroy(self, request, *args, **kwargs):
@@ -124,6 +143,15 @@ class LogGroupViewSet(ModelViewSet):
         LogGroupOrganization.objects.filter(log_group=instance).delete()
 
         # 删除日志分组
+        group_id = instance.id
         instance.delete()
-
+        log_log(
+            request,
+            OperationLog.ACTION_DELETE,
+            "删除日志分组",
+            target_type="log_group",
+            target_id=group_id,
+            target_name=log_group_name,
+            detail={"id": group_id},
+        )
         return WebUtils.response_success({"name": log_group_name})

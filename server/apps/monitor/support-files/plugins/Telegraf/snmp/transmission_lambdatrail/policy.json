@@ -4,7 +4,7 @@
   "templates": [
     {
       "name": "DeltaNet传输设备温度过高",
-      "alert_name": "传输设备${resource_name} 温度过高",
+      "alert_name": "传输设备${resource_name} 温度过高，当前 ${value}",
       "description": "监控 DeltaNet Lambdatrail2-S 光传输设备的机箱环境温度（lt2sTemperature，摄氏度），当持续高于阈值时触发告警，提示可能存在散热异常或环境过热。",
       "metric_name": "device_temperature_celsius",
       "algorithm": "last_over_time",

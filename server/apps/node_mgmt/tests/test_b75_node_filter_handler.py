@@ -285,6 +285,42 @@ def test_handle_collector_status_named_and_install_overlay(nodes):
 
 
 @pytest.mark.django_db
+def test_keyword_matches_ip_or_name(nodes):
+    region, n1, n2 = nodes
+    by_ip = H.apply_filters(
+        Node.objects.all(),
+        {"keyword": [{"value": "192.168", "lookup_expr": "exact"}]},
+    )
+    by_name = H.apply_filters(
+        Node.objects.all(),
+        {"keyword": [{"value": "alph", "lookup_expr": "icontains"}]},
+    )
+    assert list(by_ip) == [n2]
+    assert list(by_name) == [n1]
+
+
+@pytest.mark.django_db
+def test_name_filter_does_not_match_ip(nodes):
+    result = H.apply_filters(
+        Node.objects.all(),
+        {"name": [{"value": "192.168.1.2", "lookup_expr": "icontains"}]},
+    )
+    assert list(result) == []
+
+
+@pytest.mark.django_db
+def test_keyword_stays_and_with_other_filters(nodes):
+    result = H.apply_filters(
+        Node.objects.all(),
+        {
+            "name": [{"value": "alpha", "lookup_expr": "icontains"}],
+            "keyword": [{"value": "192.168.1.2", "lookup_expr": "icontains"}],
+        },
+    )
+    assert list(result) == []
+
+
+@pytest.mark.django_db
 def test_apply_filters_ands_active_and_os(nodes):
     region, n1, n2 = nodes
     n2.operating_system = "linux"

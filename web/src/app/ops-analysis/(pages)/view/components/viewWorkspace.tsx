@@ -18,6 +18,7 @@ interface ViewWorkspaceProps {
   contentClassName?: string;
   headerVisible?: boolean;
   filterBarVisible?: boolean;
+  filterBarExportBlock?: boolean;
   flushContent?: boolean;
   /** 首页嵌入：不画盘名标题行，也不占工具条高度。 */
   compactHeader?: boolean;
@@ -36,6 +37,7 @@ const ViewWorkspace: React.FC<ViewWorkspaceProps> = ({
   contentClassName = 'bg-[var(--color-bg-2)]',
   headerVisible = true,
   filterBarVisible = true,
+  filterBarExportBlock = false,
   flushContent = false,
   compactHeader = false,
   shellClassName,
@@ -97,6 +99,7 @@ const ViewWorkspace: React.FC<ViewWorkspaceProps> = ({
               className={`shrink-0 bg-[var(--color-bg-1)] px-2.5 pb-2 pt-3 ${filterBarVisible ? '' : 'hidden'}`}
               inert={filterBarVisible ? undefined : true}
               aria-hidden={filterBarVisible ? undefined : true}
+              data-pdf-export-block={filterBarExportBlock ? 'true' : undefined}
             >
               {filterBar}
             </div>

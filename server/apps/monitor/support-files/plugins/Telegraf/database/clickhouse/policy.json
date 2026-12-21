@@ -4,7 +4,7 @@
   "templates": [
     {
       "name": "磁盘剩余空间过低",
-      "alert_name": "ClickHouse 实例 ${resource_name} 磁盘剩余空间过低",
+      "alert_name": "ClickHouse 实例 ${resource_name} 磁盘剩余空间过低，当前 ${value}",
       "description": "监控各数据盘剩余空间占该盘总空间的比例。这是剩余比例，数值越低表示可用空间越少。",
       "metric_name": "clickhouse_disks_free_space_percent",
       "algorithm": "min_over_time",
@@ -29,7 +29,7 @@
     },
     {
       "name": "失败查询增多",
-      "alert_name": "ClickHouse 实例 ${resource_name} 失败查询增多",
+      "alert_name": "ClickHouse 实例 ${resource_name} 失败查询增多，当前 ${value}",
       "description": "监控执行失败的查询速率，单位为每秒。语句解析阶段的失败不计入。持续升高通常表示语句错误或资源不足。",
       "metric_name": "clickhouse_events_failed_query",
       "algorithm": "max_over_time",
@@ -54,7 +54,7 @@
     },
     {
       "name": "失败的数据变更",
-      "alert_name": "ClickHouse 实例 ${resource_name} 存在失败的数据变更",
+      "alert_name": "ClickHouse 实例 ${resource_name} 存在失败的数据变更，当前 ${value}",
       "description": "监控当前失败且尚未完成的数据变更数量。出现后，对应数据可能没有按预期改完。",
       "metric_name": "clickhouse_mutations_failed",
       "algorithm": "max_over_time",
@@ -69,7 +69,7 @@
     },
     {
       "name": "分离数据块增多",
-      "alert_name": "ClickHouse 实例 ${resource_name} 分离数据块增多",
+      "alert_name": "ClickHouse 实例 ${resource_name} 分离数据块增多，当前 ${value}",
       "description": "监控已从正常数据中分离出来的数据块数量。数量升高时需要核对这些数据块为何离开正常数据集。",
       "metric_name": "clickhouse_detached_parts_detached_parts",
       "algorithm": "max_over_time",
@@ -94,7 +94,7 @@
     },
     {
       "name": "副本延迟过高",
-      "alert_name": "ClickHouse 实例 ${resource_name} 副本延迟过高",
+      "alert_name": "ClickHouse 实例 ${resource_name} 副本延迟过高，当前 ${value}",
       "description": "监控副本相对最新数据落后的最长时间。延迟过高时，读到的数据会落后。该策略适用于有副本的实例，单机或无副本时可按需关闭。",
       "metric_name": "clickhouse_asynchronous_metrics_replicas_max_absolute_delay",
       "algorithm": "max_over_time",
@@ -119,7 +119,7 @@
     },
     {
       "name": "只读副本出现",
-      "alert_name": "ClickHouse 实例 ${resource_name} 出现只读副本",
+      "alert_name": "ClickHouse 实例 ${resource_name} 出现只读副本，当前 ${value}",
       "description": "监控处于只读状态的副本数量。出现只读副本通常表示复制异常。该策略适用于有副本的实例，单机或无副本时可按需关闭。",
       "metric_name": "clickhouse_metrics_readonly_replica",
       "algorithm": "max_over_time",
@@ -134,7 +134,7 @@
     },
     {
       "name": "最长查询耗时过高",
-      "alert_name": "ClickHouse 实例 ${resource_name} 最长查询耗时过高",
+      "alert_name": "ClickHouse 实例 ${resource_name} 最长查询耗时过高，当前 ${value}",
       "description": "监控当前正在运行的查询里已经执行最久的时间。耗时过长会占用资源并拖慢其他查询。",
       "metric_name": "clickhouse_processes_longest_running",
       "algorithm": "max_over_time",

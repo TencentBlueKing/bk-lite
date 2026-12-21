@@ -9,6 +9,7 @@ import React, {
 import { Alert, Button, Checkbox, Form, InputNumber, Select, Segmented } from 'antd';
 import useApiClient from '@/utils/request';
 import { useTranslation } from '@/utils/i18n';
+import { useLocalizedTime } from '@/hooks/useLocalizedTime';
 import { TableDataItem } from '@/app/node-manager/types';
 import { ControllerInstallFields } from '@/app/node-manager/types/cloudregion';
 import { ManualInstallController } from '@/app/node-manager/types/controller';
@@ -37,6 +38,7 @@ import { hasModulePrivilege } from '@/app/system-manager/utils/moduleRoles';
 import { useOperableFlatGroups, useOperableGroupTree } from '@/hooks/useOperableGroupTree';
 import { useClientData } from '@/context/client';
 import { getSoldModulePushTargets } from '@/app/node-manager/utils/modulePush';
+import { asControllerInstallInstant } from '@/app/node-manager/utils/installerProgress';
 import { message } from 'antd';
 import {
   applyIpAsDefaultNodeName,
@@ -111,6 +113,16 @@ const InstallConfig: React.FC<InstallConfigProps> = ({ onNext, cancel }) => {
   const operableFlatGroups = useOperableFlatGroups();
   const pathname = usePathname();
   const { clientData } = useClientData();
+  const { convertToLocalizedTime } = useLocalizedTime();
+  const formatInstallTime = (value: string | number) => {
+    const instant = typeof value === 'number'
+      ? new Date(value).toISOString()
+      : asControllerInstallInstant(value);
+    if (Number.isNaN(new Date(instant).getTime())) {
+      return String(value);
+    }
+    return convertToLocalizedTime(instant);
+  };
   const soldPushTargets = useMemo(
     () => getSoldModulePushTargets(clientData),
     [clientData]
@@ -1136,7 +1148,7 @@ const InstallConfig: React.FC<InstallConfigProps> = ({ onNext, cancel }) => {
                 <div className={fieldHintClass}>
                   {t('node-manager.cloudregion.node.bulkExpirePreview', '', {
                     days: expireDays,
-                    time: new Date(expirePreviewAt).toLocaleString()
+                    time: formatInstallTime(expirePreviewAt)
                   })}
                 </div>
               )}
@@ -1200,7 +1212,7 @@ const InstallConfig: React.FC<InstallConfigProps> = ({ onNext, cancel }) => {
                 </div>
                 <div className={`mt-1 ${fieldHintTextClass}`}>
                   {t('node-manager.cloudregion.node.bulkExpiresAt', '', {
-                    time: new Date(bulkBatch.expires_at).toLocaleString()
+                    time: formatInstallTime(bulkBatch.expires_at)
                   })}
                 </div>
               </div>

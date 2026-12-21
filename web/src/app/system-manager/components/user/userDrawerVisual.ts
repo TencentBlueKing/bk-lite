@@ -10,6 +10,14 @@ export const USER_INHERIT_CHIP =
 export const USER_SECTION_TITLE =
   'mb-2 text-[14px] font-semibold leading-5 text-[var(--color-text-1)]';
 
+/** 编辑抽屉里的同步说明：同一套底、字号和行高。 */
+export const USER_FORM_NOTICE =
+  'mb-3 flex shrink-0 items-start gap-1.5 rounded-md bg-[var(--color-fill-1)] px-3 py-2 text-xs leading-5 text-[var(--color-text-2)]';
+
+/** 提示前的圈叹号：线框、与正文同级字色，避免实心灰块。 */
+export const USER_FORM_NOTICE_ICON =
+  'mt-0.5 shrink-0 text-[13px] leading-none text-[var(--color-text-2)]';
+
 export const USER_LOCK_CHIP =
   'rounded border border-[color-mix(in_srgb,var(--color-warning)_42%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_22%,transparent)] px-2 py-0.5 text-xs font-medium text-[var(--color-warning)]';
 
@@ -29,16 +37,6 @@ export const USER_EDIT_DRAWER_WIDTH = 850;
 export const USER_ROLE_PREVIEW_WIDTH = 530;
 export const USER_ROLE_APP_COL_WIDTH = 130;
 export const USER_ROLE_TABLE_BODY_HEIGHT = 'calc(100vh - 360px)';
-/** 组织穿梭框列表：去掉抽屉标题、页签、搜索栏和底栏后的剩余高度。 */
-export const USER_ORG_TRANSFER_VIEWPORT_OFFSET = 240;
-export const USER_ORG_TRANSFER_MIN_HEIGHT = 280;
-
-export function orgTransferListHeight(viewportHeight: number): number {
-  return Math.max(
-    USER_ORG_TRANSFER_MIN_HEIGHT,
-    Math.floor(viewportHeight - USER_ORG_TRANSFER_VIEWPORT_OFFSET),
-  );
-}
 
 export type OrgKind = 'normal' | 'virtual' | 'synced';
 
@@ -53,9 +51,9 @@ export function orgKindOf(syncSource: number | null | undefined, isVirtual?: boo
 }
 
 const ORG_KIND_COLOR: Record<OrgKind, string> = {
-  normal: 'bg-[var(--color-fill-2)] text-[var(--color-text-2)]',
-  virtual: 'bg-[var(--color-count-bg)] text-[var(--color-count)]',
-  synced: 'bg-[color-mix(in_srgb,var(--color-warning)_18%,var(--color-bg))] text-[var(--color-warning)]',
+  normal: 'bg-[var(--color-fill-4)] text-[var(--color-text-2)]',
+  virtual: 'bg-[var(--color-category-virtual-bg)] text-[var(--color-category-virtual)]',
+  synced: 'bg-[var(--color-primary-bg-active)] text-[var(--color-primary)]',
 };
 
 export function orgKindChipClass(kind: OrgKind, size: 'compact' | 'field' = 'compact'): string {
@@ -73,3 +71,7 @@ export const USER_INSTANCE_RULE_COL_WIDTH = 160;
 export const USER_INSTANCE_RANGE_COL_WIDTH = 360;
 export const USER_INSTANCE_ACTION_COL_WIDTH = 128;
 export const USER_INSTANCE_TABLE_BODY_HEIGHT = 280;
+
+/** 未配置规则的组织：比 fill-2 浅一档的 fill-1。表头也用这个色，靠结构分开。 */
+export const USER_INSTANCE_EMPTY =
+  'm-0 mt-2 rounded-md bg-[var(--color-fill-1)] px-3 py-3 text-center text-[13px] leading-5 text-[var(--color-text-3)]';

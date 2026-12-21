@@ -4,6 +4,7 @@ from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 
 DEFAULT_USER_TIMEZONE = "Asia/Shanghai"
+CURRENT_TIME_USAGE_PROMPT = "当涉及到时间信息，为避免模型的时间信息异常，优先调用 get_current_time 获取当前时间进行推算。"
 
 
 def resolve_user_timezone(name: str | None) -> str:
@@ -16,13 +17,11 @@ def resolve_user_timezone(name: str | None) -> str:
     return candidate
 
 
-@tool()
+@tool(
+    description=("获取当前用户时区下的当前时间。" "时区来自当前用户配置。缺失或非法时使用 Asia/Shanghai。" "返回 YYYY-MM-DD HH:MM:SS (时区名)。\n" f"{CURRENT_TIME_USAGE_PROMPT}不要凭记忆编造当前时间。")
+)
 def get_current_time(config: RunnableConfig = None) -> str:
-    """获取当前用户时区下的当前时间。
-
-    时区来自当前用户配置。缺失或非法时使用 Asia/Shanghai。
-    返回 ``YYYY-MM-DD HH:MM:SS (时区名)``。
-    """
+    """获取当前用户时区下的当前时间。"""
     configurable = {}
     if isinstance(config, dict):
         configurable = config.get("configurable") or {}

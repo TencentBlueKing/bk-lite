@@ -13,6 +13,7 @@ from apps.node_mgmt.constants.node import NodeConstants
 from apps.node_mgmt.models import PackageVersion
 from apps.node_mgmt.models.installer import CollectorTaskNode, ControllerBulkBatch
 from apps.node_mgmt.models.sidecar import Node
+from apps.node_mgmt.operation_log import log_node
 from apps.node_mgmt.serializers.installer import (
     ControllerBulkInstallRequestSerializer,
     ControllerInstallRequestSerializer,
@@ -121,6 +122,33 @@ def _page_bulk_batch(request, batch_id, cloud_region_id, scope):
     if error_response or batch is None or batch.cloud_region_id != cloud_region_id or batch.organization_id != scope.current_team:
         return None, "批量命令不存在"
     return batch, None
+
+
+def _node_rows(nodes):
+    return [node for node in nodes or [] if isinstance(node, dict)]
+
+
+def _log_controller_task(request, summary, task_id, data):
+    nodes = _node_rows(data.get("nodes"))
+    node_ids = [str(node.get("node_id")) for node in nodes if node.get("node_id")]
+    name = ""
+    if len(nodes) == 1:
+        name = nodes[0].get("node_name") or nodes[0].get("ip") or ""
+    log_node(
+        request,
+        OperationLog.ACTION_EXECUTE,
+        summary,
+        target_type="controller_task",
+        target_id="" if len(nodes) != 1 else task_id,
+        target_name=name,
+        detail={
+            "task_id": task_id,
+            "cloud_region_id": data.get("cloud_region_id"),
+            "package_id": data.get("package_id"),
+            "node_ids": node_ids,
+            "total": len(nodes),
+        },
+    )
 
 
 def _install_page_scope(request):
@@ -271,6 +299,7 @@ class InstallerViewSet(ViewSet):
                     task_id=task_id,
                 )
 
+        _log_controller_task(request, "远程安装控制器", task_id, data)
         return WebUtils.response_success(dict(task_id=task_id))
 
     @action(detail=False, methods=["post"], url_path="controller/uninstall")
@@ -319,6 +348,7 @@ class InstallerViewSet(ViewSet):
             organization_id=scope.current_team,
         )
         uninstall_controller.delay(task_id)
+        _log_controller_task(request, "远程卸载控制器", task_id, data)
         return WebUtils.response_success(dict(task_id=task_id))
 
     @action(detail=False, methods=["post"], url_path="controller/retry")
@@ -365,6 +395,22 @@ class InstallerViewSet(ViewSet):
             winrm_scheme=data.get("winrm_scheme"),
             winrm_transport=data.get("winrm_transport"),
             winrm_cert_validation=data.get("winrm_cert_validation"),
+        )
+        retry_name = ""
+        if len(selected_task_nodes) == 1:
+            retry_name = selected_task_nodes[0].node_name or selected_task_nodes[0].ip or ""
+        log_node(
+            request,
+            OperationLog.ACTION_EXECUTE,
+            "重试控制器安装",
+            target_type="controller_task",
+            target_id=data["task_id"] if len(selected_task_nodes) == 1 else "",
+            target_name=retry_name,
+            detail={
+                "task_id": data["task_id"],
+                "task_node_ids": [str(item) for item in task_node_ids],
+                "total": len(selected_task_nodes),
+            },
         )
         return WebUtils.response_success()
 
@@ -415,6 +461,12 @@ class InstallerViewSet(ViewSet):
                 targets=push_targets,
                 actor_scope=build_module_push_actor_scope(request),
             )
+        _log_controller_task(
+            request,
+            "提交手动安装",
+            "",
+            {"nodes": data["nodes"], "cloud_region_id": data["cloud_region_id"], "package_id": data["package_id"]},
+        )
         return WebUtils.response_success(result)
 
     @action(detail=False, methods=["post"], url_path="controller/manual_install_status")
@@ -734,8 +786,22 @@ class InstallerViewSet(ViewSet):
             _, error_response = authorize_node_ids(request, node_ids)
             if error_response:
                 return error_response
-        task_id = InstallerService.install_collector(request.data["collector_package"], request.data["nodes"])
+        nodes = request.data["nodes"]
+        task_id = InstallerService.install_collector(request.data["collector_package"], nodes)
         install_collector.delay(task_id)
+        log_node(
+            request,
+            OperationLog.ACTION_EXECUTE,
+            "安装采集器",
+            target_type="collector_task",
+            target_id="" if len(node_ids) != 1 else task_id,
+            detail={
+                "task_id": task_id,
+                "package_id": request.data.get("collector_package"),
+                "node_ids": [str(item) for item in node_ids],
+                "total": len(nodes),
+            },
+        )
         return WebUtils.response_success(dict(task_id=task_id))
 
     @action(detail=False, methods=["post"], url_path="collector/uninstall")
@@ -750,6 +816,14 @@ class InstallerViewSet(ViewSet):
             return error_response
         task_id = InstallerService.uninstall_collector(collector_id, node_ids)
         uninstall_collector.delay(task_id)
+        log_node(
+            request,
+            OperationLog.ACTION_EXECUTE,
+            "卸载采集器",
+            target_type="collector_task",
+            target_id="" if len(node_ids) != 1 else task_id,
+            detail={"task_id": task_id, "collector_id": collector_id, "node_ids": [str(item) for item in node_ids], "total": len(node_ids)},
+        )
         return WebUtils.response_success(dict(task_id=task_id))
 
     @action(
@@ -827,7 +901,7 @@ class InstallerViewSet(ViewSet):
         node_error = _authorize_existing_install_nodes(request, [data["node_id"]])
         if node_error:
             return node_error
-        data = InstallerService.get_install_command(
+        command = InstallerService.get_install_command(
             request.user.username,
             data["ip"],
             data["node_id"],
@@ -839,7 +913,21 @@ class InstallerViewSet(ViewSet):
             install_mode=InstallerService.MANUAL_INSTALL_MODE,
             cpu_architecture=data["cpu_architecture"],
         )
-        return WebUtils.response_success(data)
+        log_node(
+            request,
+            OperationLog.ACTION_EXECUTE,
+            "生成控制器安装命令",
+            target_type="node",
+            target_id=data["node_id"],
+            target_name=data.get("node_name") or "",
+            detail={
+                "node_id": data["node_id"],
+                "cloud_region_id": data["cloud_region_id"],
+                "package_id": data["package_id"],
+                "os": data["os"],
+            },
+        )
+        return WebUtils.response_success(command)
 
     @action(detail=False, methods=["GET"], url_path="windows/download")
     def windows_download(self, request):

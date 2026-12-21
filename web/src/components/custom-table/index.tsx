@@ -430,7 +430,7 @@ const CustomTable = <T extends object>({
               showTotal={(total) => (
                 <div className="flex items-center">
                   <span>{`${t('common.total')} ${total} ${t('common.items')}`}</span>
-                  {rowSelection ? (
+                  {(rowSelection?.selectedRowKeys?.length ?? 0) > 0 ? (
                     <div className="flex items-center px-4" style={{ height: pagerHeight, fontSize: pagerFontSize }}>
                       {`${t('common.checked')} ${rowSelection?.selectedRowKeys?.length} ${t('common.items')}`}
                     </div>

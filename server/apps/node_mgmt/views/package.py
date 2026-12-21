@@ -11,12 +11,14 @@ from apps.node_mgmt.constants.node import NodeConstants
 from apps.node_mgmt.constants.package import PackageConstants
 from apps.node_mgmt.filters.package import PackageVersionFilter
 from apps.node_mgmt.models.package import PackageVersion
+from apps.node_mgmt.operation_log import log_node
 from apps.node_mgmt.serializers.package import PackageVersionSerializer
 from apps.node_mgmt.services.collector_release.constants import CollectorReleaseConstants as C
 from apps.node_mgmt.services.collector_release.errors import PACK_TOO_LARGE, issue
 from apps.node_mgmt.services.collector_release.service import CollectorReleaseService
 from apps.node_mgmt.services.package import PackageService
 from apps.node_mgmt.utils.package_permission import require_package_write_permission
+from apps.system_mgmt.models.operation_log import OperationLog
 from config.drf.pagination import CustomPageNumberPagination
 
 
@@ -57,8 +59,20 @@ class PackageMgmtView(
         # 不能再走 super().destroy() 二次 get_object()，否则 404 且行删不掉。
         obj = self.get_object()
         self._require_write_permission(request, obj.type, "destroy")
+        package_id = obj.id
+        package_name = obj.name
+        package_type = obj.type
         PackageService.delete_file(obj)
         self.perform_destroy(obj)
+        log_node(
+            request,
+            OperationLog.ACTION_DELETE,
+            "删除安装包",
+            target_type="package",
+            target_id=package_id,
+            target_name=package_name,
+            detail={"id": package_id, "type": package_type},
+        )
         return Response(status=status.HTTP_204_NO_CONTENT)
 
     def create(self, request, *args, **kwargs):
@@ -103,15 +117,13 @@ class PackageMgmtView(
             try:
                 result = PackageService.upload_file(uploaded_file, data, existing_package=existing_package)
             except IntegrityError:
-                return WebUtils.response_error(
-                    error_message=PackageConstants.ERROR_MSG_VERSION_EXISTS.format(version=data["version"])
-                )
+                return WebUtils.response_error(error_message=PackageConstants.ERROR_MSG_VERSION_EXISTS.format(version=data["version"]))
             if isinstance(result, PackageVersion):
-                return WebUtils.response_success(PackageVersionSerializer(result).data)
+                return _package_created(request, PackageVersionSerializer(result).data)
             existing_package.description = data.get("description", existing_package.description)
             existing_package.updated_by = request.user.username
             existing_package.save(update_fields=["description", "updated_by", "updated_at"])
-            return WebUtils.response_success(PackageVersionSerializer(existing_package).data)
+            return _package_created(request, PackageVersionSerializer(existing_package).data)
 
         serializer = self.get_serializer(data=data)
         serializer.is_valid(raise_exception=True)
@@ -119,14 +131,12 @@ class PackageMgmtView(
         try:
             result = PackageService.upload_file(uploaded_file, data)
         except IntegrityError:
-            return WebUtils.response_error(
-                error_message=PackageConstants.ERROR_MSG_VERSION_EXISTS.format(version=data["version"])
-            )
+            return WebUtils.response_error(error_message=PackageConstants.ERROR_MSG_VERSION_EXISTS.format(version=data["version"]))
         if isinstance(result, PackageVersion):
-            return WebUtils.response_success(PackageVersionSerializer(result).data)
+            return _package_created(request, PackageVersionSerializer(result).data)
         self.perform_create(serializer)
 
-        return WebUtils.response_success(serializer.data)
+        return _package_created(request, serializer.data)
 
     @action(detail=False, methods=["get"], url_path="download/(?P<pk>.+?)")
     def download(self, request, pk=None):
@@ -178,6 +188,7 @@ class PackageMgmtView(
             return WebUtils.response_error(response_data=exc.data or {}, error_message=exc.message)
         except BaseAppException as exc:
             return WebUtils.response_error(response_data=exc.data or {}, error_message=exc.message)
+        log_node(request, OperationLog.ACTION_EXECUTE, "应用安装包发布", target_type="collector_release", detail={})
         return WebUtils.response_success(result)
 
     @action(detail=False, methods=["post"], url_path="release/discard")
@@ -186,7 +197,9 @@ class PackageMgmtView(
         token = request.data.get("token")
         if not token:
             return WebUtils.response_error(error_message="缺少 preview token")
-        return WebUtils.response_success(CollectorReleaseService.discard_staging(token))
+        result = CollectorReleaseService.discard_staging(token)
+        log_node(request, OperationLog.ACTION_EXECUTE, "丢弃安装包发布", target_type="collector_release", detail={})
+        return WebUtils.response_success(result)
 
     @action(detail=False, methods=["post"], url_path="release/restore")
     def release_restore(self, request):
@@ -201,4 +214,33 @@ class PackageMgmtView(
             )
         except BaseAppException as exc:
             return WebUtils.response_error(response_data=exc.data or {}, error_message=exc.message)
+        log_node(
+            request,
+            OperationLog.ACTION_EXECUTE,
+            "恢复安装包发布",
+            target_type="collector",
+            target_id=collector,
+            target_name=str(collector),
+            detail={"collector": collector},
+        )
         return WebUtils.response_success(result)
+
+
+def _package_created(request, payload):
+    data = payload if isinstance(payload, dict) else {}
+    log_node(
+        request,
+        OperationLog.ACTION_CREATE,
+        "新增安装包",
+        target_type="package",
+        target_id=data.get("id") or "",
+        target_name=data.get("name") or data.get("object") or "",
+        detail={
+            "id": data.get("id"),
+            "type": data.get("type"),
+            "os": data.get("os"),
+            "version": data.get("version"),
+            "object": data.get("object"),
+        },
+    )
+    return WebUtils.response_success(data)

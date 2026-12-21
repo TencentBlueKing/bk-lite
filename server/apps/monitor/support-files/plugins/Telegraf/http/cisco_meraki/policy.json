@@ -29,7 +29,7 @@
       },
       {
         "name": "Meraki交换机非活动端口过多",
-        "alert_name": "Meraki组织${instance_id} 非活动端口数过多",
+        "alert_name": "Meraki组织${instance_id} 非活动端口数过多，当前 ${value}",
         "description": "交换机非活动端口数量超过阈值时告警。",
         "metric_name": "meraki_switch_port_inactive_count",
         "algorithm": "last_over_time",
@@ -89,7 +89,7 @@
     "templates": [
       {
         "name": "Meraki无线AP上行丢包过高",
-        "alert_name": "Meraki无线AP${resource_id} 上行丢包率过高",
+        "alert_name": "Meraki无线AP${resource_id} 上行丢包率过高，当前 ${value}",
         "description": "无线 AP 上行丢包率超过阈值时告警。",
         "metric_name": "meraki_wireless_ap_upstream_loss_percent",
         "algorithm": "last_over_time",
@@ -119,7 +119,7 @@
     "templates": [
       {
         "name": "Meraki安全设备利用率过高",
-        "alert_name": "Meraki安全设备${resource_id} 利用率过高",
+        "alert_name": "Meraki安全设备${resource_id} 利用率过高，当前 ${value}",
         "description": "MX 设备利用率超过阈值时告警。",
         "metric_name": "meraki_appliance_utilization_percent",
         "algorithm": "last_over_time",

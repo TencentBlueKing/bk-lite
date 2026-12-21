@@ -5,6 +5,7 @@ import { Form, InputNumber, Select } from 'antd';
 import dayjs from 'dayjs';
 import OperateModal from '@/components/operate-modal';
 import { useTranslation } from '@/utils/i18n';
+import { useLocalizedTime } from '@/hooks/useLocalizedTime';
 import type { InstallPageBulkBatch } from '@/app/node-manager/types/controller';
 import {
   BULK_DEFAULT_EXPIRE_COUNT,
@@ -15,6 +16,7 @@ import {
   bulkExpireDays,
   type BulkExpireUnit
 } from '../node/controllerInstall/installConfig/bulkInstall';
+import { asControllerInstallInstant } from '@/app/node-manager/utils/installerProgress';
 
 export interface AdjustPackageOption {
   id: number;
@@ -45,6 +47,7 @@ const AdjustBatchModal: React.FC<AdjustBatchModalProps> = ({
   onSubmit
 }) => {
   const { t } = useTranslation();
+  const { convertToLocalizedTime } = useLocalizedTime();
   const [form] = Form.useForm();
   const expireCount = Form.useWatch('expires_count', form);
   const expireUnit = Form.useWatch('expires_unit', form);
@@ -52,9 +55,10 @@ const AdjustBatchModal: React.FC<AdjustBatchModalProps> = ({
     Number(expireCount),
     (expireUnit || BULK_DEFAULT_EXPIRE_UNIT) as BulkExpireUnit
   );
+  const createdAt = batch ? dayjs(asControllerInstallInstant(batch.created_at)) : null;
   const previewTime =
-    batch && days != null && dayjs(batch.created_at).isValid()
-      ? dayjs(batch.created_at).add(days, 'day').format('YYYY-MM-DD HH:mm:ss')
+    createdAt && days != null && createdAt.isValid()
+      ? convertToLocalizedTime(createdAt.add(days, 'day').toISOString())
       : '';
 
   const options = useMemo(() => {

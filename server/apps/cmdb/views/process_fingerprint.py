@@ -3,7 +3,6 @@ from rest_framework import status
 from apps.cmdb.filters.collect_filters import ProcessFingerprintFilter
 from apps.cmdb.models.collect_model import ProcessFingerprint
 from apps.cmdb.serializers.process_fingerprint_serializer import ProcessFingerprintSerializer
-from apps.cmdb.services.process_fingerprint import FINGERPRINT_TARGET_TYPES
 from apps.core.decorators.api_permission import HasPermission
 from apps.core.utils.web_utils import WebUtils
 from config.drf.pagination import CustomPageNumberPagination
@@ -40,8 +39,6 @@ class ProcessFingerprintViewSet(ModelViewSet):
         target_type = str(request.data.get("target_type") or "").strip()
         linux_process = str(request.data.get("linux_process") or "").strip()
         windows_image = str(request.data.get("windows_image") or "").strip()
-        if target_type and target_type not in FINGERPRINT_TARGET_TYPES:
-            return WebUtils.response_error(error_message="该类型不支持网段进程指纹", status_code=status.HTTP_400_BAD_REQUEST)
         if (
             target_type
             and ProcessFingerprint.objects.filter(

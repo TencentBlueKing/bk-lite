@@ -130,6 +130,19 @@ def test_picker_hides_current_time_but_saved_skill_json_keeps_it():
     ]
 
 
+def test_current_time_usage_prompt_travels_with_the_tool():
+    from apps.opspilot.metis.llm.tools.date.current_time import CURRENT_TIME_USAGE_PROMPT, get_current_time
+
+    knowledge = {"system_message_prompt": "你是助手"}
+    install_resident_tools(knowledge, SkillTypeChoices.KNOWLEDGE_TOOL)
+
+    assert CURRENT_TIME_USAGE_PROMPT in get_current_time.description
+    assert CURRENT_TIME_USAGE_PROMPT in knowledge["system_message_prompt"]
+    assert CURRENT_TIME_USAGE_PROMPT in resident_planner_rules()
+    assert CURRENT_TIME_USAGE_PROMPT in resident_catalog_hints(_LOADED)[0]
+    assert "禁止编造当前时间" in resident_planner_rules()
+
+
 def test_lightweight_names_and_planner_text_follow_spec_order():
     assert lightweight_invoke_names() == frozenset({"get_current_time", "generate_attachment_file"})
     rules = resident_planner_rules()

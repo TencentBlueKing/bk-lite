@@ -4,7 +4,7 @@
   "templates": [
     {
       "name": "SmartByte交换机CPU使用率过高",
-      "alert_name": "交换机${resource_name} CPU 使用率过高",
+      "alert_name": "交换机${resource_name} CPU 使用率过高，当前 ${value}",
       "description": "监控 SmartByte 交换机近 1 分钟 CPU 使用率，当持续高于阈值时触发告警，提示可能存在控制平面过载。",
       "metric_name": "device_cpu_usage",
       "algorithm": "last_over_time",
@@ -29,7 +29,7 @@
     },
     {
       "name": "SmartByte交换机内存使用率过高",
-      "alert_name": "交换机${resource_name} 内存使用率过高",
+      "alert_name": "交换机${resource_name} 内存使用率过高，当前 ${value}",
       "description": "监控 SmartByte 交换机内存使用率，当持续高于阈值时触发告警，提示可能存在内存泄漏或资源紧张。",
       "metric_name": "device_memory_usage",
       "algorithm": "last_over_time",
@@ -54,7 +54,7 @@
     },
     {
       "name": "SmartByte交换机温度过高",
-      "alert_name": "交换机${resource_name} 传感器 ${metric__index} 温度过高",
+      "alert_name": "交换机${resource_name} 传感器 ${metric__index} 温度过高，当前 ${value}",
       "description": "监控 SmartByte 交换机各温度传感器读数，当超过阈值时触发告警，提示散热故障或风道堵塞。",
       "metric_name": "device_temperature_celsius",
       "algorithm": "last_over_time",

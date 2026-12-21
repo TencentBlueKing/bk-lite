@@ -55,8 +55,12 @@ import {
   ENUM_COMPARISON_METHOD
 } from '@/app/monitor/constants/event';
 import {
+  attachMetricsToSelectGroups,
+  buildMetricSelectGroups,
+  buildMetricSelectOption,
   buildMetricUnitCascaderOptions,
   getCalculationUnitOnMetricRowsChange,
+  mergeMetricsById,
   getReverseModeCalculationUnit,
   getThresholdUnitOnCalculationUnitChange,
   pruneNoticeUsers,
@@ -129,6 +133,12 @@ import {
   buildStrategyDetailContext,
   publishStrategyDetailSnapshot,
 } from './strategyDetail.pilot';
+import {
+  buildPolicyGroupFocusUrl,
+  confirmLeaveGroupRule,
+  GroupRuleNoticeHint,
+  type GroupRuleFocus
+} from './groupRuleLinks';
 const defaultGroup = ['instance_id'];
 
 const StrategyOperation = () => {
@@ -309,6 +319,11 @@ const StrategyOperation = () => {
   const initMetricDataRef = useRef<MetricItem[]>([]);
   const pendingMetricLookupRef = useRef(new Set<string>());
   const storedMetricNameByIdRef = useRef(new Map<string, string>());
+  const savedCatalogRef = useRef<MetricItem[]>([]);
+  const ruleDirtyRef = useRef(false);
+  const markRuleDirty = () => {
+    ruleDirtyRef.current = true;
+  };
   initMetricDataRef.current = initMetricData;
   const effectiveCalculationUnit = resolveEffectiveCalculationUnit({
     isFormulaMode: metricExpressionMode === 'formula',
@@ -815,6 +830,7 @@ const StrategyOperation = () => {
   };
 
   const changeCollectType = (id: string | number) => {
+    markRuleDirty();
     getMetrics({
       monitor_object_id: monitorObjId,
       monitor_plugin_id: id
@@ -956,6 +972,33 @@ const StrategyOperation = () => {
     }
   };
 
+  const labelSavedMetricRow = (
+    row: MetricExpressionRow,
+    byId: Map<string, MetricItem>
+  ): MetricExpressionRow => {
+    const operands = row.operands?.map((operand) =>
+      labelSavedMetricRow(operand, byId)
+    );
+    const stored =
+      row.metricId != null ? byId.get(String(row.metricId)) : undefined;
+    if (!stored) {
+      return operands ? { ...row, operands } : row;
+    }
+    const name = String(stored.name || '').trim();
+    if (row.metricName && name && row.metricName !== name) {
+      return operands ? { ...row, operands } : row;
+    }
+    const catalog =
+      findCatalogMetric(initMetricDataRef.current, stored.id, name) || stored;
+    return {
+      ...row,
+      metricId: catalog.id ?? row.metricId,
+      ...(name ? { metricName: catalog.name || name } : {}),
+      metricLabel: buildMetricSelectOption(catalog, unitList).displayLabel,
+      ...(operands ? { operands } : {})
+    };
+  };
+
   const lookupStoredMetrics = (ids: Array<number | null | undefined>) => {
     const missing = [
       ...new Set(
@@ -971,43 +1014,80 @@ const StrategyOperation = () => {
       page_size: missing.length
     })
       .then((page) => {
-        const byId = new Map(
-          (page.items || []).map((item) => [String(item.id), item])
+        const items = (page.items || []) as MetricItem[];
+        savedCatalogRef.current = mergeMetricsById(
+          savedCatalogRef.current,
+          items
         );
+        const byId = new Map(items.map((item) => [String(item.id), item]));
         byId.forEach((item, id) => {
           const name = String(item.name || '').trim();
           if (name) storedMetricNameByIdRef.current.set(id, name);
         });
+        setMetrics((current) => mergeMetricsById(current, items));
+        setInitMetricData((current) => mergeMetricsById(current, items));
+        setOriginMetricData((current) =>
+          attachMetricsToSelectGroups(current, items)
+        );
         setMetricRows((current) =>
-          current.map((row) => {
-            if (row.metricName || row.metricId == null) return row;
-            const stored = byId.get(String(row.metricId));
-            const name = String(stored?.name || '').trim();
-            if (!name) return row;
-            const matched = findCatalogMetric(
-              initMetricDataRef.current,
-              null,
-              name
-            );
-            if (matched) {
-              return {
-                ...row,
-                metricId: matched.id,
-                metricName: matched.name,
-                metricLabel: matched.display_name || matched.name
-              };
-            }
-            return {
-              ...row,
-              metricName: name,
-              metricLabel: String(stored?.display_name || name)
-            };
-          })
+          current.map((row) => labelSavedMetricRow(row, byId))
         );
       })
       .catch(() => {
         missing.forEach((id) => pendingMetricLookupRef.current.delete(String(id)));
       });
+  };
+
+  const savedMetricLabel = (
+    metricId?: number | null,
+    metricName?: string | null
+  ) => {
+    const catalog = findCatalogMetric(initMetricData, metricId, metricName);
+    return catalog
+      ? buildMetricSelectOption(catalog, unitList).displayLabel
+      : undefined;
+  };
+
+  const hydrateSavedMetricRow = (
+    row: MetricExpressionRow
+  ): MetricExpressionRow => {
+    const rememberedName =
+      row.metricId != null
+        ? storedMetricNameByIdRef.current.get(String(row.metricId))
+        : undefined;
+    const hydrated = resolveHydratedMetricFields(
+      initMetricData,
+      row.metricId,
+      row.metricName || rememberedName
+    );
+    const metricLabel = savedMetricLabel(
+      hydrated.metricId,
+      hydrated.metricName
+    );
+    return {
+      ...row,
+      metricId: hydrated.metricId,
+      metricName: hydrated.metricName,
+      ...(metricLabel ? { metricLabel } : {}),
+      ...(row.operands
+        ? { operands: row.operands.map((operand) => hydrateSavedMetricRow(operand)) }
+        : {})
+    };
+  };
+
+  const missingCatalogMetricIds = (rows: MetricExpressionRow[]) => {
+    const ids: Array<number | null | undefined> = [];
+    const walk = (row: MetricExpressionRow) => {
+      if (
+        row.metricId &&
+        !findCatalogMetric(initMetricData, row.metricId, row.metricName)
+      ) {
+        ids.push(row.metricId);
+      }
+      row.operands?.forEach(walk);
+    };
+    rows.forEach(walk);
+    return ids;
   };
 
   const processMetricData = (data: StrategyFields) => {
@@ -1044,15 +1124,23 @@ const StrategyOperation = () => {
           ...fixedList,
           ...getMetricDimensionNames(_metrics?.dimensions),
         ]);
+        const savedLabel = savedMetricLabel(
+          hydrated.metricId,
+          hydrated.metricName
+        );
         setMetricRows([
           createMetricRow(0, {
             metricId: hydrated.metricId,
             metricName: hydrated.metricName,
+            ...(savedLabel ? { metricLabel: savedLabel } : {}),
             filters: query_condition?.filter || [],
             groupAlgorithm: data.group_algorithm || 'avg',
             groupBy: loadedGroupBy
           })
         ]);
+        if (!_metrics && hydrated.metricId) {
+          lookupStoredMetrics([hydrated.metricId]);
+        }
         setMetricExpressionMode('metric');
         const isEnumMetric = isStringArray(_metrics?.unit || '');
         const comparisonMethods = isEnumMetric
@@ -1091,25 +1179,8 @@ const StrategyOperation = () => {
       const restoredState = toMetricExpressionStateFromQueryCondition(
         query_condition
       );
-      const rows = restoredState.rows.map((row) => {
-        const rememberedName =
-          row.metricId != null
-            ? storedMetricNameByIdRef.current.get(String(row.metricId))
-            : undefined;
-        const hydrated = resolveHydratedMetricFields(
-          initMetricData,
-          row.metricId,
-          row.metricName || rememberedName
-        );
-        return {
-          ...row,
-          metricId: hydrated.metricId,
-          metricName: hydrated.metricName
-        };
-      });
-      lookupStoredMetrics(
-        rows.filter((row) => !row.metricName).map((row) => row.metricId)
-      );
+      const rows = restoredState.rows.map((row) => hydrateSavedMetricRow(row));
+      lookupStoredMetrics(missingCatalogMetricIds(rows));
       setMetricRows(rows);
       setMetricExpressionMode('formula');
       setCalculationUnit(
@@ -1129,31 +1200,8 @@ const StrategyOperation = () => {
       const restoredState = toMetricExpressionStateFromQueryCondition(
         query_condition
       );
-      const rows = restoredState.rows.map((row) => {
-        const rememberedName =
-          row.metricId != null
-            ? storedMetricNameByIdRef.current.get(String(row.metricId))
-            : undefined;
-        const hydrated = resolveHydratedMetricFields(
-          initMetricData,
-          row.metricId,
-          row.metricName || rememberedName
-        );
-        const catalog = findCatalogMetric(
-          initMetricData,
-          hydrated.metricId,
-          hydrated.metricName
-        );
-        return {
-          ...row,
-          metricId: hydrated.metricId,
-          metricName: hydrated.metricName,
-          metricLabel: catalog?.display_name || hydrated.metricName
-        };
-      });
-      lookupStoredMetrics(
-        rows.filter((row) => !row.metricName).map((row) => row.metricId)
-      );
+      const rows = restoredState.rows.map((row) => hydrateSavedMetricRow(row));
+      lookupStoredMetrics(missingCatalogMetricIds(rows));
       setMetricRows(rows);
       setMetricExpressionMode('multi');
       setFormulaResultName(restoredState.resultName);
@@ -1191,6 +1239,7 @@ const StrategyOperation = () => {
   };
 
   const onChooseAssets = (assets: SourceFeild) => {
+    markRuleDirty();
     setSource(assets);
     form.validateFields(['source']);
   };
@@ -1237,28 +1286,19 @@ const StrategyOperation = () => {
     try {
       setMetricsLoading(true);
       const getGroupList = fetchAllMetricsGroups(getMetricsGroup, params);
-      const getMetrics = fetchAllMonitorMetrics(getMonitorMetrics, params);
-      Promise.all([getGroupList, getMetrics])
+      const getMetricPage = fetchAllMonitorMetrics(getMonitorMetrics, params);
+      Promise.all([getGroupList, getMetricPage])
         .then((res) => {
-          const metricData = cloneDeep(res[1].items);
-          setMetrics(res[1].items);
-          const groupData: IndexViewItem[] = res[0].items.map((item) => ({
-            ...item,
-            id: Number(item.id),
-            child: []
-          }));
-          metricData.forEach((metric: MetricItem) => {
-            const target = groupData.find(
-              (item) => item.id === metric.metric_group
-            );
-            if (target) {
-              target.child?.push(metric);
-            }
-          });
-          const _groupData = groupData.filter((item) => !!item.child?.length);
-          setOriginMetricData(_groupData);
+          const catalogItems = mergeMetricsById(
+            res[1].items,
+            savedCatalogRef.current
+          );
+          setMetrics(catalogItems);
+          setOriginMetricData(
+            buildMetricSelectGroups(res[0].items, catalogItems)
+          );
           if (type === 'init') {
-            setInitMetricData(res[1].items);
+            setInitMetricData(catalogItems);
           }
         })
         .finally(() => {
@@ -1313,6 +1353,7 @@ const StrategyOperation = () => {
   };
 
   const handleExpressionModeChange = (next: MetricExpressionMode) => {
+    markRuleDirty();
     if (next === 'auto') {
       return;
     }
@@ -1368,6 +1409,7 @@ const StrategyOperation = () => {
   };
 
   const handleMetricRowsChange = (rows: MetricExpressionRow[]) => {
+    markRuleDirty();
     const previousPrimaryMetricName = metricRows[0]?.metricName;
     const nextPrimaryMetricName = rows[0]?.metricName;
     const previousMode = metricExpressionMode;
@@ -1410,6 +1452,7 @@ const StrategyOperation = () => {
   };
 
   const handleUnitChange = (val: string) => {
+    markRuleDirty();
     const current = form.getFieldValue('schedule');
     const next = scheduleNumberForUnit(typeof current === 'number' ? current : null, val);
     if (next !== current) {
@@ -1419,6 +1462,7 @@ const StrategyOperation = () => {
   };
 
   const handlePeriodUnitChange = (val: string) => {
+    markRuleDirty();
     const current = form.getFieldValue('period');
     const next = scheduleNumberForUnit(typeof current === 'number' ? current : null, val);
     if (next !== current) {
@@ -1429,6 +1473,7 @@ const StrategyOperation = () => {
   };
 
   const handlePeriodChange = (val: number | null) => {
+    markRuleDirty();
     setPeriod(val);
   };
 
@@ -1465,6 +1510,7 @@ const StrategyOperation = () => {
   };
 
   const handleCompareModeChange = (val: string) => {
+    markRuleDirty();
     setCompareMode(val);
     const nextSpan = compareSpanSpec(val);
     if (nextSpan) {
@@ -1502,6 +1548,7 @@ const StrategyOperation = () => {
   };
 
   const handleCompareValueKindChange = (kind: string) => {
+    markRuleDirty();
     const nextThresholds = applyCompareFamilyChange(
       compareMode,
       compareValueKind,
@@ -1516,6 +1563,7 @@ const StrategyOperation = () => {
   };
 
   const handleAlgorithmChange = (val: string) => {
+    markRuleDirty();
     setAlgorithm(val);
     form.setFieldsValue({ algorithm: val });
     if (val === COUNT_IF_ALGORITHM) {
@@ -1536,24 +1584,29 @@ const StrategyOperation = () => {
   };
 
   const handleNodataUnitChange = (val: string) => {
+    markRuleDirty();
     setNoDataAlert((current) => scheduleNumberForUnit(current, val));
     setNodataUnit(val);
   };
 
   const handleNoDataAlertChange = (e: number | null) => {
+    markRuleDirty();
     setNoDataAlert(e);
   };
 
   const handleNodataRecoveryUnitChange = (val: string) => {
+    markRuleDirty();
     setNoDataRecovery((current) => scheduleNumberForUnit(current, val));
     setNoDataRecoveryUnit(val);
   };
 
   const handleNoDataRecoveryChange = (e: number | null) => {
+    markRuleDirty();
     setNoDataRecovery(e);
   };
 
   const handleNoDataAlertLevelChange = (val: string) => {
+    markRuleDirty();
     setNoDataAlertLevel(val);
     if (val !== 'none' && noDataRecovery == null && noDataAlert != null) {
       setNoDataRecovery(noDataAlert);
@@ -1562,14 +1615,17 @@ const StrategyOperation = () => {
   };
 
   const handleNoDataAlertNameChange = (val: string) => {
+    markRuleDirty();
     setNoDataAlertName(val);
   };
 
   const handleThresholdChange = (value: ThresholdField[]) => {
+    markRuleDirty();
     setThreshold(value);
   };
 
   const handleThresholdUnitChange = (unit: string) => {
+    markRuleDirty();
     setThreshold((current) =>
       scaleThresholdValuesForUnitChange(current, thresholdUnit, unit)
     );
@@ -1578,8 +1634,32 @@ const StrategyOperation = () => {
   };
 
   const handleFormulaResultUnitChange = (unit: string) => {
+    markRuleDirty();
     setCalculationUnit(unit);
     form.validateFields(['threshold']);
+  };
+
+  const leaveGroupRule = (focus: GroupRuleFocus) => {
+    confirmLeaveGroupRule(
+      ruleDirtyRef.current,
+      () => {
+        router.push(
+          buildPolicyGroupFocusUrl({
+            monitorObjId: monitorObjId || '',
+            groupId: policyGroupId,
+            focus
+          })
+        );
+      },
+      (onOk) => {
+        Modal.confirm({
+          content: t('monitor.events.groupRuleUnsaved'),
+          okText: t('monitor.events.groupRuleLeave'),
+          cancelText: t('common.cancel'),
+          onOk
+        });
+      }
+    );
   };
 
   const goBack = () => {
@@ -2091,7 +2171,14 @@ const StrategyOperation = () => {
         <div className={strategyStyle.form} ref={formContainerRef}>
           <div className="flex min-w-0 gap-6">
             <div className="min-w-0 max-w-[820px] flex-[1.7] basis-0">
-              <Form form={form} name="basic" scrollToFirstError>
+              <Form
+                form={form}
+                name="basic"
+                scrollToFirstError
+                onValuesChange={() => {
+                  ruleDirtyRef.current = true;
+                }}
+              >
                 <Steps
                   direction="vertical"
                   items={[
@@ -2107,6 +2194,17 @@ const StrategyOperation = () => {
                             onUnitChange={handleUnitChange}
                             isTrap={isTrap}
                             groupLocked={isGroupRule}
+                            onUserEdit={markRuleDirty}
+                            onEditGroupSchedule={
+                              isGroupRule
+                                ? () => leaveGroupRule('schedule')
+                                : undefined
+                            }
+                            onEditGroupMembers={
+                              isGroupRule
+                                ? () => leaveGroupRule('members')
+                                : undefined
+                            }
                           />
                         </div>
                       ),
@@ -2139,14 +2237,23 @@ const StrategyOperation = () => {
                           onMetricRowsChange={handleMetricRowsChange}
                           onConditionCountChange={handleConditionCountChange}
                           onSourceChange={handleConditionSourceChange}
-                          onResultNameChange={setFormulaResultName}
-                          onExpressionChange={setFormulaExpression}
+                          onResultNameChange={(value) => {
+                            markRuleDirty();
+                            setFormulaResultName(value);
+                          }}
+                          onExpressionChange={(value) => {
+                            markRuleDirty();
+                            setFormulaExpression(value);
+                          }}
                           onResultUnitChange={handleFormulaResultUnitChange}
                           onPeriodChange={handlePeriodChange}
                           onPeriodUnitChange={handlePeriodUnitChange}
                           onAlgorithmChange={handleAlgorithmChange}
                           countPredicate={countPredicate}
-                          onCountPredicateChange={setCountPredicate}
+                          onCountPredicateChange={(value) => {
+                            markRuleDirty();
+                            setCountPredicate(value);
+                          }}
                           disableRateAlgorithm={disableRateAlgorithm}
                           isEnumMetric={
                             metricExpressionMode !== 'formula' &&
@@ -2202,8 +2309,14 @@ const StrategyOperation = () => {
                           }
                           monitorName={monitorName || undefined}
                           countPredicate={countPredicate}
-                          onCountPredicateChange={setCountPredicate}
-                          onEnableAlertsChange={setEnableAlerts}
+                          onCountPredicateChange={(value) => {
+                            markRuleDirty();
+                            setCountPredicate(value);
+                          }}
+                          onEnableAlertsChange={(value) => {
+                            markRuleDirty();
+                            setEnableAlerts(value);
+                          }}
                           onThresholdChange={handleThresholdChange}
                           onThresholdUnitChange={handleThresholdUnitChange}
                           onNodataUnitChange={handleNodataUnitChange}
@@ -2218,12 +2331,27 @@ const StrategyOperation = () => {
                           onNoDataAlertNameChange={handleNoDataAlertNameChange}
                           onCompareModeChange={handleCompareModeChange}
                           onCompareValueKindChange={handleCompareValueKindChange}
-                          onCompareOffsetHoursChange={setCompareOffsetHours}
-                          onForecastTargetChange={setForecastTarget}
-                          onForecastTargetUnitChange={setForecastTargetUnit}
-                          onForecastLookbackChange={setForecastLookback}
+                          onCompareOffsetHoursChange={(value) => {
+                            markRuleDirty();
+                            setCompareOffsetHours(value);
+                          }}
+                          onForecastTargetChange={(value) => {
+                            markRuleDirty();
+                            setForecastTarget(value);
+                          }}
+                          onForecastTargetUnitChange={(value) => {
+                            markRuleDirty();
+                            setForecastTargetUnit(value);
+                          }}
+                          onForecastLookbackChange={(value) => {
+                            markRuleDirty();
+                            setForecastLookback(value);
+                          }}
                           recoveryThreshold={recoveryThreshold}
-                          onRecoveryThresholdChange={setRecoveryThreshold}
+                          onRecoveryThresholdChange={(value) => {
+                            markRuleDirty();
+                            setRecoveryThreshold(value);
+                          }}
                           isTrap={isTrap}
                           noDataSplitHint={
                             isGroupRule &&
@@ -2238,9 +2366,9 @@ const StrategyOperation = () => {
                     {
                       title: t('monitor.events.configureNotifications'),
                       description: isGroupRule ? (
-                        <div className="mb-6 text-xs leading-5 text-[var(--color-text-3)]">
-                          通知和处理人在策略组上设置，保存这条规则不会改它们。
-                        </div>
+                        <GroupRuleNoticeHint
+                          onEdit={() => leaveGroupRule('notice')}
+                        />
                       ) : (
                         <NotificationForm
                           channelList={channelList}
@@ -2297,6 +2425,12 @@ const StrategyOperation = () => {
                 onSelectedInstanceChange={setPreviewInstanceId}
                 fixedGroupByList={
                   getGroupIds(monitorName as string)?.list || defaultGroup
+                }
+                metricsLoading={metricsLoading}
+                emptyScopeMessage={
+                  isGroupRule
+                    ? t('monitor.events.groupRuleNoInstances')
+                    : undefined
                 }
               />
             </div>

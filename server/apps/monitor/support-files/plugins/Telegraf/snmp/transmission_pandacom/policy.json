@@ -4,7 +4,7 @@
   "templates": [
     {
       "name": "Pan Dacom传输设备NMS板卡温度过高",
-      "alert_name": "传输设备${resource_name} NMS板卡温度过高",
+      "alert_name": "传输设备${resource_name} NMS板卡温度过高，当前 ${value}",
       "description": "监控光传输设备 NMS 板卡温度（nmATemperature，摄氏度）。持续高于阈值时触发告警，提示散热异常、环境温度过高或硬件过载。",
       "metric_name": "temperature_celsius",
       "algorithm": "last_over_time",

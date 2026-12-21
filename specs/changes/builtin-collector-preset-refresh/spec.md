@@ -138,3 +138,21 @@ cd server && DB_ENGINE=sqlite DB_NAME=:memory: SECRET_KEY=cursor-cloud-dev ENABL
 - `server/apps/node_mgmt/support-files/collectors/Vector.json`：两份 Linux Trap 段。
 - `server/apps/log/support-files/plugins/Snmptrapd/network/collect_type.json`：三个 attr。
 - `specs/capabilities/legacy-fuctionlist-04-日志系统-功能清单.md`：snmp_trap 字段一节。
+
+## Completion
+
+2026-12-16 补 p398_1057 的执行证据。
+
+- 节点 Linux Vector 是 fusion-collector 里的 `vector-real` 0.34.0，不是日志中心的 0.48。`server/apps/node_mgmt/tests/test_snmp_trap_parse_vrl.py` 用 `bklite/fusion-collector:latest` 镜像里的同一二进制跑 `snmp_trap_parse`，13 份样本：四份本机实收原文，加上 `UDP: [a]:p`、`UDP/IPv6`、`TCP`、带 MIB 前缀 / `iso.` / 前导点的 `agent_addr`、非法 `agent_addr`、非法括号、缺传输行。1 passed。
+- 本机真实链路（发送端 `172.19.0.4`，接收节点 `172.19.0.5`，云区域 1），VictoriaLogs 结果：
+
+| 样本 | source_ip | agent_addr |
+|---|---|---|
+| v2c 直连 | `172.19.0.4` | `""` |
+| v2c 带 `snmpTrapAddress.0` | `172.19.0.4` | `192.168.50.21` |
+| v1，agent-addr 为 `0.0.0.0` | `172.19.0.4` | `""` |
+| v1，agent-addr 为 `192.168.50.31` | `172.19.0.4` | `192.168.50.31` |
+
+  `node_ip` 都是 `172.19.0.5`，`cloud_region_id` 都是 `"1"`。v1 只有 agent-addr 非零时 snmptrapd 才输出 `snmpTrapAddress.0`。VictoriaLogs 不存空值字段，结果行里看不到 `agent_addr`，但 `agent_addr:""` 能查到对应行。
+- v3、IPv6 收不到：预置 `Snmptrapd.conf` 没有 `createUser`，v3 Trap 被静默丢弃；只监听 `udp:162`，没有 `udp6`。本需求不改 snmptrapd 配置，这两类只由回归用例覆盖解析，真实收包另开需求。
+- 日志接入简介 `web/src/app/log/public/introductions/{zh,en}/snmp_trapSnmptrapd.json` 的字段表改为实际字段。

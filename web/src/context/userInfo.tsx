@@ -141,6 +141,7 @@ export const UserInfoProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           rememberedGroupId: Cookies.get(CURRENT_TEAM_COOKIE),
           rememberedOwnerId: Cookies.get(CURRENT_TEAM_OWNER_COOKIE),
           currentUserId,
+          savedGroupId: data.active_group_id == null ? undefined : String(data.active_group_id),
         });
 
         if (initialGroup) {

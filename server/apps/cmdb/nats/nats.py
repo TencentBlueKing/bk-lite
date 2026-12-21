@@ -473,6 +473,83 @@ def _format_asset_instances_response(model_id, instances):
     return [_format_instance_for_asset_query(dict(instance), attrs, group_name_map, user_info_map, enum_name_maps) for instance in instances]
 
 
+_PICKER_SEARCH_LIMIT = 1000
+
+
+def _model_has_ip_addr(model_id):
+    attrs = ExcludeFieldsCache.get_model_attrs(model_id) or []
+    return any(isinstance(attr, dict) and str(attr.get("attr_id") or "") == "ip_addr" for attr in attrs)
+
+
+def _picker_item(instance):
+    identity = instance.get("inst_name")
+    item = {
+        "id": "" if identity in (None, "") else str(identity),
+        "name": instance.get("inst_name") or "",
+    }
+    ip = instance.get("ip_addr")
+    if ip not in (None, ""):
+        text = str(ip).strip()
+        if text:
+            item["ip"] = text
+    return item
+
+
+def _listed_in_org(values, group_id) -> bool:
+    if isinstance(values, (str, int)):
+        values = [values]
+    if not isinstance(values, (list, tuple, set)):
+        return False
+    target = str(group_id)
+    return any(str(item) == target for item in values)
+
+
+def _instance_page(model_id, group_id, page, page_size, permission_map, extra_params):
+    params = [{"field": "organization", "type": "list[]", "value": [int(group_id)]}, *extra_params]
+    return InstanceManage.instance_list(
+        model_id=model_id,
+        params=params,
+        page=page,
+        page_size=page_size,
+        order="",
+        creator="",
+        permission_map=permission_map,
+    )
+
+
+def _search_instances(model_id, group_id, page, page_size, permission_map, query):
+    """Name search, plus IP only when the model has ip_addr.
+
+    Graph filters AND their conditions, so a name hit and an IP hit are two
+    queries. The picker pages the union.
+    """
+    needle = str(query or "").strip()
+    if not needle:
+        return _instance_page(model_id, group_id, page, page_size, permission_map, [])
+    name_filter = [{"field": "inst_name", "type": "str*", "value": needle}]
+    if not _model_has_ip_addr(model_id):
+        return _instance_page(model_id, group_id, page, page_size, permission_map, name_filter)
+    name_rows, _name_count = _instance_page(model_id, group_id, 1, _PICKER_SEARCH_LIMIT, permission_map, name_filter)
+    ip_rows, _ip_count = _instance_page(
+        model_id,
+        group_id,
+        1,
+        _PICKER_SEARCH_LIMIT,
+        permission_map,
+        [{"field": "ip_addr", "type": "str*", "value": needle}],
+    )
+    merged = []
+    seen = set()
+    for row in list(name_rows) + list(ip_rows):
+        key = row.get("inst_name") or row.get("inst_uuid")
+        if key in seen:
+            continue
+        seen.add(key)
+        merged.append(row)
+    start = (page - 1) * page_size
+    return merged[start : start + page_size], len(merged)
+
+
 @nats_client.register
 @openapi_expose(
     path="cmdb/module-data",
@@ -481,7 +558,7 @@ def _format_asset_instances_response(model_id, instances):
     inject="user_info",
     summary="cmdb 实例模块数据（组织口径：以锚点做子树级联展开，锚点须为直属组织）",
 )
-def get_cmdb_module_data(module, child_module, page, page_size, group_id, user_info=None):
+def get_cmdb_module_data(module, child_module, page, page_size, group_id, user_info=None, query=""):
     """
     获取cmdb模块实例数据
 
@@ -497,38 +574,43 @@ def get_cmdb_module_data(module, child_module, page, page_size, group_id, user_i
     page = int(page)
     page_size = int(page_size)
     if module == PERMISSION_TASK:
-        # 计算分页
+        rows = [
+            row
+            for row in CollectModels.objects.filter(
+                task_type=child_module,
+                is_system=False,
+            ).values("id", "name", "model_id", "team")
+            if _listed_in_org(row.get("team"), group_id)
+        ]
+        count = len(rows)
         start = (page - 1) * page_size
         end = page * page_size
-        instances = CollectModels.objects.filter(
-            task_type=child_module,
-            is_system=False,
-        )
-        count = instances.count()
-        instances = instances.values("id", "name", "model_id")[start:end]
-        queryset = [{"id": str(i["id"]), "name": f"{i['model_id']}_{i['name']}"} for i in instances]
+        queryset = [{"id": str(i["id"]), "name": f"{i['model_id']}_{i['name']}"} for i in rows[start:end]]
     elif module == PERMISSION_INSTANCES:
         # 构建真实权限 map：根据调用方传入的 user_info 查询用户在目标模型上的权限范围
         # 当 user_info 缺失或用户无权限时返回空列表，避免越权泄露实例名称
         permission_map = _build_nats_permission_map(user_info, model_id=child_module)
         if permission_map is None:
             return {"count": 0, "items": []}
-        instances, count = InstanceManage.instance_list(
-            model_id=child_module,
-            params=[{"field": "organization", "type": "list[]", "value": [int(group_id)]}],
-            page=page,
-            page_size=page_size,
-            order="",
-            creator="",
-            permission_map=permission_map,
-        )
-        queryset = []
-        for instance in instances:
-            queryset.append({"name": instance["inst_name"], "id": instance["inst_name"]})
+        instances, count = _search_instances(child_module, group_id, page, page_size, permission_map, query)
+        queryset = [_picker_item(instance) for instance in instances]
     elif module == PERMISSION_MODEL:
-        models = ModelManage.search_model(classification_ids=[child_module])
+        # search_model 只在 permissions_map 里使用 classification_ids。这里没有权限范围，
+        # 分类、所属组织和分页都在返回后做，否则选择器每一页都是全部模型。
+        models = [
+            model
+            for model in ModelManage.search_model()
+            if str(model.get("classification_id") or "") == str(child_module) and _listed_in_org(model.get("group"), group_id)
+        ]
+        needle = str(query or "").strip().lower()
+        if needle:
+            models = [model for model in models if needle in str(model.get("model_name") or "").lower()]
         count = len(models)
-        queryset = [{"id": model["model_id"], "name": model["model_name"]} for model in models]
+        # 页码超过最后一页时回到最后一页。否则总数还在，当前页却是空的。
+        if count and (page - 1) * page_size >= count:
+            page = (count + page_size - 1) // page_size
+        start = (page - 1) * page_size
+        queryset = [{"id": model["model_id"], "name": model["model_name"]} for model in models[start : start + page_size]]
 
     else:
         raise ValueError("Invalid module type")
@@ -760,6 +842,18 @@ def _serialize_instance_for_transport(instance):
     return {key: value for key, value in dict(instance or {}).items() if key not in {"_id", "_labels", "permission"}}
 
 
+# 属性定义存在模型节点的 attrs 上，全量目录带上后会超过 NATS 1MB。
+_MODEL_LIST_SCHEMA_FIELDS = frozenset({"attrs", "unique_rules"})
+
+
+def _serialize_model_list_item(model):
+    """模型目录只保留标识字段。属性定义用 search_model_attrs，单模型节点用 get_model_info。"""
+    item = _serialize_instance_for_transport(model)
+    for key in _MODEL_LIST_SCHEMA_FIELDS:
+        item.pop(key, None)
+    return item
+
+
 @nats_client.register
 def update_instance(params):
     """
@@ -960,21 +1054,21 @@ def search_model_attrs(params):
 @nats_client.register
 @_accept_legacy_rpc_kwargs
 def search_models(params=None):
-    """
-    查询模型列表
+    """查询可见模型目录。
 
-    params={
-        "classification_id": "host_mgmt",  # 可选；按分类过滤
-    }
-    -> [<模型定义>, ...]
+    params={"classification_id": "host_mgmt"}  # 可选；按分类过滤
+    -> [{model_id, model_name, classification_id, icn, ...}, ...]
+
+    不含 attrs、unique_rules。属性定义用 search_model_attrs。
     """
     params = params or {}
     classification_id = params.get("classification_id")
     classification_ids = [classification_id] if classification_id else None
-    return ModelManage.search_model(
+    models = ModelManage.search_model(
         classification_ids=classification_ids,
         include_hidden=False,
     )
+    return [_serialize_model_list_item(item) for item in models]
 
 
 @nats_client.register
@@ -3270,7 +3364,7 @@ def search_models_for_llm(params=None):
     if classification_id:
         models = [item for item in models if item.get("classification_id") == classification_id]
     models = [item for item in models if _llm_has_model_view(item, permission_map)]
-    return [_serialize_instance_for_transport(item) for item in models]
+    return [_serialize_model_list_item(item) for item in models]
 
 
 @nats_client.register
@@ -3341,7 +3435,12 @@ def list_instances_for_llm(params):
     )
     need_format = params.get("format", True)
     raw_items = _format_asset_instances_response(model_id, instances) if need_format else instances
-    return {"count": count, "items": [_serialize_instance_for_transport(item) for item in raw_items]}
+    return {
+        "count": count,
+        "page": page,
+        "page_size": page_size,
+        "items": [_serialize_instance_for_transport(item) for item in raw_items],
+    }
 
 
 @nats_client.register

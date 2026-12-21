@@ -1,0 +1,41 @@
+.tag {
+  display: inline-flex;
+  max-width: 100%;
+  align-items: center;
+  gap: 4px;
+  border-radius: 4px;
+  padding: 2px 8px;
+  background: var(--level-background);
+  color: var(--level-foreground);
+  font-size: 12px;
+  line-height: 16px;
+  vertical-align: middle;
+}
+
+.compact {
+  gap: 4px;
+}
+
+.icon {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  color: inherit;
+  font-size: 12px;
+  line-height: 1;
+}
+
+.icon :global(img) {
+  width: 14px;
+  height: 14px;
+  object-fit: contain;
+  color: unset;
+}
+
+.label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

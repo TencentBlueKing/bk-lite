@@ -4,7 +4,7 @@
   "templates": [
     {
       "name": "ECI传输设备CPU使用率过高",
-      "alert_name": "传输设备${resource_name} CPU使用率过高",
+      "alert_name": "传输设备${resource_name} CPU使用率过高，当前 ${value}",
       "description": "监控 ECI Apollo 各 CPU 5 分钟使用率（user + system，取最高），当超过阈值时触发告警，便于及时发现控制平面过载。",
       "metric_name": "device_cpu_usage",
       "algorithm": "last_over_time",
@@ -29,7 +29,7 @@
     },
     {
       "name": "ECI传输设备内存使用率过高",
-      "alert_name": "传输设备${resource_name} 内存使用率过高",
+      "alert_name": "传输设备${resource_name} 内存使用率过高，当前 ${value}",
       "description": "监控 ECI Apollo 内存使用率（allocMemory / totalMemory，取最高），当超过阈值时触发告警，便于及时发现内存泄漏或容量不足。",
       "metric_name": "device_memory_usage",
       "algorithm": "last_over_time",

@@ -9,6 +9,7 @@ import PermissionWrapper from '@/components/permission';
 import SearchCombination from '@/components/search-combination';
 import type { FieldConfig, SearchFilters } from '@/components/search-combination/types';
 import { useTranslation } from '@/utils/i18n';
+import { useLocalizedTime } from '@/hooks/useLocalizedTime';
 import usePermissions from '@/hooks/usePermissions';
 import useCloudId from '@/app/node-manager/hooks/useCloudRegionId';
 import useControllerApi from '@/app/node-manager/api/useControllerApi';
@@ -28,7 +29,7 @@ import type {
   InstallPageRemoteTask,
   RetryInstallParams
 } from '@/app/node-manager/types/controller';
-import { getInstallerStepLabel } from '@/app/node-manager/utils/installerProgress';
+import { asControllerInstallInstant, getInstallerStepLabel } from '@/app/node-manager/utils/installerProgress';
 import AdjustBatchModal, { type AdjustPackageOption } from './adjustBatchModal';
 
 type InstallTab = 'remote' | 'manual' | 'bulk';
@@ -100,14 +101,6 @@ const textField = (name: string, label: string, value: string): FieldConfig => (
 const RETRYABLE_STATUSES = new Set(['error', 'timeout', 'cancelled']);
 const ADJUSTABLE_STATUSES = new Set(['active', 'expired']);
 const PAGE_SIZE_OPTIONS = ['20', '50', '100'];
-
-const formatTime = (value?: string) => {
-  if (!value) {
-    return '';
-  }
-  const parsed = dayjs(value);
-  return parsed.isValid() ? parsed.format('YYYY-MM-DD HH:mm:ss') : value;
-};
 
 const osLabel = (os: string, linux: string, windows: string) =>
   os
@@ -242,6 +235,14 @@ const InstallPage = () => {
     downloadBulkBootstrap
   } = useControllerApi();
   const { getPackages } = useNodeApi();
+  const { convertToLocalizedTime } = useLocalizedTime();
+  const formatTime = useCallback((value?: string) => {
+    if (!value) {
+      return '';
+    }
+    const instant = asControllerInstallInstant(value);
+    return dayjs(instant).isValid() ? convertToLocalizedTime(instant) : value;
+  }, [convertToLocalizedTime]);
   const retryRef = useRef<ModalRef>(null);
   const [installing, setInstalling] = useState(false);
   const [tab, setTab] = useState<InstallTab>('remote');
@@ -732,7 +733,7 @@ const InstallPage = () => {
         )
       }
     ],
-    [linuxLabel, t, windowsLabel]
+    [formatTime, linuxLabel, t, windowsLabel]
   );
 
   const manualColumns: TableProps<InstallPageManualRecord>['columns'] = useMemo(
@@ -796,7 +797,7 @@ const InstallPage = () => {
         )
       }
     ],
-    [linuxLabel, t, windowsLabel]
+    [formatTime, linuxLabel, t, windowsLabel]
   );
 
   const bulkColumns: TableProps<InstallPageBulkBatch>['columns'] = [

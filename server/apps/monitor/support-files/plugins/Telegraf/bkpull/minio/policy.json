@@ -22,7 +22,7 @@
     },
     {
       "name": "MinIO v2 节点离线",
-      "alert_name": "MinIO ${resource_name} 存在离线节点",
+      "alert_name": "MinIO ${resource_name} 存在离线节点，当前 ${value}",
       "description": "Metrics v2 报告至少一个 MinIO 节点离线。",
       "metric_name": "minio_cluster_nodes_offline_total_gauge",
       "algorithm": "last_over_time",
@@ -31,7 +31,7 @@
     },
     {
       "name": "MinIO v3 节点离线",
-      "alert_name": "MinIO ${resource_name} 存在离线节点",
+      "alert_name": "MinIO ${resource_name} 存在离线节点，当前 ${value}",
       "description": "Metrics v3 报告至少一个 MinIO 节点离线。",
       "metric_name": "minio_cluster_health_nodes_offline_count_gauge",
       "algorithm": "last_over_time",
@@ -40,7 +40,7 @@
     },
     {
       "name": "MinIO v2 磁盘离线",
-      "alert_name": "MinIO ${resource_name} 存在离线磁盘",
+      "alert_name": "MinIO ${resource_name} 存在离线磁盘，当前 ${value}",
       "description": "Metrics v2 报告至少一个集群磁盘离线。",
       "metric_name": "minio_cluster_drive_offline_total_gauge",
       "algorithm": "last_over_time",
@@ -49,7 +49,7 @@
     },
     {
       "name": "MinIO v3 磁盘离线",
-      "alert_name": "MinIO ${resource_name} 存在离线磁盘",
+      "alert_name": "MinIO ${resource_name} 存在离线磁盘，当前 ${value}",
       "description": "Metrics v3 报告至少一个集群磁盘离线。",
       "metric_name": "minio_cluster_health_drives_offline_count_gauge",
       "algorithm": "last_over_time",
@@ -58,7 +58,7 @@
     },
     {
       "name": "MinIO v2 可用容量不足",
-      "alert_name": "MinIO ${resource_name} 可用容量不足",
+      "alert_name": "MinIO ${resource_name} 可用容量不足，当前 ${value}",
       "description": "Metrics v2 集群可用空闲容量低于 10 GiB，请及时扩容或清理。",
       "metric_name": "minio_cluster_capacity_usable_free_bytes_gauge",
       "algorithm": "last_over_time",
@@ -67,7 +67,7 @@
     },
     {
       "name": "MinIO v3 可用容量不足",
-      "alert_name": "MinIO ${resource_name} 可用容量不足",
+      "alert_name": "MinIO ${resource_name} 可用容量不足，当前 ${value}",
       "description": "Metrics v3 集群可用空闲容量低于 10 GiB，请及时扩容或清理。",
       "metric_name": "minio_cluster_health_capacity_usable_free_bytes_gauge",
       "algorithm": "last_over_time",
@@ -76,7 +76,7 @@
     },
     {
       "name": "MinIO v2 请求积压",
-      "alert_name": "MinIO ${resource_name} S3 请求积压",
+      "alert_name": "MinIO ${resource_name} S3 请求积压，当前 ${value}",
       "description": "Metrics v2 等待处理的 S3 请求持续增加，服务可能过载。",
       "metric_name": "minio_s3_requests_waiting_total_gauge",
       "algorithm": "last_over_time",
@@ -85,7 +85,7 @@
     },
     {
       "name": "MinIO v3 请求积压",
-      "alert_name": "MinIO ${resource_name} API 请求积压",
+      "alert_name": "MinIO ${resource_name} API 请求积压，当前 ${value}",
       "description": "Metrics v3 等待处理的 API 请求持续增加，服务可能过载。",
       "metric_name": "minio_api_requests_waiting_total_gauge",
       "algorithm": "last_over_time",
@@ -94,7 +94,7 @@
     },
     {
       "name": "MinIO v2 S3 5xx 错误",
-      "alert_name": "MinIO ${resource_name} S3 服务端错误",
+      "alert_name": "MinIO ${resource_name} S3 服务端错误，当前 ${value}",
       "description": "Metrics v2 S3 5xx 错误速率大于零。",
       "metric_name": "minio_s3_requests_5xx_errors_total_counter_rate",
       "algorithm": "avg_over_time",
@@ -103,7 +103,7 @@
     },
     {
       "name": "MinIO v3 API 5xx 错误",
-      "alert_name": "MinIO ${resource_name} API 服务端错误",
+      "alert_name": "MinIO ${resource_name} API 服务端错误，当前 ${value}",
       "description": "Metrics v3 API 5xx 错误速率大于零。",
       "metric_name": "minio_api_requests_5xx_errors_total_counter_rate",
       "algorithm": "avg_over_time",

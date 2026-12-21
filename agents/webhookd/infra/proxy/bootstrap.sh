@@ -55,11 +55,16 @@ check_services() {
 }
 
 get_lag() {
-    nats_cmd stream state OBJ_bklite 2>/dev/null | grep Lag | awk '{print $2}'
+    nats_cmd stream state "${NATS_OBJECT_STREAM}" 2>/dev/null | grep Lag | awk '{print $2}'
 }
 
 [ -f .env ] || err ".env not found"
 set -a; source .env; set +a
+
+if [ -z "${NATS_OBJECT_STREAM:-}" ]; then
+    _legacy_object_bucket=bklite
+    NATS_OBJECT_STREAM="OBJ_${_legacy_object_bucket}"
+fi
 
 if command -v docker-compose &>/dev/null; then
     DC="docker-compose"
@@ -70,7 +75,7 @@ else
 fi
 
 info "Starting services..."
-$DC up -d || err "Failed to start"
+$DC up -d --force-recreate || err "Failed to start"
 
 info "Waiting for services to be ready..."
 retry $MAX_WAIT $RETRY_INTERVAL "Waiting for containers" check_services \
@@ -81,7 +86,7 @@ info "Initializing JetStream Object Storage..."
 retry 30 $RETRY_INTERVAL "Connecting to NATS" \
     nats_cmd stream ls || err "Cannot connect to NATS"
 
-if ! nats_cmd stream info OBJ_bklite &>/dev/null; then
+if ! nats_cmd stream info "${NATS_OBJECT_STREAM}" &>/dev/null; then
     docker run --rm --network=bklite-proxy \
         -v "$PWD/conf/certs/ca.crt:/tmp/nats/ca.crt" \
         -v "$PWD/conf/nats/jetstream.json:/tmp/nats/jetstream.json" \
@@ -103,7 +108,7 @@ while true; do
     [ "$lag" = "0" ] && break
     
     elapsed=$((elapsed + RETRY_INTERVAL))
-    [ $elapsed -ge $MAX_SYNC_WAIT ] && err "JetStream sync timeout (${MAX_SYNC_WAIT}s)"
+    [ $elapsed -ge $MAX_SYNC_WAIT ] && err "JetStream sync timeout (${MAX_SYNC_WAIT}s); check Leafnode address, credentials and source domain"
     
     info "Syncing... LAG: ${lag:-unknown} (${elapsed}s/${MAX_SYNC_WAIT}s)"
     sleep $RETRY_INTERVAL

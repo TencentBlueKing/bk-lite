@@ -8,6 +8,7 @@ import { useScheduleList } from '@/app/monitor/hooks/event';
 import { SCHEDULE_UNIT_MAP } from '@/app/monitor/constants/event';
 import { insertAlertNameVariableAtCursor } from './strategyDetailUtils';
 import { STRATEGY_HINT_TEXT_CLASS } from './alertDurationFields';
+import { GroupRuleTextLink } from './groupRuleLinks';
 
 const { Option } = Select;
 
@@ -22,10 +23,26 @@ interface BasicInfoFormProps {
   onUnitChange: (val: string) => void;
   isTrap: (getFieldValue: any) => boolean;
   groupLocked?: boolean;
+  onEditGroupSchedule?: () => void;
+  onEditGroupMembers?: () => void;
+  onUserEdit?: () => void;
 }
 
 const BasicInfoForm = forwardRef<BasicInfoFormRef, BasicInfoFormProps>(
-  ({ source, unit, onOpenInstModal, onUnitChange, isTrap, groupLocked = false }, ref) => {
+  (
+    {
+      source,
+      unit,
+      onOpenInstModal,
+      onUnitChange,
+      isTrap,
+      groupLocked = false,
+      onEditGroupSchedule,
+      onEditGroupMembers,
+      onUserEdit
+    },
+    ref
+  ) => {
     const form = Form.useFormInstance<StrategyFields>();
     const alertNameInputRef = useRef<InputRef>(null);
     const alertNameSelectionRef = useRef<{ start: number; end: number } | null>(
@@ -62,6 +79,7 @@ const BasicInfoForm = forwardRef<BasicInfoFormRef, BasicInfoFormProps>(
           selection?.end
         );
         form.setFieldsValue({ alert_name: value });
+        onUserEdit?.();
         alertNameSelectionRef.current = { start: cursor, end: cursor };
         requestAnimationFrame(() => {
           alertNameInputRef.current?.focus();
@@ -187,7 +205,16 @@ const BasicInfoForm = forwardRef<BasicInfoFormRef, BasicInfoFormProps>(
                     )}
                   </div>
                   <div className={`mt-[10px] ${STRATEGY_HINT_TEXT_CLASS}`}>
-                    {groupLocked ? '实例范围由策略组的成员决定。' : t('monitor.events.setAssets')}
+                    <span>
+                      {groupLocked
+                        ? t('monitor.events.groupRuleAssetsTip')
+                        : t('monitor.events.setAssets')}
+                    </span>
+                    {groupLocked && onEditGroupMembers ? (
+                      <GroupRuleTextLink onClick={onEditGroupMembers}>
+                        {t('monitor.events.groupRuleManageMembers')}
+                      </GroupRuleTextLink>
+                    ) : null}
                   </div>
                 </div>
               </Form.Item>
@@ -203,11 +230,18 @@ const BasicInfoForm = forwardRef<BasicInfoFormRef, BasicInfoFormProps>(
           name="schedule"
           rules={[{ required: true, message: t('common.required') }]}
           extra={
-            <span className={STRATEGY_HINT_TEXT_CLASS}>
-              {groupLocked
-                ? '检测频率在策略组上设置，这里保持原值。'
-                : t('monitor.events.scheduleTip')}
-            </span>
+            <div className={STRATEGY_HINT_TEXT_CLASS}>
+              <span>
+                {groupLocked
+                  ? t('monitor.events.groupRuleScheduleTip')
+                  : t('monitor.events.scheduleTip')}
+              </span>
+              {groupLocked && onEditGroupSchedule ? (
+                <GroupRuleTextLink onClick={onEditGroupSchedule}>
+                  {t('monitor.events.groupRuleEditInGroup')}
+                </GroupRuleTextLink>
+              ) : null}
+            </div>
           }
         >
           <InputNumber

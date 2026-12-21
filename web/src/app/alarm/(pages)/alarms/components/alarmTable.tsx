@@ -4,10 +4,12 @@ import React, { useEffect, useRef, useState } from 'react';
 import CustomTable from '@/components/custom-table';
 import AlarmAction from './alarmAction';
 import AlertDetail from './alarmDetail';
+import AlarmStatusText from '@/app/alarm/components/alarm-status-text';
+import EventLevelTag from '@/app/alarm/components/event-level-tag';
 import LevelIcon from '@/app/alarm/components/levelIcon';
 import OperatorWithOrgCell from '@/app/alarm/components/operator-with-org-cell';
 import type { ColumnsType } from 'antd/es/table';
-import { Tag, Button } from 'antd';
+import { Button } from 'antd';
 import { AlarmTableProps } from '@/app/alarm/types/alarms';
 import { TableDataItem } from '@/app/alarm/types/types';
 import { AlarmTableDataItem } from '@/app/alarm/types/alarms';
@@ -85,12 +87,11 @@ const AlarmTable: React.FC<AlarmTableProps> = ({
           (item) => item.level_id === Number(level),
         );
         return (
-          <Tag color={levelMap[level || '']}>
-            <div className="flex items-center">
-              <LevelIcon icon={target?.icon || ''} className="mr-1 w-4 h-4" />
-              {target?.level_display_name || '--'}
-            </div>
-          </Tag>
+          <EventLevelTag
+            color={levelMap[level || '']}
+            label={target?.level_display_name || '--'}
+            icon={<LevelIcon icon={target?.icon || ''} className="h-3.5 w-3.5" />}
+          />
         );
       },
     },
@@ -124,6 +125,15 @@ const AlarmTable: React.FC<AlarmTableProps> = ({
       key: 'title',
       width: 280,
       onCell: (record) => getAlarmDetailTriggerCellProps(record, 'title', onOpenDetail),
+      render: (title: unknown) => {
+        const text = typeof title === 'string' && title.trim() ? title : '--';
+        return (
+          <EllipsisWithTooltip
+            text={text}
+            className="block w-full truncate"
+          />
+        );
+      },
     },
     {
       title: t('alarms.alertObject'),
@@ -174,7 +184,11 @@ const AlarmTable: React.FC<AlarmTableProps> = ({
       onCell: (record) => getAlarmDetailTriggerCellProps(record, 'status', onOpenDetail),
       render: (_: any, record: AlarmTableDataItem) => (
         <span className="inline-flex items-center gap-1">
-          <span>{STATE_MAP[record.status as keyof typeof STATE_MAP] || '--'}</span>
+          <AlarmStatusText
+            quiet
+            status={record.status}
+            label={STATE_MAP[record.status as keyof typeof STATE_MAP] || '--'}
+          />
           {record.has_itsm_ticket ? <span className="rounded bg-[var(--color-fill-1)] px-1 text-xs text-[var(--color-primary)]">{t('itsm.linked')}</span> : null}
         </span>
       ),
@@ -184,6 +198,7 @@ const AlarmTable: React.FC<AlarmTableProps> = ({
       dataIndex: 'duration',
       key: 'duration',
       width: 140,
+      render: (duration: string) => duration || '--',
     },
     {
       title: t('alarmCommon.operator'),
@@ -240,14 +255,14 @@ const AlarmTable: React.FC<AlarmTableProps> = ({
       title: t('alarmCommon.action'),
       key: ALARM_TABLE_ACTION_COLUMN_KEY,
       fixed: 'right',
-      width: readonly ? 72 : 112,
+      width: readonly ? 83 : 151,
       render: (_: any, record: AlarmTableDataItem) => {
         const detail = (
           <Button
             key="detail"
             type="link"
             size="small"
-            className="!px-1"
+            className="!h-6 !px-0"
             onClick={() => onOpenDetail(record)}
           >
             {t('common.detail')}

@@ -444,6 +444,7 @@ class Command(BaseCommand):
         self.stdout.write("OpsPilot资源初始化...")
         call_command("init_skill_templates")
         call_command("parse_tools_yml")
+        call_command("retire_kubernetes_data_collection")
         try:
             call_command("init_opspilot_credential_types")
         except Exception as error:  # noqa: BLE001 - 非关键可重建数据不得阻断启动

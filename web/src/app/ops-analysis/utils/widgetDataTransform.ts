@@ -1,5 +1,6 @@
 import type {
   FilterValue,
+  TimeRangeValue,
   FilterBindings,
   UnifiedFilterDefinition,
 } from '@/app/ops-analysis/types/dashBoard';
@@ -10,6 +11,7 @@ import { supportsComponentSwitch } from '@/app/ops-analysis/utils/componentParam
 import { formatOpsRequestTime } from '@/app/ops-analysis/utils/dateTime';
 import { buildTableQueryParams } from '@/app/ops-analysis/utils/tablePagination';
 import {
+  ensurePrometheusQueryRequired,
   isBindableDataSourceParamType,
   type BindableDataSourceParamType,
 } from '@/app/ops-analysis/utils/dataSourceParamContract';
@@ -36,6 +38,7 @@ import {
   assignFilterDefinitionIds,
   filterMergeKey,
   groupFilterParams,
+  findReusableFilterDefinition,
   matchFilterDefinitionForParam,
   type FilterParamScanInput,
 } from '@/app/ops-analysis/utils/scanUnifiedFilterParams';
@@ -43,12 +46,13 @@ import {
   collectVariableIds,
   DataVariableBlocked,
   isDataVariableRef,
-  missingRequiredParam,
   resolveParamRecord,
   type ColumnBlockReason,
   type ColumnResult,
   type DataVariable,
 } from '@/app/ops-analysis/utils/dataVariable';
+
+import { linkedFilter, missingRequiredParams } from './requiredParams';
 
 export type BindableParamType = BindableDataSourceParamType;
 export type UnifiedFilterInputMode = 'input' | 'select' | 'radio' | 'organization';
@@ -191,7 +195,8 @@ export const widgetFollowsCanvasFilter = (
   filterId: string,
 ): boolean => filterBindings?.[filterId] !== false;
 
-export type DiscoveredFilterParam = ParamItem & {
+export type DiscoveredFilterParam = Omit<ParamItem, 'value'> & {
+  value: ParamItem['value'] | TimeRangeValue;
   type: BindableParamType;
   suggestedName?: string;
   sourceHint?: string;
@@ -210,6 +215,7 @@ export const discoverFollowedFilterParams = (
   widgets: Array<{
     params?: ParamItem[];
     filterBindings?: FilterBindings | null;
+    confirmed?: boolean;
     sourceLabel?: string;
     dataSourceId?: number;
     catalogParams?: ParamItem[];
@@ -242,6 +248,7 @@ export const discoverFollowedFilterParams = (
     param: ParamItem & { type: BindableParamType };
     identityConfig?: ParamItem['inputConfig'];
     filterBindings?: FilterBindings | null;
+    confirmed?: boolean;
     sourceLabel?: string;
     dataSourceId?: number;
   }> = [];
@@ -255,6 +262,7 @@ export const discoverFollowedFilterParams = (
         param,
         identityConfig: key && canonical.has(key) ? canonical.get(key) : param.inputConfig,
         filterBindings: widget.filterBindings,
+        confirmed: widget.confirmed,
         sourceLabel: widget.sourceLabel,
         dataSourceId: hasSource ? widget.dataSourceId : undefined,
       });
@@ -284,27 +292,41 @@ export const discoverFollowedFilterParams = (
     };
   });
   const assigned = assignFilterDefinitionIds(groupFilterParams(inputs), previousDefinitions);
-  const followed = new Set<string>();
-  const mergeKeyOf = (item: (typeof occurrences)[number]) => filterMergeKey({
-    name: item.param.name,
-    type: item.param.type,
-    inputConfig: item.identityConfig,
-    inputMode: item.param.inputMode,
-  });
-  occurrences.forEach((item) => {
-    const target = assigned.find((candidate) => candidate.mergeKey === mergeKeyOf(item));
-    if (!target) return;
-    if (widgetFollowsCanvasFilter(item.filterBindings, target.id)) followed.add(target.id);
+  // 只在创建时选择初值来源。同一优先级保留布局中首个跟随者。
+  const followed = new Map<string, (typeof occurrences)[number]>();
+  const priority = (item: (typeof occurrences)[number], id: string) => {
+    if (item.confirmed) return 3;
+    if (item.param.filterInputCustomized) return 2;
+    return item.filterBindings?.[id] === true ? 1 : 0;
+  };
+  occurrences.forEach((item, index) => {
+    const key = filterMergeKey(inputs[index]);
+    const target = assigned.find((candidate) => candidate.mergeKey === key);
+    if (!target || !widgetFollowsCanvasFilter(item.filterBindings, target.id)) return;
+    const current = followed.get(target.id);
+    if (!current || priority(item, target.id) > priority(current, target.id)) {
+      followed.set(target.id, item);
+    }
   });
 
   const discovered = new Map<string, DiscoveredFilterParam>();
   assigned.forEach((group) => {
-    if (!followed.has(group.id)) return;
-    const sample = occurrences.find((item) => mergeKeyOf(item) === group.mergeKey)?.param;
-    if (!sample) return;
+    const selected = followed.get(group.id);
+    if (!selected) return;
+    const { param: sample } = selected;
+    const existing = findReusableFilterDefinition(previousDefinitions, group);
     discovered.set(group.id, {
       ...sample,
-      inputConfig: group.sampleInputConfig,
+      value: sample.type === 'timeRange' && Array.isArray(sample.value) && sample.value.length === 2
+        ? {
+          start: formatOpsRequestTime(sample.value[0]),
+          end: formatOpsRequestTime(sample.value[1]),
+          selectValue: 0,
+        }
+        : sample.value,
+      inputConfig: existing
+        ? existing.inputConfig
+        : selected.confirmed || sample.filterInputCustomized ? sample.inputConfig : selected.identityConfig,
       suggestedName: group.suggestedName,
       sourceHint: group.sourceHint,
       dataSourceIds: sourcesByMergeKey.get(group.mergeKey),
@@ -468,7 +490,7 @@ const formatTimeRangeForSignature = (timeParams: any): unknown => {
     };
   }
 
-  return { mode: 'relative', value: 10080 };
+  return timeParams;
 };
 
 export const OMIT_DATA_SOURCE_PARAM = Symbol('omit-data-source-param');
@@ -681,16 +703,6 @@ export const hasActiveWidgetRuntimeParams = (
   runtimeParams: Record<string, unknown>,
 ): boolean => supportsComponentSwitch(chartType) && Object.keys(runtimeParams).length > 0;
 
-const requiredCatalogFor = (
-  sourceParams: ParamItem[],
-  definitionParams?: ParamItem[],
-): Array<{ name?: string; required?: boolean }> => {
-  const names = new Set(sourceParams.map((param) => param.name));
-  const catalog = Array.isArray(definitionParams) ? definitionParams : [];
-  const flagged = catalog.filter((param) => param.required === true && names.has(param.name));
-  return flagged.length > 0 ? flagged : sourceParams;
-};
-
 const widgetSourceParams = (
   config: { dataSourceParams?: ParamItem[] } | null | undefined,
   dataSource: { params?: ParamItem[] } | null | undefined,
@@ -701,198 +713,76 @@ const widgetSourceParams = (
   return Array.isArray(rawParams) ? rawParams : [];
 };
 
-const applyDataVariableParams = (
-  userParams: Record<string, unknown>,
-  columns: Record<string, ColumnResult> | undefined,
-): { params: Record<string, unknown>; preserveArrayNames: Set<string> } | null => {
-  if (!columns) {
-    // 取值列还没到就发出去，请求体里会留下 { dataVariableId }。
-    if (collectVariableIds(userParams).length > 0) return null;
-    return { params: userParams, preserveArrayNames: new Set() };
-  }
-  const preserveArrayNames = new Set(
-    Object.entries(userParams)
-      .filter(([, value]) => isDataVariableRef(value))
-      .map(([name]) => name),
-  );
-  const resolved = resolveParamRecord(userParams, columns);
-  if (resolved.blocked) return null;
-  return { params: (resolved as { blocked: false; params: Record<string, unknown> }).params, preserveArrayNames };
-};
-
-export const widgetDataVariableBlockReason = ({
-  config,
-  dataSource,
-  extraParams,
-  dataVariableColumns,
-  unifiedFilterValues,
-  filterBindings,
-  filterDefinitions,
-  resolutionContext,
-  chartType,
-  t,
-}: {
-  config: { dataSourceParams?: ParamItem[]; filterBindings?: FilterBindings; chartType?: string } | null | undefined;
-  dataSource?: { params?: ParamItem[] } | null;
+interface WidgetRequestInput {
+  config: { dataSource?: number | string; dataSourceParams?: ParamItem[]; filterBindings?: FilterBindings; chartType?: string } | null | undefined;
+  dataSource?: { params?: ParamItem[]; source_type?: string } | null;
   extraParams?: Record<string, unknown>;
-  dataVariableColumns?: Record<string, ColumnResult>;
   unifiedFilterValues?: Record<string, FilterValue>;
   filterBindings?: FilterBindings;
   filterDefinitions?: UnifiedFilterDefinition[];
   resolutionContext?: DateRangeResolutionContext;
   chartType?: string;
+  dataVariableColumns?: Record<string, ColumnResult>;
   t?: WidgetMessage;
-}): ColumnBlockReason | null => {
-  if (!dataVariableColumns) return null;
+}
+
+interface WidgetRequestResult {
+  params: Record<string, unknown> | null;
+  missing: ParamItem[];
+  reason?: ColumnBlockReason;
+}
+
+export const resolveWidgetRequest = ({
+  config,
+  dataSource,
+  extraParams,
+  unifiedFilterValues,
+  filterBindings = config?.filterBindings,
+  filterDefinitions,
+  resolutionContext,
+  chartType,
+  dataVariableColumns,
+  t,
+}: WidgetRequestInput, signature = false): WidgetRequestResult => {
   const sourceParams = widgetSourceParams(config, dataSource);
-  const userParams: Record<string, unknown> = {};
-  sourceParams.forEach((param) => {
-    userParams[param.name] = param.value;
-  });
-  Object.assign(userParams, extraParams ?? {});
-  const resolved = resolveParamRecord(userParams, dataVariableColumns);
-  if (resolved.blocked) return resolved.reason;
-  const readyParams = (resolved as { blocked: false; params: Record<string, unknown> }).params;
-  const preserveArrayNames = new Set(
-    Object.entries(userParams)
-      .filter(([, value]) => isDataVariableRef(value))
-      .map(([name]) => name),
+  const catalog = dataSource?.params?.length ? dataSource.params : sourceParams;
+  const userParams: Record<string, unknown> = Object.fromEntries(
+    sourceParams.map((param) => [param.name, param.value]),
   );
-  const requestParams = processDataSourceParams({
+  Object.assign(userParams, extraParams);
+  const pending = !dataVariableColumns && collectVariableIds(userParams).length > 0;
+  const resolved = dataVariableColumns ? resolveParamRecord(userParams, dataVariableColumns) : undefined;
+  if (resolved?.blocked) return { params: null, missing: [], reason: resolved.reason };
+  const preserveArrayNames = new Set(
+    Object.keys(userParams).filter((name) => isDataVariableRef(userParams[name])),
+  );
+  const params = processDataSourceParams({
     sourceParams,
-    definitionParams: Array.isArray(dataSource?.params) ? dataSource.params : undefined,
-    userParams: readyParams,
+    definitionParams: catalog,
+    userParams: resolved && 'params' in resolved ? resolved.params : userParams,
     unifiedFilterValues,
-    filterBindings: filterBindings ?? config?.filterBindings,
+    filterBindings,
     filterDefinitions,
     resolutionContext,
+    timeRangeFormatter: signature ? formatTimeRangeForSignature : formatTimeRange,
     chartType: chartType || config?.chartType,
     preserveArrayNames,
     t,
   });
-  if (missingRequiredParam(
-    requiredCatalogFor(sourceParams, Array.isArray(dataSource?.params) ? dataSource.params : undefined),
-    requestParams,
-  )) return 'empty';
-  return null;
+  const required = dataSource?.source_type === 'prometheus' ? ensurePrometheusQueryRequired(catalog) : catalog;
+  const missing = missingRequiredParams(required, params)
+    .filter((param) => !pending || !preserveArrayNames.has(param.name));
+  if (missing.length) return { params: null, missing, reason: 'empty' };
+  return { params: pending ? null : params, missing };
 };
 
-export const buildWidgetRequestParams = ({
-  config,
-  dataSource,
-  extraParams,
-  unifiedFilterValues,
-  filterBindings,
-  filterDefinitions,
-  resolutionContext = createDateRangeResolutionContext(),
-  chartType,
-  dataVariableColumns,
-  t,
-}: {
-  config: any;
-  dataSource?: any;
-  extraParams?: Record<string, any>;
-  unifiedFilterValues?: Record<string, FilterValue>;
-  filterBindings?: FilterBindings;
-  filterDefinitions?: UnifiedFilterDefinition[];
-  resolutionContext?: DateRangeResolutionContext;
-  chartType?: string;
-  dataVariableColumns?: Record<string, ColumnResult>;
-  t?: WidgetMessage;
-}) => {
-  const sourceParams = widgetSourceParams(config, dataSource);
+export const widgetDataVariableBlockReason = (input: WidgetRequestInput): ColumnBlockReason | null =>
+  input.dataVariableColumns ? resolveWidgetRequest(input).reason ?? null : null;
 
-  const userParams: Record<string, unknown> = {};
-  sourceParams.forEach((param: any) => {
-    userParams[param.name] = param.value;
-  });
-  Object.assign(userParams, extraParams || {});
-  const applied = applyDataVariableParams(userParams, dataVariableColumns);
-  if (!applied) return null;
+export const buildWidgetRequestParams = (input: WidgetRequestInput) => resolveWidgetRequest(input).params;
 
-  const requestParams = processDataSourceParams({
-    sourceParams,
-    definitionParams: Array.isArray(dataSource?.params) ? dataSource.params : undefined,
-    userParams: applied.params,
-    unifiedFilterValues,
-    filterBindings,
-    filterDefinitions,
-    resolutionContext,
-    chartType: chartType || config?.chartType,
-    preserveArrayNames: applied.preserveArrayNames,
-    t,
-  });
-  if (
-    collectVariableIds(userParams).length > 0
-    && missingRequiredParam(
-      requiredCatalogFor(sourceParams, Array.isArray(dataSource?.params) ? dataSource.params : undefined),
-      requestParams,
-    )
-  ) {
-    return null;
-  }
-
-  return requestParams;
-};
-
-export const buildWidgetRequestSignatureParams = ({
-  config,
-  dataSource,
-  extraParams,
-  unifiedFilterValues,
-  filterBindings,
-  filterDefinitions,
-  resolutionContext = createDateRangeResolutionContext(),
-  chartType,
-  dataVariableColumns,
-  t,
-}: {
-  config: any;
-  dataSource?: any;
-  extraParams?: Record<string, any>;
-  unifiedFilterValues?: Record<string, FilterValue>;
-  filterBindings?: FilterBindings;
-  filterDefinitions?: UnifiedFilterDefinition[];
-  resolutionContext?: DateRangeResolutionContext;
-  chartType?: string;
-  dataVariableColumns?: Record<string, ColumnResult>;
-  t?: WidgetMessage;
-}) => {
-  const sourceParams = widgetSourceParams(config, dataSource);
-
-  const userParams: Record<string, unknown> = {};
-  sourceParams.forEach((param: any) => {
-    userParams[param.name] = param.value;
-  });
-  Object.assign(userParams, extraParams || {});
-  const applied = applyDataVariableParams(userParams, dataVariableColumns);
-  if (!applied) return null;
-
-  const requestParams = processDataSourceParams({
-    sourceParams,
-    definitionParams: Array.isArray(dataSource?.params) ? dataSource.params : undefined,
-    userParams: applied.params,
-    unifiedFilterValues,
-    filterBindings,
-    filterDefinitions,
-    resolutionContext,
-    timeRangeFormatter: formatTimeRangeForSignature,
-    chartType: chartType || config?.chartType,
-    preserveArrayNames: applied.preserveArrayNames,
-    t,
-  });
-  if (
-    collectVariableIds(userParams).length > 0
-    && missingRequiredParam(
-      requiredCatalogFor(sourceParams, Array.isArray(dataSource?.params) ? dataSource.params : undefined),
-      requestParams,
-    )
-  ) {
-    return null;
-  }
-
-  return requestParams;
-};
+export const buildWidgetRequestSignatureParams = (input: WidgetRequestInput) =>
+  resolveWidgetRequest(input, true).params;
 
 /** 数据变量请求走和组件同一条参数整形：筛选联动覆盖对应参数，取值列保持数组。 */
 export const buildDataVariableRequestParams = ({
@@ -933,7 +823,7 @@ export const buildDataVariableRequestParams = ({
     filterDefinitions,
     preserveArrayNames,
   });
-  if (missingRequiredParam(catalog, shaped)) {
+  if (missingRequiredParams(catalog, shaped).length) {
     throw new DataVariableBlocked('empty');
   }
   return shaped;
@@ -1009,61 +899,6 @@ export const processDataSourceParams = ({
     }
   };
 
-  // 构建统一筛选定义映射：filterId -> definition
-  const definitionsMap = new Map(
-    (filterDefinitions || []).map((d) => [d.id, d]),
-  );
-
-  // 构建参数名到绑定的统一筛选ID的映射
-  // 返回值：
-  // - hasBinding: 组件是否绑定了统一筛选
-  // - bindingDisabled: 绑定的统一筛选是否被禁用
-  // - value: 统一筛选的当前值
-  // - definition: 匹配到的筛选项（用于 multiple 形状）
-  const getUnifiedFilterValue = (
-    param: ParamItem,
-  ): {
-    hasBinding: boolean;
-    bindingDisabled: boolean;
-    value: FilterValue | undefined;
-    definition?: UnifiedFilterDefinition;
-  } => {
-    if (!filterBindings || !unifiedFilterValues) {
-      return { hasBinding: false, bindingDisabled: false, value: undefined };
-    }
-
-    const candidates = Object.entries(filterBindings).flatMap(([filterId, isEnabled]) => {
-      const def = definitionsMap.get(filterId);
-      if (!def || def.key !== param.name || def.type !== param.type) return [];
-      return [{ filterId, isEnabled, def }];
-    });
-    if (!candidates.length) {
-      return { hasBinding: false, bindingDisabled: false, value: undefined };
-    }
-    const preferred = matchFilterDefinitionForParam(
-      candidates.map((item) => item.def),
-      param,
-    );
-    const chosen = candidates.find((item) => item.def.id === preferred?.id);
-    if (!chosen) {
-      return { hasBinding: false, bindingDisabled: false, value: undefined };
-    }
-    if (!chosen.isEnabled || !chosen.def.enabled) {
-      return {
-        hasBinding: true,
-        bindingDisabled: true,
-        value: undefined,
-        definition: chosen.def,
-      };
-    }
-    return {
-      hasBinding: true,
-      bindingDisabled: false,
-      value: unifiedFilterValues[chosen.filterId],
-      definition: chosen.def,
-    };
-  };
-
   const resolveConsumerMultiple = (
     param: ParamItem,
     boundDefinition?: UnifiedFilterDefinition,
@@ -1116,11 +951,8 @@ export const processDataSourceParams = ({
   const hitsOrganizationSemantic = (
     param: ParamItem,
     boundDefinition?: UnifiedFilterDefinition,
-    hasBinding = false,
-    bindingDisabled = false,
   ): boolean => {
-    if (bindingDisabled) return false;
-    if (hasBinding && isOrganizationControl(boundDefinition)) return true;
+    if (boundDefinition && isOrganizationControl(boundDefinition)) return true;
     if (isOrganizationControl(param)) return true;
     return isOrganizationControl(definitionByName.get(param.name));
   };
@@ -1147,40 +979,16 @@ export const processDataSourceParams = ({
         break;
 
       case 'filter': {
-        // 筛选参数：检查统一筛选绑定
-        const {
-          hasBinding,
-          bindingDisabled,
-          value: unifiedValue,
-          definition,
-        } = getUnifiedFilterValue(param);
-
-        noteOrganizationParam(
+        const definition = linkedFilter(param, filterDefinitions ?? [], filterBindings);
+        noteOrganizationParam(name, hitsOrganizationSemantic(param, definition));
+        const local = Object.prototype.hasOwnProperty.call(processedParams, name)
+          ? processedParams[name] : defaultValue;
+        setShapedParam(
           name,
-          hitsOrganizationSemantic(param, definition, hasBinding, bindingDisabled),
+          type,
+          definition ? unifiedFilterValues?.[definition.id] : local,
+          resolveConsumerMultiple(param, definition),
         );
-        if (hasBinding) {
-          if (bindingDisabled) {
-            // 绑定的统一筛选被禁用：不传该参数
-            delete processedParams[name];
-          } else {
-            // 有绑定：按筛选项 multiple 决定形状；空则省略
-            setShapedParam(
-              name,
-              type,
-              unifiedValue,
-              resolveConsumerMultiple(param, definition),
-            );
-          }
-        } else {
-          // 无绑定：使用默认值，按参数自身 multiple
-          setShapedParam(
-            name,
-            type,
-            defaultValue,
-            resolveConsumerMultiple(param),
-          );
-        }
         break;
       }
 

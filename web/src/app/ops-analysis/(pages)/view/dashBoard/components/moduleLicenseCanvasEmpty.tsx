@@ -10,6 +10,7 @@ const ModuleLicenseCanvasEmpty = () => {
     <div
       className="flex h-full min-h-[320px] w-full flex-col items-center justify-center px-6 py-16"
       data-module-license-canvas-empty="true"
+      data-pdf-export-block="true"
     >
       <Empty
         image={Empty.PRESENTED_IMAGE_SIMPLE}

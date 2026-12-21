@@ -1209,7 +1209,7 @@ def test_instance_detail_returns_all_rows_until_the_cap(monkeypatch):
     }
     listed = query_instances(**common)
     assert [item["inst_name"] for item in listed] == ["web", "db"]
-    assert calls == [1, 2]
+    assert calls == [1, DETAIL_PAGE_SIZE_MAX]
     with pytest.raises(GenericQueryError, match="必须同时填写"):
         query_instances(**common, page=1)
     monkeypatch.setattr(
@@ -1218,6 +1218,32 @@ def test_instance_detail_returns_all_rows_until_the_cap(monkeypatch):
     )
     with pytest.raises(GenericQueryError, match="实例超过 500 条"):
         query_instances(**common)
+
+
+def test_instance_detail_stops_before_the_next_page_when_the_reply_budget_is_full(monkeypatch):
+    calls = []
+
+    def fake_list(**kwargs):
+        calls.append((kwargs["page"], kwargs["page_size"]))
+        if kwargs["page_size"] == 1 and kwargs["page"] == 1 and len(calls) == 1:
+            return [{"inst_uuid": "u", "inst_name": "web"}], 2
+        if kwargs["page"] == 1:
+            return [{"inst_uuid": "u", "inst_name": "x" * 80}], 2
+        raise AssertionError("later page was fetched")
+
+    monkeypatch.setattr("apps.cmdb.services.generic_query.InstanceManage.instance_list", fake_list)
+    monkeypatch.setattr("apps.cmdb.services.generic_query.DETAIL_PAGE_SIZE_MAX", 1)
+    monkeypatch.setattr("apps.core.utils.nats_reply_budget.NATS_REPLY_BODY_MAX_BYTES", 40)
+
+    with pytest.raises(GenericQueryError, match="结果超出单条消息上限，请缩小范围"):
+        query_instances(
+            model_id="host",
+            analysis_mode="detail",
+            attr_types={"inst_name": "str"},
+            permission_map={"1": {"inst_names": []}},
+        )
+
+    assert calls == [(1, 1), (1, 1)]
 
 
 def test_instance_detail_handler_fills_unset_attrs_and_strips_password(monkeypatch):

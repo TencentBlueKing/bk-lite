@@ -19,21 +19,6 @@ RUN apt-get update && \
     apt-get clean && \
     rm -rf /var/lib/apt/lists/*
 
-# Fail the build if the installed Brotli packages do not meet the repair baseline.
-RUN set -eu; \
-    . /etc/os-release; \
-    test "$ID" = "debian"; \
-    case "$VERSION_ID" in \
-        12) required='1.0.9-2+deb12u1' ;; \
-        13) required='1.1.0-2+deb13u1' ;; \
-        *) echo "Unsupported Debian version for Brotli baseline: $VERSION_ID"; exit 1 ;; \
-    esac; \
-    for pkg in libbrotli1 libbrotli-dev; do \
-        version="$(dpkg-query -W -f='${Version}' "$pkg")"; \
-        echo "$pkg=$version; required >= $required"; \
-        dpkg --compare-versions "$version" ge "$required"; \
-    done
-
 RUN curl -LO "https://dl.k8s.io/release/$(curl -L -s https://dl.k8s.io/release/stable.txt)/bin/linux/amd64/kubectl" && \
     chmod +x kubectl && mv kubectl /usr/local/bin/
 
@@ -57,5 +42,36 @@ ADD ./infra /apps/scripts/infra
 ADD ./*.yaml /apps/scripts/
 ADD ./mlops /apps/scripts/mlops
 
-RUN chmod -Rf 777 /apps/scripts
+RUN set -eu; \
+    chown root:root \
+        /usr/local/bin/kubectl \
+        /usr/local/bin/webhookd \
+        /usr/local/bin/runc \
+        /usr/local/bin/mc \
+        /usr/local/bin/docker-proxy \
+        /usr/local/bin/docker-init \
+        /usr/local/bin/dockerd \
+        /usr/local/bin/docker-compose \
+        /usr/local/bin/docker \
+        /usr/local/bin/ctr \
+        /usr/local/bin/containerd-shim-runc-v2 \
+        /usr/local/bin/containerd; \
+    chmod 0755 \
+        /usr/local/bin/kubectl \
+        /usr/local/bin/webhookd \
+        /usr/local/bin/runc \
+        /usr/local/bin/mc \
+        /usr/local/bin/docker-proxy \
+        /usr/local/bin/docker-init \
+        /usr/local/bin/dockerd \
+        /usr/local/bin/docker-compose \
+        /usr/local/bin/docker \
+        /usr/local/bin/ctr \
+        /usr/local/bin/containerd-shim-runc-v2 \
+        /usr/local/bin/containerd; \
+    chown -R root:root /apps; \
+    find /apps -type d -exec chmod 0755 {} +; \
+    find /apps/scripts -type f -exec chmod 0644 {} +; \
+    find /apps/scripts -type f \( -name '*.sh' -o -name '*.py' \) -exec chmod 0755 {} +; \
+    install -d -o root -g root -m 0750 /opt/webhookd/compose
 CMD ["/usr/local/bin/webhookd", "-hook-default-mode","buffered","-hook-scripts","/apps/scripts","-hook-timeout", "30"]

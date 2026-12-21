@@ -130,7 +130,11 @@ const useViewApi = () => {
   const getInstanceDisplayMetrics = useCallback(
     async (
       objectId: React.Key,
-      data: { instance_ids: string[]; unassigned?: boolean },
+      data: {
+        instance_ids: string[];
+        unassigned?: boolean;
+        include_spark?: boolean;
+      },
       config?: AxiosRequestConfig
     ) => {
       return await post(

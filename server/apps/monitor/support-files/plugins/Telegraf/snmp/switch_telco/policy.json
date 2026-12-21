@@ -4,7 +4,7 @@
   "templates": [
     {
       "name": "Telco交换机CPU使用率过高",
-      "alert_name": "交换机${resource_name} CPU 使用率过高",
+      "alert_name": "交换机${resource_name} CPU 使用率过高，当前 ${value}",
       "description": "监控 Telco Systems / BATM BiNOS 以太网交换机的 CPU 使用率（monCpuUtilization），当持续高于阈值时触发告警，提示可能存在控制平面过载、转发表震荡或异常流量，避免管理响应变慢或转发受影响。",
       "metric_name": "device_cpu_usage",
       "algorithm": "last_over_time",

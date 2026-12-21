@@ -41,6 +41,8 @@ export interface SemanticColorTokens {
   metaCountSoft: string;
   metaCountAlt: string;
   metaCountAltSoft: string;
+  categoryVirtual: string;
+  categoryVirtualSoft: string;
   navigationButtonText: string;
   navigationButtonActiveText: string;
   navigationButtonBackground: string;

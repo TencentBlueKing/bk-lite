@@ -1,5 +1,6 @@
 """统一 OpenAPI 网关：节点只读目录双租户契约。"""
 
+import json
 import uuid
 from datetime import timedelta
 from types import SimpleNamespace
@@ -20,6 +21,7 @@ from apps.node_mgmt.services.installer import InstallerService
 from apps.node_mgmt.services.node import NodeService
 from apps.system_mgmt.models import Group, Menu, Role
 from apps.system_mgmt.models import User as SystemUser
+from apps.system_mgmt.models.operation_log import OperationLog
 
 pytestmark = [pytest.mark.integration, pytest.mark.django_db]
 
@@ -38,6 +40,22 @@ BIND_URL = "/openapi/v1/node/configurations/bind"
 
 def _auth(token):
     return {"HTTP_AUTHORIZATION": f"Bearer {token}"}
+
+
+def _operation_logs():
+    return list(OperationLog.objects.order_by("id"))
+
+
+def _assert_one_log(summary):
+    logs = _operation_logs()
+    assert len(logs) == 1
+    log = logs[0]
+    assert log.app == "node"
+    assert log.action_type == "execute"
+    assert log.summary == summary
+    assert log.outcome == "success"
+    assert log.detail["entry"] == "openapi"
+    return log
 
 
 def _grant(system_user):
@@ -278,6 +296,7 @@ def test_api_tenant_cannot_install_controller_on_other_org_node(tenants, monkeyp
     assert response.json()["message"] == "节点不存在"
     assert called["value"] is False
     assert "secret-pass" not in response.content.decode()
+    assert _operation_logs() == []
 
 
 def test_api_tenant_can_install_controller_for_own_node(tenants, monkeypatch):
@@ -313,6 +332,9 @@ def test_api_tenant_can_install_controller_for_own_node(tenants, monkeypatch):
     assert response.status_code == 200, response.json()
     assert response.json()["data"] == {"task_id": 41}
     assert "secret-pass" not in response.content.decode()
+    log = _assert_one_log("远程安装控制器")
+    assert "secret-pass" not in log.summary
+    assert "secret-pass" not in json.dumps(log.detail)
 
 
 def test_install_command_forged_team_is_rejected(tenants):
@@ -333,6 +355,7 @@ def test_install_command_forged_team_is_rejected(tenants):
 
     assert response.status_code == 400
     assert response.json()["code"] == "SCHEMA_INVALID"
+    assert _operation_logs() == []
 
 
 def test_api_tenant_cannot_read_other_org_install_task(tenants):
@@ -372,6 +395,7 @@ def test_api_tenant_can_install_collector_on_own_node(tenants, monkeypatch):
 
     assert response.status_code == 200, response.json()
     assert response.json()["data"]["task_id"] == 7
+    _assert_one_log("安装采集器")
 
 
 @pytest.mark.parametrize("operation", ["start", "stop", "restart", "start_component", "stop_component"])
@@ -395,6 +419,7 @@ def test_api_tenant_cannot_operate_other_org_collector(tenants, monkeypatch, ope
     assert response.status_code == 400
     assert response.json()["message"] == "节点不存在"
     assert called["value"] is False
+    assert _operation_logs() == []
 
 
 def test_api_tenant_process_stop_does_not_hold_and_component_stop_does(tenants, monkeypatch):
@@ -432,6 +457,10 @@ def test_api_tenant_process_stop_does_not_hold_and_component_stop_does(tenants, 
     stop_task = CollectorActionTask.objects.get(id=stopped.json()["data"]["task_id"])
     assert stop_task.action == "stop_component"
     assert CollectorDispatchHold.objects.filter(node=node, collector=collector).exists()
+    logs = _operation_logs()
+    assert [log.summary for log in logs] == ["操作采集器", "操作采集器"]
+    assert [log.detail["operation"] for log in logs] == ["stop", "stop_component"]
+    assert all(log.app == "node" and log.action_type == "execute" and log.outcome == "success" for log in logs)
 
 
 def test_api_tenant_can_uninstall_collector_on_own_node(tenants, monkeypatch):
@@ -456,6 +485,7 @@ def test_api_tenant_can_uninstall_collector_on_own_node(tenants, monkeypatch):
     assert task.type == "uninstall"
     assert task.collector_id == "telegraf-linux"
     assert CollectorTaskNode.objects.filter(task=task, node=node).exists()
+    _assert_one_log("卸载采集器")
 
 
 def test_api_tenant_cannot_uninstall_collector_on_other_org_node(tenants):
@@ -471,6 +501,7 @@ def test_api_tenant_cannot_uninstall_collector_on_other_org_node(tenants):
     assert response.status_code == 400
     assert response.json()["message"] == "节点不存在"
     assert not CollectorTask.objects.filter(type="uninstall").exists()
+    assert _operation_logs() == []
 
 
 def test_api_tenant_can_bind_configuration_on_own_node(tenants, monkeypatch):
@@ -492,3 +523,34 @@ def test_api_tenant_can_bind_configuration_on_own_node(tenants, monkeypatch):
 
     assert response.status_code == 200, response.json()
     assert seen["node_ids"] == [node.id]
+    log = _assert_one_log("绑定采集配置")
+    assert log.detail["collector_configuration_id"] == "cfg-1"
+
+
+def test_install_command_logs_action_without_command_body(tenants, monkeypatch):
+    region = _region()
+    node = _node(region, name="own", organization=tenants.a.team.id)
+    sentinel = "gateway-install-command-sentinel-9f3a"
+    monkeypatch.setattr(InstallerService, "get_install_command", staticmethod(lambda *args, **kwargs: sentinel))
+
+    response = APIClient().post(
+        COMMAND_URL,
+        {
+            "ip": node.ip,
+            "node_id": node.id,
+            "os": "linux",
+            "cpu_architecture": "x86_64",
+            "package_id": 1,
+            "cloud_region_id": region.id,
+            "node_name": node.name,
+        },
+        format="json",
+        **_auth(tenants.a.token),
+    )
+
+    assert response.status_code == 200, response.content
+    assert sentinel in response.content.decode()
+    log = _assert_one_log("生成控制器安装命令")
+    assert sentinel not in log.summary
+    assert sentinel not in json.dumps(log.detail)
+    assert "command" not in log.detail
