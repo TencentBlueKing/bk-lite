@@ -136,6 +136,64 @@ def _translate_ere_class(text: str, start: int) -> tuple[str, int]:
     return "[" + ("^" if negate else "") + body + "]", index + 1
 
 
+def _consume_ere_flags(text: str) -> tuple[str, bool, bool, bool]:
+    nocase = False
+    dotall = False
+    multiline = False
+    flags = _LEADING_FLAGS_RE.match(text)
+    while flags:
+        for flag in flags.group(1):
+            if flag == "i":
+                nocase = True
+            elif flag == "s":
+                dotall = True
+            elif flag == "m":
+                multiline = True
+            elif flag not in "au":
+                raise _unsupported(f"(?{flags.group(1)})")
+        text = text[flags.end() :]
+        flags = _LEADING_FLAGS_RE.match(text)
+    return text, nocase, dotall, multiline
+
+
+def _translate_ere_escape(escape: str) -> str:
+    if escape == "A":
+        return "^"
+    if escape == "Z":
+        return "$"
+    if escape in _ERE_OUTER_ESCAPES:
+        return _ERE_OUTER_ESCAPES[escape]
+    if escape == "{":
+        return "[{]"
+    if escape in _LITERAL_ESCAPES:
+        return _LITERAL_ESCAPES[escape]
+    if escape in _ERE_SPECIAL:
+        return "\\" + escape
+    if escape.isalnum():
+        raise _unsupported(f"\\{escape}")
+    return escape
+
+
+def _translate_ere_group(text: str, index: int) -> tuple[str, int]:
+    if text.startswith("(?:", index):
+        return "(", index + 3
+    if text.startswith("(?P<", index):
+        return "(", text.index(">", index) + 1
+    if text.startswith("(?", index):
+        raise _unsupported(text[index : index + 4])
+    return "(", index + 1
+
+
+def _translate_ere_brace(text: str, index: int) -> tuple[str, int, bool]:
+    quantifier = _QUANTIFIER_RE.match(text, index)
+    if quantifier and (quantifier.group(1) or quantifier.group(3)):
+        low = quantifier.group(1) or "0"
+        if quantifier.group(2) is None:
+            return f"{{{low}}}", quantifier.end(), True
+        return f"{{{low},{quantifier.group(3) or ''}}}", quantifier.end(), True
+    return "[{]", index + 1, False
+
+
 def python_regex_to_ere(pattern: str) -> tuple[str, bool]:
     """把 Python 正则翻译成 bash ``=~`` 使用的 POSIX 扩展正则，返回 (ERE, 是否忽略大小写)。
 
@@ -143,71 +201,47 @@ def python_regex_to_ere(pattern: str) -> tuple[str, bool]:
     字面左花括号输出为 ``[{]``：结果会进 Ansible raw 命令，不能拼出 Jinja 的起始标记。
     """
     compile_process_pattern(pattern)
-    text = str(pattern).strip()
-    nocase = False
-    flags = _LEADING_FLAGS_RE.match(text)
-    while flags:
-        for flag in flags.group(1):
-            if flag == "i":
-                nocase = True
-            elif flag not in "smau":
-                raise _unsupported(f"(?{flags.group(1)})")
-        text = text[flags.end() :]
-        flags = _LEADING_FLAGS_RE.match(text)
+    text, nocase, dotall, multiline = _consume_ere_flags(str(pattern).strip())
 
     out: list[str] = []
     index = 0
     while index < len(text):
         char = text[index]
         if char == "\\":
-            escape = text[index + 1 : index + 2]
+            out.append(_translate_ere_escape(text[index + 1 : index + 2]))
             index += 2
-            if escape in _ERE_OUTER_ESCAPES:
-                out.append(_ERE_OUTER_ESCAPES[escape])
-            elif escape == "{":
-                out.append("[{]")
-            elif escape in _LITERAL_ESCAPES:
-                out.append(_LITERAL_ESCAPES[escape])
-            elif escape in _ERE_SPECIAL:
-                out.append("\\" + escape)
-            elif escape.isalnum():
-                raise _unsupported(f"\\{escape}")
-            else:
-                out.append(escape)
             continue
         if char == "[":
             translated, index = _translate_ere_class(text, index)
             out.append(translated)
             continue
         if char == "(":
-            if text.startswith("(?:", index):
-                out.append("(")
-                index += 3
-            elif text.startswith("(?P<", index):
-                out.append("(")
-                index = text.index(">", index) + 1
-            elif text.startswith("(?", index):
-                raise _unsupported(text[index : index + 4])
-            else:
-                out.append("(")
-                index += 1
+            translated, index = _translate_ere_group(text, index)
+            out.append(translated)
             continue
         if char == "{":
-            quantifier = _QUANTIFIER_RE.match(text, index)
-            if quantifier and (quantifier.group(1) or quantifier.group(3)):
-                low = quantifier.group(1) or "0"
-                if quantifier.group(2) is None:
-                    out.append(f"{{{low}}}")
-                else:
-                    out.append(f"{{{low},{quantifier.group(3) or ''}}}")
-                index = quantifier.end()
-            else:
-                out.append("[{]")
-                index += 1
+            translated, index, quantified = _translate_ere_brace(text, index)
+            out.append(translated)
+            if not quantified:
                 continue
         elif char in "*+?":
             out.append(char)
             index += 1
+        elif char == ".":
+            # bash 的 . 会匹配换行；Python 默认不匹配，只有 (?s) 才匹配。
+            # 字符类里必须放真正的换行，bash 正则不把 \n 当成换行。
+            out.append("." if dotall else "[^\n]")
+            index += 1
+            continue
+        elif char == "^":
+            out.append("(^|\n)" if multiline else "^")
+            index += 1
+            continue
+        elif char == "$":
+            # Python 的 $ 在非多行时也能匹配末尾换行之前；(?m) 时还能匹配任意换行之前。
+            out.append("($|\n)" if multiline else "($|\n$)")
+            index += 1
+            continue
         else:
             out.append(char)
             index += 1
