@@ -52,6 +52,12 @@ def log_target_updated(request, target_name: str):
     log_operation(request, "update", _APP, f"更新目标: {target_name}")
 
 
+def log_targets_imported(request, created_count: int, updated_count: int):
+    """记录一次目标导入的新增和更新条数，不写入行内容。"""
+    action = "create" if created_count and not updated_count else "update"
+    log_operation(request, action, _APP, f"导入目标: 新增{created_count}条，更新{updated_count}条")
+
+
 def log_target_deleted(request, target_name: str):
     """删除补丁管理目标。"""
     log_operation(request, "delete", _APP, f"删除目标: {target_name}")
