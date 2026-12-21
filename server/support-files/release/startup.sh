@@ -10,6 +10,14 @@ INSTALL_APPS=$(echo "$INSTALL_APPS" | tr -d ' ')
 # 默认 false，单容器一键部署的行为保持不变。
 BK_SKIP_INIT=${BK_SKIP_INIT:-false}
 
+if python3 -c "import numpy"; then
+    :
+else
+    numpy_status=$?
+    echo "NumPy 导入失败，停止启动；请检查 CPU 指令集是否满足当前 NumPy 构建基线" >&2
+    exit "$numpy_status"
+fi
+
 if [ "$BK_SKIP_INIT" = "true" ]; then
     echo "BK_SKIP_INIT=true：跳过 migrate / createcachetable / batch_init；"
     echo "请确认已由独立 init 容器完成数据库迁移与批量初始化。"

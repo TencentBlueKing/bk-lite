@@ -52,7 +52,7 @@ def _supervisor_conf_dir(tmp_path):
     return supervisor_conf_dir
 
 
-def _run_startup(tmp_path, migrate_returncode, install_apps="opspilot", strict_mode=False):
+def _run_startup(tmp_path, migrate_returncode, install_apps="opspilot", strict_mode=False, numpy_returncode=0):
     fake_bin = tmp_path / "bin"
     fake_bin.mkdir(parents=True, exist_ok=True)
     command_log = tmp_path / "commands.log"
@@ -62,6 +62,12 @@ def _run_startup(tmp_path, migrate_returncode, install_apps="opspilot", strict_m
     python_stub.write_text(
         """#!/bin/bash
 printf 'python3:%s\\n' "$*" >> "$COMMAND_LOG"
+if [ "$*" = "-c import numpy" ]; then
+    if [ "$NUMPY_RETURNCODE" -ne 0 ]; then
+        echo "RuntimeError: NumPy was built with baseline optimizations (X86_V2)" >&2
+    fi
+    exit "$NUMPY_RETURNCODE"
+fi
 if [ "$*" = "manage.py migrate" ]; then
     if [ "$MIGRATE_RETURNCODE" -ne 0 ]; then
         echo "migration failed: schema conflict" >&2
@@ -88,6 +94,7 @@ exit 0
             "COMMAND_LOG": _bash_path(command_log),
             "INSTALL_APPS": install_apps,
             "MIGRATE_RETURNCODE": str(migrate_returncode),
+            "NUMPY_RETURNCODE": str(numpy_returncode),
             "SUPERVISOR_CONF_DIR": _bash_path(supervisor_conf_dir),
             "PATH": f"{_bash_path(fake_bin)}:{env['PATH']}",
         }
@@ -118,7 +125,17 @@ def test_release_startup_stops_when_migration_fails(tmp_path):
     assert result.returncode == 42
     assert "migration failed: schema conflict" in result.stderr
     assert "数据库迁移失败，停止启动" in result.stderr
-    assert commands == ["python3:manage.py migrate"]
+    assert commands == ["python3:-c import numpy", "python3:manage.py migrate"]
+
+
+def test_release_startup_stops_when_numpy_import_fails(tmp_path):
+    result, commands = _run_startup(tmp_path, migrate_returncode=0, numpy_returncode=1, strict_mode=True)
+
+    assert result.returncode == 1
+    assert "NumPy was built with baseline optimizations (X86_V2)" in result.stderr
+    assert "NumPy 导入失败，停止启动" in result.stderr
+    assert "数据库迁移失败，停止启动" not in result.stderr
+    assert commands == ["python3:-c import numpy"]
 
 
 def test_release_startup_keeps_existing_success_path(tmp_path):
@@ -126,10 +143,11 @@ def test_release_startup_keeps_existing_success_path(tmp_path):
 
     assert result.returncode == 0
     assert commands == [
+        "python3:-c import numpy",
         "python3:manage.py migrate",
         "python3:manage.py createcachetable django_cache",
-        "python3:manage.py collectstatic --noinput",
         "python3:manage.py batch_init --apps=opspilot",
+        "python3:manage.py collectstatic --noinput",
         f"python3:-m apps.core.celery_runtime.launcher --supervisor {tmp_path / 'supervisor/celery.conf'}",
         "python3:-m apps.core.celery_runtime.launcher --check",
         "supervisord:-n",
@@ -169,10 +187,21 @@ def test_release_startup_does_not_continue_after_existing_state_migration_confli
 
     assert succeeded.returncode == 0
     assert failed.returncode == 42
-    assert all_commands == [*existing_commands, "python3:manage.py migrate"]
+    assert all_commands == [*existing_commands, "python3:-c import numpy", "python3:manage.py migrate"]
 
 
 RELEASE_DIR = REPOSITORY_ROOT / "server/support-files/release"
+
+
+def test_release_image_rebuilds_numpy_without_x86_v2_baseline():
+    dockerfile = (RELEASE_DIR / "Dockerfile").read_text(encoding="utf-8")
+    rebuild = (RELEASE_DIR / "rebuild_numpy.sh").read_text(encoding="utf-8")
+
+    assert "rebuild_numpy.sh" in dockerfile
+    assert "--no-binary=numpy" in rebuild
+    assert "-Dcpu-baseline=none" in rebuild
+    assert "__cpu_baseline__" in rebuild
+    assert "X86_V2" in rebuild
 
 
 def test_opspilot_celery_worker_is_packaged_without_default_worker_exclude():
