@@ -62,6 +62,7 @@ import {
   TreeNode,
   CollectTaskMessage,
   ModelItem,
+  TaskDetailData,
   TaskStatusMap,
 } from '@/app/cmdb/types/autoDiscovery';
 import { useAssetManageStore } from '@/app/cmdb/store';
@@ -70,6 +71,7 @@ import { useScreenAwareRouter } from '@/console-layout';
 import { createCollectionListRequest } from './collectionListRequest';
 import { formatCollectReportTime } from './formatCollectReportTime';
 import { resolveTaskDetailUrlEffect } from './taskDetailUrl';
+import { applySyncedTaskDetail, waitForCollectSync } from './collectSyncWait';
 
 type ExtendedColumnItem = ColumnType<CollectTask> & {
   key: string;
@@ -157,6 +159,8 @@ const ProfessionalCollection: React.FC = () => {
   const [categoryLoading, setCategoryLoading] = useState(false);
   const [tableLoading, setTableLoading] = useState(false);
   const [executingTaskIds, setExecutingTaskIds] = useState<number[]>([]);
+  const [detailSyncingTaskId, setDetailSyncingTaskId] = useState<number | null>(null);
+  const [detailReloadToken, setDetailReloadToken] = useState(0);
   const [togglingTaskIds, setTogglingTaskIds] = useState<number[]>([]);
   const [docDrawerVisible, setDocDrawerVisible] = useState(false);
   const [taskDocDrawerVisible, setTaskDocDrawerVisible] = useState(false);
@@ -168,6 +172,13 @@ const ProfessionalCollection: React.FC = () => {
   const statusTimerRef = useRef<NodeJS.Timeout | null>(null);
   const isClosingTaskDetailRef = useRef(false);
   const urlTaskIdRef = useRef<string | null>(null);
+  const detailVisibleRef = useRef(false);
+  const currentTaskRef = useRef<CollectTask | null>(null);
+  const detailSyncingTaskIdRef = useRef<number | null>(null);
+  const syncWaitTokenRef = useRef(0);
+  const pendingReloadTokenRef = useRef(0);
+  detailVisibleRef.current = detailVisible;
+  currentTaskRef.current = currentTask;
   const stateRef = useRef({
     searchText: '',
     pagination: {
@@ -748,8 +759,15 @@ const ProfessionalCollection: React.FC = () => {
         message.warning(t('Collection.taskDisabled'));
         return;
       }
-      if (executingTaskIds.includes(record.id)) {
+      if (executingTaskIds.includes(record.id) || detailSyncingTaskIdRef.current === record.id) {
         return;
+      }
+      const watchDetail = detailVisibleRef.current && currentTaskRef.current?.id === record.id;
+      const waitToken = watchDetail ? (syncWaitTokenRef.current += 1) : syncWaitTokenRef.current;
+      let reloadRequested = false;
+      if (watchDetail) {
+        detailSyncingTaskIdRef.current = record.id;
+        setDetailSyncingTaskId(record.id);
       }
       try {
         setExecutingTaskIds((prev) => [...prev, record.id]);
@@ -762,10 +780,44 @@ const ProfessionalCollection: React.FC = () => {
           )
         );
         fetchData();
+        if (!watchDetail) {
+          return;
+        }
+        const settled = await waitForCollectSync({
+          baselineExecTime: record.exec_time,
+          shouldContinue: () => syncWaitTokenRef.current === waitToken && detailVisibleRef.current,
+          loadStatus: async () => {
+            const detail = (await collectApi.getCollectDetail(String(record.id))) as CollectTask;
+            return {
+              exec_status: detail.exec_status,
+              exec_time: detail.exec_time,
+            };
+          },
+        });
+        if (
+          !settled
+          || syncWaitTokenRef.current !== waitToken
+          || !detailVisibleRef.current
+          || currentTaskRef.current?.id !== record.id
+        ) {
+          return;
+        }
+        setCurrentTask((prev) => (
+          prev && prev.id === record.id
+            ? { ...prev, exec_status: settled.exec_status, exec_time: settled.exec_time }
+            : prev
+        ));
+        pendingReloadTokenRef.current += 1;
+        setDetailReloadToken(pendingReloadTokenRef.current);
+        reloadRequested = true;
       } catch (error) {
         console.error('Failed to execute task:', error);
       } finally {
         setExecutingTaskIds((prev) => prev.filter((id) => id !== record.id));
+        if (!reloadRequested && detailSyncingTaskIdRef.current === record.id) {
+          detailSyncingTaskIdRef.current = null;
+          setDetailSyncingTaskId(null);
+        }
       }
     },
     [collectApi, executingTaskIds, fetchData, t]
@@ -1310,8 +1362,31 @@ const ProfessionalCollection: React.FC = () => {
     void openTaskDetailById(String(record.id));
   };
 
+  const handleDetailLoaded = useCallback((detail: TaskDetailData) => {
+    setCurrentTask((prev) => {
+      if (!prev) {
+        return prev;
+      }
+      return { ...prev, message: applySyncedTaskDetail(prev.message, detail) };
+    });
+  }, []);
+
+  const handleSyncReloadSettled = useCallback((reloadToken: number) => {
+    if (reloadToken !== pendingReloadTokenRef.current) {
+      return;
+    }
+    detailSyncingTaskIdRef.current = null;
+    setDetailSyncingTaskId(null);
+    fetchData(false);
+  }, [fetchData]);
+
   const handleCloseDetailDrawer = () => {
     isClosingTaskDetailRef.current = true;
+    syncWaitTokenRef.current += 1;
+    detailVisibleRef.current = false;
+    currentTaskRef.current = null;
+    detailSyncingTaskIdRef.current = null;
+    setDetailSyncingTaskId(null);
     setDetailVisible(false);
     setCurrentTask(null);
     if (searchParams.get('taskId')) {
@@ -1841,6 +1916,7 @@ const ProfessionalCollection: React.FC = () => {
               {!['k8s', 'k8s_cluster', 'config_file', 'network_config_file', 'pc'].includes(currentTask.model_id) && (
                 <Button
                   type="primary"
+                  loading={detailSyncingTaskId === currentTask.id}
                   onClick={() => handleExecuteNow(currentTask)}
                 >
                   {t('Collection.table.sync')}
@@ -1861,6 +1937,10 @@ const ProfessionalCollection: React.FC = () => {
           <TaskDetail
             task={currentTask}
             modelId={selectedCategoryRef.current.categoryId}
+            syncing={detailSyncingTaskId === currentTask.id}
+            reloadToken={detailReloadToken}
+            onDetailLoaded={handleDetailLoaded}
+            onSyncReloadSettled={handleSyncReloadSettled}
             onClose={handleCloseDetailDrawer}
             onSuccess={fetchData}
           />
