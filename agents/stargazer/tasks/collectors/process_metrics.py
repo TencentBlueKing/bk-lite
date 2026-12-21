@@ -1,0 +1,203 @@
+"""远程进程采集的匹配、载荷和 Prometheus 输出。
+
+匹配规则与本机 Telegraf procstat 一致：按进程名或命令行做正则。
+未命中时匹配数为 0，查找失败单独标记。端口探测在目标机上执行，
+默认地址 127.0.0.1 表示目标机回环，而不是采集端。
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import re
+import time
+from typing import Any, Iterable, Mapping
+
+DEFAULT_PROBE_ADDRESS = "127.0.0.1"
+_PROBE_ADDRESS_RE = re.compile(
+    r"^(?:" r"(?:(?:25[0-5]|2[0-4]\d|1\d{2}|[1-9]\d?|0)\.){3}(?:25[0-5]|2[0-4]\d|1\d{2}|[1-9]\d?|0)" r"|" r"\[?(?:[0-9a-fA-F:]+)\]?" r")$"
+)
+
+
+def escape_prometheus_label_value(value: Any) -> str:
+    return str(value).replace("\\", "\\\\").replace("\n", "\\n").replace('"', '\\"')
+
+
+def format_prometheus_labels(**labels: Any) -> str:
+    return ",".join(f'{key}="{escape_prometheus_label_value(value)}"' for key, value in labels.items() if value is not None)
+
+
+def normalize_probe_address(value: Any) -> str:
+    text = str(value or "").strip()
+    if text.startswith("[") and text.endswith("]"):
+        text = text[1:-1].strip()
+    if not text:
+        return DEFAULT_PROBE_ADDRESS
+    if text in {"0.0.0.0", "::", "[::]"}:
+        raise ValueError("probe_address must be 127.0.0.1 or the address the process binds")
+    if _PROBE_ADDRESS_RE.fullmatch(text) is None and _PROBE_ADDRESS_RE.fullmatch(f"[{text}]") is None:
+        raise ValueError("probe_address is not a valid IP address")
+    return text
+
+
+def parse_ports(value: Any) -> list[str]:
+    if value in (None, ""):
+        return []
+    if isinstance(value, (list, tuple)):
+        items = value
+    else:
+        items = str(value).split(",")
+    ports = []
+    for item in items:
+        text = str(item).strip()
+        if not text:
+            continue
+        if not text.isdigit() or not (1 <= int(text) <= 65535):
+            raise ValueError(f"invalid process probe port: {text}")
+        if text not in ports:
+            ports.append(text)
+    return ports
+
+
+def compile_process_pattern(pattern: Any) -> re.Pattern[str]:
+    expr = str(pattern or "").strip()
+    if not expr:
+        raise ValueError("process match pattern is required")
+    try:
+        return re.compile(expr)
+    except re.error as error:
+        raise ValueError(f"invalid process match pattern: {error}") from error
+
+
+def process_matches(pattern: re.Pattern[str], name: Any, command_line: Any) -> bool:
+    for candidate in (name, command_line):
+        text = str(candidate or "")
+        if text and pattern.search(text):
+            return True
+    return False
+
+
+def build_process_payload(
+    *,
+    pattern: Any,
+    process_name: Any,
+    ports: Any = None,
+    probe_address: Any = None,
+) -> dict[str, Any]:
+    process_name_text = str(process_name or "").strip()
+    if not process_name_text:
+        raise ValueError("process_name is required")
+    compiled = compile_process_pattern(pattern)
+    return {
+        "pattern": compiled.pattern,
+        "process_name": process_name_text,
+        "ports": parse_ports(ports),
+        "probe_address": normalize_probe_address(probe_address),
+    }
+
+
+def encode_process_payload(payload: Mapping[str, Any]) -> str:
+    raw = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    return base64.b64encode(raw).decode("ascii")
+
+
+def decode_remote_json(stdout: str) -> dict[str, Any]:
+    text = str(stdout or "").strip()
+    if not text:
+        raise RuntimeError("process collection returned empty stdout")
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError:
+        start = text.find("{")
+        end = text.rfind("}")
+        if start < 0 or end <= start:
+            raise RuntimeError("process collection returned non-JSON stdout")
+        data = json.loads(text[start : end + 1])
+    if not isinstance(data, dict):
+        raise RuntimeError("process collection returned invalid JSON object")
+    return data
+
+
+def _metric_line(name: str, labels: Mapping[str, Any], value: Any, timestamp_ms: int) -> str:
+    return f"{name}{{{format_prometheus_labels(**labels)}}} {value} {timestamp_ms}"
+
+
+def process_result_to_prometheus(
+    result: Mapping[str, Any],
+    *,
+    tags: Mapping[str, Any],
+    process_name: str,
+    pattern: str,
+    timestamp_ms: int | None = None,
+) -> str:
+    timestamp = int(timestamp_ms if timestamp_ms is not None else time.time() * 1000)
+    base_labels = {
+        "instance_id": tags.get("instance_id") or "",
+        "instance_type": tags.get("instance_type") or "process",
+        "collect_type": tags.get("collect_type") or "http",
+        "config_type": tags.get("config_type") or "process",
+        "process_name": process_name,
+        "pattern": pattern,
+    }
+    lines: list[str] = []
+    lookup_ok = bool(result.get("lookup_ok", True))
+    if not lookup_ok:
+        error_labels = {**base_labels, "result": "lookup_error"}
+        lines.append(_metric_line("procstat_lookup_result_code", error_labels, 1, timestamp))
+        return "\n".join(lines) + "\n"
+
+    matched_count = int(result.get("matched_count") or 0)
+    success_labels = {**base_labels, "result": "success"}
+    lines.append(_metric_line("procstat_lookup_pid_count", success_labels, matched_count, timestamp))
+    if matched_count > 0:
+        lines.append(_metric_line("procstat_cpu_usage", base_labels, float(result.get("cpu_usage") or 0), timestamp))
+        lines.append(_metric_line("procstat_memory_usage", base_labels, float(result.get("memory_usage") or 0), timestamp))
+        lines.append(_metric_line("procstat_memory_rss", base_labels, int(result.get("memory_rss") or 0), timestamp))
+        lines.append(_metric_line("procstat_num_threads", base_labels, int(result.get("num_threads") or 0), timestamp))
+        if result.get("num_fds") is not None:
+            lines.append(_metric_line("procstat_num_fds", base_labels, int(result.get("num_fds") or 0), timestamp))
+
+    for item in result.get("ports") or []:
+        if not isinstance(item, Mapping):
+            continue
+        port = str(item.get("port") or "").strip()
+        if not port:
+            continue
+        port_labels = {
+            **{key: value for key, value in base_labels.items() if key != "pattern"},
+            "config_type": "net_response",
+            "port": port,
+        }
+        result_code = int(item.get("result_code") if item.get("result_code") is not None else 2)
+        lines.append(_metric_line("net_response_result_code", port_labels, result_code, timestamp))
+    return "\n".join(lines) + "\n"
+
+
+def aggregate_matched_processes(rows: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
+    matched = list(rows)
+    cpu_usage = 0.0
+    memory_usage = 0.0
+    memory_rss = 0
+    num_threads = 0
+    num_fds = 0
+    fd_seen = False
+    for row in matched:
+        cpu_usage += float(row.get("cpu_usage") or 0)
+        memory_usage += float(row.get("memory_usage") or 0)
+        memory_rss += int(row.get("memory_rss") or 0)
+        num_threads += int(row.get("num_threads") or 0)
+        if row.get("num_fds") is not None:
+            fd_seen = True
+            num_fds += int(row.get("num_fds") or 0)
+    result = {
+        "lookup_ok": True,
+        "matched_count": len(matched),
+        "cpu_usage": round(cpu_usage, 4),
+        "memory_usage": round(memory_usage, 4),
+        "memory_rss": memory_rss,
+        "num_threads": num_threads,
+        "ports": [],
+    }
+    if fd_seen:
+        result["num_fds"] = num_fds
+    return result

@@ -6204,11 +6204,11 @@
       "template": "sum without (db) (rate(postgresql_temp_bytes{__$labels__}[__$window__]))"
     },
     {
-      "id": "dashboard:v1:c63a0dbc",
+      "id": "dashboard:v1:b0b350dc",
       "object_names": [
         "Process"
       ],
-      "template": "count({instance_type='process', collect_type='host', __$labels__}) by (instance_id, process_name)"
+      "template": "count({instance_type='process', collect_type=~'host|http', __$labels__}) by (instance_id, process_name)"
     },
     {
       "id": "dashboard:v1:c6a51d16",

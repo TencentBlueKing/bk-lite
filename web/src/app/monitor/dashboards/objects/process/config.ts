@@ -29,7 +29,7 @@ export const PROCESS_DASHBOARD_CONFIG: SimpleDashboardConfig = {
   objectFallbackName: '进程',
   instanceType: 'process',
   collectionStatusQuery:
-    "count({instance_type='process', collect_type='host', __$labels__}) by (instance_id, process_name)",
+    "count({instance_type='process', collect_type=~'host|http', __$labels__}) by (instance_id, process_name)",
   metaItems: ['OS', 'process'],
   metrics: [
     {

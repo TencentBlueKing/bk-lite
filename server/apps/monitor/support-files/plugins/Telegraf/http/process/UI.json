@@ -1,0 +1,473 @@
+{
+  "object_name": "Process",
+  "instance_type": "process",
+  "collect_type": "http",
+  "config_type": [
+    "process"
+  ],
+  "collector": "Telegraf",
+  "config_type_field": "metric_type",
+  "instance_id": "{{cloud_region}}_os_{{host}}",
+  "node_selector": {
+    "is_container": true
+  },
+  "form_fields": [
+    {
+      "name": "metric_type",
+      "label": "指标类型",
+      "type": "checkbox_group",
+      "required": true,
+      "editable": false,
+      "default_value": [
+        "procstat"
+      ],
+      "options": [
+        {
+          "label": "Process",
+          "value": "procstat",
+          "description": "通过 Telegraf procstat 按进程名/命令行匹配采集 CPU 与内存",
+          "label_en": "Process"
+        },
+        {
+          "label": "Port",
+          "value": "net_response",
+          "description": "启用端口存活探测：勾选后表格出现端口列和探测地址列，仅对填写了端口的进程做 TCP 探测。",
+          "description_en": "Enable TCP port liveness checks. When selected, the Ports and Probe Address columns appear; only rows with ports configured are probed.",
+          "label_en": "Port"
+        }
+      ],
+      "widget_props": {},
+      "transform_on_edit": {
+        "origin_path": "child.content.config.tags.config_type",
+        "to_form": {
+          "array": true
+        }
+      },
+      "label_en": "Metric Type"
+    },
+    {
+      "name": "host",
+      "label": "目标主机IP",
+      "type": "input",
+      "required": true,
+      "visible_in": "edit",
+      "editable": false,
+      "description": "目标主机的IP地址",
+      "widget_props": {
+        "placeholder": "10.0.0.1"
+      },
+      "transform_on_edit": {
+        "origin_path": "child.content.config.http_headers.host"
+      },
+      "label_en": "Target Host IP"
+    },
+    {
+      "name": "os_type",
+      "label": "操作系统",
+      "type": "select",
+      "required": true,
+      "default_value": "linux",
+      "description": "目标主机操作系统类型",
+      "widget_props": {
+        "options": [
+          {
+            "label": "Linux",
+            "value": "linux",
+            "label_en": "Linux"
+          },
+          {
+            "label": "Windows",
+            "value": "windows",
+            "label_en": "Windows"
+          }
+        ]
+      },
+      "transform_on_edit": {
+        "origin_path": "child.content.config.http_headers.os_type"
+      },
+      "label_en": "Operating System"
+    },
+    {
+      "name": "username",
+      "label": "用户名",
+      "type": "input",
+      "required": true,
+      "editable": false,
+      "description": "SSH/WinRM 登录用户名",
+      "widget_props": {
+        "placeholder": "root / Administrator"
+      },
+      "transform_on_edit": {
+        "origin_path": "child.content.config.http_headers.username"
+      },
+      "label_en": "Username"
+    },
+    {
+      "name": "auth_type",
+      "label": "Linux认证方式",
+      "type": "select",
+      "required": false,
+      "default_value": "password",
+      "description": "Linux SSH 认证方式。Windows 始终使用 WinRM 密码认证。",
+      "widget_props": {
+        "options": [
+          {
+            "label": "密码",
+            "value": "password",
+            "label_en": "Password"
+          },
+          {
+            "label": "SSH密钥",
+            "value": "private_key",
+            "label_en": "SSH Key"
+          }
+        ]
+      },
+      "dependency": {
+        "field": "os_type",
+        "value": "linux"
+      },
+      "transform_on_edit": {
+        "origin_path": "child.content.config.http_headers.auth_type"
+      },
+      "label_en": "Linux Authentication"
+    },
+    {
+      "name": "ENV_PASSWORD",
+      "label": "密码",
+      "type": "password",
+      "required": true,
+      "editable": false,
+      "encrypted": true,
+      "description": "SSH/WinRM 登录密码",
+      "widget_props": {
+        "placeholder": "密码",
+        "placeholder_en": "Password"
+      },
+      "transform_on_edit": {
+        "origin_path": "child.env_config.PASSWORD__{{config_id}}"
+      },
+      "label_en": "Password"
+    },
+    {
+      "name": "private_key_content",
+      "label": "SSH私钥",
+      "type": "password",
+      "required": false,
+      "editable": false,
+      "encrypted": true,
+      "description": "Linux SSH 私钥内容，仅认证方式为 SSH密钥 时使用",
+      "widget_props": {
+        "placeholder": "-----BEGIN OPENSSH PRIVATE KEY-----"
+      },
+      "dependency": {
+        "field": "auth_type",
+        "value": "private_key"
+      },
+      "transform_on_edit": {
+        "origin_path": "child.env_config.PRIVATE_KEY_CONTENT__{{config_id}}"
+      },
+      "label_en": "SSH Private Key"
+    },
+    {
+      "name": "private_key_passphrase",
+      "label": "SSH私钥口令",
+      "type": "password",
+      "required": false,
+      "editable": false,
+      "encrypted": true,
+      "description": "Linux SSH 私钥口令，可为空",
+      "widget_props": {
+        "placeholder": "私钥口令"
+      },
+      "dependency": {
+        "field": "auth_type",
+        "value": "private_key"
+      },
+      "transform_on_edit": {
+        "origin_path": "child.env_config.PRIVATE_KEY_PASSPHRASE__{{config_id}}"
+      },
+      "label_en": "SSH Private Key Passphrase"
+    },
+    {
+      "name": "port",
+      "label": "端口",
+      "type": "input",
+      "required": false,
+      "default_value": "",
+      "description": "连接端口。Linux SSH 默认 22，Windows WinRM 默认 5986。",
+      "widget_props": {
+        "placeholder": "Linux: 22 / Windows: 5986"
+      },
+      "transform_on_edit": {
+        "origin_path": "child.content.config.http_headers.port"
+      },
+      "label_en": "Port"
+    },
+    {
+      "name": "winrm_scheme",
+      "label": "WinRM协议",
+      "type": "select",
+      "required": false,
+      "default_value": "https",
+      "description": "Windows WinRM 协议",
+      "widget_props": {
+        "options": [
+          {
+            "label": "HTTPS",
+            "value": "https",
+            "label_en": "HTTPS"
+          },
+          {
+            "label": "HTTP",
+            "value": "http",
+            "label_en": "HTTP"
+          }
+        ]
+      },
+      "dependency": {
+        "field": "os_type",
+        "value": "windows"
+      },
+      "transform_on_edit": {
+        "origin_path": "child.content.config.http_headers.winrm_scheme"
+      },
+      "label_en": "WinRM Protocol"
+    },
+    {
+      "name": "winrm_transport",
+      "label": "WinRM认证方式",
+      "type": "select",
+      "required": false,
+      "default_value": "ntlm",
+      "description": "推荐 NTLM。Basic 需要目标 Windows 开启 Basic 认证，默认通常未开启。",
+      "widget_props": {
+        "options": [
+          {
+            "label": "NTLM",
+            "value": "ntlm",
+            "label_en": "NTLM"
+          },
+          {
+            "label": "Basic",
+            "value": "basic",
+            "label_en": "Basic"
+          },
+          {
+            "label": "CredSSP",
+            "value": "credssp",
+            "label_en": "CredSSP"
+          }
+        ]
+      },
+      "dependency": {
+        "field": "os_type",
+        "value": "windows"
+      },
+      "transform_on_edit": {
+        "origin_path": "child.content.config.http_headers.winrm_transport"
+      },
+      "label_en": "WinRM Authentication"
+    },
+    {
+      "name": "winrm_cert_validation",
+      "label": "校验WinRM证书",
+      "type": "switch",
+      "required": false,
+      "default_value": false,
+      "description": "HTTPS WinRM 是否校验证书。自签证书场景建议关闭。",
+      "dependency": {
+        "field": "os_type",
+        "value": "windows"
+      },
+      "transform_on_edit": {
+        "origin_path": "child.content.config.http_headers.winrm_cert_validation"
+      },
+      "label_en": "Verify WinRM Certificate"
+    },
+    {
+      "name": "interval",
+      "label": "采集间隔",
+      "type": "inputNumber",
+      "required": true,
+      "default_value": 60,
+      "description": "监控数据的采集时间间隔（单位：秒）",
+      "widget_props": {
+        "min": 1,
+        "precision": 0,
+        "placeholder": "间隔",
+        "addonAfter": "s",
+        "placeholder_en": "Interval"
+      },
+      "transform_on_edit": {
+        "origin_path": "child.content.config.interval",
+        "to_form": {
+          "regex": "^(\\d+)s$"
+        },
+        "to_api": {
+          "suffix": "s"
+        }
+      },
+      "label_en": "Collection Interval",
+      "description_en": "Collection time interval (unit: seconds)"
+    }
+  ],
+  "table_columns": [
+    {
+      "name": "node_ids",
+      "label": "采集节点",
+      "type": "select",
+      "required": true,
+      "widget_props": {
+        "placeholder": "请选择采集节点",
+        "placeholder_en": "Please select collector node"
+      },
+      "change_handler": {
+        "type": "simple",
+        "source_fields": [
+          "host"
+        ],
+        "target_field": "host_label"
+      },
+      "enable_row_filter": false,
+      "label_en": "Collector Node"
+    },
+    {
+      "name": "host",
+      "label": "目标主机IP",
+      "type": "input",
+      "required": true,
+      "widget_props": {
+        "placeholder": "10.0.0.1",
+        "placeholder_en": "10.0.0.1"
+      },
+      "change_handler": {
+        "type": "combine",
+        "source_fields": [
+          "process_name",
+          "host"
+        ],
+        "separator": "-",
+        "target_field": "instance_name"
+      },
+      "label_en": "Target Host IP"
+    },
+    {
+      "name": "process_name",
+      "label": "进程名称",
+      "type": "input",
+      "required": true,
+      "description": "进程别名，写入指标维度 process_name；监控列表「进程名称」列与主机进程视图使用该字段。",
+      "description_en": "Process alias written to the process_name metric dimension; used by the Process Name list column and host process views.",
+      "guide_short": "这里填展示用的进程别名，不必与系统进程名完全一致；同主机下建议唯一。",
+      "guide_short_en": "Display alias for this process; it does not have to match the OS process name. Keep it unique on the same host.",
+      "widget_props": {
+        "placeholder": "nginx",
+        "placeholder_en": "nginx"
+      },
+      "change_handler": {
+        "type": "combine",
+        "source_fields": [
+          "process_name",
+          "host"
+        ],
+        "separator": "-",
+        "target_field": "instance_name"
+      },
+      "label_en": "Process Name"
+    },
+    {
+      "name": "pattern",
+      "label": "匹配规则",
+      "type": "input",
+      "required": true,
+      "description": "按进程名或命令行片段定位目标进程，规则与本机进程监控相同。",
+      "description_en": "Match target processes by name or command-line fragment, using the same rules as local process monitoring.",
+      "guide_short": "按进程名或命令行片段匹配，例如 nginx、java.*OrderService；匹配到的进程会汇总到上方的进程名称。",
+      "guide_short_en": "Match by process name or command-line fragment, e.g. nginx or java.*OrderService. Matched processes roll up under Process Name.",
+      "widget_props": {
+        "placeholder": "nginx",
+        "placeholder_en": "nginx"
+      },
+      "label_en": "Match Pattern"
+    },
+    {
+      "name": "ports",
+      "label": "端口",
+      "type": "input",
+      "required": false,
+      "description": "可选。逗号分隔的 TCP 端口列表；留空表示该进程不做端口存活探测。",
+      "description_en": "Optional comma-separated TCP ports. Leave empty to skip port liveness for this process.",
+      "dependency": {
+        "field": "metric_type",
+        "includes": "net_response"
+      },
+      "widget_props": {
+        "placeholder": "80,443",
+        "placeholder_en": "80,443"
+      },
+      "label_en": "Ports"
+    },
+    {
+      "name": "probe_address",
+      "label": "探测地址",
+      "type": "input",
+      "required": false,
+      "default_value": "127.0.0.1",
+      "description": "目标机 TCP 探活地址。默认 127.0.0.1，表示目标机本机回环，不是采集节点 IP。留空按 127.0.0.1 下发。",
+      "description_en": "TCP probe address on the target host. Defaults to 127.0.0.1, meaning loopback on the target rather than the collector node. An empty value is issued as 127.0.0.1.",
+      "guide_short": "目标机 TCP 探活地址。默认 127.0.0.1，表示目标机本机回环，不是采集节点 IP。留空按 127.0.0.1 下发。",
+      "guide_short_en": "TCP probe address on the target host. Defaults to 127.0.0.1, meaning loopback on the target rather than the collector node. An empty value is issued as 127.0.0.1.",
+      "dependency": {
+        "field": "metric_type",
+        "includes": "net_response"
+      },
+      "widget_props": {
+        "placeholder": "127.0.0.1",
+        "placeholder_en": "127.0.0.1"
+      },
+      "rules": [
+        {
+          "type": "pattern",
+          "pattern": "^(?!\\s*(?:0\\.0\\.0\\.0|::|\\[::\\])\\s*$).+$",
+          "message": "请改为 127.0.0.1 或进程实际绑定的地址",
+          "message_en": "Change it to 127.0.0.1 or the address the process actually binds."
+        },
+        {
+          "type": "pattern",
+          "pattern": "^\\s*(?:(?:(?:25[0-5]|2[0-4]\\d|1\\d{2}|[1-9]\\d?|0)\\.){3}(?:25[0-5]|2[0-4]\\d|1\\d{2}|[1-9]\\d?|0)|\\[(?:(?:[0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|(?:[0-9a-fA-F]{1,4}:){1,7}:|(?:[0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|(?:[0-9a-fA-F]{1,4}:){1,5}(?::[0-9a-fA-F]{1,4}){1,2}|(?:[0-9a-fA-F]{1,4}:){1,4}(?::[0-9a-fA-F]{1,4}){1,3}|(?:[0-9a-fA-F]{1,4}:){1,3}(?::[0-9a-fA-F]{1,4}){1,4}|(?:[0-9a-fA-F]{1,4}:){1,2}(?::[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:(?:(?::[0-9a-fA-F]{1,4}){1,6})|:(?:(?::[0-9a-fA-F]{1,4}){1,7}|:)|::(?:ffff(?::0{1,4})?:)?(?:(?:25[0-5]|(?:2[0-4]|1?[0-9])?[0-9])\\.){3}(?:25[0-5]|(?:2[0-4]|1?[0-9])?[0-9])|(?:[0-9a-fA-F]{1,4}:){1,4}:(?:(?:25[0-5]|(?:2[0-4]|1?[0-9])?[0-9])\\.){3}(?:25[0-5]|(?:2[0-4]|1?[0-9])?[0-9]))\\]|(?:(?:[0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|(?:[0-9a-fA-F]{1,4}:){1,7}:|(?:[0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|(?:[0-9a-fA-F]{1,4}:){1,5}(?::[0-9a-fA-F]{1,4}){1,2}|(?:[0-9a-fA-F]{1,4}:){1,4}(?::[0-9a-fA-F]{1,4}){1,3}|(?:[0-9a-fA-F]{1,4}:){1,3}(?::[0-9a-fA-F]{1,4}){1,4}|(?:[0-9a-fA-F]{1,4}:){1,2}(?::[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:(?:(?::[0-9a-fA-F]{1,4}){1,6})|:(?:(?::[0-9a-fA-F]{1,4}){1,7}|:)|::(?:ffff(?::0{1,4})?:)?(?:(?:25[0-5]|(?:2[0-4]|1?[0-9])?[0-9])\\.){3}(?:25[0-5]|(?:2[0-4]|1?[0-9])?[0-9])|(?:[0-9a-fA-F]{1,4}:){1,4}:(?:(?:25[0-5]|(?:2[0-4]|1?[0-9])?[0-9])\\.){3}(?:25[0-5]|(?:2[0-4]|1?[0-9])?[0-9])))?\\s*$",
+          "message": "请填写有效的 IP 地址",
+          "message_en": "Enter a valid IP address."
+        }
+      ],
+      "label_en": "Probe Address"
+    },
+    {
+      "name": "instance_name",
+      "label": "实例名称",
+      "type": "input",
+      "required": true,
+      "is_only": true,
+      "description": "默认自动生成为「进程名称-目标主机IP」，可修改；同一接入表单内须唯一。",
+      "description_en": "Defaults to process name plus target host IP; editable. Must be unique within this access form.",
+      "guide_short": "填写进程名称和目标主机 IP 后自动拼接，可按需修改。",
+      "guide_short_en": "Auto-filled as process name plus target host IP. Edit if needed.",
+      "widget_props": {
+        "placeholder": "实例名称",
+        "placeholder_en": "Instance Name"
+      },
+      "label_en": "Instance Name"
+    },
+    {
+      "name": "group_ids",
+      "label": "组",
+      "type": "group_select",
+      "required": false,
+      "widget_props": {
+        "placeholder": "请选择组",
+        "placeholder_en": "Please select group"
+      },
+      "label_en": "Group"
+    }
+  ]
+}
