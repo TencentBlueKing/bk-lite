@@ -609,8 +609,8 @@ def _process_collect_headers(request, *, require_ansible_node: bool) -> dict:
     password = request.headers.get("password")
     process_name = request.headers.get("process_name")
     pattern = request.headers.get("pattern")
-    if not host or not username or not password:
-        raise ValueError("missing required headers: host, username, password")
+    if not host or not username:
+        raise ValueError("missing required headers: host, username")
     if not process_name or not pattern:
         raise ValueError("missing required headers: process_name, pattern")
     ansible_node_id = request.headers.get("ansible_node_id", "")
@@ -619,8 +619,12 @@ def _process_collect_headers(request, *, require_ansible_node: bool) -> dict:
     os_type = request.headers.get("os_type", "linux")
     auth_type = request.headers.get("auth_type", "password")
     private_key_content = request.headers.get("private_key_content", "")
-    if require_ansible_node and auth_type == "private_key" and not private_key_content:
-        raise ValueError("missing required headers: private_key_content")
+    # 与 /host/metrics 一致：SSH 密钥认证不强制 password，密码认证仍要求 password。
+    if require_ansible_node and auth_type == "private_key":
+        if not private_key_content:
+            raise ValueError("missing required headers: private_key_content")
+    elif not password:
+        raise ValueError("missing required headers: host, username, password")
     return {
         "host": host,
         "os_type": os_type,
