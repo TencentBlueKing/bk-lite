@@ -1,6 +1,6 @@
 # 区域 Proxy Leafnode 专用认证与出包契约（9393）
 
-状态：PR A 已实现，自动化与本机验收通过；待隔离环境端到端验收
+状态：PR A 已合入，待隔离环境端到端验收；PR B 已本机验收，提交评审
 来源：工单 9393；废弃 PR [#7125](https://github.com/TencentBlueKing/bk-lite/pull/7125)；已合入部署侧 [bklite-website#174](https://github.com/WeOps-Lab/bklite-website/pull/174)。
 
 ## 背景
@@ -15,12 +15,59 @@ BK-Lite 出包仍连客户端口、不带 Leafnode 凭据、不渲染安装账�
 
 | PR | 范围 | 状态 |
 |---|---|---|
-| A | Server 出包契约、webhookd `proxy.sh` 渲染、`bootstrap.sh` 最小修复 | 本 spec |
-| B | `backfill_proxy_installer` 管理命令（CLI 与运维手册一致） | 待做 |
+| A | Server 出包契约、webhookd `proxy.sh` 渲染、`bootstrap.sh` 最小修复 | 已合入 [#7554](https://github.com/TencentBlueKing/bk-lite/pull/7554)，关联 [#7553](https://github.com/TencentBlueKing/bk-lite/issues/7553) |
+| B | `backfill_proxy_installer` 管理命令（CLI 与运维手册一致） | 已本机验收，提交评审，关联 [#7553](https://github.com/TencentBlueKing/bk-lite/issues/7553) |
 | C | 安装器暂存/预检/原子切换/回滚 | 待做，依赖 A |
 
 不做：`BaseAppException` / `AppExceptionMiddleware` 全局日志改动（与 9393 无关，另行评估）；
 `nats/node.py` 与 `cloudregion.py` 中 `get_deploy_script` 以外的日志改动。
+
+## PR B：存量区域安装账号补齐命令
+
+`server/apps/node_mgmt/management/commands/backfill_proxy_installer.py`。命令名与参数已写入
+bklite-website 运维手册，不得改动：
+
+```
+python manage.py backfill_proxy_installer --region-id <id> [--apply] [--rollback-file <path>]
+python manage.py backfill_proxy_installer --region-id <id> --restore --rollback-file <path> [--apply]
+```
+
+形状：目标是区域的两行 `SidecarEnv`（`NATS_INSTALLER_USERNAME`、`NATS_INSTALLER_PASSWORD`），
+来源是默认云区域（id=1）的同名两行。新建区域本来就会从默认区域复制全部变量，补齐只是对
+存量区域补做同一件事。每行状态 = 不存在 | 空值 | 有值。
+
+补齐（不带 `--restore`）：
+
+1. 一个事务内，`select_for_update` 锁住目标区域与其两行。
+2. 目标必须是非默认区域，且已配置 `proxy_address` 或 `pending_proxy_address`，否则报错。
+3. 两行都有值：输出"无需修改"，退出码 0。只有一行有值：报错，不拼凑两组账号。
+4. 默认区域两行必须都有值，密码行 `type == secret` 且 `AESCryptor().try_decode` 成功，否则报错。
+5. 冲突预检（手册要求，原 PR 缺失）：默认区域的安装用户名不得等于目标区域解析出的
+   `NATS_ADMIN_USERNAME`（区域值，缺省回退进程环境，与出包逻辑一致）、`NATS_USERNAME`、
+   `apm_region_<id>`；冲突则报错并提示先在该区域配置不冲突的安装账号。
+6. 不带 `--apply`：输出"可以补齐，尚未写入"，不写库。
+7. 带 `--apply`：必须给 `--rollback-file`，且文件不得已存在。逐行复制 `value`（保留密文）、
+   `type`、`description`；已有空值行就地更新，不存在的行新建。必须使用实例 `save()` / `create()`
+   / `delete()`，以触发 `SidecarEnv` 信号让缓存失效，禁止 `QuerySet.update()`。
+8. 回退记录：`django.core.signing.dumps({"region", "before", "after"}, salt="node-mgmt.proxy-installer-backfill.v1")`；
+   `before` 记录每行原状态（不存在 / 空值行的 pk、value、type、description）；`after` 记录补齐后
+   每行的 pk 与内容指纹（sha256，不含明文或密文本身）。以 `O_CREAT|O_EXCL`、`0o600` 写入并
+   `fsync` 文件与父目录；写入失败则整个事务回滚，数据库不变。
+9. 成功后提示：需重新生成并升级该区域 Proxy，否则该区域安装会话会因旧 Proxy 缺少安装账号认证失败。
+
+恢复（`--restore`）：
+
+1. 必须给 `--rollback-file`；签名或格式校验失败、记录中的区域与 `--region-id` 不一致，均报错。
+2. 当前两行状态等于 `before`：输出"已处于补齐前状态"，退出码 0（幂等）。
+3. 当前两行状态不等于 `after`（补齐后被人改过）：报错，拒绝覆盖。
+4. 等于 `after` 且不带 `--apply`：输出"可以恢复，尚未写入"。带 `--apply`：新建的行删除，
+   原空值行还原为原值，同一事务内完成。
+
+输出与日志：
+
+- 只用 `self.stdout` / `CommandError`（管理命令属面向人的 CLI），不输出任何用户名、密码、
+  密文或指纹；不新增 logger 调用。
+- 所有失败走 `CommandError`，退出码非 0。
 
 ## 契约选择（Server，`RegionService.get_deploy_script`）
 
@@ -114,6 +161,18 @@ use_v2 = any(leaf.values())          # 配了任意一项即 v2，fail-closed
   非法版本 / leaf url / 源域 / bucket / install_path / 安装账号冲突均非零退出；
   打包产物中不残留 `*.template`；`bootstrap.sh` 不含 `OBJ_bklite` 硬编码且使用 `--force-recreate`。
 - 现有 `test_proxy_certificate_san.py` 全部保持通过（按新模板更新断言时不得放宽语义）。
+
+PR B 自动化（`server/apps/node_mgmt/tests/test_backfill_proxy_installer.py`）：
+
+- 预检不写库；`--apply` 补齐后两行与默认区域密文一致，重跑输出无需修改；
+  不影响其他区域；输出（stdout + stderr）不含用户名、密码明文、密文哨兵。
+- 拒绝：默认区域、无 Proxy 地址的区域、只有一行有值、默认区域缺项或密文不可解、
+  安装账号与区域管理员 / 采集账号 / `apm_region_<id>` 同名（各自参数化），且均不写库。
+- 回退记录：权限 `0o600`；已存在的文件不覆盖且不写库；记录写入失败时数据库回滚。
+- 已有空值行的补齐与恢复（还原为空值而非删除）；不存在行的补齐与恢复（删除）。
+- `--restore`：预检不写库；恢复成功；重复恢复幂等；记录被篡改报错；跨区域报错；
+  补齐后被修改过则拒绝且不写库。
+- 补齐与恢复后，`RegionService.get_cloud_region_envconfig` 立即读到新值（缓存已失效）。
 
 本机（验收人执行）：用 `nats:2.12.12` 镜像对 v1 / v2 渲染出的 `nats.conf` 执行 `nats-server -t`，配置语法通过。
 
