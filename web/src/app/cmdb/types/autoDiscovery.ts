@@ -237,6 +237,7 @@ export interface TopologySummaryData {
 }
 
 export interface TaskDetailData {
+  all?: number;
   add: TaskData;
   update: TaskData;
   delete: TaskData;

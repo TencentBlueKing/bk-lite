@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import dayjs from 'dayjs';
 import {
   Tabs,
@@ -39,6 +39,10 @@ import type {
 interface TaskDetailProps {
   task: CollectTask;
   modelId?: string;
+  syncing?: boolean;
+  reloadToken?: number;
+  onDetailLoaded?: (detail: TaskDetailData) => void;
+  onSyncReloadSettled?: (reloadToken: number) => void;
   onClose?: () => void;
   onSuccess?: () => void;
 }
@@ -247,11 +251,22 @@ export function TaskDetailDrawerTitle({ task }: { task: CollectTask | null }) {
   );
 }
 
-const TaskDetail: React.FC<TaskDetailProps> = ({ task, modelId }) => {
+const TaskDetail: React.FC<TaskDetailProps> = ({
+  task,
+  modelId,
+  syncing = false,
+  reloadToken = 0,
+  onDetailLoaded,
+  onSyncReloadSettled,
+}) => {
   const collectApi = useCollectApi();
   const modelApi = useModelApi();
   const { t } = useTranslation();
   const [loading, setLoading] = useState(false);
+  const onDetailLoadedRef = useRef(onDetailLoaded);
+  const onSyncReloadSettledRef = useRef(onSyncReloadSettled);
+  onDetailLoadedRef.current = onDetailLoaded;
+  onSyncReloadSettledRef.current = onSyncReloadSettled;
   const [topologyCollapsed, setTopologyCollapsed] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     return window.localStorage.getItem(TOPOLOGY_COLLAPSED_STORAGE_KEY) === '1';
@@ -285,19 +300,34 @@ const TaskDetail: React.FC<TaskDetailProps> = ({ task, modelId }) => {
   });
 
   useEffect(() => {
+    let cancelled = false;
     const fetchDetailData = async () => {
       try {
         setLoading(true);
-        const response = await collectApi.getCollectInfo(task.id.toString());
-        setDetailData(response as TaskDetailData);
+        const response = (await collectApi.getCollectInfo(task.id.toString())) as TaskDetailData;
+        if (cancelled) {
+          return;
+        }
+        setDetailData(response);
+        onDetailLoadedRef.current?.(response);
       } catch (error) {
-        console.error('Failed to fetch task detail data:', error);
+        if (!cancelled) {
+          console.error('Failed to fetch task detail data:', error);
+        }
       } finally {
-        setLoading(false);
+        if (!cancelled) {
+          setLoading(false);
+          if (reloadToken > 0) {
+            onSyncReloadSettledRef.current?.(reloadToken);
+          }
+        }
       }
     };
-    fetchDetailData();
-  }, [task.id, detailVersion]);
+    void fetchDetailData();
+    return () => {
+      cancelled = true;
+    };
+  }, [task.id, detailVersion, reloadToken]);
 
   useEffect(() => {
     const fetchAssociationTypes = async () => {
@@ -771,22 +801,20 @@ const TaskDetail: React.FC<TaskDetailProps> = ({ task, modelId }) => {
           label: `${config.label} (${count})`,
           children: (
             <div className="flex flex-col h-full">
-              <Spin spinning={loading}>
-                <TaskTable
-                  type={key}
-                  taskId={task.id}
-                  columns={[
-                    ...processColumns(config.columns),
-                    statusColumn,
-                    errorColumn,
-                  ]}
-                  data={
-                    data && typeof data === 'object' && 'data' in data
-                      ? data.data
-                      : []
-                  }
-                />
-              </Spin>
+              <TaskTable
+                type={key}
+                taskId={task.id}
+                columns={[
+                  ...processColumns(config.columns),
+                  statusColumn,
+                  errorColumn,
+                ]}
+                data={
+                  data && typeof data === 'object' && 'data' in data
+                    ? data.data
+                    : []
+                }
+              />
             </div>
           ),
         };
@@ -797,9 +825,9 @@ const TaskDetail: React.FC<TaskDetailProps> = ({ task, modelId }) => {
         key: 'topology_facts',
         label: `${t('Collection.taskDetail.topologyFacts')} (${topologyFacts.length})`,
         children: (
-            <div className="flex flex-col h-full">
-              <Spin spinning={loading}>{renderTopologyFactsTab()}</Spin>
-            </div>
+          <div className="flex flex-col h-full">
+            {renderTopologyFactsTab()}
+          </div>
         ),
       });
     }
@@ -824,7 +852,7 @@ const TaskDetail: React.FC<TaskDetailProps> = ({ task, modelId }) => {
       label: `${t('Collection.taskDetail.rawData')} (${detailData.raw_data?.count || 0})`,
       children: (
         <div className="flex flex-col h-full">
-          <Spin spinning={loading}>{renderRawDataTab()}</Spin>
+          {renderRawDataTab()}
         </div>
       ),
     });
@@ -835,7 +863,6 @@ const TaskDetail: React.FC<TaskDetailProps> = ({ task, modelId }) => {
     modelId,
     detailData,
     hasTopologySummary,
-    loading,
     task.id,
     topologyFacts.length,
     task.exec_status,
@@ -925,7 +952,11 @@ const TaskDetail: React.FC<TaskDetailProps> = ({ task, modelId }) => {
 
       {renderTopologySummary()}
 
-      <Tabs defaultActiveKey="add" items={tabItems} className="flex-1" />
+      <div className="min-h-[320px] flex-1">
+        <Spin spinning={syncing || loading}>
+          <Tabs defaultActiveKey="add" items={tabItems} className="flex-1" />
+        </Spin>
+      </div>
 
       <TopologyGraphModal
         open={topologyGraphOpen}
