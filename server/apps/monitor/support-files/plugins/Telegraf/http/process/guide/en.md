@@ -13,7 +13,7 @@ The collector logs in to the target host over SSH or WinRM and collects matched 
 ## Steps
 
 1. Choose the operating system and fill credentials the same way as remote host collection.
-2. Keep the metric type on process statistics. Enable the network probe only when you need port checks.
+2. Keep the metric type on Process Statistics. Enable Port Probe only when you need port checks.
 3. The interval defaults to `60` seconds.
 4. Select a collector node, then fill the target host IP, process name and match rule.
 5. Fill ports when probing is required. If the process listens on a non-loopback address on the target, change the probe address.

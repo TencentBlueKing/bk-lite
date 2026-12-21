@@ -22,24 +22,31 @@
       ],
       "options": [
         {
-          "label": "Process",
+          "label": "进程统计",
           "value": "procstat",
-          "description": "通过 Telegraf procstat 按进程名/命令行匹配采集 CPU 与内存",
-          "label_en": "Process"
+          "description": "通过 SSH/WinRM 按进程名或命令行匹配，采集 CPU、内存等进程统计。",
+          "description_en": "Collect process statistics such as CPU and memory over SSH or WinRM by process name or command line.",
+          "label_en": "Process Statistics"
         },
         {
-          "label": "Port",
+          "label": "端口探活",
           "value": "net_response",
           "description": "启用端口存活探测：勾选后表格出现端口列和探测地址列，仅对填写了端口的进程做 TCP 探测。",
           "description_en": "Enable TCP port liveness checks. When selected, the Ports and Probe Address columns appear; only rows with ports configured are probed.",
-          "label_en": "Port"
+          "label_en": "Port Probe"
         }
       ],
       "widget_props": {},
       "transform_on_edit": {
-        "origin_path": "child.content.config.tags.config_type",
+        "origin_path": "child.content.config.http_headers.ports",
         "to_form": {
-          "array": true
+          "nonempty_values": [
+            "procstat",
+            "net_response"
+          ],
+          "empty_values": [
+            "procstat"
+          ]
         }
       },
       "label_en": "Metric Type"
@@ -58,7 +65,8 @@
       "transform_on_edit": {
         "origin_path": "child.content.config.http_headers.host"
       },
-      "label_en": "Target Host IP"
+      "label_en": "Target Host IP",
+      "description_en": "IP address of the target host."
     },
     {
       "name": "os_type",
@@ -84,7 +92,8 @@
       "transform_on_edit": {
         "origin_path": "child.content.config.http_headers.os_type"
       },
-      "label_en": "Operating System"
+      "label_en": "Operating System",
+      "description_en": "Operating system of the target host."
     },
     {
       "name": "username",
@@ -99,7 +108,8 @@
       "transform_on_edit": {
         "origin_path": "child.content.config.http_headers.username"
       },
-      "label_en": "Username"
+      "label_en": "Username",
+      "description_en": "SSH or WinRM username."
     },
     {
       "name": "auth_type",
@@ -129,7 +139,8 @@
       "transform_on_edit": {
         "origin_path": "child.content.config.http_headers.auth_type"
       },
-      "label_en": "Linux Authentication"
+      "label_en": "Linux Authentication",
+      "description_en": "Linux SSH authentication. Windows always uses WinRM password authentication."
     },
     {
       "name": "ENV_PASSWORD",
@@ -146,7 +157,8 @@
       "transform_on_edit": {
         "origin_path": "child.env_config.PASSWORD__{{config_id}}"
       },
-      "label_en": "Password"
+      "label_en": "Password",
+      "description_en": "SSH or WinRM password."
     },
     {
       "name": "private_key_content",
@@ -166,7 +178,8 @@
       "transform_on_edit": {
         "origin_path": "child.env_config.PRIVATE_KEY_CONTENT__{{config_id}}"
       },
-      "label_en": "SSH Private Key"
+      "label_en": "SSH Private Key",
+      "description_en": "Linux SSH private key. Used only when authentication is SSH key."
     },
     {
       "name": "private_key_passphrase",
@@ -186,7 +199,8 @@
       "transform_on_edit": {
         "origin_path": "child.env_config.PRIVATE_KEY_PASSPHRASE__{{config_id}}"
       },
-      "label_en": "SSH Private Key Passphrase"
+      "label_en": "SSH Private Key Passphrase",
+      "description_en": "Passphrase for the Linux SSH private key. Optional."
     },
     {
       "name": "port",
@@ -201,7 +215,8 @@
       "transform_on_edit": {
         "origin_path": "child.content.config.http_headers.port"
       },
-      "label_en": "Port"
+      "label_en": "Port",
+      "description_en": "Connection port. Linux SSH defaults to 22; Windows WinRM defaults to 5986."
     },
     {
       "name": "winrm_scheme",
@@ -231,7 +246,8 @@
       "transform_on_edit": {
         "origin_path": "child.content.config.http_headers.winrm_scheme"
       },
-      "label_en": "WinRM Protocol"
+      "label_en": "WinRM Protocol",
+      "description_en": "Windows WinRM protocol."
     },
     {
       "name": "winrm_transport",
@@ -266,7 +282,8 @@
       "transform_on_edit": {
         "origin_path": "child.content.config.http_headers.winrm_transport"
       },
-      "label_en": "WinRM Authentication"
+      "label_en": "WinRM Authentication",
+      "description_en": "NTLM is recommended. Basic requires Basic authentication on the target Windows host, which is usually off."
     },
     {
       "name": "winrm_cert_validation",
@@ -282,7 +299,71 @@
       "transform_on_edit": {
         "origin_path": "child.content.config.http_headers.winrm_cert_validation"
       },
-      "label_en": "Verify WinRM Certificate"
+      "label_en": "Verify WinRM Certificate",
+      "description_en": "Whether HTTPS WinRM verifies the certificate. Turn this off for self-signed certificates."
+    },
+    {
+      "name": "process_name",
+      "label": "进程名称",
+      "type": "input",
+      "required": true,
+      "visible_in": "edit",
+      "editable": false,
+      "description": "进程别名，写入指标维度 process_name；监控列表「进程名称」列与主机进程视图使用该字段。",
+      "description_en": "Process alias written to the process_name metric dimension; used by the Process Name list column and host process views.",
+      "transform_on_edit": {
+        "origin_path": "child.content.config.http_headers.process_name"
+      },
+      "label_en": "Process Name"
+    },
+    {
+      "name": "pattern",
+      "label": "匹配规则",
+      "type": "input",
+      "required": true,
+      "visible_in": "edit",
+      "editable": false,
+      "description": "按进程名或命令行片段定位目标进程，规则与本机进程监控相同。",
+      "description_en": "Match target processes by name or command-line fragment, using the same rules as local process monitoring.",
+      "transform_on_edit": {
+        "origin_path": "child.content.config.http_headers.pattern"
+      },
+      "label_en": "Match Pattern"
+    },
+    {
+      "name": "ports",
+      "label": "端口",
+      "type": "input",
+      "required": false,
+      "visible_in": "edit",
+      "description": "可选。逗号分隔的 TCP 端口列表；留空表示该进程不做端口存活探测。",
+      "description_en": "Optional comma-separated TCP ports. Leave empty to skip port liveness for this process.",
+      "widget_props": {
+        "placeholder": "80,443",
+        "placeholder_en": "80,443"
+      },
+      "transform_on_edit": {
+        "origin_path": "child.content.config.http_headers.ports"
+      },
+      "label_en": "Ports"
+    },
+    {
+      "name": "probe_address",
+      "label": "探测地址",
+      "type": "input",
+      "required": false,
+      "visible_in": "edit",
+      "default_value": "127.0.0.1",
+      "description": "目标机 TCP 探活地址。默认 127.0.0.1，表示目标机本机回环，不是采集节点 IP。留空按 127.0.0.1 下发。",
+      "description_en": "TCP probe address on the target host. Defaults to 127.0.0.1, meaning loopback on the target rather than the collector node. An empty value is issued as 127.0.0.1.",
+      "widget_props": {
+        "placeholder": "127.0.0.1",
+        "placeholder_en": "127.0.0.1"
+      },
+      "transform_on_edit": {
+        "origin_path": "child.content.config.http_headers.probe_address"
+      },
+      "label_en": "Probe Address"
     },
     {
       "name": "interval",

@@ -13,7 +13,7 @@ The collector reads matched processes from the target Windows host over WMI. No 
 ## Steps
 
 1. Fill in the username and password.
-2. Keep the metric type on process statistics. Enable the network probe only when you need port checks.
+2. Keep the metric type on Process Statistics. Enable Port Probe only when you need port checks.
 3. The timeout defaults to `60` seconds and the interval defaults to `60` seconds.
 4. Select a collector node, then fill the target host, process name and match rule.
 5. Save and wait for at least one collection interval.

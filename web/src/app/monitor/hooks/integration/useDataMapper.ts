@@ -89,6 +89,13 @@ export class DataMapper {
             processedValue = [];
           }
         }
+        // 非空端口回显为进程统计+端口探活，空端口只回显进程统计
+        if (to_form.nonempty_values) {
+          const text = processedValue == null ? '' : String(processedValue).trim();
+          processedValue = text
+            ? to_form.nonempty_values
+            : (to_form.empty_values || []);
+        }
         // 数组用分隔符拼成字符串（SNMP ifDescr 黑白名单回显）
         if (to_form.array_join) {
           const sep = typeof to_form.array_join === 'string' ? to_form.array_join : ',';

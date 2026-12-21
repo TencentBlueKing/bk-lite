@@ -2,7 +2,7 @@
   "plugin": "Process",
   "plugin_desc": "Collect per-process CPU, memory, threads, RSS, FDs and optional TCP port liveness via Telegraf procstat (and net_response). Metric instance_id matches the host instance so process data can be shown on the host dashboard.",
   "support_collect_detect": true,
-  "status_query": "any({instance_type='process', collect_type=~'host|http'}) by (instance_id, process_name)",
+  "status_query": "any({instance_type='process', collect_type='host'}) by (instance_id, process_name)",
   "instance_fact_bindings": [
     {
       "fact": "asset.ip",
@@ -166,7 +166,7 @@
     {
       "metric_group": "Status",
       "name": "process_matched_count",
-      "query": "(sum(procstat_lookup_pid_count{instance_type=\"process\", collect_type=~\"host|http\", result=\"success\", __$labels__}) by (instance_id, process_name, pattern) unless on (instance_id, process_name) (max(tlast_over_time(procstat_lookup_result_code{instance_type=\"process\", collect_type=~\"host|http\", result=\"lookup_error\", __$labels__}[20m])) by (instance_id, process_name) > max(tlast_over_time(procstat_lookup_pid_count{instance_type=\"process\", collect_type=~\"host|http\", result=\"success\", __$labels__}[20m])) by (instance_id, process_name))) or on (instance_id, process_name) (max((procstat_lookup_result_code{instance_type=\"process\", collect_type=~\"host|http\", result=\"lookup_error\", __$labels__} >= bool 0) * -1) by (instance_id, process_name) unless on (instance_id, process_name) (max(tlast_over_time(procstat_lookup_pid_count{instance_type=\"process\", collect_type=~\"host|http\", result=\"success\", __$labels__}[20m])) by (instance_id, process_name) >= max(tlast_over_time(procstat_lookup_result_code{instance_type=\"process\", collect_type=~\"host|http\", result=\"lookup_error\", __$labels__}[20m])) by (instance_id, process_name)))",
+      "query": "(sum(procstat_lookup_pid_count{instance_type=\"process\", collect_type=\"host\", result=\"success\", __$labels__}) by (instance_id, process_name, pattern) unless on (instance_id, process_name) (max(tlast_over_time(procstat_lookup_result_code{instance_type=\"process\", collect_type=\"host\", result=\"lookup_error\", __$labels__}[20m])) by (instance_id, process_name) > max(tlast_over_time(procstat_lookup_pid_count{instance_type=\"process\", collect_type=\"host\", result=\"success\", __$labels__}[20m])) by (instance_id, process_name))) or on (instance_id, process_name) (max((procstat_lookup_result_code{instance_type=\"process\", collect_type=\"host\", result=\"lookup_error\", __$labels__} >= bool 0) * -1) by (instance_id, process_name) unless on (instance_id, process_name) (max(tlast_over_time(procstat_lookup_pid_count{instance_type=\"process\", collect_type=\"host\", result=\"success\", __$labels__}[20m])) by (instance_id, process_name) >= max(tlast_over_time(procstat_lookup_result_code{instance_type=\"process\", collect_type=\"host\", result=\"lookup_error\", __$labels__}[20m])) by (instance_id, process_name)))",
       "display_name": "Matched Process Count",
       "data_type": "Enum",
       "unit": "[{\"name\":\"查找失败\",\"id\":-1,\"color\":\"#8c8c8c\"}]",
