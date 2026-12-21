@@ -7,7 +7,7 @@
       "alert_name": "传输设备${resource_name} CPU 使用率过高，当前 ${value}",
       "description": "监控 RACOM RAy3 微波传输设备的 CPU 使用率（useCpu，直接 0-100%），当持续高于阈值时触发告警，提示可能存在无线回传业务处理繁忙、控制平面压力或异常流量。",
       "metric_name": "cpu_usage_percent",
-      "algorithm": "last_over_time",
+      "algorithm": "min_over_time",
       "threshold": [
         {
           "level": "critical",
@@ -25,14 +25,18 @@
           "method": ">"
         }
       ],
-      "group_algorithm": "avg"
+      "group_algorithm": "avg",
+      "period": {
+        "type": "min",
+        "value": 5
+      }
     },
     {
       "name": "RACOM传输设备内存使用率过高",
       "alert_name": "传输设备${resource_name} 内存使用率过高，当前 ${value}",
       "description": "监控 RACOM RAy3 微波传输设备的内存使用率（useMemory，直接 0-100%），当持续高于阈值时触发告警，提示可能存在控制面资源紧张或服务异常。",
       "metric_name": "memory_usage_percent",
-      "algorithm": "last_over_time",
+      "algorithm": "min_over_time",
       "threshold": [
         {
           "level": "critical",
@@ -50,7 +54,11 @@
           "method": ">"
         }
       ],
-      "group_algorithm": "avg"
+      "group_algorithm": "avg",
+      "period": {
+        "type": "min",
+        "value": 5
+      }
     },
     {
       "name": "RACOM传输设备调制解调器温度过高",

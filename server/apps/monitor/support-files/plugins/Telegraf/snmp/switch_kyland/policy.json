@@ -7,7 +7,7 @@
       "alert_name": "交换机${resource_name} CPU 使用率过高，当前 ${value}",
       "description": "监控 Kyland 工业交换机控制平面 CPU 使用率（cpuCurrentUtilRate），持续过高时触发告警，便于发现控制面过载、环网协议震荡或异常流量。",
       "metric_name": "device_cpu_usage",
-      "algorithm": "last_over_time",
+      "algorithm": "min_over_time",
       "threshold": [
         {
           "level": "critical",
@@ -25,14 +25,18 @@
           "method": ">"
         }
       ],
-      "group_algorithm": "avg"
+      "group_algorithm": "avg",
+      "period": {
+        "type": "min",
+        "value": 5
+      }
     },
     {
       "name": "Kyland交换机内存使用率过高",
       "alert_name": "交换机${resource_name} 内存使用率过高，当前 ${value}",
       "description": "监控 Kyland 工业交换机系统内存使用率（devMemoryUtilRate），持续过高可能表示表项膨胀、内存泄漏或容量不足。部分型号可能未实现该对象。",
       "metric_name": "device_memory_usage",
-      "algorithm": "last_over_time",
+      "algorithm": "min_over_time",
       "threshold": [
         {
           "level": "critical",
@@ -50,7 +54,11 @@
           "method": ">"
         }
       ],
-      "group_algorithm": "avg"
+      "group_algorithm": "avg",
+      "period": {
+        "type": "min",
+        "value": 5
+      }
     },
     {
       "name": "Kyland交换机电源异常",

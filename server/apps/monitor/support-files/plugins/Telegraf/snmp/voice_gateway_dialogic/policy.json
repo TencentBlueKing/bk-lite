@@ -7,7 +7,7 @@
       "alert_name": "语音网关${resource_name} CPU 使用率过高，当前 ${value}",
       "description": "监控 Dialogic IMG 2020 的 CPU Busy 百分比，当持续高于阈值时触发告警，提示控制平面过载，可能影响呼叫处理与管理响应。",
       "metric_name": "device_cpu_usage",
-      "algorithm": "last_over_time",
+      "algorithm": "min_over_time",
       "threshold": [
         {
           "level": "critical",
@@ -25,7 +25,11 @@
           "method": ">"
         }
       ],
-      "group_algorithm": "avg"
+      "group_algorithm": "avg",
+      "period": {
+        "type": "min",
+        "value": 5
+      }
     },
     {
       "name": "Dialogic语音网关温度过高",

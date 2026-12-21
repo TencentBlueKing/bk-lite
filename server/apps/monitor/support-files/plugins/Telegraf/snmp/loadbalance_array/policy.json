@@ -75,22 +75,16 @@
       "algorithm": "min_over_time",
       "threshold": [
         {
-          "level": "critical",
-          "value": 100,
-          "method": ">"
-        },
-        {
-          "level": "error",
-          "value": 50,
-          "method": ">"
-        },
-        {
           "level": "warning",
-          "value": 10,
+          "value": 2,
           "method": ">"
         }
       ],
-      "group_algorithm": "avg"
+      "group_algorithm": "avg",
+      "period": {
+        "type": "min",
+        "value": 5
+      }
     },
     {
       "name": "Array接口发送错误包过高",
@@ -100,22 +94,16 @@
       "algorithm": "min_over_time",
       "threshold": [
         {
-          "level": "critical",
-          "value": 100,
-          "method": ">"
-        },
-        {
-          "level": "error",
-          "value": 50,
-          "method": ">"
-        },
-        {
           "level": "warning",
-          "value": 10,
+          "value": 2,
           "method": ">"
         }
       ],
-      "group_algorithm": "avg"
+      "group_algorithm": "avg",
+      "period": {
+        "type": "min",
+        "value": 5
+      }
     },
     {
       "name": "Array接口接收丢包数过高",

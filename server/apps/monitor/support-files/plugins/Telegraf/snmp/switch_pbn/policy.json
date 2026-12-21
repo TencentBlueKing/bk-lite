@@ -7,7 +7,7 @@
       "alert_name": "交换机${resource_name} CPU 使用率过高，当前 ${value}",
       "description": "监控 PBN 交换机 5 分钟平均 CPU 使用率，持续高于阈值时触发告警，提示可能存在控制平面过载、协议震荡或异常流量。",
       "metric_name": "device_cpu_usage",
-      "algorithm": "last_over_time",
+      "algorithm": "min_over_time",
       "threshold": [
         {
           "level": "critical",
@@ -25,14 +25,18 @@
           "method": ">"
         }
       ],
-      "group_algorithm": "avg"
+      "group_algorithm": "avg",
+      "period": {
+        "type": "min",
+        "value": 5
+      }
     },
     {
       "name": "PBN交换机内存使用率过高",
       "alert_name": "交换机${resource_name} 内存使用率过高，当前 ${value}",
       "description": "监控 PBN 交换机内存池使用率，持续高于阈值时触发告警，提示可能存在表项膨胀或内存泄漏。",
       "metric_name": "device_memory_usage",
-      "algorithm": "last_over_time",
+      "algorithm": "min_over_time",
       "threshold": [
         {
           "level": "critical",
@@ -50,7 +54,11 @@
           "method": ">"
         }
       ],
-      "group_algorithm": "avg"
+      "group_algorithm": "avg",
+      "period": {
+        "type": "min",
+        "value": 5
+      }
     },
     {
       "name": "接口接收错误包过高",
@@ -60,22 +68,16 @@
       "algorithm": "min_over_time",
       "threshold": [
         {
-          "level": "critical",
-          "value": 100,
-          "method": ">"
-        },
-        {
-          "level": "error",
-          "value": 50,
-          "method": ">"
-        },
-        {
           "level": "warning",
-          "value": 10,
+          "value": 2,
           "method": ">"
         }
       ],
-      "group_algorithm": "avg"
+      "group_algorithm": "avg",
+      "period": {
+        "type": "min",
+        "value": 5
+      }
     },
     {
       "name": "接口发送错误包过高",
@@ -85,22 +87,16 @@
       "algorithm": "min_over_time",
       "threshold": [
         {
-          "level": "critical",
-          "value": 100,
-          "method": ">"
-        },
-        {
-          "level": "error",
-          "value": 50,
-          "method": ">"
-        },
-        {
           "level": "warning",
-          "value": 10,
+          "value": 2,
           "method": ">"
         }
       ],
-      "group_algorithm": "avg"
+      "group_algorithm": "avg",
+      "period": {
+        "type": "min",
+        "value": 5
+      }
     },
     {
       "name": "接口接收丢包数过高",

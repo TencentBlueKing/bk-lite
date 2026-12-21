@@ -7,7 +7,7 @@
       "alert_name": "无线设备${resource_name} CPU使用率过高，当前 ${value}",
       "description": "监控 Ubiquiti airFiber LTU 的 CPU 使用率，持续高于阈值时提示无线链路处理压力或管理面负载过高。",
       "metric_name": "device_cpu_usage",
-      "algorithm": "last_over_time",
+      "algorithm": "min_over_time",
       "threshold": [
         {
           "level": "critical",
@@ -25,14 +25,18 @@
           "method": ">"
         }
       ],
-      "group_algorithm": "max"
+      "group_algorithm": "max",
+      "period": {
+        "type": "min",
+        "value": 5
+      }
     },
     {
       "name": "Ubiquiti airFiber内存使用率过高",
       "alert_name": "无线设备${resource_name} 内存使用率过高，当前 ${value}",
       "description": "监控 Ubiquiti airFiber LTU 的内存使用率，持续高于阈值时提示内存资源紧张或服务异常。",
       "metric_name": "device_memory_usage",
-      "algorithm": "last_over_time",
+      "algorithm": "min_over_time",
       "threshold": [
         {
           "level": "critical",
@@ -50,7 +54,11 @@
           "method": ">"
         }
       ],
-      "group_algorithm": "max"
+      "group_algorithm": "max",
+      "period": {
+        "type": "min",
+        "value": 5
+      }
     },
     {
       "name": "Ubiquiti airFiber射频温度过高",

@@ -31,37 +31,21 @@
     {
       "name": "Ping 响应时间过高",
       "alert_name": "目标${resource_name} 平均响应时间过高，当前 ${value}",
-      "description": "评估 Ping 响应时间。连续 3 次超过阈值才告警，提示检查目标节点的网络性能或连通性。",
+      "description": "评估 Ping 响应时间。5 分钟平均值大于 150 毫秒时发出警告。",
       "metric_name": "ping_average_response_ms",
-      "algorithm": "last_over_time",
+      "algorithm": "avg_over_time",
       "threshold": [
         {
-          "level": "critical",
-          "value": 500,
-          "method": ">="
-        },
-        {
-          "level": "error",
-          "value": 300,
-          "method": ">="
-        },
-        {
           "level": "warning",
-          "value": 200,
-          "method": ">="
+          "value": 150,
+          "method": ">"
         }
       ],
       "group_algorithm": "avg",
       "period": {
         "type": "min",
-        "value": 1
-      },
-      "schedule": {
-        "type": "min",
-        "value": 1
-      },
-      "trigger_count": 3,
-      "recovery_condition": 1
+        "value": 5
+      }
     }
   ]
 }
