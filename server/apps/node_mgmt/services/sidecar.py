@@ -89,6 +89,20 @@ class Sidecar:
         return merged_template
 
     @staticmethod
+    def ensure_trailing_newline(content: str) -> str:
+        """保证配置文本以换行结尾，避免 Telegraf 解析末尾空字符串失败。"""
+        if content and not content.endswith("\n"):
+            return f"{content}\n"
+        return content
+
+    @classmethod
+    def append_child_config(cls, merged_template: str, child_config) -> str:
+        """拼接一段子配置，并保证该段以换行结尾。"""
+        merged_template += f"\n# {child_config.collect_type} - {child_config.config_type}\n"
+        merged_template += cls.render_template(child_config.content, child_config.env_config)
+        return cls.ensure_trailing_newline(merged_template)
+
+    @staticmethod
     def generate_etag(data):
         """根据数据生成干净的 ETag，不加引号"""
         return hashlib.md5(data.encode("utf-8")).hexdigest()
@@ -1017,16 +1031,13 @@ class Sidecar:
                     if header:
                         merged_template += header
                     for child_config in configs:
-                        merged_template += f"\n# {child_config.collect_type} - {child_config.config_type}\n"
-                        merged_template += Sidecar.render_template(child_config.content, child_config.env_config)
+                        merged_template = Sidecar.append_child_config(merged_template, child_config)
 
             for child_config in ungrouped_configs:
-                merged_template += f"\n# {child_config.collect_type} - {child_config.config_type}\n"
-                merged_template += Sidecar.render_template(child_config.content, child_config.env_config)
+                merged_template = Sidecar.append_child_config(merged_template, child_config)
         else:
             for child_config in child_configs:
-                merged_template += f"\n# {child_config.collect_type} - {child_config.config_type}\n"
-                merged_template += Sidecar.render_template(child_config.content, child_config.env_config)
+                merged_template = Sidecar.append_child_config(merged_template, child_config)
 
         configuration_data = dict(
             id=configuration.id,
@@ -1050,10 +1061,12 @@ class Sidecar:
         )
 
         # 渲染配置模板
-        configuration_data["template"] = Sidecar.render_template(
-            configuration_data["template"],
-            variables,
-            trusted_reserved_variables=host_context.variables,
+        configuration_data["template"] = Sidecar.ensure_trailing_newline(
+            Sidecar.render_template(
+                configuration_data["template"],
+                variables,
+                trusted_reserved_variables=host_context.variables,
+            )
         )
 
         # 生成新的 ETag - 基于实际响应内容
