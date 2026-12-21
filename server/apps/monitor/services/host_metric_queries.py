@@ -100,14 +100,16 @@ def disk_used_percent_query(*, labels: bool = False) -> str:
 
 
 def disk_used_bytes_query(*, labels: bool = False) -> str:
-    # Host Remote 写 host_disk_used_bytes，WMI 写带 _gauge 的同名序列。
-    # Telegraf 与 Unix remote 只有总量和空闲，按同一组标签相减。
+    # Host Remote 写 host_disk_used_bytes，Stargazer WMI 同时写 host_disk_used_bytes_gauge。
+    # Telegraf Agent 与 Unix remote 只有总量和空闲，按同一组标签相减。
+    # Telegraf Windows WMI 写 disk_*_gauge_value，按挂载点相减；调用方再按主机求和。
     # or 在标签相同（忽略指标名）时保留左边，避免再把相减值加一次。
     direct = f"host_disk_used_bytes{_sel(OS, labels=labels)}"
     direct_gauge = f"host_disk_used_bytes_gauge{_sel(OS, labels=labels)}"
     derived = f"(disk_total{_sel(OS, labels=labels)} - disk_free{_sel(OS, labels=labels)})"
     derived_gauge = f"(disk_total_gauge{_sel(OS, labels=labels)} - disk_free_gauge{_sel(OS, labels=labels)})"
-    return f"clamp_min({direct} or {direct_gauge} or {derived} or {derived_gauge}, 0)"
+    derived_wmi = f"(disk_total_gauge_value{_sel(OS, WMI, labels=labels)}" f" - disk_free_gauge_value{_sel(OS, WMI, labels=labels)})"
+    return f"clamp_min({direct} or {direct_gauge} or {derived} or {derived_gauge} or {derived_wmi}, 0)"
 
 
 def load5_query(*, labels: bool = False) -> str:

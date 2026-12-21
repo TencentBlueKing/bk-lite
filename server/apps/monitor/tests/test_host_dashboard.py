@@ -90,6 +90,10 @@ def test_added_host_trend_metrics_fold_to_one_line():
     assert "host_disk_used_bytes{" in RANGE_METRIC_SPECS["disk_used"]["query"]
     assert "disk_total{" in RANGE_METRIC_SPECS["disk_used"]["query"]
     assert "disk_free{" in RANGE_METRIC_SPECS["disk_used"]["query"]
+    assert (
+        '(disk_total_gauge_value{instance_type="os", config_type="windows_wmi"}'
+        ' - disk_free_gauge_value{instance_type="os", config_type="windows_wmi"})'
+    ) in RANGE_METRIC_SPECS["disk_used"]["query"]
     assert "mem_used{" in RANGE_METRIC_SPECS["mem_used"]["query"]
     assert "host_mem_used_bytes{" in RANGE_METRIC_SPECS["mem_used"]["query"]
     assert "host_mem_swap_used_bytes{" in RANGE_METRIC_SPECS["swap_used_percent"]["query"]
