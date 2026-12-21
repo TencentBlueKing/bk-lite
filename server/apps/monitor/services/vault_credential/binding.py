@@ -53,7 +53,9 @@ def public_credential_binding(binding):
     return {"variants": variants}
 
 
-def derive_credential_binding(ui_content, plugin):
+def derive_credential_binding(ui_content, plugin, collect_templates=None):
+    from .secret_encoding import collect_templates_for_plugin
+
     content = ui_content if isinstance(ui_content, dict) else {}
     if content.get("credential_binding") is False:
         return {"variants": []}
@@ -62,6 +64,7 @@ def derive_credential_binding(ui_content, plugin):
     names = set(by_name)
     config_types = _config_types(content)
     collect_type = str(content.get("collect_type") or "")
+    templates = collect_templates if collect_templates is not None else collect_templates_for_plugin(plugin, content)
     variants = _match_variants(names, by_name, config_types, collect_type)
     if not variants:
         logger.debug(
@@ -72,7 +75,7 @@ def derive_credential_binding(ui_content, plugin):
         return {"variants": []}
     built = []
     for spec in variants:
-        variant = _materialize_variant(spec, by_name, plugin)
+        variant = _materialize_variant(spec, by_name, plugin, templates)
         if variant and variant.get("type_keys"):
             built.append(variant)
     if not built:
@@ -362,7 +365,7 @@ def _variant(key, when, type_keys, category, anchor, managed, profile, snmp_vers
     }
 
 
-def _materialize_variant(spec, by_name, plugin):
+def _materialize_variant(spec, by_name, plugin, collect_templates=None):
     preferred = list(spec["preferred_keys"])
     # 存储/云 REST 的 username+password 走 user_password（表单字段是 password 而非 ENV_PASSWORD），
     # 但凭据类型必须是 platform_api。只改 preferred，不改 profile；禁止 [platform_api, sql]
@@ -384,7 +387,7 @@ def _materialize_variant(spec, by_name, plugin):
         field = by_name.get(name)
         if field is None:
             continue
-        targets.append(_target_from_field(field))
+        targets.append(_target_from_field(field, collect_templates))
     return {
         "key": spec["key"],
         "when": spec["when"] or {},
@@ -451,7 +454,9 @@ def _object_category(plugin):
     return None
 
 
-def _target_from_field(field):
+def _target_from_field(field, collect_templates=None):
+    from .secret_encoding import secret_needs_url_encode
+
     transform = field.get("transform_on_edit") or {}
     origin = str(transform.get("origin_path") or "")
     to_form = transform.get("to_form") if isinstance(transform.get("to_form"), dict) else {}
@@ -462,6 +467,7 @@ def _target_from_field(field):
         "required": bool(field.get("required")),
         "regex": regex or None,
         "url_encode": bool(transform.get("url_encode")),
+        "url_encode_secret": secret_needs_url_encode(field, collect_templates),
         "scope": "base" if origin.startswith("base.") else "child",
     }
     if ".env_config." in origin:
