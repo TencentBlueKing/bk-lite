@@ -10,13 +10,18 @@
       "algorithm": "max_over_time",
       "threshold": [
         {
-          "level": "warning",
+          "level": "critical",
+          "value": 90,
+          "method": ">"
+        },
+        {
+          "level": "error",
           "value": 80,
           "method": ">"
         },
         {
-          "level": "critical",
-          "value": 90,
+          "level": "warning",
+          "value": 70,
           "method": ">"
         }
       ],
@@ -30,13 +35,18 @@
       "algorithm": "max_over_time",
       "threshold": [
         {
-          "level": "warning",
+          "level": "critical",
+          "value": 90,
+          "method": ">"
+        },
+        {
+          "level": "error",
           "value": 80,
           "method": ">"
         },
         {
-          "level": "critical",
-          "value": 90,
+          "level": "warning",
+          "value": 70,
           "method": ">"
         }
       ],

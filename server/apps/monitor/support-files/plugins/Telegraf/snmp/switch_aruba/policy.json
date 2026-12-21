@@ -131,13 +131,18 @@
       "threshold": [
         {
           "level": "critical",
-          "value": 95,
-          "method": ">="
+          "value": 90,
+          "method": ">"
+        },
+        {
+          "level": "error",
+          "value": 80,
+          "method": ">"
         },
         {
           "level": "warning",
-          "value": 85,
-          "method": ">="
+          "value": 70,
+          "method": ">"
         }
       ],
       "group_algorithm": "avg"

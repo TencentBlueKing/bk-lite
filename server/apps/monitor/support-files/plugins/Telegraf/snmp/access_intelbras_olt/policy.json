@@ -6,17 +6,51 @@
       "metric_name": "device_cpu_usage",
       "name": "CPU usage high",
       "alert_name": "CPU usage high，当前 ${value}",
-      "algorithm": "Threshold",
-      "threshold": 85,
-      "level": "warning"
+      "algorithm": "last_over_time",
+      "threshold": [
+        {
+          "level": "critical",
+          "value": 90,
+          "method": ">"
+        },
+        {
+          "level": "error",
+          "value": 80,
+          "method": ">"
+        },
+        {
+          "level": "warning",
+          "value": 70,
+          "method": ">"
+        }
+      ],
+      "group_algorithm": "avg",
+      "description": "监控设备 CPU 使用率，当超过阈值时触发告警。"
     },
     {
       "metric_name": "device_memory_usage",
       "name": "Memory usage high",
       "alert_name": "Memory usage high，当前 ${value}",
-      "algorithm": "Threshold",
-      "threshold": 85,
-      "level": "warning"
+      "algorithm": "last_over_time",
+      "threshold": [
+        {
+          "level": "critical",
+          "value": 90,
+          "method": ">"
+        },
+        {
+          "level": "error",
+          "value": 80,
+          "method": ">"
+        },
+        {
+          "level": "warning",
+          "value": 70,
+          "method": ">"
+        }
+      ],
+      "group_algorithm": "avg",
+      "description": "监控设备 内存 使用率，当超过阈值时触发告警。"
     },
     {
       "metric_name": "device_temperature_switch_celsius",

@@ -5,77 +5,92 @@
     {
       "name": "CPU使用率过高",
       "alert_name": "主机${instance_id} CPU使用率过高，当前 ${value}",
-      "description": "监控 Solaris 主机 CPU 使用率，当超出设定阈值时触发告警。",
+      "description": "检测主机 CPU 使用率。5 分钟窗口内的最小值仍高于阈值时告警，避免瞬时尖峰误报。",
       "metric_name": "cpu_usage_total",
-      "algorithm": "max_over_time",
+      "algorithm": "min_over_time",
       "threshold": [
         {
           "level": "critical",
-          "value": 95,
-          "method": ">"
+          "value": 90,
+          "method": ">="
         },
         {
           "level": "error",
-          "value": 90,
-          "method": ">"
+          "value": 85,
+          "method": ">="
         },
         {
           "level": "warning",
           "value": 80,
-          "method": ">"
+          "method": ">="
         }
       ],
-      "group_algorithm": "max"
+      "group_algorithm": "max",
+      "period": {
+        "type": "min",
+        "value": 5
+      },
+      "trigger_count": 1
     },
     {
       "name": "内存使用率过高",
       "alert_name": "主机${instance_id} 内存使用率过高，当前 ${value}",
-      "description": "监控 Solaris 主机内存使用率，当超出设定阈值时触发告警。",
+      "description": "按内存压力（总量中扣除当前可用内存后的占用比例）判断。5 分钟窗口内的最小值仍高于阈值时告警。",
       "metric_name": "mem_used_percent",
-      "algorithm": "max_over_time",
+      "algorithm": "min_over_time",
       "threshold": [
         {
           "level": "critical",
-          "value": 95,
-          "method": ">"
+          "value": 90,
+          "method": ">="
         },
         {
           "level": "error",
-          "value": 90,
-          "method": ">"
+          "value": 85,
+          "method": ">="
         },
         {
           "level": "warning",
           "value": 80,
-          "method": ">"
+          "method": ">="
         }
       ],
-      "group_algorithm": "max"
+      "group_algorithm": "max",
+      "period": {
+        "type": "min",
+        "value": 5
+      },
+      "trigger_count": 1
     },
     {
       "name": "磁盘使用率过高",
       "alert_name": "主机${instance_id} 磁盘${mount}使用率过高，当前 ${value}",
-      "description": "监控 Solaris 主机磁盘使用率，当超出设定阈值时触发告警。",
+      "description": "检测磁盘使用率。5 分钟窗口内的最小值仍高于阈值时告警，协助及时处理磁盘空间不足。",
       "metric_name": "disk_used_percent",
-      "algorithm": "max_over_time",
+      "algorithm": "min_over_time",
       "threshold": [
         {
           "level": "critical",
-          "value": 95,
-          "method": ">"
+          "value": 90,
+          "method": ">="
         },
         {
           "level": "error",
-          "value": 90,
-          "method": ">"
+          "value": 85,
+          "method": ">="
         },
         {
           "level": "warning",
           "value": 80,
-          "method": ">"
+          "method": ">="
         }
       ],
-      "group_algorithm": "max"
+      "group_algorithm": "max",
+      "period": {
+        "type": "min",
+        "value": 5
+      },
+      "trigger_count": 1
     },
     {
       "name": "网卡入流量过高",
@@ -136,50 +151,15 @@
       "group_algorithm": "max"
     },
     {
-      "name": "平均负载过高 (5 分钟)",
-      "alert_name": "主机${instance_id} 平均5分钟负载过高，当前 ${value}",
-      "description": "定期评估主机 5 分钟内的平均负载，若处于高负载状态会触发告警。",
-      "metric_name": "system_load5",
-      "algorithm": "max_over_time",
-      "threshold": [
-        {
-          "level": "critical",
-          "value": 10,
-          "method": ">"
-        },
-        {
-          "level": "error",
-          "value": 8,
-          "method": ">"
-        },
-        {
-          "level": "warning",
-          "value": 6,
-          "method": ">"
-        }
-      ],
-      "group_algorithm": "max"
-    },
-    {
       "name": "系统重启",
       "alert_name": "主机${instance_id} 系统运行时间过短，当前 ${value}",
-      "description": "监控主机系统运行时间，当运行时间过短时触发告警，用于识别异常重启。",
+      "description": "监控主机系统运行时间，当运行时间小于 600 秒时发出警告，用于识别重启。",
       "metric_name": "system_uptime",
       "algorithm": "last_over_time",
       "threshold": [
         {
-          "level": "critical",
-          "value": 300,
-          "method": "<"
-        },
-        {
-          "level": "error",
-          "value": 600,
-          "method": "<"
-        },
-        {
           "level": "warning",
-          "value": 900,
+          "value": 600,
           "method": "<"
         }
       ],

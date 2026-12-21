@@ -36,17 +36,17 @@
       "threshold": [
         {
           "level": "critical",
-          "value": 95,
-          "method": ">"
-        },
-        {
-          "level": "error",
           "value": 90,
           "method": ">"
         },
         {
-          "level": "warning",
+          "level": "error",
           "value": 80,
+          "method": ">"
+        },
+        {
+          "level": "warning",
+          "value": 70,
           "method": ">"
         }
       ],

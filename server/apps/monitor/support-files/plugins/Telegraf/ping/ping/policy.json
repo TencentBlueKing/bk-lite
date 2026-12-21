@@ -3,34 +3,34 @@
   "plugin": "Ping",
   "templates": [
     {
-      "name": "Ping 丢包率过高",
-      "alert_name": "目标${resource_name} 数据包丢失率过高，当前 ${value}",
-      "description": "监控目标节点的Ping丢包率，若数据包大量丢失将触发告警，帮助用户定位网络异常或连接问题。",
+      "name": "Ping 不通",
+      "alert_name": "目标${resource_name} Ping 不通，当前丢包率 ${value}",
+      "description": "采集未配置发包数时每次只发 1 个包，丢包率实际只有 0 或 100。连续 3 次完全丢包才告警。",
       "metric_name": "ping_percent_packet_loss",
       "algorithm": "last_over_time",
       "threshold": [
         {
           "level": "critical",
-          "value": 10,
-          "method": ">="
-        },
-        {
-          "level": "error",
-          "value": 5,
-          "method": ">="
-        },
-        {
-          "level": "warning",
-          "value": 1,
+          "value": 100,
           "method": ">="
         }
       ],
-      "group_algorithm": "avg"
+      "group_algorithm": "max",
+      "period": {
+        "type": "min",
+        "value": 1
+      },
+      "schedule": {
+        "type": "min",
+        "value": 1
+      },
+      "trigger_count": 3,
+      "recovery_condition": 1
     },
     {
       "name": "Ping 响应时间过高",
       "alert_name": "目标${resource_name} 平均响应时间过高，当前 ${value}",
-      "description": "评估Ping响应时间，若连接延迟超过阈值发出告警，提示用户检查目标节点的网络性能或连通性问题。",
+      "description": "评估 Ping 响应时间。连续 3 次超过阈值才告警，提示检查目标节点的网络性能或连通性。",
       "metric_name": "ping_average_response_ms",
       "algorithm": "last_over_time",
       "threshold": [
@@ -50,7 +50,17 @@
           "method": ">="
         }
       ],
-      "group_algorithm": "avg"
+      "group_algorithm": "avg",
+      "period": {
+        "type": "min",
+        "value": 1
+      },
+      "schedule": {
+        "type": "min",
+        "value": 1
+      },
+      "trigger_count": 3,
+      "recovery_condition": 1
     }
   ]
 }
