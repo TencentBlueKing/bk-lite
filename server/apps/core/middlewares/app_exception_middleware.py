@@ -1,7 +1,7 @@
 from typing import Optional
 
 from apps.core.exceptions.base_app_exception import BaseAppException
-from apps.core.logger import logger
+from apps.core.logger import logger, safe_exception_info, safe_log_value
 from apps.core.utils.web_utils import WebUtils
 from django.http import HttpRequest, HttpResponse
 from django.utils.deprecation import MiddlewareMixin
@@ -34,8 +34,13 @@ class AppExceptionMiddleware(MiddlewareMixin):
             return self._handle_system_exception(request, exception)
 
         except Exception as middleware_error:
-            # 中间件自身异常处理，防止异常处理逻辑出错
-            logger.critical("异常处理中间件自身发生错误: %s, 原始异常: %s, 请求路径: %s", str(middleware_error), str(exception), getattr(request, "path", "unknown"))
+            logger.critical(
+                "exception_middleware_failed failed_stage=render_response error_type=%s original_error_type=%s path=%s",
+                type(middleware_error).__name__,
+                type(exception).__name__,
+                safe_log_value(getattr(request, "path", "unknown")),
+                exc_info=safe_exception_info(middleware_error),
+            )
             return WebUtils.response_error(error_message="系统异常,请联系管理员处理", status_code=500)
 
     def _handle_app_exception(self, request: HttpRequest, exception: BaseAppException) -> HttpResponse:
@@ -49,16 +54,13 @@ class AppExceptionMiddleware(MiddlewareMixin):
         Returns:
             HttpResponse: 错误响应
         """
-        client_ip, _ = get_client_ip(request)
-
         logger.log(
             exception.LOG_LEVEL,
-            "业务异常 - %s [%s] %s %s - %s",
+            "app_exception_response error_type=%s error_code=%s method=%s path=%s",
+            type(exception).__name__,
             exception.ERROR_CODE,
-            client_ip or "unknown",
-            getattr(request, "method", "unknown"),
-            getattr(request, "path", "unknown"),
-            exception.message,
+            safe_log_value(getattr(request, "method", "unknown"), max_length=16),
+            safe_log_value(getattr(request, "path", "unknown")),
         )
 
         return WebUtils.response_error(error_message=exception.message, status_code=exception.STATUS_CODE)

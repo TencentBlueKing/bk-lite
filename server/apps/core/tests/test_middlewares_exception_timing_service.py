@@ -5,6 +5,7 @@
 """
 
 import json
+import logging
 
 import pytest
 
@@ -45,6 +46,18 @@ class TestAppExceptionMiddlewareDispatch:
         assert body["result"] is False
         assert body["message"] == "自定义业务错误"
 
+    def test_base_app_exception_response_keeps_message_but_logs_only_metadata(self, caplog):
+        message = "synthetic-private-exception-body"
+        error = ValidationAppException(message, log=False)
+        response = self.mw.process_exception(_Req(), error)
+        assert response.status_code == 400
+        assert _body(response)["message"] == str(error) == message
+        record, = caplog.records
+        assert message not in logging.Formatter().format(record)
+        assert record.msg == "app_exception_response error_type=%s error_code=%s method=%s path=%s"
+        assert record.args == ("ValidationAppException", "4000001", "GET", "/api/x/")
+        assert record.exc_info is None
+
     def test_validation_exception_400(self):
         resp = self.mw.process_exception(_Req(), ValidationAppException())
         assert resp.status_code == 400
@@ -83,12 +96,26 @@ class TestAppExceptionMiddlewareDispatch:
         assert body["message"] == "系统异常,请联系管理员处理"
         assert "内部细节" not in body["message"]
 
-    def test_middleware_self_error_falls_back(self, mocker):
-        # 让内部处理函数抛错，验证外层兜底分支
-        mocker.patch.object(self.mw, "_handle_system_exception", side_effect=Exception("handler crash"))
-        resp = self.mw.process_exception(_Req(), RuntimeError("orig"))
+    def test_middleware_self_error_falls_back(self, mocker, caplog):
+        handler_error = RuntimeError("synthetic-handler-error")
+        original = BaseAppException("synthetic-original-error", log=False)
+        mocker.patch.object(self.mw, "_handle_app_exception", side_effect=handler_error)
+        resp = self.mw.process_exception(_Req(), original)
         assert resp.status_code == 500
         assert _body(resp)["message"] == "系统异常,请联系管理员处理"
+        record, = caplog.records
+        formatted = logging.Formatter().format(record)
+        assert str(handler_error) not in formatted
+        assert str(original) not in formatted
+        assert record.levelno == logging.CRITICAL
+        assert record.msg == "exception_middleware_failed failed_stage=render_response error_type=%s original_error_type=%s path=%s"
+        assert record.args == ("RuntimeError", "BaseAppException", "/api/x/")
+        _, safe_error, tb = record.exc_info
+        assert safe_error is not handler_error
+        assert str(safe_error) == "RuntimeError"
+        assert tb is handler_error.__traceback__
+        assert tb.tb_frame.f_code.co_name == "process_exception"
+        assert str(handler_error) == "synthetic-handler-error"
 
 
 class TestGetUsername:
