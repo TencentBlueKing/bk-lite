@@ -7,7 +7,7 @@
       "alert_name": "负载均衡${resource_name} CPU 使用率过高，当前 ${value}",
       "description": "监控 Citrix NetScaler 负载均衡的主机 CPU 使用率，当持续高于阈值时触发告警，提示可能存在流量处理负载过高，避免转发与管理响应受影响。",
       "metric_name": "device_cpu_usage",
-      "algorithm": "last_over_time",
+      "algorithm": "min_over_time",
       "threshold": [
         {
           "level": "critical",
@@ -25,14 +25,18 @@
           "method": ">"
         }
       ],
-      "group_algorithm": "avg"
+      "group_algorithm": "avg",
+      "period": {
+        "type": "min",
+        "value": 5
+      }
     },
     {
       "name": "NetScaler负载均衡内存使用率过高",
       "alert_name": "负载均衡${resource_name} 内存使用率过高，当前 ${value}",
       "description": "监控 Citrix NetScaler 负载均衡的主机内存使用率（resMemUsage，直接百分比），当超过阈值时触发告警，便于及时发现内存压力导致连接处理性能下降的风险。",
       "metric_name": "device_memory_usage",
-      "algorithm": "last_over_time",
+      "algorithm": "min_over_time",
       "threshold": [
         {
           "level": "critical",
@@ -50,7 +54,11 @@
           "method": ">"
         }
       ],
-      "group_algorithm": "avg"
+      "group_algorithm": "avg",
+      "period": {
+        "type": "min",
+        "value": 5
+      }
     },
     {
       "name": "接口接收错误包过高",
