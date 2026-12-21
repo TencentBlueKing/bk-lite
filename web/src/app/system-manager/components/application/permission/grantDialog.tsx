@@ -2,8 +2,10 @@
 
 import React, { useState } from 'react';
 import { Button, Checkbox, Input, Modal, Radio, Select, Spin, Tabs } from 'antd';
+import { ExclamationCircleOutlined } from '@ant-design/icons';
 import CustomTable from '@/components/custom-table';
 import { useTranslation } from '@/utils/i18n';
+import { USER_FORM_NOTICE, USER_FORM_NOTICE_ICON } from '@/app/system-manager/components/user/userDrawerVisual';
 import { pageSelection, rowMatches, type ResourceGrant } from '@/app/system-manager/utils/grantEditor';
 import type { DataPermission, PaginationInfo } from '@/app/system-manager/types/permission';
 
@@ -143,7 +145,10 @@ const GrantDialog: React.FC<GrantDialogProps> = ({
             label: t('system.permission.allInstances'),
             children: (
               <div className="py-2">
-                <p className="mb-4 text-sm leading-[22px] text-[var(--color-text-3)]">{t('system.permission.allInstancesScope')}</p>
+                <p className={USER_FORM_NOTICE}>
+                  <ExclamationCircleOutlined aria-hidden className={USER_FORM_NOTICE_ICON} />
+                  <span>{t('system.permission.allInstancesScope')}</span>
+                </p>
                 <Radio.Group
                   value={draft.permission}
                   onChange={(event) => setDraft((current) => ({ ...current, permission: event.target.value }))}
