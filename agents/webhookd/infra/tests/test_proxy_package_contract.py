@@ -228,7 +228,7 @@ def test_package_archive_drops_templates(certificate_authority):
 def test_bootstrap_reads_object_stream_and_force_recreates():
     bootstrap = BOOTSTRAP_SCRIPT.read_text()
     assert "OBJ_bklite" not in bootstrap
-    assert "NATS_OBJECT_STREAM" in bootstrap
+    assert "jetstream.json" in bootstrap
     assert "--force-recreate" in bootstrap
-    assert "jq" not in bootstrap
+    assert "source .env" not in bootstrap
     assert "flock" not in bootstrap
