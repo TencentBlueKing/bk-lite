@@ -6,6 +6,18 @@ import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 const SUCCESS_RATE_EXPR =
   'avg by (instance_id) ((sum without (result) (count_over_time(http_response_result_type{result="success",__$labels__}[__$window__])) or sum without (result) (count_over_time(http_response_result_type{__$labels__}[__$window__])) * 0) / sum without (result) (count_over_time(http_response_result_type{__$labels__}[__$window__])) * 100)';
 
+// 状态码是每次拨测写在 gauge 上的值。瞬时 count() 只看见最后一步还在的序列，
+// 步长落在最近一次采集之后会被 or vector(0) 补成 0，环图再把这个 0 当成全空。
+// count_gt_over_time 数的是整段 __$window__ 里的原始样本，环图取最后一个点就是所选范围的探测次数。
+const statusCodeSamplesAbove = (threshold: number) =>
+  `(sum(count_gt_over_time(http_response_http_response_code{__$labels__}[__$window__], ${threshold})) or on() vector(0))`;
+
+const statusCodeBandCount = (lowerInclusive: number, upperExclusive?: number) => {
+  const aboveLower = statusCodeSamplesAbove(lowerInclusive - 1);
+  if (upperExclusive == null) return aboveLower;
+  return `${aboveLower} - ${statusCodeSamplesAbove(upperExclusive - 1)}`;
+};
+
 /** 网站拨测监控高对比鲜活色板 */
 const WEBSITE_PALETTE = {
   emerald: '#10B981',   // 成功/健康 (探测成功率、2xx 节点)
@@ -118,34 +130,34 @@ export const WEBSITE_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     },
     {
       name: 'website_status_code_2xx_count',
-      display_name: '2xx 节点数',
-      description: '当前返回 2xx 状态码的探测节点数。',
+      display_name: '2xx 次数',
+      description: '所选时间范围内返回 2xx 的探测次数。',
       unit: 'counts',
-      query: 'count((http_response_http_response_code{__$labels__} >= 200) and (http_response_http_response_code{__$labels__} < 300)) or on() vector(0)',
+      query: statusCodeBandCount(200, 300),
       color: WEBSITE_PALETTE.emerald
     },
     {
       name: 'website_status_code_3xx_count',
-      display_name: '3xx 节点数',
-      description: '当前返回 3xx 状态码的探测节点数。',
+      display_name: '3xx 次数',
+      description: '所选时间范围内返回 3xx 的探测次数。',
       unit: 'counts',
-      query: 'count((http_response_http_response_code{__$labels__} >= 300) and (http_response_http_response_code{__$labels__} < 400)) or on() vector(0)',
+      query: statusCodeBandCount(300, 400),
       color: WEBSITE_PALETTE.cyan
     },
     {
       name: 'website_status_code_4xx_count',
-      display_name: '4xx 节点数',
-      description: '当前返回 4xx 状态码的探测节点数。',
+      display_name: '4xx 次数',
+      description: '所选时间范围内返回 4xx 的探测次数。',
       unit: 'counts',
-      query: 'count((http_response_http_response_code{__$labels__} >= 400) and (http_response_http_response_code{__$labels__} < 500)) or on() vector(0)',
+      query: statusCodeBandCount(400, 500),
       color: WEBSITE_PALETTE.amber
     },
     {
       name: 'website_status_code_5xx_count',
-      display_name: '5xx 节点数',
-      description: '当前返回 5xx 状态码的探测节点数。',
+      display_name: '5xx 次数',
+      description: '所选时间范围内返回 5xx 的探测次数。',
       unit: 'counts',
-      query: 'count(http_response_http_response_code{__$labels__} >= 500) or on() vector(0)',
+      query: statusCodeBandCount(500),
       color: WEBSITE_PALETTE.rose
     }
   ],
@@ -231,15 +243,15 @@ export const WEBSITE_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     },
     {
       title: '状态码分布',
-      subtitle: '有 HTTP 响应时的码段结构',
+      subtitle: '所选时间范围内的探测次数',
       guide: [
         {
           label: '状态码结构',
-          detail: '仅在拿到 HTTP 状态码时有意义。优先看 4xx vs 5xx；全空表示失败发生在建连/TLS/超时阶段，或尚未采集到状态码。'
+          detail: '按所选时间范围统计拿到 HTTP 状态码的探测次数。优先看 4xx 与 5xx；全空表示这段时间没有 HTTP 状态码，失败可能发生在建连、TLS 或超时阶段。'
         }
       ],
       centerMetric: 'website_status_code_2xx_count',
-      centerCaption: '2xx 节点',
+      centerCaption: '2xx 次数',
       centerUnit: 'counts',
       emptyWhenAllZero: true,
       emptyDescription: '当前窗口无 HTTP 状态码（失败可能发生在建连/TLS/超时阶段，或尚未采集到状态码）',
