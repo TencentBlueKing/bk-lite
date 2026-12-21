@@ -3,6 +3,7 @@
   "plugin": "Ping",
   "templates": [
     {
+      "key": "Ping 丢包率过高",
       "name": "Ping 不通",
       "alert_name": "目标${resource_name} Ping 不通，当前丢包率 ${value}",
       "description": "采集未配置发包数时每次只发 1 个包，丢包率实际只有 0 或 100。连续 3 次完全丢包才告警。",

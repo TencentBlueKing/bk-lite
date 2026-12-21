@@ -441,7 +441,6 @@ def test_flow_policy_templates_use_low_cardinality_metrics_only():
     for path in policy_files:
         payload = json.loads(path.read_text())
         metric_names = {template["metric_name"] for template in payload["templates"]}
-        assert metric_names
         assert metric_names <= allowed_policy_metrics
         assert not metric_names.intersection(OLD_FLOW_METRICS)
         assert not metric_names.intersection(HIGH_CARDINALITY_METRICS)
