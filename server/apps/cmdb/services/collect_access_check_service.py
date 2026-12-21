@@ -109,6 +109,18 @@ def _expand_targets(raw_hosts) -> list[str]:
     return expanded
 
 
+def _collect_targets(task, node) -> list[str]:
+    """与正式采集同一套目标：先 hosts/host，实例没有地址时回退到 cmdb_{task.id}。"""
+    _field, raw_hosts = node.get_hosts()
+    targets = _expand_targets(raw_hosts)
+    if targets:
+        return targets
+    instances = getattr(task, "instances", None)
+    if isinstance(instances, list) and instances:
+        return [f"cmdb_{task.pk}"]
+    return []
+
+
 def _snapshot_access_check(task):
     check = CollectAccessCheck.objects.filter(task=task).first()
     if check is None:
@@ -346,8 +358,7 @@ class CollectAccessCheckService:
     @classmethod
     def _pending_rows(cls, task):
         node = NodeParamsFactory.get_node_params(task, resolve_credentials=False)
-        _field, raw_hosts = node.get_hosts()
-        targets = _expand_targets(raw_hosts)
+        targets = _collect_targets(task, node)
         credentials = task.credential if isinstance(task.credential, list) else []
         rows = []
         for target in targets:
