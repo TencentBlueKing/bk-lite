@@ -12,7 +12,8 @@ import { ES_ALERT_DRAWER_COPY, esAlertWindow, esOverviewAlertParams } from './es
 import { ProTimeWindowProvider } from '../../host/layered/pro-time-window';
 import layered from '../../host/layered/layered.module.scss';
 import type { EsTabId, EsView } from './assemble';
-import { BusiestNodeCard, EsHintIcon, FocusCard, TrendCard } from './board';
+import { BusiestNodeCard, EsHintIcon, FocusCard, RankCard, TrendCard } from './board';
+import NodePair from './node-pair';
 import { proChartSpan as spanClass } from '../../host/layered/pro-chrome';
 import { proChromeClass } from '../../host/layered/focus-card';
 import { ProSection } from '../../host/layered/section-title';
@@ -212,71 +213,24 @@ export default function ElasticsearchCategoryLayout({
                 </div>
               </ProSection>
             </>
-          ) : activeTab === 'jvm' ? (
-            <>
-              {view.pairs.jvm.filter((pair) => pair.id === 'cpu').map((pair) => (
-                <ProSection key={pair.id} title={pair.section}>
-                  <TrendCard card={pair.trend} onRetry={retry} />
-                </ProSection>
-              ))}
-              <div className="grid grid-cols-12 gap-4">
-                {([
-                  ['heap', width > 0 && width < 720 ? 'col-span-12' : 'col-span-8'],
-                  ['gc', width > 0 && width < 720 ? 'col-span-12' : 'col-span-4']
-                ] as const).map(([id, span]) => {
-                  const pair = view.pairs.jvm.find((item) => item.id === id);
-                  if (!pair) return null;
-                  return (
-                    <div key={pair.id} className={span}>
-                      <ProSection title={pair.section}>
-                        <TrendCard card={pair.trend} onRetry={retry} />
-                      </ProSection>
+          ) : (
+            view.pairs[activeTab].map((pair) => (
+              <ProSection key={pair.id} title={pair.section}>
+                {pair.trend.legend === 'node' ? (
+                  <NodePair trend={pair.trend} rank={pair.rank} onRetry={retry} width={width} />
+                ) : (
+                  <div className="grid grid-cols-12 gap-4">
+                    <div className={spanClass('half', width)} data-es-width="1/2">
+                      <TrendCard card={pair.trend} onRetry={retry} />
                     </div>
-                  );
-                })}
-              </div>
-            </>
-          ) : activeTab === 'disk' ? (
-            [
-              { title: '磁盘', ids: ['disk', 'write'] },
-              { title: '文件', ids: ['fd', 'deleted'] }
-            ].map((row) => (
-              <ProSection key={row.title} title={row.title}>
-                <div className="grid grid-cols-12 gap-4">
-                  {row.ids.map((id) => {
-                    const pair = view.pairs.disk.find((item) => item.id === id);
-                    if (!pair) return null;
-                    return (
-                      <div key={pair.id} className={spanClass('half', width)} data-es-width="1/2">
-                        <TrendCard card={pair.trend} onRetry={retry} />
-                      </div>
-                    );
-                  })}
-                </div>
+                    <div className={spanClass('half', width)} data-es-width="1/2">
+                      <RankCard card={pair.rank} onRetry={retry} />
+                    </div>
+                  </div>
+                )}
               </ProSection>
             ))
-          ) : activeTab === 'queues' ? (
-            <>
-              <ProSection title="队列">
-                <div className="grid grid-cols-12 gap-4">
-                  {(['write-queue', 'search-queue'] as const).map((id) => {
-                    const pair = view.pairs.queues.find((item) => item.id === id);
-                    if (!pair) return null;
-                    return (
-                      <div key={pair.id} className={spanClass('half', width)} data-es-width="1/2">
-                        <TrendCard card={pair.trend} onRetry={retry} />
-                      </div>
-                    );
-                  })}
-                </div>
-              </ProSection>
-              {view.pairs.queues.filter((pair) => pair.id === 'breakers').map((pair) => (
-                <ProSection key={pair.id} title={pair.section}>
-                  <TrendCard card={pair.trend} onRetry={retry} />
-                </ProSection>
-              ))}
-            </>
-          ) : null}
+          )}
         </div>
         <HostAlertDrawer
           open={alertOpen}

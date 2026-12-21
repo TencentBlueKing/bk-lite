@@ -177,8 +177,10 @@ describe('Elasticsearch 专业盘 V2.9 风格统一', () => {
     expect(layout).toContain("import { ProSection } from '../../host/layered/section-title'");
     expect(layout).toContain('<ProSection title="健康概览">');
     expect(layout).not.toContain('<h2 ');
-    expect(board).toContain('proChromeClass.kpiLabel');
-    expect(board).toContain('data-es-kpi-unit={card.unit}');
+    expect(layout).toContain('<BusiestNodeCard');
+    const busiest = board.slice(board.indexOf('export function BusiestNodeCard'), board.indexOf('export function TrendCard'));
+    expect(busiest).toContain('{card.unit}');
+    expect(busiest).not.toContain('data-es-node-name');
     expect(board).not.toContain('ml-auto shrink-0 text-[12px] text-[var(--color-text-3)]">{card.unit}');
   });
 
@@ -202,27 +204,58 @@ describe('Elasticsearch 专业盘 V2.9 风格统一', () => {
       }
     }));
     const health = view.kpis.find((card) => card.id === 'health');
-    expect(health?.value).toBe('绿色');
+    expect(health?.value).toBe('正常');
     expect(health?.note).toBe('');
     const pressure = view.focuses.find((card) => card.id === 'pressure');
     expect(pressure?.primary).toBe('46.1');
     expect(pressure?.primary).not.toContain('%');
     const board = readFileSync(resolve(__dirname, '../board.tsx'), 'utf8');
-    expect(board).toContain('>(%)</span>');
+    expect(board).toContain('data-es-focus-unit="">%</span>');
   });
 
   it('排行单位跟在每一行数值后面，不放在标题右上角', () => {
     const board = readFileSync(resolve(__dirname, '../board.tsx'), 'utf8');
-    expect(board).toContain('data-es-rank-unit={card.unit}');
-    const rankTitle = board.slice(board.indexOf('export function RankCard'), board.indexOf('export function TrendFrame'));
+    const rankTitle = board.slice(board.indexOf('const rankItems'), board.indexOf('export function TrendFrame'));
+    expect(rankTitle).toContain('HorizontalBarPanel');
+    expect(rankTitle).toContain('card.unit');
     expect(rankTitle).not.toContain('ml-auto');
+  });
+});
+
+
+describe('Elasticsearch 复审 must-fix', () => {
+  it('诊断签趋势和排行成对，熔断仍是柱状，堆图接上 75 和 85 水位', () => {
+    const layout = readFileSync(resolve(__dirname, '../category-layout.tsx'), 'utf8');
+    const board = readFileSync(resolve(__dirname, '../board.tsx'), 'utf8');
+    const pair = readFileSync(resolve(__dirname, '../node-pair.tsx'), 'utf8');
+    expect(layout).toContain('<NodePair');
+    expect(layout).toContain('<RankCard');
+    expect(board).toContain('kind: card.kind');
+    expect(pair).toContain('references: trend.references');
+    expect(board).toContain('references: card.references');
+  });
+
+  it('重点关注补回节点名和分片计数，最忙节点卡不单独列节点名', () => {
+    const board = readFileSync(resolve(__dirname, '../board.tsx'), 'utf8');
+    expect(board).toContain('data-es-focus-node={card.node}');
+    expect(board).toContain('data-es-focus-node={reading.node}');
+    expect(board).toContain('{card.readings.map((reading) => (');
+    const busiest = board.slice(board.indexOf('export function BusiestNodeCard'), board.indexOf('export function TrendCard'));
+    expect(busiest).not.toContain('data-es-focus-node');
+    expect(busiest).not.toContain('data-es-node-name');
+  });
+
+  it('共用概览 KPI 默认间距保持 4px', () => {
+    const signal = readFileSync(resolve(__dirname, '../../../host/layered/signal-bar.tsx'), 'utf8');
+    expect(signal).toContain('item.subtitle ? styles.kpiValueRow : undefined');
+    expect(signal).not.toContain("item.subtitle ? `${styles.kpiValueRow} !mt-2` : 'mt-2'");
   });
 });
 
 describe('Elasticsearch 重点关注三处对齐', () => {
   it('请求排队的节点名与 JVM 节点名同一套 16px/650，并单独一行留在左栏', () => {
     const board = readFileSync(resolve(__dirname, '../board.tsx'), 'utf8');
-    const blocked = board.slice(board.indexOf("card.id === 'blocked'"), board.indexOf('card.node || '));
+    const blocked = board.slice(board.indexOf("card.id === 'blocked'"), board.indexOf('card.node ?'));
     expect(blocked).toContain('proChromeClass.shortcutMain');
     expect(blocked).toContain('flex-col');
     expect(blocked).toContain('data-es-focus-node={reading.node}');

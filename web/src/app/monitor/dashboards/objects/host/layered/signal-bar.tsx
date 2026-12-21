@@ -83,8 +83,10 @@ const ValueCardBody = ({ item }: { item: KpiCardModel }) => {
         </div>
       ) : (
         <>
-          <div className={item.subtitle ? `${styles.kpiValueRow} !mt-2` : 'mt-2'}>
-            {value}
+          <div className={item.subtitle ? styles.kpiValueRow : undefined}>
+            <div className={styles.kpiValue} style={item.busy || !item.tone ? undefined : { color: item.tone }}>
+              {item.busy ? <ProDashLoading size="small" /> : item.value}
+            </div>
             {item.subtitle ? <div className={styles.kpiAside}>{item.subtitle}</div> : null}
           </div>
           {item.detail ? <div className={styles.kpiMeta}>{item.detail}</div> : null}
