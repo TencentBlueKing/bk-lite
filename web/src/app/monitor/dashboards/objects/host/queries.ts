@@ -278,7 +278,7 @@ export const HOST_PROCESS_ENTITY_QUERIES: HostEntityMetricQuery[] = [
     key: 'process_alive',
     unit: 'none',
     labelKeys: ['process_name', 'pattern'],
-    query: 'clamp_max(count(procstat_cpu_usage{instance_type="process", __$labels__}) by (instance_id, process_name, pattern), 1)'
+    query: 'clamp_max(sum(procstat_lookup_pid_count{instance_type="process", result="success", __$labels__}) by (instance_id, process_name, pattern), 1)'
   }
 ];
 

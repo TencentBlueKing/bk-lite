@@ -8,7 +8,7 @@ The collector reads matched processes from the target Windows host over WMI. No 
 - Use an account with query permission, such as `DOMAIN\user` or `user@domain`.
 - The default namespace is `root\cimv2`.
 - Every row needs a target host, a process name and a match rule.
-- An empty port means no port check. When ports are set, the check defaults to listen state on `127.0.0.1` of the target host.
+- An empty port means no port check. When ports are set, the check defaults to listen state on `127.0.0.1` of the target host. The check reads `MSFT_NetTCPConnection`, available on Windows Server 2012 / Windows 8 and later; older systems report no port result instead of a false failure.
 
 ## Steps
 

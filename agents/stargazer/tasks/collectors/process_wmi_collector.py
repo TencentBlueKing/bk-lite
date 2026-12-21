@@ -10,6 +10,7 @@ from typing import Any
 from .base_collector import BaseCollector
 from .host_wmi.client import WmiClient
 from .host_wmi.errors import classify_wmi_error
+from .process_collect_batch import collect_host_batch
 from .process_metrics import (
     aggregate_matched_processes,
     build_process_payload,
@@ -49,17 +50,36 @@ class ProcessWmiCollector(BaseCollector):
         )
 
     async def collect(self) -> str:
-        return await asyncio.to_thread(self._collect_sync)
-
-    def _collect_sync(self) -> str:
         payload = build_process_payload(
             pattern=self.params.get("pattern"),
             process_name=self.params.get("process_name"),
             ports=self.params.get("ports"),
             probe_address=self.params.get("probe_address"),
         )
+        timeout = int(self.params.get("timeout") or 60)
+        result = await collect_host_batch(
+            "process-wmi",
+            self.params,
+            payload,
+            self._execute_batch,
+            wait_seconds=timeout + 15,
+        )
+        tags = dict(self.params.get("tags") or {})
+        tags.setdefault("config_type", "windows_wmi")
+        return process_result_to_prometheus(
+            result,
+            tags=tags,
+            process_name=payload["process_name"],
+            pattern=payload["pattern"],
+            timestamp_ms=int(time.time() * 1000),
+        )
+
+    async def _execute_batch(self, payloads: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return await asyncio.to_thread(self._collect_batch_sync, payloads)
+
+    def _collect_batch_sync(self, payloads: list[dict[str, Any]]) -> list[dict[str, Any]]:
         host = self.params.get("host")
-        logger.info("event=process_wmi_collect_start host=%s", host)
+        logger.debug("event=process_wmi_collect_start host=%s batch_size=%s", host, len(payloads))
         client = self._client()
         try:
             client.connect()
@@ -74,41 +94,38 @@ class ProcessWmiCollector(BaseCollector):
             raise
 
         try:
-            result = self._collect_processes(client, payload)
-            result["ports"] = self._probe_ports(payload)
+            snapshot = self._load_process_snapshot(client)
+            listening = self._load_listening_ports(payloads)
+            return [self._result_for_payload(payload, snapshot, listening) for payload in payloads]
         finally:
             client.close()
 
-        tags = dict(self.params.get("tags") or {})
-        tags.setdefault("config_type", "windows_wmi")
-        return process_result_to_prometheus(
-            result,
-            tags=tags,
-            process_name=payload["process_name"],
-            pattern=payload["pattern"],
-            timestamp_ms=int(time.time() * 1000),
-        )
-
-    def _collect_processes(self, client: WmiClient, payload: dict[str, Any]) -> dict[str, Any]:
-        try:
-            compiled = compile_process_pattern(payload["pattern"])
-        except ValueError:
-            return {"lookup_ok": False, "matched_count": 0, "ports": []}
-
+    def _load_process_snapshot(self, client: WmiClient) -> dict[str, Any]:
         processes = client.query("SELECT ProcessId, Name, CommandLine, WorkingSetSize, ThreadCount, HandleCount FROM Win32_Process")
         perf_rows = client.query(
             "SELECT IDProcess, PercentProcessorTime, WorkingSet, ThreadCount, HandleCount FROM Win32_PerfFormattedData_PerfProc_Process"
         )
         os_rows = client.query("SELECT TotalVisibleMemorySize FROM Win32_OperatingSystem")
         total_mem = _to_int((os_rows[0] if os_rows else {}).get("TotalVisibleMemorySize")) * 1024
-        perf_by_pid = {_to_int(row.get("IDProcess")): row for row in perf_rows}
+        return {
+            "processes": processes,
+            "perf_by_pid": {_to_int(row.get("IDProcess")): row for row in perf_rows},
+            "total_mem": total_mem,
+        }
+
+    def _result_for_payload(self, payload: dict[str, Any], snapshot: dict[str, Any], listening: list[tuple[str, str]] | None) -> dict[str, Any]:
+        try:
+            compiled = compile_process_pattern(payload["pattern"])
+        except ValueError:
+            return {"lookup_ok": False, "matched_count": 0, "ports": []}
 
         matched_rows = []
-        for proc in processes:
+        total_mem = snapshot["total_mem"]
+        for proc in snapshot["processes"]:
             if not process_matches(compiled, proc.get("Name"), proc.get("CommandLine")):
                 continue
             pid = _to_int(proc.get("ProcessId"))
-            perf = perf_by_pid.get(pid) or {}
+            perf = snapshot["perf_by_pid"].get(pid) or {}
             rss = _to_int(perf.get("WorkingSet"), _to_int(proc.get("WorkingSetSize")))
             memory_usage = (rss / total_mem * 100) if total_mem else 0.0
             matched_rows.append(
@@ -120,15 +137,14 @@ class ProcessWmiCollector(BaseCollector):
                     "num_fds": _to_int(perf.get("HandleCount"), _to_int(proc.get("HandleCount"))),
                 }
             )
-        return aggregate_matched_processes(matched_rows)
+        result = aggregate_matched_processes(matched_rows)
+        result["ports"] = self._ports_for_payload(payload, listening)
+        return result
 
-    def _probe_ports(self, payload: dict[str, Any]) -> list[dict[str, Any]]:
-        ports = payload.get("ports") or []
-        if not ports:
+    def _load_listening_ports(self, payloads: list[dict[str, Any]]) -> list[tuple[str, str]] | None:
+        if not any(payload.get("ports") for payload in payloads):
             return []
-        probe_address = payload["probe_address"]
         client = self._client("root\\StandardCimv2")
-        results = []
         try:
             client.connect()
             rows = client.query("SELECT LocalAddress, LocalPort, State FROM MSFT_NetTCPConnection")
@@ -137,7 +153,7 @@ class ProcessWmiCollector(BaseCollector):
                 "event=process_wmi_port_probe_failed host=%s failed_stage=port_probe error_type=wmi_query_failed",
                 self.params.get("host"),
             )
-            return [{"port": port, "result_code": 2} for port in ports]
+            return None
         finally:
             client.close()
 
@@ -146,7 +162,17 @@ class ProcessWmiCollector(BaseCollector):
             if _to_int(row.get("State")) != _LISTEN_STATE:
                 continue
             listening.append((str(row.get("LocalAddress") or "").strip(), str(row.get("LocalPort") or "").strip()))
+        return listening
 
+    def _ports_for_payload(self, payload: dict[str, Any], listening: list[tuple[str, str]] | None) -> list[dict[str, Any]]:
+        ports = payload.get("ports") or []
+        if not ports:
+            return []
+        if listening is None:
+            # 查不到监听表（如 2008 R2 没有 MSFT_NetTCPConnection）时不上报，避免把端口误报成失活。
+            return []
+        probe_address = payload["probe_address"]
+        results = []
         for port in ports:
             alive = False
             for address, local_port in listening:

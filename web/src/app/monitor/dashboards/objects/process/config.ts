@@ -38,7 +38,7 @@ export const PROCESS_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       description: '是否至少有一个匹配进程正在上报指标。',
       unit: 'none',
       query:
-        'clamp_max(count((procstat_cpu_usage{instance_type="process", __$labels__} or procstat_cpu_usage_value{instance_type="process", __$labels__})) by (instance_id, process_name), 1)',
+        'clamp_max(sum((procstat_lookup_pid_count{instance_type="process", result="success", __$labels__} or procstat_lookup_pid_count_value{instance_type="process", result="success", __$labels__})) by (instance_id, process_name), 1)',
       color: PROCESS_PALETTE.emerald
     },
     {

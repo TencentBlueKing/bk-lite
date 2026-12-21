@@ -69,6 +69,169 @@ def compile_process_pattern(pattern: Any) -> re.Pattern[str]:
         raise ValueError(f"invalid process match pattern: {error}") from error
 
 
+_ERE_SPECIAL = set(".[()*+?{|^$\\")
+_ERE_OUTER_ESCAPES = {
+    "d": "[0-9]",
+    "D": "[^0-9]",
+    "w": "[[:alnum:]_]",
+    "W": "[^[:alnum:]_]",
+    "s": "[[:space:]]",
+    "S": "[^[:space:]]",
+    "A": "^",
+    "Z": "$",
+}
+_ERE_CLASS_ESCAPES = {"d": "0-9", "w": "[:alnum:]_", "s": "[:space:]"}
+_LITERAL_ESCAPES = {"t": "\t", "n": "\n", "r": "\r", "f": "\f", "v": "\v"}
+_LEADING_FLAGS_RE = re.compile(r"\(\?([a-zA-Z]+)\)")
+_QUANTIFIER_RE = re.compile(r"\{(\d*)(,(\d*))?\}")
+
+
+def _unsupported(construct: str) -> ValueError:
+    return ValueError(f"remote Linux match rule does not support {construct}")
+
+
+def _translate_ere_class(text: str, start: int) -> tuple[str, int]:
+    index = start + 1
+    negate = text.startswith("^", index)
+    if negate:
+        index += 1
+    items: list[str] = []
+    specials = {"]": False, "^": False, "[": False, "{": False, "-": False}
+    first = True
+    while index < len(text):
+        char = text[index]
+        if char == "]" and not first:
+            break
+        first = False
+        if char == "[" and text[index + 1 : index + 2] in {":", ".", "="}:
+            raise _unsupported("nested [: :] sets")
+        if char == "\\":
+            escape = text[index + 1 : index + 2]
+            index += 2
+            if escape in _ERE_CLASS_ESCAPES:
+                items.append(_ERE_CLASS_ESCAPES[escape])
+                continue
+            if escape.isalnum() and escape not in _LITERAL_ESCAPES:
+                raise _unsupported(f"\\{escape} in a character set")
+            char = _LITERAL_ESCAPES.get(escape, escape)
+        elif index + 2 < len(text) and text[index + 1] == "-" and text[index + 2] != "]":
+            high = text[index + 2]
+            if high == "\\" or char in specials or high in specials:
+                raise _unsupported("this character range")
+            items.append(f"{char}-{high}")
+            index += 3
+            continue
+        else:
+            index += 1
+        if char in specials:
+            specials[char] = True
+        else:
+            items.append(char)
+    if index >= len(text):
+        raise ValueError("invalid process match pattern: unterminated character set")
+    if specials["^"] and not any(specials[key] for key in "][{-") and not items and not negate:
+        return "\\^", index + 1
+    body = ("]" if specials["]"] else "") + "".join(items) + ("^" if specials["^"] else "")
+    body += ("[" if specials["["] else "") + ("{" if specials["{"] else "") + ("-" if specials["-"] else "")
+    return "[" + ("^" if negate else "") + body + "]", index + 1
+
+
+def python_regex_to_ere(pattern: str) -> tuple[str, bool]:
+    """把 Python 正则翻译成 bash ``=~`` 使用的 POSIX 扩展正则，返回 (ERE, 是否忽略大小写)。
+
+    只翻译能保持匹配结果一致的写法；断言、反向引用、单词边界等无法等价表达的写法直接报错。
+    字面左花括号输出为 ``[{]``：结果会进 Ansible raw 命令，不能拼出 Jinja 的起始标记。
+    """
+    compile_process_pattern(pattern)
+    text = str(pattern).strip()
+    nocase = False
+    flags = _LEADING_FLAGS_RE.match(text)
+    while flags:
+        for flag in flags.group(1):
+            if flag == "i":
+                nocase = True
+            elif flag not in "smau":
+                raise _unsupported(f"(?{flags.group(1)})")
+        text = text[flags.end() :]
+        flags = _LEADING_FLAGS_RE.match(text)
+
+    out: list[str] = []
+    index = 0
+    while index < len(text):
+        char = text[index]
+        if char == "\\":
+            escape = text[index + 1 : index + 2]
+            index += 2
+            if escape in _ERE_OUTER_ESCAPES:
+                out.append(_ERE_OUTER_ESCAPES[escape])
+            elif escape == "{":
+                out.append("[{]")
+            elif escape in _LITERAL_ESCAPES:
+                out.append(_LITERAL_ESCAPES[escape])
+            elif escape in _ERE_SPECIAL:
+                out.append("\\" + escape)
+            elif escape.isalnum():
+                raise _unsupported(f"\\{escape}")
+            else:
+                out.append(escape)
+            continue
+        if char == "[":
+            translated, index = _translate_ere_class(text, index)
+            out.append(translated)
+            continue
+        if char == "(":
+            if text.startswith("(?:", index):
+                out.append("(")
+                index += 3
+            elif text.startswith("(?P<", index):
+                out.append("(")
+                index = text.index(">", index) + 1
+            elif text.startswith("(?", index):
+                raise _unsupported(text[index : index + 4])
+            else:
+                out.append("(")
+                index += 1
+            continue
+        if char == "{":
+            quantifier = _QUANTIFIER_RE.match(text, index)
+            if quantifier and (quantifier.group(1) or quantifier.group(3)):
+                low = quantifier.group(1) or "0"
+                if quantifier.group(2) is None:
+                    out.append(f"{{{low}}}")
+                else:
+                    out.append(f"{{{low},{quantifier.group(3) or ''}}}")
+                index = quantifier.end()
+            else:
+                out.append("[{]")
+                index += 1
+                continue
+        elif char in "*+?":
+            out.append(char)
+            index += 1
+        else:
+            out.append(char)
+            index += 1
+            continue
+        if text.startswith("?", index):
+            index += 1
+        elif text.startswith("+", index):
+            raise _unsupported("possessive quantifiers")
+    return "".join(out), nocase
+
+
+def python_regex_to_dotnet(pattern: str) -> str:
+    """Windows 端用 .NET 正则匹配；只改写 Python 独有的命名组写法和 a/u/L 标志。"""
+    text = str(pattern).strip()
+    flags = _LEADING_FLAGS_RE.match(text)
+    if flags:
+        kept = "".join(flag for flag in flags.group(1) if flag in "imsx")
+        if "L" in flags.group(1):
+            raise ValueError("Windows match rule does not support (?L)")
+        text = (f"(?{kept})" if kept else "") + text[flags.end() :]
+    text = re.sub(r"\(\?P<([A-Za-z_][A-Za-z0-9_]*)>", r"(?<\1>", text)
+    return re.sub(r"\(\?P=([A-Za-z_][A-Za-z0-9_]*)\)", r"\\k<\1>", text)
+
+
 def process_matches(pattern: re.Pattern[str], name: Any, command_line: Any) -> bool:
     for candidate in (name, command_line):
         text = str(candidate or "")
@@ -116,6 +279,35 @@ def decode_remote_json(stdout: str) -> dict[str, Any]:
     if not isinstance(data, dict):
         raise RuntimeError("process collection returned invalid JSON object")
     return data
+
+
+_REMOTE_ERROR_MESSAGES = {
+    "invalid_payload": "process collection payload is invalid",
+    "process_query_failed": "target host process list query failed",
+}
+
+
+def decode_remote_results(stdout: str, expected: int) -> list[dict[str, Any]]:
+    data = decode_remote_json(stdout)
+    error = data.get("error")
+    if error and "results" not in data:
+        raise RuntimeError(_REMOTE_ERROR_MESSAGES.get(str(error), f"process collection failed: {error}"))
+    raw_results = data.get("results")
+    if isinstance(raw_results, dict):
+        raw_results = [raw_results]
+    if raw_results is None and expected == 1 and "lookup_ok" in data:
+        raw_results = [data]
+    if not isinstance(raw_results, list) or len(raw_results) != expected:
+        raise RuntimeError("process collection returned unexpected result count")
+    results = []
+    for item in raw_results:
+        if not isinstance(item, dict):
+            raise RuntimeError("process collection returned invalid result item")
+        ports = item.get("ports")
+        if isinstance(ports, dict):
+            item = {**item, "ports": [ports]}
+        results.append(item)
+    return results
 
 
 def _metric_line(name: str, labels: Mapping[str, Any], value: Any, timestamp_ms: int) -> str:

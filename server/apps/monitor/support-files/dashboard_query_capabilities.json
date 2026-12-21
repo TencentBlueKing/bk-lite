@@ -1734,13 +1734,6 @@
       "template": "rate(mysql_bytes_received{__$labels__}[__$window__])"
     },
     {
-      "id": "dashboard:v1:350a600d",
-      "object_names": [
-        "Host"
-      ],
-      "template": "clamp_max(count(procstat_cpu_usage{instance_type=\"process\", __$labels__}) by (instance_id, process_name, pattern), 1)"
-    },
-    {
       "id": "dashboard:v1:3517bce0",
       "object_names": [
         "InfluxDB"
@@ -2065,13 +2058,6 @@
         "Switch"
       ],
       "template": "any({instance_type='switch', collect_type='sflow', __$labels__}) by (instance_id)"
-    },
-    {
-      "id": "dashboard:v1:3df00f2f",
-      "object_names": [
-        "Process"
-      ],
-      "template": "clamp_max(count((procstat_cpu_usage{instance_type=\"process\", __$labels__} or procstat_cpu_usage_value{instance_type=\"process\", __$labels__})) by (instance_id, process_name), 1)"
     },
     {
       "id": "dashboard:v1:3df1b876",
@@ -2722,6 +2708,13 @@
         "Ping"
       ],
       "template": "clamp_max(100 - avg(ping_percent_packet_loss{__$labels__}), 100)"
+    },
+    {
+      "id": "dashboard:v1:51c42527",
+      "object_names": [
+        "Process"
+      ],
+      "template": "clamp_max(sum((procstat_lookup_pid_count{instance_type=\"process\", result=\"success\", __$labels__} or procstat_lookup_pid_count_value{instance_type=\"process\", result=\"success\", __$labels__})) by (instance_id, process_name), 1)"
     },
     {
       "id": "dashboard:v1:51dee34b",
@@ -6906,6 +6899,13 @@
         "Postgres"
       ],
       "template": "sum without (db) (rate(postgresql_tup_inserted{__$labels__}[__$window__]))"
+    },
+    {
+      "id": "dashboard:v1:da266986",
+      "object_names": [
+        "Host"
+      ],
+      "template": "clamp_max(sum(procstat_lookup_pid_count{instance_type=\"process\", result=\"success\", __$labels__}) by (instance_id, process_name, pattern), 1)"
     },
     {
       "id": "dashboard:v1:da4fbaac",

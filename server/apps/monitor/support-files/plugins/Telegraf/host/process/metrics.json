@@ -153,7 +153,7 @@
     {
       "metric_group": "Status",
       "name": "process_alive",
-      "query": "clamp_max(count(procstat_cpu_usage{instance_type=\"process\", __$labels__}) by (instance_id, process_name), 1)",
+      "query": "clamp_max(sum(procstat_lookup_pid_count{instance_type=\"process\", result=\"success\", __$labels__}) by (instance_id, process_name), 1)",
       "display_name": "Process Alive",
       "data_type": "Enum",
       "unit": "[{\"name\":\"失活\",\"id\":0,\"color\":\"#ff4d4f\"},{\"name\":\"存活\",\"id\":1,\"color\":\"#1ac44a\"}]",
@@ -161,7 +161,7 @@
         {"name": "process_name", "description": "process_name"}
       ],
       "instance_id_keys": ["instance_id", "process_name"],
-      "description": "Whether at least one matched process is currently reporting metrics."
+      "description": "Whether at least one process matched the rule. Zero means the process is gone."
     },
     {
       "metric_group": "Status",

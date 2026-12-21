@@ -5,6 +5,9 @@ The collector logs in to the target host over SSH or WinRM and collects matched 
 ## Before you start
 
 - Linux uses SSH. Authentication can be a password or a private key. An empty port defaults to `22`.
+- Nothing is installed on the target. Like remote host collection, Linux only needs bash and Windows needs PowerShell 3.0 or later.
+- Match rules are case-sensitive regular expressions against the process name or command line, for example `java.*order\.jar`, `app\d` or `(?i)nginx`. Linux does not support lookarounds, backreferences or `\b`; such a row fails with an explanatory error.
+- Rows with the same target IP, account and credential are collected in one login per interval. Each row is still reported separately.
 - Windows uses WinRM password authentication. The default protocol is HTTPS, and an empty port defaults to `5986`.
 - The selected node is the collector node, not the target host.
 - Every row needs a target host IP, a process name and a match rule.

@@ -831,8 +831,6 @@ class PolicyGroupService:
         pointer = PolicyGroupDefault.objects.filter(organization=organization, monitor_object=monitor_object).first()
         if pointer:
             group = pointer.policy_group
-            if group is not None and group.origin == PolicyGroup.ORIGIN_SYSTEM:
-                PolicyGroupService._backfill_missing_plugin_templates(group, monitor_object, operator=operator)
             return group
         templates = list(
             PolicyTemplate.objects.filter(
@@ -866,24 +864,6 @@ class PolicyGroupService:
         except IntegrityError:
             pointer = PolicyGroupDefault.objects.filter(organization=organization, monitor_object=monitor_object).first()
             return pointer.policy_group if pointer else None
-
-    @staticmethod
-    def _backfill_missing_plugin_templates(group, monitor_object, operator="system"):
-        """系统默认组生成后新出现的采集插件，补上该插件尚未入组的内置模板。已有插件的规则不改。"""
-        existing_rules = list(group.rules.select_related("source_template", "plugin"))
-        covered_plugin_ids = {rule.plugin_id for rule in existing_rules if rule.plugin_id}
-        missing = list(
-            PolicyTemplate.objects.filter(
-                template_type=PolicyTemplate.TYPE_BUILTIN,
-                monitor_object=monitor_object,
-            )
-            .exclude(plugin_id__in=covered_plugin_ids)
-            .select_related("plugin", "monitor_object")
-        )
-        if not missing:
-            return
-        current = [rule.source_template for rule in existing_rules if rule.source_template_id and rule.source_template]
-        PolicyGroupService.set_templates(group, current + missing, operator=operator)
 
     @staticmethod
     def join_failure_reason(exc):

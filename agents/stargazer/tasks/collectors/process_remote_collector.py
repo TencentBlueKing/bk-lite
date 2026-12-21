@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import json
 import logging
+import shlex
 from pathlib import Path
 from typing import Any
 
@@ -20,7 +22,8 @@ from .host_collector import (
     extract_ansible_failure_summary,
     format_ansible_failure_message,
 )
-from .process_metrics import build_process_payload, decode_remote_json, process_result_to_prometheus
+from .process_collect_batch import collect_host_batch
+from .process_metrics import build_process_payload, decode_remote_results, process_result_to_prometheus, python_regex_to_dotnet, python_regex_to_ere
 
 logger = logging.getLogger("stargazer.process_remote")
 
@@ -28,58 +31,48 @@ SCRIPTS_DIR = Path(__file__).parent / "scripts"
 PROCESS_EXECUTE_TIMEOUT = 60
 
 
-def _b64_text(value: str) -> str:
-    return base64.b64encode(str(value).encode("utf-8")).decode("ascii")
-
-
-def build_linux_process_command(payload: dict[str, Any]) -> str:
+def build_linux_process_command(payloads: list[dict[str, Any]]) -> str:
     script = (SCRIPTS_DIR / "linux" / "process_monitor.sh").read_text(encoding="utf-8")
-    ports = ",".join(payload.get("ports") or [])
-    prefix = (
-        f"BK_PROCESS_PATTERN_B64='{_b64_text(payload['pattern'])}' "
-        f"BK_PROCESS_PROBE_B64='{_b64_text(payload['probe_address'])}' "
-        f"BK_PROCESS_PORTS='{ports}' "
-        f"{LINUX_SCRIPT_WRAPPER_PREFIX} <<'{LINUX_SCRIPT_WRAPPER_EOF}'\n"
-    )
-    return f"{prefix}{script}\n{LINUX_SCRIPT_WRAPPER_EOF}\n"
+    assignments = [f"BK_PROCESS_COUNT={len(payloads)}"]
+    for index, payload in enumerate(payloads):
+        assignments.append(f"BK_PROCESS_RE_{index}={shlex.quote(payload['ere'])}")
+        assignments.append(f"BK_PROCESS_NOCASE_{index}={'1' if payload['nocase'] else '0'}")
+        assignments.append(f"BK_PROCESS_PROBE_{index}={shlex.quote(payload['probe_address'])}")
+        assignments.append(f"BK_PROCESS_PORTS_{index}={shlex.quote(','.join(payload.get('ports') or []))}")
+    prefix = " ".join(assignments)
+    return f"{prefix} {LINUX_SCRIPT_WRAPPER_PREFIX} <<'{LINUX_SCRIPT_WRAPPER_EOF}'\n{script}\n{LINUX_SCRIPT_WRAPPER_EOF}\n"
 
 
-def build_windows_process_command(payload: dict[str, Any]) -> str:
+def build_windows_process_command(payloads: list[dict[str, Any]]) -> str:
     script = (SCRIPTS_DIR / "windows" / "process_monitor.ps1").read_text(encoding="utf-8")
-    ports = ",".join(payload.get("ports") or [])
-    encoded_payload = base64.b64encode(
-        (
-            '{"pattern":%s,"process_name":%s,"ports":[%s],"probe_address":%s}'
-            % (
-                _json_string(payload["pattern"]),
-                _json_string(payload["process_name"]),
-                ",".join(_json_string(port) for port in (payload.get("ports") or [])),
-                _json_string(payload["probe_address"]),
-            )
-        ).encode("utf-8")
-    ).decode("ascii")
-    return f"$env:BK_PROCESS_PAYLOAD_B64='{encoded_payload}'; " f"$env:BK_PROCESS_PORTS='{ports}'; " f"{script}"
-
-
-def _json_string(value: Any) -> str:
-    text = str(value).replace("\\", "\\\\").replace('"', '\\"')
-    return f'"{text}"'
+    items = [{**payload, "pattern": payload["dotnet_pattern"]} for payload in payloads]
+    encoded_payload = base64.b64encode(json.dumps({"items": items}, ensure_ascii=False, separators=(",", ":")).encode("utf-8")).decode("ascii")
+    return f"$env:BK_PROCESS_PAYLOAD_B64='{encoded_payload}'; {script}"
 
 
 class ProcessRemoteCollector(BaseCollector):
+    def _os_type(self) -> str:
+        os_type = str(self.params.get("os_type", "linux") or "linux").strip().lower()
+        if os_type not in {"linux", "windows"}:
+            raise ValueError(f"unsupported os_type: {os_type}")
+        return os_type
+
     def _payload(self) -> dict[str, Any]:
-        return build_process_payload(
+        payload = build_process_payload(
             pattern=self.params.get("pattern"),
             process_name=self.params.get("process_name"),
             ports=self.params.get("ports"),
             probe_address=self.params.get("probe_address"),
         )
+        if self._os_type() == "linux":
+            payload["ere"], payload["nocase"] = python_regex_to_ere(payload["pattern"])
+        else:
+            payload["dotnet_pattern"] = python_regex_to_dotnet(payload["pattern"])
+        return payload
 
-    def _resolve_execution_config(self) -> dict[str, Any]:
+    def _resolve_connection(self) -> dict[str, Any]:
         host = self.params["host"]
-        os_type = str(self.params.get("os_type", "linux") or "linux").strip().lower()
-        if os_type not in {"linux", "windows"}:
-            raise ValueError(f"unsupported os_type: {os_type}")
+        os_type = self._os_type()
         username = self.params["username"]
         raw_port = self.params.get("port")
         ssh_like = os_type == "linux"
@@ -88,10 +81,6 @@ class ProcessRemoteCollector(BaseCollector):
         if not ansible_node_id:
             raise ValueError("missing ansible_node_id")
         credential_encoding = self.params.get("credential_encoding") or self.params.get("credentials_encoding") or "url"
-        payload = self._payload()
-        command = build_linux_process_command(payload) if ssh_like else build_windows_process_command(payload)
-        module = "raw" if ssh_like else "win_shell"
-        module_args = encode_ansible_raw_module_args(command) if ssh_like else command
 
         host_credential: dict[str, Any] = {
             "host": host,
@@ -119,28 +108,48 @@ class ProcessRemoteCollector(BaseCollector):
         return {
             "host": host,
             "os_type": os_type,
+            "ssh_like": ssh_like,
             "ansible_node_id": ansible_node_id,
             "host_credentials": [host_credential],
-            "module": module,
-            "module_args": module_args,
             "execute_timeout": int(self.params.get("timeout") or PROCESS_EXECUTE_TIMEOUT),
-            "payload": payload,
         }
 
     async def collect(self) -> str:
+        payload = self._payload()
+        timeout = int(self.params.get("timeout") or PROCESS_EXECUTE_TIMEOUT)
+        result = await collect_host_batch(
+            "process-remote",
+            self.params,
+            payload,
+            self._execute_batch,
+            wait_seconds=timeout + 15,
+        )
+        tags = self.params.get("tags") or {}
+        return process_result_to_prometheus(
+            result,
+            tags=tags,
+            process_name=payload["process_name"],
+            pattern=payload["pattern"],
+        )
+
+    async def _execute_batch(self, payloads: list[dict[str, Any]]) -> list[dict[str, Any]]:
         from core.infra.ansible_rpc import ansible_adhoc
 
-        config = await asyncio.to_thread(self._resolve_execution_config)
+        config = await asyncio.to_thread(self._resolve_connection)
+        command = build_linux_process_command(payloads) if config["ssh_like"] else build_windows_process_command(payloads)
+        module = "raw" if config["ssh_like"] else "win_shell"
+        module_args = encode_ansible_raw_module_args(command) if config["ssh_like"] else command
+        timeout = config["execute_timeout"] + max(len(payloads) - 1, 0) * 5
         result = await ansible_adhoc(
             ansible_node_id=config["ansible_node_id"],
             host_credentials=config["host_credentials"],
-            module=config["module"],
-            module_args=config["module_args"],
-            execute_timeout=config["execute_timeout"],
+            module=module,
+            module_args=module_args,
+            execute_timeout=timeout,
         )
-        return await asyncio.to_thread(self._process_result, result, config["payload"])
+        return await asyncio.to_thread(self._process_batch_result, result, len(payloads))
 
-    def _process_result(self, result: dict[str, Any], payload: dict[str, Any]) -> str:
+    def _process_batch_result(self, result: dict[str, Any], expected: int) -> list[dict[str, Any]]:
         host = self.params["host"]
         if not result.get("success"):
             summary = extract_ansible_failure_summary(result, host)
@@ -154,14 +163,4 @@ class ProcessRemoteCollector(BaseCollector):
             raise RuntimeError(format_ansible_failure_message(summary))
 
         stdout = HostCollector(self.params)._extract_stdout(result)
-        data = decode_remote_json(stdout)
-        ports = data.get("ports")
-        if isinstance(ports, dict):
-            data["ports"] = [ports]
-        tags = self.params.get("tags") or {}
-        return process_result_to_prometheus(
-            data,
-            tags=tags,
-            process_name=payload["process_name"],
-            pattern=payload["pattern"],
-        )
+        return decode_remote_results(stdout, expected)
