@@ -145,6 +145,31 @@ def test_matching_round_marker_marks_sync_pending(superuser, monkeypatch, mocker
 
     assert progress["data"]["id"] == started["data"]["id"]
     assert progress["data"]["stage"] == "upload"
+    assert progress["data"]["finished_at"] == ""
+
+
+@pytest.mark.django_db
+def test_marker_without_upload_progress_queues_sync_and_sync_finishes_the_run(superuser, monkeypatch, mocker):
+    _bypass_permission(monkeypatch)
+    task = _mysql()
+    _accepted_node(mocker, task)
+    CollectModelViewSet.as_view({"post": "collect_now"})(_request("post", superuser), pk=task.id)
+    queued = mocker.patch("apps.cmdb.services.immediate_collection.sync_collect_task.apply_async")
+    from django.test import TestCase
+
+    from apps.cmdb.constants.constants import CollectRunStatusType
+    from apps.cmdb.services.immediate_collection import ImmediateCollectionService, settle_synced_run
+
+    with TestCase.captureOnCommitCallbacks(execute=True):
+        ImmediateCollectionService.apply_marker(task, {"round_key": "round-15"})
+
+    queued.assert_called_once_with(args=(task.id,), kwargs={"resolve_latest_round": True}, countdown=10)
+    settle_synced_run(task.id, CollectRunStatusType.SUCCESS, {"collect_success": 1, "collect_failed": 0})
+    progress = _body(CollectModelViewSet.as_view({"get": "collect_run"})(_request("get", superuser), pk=task.id))
+
+    assert progress["data"]["stage"] == "finished"
+    assert progress["data"]["finished_at"]
+    assert progress["data"]["error_code"] == ""
 
 
 @pytest.mark.django_db
@@ -505,8 +530,14 @@ def test_stage_timeout_closes_the_run_and_allows_another(superuser, monkeypatch,
     from apps.cmdb.services.immediate_collection import expire_open_run
 
     expire_open_run(task)
+    timed_out = _body(CollectModelViewSet.as_view({"get": "collect_run"})(_request("get", superuser), pk=task.id))
     second = _body(CollectModelViewSet.as_view({"post": "collect_now"})(_request("post", superuser), pk=task.id))
 
+    assert timed_out["data"]["id"] == first["data"]["id"]
+    assert timed_out["data"]["error_code"] == "stage_timeout"
+    assert timed_out["data"]["error_stage"] == "collect"
+    assert timed_out["data"]["finished_at"]
+    assert timed_out["data"]["logs"][-1]["result"] == "超过时限，没有收到完成回程"
     assert second["data"]["id"] != first["data"]["id"]
     assert first["data"]["id"]
     assert second["data"]["stage"] == "collect"
@@ -533,6 +564,7 @@ def test_repeat_expire_stays_on_the_collect_stage(superuser, monkeypatch, mocker
     assert progress["data"]["finished_at"]
     assert len(timeouts) == 1
     assert timeouts[0]["stage"] == "collect"
+    assert timeouts[0]["result"] == "超过时限，没有收到完成回程"
 
 
 @pytest.mark.django_db
@@ -568,6 +600,7 @@ def test_many_targets_wait_for_each_collection_wave(superuser, monkeypatch, mock
     run = ImmediateCollectionRun.objects.get(collect_task=task)
     assert run.error_stage == "collect"
     assert run.error_code == "stage_timeout"
+    assert run.finished_at is not None
 
 
 @pytest.mark.django_db
@@ -590,7 +623,7 @@ def test_late_progress_does_not_change_a_timed_out_run(superuser, monkeypatch, m
     CollectModelViewSet.as_view({"post": "collect_now"})(_request("post", superuser), pk=task.id)
     mocker.patch("apps.cmdb.services.immediate_collection.sync_collect_task.apply_async")
     from apps.cmdb.nats.nats import receive_collection_progress
-    from apps.cmdb.services.immediate_collection import expire_open_run
+    from apps.cmdb.services.immediate_collection import expire_open_run, expire_stale_open_runs
 
     expire_open_run(task)
     receive_collection_progress(
@@ -606,6 +639,8 @@ def test_late_progress_does_not_change_a_timed_out_run(superuser, monkeypatch, m
     assert progress["data"]["error_stage"] == "collect"
     assert progress["data"]["finished_at"]
     assert all(not str(item["result"]).startswith("目标采集结束") for item in progress["data"]["logs"])
+    assert expire_stale_open_runs() == 0
+    assert [item["result"] for item in progress["data"]["logs"] if item["error_code"] == "stage_timeout"] == ["超过时限，没有收到完成回程"]
 
 
 def _age_open_run(task, seconds):
@@ -713,6 +748,71 @@ def test_duplicate_active_stops_the_manual_run(superuser, monkeypatch, mocker):
     assert body["data"]["finished_at"]
     assert body["data"]["logs"][0]["result"] == "周期任务正在采集，本次手动执行已终止。"
     assert task.exec_status == 0
+
+
+@pytest.mark.django_db
+def test_upload_failure_ends_the_run(superuser, monkeypatch, mocker):
+    _bypass_permission(monkeypatch)
+    task = _mysql()
+    node = _accepted_node(mocker, task)
+    first = _body(CollectModelViewSet.as_view({"post": "collect_now"})(_request("post", superuser), pk=task.id))
+    from apps.cmdb.nats.nats import receive_collection_progress
+
+    receive_collection_progress(
+        {"collect_task_id": task.id, "round_key": "round-15", "stage": "collect", "result": "succeeded", "channel": "device", "done": 1, "total": 1}
+    )
+    receive_collection_progress(
+        {
+            "collect_task_id": task.id,
+            "round_key": "round-15",
+            "stage": "upload",
+            "result": "failed",
+            "error_code": "marker_not_published",
+            "channel": "device",
+            "done": 1,
+            "total": 1,
+        }
+    )
+    progress = _body(CollectModelViewSet.as_view({"get": "collect_run"})(_request("get", superuser), pk=task.id))
+    second = _body(CollectModelViewSet.as_view({"post": "collect_now"})(_request("post", superuser), pk=task.id))
+
+    assert progress["data"]["stage"] == "failed"
+    assert progress["data"]["error_stage"] == "upload"
+    assert progress["data"]["finished_at"]
+    assert progress["data"]["logs"][-1]["result"] == "采集已结束，但完成标记没有写入"
+    assert second["data"]["id"] != first["data"]["id"]
+    assert node.return_value.run_telegraf_child_configs_once.call_count == 2
+
+
+@pytest.mark.django_db
+def test_collect_and_upload_success_then_sync_finishes_the_run(superuser, monkeypatch, mocker):
+    _bypass_permission(monkeypatch)
+    task = _mysql()
+    _accepted_node(mocker, task)
+    mocker.patch("apps.cmdb.services.immediate_collection.sync_collect_task.apply_async")
+    CollectModelViewSet.as_view({"post": "collect_now"})(_request("post", superuser), pk=task.id)
+    from apps.cmdb.constants.constants import CollectRunStatusType
+    from apps.cmdb.nats.nats import receive_collection_progress
+    from apps.cmdb.services.immediate_collection import settle_synced_run
+
+    receive_collection_progress(
+        {"collect_task_id": task.id, "round_key": "round-15", "stage": "collect", "result": "succeeded", "channel": "device", "done": 1, "total": 1}
+    )
+    waiting = _body(CollectModelViewSet.as_view({"get": "collect_run"})(_request("get", superuser), pk=task.id))
+    receive_collection_progress(
+        {"collect_task_id": task.id, "round_key": "round-15", "stage": "upload", "result": "succeeded", "channel": "device", "done": 1, "total": 1}
+    )
+    queued = _body(CollectModelViewSet.as_view({"get": "collect_run"})(_request("get", superuser), pk=task.id))
+    settle_synced_run(task.id, CollectRunStatusType.SUCCESS, {"collect_success": 1, "collect_failed": 0})
+    progress = _body(CollectModelViewSet.as_view({"get": "collect_run"})(_request("get", superuser), pk=task.id))
+
+    assert waiting["data"]["stage"] == "upload"
+    assert waiting["data"]["finished_at"] == ""
+    assert queued["data"]["stage"] == "upload"
+    assert queued["data"]["finished_at"] == ""
+    assert any(item["result"] == "完成标记已写入" for item in queued["data"]["logs"])
+    assert progress["data"]["stage"] == "finished"
+    assert progress["data"]["finished_at"]
 
 
 @pytest.mark.django_db
