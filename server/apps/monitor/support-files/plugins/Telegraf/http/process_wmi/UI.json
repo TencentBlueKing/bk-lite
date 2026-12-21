@@ -3,10 +3,9 @@
   "instance_type": "process",
   "collect_type": "http",
   "config_type": [
-    "windows_wmi"
+    "process_wmi"
   ],
   "collector": "Telegraf",
-  "config_type_field": "metric_type",
   "instance_id": "{{cloud_region}}_os_{{host}}",
   "node_selector": {
     "is_container": true

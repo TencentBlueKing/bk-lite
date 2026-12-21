@@ -6,7 +6,7 @@
 {%- if not inner -%}
 {%- set inner = '127.0.0.1' -%}
 {%- endif %}
-{%- set port_header = ports | join(',') if ports is iterable and ports is not string else (ports | default('', true)) -%}
+{%- set port_header = ports | join(',') -%}
 [[inputs.prometheus]]
     startup_error_behavior = "retry"
     urls = ["${STARGAZER_URL}/api/monitor/process/metrics"]

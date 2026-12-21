@@ -14,7 +14,7 @@ from apps.monitor.services.host_resource_top import DEFAULT_INTERVAL_SECONDS
 from apps.monitor.utils.dimension import parse_instance_id
 
 PROCESS_OBJECT_NAME = "Process"
-PROCESS_REPORTING_QUERY = 'procstat_cpu_usage{instance_type="process"}'
+PROCESS_REPORTING_QUERY = 'procstat_cpu_usage{instance_type="process"} or procstat_cpu_usage_value{instance_type="process"}'
 STATUS_HEALTHY = "正常"
 STATUS_UNHEALTHY = "异常"
 STATUS_NO_DATA = "无数据"
