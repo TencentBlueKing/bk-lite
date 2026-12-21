@@ -3,19 +3,27 @@
 import React, { useEffect, useRef, useState } from 'react';
 import BaseTaskForm, { BaseTaskRef } from './baseTask';
 import { useCollectApi } from '@/app/cmdb/api';
-import { useLocale } from '@/context/locale';
 import { useTranslation } from '@/utils/i18n';
+import { useCollectionFormLayout } from '../hooks/useCollectionFormLayout';
 import { useTaskForm } from '../hooks/useTaskForm';
 import { getCleanupFormValues } from '../hooks/useTaskForm';
 import { TreeNode, ModelItem } from '@/app/cmdb/types/autoDiscovery';
 import { Form, Spin, message } from 'antd';
 import {
-  CLOUD_FORM_INITIAL_VALUES,
+  getCloudFormInitialValues,
   PASSWORD_PLACEHOLDER,
 } from '@/app/cmdb/constants/professCollection';
-import { formatTaskValues, normalizeCredentialPool, trimFormString } from '../hooks/formatTaskValues';
+import { formatTaskValues, normalizeCredentialPool, trimFormString, withTaskCredentialSource } from '../hooks/formatTaskValues';
 import useAssetManageStore from '@/app/cmdb/store/useAssetManage';
 import CredentialPoolEditor from './credentialPoolEditor';
+import {
+  buildCloudCredential,
+  buildCloudRegionQueryParams,
+  getCloudCredentialConfig,
+  restoreCloudCredential,
+  validateCloudCredential,
+} from './cloudCredentialConfig';
+import { buildCloudCredentialHelp } from './credentialHelp';
 
 interface RegionItem {
   cloud_type: string;
@@ -45,13 +53,16 @@ const CloudTask: React.FC<cloudTaskFormProps> = ({
   editId,
 }) => {
   const { t } = useTranslation();
+  const collectionFormLayout = useCollectionFormLayout();
   const baseRef = useRef<BaseTaskRef>(null as any);
-  const localeContext = useLocale();
   const { model_id: modelId } = modelItem;
+  const cloudCredentialConfig = getCloudCredentialConfig(modelId);
+  const cloudFormInitialValues = getCloudFormInitialValues(modelItem.default_timeout);
   const [regions, setRegions] = useState<RegionItem[]>([]);
   const [loadingRegions, setLoadingRegions] = useState(false);
   const collectApi = useCollectApi();
-  const { copyTaskData, setCopyTaskData } = useAssetManageStore();
+  const { copyTaskData, setCopyTaskData, editingId } = useAssetManageStore();
+  const taskId = editId ?? editingId;
 
   const {
     form,
@@ -63,7 +74,7 @@ const CloudTask: React.FC<cloudTaskFormProps> = ({
   } = useTaskForm({
     modelId,
     editId,
-    initialValues: CLOUD_FORM_INITIAL_VALUES,
+    initialValues: cloudFormInitialValues,
     onSuccess,
     onClose,
     formatValues: (values) => {
@@ -84,45 +95,42 @@ const CloudTask: React.FC<cloudTaskFormProps> = ({
       });
 
       const instance = baseRef.current?.instOptions?.find(
-        (item: any) => item.value === values.instId
+        (item) => item.value === values.instUuid
       );
 
-      const credential: any = {
-        regions: regionItem,
-      };
-
-      if (accessKey && accessKey !== PASSWORD_PLACEHOLDER) {
-        credential.accessKey = accessKey;
-      }
-
-      if (accessSecret && accessSecret !== PASSWORD_PLACEHOLDER) {
-        credential.accessSecret = accessSecret;
-      }
+      const credential = withTaskCredentialSource(credentialValue, buildCloudCredential(
+        modelId,
+        {
+          ...credentialValue,
+          accessKey,
+          accessSecret,
+        },
+        regionItem,
+      ));
 
       return {
         ...baseData,
         instances: instance?.origin && [instance.origin],
-        credential,
+        credential: [credential],
       };
     },
   });
 
   // 构建表单值，用于复制任务和编辑任务中回填表单数据（true:复制任务，false:编辑任务）
   const buildFormValues = (values: any, isCopy: boolean) => {
-    const regionItem = values.credential?.regions;
     return {
       ...getCleanupFormValues(values),
       ...values,
       taskName: isCopy ? '' : values.name,
-      credentialPool: [{
-        accessKey: isCopy ? values.credential?.accessKey : PASSWORD_PLACEHOLDER,
-        accessSecret: isCopy ? '' : PASSWORD_PLACEHOLDER,
-        regionId: regionItem?.resource_id,
-        regionName: regionItem?.resource_name,
-      }],
+      credentialPool: [
+        withTaskCredentialSource(
+          normalizeCredentialPool(values.credential)[0] || {},
+          restoreCloudCredential(modelId, values.credential || {}, isCopy),
+        ),
+      ],
       organization: values.team || [],
       timeout: values.timeout,
-      instId: values.instances?.[0]?._id,
+      instUuid: values.instances?.[0]?.inst_uuid,
       accessPointId: values.access_point?.[0]?.id,
     };
   };
@@ -132,29 +140,26 @@ const CloudTask: React.FC<cloudTaskFormProps> = ({
     accessSecret: string,
     cloudRegionId: string,
     refreshFlag = true,
-    host?: string
+    host?: string,
+    projectId?: string,
+    savedTaskId: number | null = taskId,
+    vaultCredentialId?: string,
   ) => {
-    if (!accessKey || !accessSecret || !cloudRegionId) return;
+    const canUseSavedTask = Boolean(savedTaskId);
+    if ((!accessKey || !accessSecret) && !canUseSavedTask && !vaultCredentialId) return;
+    if (!cloudRegionId) return;
     setLoadingRegions(true);
     try {
-      const isCredentialUnchanged =
-        accessKey === PASSWORD_PLACEHOLDER && accessSecret === PASSWORD_PLACEHOLDER;
-
-      const params: any = {
-        model_id: modelId,
-        cloud_id: cloudRegionId,
-      };
-
-      if (host) {
-        params.host = host;
-      }
-
-      if (editId && isCredentialUnchanged) {
-        params.task_id = editId;
-      } else {
-        params.access_key = accessKey;
-        params.access_secret = accessSecret;
-      }
+      const params = buildCloudRegionQueryParams({
+        modelId,
+        cloudRegionId,
+        accessKey,
+        accessSecret,
+        editId: savedTaskId,
+        vaultCredentialId,
+        host,
+        projectId,
+      });
 
       const data = await collectApi.getCollectRegions(params);
       setRegions(data || []);
@@ -175,7 +180,11 @@ const CloudTask: React.FC<cloudTaskFormProps> = ({
       ...rawValues,
       accessKey: trimFormString(credentialValue.accessKey),
       accessSecret: trimFormString(credentialValue.accessSecret),
+      projectId: trimFormString(credentialValue.projectId),
     };
+    const vaultCredentialId = credentialValue.credential_source === 'vault'
+      ? trimFormString(credentialValue.vault_credential_id)
+      : undefined;
 
     form.setFieldValue('credentialPool', [{
       ...credentialValue,
@@ -183,25 +192,39 @@ const CloudTask: React.FC<cloudTaskFormProps> = ({
       accessSecret: values.accessSecret,
     }]);
 
-    const isAccessKeyPlaceholder = values.accessKey === PASSWORD_PLACEHOLDER;
-    const isAccessSecretPlaceholder = values.accessSecret === PASSWORD_PLACEHOLDER;
+    const isAbsentSecret = (value?: string) => {
+      const normalized = trimFormString(value);
+      return !normalized || normalized === PASSWORD_PLACEHOLDER;
+    };
     const isCredentialUnchanged =
-      isAccessKeyPlaceholder && isAccessSecretPlaceholder;
+      Boolean(taskId)
+      && isAbsentSecret(values.accessKey)
+      && isAbsentSecret(values.accessSecret);
     const hasMixedCredentialState =
-      isAccessKeyPlaceholder !== isAccessSecretPlaceholder;
+      Boolean(taskId)
+      && isAbsentSecret(values.accessKey) !== isAbsentSecret(values.accessSecret);
 
-    if (hasMixedCredentialState) {
+    if (!vaultCredentialId && hasMixedCredentialState) {
       message.error(
         `${t('common.inputMsg')}${t('Collection.cloudTask.accessKey')} / ${t('Collection.cloudTask.accessSecret')}`
       );
       return;
     }
 
-    if ((!values.accessKey || !values.accessSecret) && !isCredentialUnchanged) {
+    if (!vaultCredentialId && (!values.accessKey || !values.accessSecret) && !isCredentialUnchanged) {
       const msg = !values.accessKey
         ? t('Collection.cloudTask.accessKey')
         : t('Collection.cloudTask.accessSecret');
       message.error(t('common.inputMsg') + msg);
+      return;
+    }
+    if (
+      cloudCredentialConfig.requiresProjectId
+      && !trimFormString(values.projectId)
+    ) {
+      message.error(
+        t('common.inputMsg') + t('Collection.cloudTask.projectId'),
+      );
       return;
     }
     if (!values.accessPointId) {
@@ -214,9 +237,10 @@ const CloudTask: React.FC<cloudTaskFormProps> = ({
     );
     const cloudRegion = selectedAccessPoint?.origin?.cloud_region || '';
 
-    const instId = form.getFieldValue('instId');
-    const instOption = baseRef.current?.instOptions?.find((item: any) => item.value === instId);
-    const host = instOption?.origin?.endpoint || undefined;
+    const instUuid = form.getFieldValue('instUuid');
+    const instOption = baseRef.current?.instOptions?.find((item) => item.value === instUuid);
+    const endpoint = instOption?.origin?.endpoint;
+    const host = typeof endpoint === 'string' ? endpoint : undefined;
 
     await fetchRegions(
       values.accessKey,
@@ -224,6 +248,9 @@ const CloudTask: React.FC<cloudTaskFormProps> = ({
       cloudRegion,
       refreshFlag,
       host,
+      values.projectId,
+      taskId,
+      vaultCredentialId,
     );
   };
 
@@ -235,14 +262,15 @@ const CloudTask: React.FC<cloudTaskFormProps> = ({
     const initForm = async () => {
       if (copyTaskData) {
         const values = copyTaskData;
-        const regionItem = values.credential?.regions;
+        const regionItem = normalizeCredentialPool(values.credential)[0]?.regions;
 
         // 复制任务中回填表单数据（此时任务名称和密码为空，需要用户手动输入）
         form.setFieldsValue(buildFormValues(values, true));
         setRegions(regionItem ? [regionItem] : []);
       } else if (editId) {
         const values = await fetchTaskDetail(editId);
-        const regionItem = values.credential?.regions;
+        const credentialItem = normalizeCredentialPool(values.credential)[0];
+        const regionItem = credentialItem?.regions;
 
         // 编辑任务中回填表单数据
         form.setFieldsValue(buildFormValues(values, false));
@@ -250,28 +278,44 @@ const CloudTask: React.FC<cloudTaskFormProps> = ({
 
         const cloudRegion = values.access_point?.[0]?.cloud_region || '';
         if (cloudRegion) {
-          fetchRegions(PASSWORD_PLACEHOLDER, PASSWORD_PLACEHOLDER, cloudRegion, false, values.instances?.[0]?.endpoint || undefined);
+          fetchRegions(
+            PASSWORD_PLACEHOLDER,
+            PASSWORD_PLACEHOLDER,
+            cloudRegion,
+            false,
+            values.instances?.[0]?.endpoint || undefined,
+            undefined,
+            editId,
+          );
         }
       } else {
         form.setFieldsValue({
-          ...CLOUD_FORM_INITIAL_VALUES,
+          ...cloudFormInitialValues,
           credentialPool: [{ accessKey: '', accessSecret: '', regionId: '' }],
         });
       }
     };
     initForm();
-  }, [modelId, copyTaskData, setCopyTaskData]);
+  }, [modelId, copyTaskData, setCopyTaskData, editId]);
 
   const validateCredentialPool = (_: any, value?: any[]) => {
     const credentialValue = normalizeCredentialPool(value)[0] || {};
-    if (!trimFormString(credentialValue.accessKey)) {
-      return Promise.reject(new Error(t('common.inputMsg') + t('Collection.cloudTask.accessKey')));
+    if (credentialValue.credential_source === 'vault' && !credentialValue.vault_credential_id) {
+      return Promise.reject(new Error('请选择已有凭据'));
     }
-    if (!trimFormString(credentialValue.accessSecret)) {
-      return Promise.reject(new Error(t('common.inputMsg') + t('Collection.cloudTask.accessSecret')));
-    }
-    if (!credentialValue.regionId) {
-      return Promise.reject(new Error(t('common.selectTip') + t('Collection.cloudTask.region')));
+    const invalidField = validateCloudCredential(modelId, credentialValue);
+    if (invalidField) {
+      const label = invalidField === 'accessKey'
+        ? t(cloudCredentialConfig.accessKeyLabelKey)
+        : invalidField === 'accessSecret'
+          ? t(cloudCredentialConfig.accessSecretLabelKey)
+          : invalidField === 'projectId'
+            ? t('Collection.cloudTask.projectId')
+            : t('Collection.cloudTask.region');
+      const prefix = invalidField === 'regionId'
+        ? t('common.selectTip')
+        : t('common.inputMsg');
+      return Promise.reject(new Error(prefix + label));
     }
     return Promise.resolve();
   };
@@ -279,11 +323,10 @@ const CloudTask: React.FC<cloudTaskFormProps> = ({
   return (
     <Spin spinning={loading}>
       <Form
+        {...collectionFormLayout}
         form={form}
-        layout="horizontal"
-        labelCol={{ span: localeContext.locale === 'en' ? 6 : 5 }}
         onFinish={onFinish}
-        initialValues={CLOUD_FORM_INITIAL_VALUES}
+        initialValues={cloudFormInitialValues}
       >
         <BaseTaskForm
           ref={baseRef}
@@ -293,8 +336,8 @@ const CloudTask: React.FC<cloudTaskFormProps> = ({
           submitLoading={submitLoading}
           instPlaceholder={`${t('Collection.cloudTask.cloudAccount')}`}
           timeoutProps={{
-            min: 0,
-            defaultValue: 600,
+            min: 1,
+            max: 86400,
             addonAfter: t('Collection.k8sTask.second'),
           }}
         >
@@ -304,6 +347,9 @@ const CloudTask: React.FC<cloudTaskFormProps> = ({
             validateTrigger={[]}
           >
             <CredentialPoolEditor
+              collectModelId={modelId}
+              vaultCategory={modelItem.credential_category}
+              vaultTypeKeys={modelItem.credential_type_keys}
               credentialShape="cloud"
               editMode={Boolean(editId)}
               maxCount={1}
@@ -317,6 +363,14 @@ const CloudTask: React.FC<cloudTaskFormProps> = ({
               }))}
               onCloudRegionRefresh={() => handleRefreshRegions()}
               onCredentialFieldChange={handleCredentialChange}
+              cloudCredentialLabels={{
+                accessKey: t(cloudCredentialConfig.accessKeyLabelKey),
+                accessSecret: t(cloudCredentialConfig.accessSecretLabelKey),
+                ...(cloudCredentialConfig.requiresProjectId
+                  ? { projectId: t('Collection.cloudTask.projectId') }
+                  : {}),
+              }}
+              credentialHelp={buildCloudCredentialHelp(modelId, t)}
             />
           </Form.Item>
         </BaseTaskForm>

@@ -1,13 +1,59 @@
 """Playbook序列化器"""
 
 import os
+import re
 
 import yaml
+from django.db import transaction
 from rest_framework import serializers
 
 from apps.core.utils.serializers import TeamSerializer
 from apps.job_mgmt.models import Playbook
+from apps.job_mgmt.serializers.organization_batch import SelectionSerializer
+from apps.job_mgmt.services.template_revision import TemplateRevisionService, display_revision_label, request_operator
+from apps.job_mgmt.utils.i18n import serializer_message
 from apps.job_mgmt.utils.playbook_archive import enforce_archive_limits, open_archive, validate_archive_extension
+
+# 顶层参数行：仅匹配无缩进行首 key（vars/defaults 的扁平变量）
+_TOP_LEVEL_KEY_RE = re.compile(r"^([A-Za-z_][\w.-]*)\s*:")
+
+
+def _trailing_comment(line: str) -> str:
+    """提取行尾 `#` 注释；忽略引号内的 `#`。"""
+    in_single = False
+    in_double = False
+    for index, char in enumerate(line):
+        if char == "'" and not in_double:
+            in_single = not in_single
+        elif char == '"' and not in_single:
+            if index > 0 and line[index - 1] == "\\":
+                continue
+            in_double = not in_double
+        elif char == "#" and not in_single and not in_double:
+            return line[index + 1 :].strip()
+    return ""
+
+
+def _extract_inline_descriptions(text: str) -> dict:
+    """
+    从 YAML 原文提取顶层参数的行尾注释作为 description。
+
+    约定：只认同一行行尾 `# ...`；上一行注释、缩进子键均忽略。
+    """
+    descriptions = {}
+    for raw_line in text.splitlines():
+        if not raw_line or raw_line[0] in " \t":
+            continue
+        stripped = raw_line.lstrip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        match = _TOP_LEVEL_KEY_RE.match(raw_line)
+        if not match:
+            continue
+        comment = _trailing_comment(raw_line)
+        if comment:
+            descriptions[match.group(1)] = comment
+    return descriptions
 
 
 def parse_playbook_zip(file) -> dict:
@@ -138,18 +184,21 @@ def _extract_params_from_yaml(content: bytes) -> list:
     从 YAML 内容提取参数定义
 
     返回格式: [{"name": str, "default": any, "description": str}]
+    description 来自参数行行尾 `#` 注释（若有）。
     """
     params = []
     try:
-        data = yaml.safe_load(content.decode("utf-8", errors="ignore"))
+        text = content.decode("utf-8", errors="ignore")
+        data = yaml.safe_load(text)
         if not isinstance(data, dict):
             return params
 
+        descriptions = _extract_inline_descriptions(text)
         for key, value in data.items():
             param = {
                 "name": key,
                 "default": value if not isinstance(value, (dict, list)) else None,
-                "description": "",
+                "description": descriptions.get(str(key), ""),
             }
             params.append(param)
     except Exception:
@@ -336,22 +385,31 @@ def extract_file_from_archive(file_obj, file_path: str) -> dict:
 class PlaybookListSerializer(TeamSerializer):
     """Playbook列表序列化器（返回精简字段）"""
 
+    current_revision_label = serializers.SerializerMethodField()
+
     class Meta:
         model = Playbook
         fields = [
             "id",
             "name",
             "version",
+            "team",
             "team_name",
             "created_by",
             "updated_by",
             "updated_at",
             "description",
+            "current_revision_label",
         ]
+
+    def get_current_revision_label(self, obj):
+        return display_revision_label(obj)
 
 
 class PlaybookDetailSerializer(serializers.ModelSerializer):
     """Playbook详情序列化器（包含解析后的内容）"""
+
+    current_revision_label = serializers.SerializerMethodField()
 
     class Meta:
         model = Playbook
@@ -363,11 +421,16 @@ class PlaybookDetailSerializer(serializers.ModelSerializer):
             "readme",
             "file_list",
             "params",
+            "team",
             "created_by",
             "updated_by",
             "updated_at",
+            "current_revision_label",
         ]
         read_only_fields = fields
+
+    def get_current_revision_label(self, obj):
+        return display_revision_label(obj)
 
 
 class PlaybookCreateSerializer(serializers.Serializer):
@@ -384,7 +447,7 @@ class PlaybookCreateSerializer(serializers.Serializer):
     def validate_file(self, value):
         """验证上传的文件"""
         if not value:
-            raise serializers.ValidationError("文件不能为空")
+            raise serializers.ValidationError(serializer_message(self, "error.file_required", "File is required"))
 
         try:
             validate_archive_extension(value.name)
@@ -416,21 +479,22 @@ class PlaybookCreateSerializer(serializers.Serializer):
         domain = getattr(request.user, "domain", "domain.com") if request else "domain.com"
 
         # 创建 Playbook
-        playbook = Playbook.objects.create(
-            name=name,
-            version=version,
-            file=file,
-            team=team,
-            readme=parsed["readme"],
-            file_list=parsed["file_list"],
-            params=parsed["params"],
-            created_by=username,
-            updated_by=username,
-            domain=domain,
-            updated_by_domain=domain,
-        )
-
-        return playbook
+        with transaction.atomic():
+            playbook = Playbook.objects.create(
+                name=name,
+                version=version,
+                file=file,
+                team=team,
+                readme=parsed["readme"],
+                file_list=parsed["file_list"],
+                params=parsed["params"],
+                created_by=username,
+                updated_by=username,
+                domain=domain,
+                updated_by_domain=domain,
+            )
+            TemplateRevisionService.capture_playbook(playbook, operator=username)
+            return playbook
 
 
 class PlaybookUpdateSerializer(serializers.ModelSerializer):
@@ -442,6 +506,23 @@ class PlaybookUpdateSerializer(serializers.ModelSerializer):
     class Meta:
         model = Playbook
         fields = ["name", "description", "team"]
+
+    def update(self, instance, validated_data):
+        before, before_bytes, before_name = TemplateRevisionService.playbook_state(instance)
+        before_at = instance.updated_at
+        before_by = instance.updated_by or ""
+        with transaction.atomic():
+            instance = super().update(instance, validated_data)
+            TemplateRevisionService.capture_playbook(
+                instance,
+                operator=request_operator(self) or instance.updated_by or "",
+                before=before,
+                before_bytes=before_bytes,
+                before_name=before_name,
+                before_at=before_at,
+                before_by=before_by,
+            )
+            return instance
 
 
 class PlaybookUpgradeSerializer(serializers.Serializer):
@@ -456,7 +537,7 @@ class PlaybookUpgradeSerializer(serializers.Serializer):
     def validate_file(self, value):
         """验证上传的文件"""
         if not value:
-            raise serializers.ValidationError("文件不能为空")
+            raise serializers.ValidationError(serializer_message(self, "error.file_required", "File is required"))
 
         try:
             validate_archive_extension(value.name)
@@ -495,52 +576,54 @@ class PlaybookUpgradeSerializer(serializers.Serializer):
         """
         更新版本
 
-        1. 删除旧文件
-        2. 上传新文件
-        3. 解析 ZIP 包内容
-        4. 更新版本号（自动或手动）
-        5. 从文件名更新 name
+        1. 先保留当前内容的版本快照（含压缩包副本）
+        2. 删除旧的当前文件
+        3. 上传新文件并解析
+        4. 更新语义版本号（自动或手动）
+        5. 再记一条新版本
         """
         file = validated_data["file"]
         new_version = validated_data.get("version", "").strip()
+        operator = request_operator(self)
 
-        # 删除旧文件，避免存储泄漏
-        if instance.file:
-            instance.file.delete(save=False)
+        with transaction.atomic():
+            TemplateRevisionService.capture_playbook(instance, operator=operator)
 
-        # 版本号逻辑：不填则自动 +0.0.1
-        if not new_version:
-            new_version = self._increment_version(instance.version)
+            # 删除旧的当前文件。历史快照已持有自己的副本。
+            if instance.file:
+                instance.file.delete(save=False)
 
-        # 从文件名提取新的 Playbook 名称
-        filename = file.name
-        name = os.path.splitext(filename)[0]
-        if name.endswith(".tar"):
-            name = name[:-4]
+            # 版本号逻辑：不填则自动 +0.0.1
+            if not new_version:
+                new_version = self._increment_version(instance.version)
 
-        # 解析 ZIP 包内容
-        parsed = parse_playbook_zip(file)
+            # 从文件名提取新的 Playbook 名称
+            filename = file.name
+            name = os.path.splitext(filename)[0]
+            if name.endswith(".tar"):
+                name = name[:-4]
 
-        # 获取当前用户信息
-        request = self.context.get("request")
-        username = getattr(request.user, "username", "") if request else ""
-        domain = getattr(request.user, "domain", "domain.com") if request else "domain.com"
+            # 解析 ZIP 包内容
+            parsed = parse_playbook_zip(file)
 
-        # 更新实例
-        instance.file = file
-        instance.name = name
-        instance.version = new_version
-        instance.readme = parsed["readme"]
-        instance.file_list = parsed["file_list"]
-        instance.params = parsed["params"]
-        instance.updated_by = username
-        instance.updated_by_domain = domain
-        instance.save()
+            # 获取当前用户信息
+            request = self.context.get("request")
+            username = getattr(request.user, "username", "") if request else ""
+            domain = getattr(request.user, "domain", "domain.com") if request else "domain.com"
 
-        return instance
+            # 更新实例
+            instance.file = file
+            instance.name = name
+            instance.version = new_version
+            instance.readme = parsed["readme"]
+            instance.file_list = parsed["file_list"]
+            instance.params = parsed["params"]
+            instance.updated_by = username
+            instance.updated_by_domain = domain
+            instance.save()
+            TemplateRevisionService.capture_playbook(instance, operator=operator or username)
+            return instance
 
 
-class PlaybookBatchDeleteSerializer(serializers.Serializer):
-    """Playbook批量删除序列化器"""
-
-    ids = serializers.ListField(child=serializers.IntegerField(), min_length=1, help_text="要删除的PlaybookID列表")
+class PlaybookBatchDeleteSerializer(SelectionSerializer):
+    """校验批量删除的选择范围。"""

@@ -1,26 +1,89 @@
 'use client';
-import { useEffect, useState, useRef, useCallback } from 'react';
-import { Menu, Input, Button, message, Modal, Tag, Segmented } from 'antd';
+import { useEffect, useState, useRef } from 'react';
+import { Input, Button, message, Modal, Tag, Segmented, Tooltip } from 'antd';
+import { PlusOutlined } from '@ant-design/icons';
 import useApiClient from '@/utils/request';
 import useNodeManagerApi from '@/app/node-manager/api';
 import EntityList from '@/components/entity-list/index';
-import { useRouter } from 'next/navigation';
+import GridEntityCard from '@/components/grid-entity-card';
+import CardGridSkeleton from '@/components/card-grid-skeleton';
+import SourceOriginBadge from '@/components/source-origin-badge';
+import Icon from '@/components/icon';
+import { useScreenAwareRouter } from '@/console-layout';
 import { useTranslation } from '@/utils/i18n';
-import type { CardItem } from '@/app/node-manager/types';
+import type { CardItem, CardTag } from '@/app/node-manager/types';
 import CollectorModal from '@/app/node-manager/components/sidecar/collectorModal';
+import CollectorReleaseImportModal from '@/app/node-manager/components/collectorReleaseImportModal';
 import { ModalRef } from '@/app/node-manager/types';
 import PermissionWrapper from '@/components/permission';
 import { useCollectorMenuItem } from '@/app/node-manager/hooks/collector';
 import { useCommon } from '@/app/node-manager/context/common';
+import { buildCollectorPackStatusTag } from '@/app/node-manager/utils/collectorConfig';
+import { buildCollectNeedUpdateAssetUrl } from '@/app/monitor/utils/collectNeedUpdate';
 import { cloneDeep } from 'lodash';
+import type { MoreActionsDropdownItem } from '@/components/more-actions-dropdown';
 const { Search } = Input;
 const { confirm } = Modal;
 
+type CollectorCard = CardItem & {
+  is_pre?: boolean;
+  is_build_in?: boolean;
+};
+
+function collectorOrigin(item: CollectorCard) {
+  if (typeof item.is_pre === 'boolean') {
+    return item.is_pre ? 'builtin' : 'external';
+  }
+  if (typeof item.is_build_in === 'boolean') {
+    return item.is_build_in ? 'builtin' : 'external';
+  }
+  return undefined;
+}
+
+function collectorCardMeta(item: CollectorCard) {
+  const origin = collectorOrigin(item);
+  const labels: string[] = [];
+  const statusTags: Array<{ name: string; color?: string; tooltip?: string }> = [];
+  (item.tagList || []).forEach((tag: CardTag) => {
+    if (typeof tag === 'object' && tag?.name) {
+      statusTags.push(tag);
+    } else if (tag) {
+      labels.push(String(tag));
+    }
+  });
+  return (
+    <>
+      {origin ? (
+        <SourceOriginBadge
+          kind={origin}
+          className="h-5 px-1.5 text-[11px] leading-5"
+        />
+      ) : null}
+      {labels.map((label) => (
+        <span
+          key={label}
+          className="inline-flex h-5 items-center rounded-md bg-[var(--color-fill-1)] px-1.5 text-[11px] font-normal text-[var(--color-text-3)]"
+        >
+          {label}
+        </span>
+      ))}
+      {statusTags.map((tag, idx) => (
+        <Tooltip key={`${tag.name}-${idx}`} title={tag.tooltip}>
+          <Tag color={tag.color} className="mr-0">
+            {tag.name}
+          </Tag>
+        </Tooltip>
+      ))}
+    </>
+  );
+}
+
 const Collector = () => {
-  const router = useRouter();
+  const router = useScreenAwareRouter();
   const { t } = useTranslation();
   const { isLoading } = useApiClient();
-  const { getCollectorlist, deleteCollector } = useNodeManagerApi();
+  const { getCollectorlist, deleteCollector, restoreCollectorRelease } =
+    useNodeManagerApi();
   const commonContext = useCommon();
   const nodeStateEnum = commonContext?.nodeStateEnum || {};
   const menuItem = useCollectorMenuItem();
@@ -30,6 +93,7 @@ const Collector = () => {
   const [collectorCards, setCollectorCards] = useState<CardItem[]>([]);
   const [search, setSearch] = useState<string>('');
   const [loading, setLoading] = useState<boolean>(true);
+  const [importOpen, setImportOpen] = useState(false);
   const [appTags, setAppTags] = useState<any[]>([]);
   const [osTags, setOsTags] = useState<any[]>([]);
   const [kindTags, setKindTags] = useState<any[]>([]);
@@ -47,7 +111,6 @@ const Collector = () => {
     }
   }, [isLoading]);
 
-  // 组件卸载时取消所有请求
   useEffect(() => {
     return () => {
       collectorAbortControllerRef.current?.abort();
@@ -116,6 +179,14 @@ const Collector = () => {
         (item.cpu_architecture === 'arm64'
           ? 'ARM64'
           : item.cpu_architecture || '');
+      const packStatusTag = buildCollectorPackStatusTag(
+        item.latest_package_version,
+        t,
+        {
+          pinnedVersion: item.imported_package_version || item.pack_version
+        }
+      );
+      const extraTags = [packStatusTag, ...(item.covered_architectures || [])];
       return {
         ...item,
         name: item.display_name,
@@ -127,9 +198,12 @@ const Collector = () => {
           tagList.find((item: string) => ['linux', 'windows'].includes(item)) ||
           'linux',
         cpu_architecture: item.cpu_architecture,
+        latest_package_version: item.latest_package_version,
+        covered_architectures: item.covered_architectures || [],
+        pack_version: item.pack_version || '',
         tagList: architectureDisplay
-          ? [...displayTags, architectureDisplay]
-          : displayTags,
+          ? [...displayTags, architectureDisplay, ...extraTags]
+          : [...displayTags, ...extraTags],
         originalTags: tagList
       };
     });
@@ -167,7 +241,6 @@ const Collector = () => {
     architectureValues?: string[];
     tagEnum?: Record<string, any>;
   } = {}) => {
-    // 取消上一次请求
     collectorAbortControllerRef.current?.abort();
     const abortController = new AbortController();
     collectorAbortControllerRef.current = abortController;
@@ -187,11 +260,9 @@ const Collector = () => {
       const res = await getCollectorlist(requestParams, {
         signal: abortController.signal
       });
-      // 只有最新请求才处理数据
       if (currentRequestId !== collectorRequestIdRef.current) return;
       handleResult(res, enumMap);
     } finally {
-      // 只有最新请求才控制 loading
       if (currentRequestId === collectorRequestIdRef.current) {
         setLoading(false);
       }
@@ -218,66 +289,75 @@ const Collector = () => {
     fetchCollectorData({ searchValue: search });
   };
 
-  const handleDelete = (id: string) => {
+  const handleRestoreBuiltin = (collectorName: string) => {
     confirm({
-      title: t(`common.delete`),
-      content: t(`node-manager.packetManage.deleteInfo`),
+      title: t('node-manager.packetManage.restoreBuiltin'),
+      content: t('node-manager.packetManage.restoreBuiltinConfirm'),
       okText: t('common.confirm'),
       cancelText: t('common.cancel'),
       centered: true,
       onOk() {
-        return new Promise(async (resolve) => {
-          try {
-            await deleteCollector({ id });
-            message.success(t('common.successfullyDeleted'));
-            fetchCollectorData({ searchValue: search });
-          } finally {
-            return resolve(true);
+        return restoreCollectorRelease(collectorName).then((result: any) => {
+          fetchCollectorData({ searchValue: search });
+          const staleCount = Number(result?.stale_instance_count) || 0;
+          if (staleCount > 0) {
+            Modal.success({
+              title: t('node-manager.packetManage.restoreSuccess'),
+              content: t('node-manager.packetManage.restoreBuiltinStaleHint', '', {
+                count: staleCount
+              }),
+              okText: t('node-manager.packetManage.goToStaleAssets'),
+              onOk: () => {
+                router.push(
+                  buildCollectNeedUpdateAssetUrl({
+                    monitorObjectId: result?.monitor_object_id,
+                    pluginId: result?.plugin_id,
+                    needUpdate: true
+                  })
+                );
+              }
+            });
+            return;
           }
+          message.success(t('node-manager.packetManage.restoreSuccess'));
         });
       }
     });
   };
 
-  const menuActions = useCallback(
-    (data: any) => {
-      return (
-        <Menu onClick={(e) => e.domEvent.preventDefault()}>
-          {menuItem.map((item) => {
-            return (
-              <Menu.Item
-                key={item.key}
-                className="!p-0"
-                onClick={() =>
-                  openModal({ ...item.config, form: data, key: 'collector' })
-                }
-              >
-                <PermissionWrapper
-                  requiredPermissions={[item.role]}
-                  className="!block"
-                >
-                  <Button type="text" className="w-full">
-                    {item.title}
-                  </Button>
-                </PermissionWrapper>
-              </Menu.Item>
-            );
-          })}
-          <Menu.Item className="!p-0" onClick={() => handleDelete(data.id)}>
-            <PermissionWrapper
-              requiredPermissions={['Delete']}
-              className="!block"
-            >
-              <Button type="text" className="w-full">
-                {t(`common.delete`)}
-              </Button>
-            </PermissionWrapper>
-          </Menu.Item>
-        </Menu>
-      );
-    },
-    [menuItem]
-  );
+  const buildCollectorMenuItems = (data: any): MoreActionsDropdownItem[] => {
+    const items: MoreActionsDropdownItem[] = menuItem.map((item) => ({
+      key: item.key,
+      label: item.title,
+      permission: item.role,
+      onClick: () =>
+        openModal({ ...item.config, form: data, key: 'collector' }),
+    }));
+    items.push({
+      key: 'delete',
+      label: t('common.delete'),
+      permission: 'Delete',
+      danger: true,
+      confirm: {
+        title: t('common.delete'),
+        content: t('node-manager.packetManage.deleteInfo'),
+      },
+      onClick: async () => {
+        await deleteCollector({ id: data.id });
+        message.success(t('common.successfullyDeleted'));
+        fetchCollectorData({ searchValue: search });
+      },
+    });
+    if (data.pack_version) {
+      items.push({
+        key: 'restore',
+        label: t('node-manager.packetManage.restoreBuiltin'),
+        permission: 'AddPacket',
+        onClick: () => handleRestoreBuiltin(data.original_name),
+      });
+    }
+    return items;
+  };
 
   const handleOsTagClick = (tag: string) => {
     const newSelectedTags = selectedOsTags.includes(tag)
@@ -331,17 +411,6 @@ const Collector = () => {
     });
   };
 
-  const ifOpenAddModal = () => {
-    return {
-      openModal: () =>
-        openModal({
-          title: t('node-manager.collector.addCollector'),
-          type: 'add',
-          form: {}
-        })
-    };
-  };
-
   const onSearch = (searchValue: string) => {
     setSearch(searchValue);
     fetchCollectorData({ searchValue });
@@ -352,11 +421,21 @@ const Collector = () => {
       <EntityList
         data={collectorCards}
         loading={loading}
-        menuActions={(value) => menuActions(value)}
         filter={false}
         search={false}
-        operateSection={
-          <div className="w-full">
+        loadingContent={<CardGridSkeleton count={8} />}
+        renderCard={(item: CollectorCard) => (
+          <GridEntityCard
+            name={item.name}
+            description={item.description}
+            icon={<Icon type={item.icon} className="text-2xl" />}
+            meta={collectorCardMeta(item)}
+            menuItems={buildCollectorMenuItems(item)}
+            onClick={() => navigateToCollectorDetail(item)}
+          />
+        )}
+        toolbarPrefix={
+          <div className="flex flex-col gap-2">
             {appTags.length > 0 && (
               <Segmented
                 options={appTags}
@@ -365,65 +444,90 @@ const Collector = () => {
                 className="custom-tabs"
               />
             )}
-            <div className="flex items-center w-full">
-              <div className="flex items-center flex-1 mr-[10px] overflow-x-auto">
-                {(osTags || []).map((tag: any) => (
-                  <Tag
-                    key={tag.value}
-                    color={
-                      selectedOsTags.includes(tag.value) ? 'blue' : 'default'
-                    }
-                    className="cursor-pointer transition-all duration-200 hover:scale-105 select-none"
-                    onClick={() => handleOsTagClick(tag.value)}
-                  >
-                    {tag.label}
-                  </Tag>
-                ))}
-                {(kindTags || []).map((tag: any) => (
-                  <Tag
-                    key={tag.value}
-                    color={
-                      selectedSystemTags.includes(tag.value)
-                        ? 'blue'
-                        : 'default'
-                    }
-                    className="cursor-pointer transition-all duration-200 hover:scale-105 select-none"
-                    onClick={() => handleSystemTagClick(tag.value)}
-                  >
-                    {tag.label}
-                  </Tag>
-                ))}
-                {architectureTags.map((tag) => (
-                  <Tag
-                    key={tag.value}
-                    color={
-                      selectedArchitectureTags.includes(tag.value)
-                        ? 'blue'
-                        : 'default'
-                    }
-                    className="cursor-pointer transition-all duration-200 hover:scale-105 select-none"
-                    onClick={() => handleArchitectureTagClick(tag.value)}
-                  >
-                    {tag.label}
-                  </Tag>
-                ))}
-              </div>
-              <Search
-                allowClear
-                enterButton
-                placeholder={`${t('common.search')}...`}
-                className="w-60 flex justify-end"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                onSearch={onSearch}
-              />
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(osTags || []).map((tag: any) => (
+                <Tag
+                  key={tag.value}
+                  color={
+                    selectedOsTags.includes(tag.value) ? 'blue' : 'default'
+                  }
+                  className="cursor-pointer transition-all duration-200 hover:scale-105 select-none"
+                  onClick={() => handleOsTagClick(tag.value)}
+                >
+                  {tag.label}
+                </Tag>
+              ))}
+              {(kindTags || []).map((tag: any) => (
+                <Tag
+                  key={tag.value}
+                  color={
+                    selectedSystemTags.includes(tag.value)
+                      ? 'blue'
+                      : 'default'
+                  }
+                  className="cursor-pointer transition-all duration-200 hover:scale-105 select-none"
+                  onClick={() => handleSystemTagClick(tag.value)}
+                >
+                  {tag.label}
+                </Tag>
+              ))}
+              {architectureTags.map((tag) => (
+                <Tag
+                  key={tag.value}
+                  color={
+                    selectedArchitectureTags.includes(tag.value)
+                      ? 'blue'
+                      : 'default'
+                  }
+                  className="cursor-pointer transition-all duration-200 hover:scale-105 select-none"
+                  onClick={() => handleArchitectureTagClick(tag.value)}
+                >
+                  {tag.label}
+                </Tag>
+              ))}
             </div>
           </div>
         }
-        {...ifOpenAddModal()}
-        onCardClick={(item: CardItem) => navigateToCollectorDetail(item)}
+        operateSection={
+          <div className="flex items-center gap-2">
+            <Search
+              allowClear
+              enterButton
+              placeholder={`${t('common.search')}...`}
+              className="w-60"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              onSearch={onSearch}
+            />
+            <PermissionWrapper requiredPermissions={['AddPacket']}>
+              <Button type="primary" onClick={() => setImportOpen(true)}>
+                {t('node-manager.packetManage.importPack')}
+              </Button>
+            </PermissionWrapper>
+            <PermissionWrapper requiredPermissions={['Add']}>
+              <Button
+                type="primary"
+                icon={<PlusOutlined />}
+                onClick={() =>
+                  openModal({
+                    title: t('node-manager.collector.addCollector'),
+                    type: 'add',
+                    form: {},
+                  })
+                }
+              >
+                {t('common.new')}
+              </Button>
+            </PermissionWrapper>
+          </div>
+        }
       ></EntityList>
       <CollectorModal ref={modalRef} onSuccess={handleSubmit} />
+      <CollectorReleaseImportModal
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+        onSuccess={() => fetchCollectorData({ searchValue: search })}
+      />
     </div>
   );
 };

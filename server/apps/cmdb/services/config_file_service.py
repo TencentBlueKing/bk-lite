@@ -1,24 +1,31 @@
 import base64
 import difflib
 import hashlib
-from datetime import datetime
+import uuid
+from datetime import datetime, timezone
 
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import Max, Q
 from django.utils.dateparse import parse_datetime
-from django.utils.timezone import get_current_timezone, is_aware, is_naive, make_aware, now
+from django.utils.timezone import get_current_timezone, is_naive, make_aware, now
 
 from apps.cmdb.constants.constants import CollectRunStatusType
 from apps.cmdb.models.collect_model import CollectModels
 from apps.cmdb.models.config_file_version import ConfigFileVersion, ConfigFileVersionStatus
+from apps.cmdb.services.config_file_content_lifecycle import ConfigFileContentLifecycle
+from apps.cmdb.services.instance_identity import normalize_inst_uuid
 from apps.cmdb.utils.config_file_path import extract_file_name
 from apps.core.exceptions.base_app_exception import BaseAppException
 from apps.core.logger import cmdb_logger as logger
 from apps.core.utils.permission_utils import get_permission_rules
-from apps.system_mgmt.utils.group_utils import GroupUtils
 from apps.core.utils.team_utils import get_current_team
+from apps.system_mgmt.utils.group_utils import GroupUtils
 
 MAX_CONFIG_FILE_SIZE_LIMIT = 5 * 1024 * 1024
+
+
+class ConfigFileVersionConflict(BaseAppException):
+    pass
 
 
 class ConfigFileService(object):
@@ -51,17 +58,15 @@ class ConfigFileService(object):
         if not task_id:
             raise BaseAppException("配置文件采集回调缺少任务 ID")
 
-        task = CollectModels.objects.filter(id=task_id).first()
+        # 配置文件回调属于普通采集入口，不能按可枚举 ID 改写专用编排器维护的系统任务。
+        task = CollectModels.objects.filter(id=task_id, is_system=False).first()
         if not task:
             raise BaseAppException(f"配置文件采集任务不存在: {task_id}")
 
         try:
             params = dict(task.params or {})
-            instance_identifier = str(payload.get("instance_name") or payload.get("instance_id") or "")
-            if not instance_identifier:
-                raise BaseAppException("配置文件采集回调缺少目标实例标识")
-
-            instance_id, instance = cls._get_task_instance_or_raise(task, instance_identifier)
+            instance_uuid = cls._validate_callback_identity(payload)
+            instance_id, instance = cls._get_task_instance_or_raise(task, instance_uuid)
 
             model_id = str(payload.get("model_id") or (instance or {}).get("model_id") or params.get("target_model_id") or task.model_id or "host")
             file_path = str(payload.get("file_path") or params.get("config_file_path") or "")
@@ -71,9 +76,24 @@ class ConfigFileService(object):
             file_size = int(payload.get("size") or payload.get("file_size") or 0)
             error_message = str(payload.get("error") or payload.get("error_message") or "")
             content_base64 = payload.get("content_base64") or ""
-            stale_callback = cls._is_stale_callback(task, version)
 
             with transaction.atomic():
+                task = CollectModels.objects.select_for_update().get(id=task.id, is_system=False)
+                instance_id, instance = cls._get_task_instance_or_raise(task, instance_uuid)
+                stale_callback = cls._is_stale_callback(task, version, instance_id)
+                if stale_callback:
+                    logger.info(
+                        "[ConfigFileService] 忽略目标的过期周期回调 task_id=%s, instance_id=%s, version=%s",
+                        task.id,
+                        instance_id,
+                        version,
+                    )
+                    return {
+                        "version_obj": None,
+                        "changed": False,
+                        "task_updated": False,
+                        "stale": True,
+                    }
                 if status != ConfigFileVersionStatus.SUCCESS:
                     task_updated = cls._update_task_lifecycle(
                         task=task,
@@ -84,6 +104,8 @@ class ConfigFileService(object):
                         version_obj=None,
                         error_message=error_message,
                         stale_callback=stale_callback,
+                        file_path=file_path,
+                        file_name=file_name,
                     )
                     return {"version_obj": None, "changed": False, "task_updated": task_updated}
 
@@ -96,8 +118,33 @@ class ConfigFileService(object):
                     instance_id=instance_id,
                 )
                 content_hash = hashlib.sha256(text_content.encode("utf-8")).hexdigest()
-                latest_success_version = cls._get_latest_success_version(task.id, instance_id, file_path)
+                existing_version = (
+                    ConfigFileVersion.objects.filter(
+                        collect_task=task,
+                        version=version,
+                    )
+                    .filter(cls._version_identity_q(instance_id, instance_uuid, instance))
+                    .first()
+                )
+                if existing_version:
+                    version_obj, _ = cls._resolve_existing_version(existing_version, content_hash, instance_uuid=instance_uuid)
+                    task_updated = cls._update_task_lifecycle(
+                        task=task,
+                        instance_id=instance_id,
+                        version=version,
+                        status=status,
+                        changed=False,
+                        version_obj=version_obj,
+                        error_message="",
+                        stale_callback=False,
+                    )
+                    return {"version_obj": version_obj, "changed": False, "task_updated": task_updated}
+
+                latest_success_version = cls._get_latest_success_version(
+                    task.id, instance_id, file_path, instance_uuid=instance_uuid, instance=instance
+                )
                 if latest_success_version and latest_success_version.content_hash == content_hash:
+                    cls._backfill_instance_uuid(latest_success_version, instance_uuid)
                     task_updated = cls._update_task_lifecycle(
                         task=task,
                         instance_id=instance_id,
@@ -110,30 +157,23 @@ class ConfigFileService(object):
                     )
                     return {"version_obj": latest_success_version, "changed": False, "task_updated": task_updated}
 
-                version_obj, _ = ConfigFileVersion.objects.select_for_update().get_or_create(
-                    collect_task=task,
+                version_obj, created = cls._create_or_get_version(
+                    task=task,
                     instance_id=instance_id,
+                    instance_uuid=instance_uuid,
+                    instance=instance,
                     version=version,
-                    defaults={
-                        "model_id": model_id,
-                        "file_path": file_path,
-                        "file_name": file_name,
-                        "status": status,
-                        "file_size": file_size,
-                        "error_message": error_message,
-                    },
+                    model_id=model_id,
+                    file_path=file_path,
+                    file_name=file_name,
+                    status=status,
+                    file_size=file_size,
+                    error_message=error_message,
+                    content_hash=content_hash,
+                    text_content=text_content,
                 )
-                version_obj.model_id = model_id
-                version_obj.file_path = file_path
-                version_obj.file_name = file_name
-                version_obj.file_size = file_size
-                version_obj.status = status
-                version_obj.error_message = error_message
-                version_obj.content_hash = content_hash
-                if not version_obj.content:
-                    object_key = cls.build_object_key(model_id, instance_id, file_path, version)
-                    version_obj.save_content(text_content, object_key)
-                version_obj.save()
+                if not created:
+                    return {"version_obj": version_obj, "changed": False, "task_updated": False}
                 task_updated = cls._update_task_lifecycle(
                     task=task,
                     instance_id=instance_id,
@@ -147,62 +187,158 @@ class ConfigFileService(object):
                 return {"version_obj": version_obj, "changed": True, "task_updated": task_updated}
         except Exception as err:
             logger.exception("[ConfigFileService] 处理配置文件回调失败并转为任务闭环: task_id=%s", task.id)
-            task_updated = cls._close_task_on_processing_error(task=task, payload=payload, error=err)
+            task_updated = cls._close_task_on_processing_error(
+                task=task,
+                payload=payload,
+                error=err,
+            )
             return {"version_obj": None, "changed": False, "task_updated": task_updated, "error": str(err)}
 
     @classmethod
-    def _close_task_on_processing_error(cls, task: CollectModels, payload: dict, error: Exception) -> bool:
+    def _close_task_on_processing_error(
+        cls,
+        task: CollectModels,
+        payload: dict,
+        error: Exception,
+    ) -> bool:
         version = cls._normalize_version(str(payload.get("version") or payload.get("collected_at") or ""))
-        stale_callback = cls._is_stale_callback(task, version)
-        if stale_callback:
-            logger.info("[ConfigFileService] 忽略过期异常回调闭环 task_id=%s", task.id)
-            return False
-
         error_message = str(error) or "配置文件采集结果处理失败"
-        instance_identifier = str(payload.get("instance_name") or payload.get("instance_id") or "")
-        expected_instance_ids = cls._get_expected_instance_ids(task)
-        instance_id, _ = cls._resolve_task_instance(task, instance_identifier)
-
-        if instance_id and instance_id in expected_instance_ids:
-            return cls._update_task_lifecycle(
-                task=task,
-                instance_id=instance_id,
-                version=version,
-                status=ConfigFileVersionStatus.ERROR,
-                changed=False,
-                version_obj=None,
-                error_message=error_message,
-                stale_callback=False,
-            )
-
-        task_state = cls._build_task_state(task)
-        items = dict(task_state.get("items") or {})
-        target_instance_ids = [item_id for item_id in expected_instance_ids if item_id not in items]
-        if not target_instance_ids:
-            target_instance_ids = expected_instance_ids[:1]
-        if not target_instance_ids:
-            logger.error("[ConfigFileService] 无法为异常回调找到闭环实例 task_id=%s", task.id)
+        instance_identifier = str(payload.get("instance_uuid") or "").strip()
+        # 失败发生在上一把事务锁释放之后。这里的 task 仍是当时的内存快照，
+        # 不能拿它覆盖其他回调已经提交的汇总。
+        try:
+            with transaction.atomic():
+                fresh_task = CollectModels.objects.select_for_update().get(id=task.id, is_system=False)
+                expected_instance_ids = cls._get_expected_instance_ids(fresh_task)
+                instance_id, _ = cls._resolve_task_instance(fresh_task, instance_identifier)
+                if not instance_id or instance_id not in expected_instance_ids:
+                    logger.info("[ConfigFileService] 异常回调目标不属于任务，不改写任务 task_id=%s", task.id)
+                    return False
+                stale_callback = cls._is_stale_callback(fresh_task, version, instance_id)
+                file_path = str(payload.get("file_path") or (fresh_task.params or {}).get("config_file_path") or "")
+                file_name = str(payload.get("file_name") or extract_file_name(file_path) or "")
+                return cls._update_task_lifecycle(
+                    task=fresh_task,
+                    instance_id=instance_id,
+                    version=version,
+                    status=ConfigFileVersionStatus.ERROR,
+                    changed=False,
+                    version_obj=None,
+                    error_message=error_message,
+                    stale_callback=stale_callback,
+                    file_path=file_path,
+                    file_name=file_name,
+                )
+        except CollectModels.DoesNotExist:
+            logger.info("[ConfigFileService] 异常回调时任务已不存在，不改写任务 task_id=%s", task.id)
             return False
 
-        for target_instance_id in target_instance_ids:
-            items[target_instance_id] = {
-                "instance_id": target_instance_id,
-                "version": version,
-                "changed": False,
-                "content_key": "",
-                "status": ConfigFileVersionStatus.ERROR,
-                "error_message": error_message,
-                "file_path": (task.params or {}).get("config_file_path", ""),
-                "file_name": extract_file_name((task.params or {}).get("config_file_path", "")),
-            }
+    @classmethod
+    def _create_or_get_version(
+        cls,
+        *,
+        task: CollectModels,
+        instance_id: str,
+        version: str,
+        model_id: str,
+        file_path: str,
+        file_name: str,
+        status: str,
+        file_size: int,
+        error_message: str,
+        content_hash: str,
+        text_content: str,
+        instance_uuid=None,
+        instance=None,
+    ) -> tuple[ConfigFileVersion, bool]:
+        existing = (
+            ConfigFileVersion.objects.filter(
+                collect_task=task,
+                version=version,
+            )
+            .filter(cls._version_identity_q(instance_id, instance_uuid, instance))
+            .first()
+        )
+        if existing:
+            return cls._resolve_existing_version(existing, content_hash, instance_uuid=instance_uuid)
 
-        summary = cls._build_summary(task, items)
-        task.collect_data = {"config_file": summary["config_file_data"]}
-        task.format_data = summary["format_data"]
-        task.collect_digest = summary["collect_digest"]
-        task.exec_status = summary["exec_status"]
-        task.save(update_fields=["collect_data", "format_data", "collect_digest", "exec_status", "updated_at"])
-        return True
+        business_key = {
+            "collect_task": task,
+            "instance_id": instance_id,
+            "version": version,
+        }
+        try:
+            temp_content_key = ConfigFileContentLifecycle.stage_content(text_content)
+            formal_content_key = cls.build_object_key(model_id, instance_id, file_path, version)
+            with transaction.atomic():
+                version_obj = ConfigFileVersion.objects.create(
+                    **business_key,
+                    instance_uuid=instance_uuid,
+                    model_id=model_id,
+                    file_path=file_path,
+                    file_name=file_name,
+                    status=status,
+                    file_size=file_size,
+                    error_message=error_message,
+                    content_hash=content_hash,
+                    content=formal_content_key,
+                    temp_content_key=temp_content_key,
+                )
+        except IntegrityError:
+            ConfigFileContentLifecycle.discard_temp_content(temp_content_key)
+            existing = (
+                ConfigFileVersion.objects.filter(
+                    collect_task=task,
+                    version=version,
+                )
+                .filter(cls._version_identity_q(instance_id, instance_uuid, instance))
+                .first()
+            )
+            if existing:
+                return cls._resolve_existing_version(existing, content_hash, instance_uuid=instance_uuid)
+            existing = ConfigFileVersion.objects.get(**business_key)
+            return cls._resolve_existing_version(existing, content_hash, instance_uuid=instance_uuid)
+        except Exception:
+            if "temp_content_key" in locals():
+                ConfigFileContentLifecycle.discard_temp_content(temp_content_key)
+            raise
+
+        transaction.on_commit(
+            lambda version_id=version_obj.id: ConfigFileContentLifecycle.publish_version(version_id),
+            robust=True,
+        )
+        return version_obj, True
+
+    @classmethod
+    def _resolve_existing_version(
+        cls,
+        existing: ConfigFileVersion,
+        content_hash: str,
+        instance_uuid=None,
+    ) -> tuple[ConfigFileVersion, bool]:
+        if existing.content_hash == content_hash:
+            cls._backfill_instance_uuid(existing, instance_uuid)
+            return existing, False
+        raise ConfigFileVersionConflict("配置文件回调业务键内容冲突")
+
+    @staticmethod
+    def _instance_uuid_from_entity(instance: dict | None):
+        if not isinstance(instance, dict):
+            return None
+        raw = instance.get("inst_uuid")
+        if not raw:
+            return None
+        try:
+            return normalize_inst_uuid(raw)
+        except BaseAppException:
+            return None
+
+    @staticmethod
+    def _backfill_instance_uuid(version_obj: ConfigFileVersion, instance_uuid) -> None:
+        if not instance_uuid or version_obj.instance_uuid:
+            return
+        version_obj.instance_uuid = instance_uuid
+        version_obj.save(update_fields=["instance_uuid"])
 
     @staticmethod
     def _normalize_collect_payload(data: dict) -> dict:
@@ -246,9 +382,9 @@ class ConfigFileService(object):
         if not normalized:
             return None
         if normalized.isdigit():
-            version_int = int(normalized)
-            version_seconds = version_int / 1000 if len(normalized) > 10 else version_int
-            return datetime.fromtimestamp(version_seconds, tz=get_current_timezone())
+            value = int(normalized)
+            seconds = value / 1000 if len(normalized) > 10 else value
+            return datetime.fromtimestamp(seconds, tz=get_current_timezone())
         version_time = parse_datetime(normalized)
         if version_time is None:
             return None
@@ -278,20 +414,16 @@ class ConfigFileService(object):
         truncated_content = raw_content[:MAX_CONFIG_FILE_SIZE_LIMIT].decode("utf-8", errors="ignore")
         return truncated_content
 
-    @staticmethod
-    def _is_stale_callback(task: CollectModels, version: str) -> bool:
-        if not task.exec_time:
+    @classmethod
+    def _is_stale_callback(cls, task: CollectModels, version: str, instance_id: str) -> bool:
+        item = cls._normalize_item_map(task, cls._build_task_state(task).get("items") or {}).get(instance_id) or {}
+        previous_version = str(item.get("version") or "").strip()
+        if not previous_version:
             return False
-        version_time = ConfigFileService._parse_version_datetime(version)
-        if version_time is None:
-            return False
-        exec_time = task.exec_time
-        timezone = get_current_timezone()
-        if is_naive(version_time) and is_aware(exec_time):
-            version_time = make_aware(version_time, timezone)
-        elif is_aware(version_time) and is_naive(exec_time):
-            exec_time = make_aware(exec_time, timezone)
-        return version_time < exec_time
+        try:
+            return int(version) < int(cls._normalize_version(previous_version))
+        except (TypeError, ValueError):
+            return version < previous_version
 
     @classmethod
     def _update_task_lifecycle(
@@ -304,18 +436,22 @@ class ConfigFileService(object):
         version_obj: ConfigFileVersion | None,
         error_message: str,
         stale_callback: bool,
+        file_path: str = "",
+        file_name: str = "",
     ) -> bool:
         if stale_callback:
             logger.info(
-                "[ConfigFileService] 忽略过期回调 task_id=%s, version=%s, exec_time=%s",
+                "[ConfigFileService] 忽略过期回调 task_id=%s, instance_id=%s, version=%s",
                 task.id,
+                instance_id,
                 version,
-                task.exec_time,
             )
             return False
 
         task_state = cls._build_task_state(task)
-        items = dict(task_state.get("items") or {})
+        items = cls._normalize_item_map(task, task_state.get("items") or {})
+        resolved_file_path = version_obj.file_path if version_obj else file_path or (task.params or {}).get("config_file_path", "")
+        resolved_file_name = version_obj.file_name if version_obj else file_name or extract_file_name(resolved_file_path)
         items[instance_id] = {
             "instance_id": instance_id,
             "version": version,
@@ -323,8 +459,8 @@ class ConfigFileService(object):
             "content_key": version_obj.content_key if version_obj and version_obj.content else "",
             "status": status,
             "error_message": error_message,
-            "file_path": version_obj.file_path if version_obj else (task.params or {}).get("config_file_path", ""),
-            "file_name": version_obj.file_name if version_obj else extract_file_name((task.params or {}).get("config_file_path", "")),
+            "file_path": resolved_file_path,
+            "file_name": resolved_file_name,
         }
 
         summary = cls._build_summary(task, items)
@@ -333,12 +469,17 @@ class ConfigFileService(object):
         collect_digest = summary["collect_digest"]
         exec_status = summary["exec_status"]
 
-        task.collect_data = {"config_file": config_file_data}
-        task.format_data = format_data
-        task.collect_digest = collect_digest
-        task.exec_status = exec_status
-        task.save(update_fields=["collect_data", "format_data", "collect_digest", "exec_status", "updated_at"])
-        return True
+        return bool(
+            CollectModels.objects.filter(id=task.id).update(
+                collect_data={"config_file": config_file_data},
+                format_data=format_data,
+                collect_digest=collect_digest,
+                exec_status=exec_status,
+                exec_time=now(),
+                execution_claim_token=None,
+                updated_at=now(),
+            )
+        )
 
     @staticmethod
     def _decode_content(content_base64: str) -> str:
@@ -362,9 +503,25 @@ class ConfigFileService(object):
     @classmethod
     def _get_task_instance_or_raise(cls, task: CollectModels, instance_identifier: str) -> tuple[str, dict]:
         resolved_instance_id, instance = cls._resolve_task_instance(task, instance_identifier)
-        if cls._get_expected_instance_map(task) and not instance:
+        if cls._get_expected_instance_ids(task) and not instance:
             raise BaseAppException(f"配置文件采集回调实例不属于当前任务: {instance_identifier}")
         return resolved_instance_id, instance or {}
+
+    @staticmethod
+    def _validate_callback_identity(payload: dict) -> str:
+        if str(payload.get("protocol_version") or "") != "2":
+            raise BaseAppException("配置文件采集回调协议版本不受支持")
+        if "instance_id" in payload or "target_instance_id" in payload:
+            raise BaseAppException("配置文件采集回调包含已废弃的数字实例标识")
+
+        instance_uuid = str(payload.get("instance_uuid") or "").strip()
+        try:
+            parsed_uuid = uuid.UUID(instance_uuid)
+        except (TypeError, ValueError, AttributeError) as err:
+            raise BaseAppException("配置文件采集回调缺少有效的实例 UUID") from err
+        if parsed_uuid.version != 4 or str(parsed_uuid) != instance_uuid.lower():
+            raise BaseAppException("配置文件采集回调实例标识必须是规范 UUIDv4")
+        return str(parsed_uuid)
 
     @classmethod
     def _resolve_task_instance(cls, task: CollectModels, instance_identifier: str) -> tuple[str, dict]:
@@ -372,22 +529,82 @@ class ConfigFileService(object):
         if not normalized_identifier:
             return "", {}
 
+        for instance in task.instances or []:
+            if not isinstance(instance, dict):
+                continue
+            inst_uuid = str(instance.get("inst_uuid") or "").strip()
+            if not inst_uuid or inst_uuid != normalized_identifier:
+                continue
+            return inst_uuid, instance
+
         expected_instance_map = cls._get_expected_instance_map(task)
         instance = expected_instance_map.get(normalized_identifier)
         if instance:
-            return normalized_identifier, instance
+            return cls._instance_identity_key(instance) or normalized_identifier, instance
 
-        expected_instance_name_map = cls._get_expected_instance_name_map(task)
-        instance = expected_instance_name_map.get(normalized_identifier)
-        if not instance:
-            return "", {}
+        return "", {}
 
-        resolved_instance_id = str(instance.get("_id") or instance.get("id") or "")
-        return resolved_instance_id, instance
+    @staticmethod
+    def _instance_identity_key(instance: dict) -> str:
+        if not isinstance(instance, dict):
+            return ""
+        inst_uuid = str(instance.get("inst_uuid") or "").strip()
+        if inst_uuid:
+            return inst_uuid
+        return str(instance.get("_id") or instance.get("id") or "").strip()
+
+    @classmethod
+    def _instance_key_aliases(cls, task: CollectModels) -> dict[str, str]:
+        """任意已知键（UUID / 旧图 _id）→ 规范身份键。"""
+        aliases: dict[str, str] = {}
+        for instance in task.instances or []:
+            if not isinstance(instance, dict):
+                continue
+            identity = cls._instance_identity_key(instance)
+            if not identity:
+                continue
+            aliases[identity] = identity
+            graph_id = str(instance.get("_id") or instance.get("id") or "").strip()
+            if graph_id:
+                aliases[graph_id] = identity
+        return aliases
+
+    @classmethod
+    def _normalize_item_map(cls, task: CollectModels, items: dict | None) -> dict:
+        """把在途任务里旧图 _id 键收敛到 UUID，避免汇总按 len(items) 误判完成。"""
+        raw_items = items if isinstance(items, dict) else {}
+        aliases = cls._instance_key_aliases(task)
+        expected_ids = set(cls._get_expected_instance_ids(task))
+        if not expected_ids:
+            return dict(raw_items)
+
+        normalized: dict = {}
+        for key, item in raw_items.items():
+            if not isinstance(item, dict):
+                continue
+            canonical = aliases.get(str(key), str(key))
+            if canonical not in expected_ids:
+                continue
+            existing = normalized.get(canonical)
+            if existing is None or str(item.get("version") or "") >= str(existing.get("version") or ""):
+                rewritten = dict(item)
+                rewritten["instance_id"] = canonical
+                normalized[canonical] = rewritten
+        return normalized
 
     @classmethod
     def _get_expected_instance_ids(cls, task: CollectModels) -> list[str]:
-        return list(cls._get_expected_instance_map(task).keys())
+        keys = []
+        seen: set[str] = set()
+        for instance in task.instances or []:
+            if not isinstance(instance, dict):
+                continue
+            key = cls._instance_identity_key(instance)
+            if not key or key in seen:
+                continue
+            seen.add(key)
+            keys.append(key)
+        return keys
 
     @staticmethod
     def _get_expected_instance_map(task: CollectModels) -> dict[str, dict]:
@@ -395,10 +612,12 @@ class ConfigFileService(object):
         for instance in task.instances or []:
             if not isinstance(instance, dict):
                 continue
-            instance_id = str(instance.get("_id") or instance.get("id") or "")
-            if not instance_id:
-                continue
-            instance_map[instance_id] = instance
+            inst_uuid = str(instance.get("inst_uuid") or "").strip()
+            graph_id = str(instance.get("_id") or instance.get("id") or "").strip()
+            if inst_uuid:
+                instance_map[inst_uuid] = instance
+            if graph_id:
+                instance_map[graph_id] = instance
         return instance_map
 
     @classmethod
@@ -437,12 +656,36 @@ class ConfigFileService(object):
         config_state = collect_data.get("config_file") or {}
         return config_state if isinstance(config_state, dict) else {}
 
+    @staticmethod
+    def _report_time_from_versions(versions) -> str:
+        """配置版本号是采集时刻的 epoch 毫秒，上报时间需转成 ISO，避免前端把数字串当成 1789 年。"""
+        timestamps = []
+        for raw in versions:
+            text = str(raw or "").strip()
+            if not text:
+                continue
+            if text.isdigit() and len(text) >= 10:
+                value = int(text)
+                timestamps.append(value / 1000 if value >= 10**12 else value)
+                continue
+            parsed = parse_datetime(text)
+            if parsed is None:
+                continue
+            if is_naive(parsed):
+                parsed = make_aware(parsed, get_current_timezone())
+            timestamps.append(parsed.timestamp())
+        if not timestamps:
+            return ""
+        return datetime.fromtimestamp(max(timestamps), tz=timezone.utc).isoformat()
+
     @classmethod
     def _build_summary(cls, task: CollectModels, items: dict | None = None) -> dict:
         task_state = cls._build_task_state(task)
-        item_map = dict(items if items is not None else task_state.get("items") or {})
+        item_map = cls._normalize_item_map(task, items if items is not None else task_state.get("items") or {})
         expected_instance_ids = cls._get_expected_instance_ids(task)
         expected_total = len(expected_instance_ids) if expected_instance_ids else len(item_map)
+        if expected_instance_ids:
+            item_map = {key: item_map[key] for key in expected_instance_ids if key in item_map}
         received_count = len(item_map)
         success_count = sum(1 for item in item_map.values() if item.get("status") == ConfigFileVersionStatus.SUCCESS)
         error_count = received_count - success_count
@@ -536,7 +779,7 @@ class ConfigFileService(object):
             "message": message,
         }
         if raw_items:
-            collect_digest["last_time"] = max(item.get("version", "") for item in raw_items)
+            collect_digest["last_time"] = cls._report_time_from_versions(item.get("version", "") for item in raw_items)
 
         return {
             "config_file_data": config_file_data,
@@ -544,11 +787,6 @@ class ConfigFileService(object):
             "collect_digest": collect_digest,
             "exec_status": exec_status,
         }
-
-    @classmethod
-    def build_pending_result(cls, task: CollectModels):
-        summary = cls._build_summary(task, items={})
-        return {"config_file": summary["config_file_data"]}, summary["format_data"]
 
     @staticmethod
     def _get_latest_success_hash(task_id: int, instance_id: str, file_path: str, exclude_id: int | None = None) -> str:
@@ -564,14 +802,17 @@ class ConfigFileService(object):
         return latest_version.content_hash if latest_version else ""
 
     @classmethod
-    def _get_latest_success_version(cls, task_id: int, instance_id: str, file_path: str):
+    def _get_latest_success_version(cls, task_id: int, instance_id: str, file_path: str, instance_uuid=None, instance=None):
+        lookup = cls._version_identity_q(instance_id, instance_uuid, instance)
+        if not lookup:
+            return None
         return (
             ConfigFileVersion.objects.filter(
                 collect_task_id=task_id,
-                instance_id=instance_id,
                 file_path=file_path,
                 status=ConfigFileVersionStatus.SUCCESS,
             )
+            .filter(lookup)
             .order_by("-created_at")
             .first()
         )
@@ -589,14 +830,40 @@ class ConfigFileService(object):
         )
 
     @staticmethod
-    def get_file_list(instance_id: str, base_queryset=None) -> list[dict]:
+    def _instance_lookup_q(instance_id: str = "", instance_uuid=None) -> Q:
+        """过渡期同时匹配 UUID 列与旧数字/UUID 字符串 instance_id。"""
+        query = Q()
+        uuid_value = str(instance_uuid or "").strip()
+        graph_id = str(instance_id or "").strip()
+        if uuid_value:
+            query |= Q(instance_uuid=uuid_value) | Q(instance_id=uuid_value)
+        if graph_id:
+            query |= Q(instance_id=graph_id)
+        return query
+
+    @classmethod
+    def _version_identity_q(cls, instance_id: str = "", instance_uuid=None, instance=None) -> Q:
+        query = cls._instance_lookup_q(instance_id, instance_uuid)
+        if isinstance(instance, dict):
+            graph_id = str(instance.get("_id") or instance.get("id") or "").strip()
+            if graph_id:
+                query |= Q(instance_id=graph_id)
+            inst_uuid = str(instance.get("inst_uuid") or "").strip()
+            if inst_uuid:
+                query |= Q(instance_uuid=inst_uuid) | Q(instance_id=inst_uuid)
+        return query
+
+    @staticmethod
+    def get_file_list(instance_id: str = "", base_queryset=None, instance_uuid=None) -> list[dict]:
         # 权限过滤必须先于聚合：传入的 base_queryset 已按任务权限收紧，
         # 在其之上做 Max 聚合，避免 latest_* 字段来自用户无权访问的任务版本。
         if base_queryset is None:
             base_queryset = ConfigFileVersion.objects.all()
-        latest_ids = (
-            base_queryset.filter(instance_id=instance_id).values("file_path").annotate(latest_id=Max("id")).values_list("latest_id", flat=True)
-        )
+        lookup = ConfigFileService._instance_lookup_q(instance_id, instance_uuid)
+        if not lookup:
+            return []
+        scoped = base_queryset.filter(lookup)
+        latest_ids = scoped.values("file_path").annotate(latest_id=Max("id")).values_list("latest_id", flat=True)
         rows = ConfigFileVersion.objects.filter(id__in=latest_ids).order_by("file_name", "file_path")
         return [
             {
@@ -637,22 +904,29 @@ class ConfigFileService(object):
             return base_queryset
 
     @classmethod
-    def create_manual_version(cls, instance_id: str, model_id: str, file_path: str, content: str) -> dict:
+    def create_manual_version(
+        cls,
+        instance_id: str,
+        model_id: str,
+        file_path: str,
+        content: str,
+        instance_uuid=None,
+    ) -> dict:
         """手动创建配置文件版本。"""
         file_name = extract_file_name(file_path) or file_path
         version = str(int(now().timestamp() * 1000))
         content_hash = hashlib.sha256(content.encode("utf-8")).hexdigest()
 
-        # 查重：同 instance_id + file_path 最新成功版本
-        latest = (
-            ConfigFileVersion.objects.filter(
-                instance_id=instance_id,
-                file_path=file_path,
-                status=ConfigFileVersionStatus.SUCCESS,
-            )
-            .order_by("-created_at")
-            .first()
+        # 查重：同 instance + file_path 最新成功版本
+        latest_qs = ConfigFileVersion.objects.filter(
+            file_path=file_path,
+            status=ConfigFileVersionStatus.SUCCESS,
         )
+        if instance_uuid:
+            latest_qs = latest_qs.filter(instance_uuid=instance_uuid)
+        else:
+            latest_qs = latest_qs.filter(instance_id=instance_id)
+        latest = latest_qs.order_by("-created_at").first()
         if latest and latest.content_hash == content_hash:
             return {"unchanged": True, "version_obj": latest}
 
@@ -667,19 +941,30 @@ class ConfigFileService(object):
         content_hash = hashlib.sha256(text_content.encode("utf-8")).hexdigest()
         file_size = len(text_content.encode("utf-8"))
 
+        temp_content_key = ConfigFileContentLifecycle.stage_content(text_content)
         object_key = cls.build_object_key(model_id, instance_id, file_path, version)
-        version_obj = ConfigFileVersion(
-            collect_task=None,
-            instance_id=instance_id,
-            model_id=model_id,
-            version=version,
-            file_path=file_path,
-            file_name=file_name,
-            content_hash=content_hash,
-            file_size=file_size,
-            status=ConfigFileVersionStatus.SUCCESS,
-            error_message="",
-        )
-        version_obj.save_content(text_content, object_key)
-        version_obj.save()
+        try:
+            with transaction.atomic():
+                version_obj = ConfigFileVersion.objects.create(
+                    collect_task=None,
+                    instance_id=instance_id,
+                    instance_uuid=instance_uuid,
+                    model_id=model_id,
+                    version=version,
+                    file_path=file_path,
+                    file_name=file_name,
+                    content_hash=content_hash,
+                    content=object_key,
+                    temp_content_key=temp_content_key,
+                    file_size=file_size,
+                    status=ConfigFileVersionStatus.SUCCESS,
+                    error_message="",
+                )
+                transaction.on_commit(
+                    lambda version_id=version_obj.id: ConfigFileContentLifecycle.publish_version(version_id),
+                    robust=True,
+                )
+        except Exception:
+            ConfigFileContentLifecycle.discard_temp_content(temp_content_key)
+            raise
         return {"unchanged": False, "version_obj": version_obj}

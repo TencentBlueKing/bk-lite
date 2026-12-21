@@ -13,7 +13,7 @@ import jsonschema
 import pytest
 
 from apps.cmdb.collection.collect_plugin.network import CollectNetworkMetrics
-
+from apps.cmdb.tests.e2e import pipeline
 
 NETWORK_SYSTEM_METRIC = "network_system_info_gauge"
 NETWORK_INTERFACE_METRIC = "network_interfaces_info_gauge"
@@ -119,7 +119,7 @@ def _arp_pair_rows():
 
 
 def _run_network_pipeline(monkeypatch, vm_resp, *, topo_enabled, sql_calls=None, min_confidence=0.0):
-    def fake_query(self, sql, timeout=60):
+    def fake_query(self, sql, timeout=60, retries=3, retry_interval=1, min_timestamp=None):
         if sql_calls is not None:
             sql_calls.append(sql)
         # 模拟真实 VM 行为：只返回 sql 实际请求的指标
@@ -159,8 +159,12 @@ def _run_network_pipeline(monkeypatch, vm_resp, *, topo_enabled, sql_calls=None,
     # e2e 不落库：拓扑快照写入直接旁路
     monkeypatch.setattr(CollectNetworkMetrics, "save_topology_snapshot", lambda self, snapshot: None)
 
+    # 拓扑拆分后：设备对账默认不解析拓扑；拓扑路径显式 force_topology_replay。
     runner = CollectNetworkMetrics(
-        inst_name="snmp-task-01", inst_id=70001, task_id=7001,
+        inst_name="snmp-task-01",
+        inst_id=70001,
+        task_id=7001,
+        force_topology_replay=topo_enabled,
     )
     runner.run()
     return runner
@@ -195,11 +199,7 @@ def test_vm_response_includes_topology_fact_metric(load_fixture, load_schema):
 
     jsonschema.validate(vm_resp, schema)
 
-    topology_facts = [
-        item["metric"]
-        for item in vm_resp["data"]["result"]
-        if item["metric"]["__name__"] == NETWORK_TOPOLOGY_FACTS_METRIC
-    ]
+    topology_facts = [item["metric"] for item in vm_resp["data"]["result"] if item["metric"]["__name__"] == NETWORK_TOPOLOGY_FACTS_METRIC]
 
     assert topology_facts
     assert topology_facts[0]["instance_id"].startswith("snmp-task-")
@@ -230,10 +230,12 @@ def test_drift_detection_unknown_metric(load_schema):
         "status": "success",
         "data": {
             "resultType": "vector",
-            "result": [{
-                "metric": {"__name__": "some_other_metric", "instance_id": "x", "ip_addr": "1.1.1.1"},
-                "value": [1, "1"],
-            }],
+            "result": [
+                {
+                    "metric": {"__name__": "some_other_metric", "instance_id": "x", "ip_addr": "1.1.1.1"},
+                    "value": [1, "1"],
+                }
+            ],
         },
     }
     schema = load_schema("network/03_vm_metrics.schema.json")
@@ -255,14 +257,14 @@ def test_network_topology_lldp_authoritative_link(monkeypatch):
 
     runner = _run_network_pipeline(monkeypatch, vm_resp, topo_enabled=True)
 
-    uplink = _find_interface(runner.result, "10.0.0.1-switch-edge-uplink")
-    downlink = _find_interface(runner.result, "10.0.0.2-switch-dist-downlink")
+    uplink = _find_interface(runner.result, "10.0.0.1-switch-GigabitEthernet1/0/1")
+    downlink = _find_interface(runner.result, "10.0.0.2-switch-GigabitEthernet1/0/24")
     forward = _connect_assos(uplink)
     reverse = _connect_assos(downlink)
     # 双向证据经流水线收敛后至少产出一向 connect 关联，且无重复
     assert forward or reverse
-    assert forward in ([], [_connect_asso("10.0.0.2-switch-dist-downlink")])
-    assert reverse in ([], [_connect_asso("10.0.0.1-switch-edge-uplink")])
+    assert forward in ([], [_connect_asso("10.0.0.2-switch-GigabitEthernet1/0/24")])
+    assert reverse in ([], [_connect_asso("10.0.0.1-switch-GigabitEthernet1/0/1")])
 
 
 @pytest.mark.django_db
@@ -272,8 +274,8 @@ def test_network_topology_arp_inferred_link(monkeypatch):
 
     runner = _run_network_pipeline(monkeypatch, vm_resp, topo_enabled=True)
 
-    source_interface = _find_interface(runner.result, "10.0.0.1-switch-edge-uplink")
-    assert _connect_assos(source_interface) == [_connect_asso("10.0.0.2-switch-dist-downlink")]
+    source_interface = _find_interface(runner.result, "10.0.0.1-switch-GigabitEthernet1/0/1")
+    assert _connect_assos(source_interface) == [_connect_asso("10.0.0.2-switch-GigabitEthernet1/0/24")]
 
 
 # 复现线上现象：真实 agent 给同一任务所有设备盖的是任务级 instance_id（cmdb_{task_id}），
@@ -284,12 +286,14 @@ SHARED_IID = "cmdb_777"
 
 def _shared_iid_arp_pair_rows():
     def sys(host, ip, sysname):
-        return _build_metric(NETWORK_SYSTEM_METRIC, SHARED_IID, host=host, ip_addr=ip,
-                             sysname=sysname, sysobjectid="1.3.6.1.4.1.9.1.1208", port="161")
+        return _build_metric(
+            NETWORK_SYSTEM_METRIC, SHARED_IID, host=host, ip_addr=ip, sysname=sysname, sysobjectid="1.3.6.1.4.1.9.1.1208", port="161"
+        )
 
     def iface(host, idx, descr, alias, mac):
-        return _build_metric(NETWORK_INTERFACE_METRIC, SHARED_IID, host=host, index=idx,
-                             description=descr, alias=alias, mac_address=mac, oper_status="1")
+        return _build_metric(
+            NETWORK_INTERFACE_METRIC, SHARED_IID, host=host, index=idx, description=descr, alias=alias, mac_address=mac, oper_status="1"
+        )
 
     def topo(host, tag, ifindex, val, group):
         metric = {"host": host, "tag": tag, "val": val, "group": group}
@@ -323,8 +327,8 @@ def test_topology_separates_devices_by_host_under_shared_instance_id(monkeypatch
     # 两台设备必须被分别识别（而不是因共享 instance_id 合并成一台）
     assert len(runner.result.get("switch", [])) == 2
     # 跨设备 ARP 推断出 connect 关联
-    source_interface = _find_interface(runner.result, "10.0.0.1-switch-edge-uplink")
-    assert _connect_assos(source_interface) == [_connect_asso("10.0.0.2-switch-dist-downlink")]
+    source_interface = _find_interface(runner.result, "10.0.0.1-switch-GigabitEthernet1/0/1")
+    assert _connect_assos(source_interface) == [_connect_asso("10.0.0.2-switch-GigabitEthernet1/0/24")]
 
 
 @pytest.mark.django_db
@@ -339,11 +343,11 @@ def test_network_topology_authoritative_suppresses_arp_duplicate(monkeypatch):
 
     runner = _run_network_pipeline(monkeypatch, vm_resp, topo_enabled=True)
 
-    uplink = _find_interface(runner.result, "10.0.0.1-switch-edge-uplink")
-    downlink = _find_interface(runner.result, "10.0.0.2-switch-dist-downlink")
+    uplink = _find_interface(runner.result, "10.0.0.1-switch-GigabitEthernet1/0/1")
+    downlink = _find_interface(runner.result, "10.0.0.2-switch-GigabitEthernet1/0/24")
     all_connects = _connect_assos(uplink) + _connect_assos(downlink)
     assert len(all_connects) == 1
-    assert all_connects == [_connect_asso("10.0.0.2-switch-dist-downlink")]
+    assert all_connects == [_connect_asso("10.0.0.2-switch-GigabitEthernet1/0/24")]
 
 
 @pytest.mark.django_db
@@ -361,8 +365,8 @@ def test_network_topology_unresolved_neighbor_does_not_create_relation(monkeypat
         for asso in _connect_assos(interface):
             assert "ghost" not in asso["inst_name"]
 
-    source_interface = _find_interface(runner.result, "10.0.0.1-switch-edge-uplink")
-    assert _connect_assos(source_interface) == [_connect_asso("10.0.0.2-switch-dist-downlink")]
+    source_interface = _find_interface(runner.result, "10.0.0.1-switch-GigabitEthernet1/0/1")
+    assert _connect_assos(source_interface) == [_connect_asso("10.0.0.2-switch-GigabitEthernet1/0/24")]
 
 
 @pytest.mark.django_db
@@ -382,11 +386,17 @@ def test_network_topology_disabled_keeps_existing_inventory_behavior(monkeypatch
     sql_calls = []
     runner = _run_network_pipeline(monkeypatch, vm_resp, topo_enabled=False, sql_calls=sql_calls)
 
-    interface = _find_interface(runner.result, "10.0.0.1-switch-edge-uplink")
+    interface = _find_interface(runner.result, "10.0.0.1-switch-GigabitEthernet1/0/1")
+    assert interface["name"] == "GigabitEthernet1/0/1"
+    assert interface["description"] == "edge-uplink"
     assert sql_calls == [
         "network_system_info_gauge{instance_id='cmdb_7001'} or "
-        "network_interfaces_info_gauge{instance_id='cmdb_7001'}"
+        "network_interfaces_info_gauge{instance_id='cmdb_7001'} or "
+        "network_info_gauge{instance_id='cmdb_7001'} or "
+        "network_sn_info_gauge{instance_id='cmdb_7001'}"
     ]
+    assert runner.is_topo is False
+    assert NETWORK_TOPOLOGY_METRIC not in "".join(sql_calls)
     assert interface["assos"] == [
         {
             "model_id": "switch",
@@ -395,3 +405,133 @@ def test_network_topology_disabled_keeps_existing_inventory_behavior(monkeypatch
             "model_asst_id": "interface_belong_switch",
         }
     ]
+
+
+@pytest.mark.django_db
+def test_network_device_path_ignores_topo_flag_without_force_replay(monkeypatch):
+    """L4：设备对账即使任务开启拓扑，也不查询/解析 topo 指标（除非 force_topology_replay）。"""
+    vm_resp = _build_network_vm_response(*_arp_pair_rows())
+    sql_calls = []
+    runner = _run_network_pipeline(monkeypatch, vm_resp, topo_enabled=False, sql_calls=sql_calls)
+    # 即使 VM 里有 topo 行，设备路径 SQL 不含 network_topo
+    assert all(NETWORK_TOPOLOGY_METRIC not in sql for sql in sql_calls)
+    assert runner.is_topo is False
+    for interface in runner.result["interface"]:
+        assert _connect_assos(interface) == []
+
+
+# ============================================================================
+# Task 2.5: network A 端 + B 端对齐全覆盖测试
+# ============================================================================
+
+
+def test_network_a_b_alignment(load_fixture, load_schema, monkeypatch):
+    """network A 端 + B 端对齐全覆盖测试。
+
+    network 走 minimal path:验证 A 端 metric.__name__ / instance_id / business labels +
+    B 端通过 03 fixture 走 CollectNetworkMetrics 实例字段校验。
+    """
+    from apps.cmdb.tests.e2e.utils.model_reflection import get_model_field_def
+
+    raw = load_fixture("network/01_stargazer_raw.json")
+
+    # A 端:01 → 02 → 03
+    p2 = pipeline.step1_stargazer_normalize_generic([raw], model_id="network")
+    p3 = pipeline.step2_push_to_vm(p2, task_id=77777)
+
+    main_metric = "network_info_gauge"
+    found_main = False
+    for result_item in p3["data"]["result"]:
+        metric_name = result_item["metric"]["__name__"]
+        if metric_name == main_metric:
+            found_main = True
+            assert result_item["metric"]["instance_id"] == "cmdb_77777"
+            # 业务 label 集合 ⊇ model 必填字段
+            model_fields = get_model_field_def("network")
+            required = {f.name for f in model_fields.values() if f.is_required}
+            labels = set(result_item["metric"].keys())
+            exclude = {"__name__", "instance_id", "collect_status", "inst_name", "model_id", "id", "create_time", "update_time", "assos"}
+            missing = required - labels - exclude
+            assert not missing, f"A 端 03 metric 缺 model 必填字段: {missing}"
+    assert found_main, f"主 metric {main_metric} 在 03 fixture 中不存在"
+
+    # B 端:03 → 04
+    from apps.cmdb.collection.collect_plugin.network import CollectNetworkMetrics
+
+    vm_resp = load_fixture("network/03_vm_metrics_response.json")
+
+    # Mock VM 走 sql filter
+    def fake_query(self, sql, timeout=60, retries=3, retry_interval=1, min_timestamp=None):
+        requested = {part.split("{")[0].strip() for part in sql.split(" or ")}
+        filtered = [item for item in vm_resp["data"]["result"] if item["metric"]["__name__"] in requested]
+        return {**vm_resp, "data": {**vm_resp["data"], "result": filtered}}
+
+    monkeypatch.setattr("apps.cmdb.collection.query_vm.Collection.query", fake_query)
+
+    # OID map for Cisco
+    oid_map = {
+        "1.3.6.1.4.1.9.1.1208": {
+            "oid": "1.3.6.1.4.1.9.1.1208",
+            "model": "Cisco Catalyst 3850",
+            "brand": "Cisco",
+            "device_type": "switch",
+            "built_in": True,
+        }
+    }
+    monkeypatch.setattr(CollectNetworkMetrics, "get_oid_map", staticmethod(lambda: oid_map))
+
+    from types import SimpleNamespace
+
+    fake_task = SimpleNamespace(
+        id=77777,
+        is_network_topo=False,
+        instances=[],
+        topology_contract={
+            "has_network_topo": False,
+            "topology_protocols": [],
+            "topology_fallback_strategy": "prefer_neighbors_then_fdb_then_arp",
+            "min_confidence": 0.0,
+        },
+        topology_snapshot={},
+    )
+    monkeypatch.setattr(CollectNetworkMetrics, "get_collect_inst", lambda self: fake_task)
+    monkeypatch.setattr(CollectNetworkMetrics, "model_id", property(lambda self: "network"))
+    monkeypatch.setattr(CollectNetworkMetrics, "save_topology_snapshot", lambda self, snapshot: None)
+
+    runner = CollectNetworkMetrics(
+        inst_name="snmp-task-01",
+        inst_id=77777,
+        task_id=77777,
+    )
+    runner.run()
+
+    # 设备类型由 sysobjectid 推导出 "switch" → result["switch"]
+    assert "switch" in runner.result
+    devices = runner.result["switch"]
+    assert len(devices) >= 1
+
+    inst = devices[0]
+    # B 端:实例字段 ⊆ model 字段定义
+    model_fields = get_model_field_def("network")
+    system_fields = {
+        "inst_name",
+        "model_id",
+        "id",
+        "create_time",
+        "update_time",
+        "_placeholder_reason",
+        "license_status",
+        "assos",
+    }
+    model_field_names = set(model_fields.keys()) - system_fields
+    inst_fields = set(inst.keys())
+    missing = model_field_names - inst_fields
+    assert not missing, f"B 端 04 实例缺 model 字段: {missing}"
+
+    # B 端:必填字段非空(model_id 由 runner 后续在 result['switch'] key 体现,不在实例 dict 内)
+    for field_name in {"inst_name", "ip_addr"}:
+        value = inst.get(field_name)
+        assert value, f"必填字段 {field_name!r} 为空: {value}"
+
+    # B 端:inst_name 格式 {ip}-{device_type}
+    assert inst["inst_name"].endswith("-switch"), f"inst_name 应以 -switch 结尾: {inst['inst_name']}"

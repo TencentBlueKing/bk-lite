@@ -1,4 +1,5 @@
 import pydantic.root_model  # noqa
+
 """apps/core/utils/permission_utils.py 真实行为单元测试。
 
 覆盖：
@@ -11,6 +12,7 @@ import pydantic.root_model  # noqa
 
 策略：纯函数全部真实执行并断言真实输出；RPC/cache 边界打桩，返回真实形态假数据。
 """
+import logging
 from types import SimpleNamespace
 
 import pytest
@@ -18,7 +20,14 @@ import pytest
 from apps.core import constants
 from apps.core.utils import permission_utils as pu
 
+SENTINEL_PASSWORD = "SENTINEL_PERM_PASSWORD_MUST_NOT_LOG"
+
 pytestmark = pytest.mark.unit
+
+
+@pytest.fixture(autouse=True)
+def _permission_version(mocker):
+    mocker.patch.object(pu, "get_user_permission_version", return_value=0)
 
 
 def _user(username="u", domain="domain.com"):
@@ -86,9 +95,52 @@ class TestGetPermissionRules:
         mocker.patch.object(pu, "get_cached_permission_rules", return_value=None)
         mocker.patch.object(pu, "set_cached_permission_rules")
         client = mocker.MagicMock()
-        client.get_user_rules_by_app.side_effect = RuntimeError("nats down")
+        original = RuntimeError("nats down")
+        client.get_user_rules_by_app.side_effect = original
         mocker.patch.object(pu, "set_rules_module_params", return_value=("cmdb", "", client, "instance"))
-        assert pu.get_permission_rules(_user(), "5", "cmdb", "instance") == {}
+        mock_log = mocker.patch.object(pu.logger, "exception")
+        assert pu.get_permission_rules(_user(username="alice"), "5", "cmdb", "instance") == {}
+        mock_log.assert_called_once_with(
+            pu._PERMISSION_RPC_FAILED,
+            "alice",
+            "domain.com",
+            "5",
+            "cmdb",
+            "instance",
+            "get_user_rules_by_app",
+            "RuntimeError",
+        )
+
+    def test_rpc_exception_logs_traceback_without_credentials(self, mocker, caplog):
+        mocker.patch.object(pu, "get_cached_permission_rules", return_value=None)
+        mocker.patch.object(pu, "set_cached_permission_rules")
+        original = RuntimeError("nats down")
+        client = mocker.MagicMock()
+        client.get_user_rules_by_app.side_effect = original
+        mocker.patch.object(pu, "set_rules_module_params", return_value=("cmdb", "", client, "instance"))
+        user = _user(username="alice")
+        user.password = SENTINEL_PASSWORD
+
+        with caplog.at_level(logging.ERROR, logger="nats"):
+            assert pu.get_permission_rules(user, "5", "cmdb", "instance") == {}
+
+        error_records = [record for record in caplog.records if record.levelno == logging.ERROR]
+        assert len(error_records) == 1
+        message = error_records[0].getMessage()
+        assert "event=permission_rpc_failed" in message
+        assert "username=alice" in message
+        assert "team=5" in message
+        assert "app=cmdb" in message
+        assert "permission_key=instance" in message
+        assert "failed_stage=get_user_rules_by_app" in message
+        assert "error_type=RuntimeError" in message
+        assert SENTINEL_PASSWORD not in message
+        assert error_records[0].exc_info is not None
+        assert error_records[0].exc_info[1] is original
+        joined = "\n".join(record.getMessage() for record in caplog.records)
+        assert SENTINEL_PASSWORD not in joined
+        if error_records[0].exc_text:
+            assert SENTINEL_PASSWORD not in error_records[0].exc_text
 
 
 # ---------------------------------------------------------------------------
@@ -97,19 +149,133 @@ class TestGetPermissionRules:
 
 
 class TestGetPermissionsRules:
-    def test_maps_app_and_calls_rpc(self, mocker):
+    def test_cache_hit_returns_cached_without_rpc(self, mocker):
+        cached = {"result": True, "data": {"9": {"team": [3]}}, "team": [3]}
+        mock_get = mocker.patch.object(pu, "get_cached_permission_rules", return_value=cached)
+        mock_client = mocker.patch.object(pu, "SystemMgmt")
+
+        result = pu.get_permissions_rules(_user(username="bob"), "3", "operation_analysis", "dash")
+
+        assert result == cached
+        mock_get.assert_called_once_with(
+            username="bob",
+            domain="domain.com",
+            current_team=3,
+            app_name="operation_analysis",
+            permission_key="dash",
+            include_children=False,
+            permission_version=0,
+            query_scope="module",
+        )
+        mock_client.assert_not_called()
+
+    def test_cache_miss_maps_app_calls_rpc_and_caches(self, mocker):
+        mocker.patch.object(pu, "get_cached_permission_rules", return_value=None)
+        mock_set = mocker.patch.object(pu, "set_cached_permission_rules")
         client = mocker.MagicMock()
         client.get_user_rules_by_module.return_value = {"team": [9]}
         mocker.patch.object(pu, "SystemMgmt", return_value=client)
         result = pu.get_permissions_rules(_user(username="bob"), "3", "operation_analysis", "dash", include_children=False)
         assert result == {"team": [9]}
         client.get_user_rules_by_module.assert_called_once_with(3, "bob", "ops-analysis", "dash", "domain.com", False)
+        mock_set.assert_called_once_with(
+            username="bob",
+            domain="domain.com",
+            current_team=3,
+            app_name="operation_analysis",
+            permission_key="dash",
+            permission_data={"team": [9]},
+            include_children=False,
+            permission_version=0,
+            query_scope="module",
+        )
+
+    def test_cache_read_failure_falls_back_to_rpc(self, mocker):
+        mocker.patch.object(pu, "get_cached_permission_rules", side_effect=RuntimeError("redis down"))
+        mocker.patch.object(pu, "set_cached_permission_rules")
+        mock_log = mocker.patch.object(pu.logger, "exception")
+        client = mocker.MagicMock()
+        client.get_user_rules_by_module.return_value = {"result": True, "data": {}, "team": [3]}
+        mocker.patch.object(pu, "SystemMgmt", return_value=client)
+
+        assert pu.get_permissions_rules(_user(), "3", "log", "policy") == {
+            "result": True,
+            "data": {},
+            "team": [3],
+        }
+        mock_log.assert_called_once_with("Failed to read module permission cache")
+
+    def test_cache_write_failure_keeps_rpc_result(self, mocker):
+        mocker.patch.object(pu, "get_cached_permission_rules", return_value=None)
+        mocker.patch.object(pu, "set_cached_permission_rules", side_effect=RuntimeError("redis down"))
+        mock_log = mocker.patch.object(pu.logger, "exception")
+        client = mocker.MagicMock()
+        client.get_user_rules_by_module.return_value = {"result": True, "data": {}, "team": [3]}
+        mocker.patch.object(pu, "SystemMgmt", return_value=client)
+
+        assert pu.get_permissions_rules(_user(), "3", "log", "policy") == {
+            "result": True,
+            "data": {},
+            "team": [3],
+        }
+        mock_log.assert_called_once_with("Failed to write module permission cache")
+
+    def test_permission_version_change_retries_rpc_before_caching(self, mocker):
+        mocker.patch.object(pu, "get_user_permission_version", side_effect=[0, 1])
+        mock_get = mocker.patch.object(pu, "get_cached_permission_rules", side_effect=[None, None])
+        mock_set = mocker.patch.object(pu, "set_cached_permission_rules", side_effect=[False, True])
+        client = mocker.MagicMock()
+        stale = {"result": True, "data": {"old": {}}, "team": [3]}
+        fresh = {"result": True, "data": {"new": {}}, "team": [3]}
+        client.get_user_rules_by_module.side_effect = [stale, fresh]
+        mocker.patch.object(pu, "SystemMgmt", return_value=client)
+
+        assert pu.get_permissions_rules(_user(), "3", "log", "policy") == fresh
+        assert client.get_user_rules_by_module.call_count == 2
+        assert [call.kwargs["permission_version"] for call in mock_get.call_args_list] == [0, 1]
+        assert [call.kwargs["permission_version"] for call in mock_set.call_args_list] == [0, 1]
 
     def test_exception_returns_empty(self, mocker):
+        mocker.patch.object(pu, "get_cached_permission_rules", return_value=None)
+        mock_set = mocker.patch.object(pu, "set_cached_permission_rules")
         client = mocker.MagicMock()
         client.get_user_rules_by_module.side_effect = ValueError("boom")
         mocker.patch.object(pu, "SystemMgmt", return_value=client)
-        assert pu.get_permissions_rules(_user(), "3", "cmdb", "x") == {}
+        mock_log = mocker.patch.object(pu.logger, "exception")
+        assert pu.get_permissions_rules(_user(username="bob"), "3", "cmdb", "x") == {}
+        mock_set.assert_not_called()
+        mock_log.assert_called_once_with(
+            pu._PERMISSION_RPC_FAILED,
+            "bob",
+            "domain.com",
+            "3",
+            "cmdb",
+            "x",
+            "get_user_rules_by_module",
+            "ValueError",
+        )
+
+    def test_rpc_exception_logs_traceback_without_credentials(self, mocker, caplog):
+        mocker.patch.object(pu, "get_cached_permission_rules", return_value=None)
+        mocker.patch.object(pu, "set_cached_permission_rules")
+        original = ValueError("boom")
+        client = mocker.MagicMock()
+        client.get_user_rules_by_module.side_effect = original
+        mocker.patch.object(pu, "SystemMgmt", return_value=client)
+        user = _user(username="bob")
+        user.password = SENTINEL_PASSWORD
+
+        with caplog.at_level(logging.ERROR, logger="nats"):
+            assert pu.get_permissions_rules(user, "3", "cmdb", "x") == {}
+
+        error_records = [record for record in caplog.records if record.levelno == logging.ERROR]
+        assert len(error_records) == 1
+        message = error_records[0].getMessage()
+        assert "failed_stage=get_user_rules_by_module" in message
+        assert "error_type=ValueError" in message
+        assert SENTINEL_PASSWORD not in message
+        assert error_records[0].exc_info is not None
+        assert error_records[0].exc_info[1] is original
 
 
 # ---------------------------------------------------------------------------

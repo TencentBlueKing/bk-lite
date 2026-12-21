@@ -1,10 +1,12 @@
 'use client';
 
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import dayjs from 'dayjs';
 import {
   Tabs,
   Spin,
   Descriptions,
+  Collapse,
   Empty,
   Card,
   Input,
@@ -25,6 +27,7 @@ import { useCollectApi, useModelApi } from '@/app/cmdb/api';
 import { useTranslation } from '@/utils/i18n';
 import CustomTable from '@/components/custom-table';
 import TopologyGraphModal from './topologyGraphModal';
+import UnknownSoidPanel from './unknownSoidPanel';
 import styles from '../index.module.scss';
 import type {
   CollectTask,
@@ -67,27 +70,55 @@ const stripDevicePrefix = (
   return instName;
 };
 
+const KPI_HUE: Record<NonNullable<StatisticCardConfig['tone']>, string> = {
+  neutral: 'var(--color-primary)',
+  info: 'var(--color-primary)',
+  success: 'var(--color-success)',
+  warning: 'var(--color-warning)',
+  danger: 'var(--color-fail)',
+};
+
+const KPI_VALUE_CLASS: Record<NonNullable<StatisticCardConfig['tone']>, string> = {
+  neutral: 'text-[var(--color-text-1)]',
+  info: 'text-[var(--color-primary)]',
+  success: 'text-[var(--color-success)]',
+  warning: 'text-[var(--color-warning)]',
+  danger: 'text-[var(--color-fail)]',
+};
+
 const StatisticCard: React.FC<StatisticCardConfig> = ({
   title,
   value,
-  bgColor,
-  borderColor,
-  valueColor,
+  tone = 'neutral',
   failedCount,
   showFailed = false,
 }) => {
   const { t } = useTranslation();
+  const hue = KPI_HUE[tone];
   return (
-    <Card size="small" className={`${bgColor} ${borderColor}`}>
-      <div className="text-gray-600 text-xs mb-0.5">{title}</div>
-      <div className={`text-2xl font-bold ${valueColor} mb-1`}>{value}</div>
-      {showFailed && failedCount !== undefined && (
-        <div className="text-xs font-medium text-red-600">
-          {t('Collection.taskDetail.writeFailed')} {failedCount}{' '}
-          {t('Collection.taskDetail.failedCount')}
+    <div
+      className="min-w-0 cursor-default rounded-lg border border-[var(--color-border-1)] p-3 shadow-[0_1px_3px_rgba(0,0,0,0.03)] sm:px-3.5 sm:py-3"
+      style={{
+        background: `linear-gradient(180deg, color-mix(in srgb, ${hue} 1.5%, var(--color-bg)) 0%, var(--color-bg) 32%)`,
+      }}
+    >
+      <div className="flex h-full flex-col justify-between gap-1.5">
+        <span className="truncate text-xs font-medium text-[var(--color-text-3)]">
+          {title}
+        </span>
+        <div
+          className={`truncate font-mono text-xl font-bold tracking-tight tabular-nums sm:text-2xl ${KPI_VALUE_CLASS[tone]}`}
+        >
+          {value}
         </div>
-      )}
-    </Card>
+        {showFailed && failedCount !== undefined && (
+          <div className="text-xs font-medium text-[var(--color-fail)]">
+            {t('Collection.taskDetail.writeFailed')} {failedCount}{' '}
+            {t('Collection.taskDetail.failedCount')}
+          </div>
+        )}
+      </div>
+    </div>
   );
 };
 
@@ -161,7 +192,7 @@ const TaskTable: React.FC<TaskTableProps> = ({ columns, data }) => {
           showTotal: (total) => `共 ${total} 条`,
         }}
         onChange={handleTableChange}
-        scroll={{ y: 'calc(100vh - 440px)' }}
+        scroll={{ y: 'calc(100vh - 421px)' }}
         rowKey={(record) => record.id || record.inst_name || record.name}
       />
     </div>
@@ -198,6 +229,24 @@ const OverviewCell: React.FC<{
 // 拓扑摘要展开/收起状态持久化到浏览器，记住用户上一次的选择
 const TOPOLOGY_COLLAPSED_STORAGE_KEY = 'cmdb:topologySummaryCollapsed';
 
+export function TaskDetailDrawerTitle({ task }: { task: CollectTask | null }) {
+  const { t } = useTranslation();
+  const syncTime = task?.exec_time ? dayjs(task.exec_time).format('YYYY-MM-DD HH:mm:ss') : '--';
+
+  return (
+    <span className="inline-flex min-w-0 items-center gap-3">
+      <span className="shrink-0">{t('Collection.taskDetail.title')}</span>
+      {task ? (
+        <span className="truncate text-sm font-normal text-[var(--color-text-2)]">
+          {t('Collection.taskDetail.lastSyncTime')}
+          {'：'}
+          <span className="text-[var(--color-text-1)]">{syncTime}</span>
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
 const TaskDetail: React.FC<TaskDetailProps> = ({ task, modelId }) => {
   const collectApi = useCollectApi();
   const modelApi = useModelApi();
@@ -221,6 +270,7 @@ const TaskDetail: React.FC<TaskDetailProps> = ({ task, modelId }) => {
     });
   }, []);
   const [topologyGraphOpen, setTopologyGraphOpen] = useState(false);
+  const [detailVersion, setDetailVersion] = useState(0);
   const [rawDataPage, setRawDataPage] = useState(1);
   const [rawDataPageSize, setRawDataPageSize] = useState(20);
   const [associationMap, setAssociationMap] = useState<Record<string, string>>(
@@ -247,7 +297,7 @@ const TaskDetail: React.FC<TaskDetailProps> = ({ task, modelId }) => {
       }
     };
     fetchDetailData();
-  }, [task.id]);
+  }, [task.id, detailVersion]);
 
   useEffect(() => {
     const fetchAssociationTypes = async () => {
@@ -275,9 +325,12 @@ const TaskDetail: React.FC<TaskDetailProps> = ({ task, modelId }) => {
   const topologyDisplayConfig = useMemo(
     () =>
       isTopologyCapableTask
-        ? getTaskTopologyDisplayConfig(task.params)
+        ? getTaskTopologyDisplayConfig(
+          task.params,
+          Number(task.cycle_value)
+        )
         : undefined,
-    [isTopologyCapableTask, task.params]
+    [isTopologyCapableTask, task.cycle_value, task.params]
   );
 
   const hasTopologySummary = Boolean(topologyDisplayConfig?.hasNetworkTopo);
@@ -365,7 +418,7 @@ const TaskDetail: React.FC<TaskDetailProps> = ({ task, modelId }) => {
           );
         }
         return (
-          <span className="text-red-500">
+          <span className="text-[var(--color-fail)]">
             {t('Collection.syncStatus.error')}
           </span>
         );
@@ -380,7 +433,7 @@ const TaskDetail: React.FC<TaskDetailProps> = ({ task, modelId }) => {
       dataIndex: '_error',
       width: 200,
       render: (error: string) =>
-        error ? <span className="text-red-500">{error}</span> : <span>--</span>,
+        error ? <span className="text-[var(--color-fail)]">{error}</span> : <span>--</span>,
     }),
     [t]
   );
@@ -464,6 +517,8 @@ const TaskDetail: React.FC<TaskDetailProps> = ({ task, modelId }) => {
     }
 
     const configuredProtocols = topologyDisplayConfig?.topologyProtocols || [];
+    const topologyInterval = topologyDisplayConfig?.topologyIntervalMinutes;
+    const topologyIntervalMode = topologyDisplayConfig?.topologyIntervalMode;
     const fallbackStrategy = topologyDisplayConfig?.topologyFallbackStrategy;
     const minConfidence = topologyDisplayConfig?.minConfidence;
 
@@ -511,6 +566,26 @@ const TaskDetail: React.FC<TaskDetailProps> = ({ task, modelId }) => {
         styles={{ body: { display: topologyCollapsed ? 'none' : undefined } }}
       >
         <div className="grid grid-cols-1 md:grid-cols-2 border-t border-l border-[var(--color-border-1)] rounded overflow-hidden">
+          <OverviewCell
+            label={t('Collection.SNMPTask.topologyInterval')}
+            tooltip={
+              topologyInterval
+                ? `${topologyInterval} ${t('Collection.SNMPTask.minuteUnit')}`
+                : '--'
+            }
+          >
+            {topologyInterval ? (
+              <>
+                {topologyInterval} {t('Collection.SNMPTask.minuteUnit')} (
+                {t(
+                  `Collection.SNMPTask.topologyIntervalMode.${topologyIntervalMode}`
+                )}
+                )
+              </>
+            ) : (
+              '--'
+            )}
+          </OverviewCell>
           <OverviewCell
             label={t('Collection.taskDetail.topologyProtocols')}
             tooltip={protocolsText}
@@ -675,7 +750,7 @@ const TaskDetail: React.FC<TaskDetailProps> = ({ task, modelId }) => {
           showTotal: (total) =>
             t('Collection.taskDetail.paginationTotal', undefined, { total }),
         }}
-        scroll={{ y: 'calc(100vh - 440px)', x: 960 }}
+        scroll={{ y: 'calc(100vh - 421px)', x: 960 }}
       />
     );
   };
@@ -729,6 +804,21 @@ const TaskDetail: React.FC<TaskDetailProps> = ({ task, modelId }) => {
       });
     }
 
+    if ((detailData.unresolved?.count || 0) > 0) {
+      items.push({
+        key: 'unresolved',
+        label: `${t('Collection.taskDetail.unresolvedDevices')} (${detailData.unresolved?.count || 0})`,
+        children: (
+          <UnknownSoidPanel
+            taskId={task.id}
+            execStatus={task.exec_status}
+            groups={detailData.unresolved?.data || []}
+            onChanged={() => setDetailVersion((version) => version + 1)}
+          />
+        ),
+      });
+    }
+
     items.push({
       key: 'raw_data',
       label: `${t('Collection.taskDetail.rawData')} (${detailData.raw_data?.count || 0})`,
@@ -748,6 +838,7 @@ const TaskDetail: React.FC<TaskDetailProps> = ({ task, modelId }) => {
     loading,
     task.id,
     topologyFacts.length,
+    task.exec_status,
     processColumns,
     statusColumn,
     errorColumn,
@@ -760,34 +851,26 @@ const TaskDetail: React.FC<TaskDetailProps> = ({ task, modelId }) => {
       {
         title: t('Collection.taskDetail.totalDiscovered'),
         value: message.all || 0,
-        bgColor: 'bg-slate-100',
-        borderColor: 'border-slate-300',
-        valueColor: 'text-slate-700',
+        tone: 'neutral',
       },
       {
         title: t('Collection.taskDetail.addData'),
         value: message.add || 0,
-        bgColor: 'bg-blue-50',
-        borderColor: 'border-blue-200',
-        valueColor: 'text-blue-600',
+        tone: 'info',
         failedCount: message.add_error || 0,
         showFailed: (message.add_error || 0) > 0,
       },
       {
         title: t('Collection.taskDetail.updateData'),
         value: message.update || 0,
-        bgColor: 'bg-orange-50',
-        borderColor: 'border-orange-300',
-        valueColor: 'text-orange-600',
+        tone: 'warning',
         failedCount: message.update_error || 0,
         showFailed: (message.update_error || 0) > 0,
       },
       {
         title: t('Collection.taskDetail.deleteData'),
         value: message.delete || 0,
-        bgColor: 'bg-red-50',
-        borderColor: 'border-red-300',
-        valueColor: 'text-red-600',
+        tone: 'danger',
         failedCount: message.delete_error || 0,
         showFailed: (message.delete_error || 0) > 0,
       },
@@ -801,6 +884,44 @@ const TaskDetail: React.FC<TaskDetailProps> = ({ task, modelId }) => {
           <StatisticCard key={index} {...card} />
         ))}
       </div>
+      {(task.message as any)?.reconcile_skipped_fields !== undefined ? (
+        <div className="mb-4 text-sm text-[var(--color-text-2)]">
+          {t('Collection.reconcileSkipped')} {(task.message as any).reconcile_skipped_fields}
+          {' · '}
+          {t('Collection.reconcileOrgConflict')} {(task.message as any).reconcile_org_conflicts || 0}
+          {' · '}
+          {t('Collection.reconcileOutsideConflict')} {(task.message as any).reconcile_outside_conflicts || 0}
+          {' · '}
+          {t('Collection.reconcileConcurrent')} {(task.message as any).reconcile_concurrent_abandons || 0}
+        </div>
+      ) : null}
+
+      {task.params?.target_source === 'host' && (
+        <Collapse
+          className="mb-4"
+          items={[{
+            key: 'host-source',
+            label: t('Collection.hostDiscoverySnapshot'),
+            children: (
+              <CustomTable
+                rowKey="inst_uuid"
+                size="small"
+                columns={[
+                  { title: t('common.name'), dataIndex: 'inst_name', key: 'inst_name' },
+                  { title: 'IP', dataIndex: 'ip_addr', key: 'ip_addr' },
+                  {
+                    title: t('Collection.hostDiscoveryCloud'),
+                    key: 'cloud',
+                    render: () => String(task.params?.target_cloud_region_id ?? '--'),
+                  },
+                ]}
+                dataSource={Array.isArray(task.instances) ? task.instances : []}
+                pagination={{ pageSize: 5, showSizeChanger: false }}
+              />
+            ),
+          }]}
+        />
+      )}
 
       {renderTopologySummary()}
 

@@ -1,6 +1,8 @@
 'use client';
-import React, { useState, useEffect } from 'react';
-import { Form, message, Button, Menu, Modal, Drawer, Switch, Tooltip, Segmented, Input, Empty, Upload, Space, Skeleton } from 'antd';
+import React, { useState, useEffect, useMemo } from 'react';
+import { Form, message, Button, Menu, Modal, Drawer, Switch, Tooltip, Segmented, Upload, Input, Tag, Select } from 'antd';
+import { PlusOutlined } from '@ant-design/icons';
+import CompactEmptyState from '@/components/compact-empty-state';
 import type { UploadFile } from 'antd/es/upload/interface';
 import { Store } from 'antd/lib/form/interface';
 import { useTranslation } from '@/utils/i18n';
@@ -9,7 +11,7 @@ import DynamicForm from '@/components/dynamic-form';
 import OperateModal from '@/components/operate-modal';
 import GroupTreeSelect from '@/components/group-tree-select';
 import { useUserInfoContext } from '@/context/userInfo';
-import { Tool, TagOption, ToolPayload } from '@/app/opspilot/types/tool';
+import { Tool, ToolPayload } from '@/app/opspilot/types/tool';
 import PermissionWrapper from "@/components/permission";
 import styles from '@/app/opspilot/styles/common.module.scss';
 import { useToolApi } from '@/app/opspilot/api/tool';
@@ -18,32 +20,39 @@ import type { SkillPackage } from '@/app/opspilot/types/skill';
 import VariableList from '@/app/opspilot/components/tool/variableList';
 import UrlInputWithButton from '@/app/opspilot/components/tool/urlInputWithButton';
 import SkillPackageDetailDrawer from '@/app/opspilot/components/tool/SkillPackageDetailDrawer';
+import AssetTagFilterBar from '@/app/opspilot/components/tool/assetTagFilterBar';
 import Icon from '@/components/icon';
+import UnifiedOpsCard from '@/app/opspilot/components/unified-ops-card';
+import ListPageHeader from '@/components/list-page-header';
+import CardGridSkeleton from '@/components/card-grid-skeleton';
+import { collectTagChips, filterTaggedAssets, normalizeUserTags } from '@/app/opspilot/utils/assetTagFilter';
+import { McpAuthTokenField } from '@/app/opspilot/components/skill/toolCredentialPicker';
 
 const ToolListPage: React.FC = () => {
   const { useForm } = Form;
   const { t } = useTranslation();
   const { selectedGroup } = useUserInfoContext();
   const { fetchTools, createTool, updateTool, deleteTool, fetchAvailableTools } = useToolApi();
-  const { fetchSkillPackages, importSkillPackageZip, deleteSkillPackage } = useSkillApi();
+  const { fetchSkillPackages, importSkillPackageZip, deleteSkillPackage, updateSkillPackage } = useSkillApi();
   const [loading, setLoading] = useState<boolean>(false);
   const [confirmLoading, setConfirmLoading] = useState<boolean>(false);
   const [isModalVisible, setIsModalVisible] = useState<boolean>(false);
   const [selectedTool, setSelectedTool] = useState<Tool | null>(null);
   const [toolData, setToolData] = useState<Tool[]>([]);
-  const [filteredToolData, setFilteredToolData] = useState<Tool[]>([]);
-  const [allTags, setAllTags] = useState<TagOption[]>([]);
+  const [selectedTags, setSelectedTags] = useState<string[]>([]);
   const [selectedToolForDetail, setSelectedToolForDetail] = useState<Tool | null>(null);
   const [availableTools, setAvailableTools] = useState<any[]>([]);
   const [fetchingTools, setFetchingTools] = useState<boolean>(false);
   const [enableAuth, setEnableAuth] = useState<boolean>(false);
-  const [assetView, setAssetView] = useState<'builtin' | 'mcp' | 'skills'>('skills');
+  const [assetView, setAssetView] = useState<'builtin' | 'mcp' | 'skills'>('builtin');
   const [skillAssets, setSkillAssets] = useState<SkillPackage[]>([]);
   const [skillAssetsLoading, setSkillAssetsLoading] = useState<boolean>(false);
   const [skillSearchKeyword, setSkillSearchKeyword] = useState('');
-  const [hoveredSkillAssetKey, setHoveredSkillAssetKey] = useState<string | null>(null);
+  const [toolSearchKeyword, setToolSearchKeyword] = useState('');
   const [selectedSkillAssetForDetail, setSelectedSkillAssetForDetail] = useState<SkillPackage | null>(null);
+  const [editingSkillAsset, setEditingSkillAsset] = useState<SkillPackage | null>(null);
   const [isImportSkillModalVisible, setIsImportSkillModalVisible] = useState(false);
+  const [isImporting, setIsImporting] = useState(false);
   const [skillPackageFileList, setSkillPackageFileList] = useState<UploadFile[]>([]);
 
   const iconTypes = ['yinliugongju-biaotiyouhua', 'yinliugongju-biaotifenxi', 'yinliugongju-dijiayinliu', 'gongjuqu', 'gongjuxiang', 'gongju1'];
@@ -53,6 +62,26 @@ const ToolListPage: React.FC = () => {
   };
 
   const [form] = useForm();
+  const [skillForm] = useForm();
+
+  const labelForTag = (value: string, kind: 'system' | 'user') => {
+    if (kind === 'system') return t(`tool.systemTags.${value}`, value);
+    const legacy: Record<string, string> = {
+      search: t('common.search'),
+      general: t('tool.general'),
+      maintenance: t('tool.maintenance'),
+      media: t('tool.media'),
+      collaboration: t('tool.collaboration'),
+      other: t('tool.other'),
+    };
+    return legacy[value] || value;
+  };
+
+  const userTagOptions = (tools: Tool[]) => {
+    const words = new Set<string>();
+    tools.forEach((tool) => (tool.user_tags || []).forEach((tag) => words.add(tag)));
+    return Array.from(words).map((tag) => ({ value: tag, label: labelForTag(tag, 'user') }));
+  };
 
   const handleFetchTools = async () => {
     const url = form.getFieldValue('url');
@@ -66,7 +95,19 @@ const ToolListPage: React.FC = () => {
       const enable_auth = form.getFieldValue('enable_auth') || false;
       const auth_token = form.getFieldValue('auth_token') || '';
       const transport = form.getFieldValue('transport') || 'streamable_http';
-      const tools = await fetchAvailableTools(url, enable_auth, auth_token, transport);
+      const credentialSource = form.getFieldValue('credential_source');
+      const credentialId = String(form.getFieldValue('credential_id') || '').trim();
+      if (enable_auth && credentialSource === 'vault' && !credentialId) {
+        message.warning(t('tool.credential.required', '请选择凭据'));
+        return;
+      }
+      const tools = await fetchAvailableTools(
+        url,
+        enable_auth,
+        credentialSource === 'vault' ? '' : auth_token,
+        transport,
+        credentialSource === 'vault' ? { credential_id: credentialId } : undefined,
+      );
       setAvailableTools(tools || []);
       if (!tools || tools.length === 0) {
         message.info(t('tool.noToolsAvailable'));
@@ -121,22 +162,27 @@ const ToolListPage: React.FC = () => {
       rules: [{ required: true, message: `${t('common.inputMsg')}${t('common.name')}` }],
       disabled: isBuiltIn,
     },
+    ...(isBuiltIn ? [{
+      name: 'system_tags_view',
+      type: 'custom',
+      label: t('tool.systemTagsReadonly'),
+      component: (
+        <div className="flex flex-wrap gap-2">
+          {(selectedTool?.system_tags || []).length
+            ? (selectedTool?.system_tags || []).map((tag) => (
+              <Tag key={tag}>{labelForTag(tag, 'system')}</Tag>
+            ))
+            : <span className="text-xs text-[var(--color-text-4)]">{t('common.noData')}</span>}
+        </div>
+      ),
+    }] : []),
     {
-      name: 'tags',
+      name: 'user_tags',
       type: 'select',
-      label: t('tool.label'),
-      placeholder: `${t('common.selectMsg')}${t('tool.label')}`,
-      options: [
-        { value: 'search', label: `${t('common.search')} ${t('tool.title')}` },
-        { value: 'general', label: `${t('tool.general')} ${t('tool.title')}` },
-        { value: 'maintenance', label: `${t('tool.maintenance')} ${t('tool.title')}` },
-        { value: 'media', label: `${t('tool.media')} ${t('tool.title')}` },
-        { value: 'collaboration', label: `${t('tool.collaboration')} ${t('tool.title')}` },
-        { value: 'other', label: `${t('tool.other')} ${t('tool.title')}` },
-      ],
-      mode: 'multiple',
-      rules: [{ required: true, message: `${t('common.selectMsg')}${t('tool.label')}` }],
-      disabled: isBuiltIn,
+      label: isBuiltIn ? t('tool.userTags') : t('tool.label'),
+      placeholder: `${t('common.inputMsg')}${t('tool.label')}`,
+      options: userTagOptions(toolData.filter((tool) => Boolean(tool.is_build_in) === isBuiltIn)),
+      mode: 'tags',
     },
     {
       name: 'transport',
@@ -180,20 +226,24 @@ const ToolListPage: React.FC = () => {
                 setEnableAuth(checked);
                 form.setFieldsValue({ enable_auth: checked });
                 if (!checked) {
-                  form.setFieldsValue({ auth_token: '' });
+                  form.setFieldsValue({
+                    auth_token: '',
+                    credential_source: 'manual',
+                    credential_id: undefined,
+                    credential_name: undefined,
+                  });
                 }
               }}
             />
-            <span className="text-sm">Basic Auth 认证</span>
+            <span className="text-sm">{t('tool.basicAuth')}</span>
           </div>
         ),
       },
       ...(enableAuth ? [{
         name: 'auth_token',
-        type: 'inputPwd',
-        label: 'Token',
-        placeholder: `${t('common.inputMsg')}Token`,
-        rules: [{ required: true, message: `${t('common.inputMsg')}Token` }],
+        type: 'custom',
+        label: '',
+        component: <McpAuthTokenField />,
       }] : []),
     ] : []),
     {
@@ -210,7 +260,7 @@ const ToolListPage: React.FC = () => {
         />
       ),
     },
-    {
+    ...(!isBuiltIn ? [{
       name: 'team',
       type: 'custom',
       label: t('common.group'),
@@ -225,7 +275,7 @@ const ToolListPage: React.FC = () => {
         />
       ),
       rules: [{ required: true, message: `${t('common.selectMsg')}${t('common.group')}` }],
-    },
+    }] : []),
     {
       name: 'description',
       type: 'textarea',
@@ -249,7 +299,7 @@ const ToolListPage: React.FC = () => {
       setSkillAssets(data.items || []);
     } catch (error) {
       console.error(t('common.fetchFailed'), error);
-      message.error('技能包加载失败');
+      message.error(t('tool.loadFailed'));
     } finally {
       setSkillAssetsLoading(false);
     }
@@ -259,22 +309,21 @@ const ToolListPage: React.FC = () => {
     setLoading(true);
     try {
       const data = await fetchTools();
-      const uniqueTags = Array.from(
-        new Set(data.filter((tool: any) => !tool.is_build_in).flatMap((tool: any) => tool.tags))
-      ) as string[];
-      setAllTags(uniqueTags.map((tag: string) => ({ value: tag, label: t(`tool.${tag}`) })));
-
       const tools = data.map((tool: any) => ({
         ...tool,
         display_name: tool.display_name || tool.name,
         description: tool.description_tr,
         icon: tool.icon || 'gongjuji',
-        tags: tool.tags,
-        tagList: tool.tags.map((key: string) => t(`tool.${key}`))
+        system_tags: tool.system_tags || [],
+        user_tags: tool.user_tags || [],
+        tags: [...(tool.system_tags || []), ...(tool.user_tags || [])],
+        tagList: [
+          ...(tool.system_tags || []).map((key: string) => labelForTag(key, 'system')),
+          ...(tool.user_tags || []).map((key: string) => labelForTag(key, 'user')),
+        ],
       }));
 
       setToolData(tools);
-      setFilteredToolData(tools.filter((tool: Tool) => !tool.is_build_in));
     } catch (error) {
       console.error(t('common.fetchFailed'), error);
     } finally {
@@ -287,7 +336,15 @@ const ToolListPage: React.FC = () => {
       .validateFields()
       .then(async (values: Store) => {
         // 如果启用认证但未填写 token，手动提示错误
-        if (enableAuth && !values.auth_token) {
+        const credentialSource = form.getFieldValue('credential_source');
+        const credentialId = String(form.getFieldValue('credential_id') || '').trim();
+        const credentialName = form.getFieldValue('credential_name');
+        const vaultAuth = enableAuth && credentialSource === 'vault';
+        if (vaultAuth && !credentialId) {
+          message.error(t('tool.credential.required', '请选择凭据'));
+          return;
+        }
+        if (enableAuth && !vaultAuth && !values.auth_token) {
           message.error(`${t('common.inputMsg')}Token`);
           return;
         }
@@ -298,25 +355,49 @@ const ToolListPage: React.FC = () => {
             ...variable,
             value: '',
           }));
-          const { enable_auth, auth_token, transport, ...restValues } = values;
-          const queryParams: ToolPayload = {
-            ...restValues,
-            name: values.name,
-            icon: 'gongjuji',
-            params: {
-              name: values.name,
-              url: values.url,
-              transport: transport || 'streamable_http',
-              kwargs,
-              enable_auth: enable_auth || false,
-              auth_token: auth_token || '',
-            },
-            tools: availableTools,
-          };
-          if (!selectedTool?.id) {
-            await createTool(queryParams);
+          const {
+            enable_auth, auth_token, transport, user_tags,
+            ...restValues
+          } = values;
+          delete restValues.credential_source;
+          delete restValues.credential_id;
+          delete restValues.credential_name;
+          delete restValues.credential_actor;
+          const normalizedUserTags = normalizeUserTags(user_tags || []);
+          if (selectedTool?.is_build_in) {
+            await updateTool(selectedTool.id, {
+              name: selectedTool.name,
+              description: selectedTool.description,
+              team: selectedTool.team,
+              user_tags: normalizedUserTags,
+              system_tags: selectedTool.system_tags || [],
+            });
           } else {
-            await updateTool(selectedTool.id, queryParams);
+            const queryParams: ToolPayload = {
+              ...restValues,
+              name: values.name,
+              icon: 'gongjuji',
+              user_tags: normalizedUserTags,
+              params: {
+                name: values.name,
+                url: values.url,
+                transport: transport || 'streamable_http',
+                kwargs,
+                enable_auth: enable_auth || false,
+                auth_token: vaultAuth ? '' : (auth_token || ''),
+                credential_source: vaultAuth ? 'vault' : 'manual',
+                ...(vaultAuth ? {
+                  credential_id: credentialId,
+                  credential_name: credentialName || '',
+                } : {}),
+              },
+              tools: availableTools,
+            };
+            if (!selectedTool?.id) {
+              await createTool(queryParams);
+            } else {
+              await updateTool(selectedTool.id, queryParams);
+            }
           }
           form.resetFields();
           setIsModalVisible(false);
@@ -390,9 +471,13 @@ const ToolListPage: React.FC = () => {
         url: tool?.params?.url,
         transport: transportValue,
         team: tool ? tool.team : [selectedGroup?.id],
+        user_tags: tool?.user_tags || [],
         variables: tool?.params?.kwargs,
         enable_auth: enableAuthValue,
         auth_token: tool?.params?.auth_token || '',
+        credential_source: tool?.params?.credential_source === 'vault' ? 'vault' : 'manual',
+        credential_id: tool?.params?.credential_source === 'vault' ? tool?.params?.credential_id || '' : undefined,
+        credential_name: tool?.params?.credential_source === 'vault' ? tool?.params?.credential_name || '' : undefined,
       });
     });
   };
@@ -412,225 +497,280 @@ const ToolListPage: React.FC = () => {
     });
   }
 
-  const changeFilter = (selectedTags: string[]) => {
-    const externalTools = toolData.filter((tool) => !tool.is_build_in);
-    if (selectedTags.length === 0) {
-      setFilteredToolData(externalTools);
-    } else {
-      const filteredData = externalTools.filter((tool) =>
-        tool.tags.some((tag: string) => selectedTags.includes(tag))
-      );
-      setFilteredToolData(filteredData);
-    }
+  const switchAssetView = (value: 'builtin' | 'mcp' | 'skills') => {
+    setAssetView(value);
+    setSelectedTags([]);
+    setToolSearchKeyword('');
+    setSkillSearchKeyword('');
   };
 
   const handleCardClick = (tool: Tool) => {
     setSelectedToolForDetail(tool);
   };
 
-  const filteredSkillAssets = skillAssets
-    .filter((asset) => {
-      const keyword = skillSearchKeyword.trim().toLowerCase();
-      const matchesKeyword = !keyword || [
-        asset.name,
-        asset.package_id,
-        asset.category || '',
-        asset.description || '',
-        (asset.required_tools || []).join(' '),
-        (asset.triggers || []).join(' '),
-      ].some((value) => value.toLowerCase().includes(keyword));
-      return matchesKeyword;
-    })
-    .sort((left, right) => Number(right.source_type === 'builtin') - Number(left.source_type === 'builtin'));
+  const currentToolItems = assetView === 'builtin'
+    ? toolData.filter((tool) => tool.is_build_in)
+    : toolData.filter((tool) => !tool.is_build_in);
+
+  const toolChips = collectTagChips(
+    currentToolItems.map((tool) => ({ systemTags: tool.system_tags || [], userTags: tool.user_tags || [] })),
+    labelForTag,
+  );
+
+  const skillChips = collectTagChips(
+    skillAssets.map((asset) => ({ systemTags: asset.system_tags || [], userTags: asset.user_tags || [] })),
+    labelForTag,
+  );
+
+  const filteredSkillAssets = filterTaggedAssets(skillAssets, {
+    selectedTags,
+    keyword: skillSearchKeyword,
+    chips: skillChips,
+    systemTags: (asset) => asset.system_tags || [],
+    userTags: (asset) => asset.user_tags || [],
+    name: (asset) => asset.display_name || asset.name,
+    description: (asset) => asset.description_tr || asset.description || '',
+    extraKeyword: (asset) => [
+      asset.name,
+      asset.package_id,
+      asset.category || '',
+      (asset.required_tools || []).join(' '),
+      (asset.triggers || []).join(' '),
+    ].join(' '),
+  }).sort((left, right) => Number(Boolean(right.is_build_in) || right.source_type === 'builtin') - Number(Boolean(left.is_build_in) || left.source_type === 'builtin'));
 
   const handleImportSkillOk = async () => {
     const file = (skillPackageFileList[0]?.originFileObj || skillPackageFileList[0]) as File | undefined;
     if (!file) {
-      message.warning('请选择包含 SKILL.md 的 ZIP 技能包');
+      message.warning(t('tool.requireSkillMd'));
       return;
     }
-    await importSkillPackageZip(file);
-    await fetchSkillPackageData();
-    setSkillPackageFileList([]);
-    setIsImportSkillModalVisible(false);
-    message.success('技能包已导入');
+    setIsImporting(true);
+    try {
+      await importSkillPackageZip(file);
+      await fetchSkillPackageData();
+      setSkillPackageFileList([]);
+      setIsImportSkillModalVisible(false);
+      message.success(t('tool.importedSuccess'));
+    } finally {
+      setIsImporting(false);
+    }
   };
 
   const handleDeleteSkillAsset = (asset: SkillPackage) => {
+    const title = asset.display_name || asset.name;
     Modal.confirm({
-      title: `删除技能包「${asset.name}」？`,
-      content: '删除后不会再出现在技能包列表和智能体技能选择中。',
+      title: t('tool.deleteTitle', '删除技能包「{name}」？', { name: title }),
+      content: t('tool.deleteContent'),
       onOk: async () => {
         await deleteSkillPackage(asset.id);
         await fetchSkillPackageData();
-        message.success('技能包已删除');
+        message.success(t('tool.deletedSuccess'));
       },
     });
   };
 
   const renderAssetSwitcher = () => (
     <Segmented
+      className="self-start"
       value={assetView}
-      onChange={(value) => setAssetView(value as 'builtin' | 'mcp' | 'skills')}
+      onChange={(value) => switchAssetView(value as 'builtin' | 'mcp' | 'skills')}
       options={[
-        { label: '技能', value: 'skills' },
-        { label: '内置', value: 'builtin' },
+        { label: t('tool.categoryBuiltin'), value: 'builtin' },
+        { label: t('tool.categorySkills'), value: 'skills' },
         { label: 'MCP', value: 'mcp' },
       ]}
     />
   );
 
-  const renderSkillAssetControls = () => (
-    <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
-      <Space.Compact>
-        <Input.Search
-          value={skillSearchKeyword}
-          onChange={(event) => setSkillSearchKeyword(event.target.value)}
-          onSearch={setSkillSearchKeyword}
-          placeholder="搜索技能名称或说明"
-          allowClear
-          enterButton
-          size="middle"
-          className="w-60"
-        />
-      </Space.Compact>
-      <Button onClick={() => setIsImportSkillModalVisible(true)}>导入技能包</Button>
-    </div>
+  const displayedTools = useMemo(() => {
+    return filterTaggedAssets(currentToolItems, {
+      selectedTags,
+      keyword: toolSearchKeyword,
+      chips: toolChips,
+      systemTags: (tool) => tool.system_tags || [],
+      userTags: (tool) => tool.user_tags || [],
+      name: (tool) => tool.display_name || tool.name || '',
+      description: (tool) => tool.description || '',
+    });
+  }, [currentToolItems, selectedTags, toolSearchKeyword, toolChips]);
+
+  const headerSearch = (
+    <Input.Search
+      allowClear
+      enterButton
+      className="w-60"
+      placeholder={
+        assetView === 'skills'
+          ? t('tool.searchPlaceholder')
+          : `${t('common.search')}...`
+      }
+      value={assetView === 'skills' ? skillSearchKeyword : toolSearchKeyword}
+      onChange={(event) => {
+        const value = event.target.value;
+        if (assetView === 'skills') setSkillSearchKeyword(value);
+        else setToolSearchKeyword(value);
+      }}
+      onSearch={(value) => {
+        if (assetView === 'skills') setSkillSearchKeyword(value);
+        else setToolSearchKeyword(value);
+      }}
+    />
   );
 
-  const renderSkillAssetToolbar = () => (
-    <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-      <div className="flex min-w-0 items-center gap-2">
-        {renderAssetSwitcher()}
-      </div>
-      {renderSkillAssetControls()}
-    </div>
-  );
-
-  const renderSkillAssetSkeleton = () => (
-    <div className="grid w-full grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-6">
-      {Array.from({ length: 6 }).map((_, index) => (
-        <div
-          key={index}
-          className="flex h-[168px] flex-col rounded-xl border border-[var(--color-border)] bg-[var(--color-bg)] p-4 shadow-md"
-        >
-          <div className="flex items-center gap-3">
-            <Skeleton.Avatar active size={48} shape="square" />
-            <div className="min-w-0 flex-1">
-              <Skeleton.Input active size="small" className="!w-40" />
-              <div className="mt-2">
-                <Skeleton.Input active size="small" className="!w-24" />
-              </div>
-            </div>
-          </div>
-          <div className="mt-4">
-            <Skeleton active title={false} paragraph={{ rows: 3, width: ['100%', '92%', '70%'] }} />
-          </div>
-        </div>
-      ))}
-    </div>
+  const headerActions = (
+    <>
+      {headerSearch}
+      {assetView === 'mcp' ? (
+        <PermissionWrapper requiredPermissions={['Add']}>
+          <Button type="primary" icon={<PlusOutlined />} onClick={() => showModal(null)}>
+            {t('common.new')}
+          </Button>
+        </PermissionWrapper>
+      ) : null}
+      {assetView === 'skills' ? (
+        <Button type="primary" onClick={() => setIsImportSkillModalVisible(true)}>
+          {t('tool.importPackage')}
+        </Button>
+      ) : null}
+    </>
   );
 
   const renderSkillAssetView = () => (
-    <div className="w-full" aria-label="技能资产">
-      {renderSkillAssetToolbar()}
-      {skillAssetsLoading ? renderSkillAssetSkeleton() : filteredSkillAssets.length ? (
+    <div className="w-full" aria-label={t('tool.assetsLabel')}>
+      <div className="mb-4 flex flex-col gap-3">
+        {renderAssetSwitcher()}
+        <AssetTagFilterBar chips={skillChips} selected={selectedTags} onChange={setSelectedTags} />
+      </div>
+      {skillAssetsLoading ? (
+        <CardGridSkeleton count={6} />
+      ) : filteredSkillAssets.length ? (
         <div className="grid w-full grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-6">
           {filteredSkillAssets.map((asset) => {
             const skillAssetKey = `${asset.package_id}:${asset.version}`;
-            const canDeleteSkillAsset = asset.source_type !== 'builtin';
+            const canDeleteSkillAsset = !asset.is_build_in && asset.source_type !== 'builtin';
+            const displayName = asset.display_name || asset.name;
+            const displayDescription = asset.description_tr || asset.description || '';
+            const skillMenu = (
+              <Menu>
+                <Menu.Item key="edit">
+                  <PermissionWrapper requiredPermissions={['Edit']} instPermissions={asset.permissions}>
+                    <span
+                      className="block w-full"
+                      onClick={() => {
+                        setEditingSkillAsset(asset);
+                        Promise.resolve().then(() => {
+                          skillForm.setFieldsValue({
+                            user_tags: asset.user_tags || [],
+                          });
+                        });
+                      }}
+                    >
+                      {t('common.edit')}
+                    </span>
+                  </PermissionWrapper>
+                </Menu.Item>
+                {canDeleteSkillAsset ? (
+                  <Menu.Item key="delete" danger>
+                    <span className="block" onClick={() => handleDeleteSkillAsset(asset)}>
+                      {t('common.delete')}
+                    </span>
+                  </Menu.Item>
+                ) : null}
+              </Menu>
+            );
 
             return (
-              <div
+              <UnifiedOpsCard
                 key={skillAssetKey}
-                className="p-4 rounded-xl relative shadow-md flex h-[168px] cursor-pointer flex-col border border-[var(--color-border)] bg-[var(--color-bg)] transition-all hover:border-[var(--color-primary)] hover:shadow-lg"
-                role="button"
-                tabIndex={0}
+                name={displayName}
+                description={displayDescription}
+                icon="jinengpeixun"
+                meta={[
+                  asset.is_build_in || asset.source_type === 'builtin' ? t('common.builtin') : null,
+                  ...(asset.system_tags || []).map((tag) => labelForTag(tag, 'system')),
+                  ...(asset.user_tags || []).map((tag) => labelForTag(tag, 'user')),
+                  asset.category,
+                  asset.version,
+                ].filter(Boolean) as string[]}
+                footer="none"
+                menuOverlay={skillMenu}
                 onClick={() => setSelectedSkillAssetForDetail(asset)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter' || event.key === ' ') {
-                    event.preventDefault();
-                    setSelectedSkillAssetForDetail(asset);
-                  }
-                }}
-                onMouseEnter={() => setHoveredSkillAssetKey(skillAssetKey)}
-                onMouseLeave={() => setHoveredSkillAssetKey((current) => (current === skillAssetKey ? null : current))}
-              >
-                <div className="relative flex items-center pr-8">
-                  <div className="shrink-0">
-                    <Icon type="jinengpeixun" className="text-4xl" />
-                  </div>
-                  <div className="ml-3 min-w-0">
-                    <h3 className="truncate text-sm font-semibold text-[var(--color-text-1)]">{asset.name}</h3>
-                    <div className="mt-1 truncate text-xs text-[var(--color-text-3)]">{asset.category}</div>
-                  </div>
-                  {canDeleteSkillAsset && hoveredSkillAssetKey === skillAssetKey && (
-                    <Tooltip title="删除">
-                      <Button
-                        type="text"
-                        danger
-                        size="small"
-                        className="absolute right-0 top-1/2 -translate-y-1/2"
-                        icon={<Icon type="shanchu" className="text-base" />}
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          handleDeleteSkillAsset(asset);
-                        }}
-                        onKeyDown={(event) => {
-                          event.stopPropagation();
-                        }}
-                      />
-                    </Tooltip>
-                  )}
-                </div>
-                <p
-                  className="mt-3 max-h-[72px] overflow-hidden text-sm leading-6 text-[var(--color-text-3)]"
-                  style={{
-                    display: '-webkit-box',
-                    WebkitBoxOrient: 'vertical',
-                    WebkitLineClamp: 3,
-                  }}
-                >
-                  {asset.description}
-                </p>
-              </div>
+              />
             );
           })}
         </div>
       ) : (
-        <Empty description="没有匹配的技能" />
+        <CompactEmptyState description={t('tool.noMatch')} />
       )}
     </div>
   );
 
   return (
     <div className="w-full h-full">
+      <ListPageHeader
+        title={t('tool.pageTitle')}
+        description={t('tool.pageDescription')}
+        actions={headerActions}
+      />
       {assetView === 'skills' ? renderSkillAssetView() : (
-        <EntityList<Tool>
-          data={assetView === 'builtin' ? toolData.filter((tool) => tool.is_build_in) : filteredToolData}
-          nameField="display_name"
-          showBuiltinTag={false}
-          loading={loading}
-          menuActions={assetView === 'mcp' ? menuActions : undefined}
-          singleActionType="button"
-          singleAction={assetView === 'builtin' ? () => ({
-            text: t('common.edit'),
-            onClick: showModal,
-          }) : undefined}
-          operateSection={assetView === 'mcp' ? (
-            <PermissionWrapper requiredPermissions={['Add']}>
-              <Button type="primary" className="ml-2" onClick={() => showModal(null)}>
-                {t('common.add')}
-              </Button>
-            </PermissionWrapper>
-          ) : undefined}
-          filter={assetView === 'mcp'}
-          filterLoading={loading}
-          filterOptions={allTags}
-          toolbarPrefix={renderAssetSwitcher()}
-          changeFilter={changeFilter}
-          onCardClick={handleCardClick}
-        />
+        <>
+          <div className="mb-4 flex flex-col gap-3">
+            {renderAssetSwitcher()}
+            <AssetTagFilterBar chips={toolChips} selected={selectedTags} onChange={setSelectedTags} />
+          </div>
+          <EntityList<Tool>
+            data={displayedTools}
+            nameField="display_name"
+            showBuiltinTag={false}
+            loading={loading}
+            loadingContent={<CardGridSkeleton />}
+            search={false}
+            hideToolbar
+            menuActions={assetView === 'mcp' ? menuActions : undefined}
+            singleActionType="button"
+            singleAction={assetView === 'builtin' ? () => ({
+              text: t('common.edit'),
+              onClick: showModal,
+            }) : undefined}
+            onCardClick={handleCardClick}
+            renderCard={(tool) => {
+              const title = tool.display_name || tool.name;
+              const meta = [...(tool.tagList || [])].filter(Boolean);
+              const menu =
+                assetView === 'mcp'
+                  ? menuActions(tool)
+                  : assetView === 'builtin'
+                    ? (
+                      <Menu className={`${styles.menuContainer}`}>
+                        <Menu.Item key="edit">
+                          <PermissionWrapper
+                            requiredPermissions={['Edit']}
+                            instPermissions={tool.permissions}
+                          >
+                            <span className="block w-full" onClick={() => showModal(tool)}>
+                              {t('common.edit')}
+                            </span>
+                          </PermissionWrapper>
+                        </Menu.Item>
+                      </Menu>
+                    )
+                    : undefined;
+
+              return (
+                <UnifiedOpsCard
+                  name={title}
+                  description={tool.description || ''}
+                  icon={tool.icon || 'gongjuji'}
+                  meta={meta}
+                  footer="none"
+                  menuOverlay={menu}
+                  onClick={() => handleCardClick(tool)}
+                />
+              );
+            }}
+          />
+        </>
       )}
       <OperateModal
         title={selectedTool ? `${t('common.edit')}` : `${t('common.add')}`}
@@ -662,7 +802,7 @@ const ToolListPage: React.FC = () => {
               {fetchingTools ? (
                 <>
                   {[1, 2, 3].map((i) => (
-                    <div key={i} className="p-3 bg-[var(--color-fill-1)] border border-[var(--color-border)] rounded-lg animate-pulse">
+                    <div key={i} className="p-3 bg-[var(--color-fill-1)] border border-[var(--color-border)] rounded-lg animate-neutral-pulse">
                       <div className="flex items-start gap-3">
                         <div className="flex-shrink-0 w-8 h-8 bg-[var(--color-fill-3)] rounded-lg"></div>
                         <div className="flex-1 space-y-2">
@@ -687,20 +827,33 @@ const ToolListPage: React.FC = () => {
         </div>
       </OperateModal>
       <Modal
-        title="导入技能包"
+        title={t('tool.importPackage')}
         open={isImportSkillModalVisible}
         onOk={handleImportSkillOk}
         onCancel={() => {
           setIsImportSkillModalVisible(false);
           setSkillPackageFileList([]);
         }}
-        okText="确认导入"
-        cancelText="取消"
+        okText={t('tool.confirmImport')}
+        cancelText={t('common.cancel')}
+        confirmLoading={isImporting}
         width={760}
       >
         <div>
           <div className="mb-4 rounded-lg border border-[var(--color-border)] bg-[var(--color-fill-1)] px-4 py-3 text-sm leading-6 text-[var(--color-text-2)]">
-            上传 ZIP 技能包。包内必须包含 <code>SKILL.md</code>，可选 <code>skill.yaml</code>、<code>references/</code>、<code>templates/</code> 等目录。没有 <code>skill.yaml</code> 时会读取 <code>SKILL.md</code> 顶部 YAML frontmatter，或从标题和目录名推导基础信息。
+            {t('tool.uploadIntroBefore')}
+            <code>SKILL.md</code>
+            {t('tool.uploadIntroMiddle')}
+            <code>skill.yaml</code>
+            {t('tool.uploadIntroFiles')}
+            <code>references/</code>
+            {t('tool.uploadIntroFiles')}
+            <code>templates/</code>
+            {t('tool.uploadIntroAfter')}
+            <code>skill.yaml</code>
+            {t('tool.uploadIntroTail')}
+            <code>SKILL.md</code>
+            {t('tool.uploadIntroEnd')}
           </div>
           <Upload.Dragger
             accept=".zip"
@@ -714,10 +867,55 @@ const ToolListPage: React.FC = () => {
               setSkillPackageFileList([]);
             }}
           >
-            <p className="ant-upload-text">点击或拖拽 ZIP 技能包到这里</p>
-            <p className="ant-upload-hint">第一版支持本地 ZIP 上传；公开 Git 仓库导入后续接入同一导入器。</p>
+            <p className="ant-upload-text">{t('tool.uploadDropzone')}</p>
+            <p className="ant-upload-hint">{t('tool.uploadHint')}</p>
           </Upload.Dragger>
         </div>
+      </Modal>
+      <Modal
+        title={t('common.edit')}
+        open={!!editingSkillAsset}
+        onCancel={() => setEditingSkillAsset(null)}
+        onOk={async () => {
+          if (!editingSkillAsset) return;
+          const values = await skillForm.validateFields();
+          await updateSkillPackage(editingSkillAsset.id, {
+            package_id: editingSkillAsset.package_id,
+            name: editingSkillAsset.name,
+            version: editingSkillAsset.version,
+            description: editingSkillAsset.description,
+            user_tags: normalizeUserTags(values.user_tags || []),
+            system_tags: editingSkillAsset.system_tags || [],
+          });
+          await fetchSkillPackageData();
+          setEditingSkillAsset(null);
+          message.success(t('common.saveSuccess'));
+        }}
+        okText={t('common.save')}
+        cancelText={t('common.cancel')}
+      >
+        <Form form={skillForm} layout="vertical">
+          {editingSkillAsset?.is_build_in || editingSkillAsset?.source_type === 'builtin' ? (
+            <Form.Item label={t('tool.systemTagsReadonly')}>
+              <div className="flex flex-wrap gap-2">
+                {(editingSkillAsset.system_tags || []).length
+                  ? (editingSkillAsset.system_tags || []).map((tag) => (
+                    <Tag key={tag}>{labelForTag(tag, 'system')}</Tag>
+                  ))
+                  : <span className="text-xs text-[var(--color-text-4)]">{t('common.noData')}</span>}
+              </div>
+            </Form.Item>
+          ) : null}
+          <Form.Item name="user_tags" label={editingSkillAsset?.is_build_in ? t('tool.userTags') : t('tool.label')}>
+            <Select
+              mode="tags"
+              options={Array.from(new Set(skillAssets.flatMap((asset) => asset.user_tags || []))).map((tag) => ({
+                value: tag,
+                label: labelForTag(tag, 'user'),
+              }))}
+            />
+          </Form.Item>
+        </Form>
       </Modal>
       <SkillPackageDetailDrawer
         asset={selectedSkillAssetForDetail}

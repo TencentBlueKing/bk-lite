@@ -1,147 +1,166 @@
-# CLAUDE.md
+# BK-Lite Agent Guide
 
-> BK-Lite 工程 Agent 执行手册 —— **本仓库 Agent 协作的单一真相源**。任何 AI 编码 Agent 都读本文;`AGENTS.md` 通过软链接引用本文,确保各工具开发过程一致。
-> 基于仓库事实、面向可执行流程。本文是「入口 + 红线」,明细在下方导航的子文档里。
+`AGENTS.md` 软链接到本文件。本文件只记录仓库特有且会影响实现的约束。
 
-## 文档导航（先读这里）
+## 事实入口
 
-| 我要… | 去 |
-|-------|----|
-| 完整命令 / 工作流 / Runbook | [docs/operations.md](docs/operations.md) |
-| 后端编码规范 / 高频陷阱 | [docs/backend-coding-guide.md](docs/backend-coding-guide.md) |
-| 系统结构 / 模块边界 | [ARCHITECTURE.md](ARCHITECTURE.md) |
-| 「为什么这样设计」 / 工程信条 | [docs/design-docs/core-beliefs.md](docs/design-docs/core-beliefs.md) |
-| 历史设计决策 / 学习项 | [docs/design-docs/learnings.md](docs/design-docs/learnings.md) |
-| 设计 / 视觉 / 前端 | [DESIGN.md](DESIGN.md) · [FRONTEND.md](FRONTEND.md) · [web/DESIGN.md](web/DESIGN.md) |
-| 安全红线 | [SECURITY.md](SECURITY.md) |
-| 可靠性 / 回滚 | [RELIABILITY.md](RELIABILITY.md) |
-| 「什么算合格」 | [QUALITY_SCORE.md](QUALITY_SCORE.md) |
-| 产品取舍 | [PRODUCT_SENSE.md](PRODUCT_SENSE.md) |
-| 计划 / 规格 | [PLANS.md](PLANS.md) · [openspec/](openspec/) |
-| DB schema(生成式) | [docs/generated/db-schema.md](docs/generated/db-schema.md) |
-| 外部参考资料 | [docs/references/README.md](docs/references/README.md) |
+| 内容 | 位置 |
+|---|---|
+| 领域术语与产品取舍 | `CONTEXT.md`、`PRODUCT.md` |
+| 长期业务与工程事实 | `specs/capabilities/` |
+| 后端编码与高风险规则 | `specs/capabilities/backend-engineering.md` |
+| 安全、可靠性与质量红线 | `specs/capabilities/{platform-security,platform-reliability,engineering-quality}.md` |
+| 对外 API 暴露与网关规范 | `specs/capabilities/openapi-gateway.md` |
+| 当前跨会话变更 | `specs/changes/<feature>/spec.md` |
+| UI 与组件约定 | `DESIGN.md`、`web/DESIGN.md`、`web/COMPONENT_GOVERNANCE.md` |
+| 开发、验证与运行命令 | `DEVELOP.md` |
+| Server 启动顺序与依赖边界 | `docs/operations/server-startup-dependencies.md` |
+| Server 模块架构、数据流与使用指引 | `docs/design-docs/agent-architecture-evidence.md` |
+| 长期架构决定 | `docs/adr/` |
+| Agent 工作流与技能清单 | `docs/agents/` |
+| 发布记录 | `docs/changelog/` |
+| 产品决策记忆 | `docs/design/product-decisions/` |
+| 评审、审计与排查记录 | `docs/reviews/` |
+| 现网验证 | `docs/validation/` |
+| 对外 API 接入 | `docs/openapi-gateway/` |
 
-## 概览
+按任务读取相关入口，并以当前代码、配置和测试为最终证据。修改 `server/` 或
+`agents/` 前，按影响范围阅读后端工程、安全、可靠性和质量 capability；只读取
+本次任务相关章节。
 
-### 技术栈（证据化）
-- 后端 `server/`：Python 3.12 + Django 4.2 + Uvicorn + Celery（`server/pyproject.toml`、`server/Makefile`）
-- Web `web/`：Next.js 16 + React 19 + TS + Ant Design（`web/package.json`）
-- Mobile `mobile/`：Next.js 15 + Tauri 2 + TS（`mobile/package.json`）
-- WebChat `webchat/`：npm monorepo(core/ui/demo)
-- Stargazer `agents/stargazer/`：Python 3.12 + Sanic
-- Algorithms `algorithms/`：Python 多算法服务(BentoML，`uv` 管理)
+## 文档落点
 
-> 结构与模块边界详见 [ARCHITECTURE.md](ARCHITECTURE.md)。
+新文档只写入下表。禁止在仓库根目录、`server/apps/**/docs/notes/`、`docs/superpowers/` 或源码目录新建计划、评审、设计或说明。
 
-### 仓库目录（默认优先级）
-`server/`(主后端) · `web/`(主控制台) · `mobile/` · `webchat/` · `agents/stargazer/`(采集代理) · `algorithms/`(算法集) · `deploy/`(K8s 模板)
+| 要写的内容 | 落点 |
+|---|---|
+| 共享术语 | 改 `CONTEXT.md`，不另建 glossary |
+| 长期能力、验收、运行边界 | `specs/capabilities/` |
+| 跨会话变更 | `specs/changes/<feature>/spec.md`，ticket 只按 `docs/agents/issue-tracker.md` |
+| 难回滚取舍 | `docs/adr/` |
+| 已确认的产品决策 | `docs/design/product-decisions/` |
+| 模块架构、调用链、数据流 | `docs/design-docs/` |
+| 部署、发布、排障、热更新 | `docs/operations/` |
+| 评审、审计、排查记录 | `docs/reviews/<topic>/` |
+| 现网或真机验证 | `docs/validation/` |
+| 网关接入说明 | `docs/openapi-gateway/` |
+| 单个模块的接口清单 | `server/apps/<app>/docs/open_api.md` |
+| 测试写法 | 只改 `server/docs/testing-guide.md` |
+| 发布记录 | `docs/changelog/` |
 
-### 默认工作目录与选择规则
-- 默认在仓库根执行只读命令；进目标模块目录再执行开发命令,避免跨模块污染。
-- 只改与任务相关文件,禁止顺手改动和全仓格式化。
+- 插件 guide、`deploy/` 里随部署单元阅读的说明、包 README，以及只解释紧邻源码的短说明，留在原目录。
+- 被该包代码或 README 引用的包内文档留在包内，例如 `agents/stargazer/docs/`。
+- `docs/superpowers/` 与 `openspec/` 只读，不再新增 plan、design、proposal、verification。
+- 一次变更最多一份主 spec。证据和评审放进 `docs/reviews/<topic>/` 或该 change 目录，不在应用下再建 `docs/notes/`。
 
-## 快速开始（精简；完整命令见 [docs/operations.md](docs/operations.md)）
+## 工作风格：pstack / poteto mode
 
-| 模块 | dev | test |
-|------|-----|------|
-| Server | `cd server && make install && make migrate && make dev`（:8011） | `make test` |
-| Web | `cd web && pnpm install && pnpm dev`（:3000） | `pnpm lint && pnpm type-check` |
-| Mobile | `cd mobile && pnpm dev`（:3001）/ `pnpm dev:tauri` | `pnpm lint && pnpm type-check` |
-| WebChat | `cd webchat && npm install && npm run dev` | `npm run test` |
-| Stargazer | `cd agents/stargazer && make install && make run`（:8083） | `make lint` |
-| Algorithms | `cd algorithms/<svc> && make install && make serving`（:3000） | `uv run pytest` |
+仓库已 vendored pstack 到 `.agents/skills/`（清单见 `docs/agents/skills.md`）。
+默认按本节执行；需要完整风格或 playbook 细节时显式 `/poteto-mode`。只认这一个入口，
+不再另立流程。
 
-## 环境与配置（要点）
+- **任务路由**：先按 `poteto-mode` 的 playbook 归类（Investigation / Bug fix /
+  Perf issue / Feature / Refactoring / Prototype / Babysit / Shipping /
+  Multi-phase），把该 playbook 的步骤作为最初 todo；不做的步骤留一行
+  `skip: <原因>`。
+- **回复**：短句、结论先行；每条判断同句带证据，或标注「实测 / 推断 / 猜测」；
+  不编造链接、文件、提交或未跑过的验证。
+- **先定形状再写代码**：先写清数据形状和承载它的结构（状态机、表、注册表、
+  reducer、边界），再动实现。
+- **最小改动**：先删后加，不为假想未来预留抽象、兼容层或重复防线。
+- **验证到真实产物**：不以「能编译」当验收；多步工作拆成可独立验证的单元，
+  逐个验证后再进入下一个。
+- **子代理**：默认后台运行，给文件路径而不是粘贴全文；子代理结论由主线程复核后
+  再对外表述。
+- **自主性**：可逆工作直接推进；force-push 共享分支、部署、删数据、对外发消息
+  先确认。
 
-- 版本:Python `3.12`;Node Web=`24`(`web/.nvmrc`),WebChat≥18。
-- 依赖:`uv`(Python)/`pnpm`(web、mobile,`only-allow` 强制)/`npm`(webchat)。
-- Agent 基础工具:团队成员或 Agent 新环境若缺 `openspec` / `pjm` / `codegraph`,先在仓库根执行 `scripts/agent-tooling-bootstrap`;只检查用 `scripts/agent-tooling-bootstrap --check`。不要假设本机已全局安装。
-- Secrets(强制):仅用 `*.example`/`*.template` 样例;`.env`/keystore 不入库;凭据经部署环境注入,不写代码和日志。
-- 完整 env 变量与模板清单见 [docs/operations.md §4](docs/operations.md) 与 [SECURITY.md](SECURITY.md)。
+## 变更与规格
 
-## 质量门禁（按改动模块,提交前必跑）
+- 跨会话、跨模块或难回滚的变更，一份主 spec 放 `specs/changes/<feature>/spec.md`；
+  长期能力契约更新到 `specs/capabilities/`。
+- 完成后只更新实际变化的 capability、必要 ADR 和 change 状态，不做
+  sync/archive 仪式（见 `docs/adr/0001`）。
+- `openspec/` 只是历史 change 的存放位置，整体只读。仍在维护的条目
+  （如 `isolate-celery-workload-runtime`）继续以其中 `design.md`、`tasks.md` 为
+  真相源，并保持 `openspec validate` 通过。新变更不再新建 `openspec/changes/`。
 
-| 改动落在 | 命令 |
-|----------|------|
-| `server/` | `cd server && make test` |
-| `web/` `mobile/` | `pnpm lint && pnpm type-check` |
-| `agents/stargazer/` | `make lint` |
-| `webchat/` | `npm run build && npm run test` |
-| `algorithms/<svc>` | `uv run pytest` |
+## Web UI 硬约束
 
-自动门禁:`.husky/pre-commit`(web/mobile)、`server/.pre-commit-config.yaml`(black/isort/flake8/check_migrate/check_requirements)。
-> 红线清单与评分见 [QUALITY_SCORE.md](QUALITY_SCORE.md)。
+修改 `web/src/**`、`web/src/stories/**` 的页面、组件或样式时遵守本段短清单；
+**不要默认通读** `web/DESIGN.md` 全文。
 
-## Agent 执行规则（红线）
+- **布局**：优先 Tailwind `className`；禁止新增大段行内布局，也勿为普通布局新建 SCSS Module。
+  行内 `style` 仅限动态值 / AntD 契约 / 画布瞬时尺寸。
+- **统一尺寸常量勿拆**：若多处表单控件共用 `FORM_CONTROL_WIDTH`（或同类常量）以
+  `style={{ width: CONST }}` 对齐，**保留该常量**；禁止为了「改成 Tailwind」拆成
+  多处散落的 `w-[300px]` 等任意值，否则失去单点改宽能力。
+- **颜色**：语义 token（`var(--color-*)` / `globals.css`）；禁止硬编码主题色。
+- **组件**：Ant Design → `src/components` → app-local；升 shared 须 ≥2 真实 app，
+  并遵守 `web/COMPONENT_GOVERNANCE.md`。
+- **按需深读**（只读相关章节）：新建视觉组件、改 token/设计语义、组件治理大迁移、
+  设计走查，或短规则不够用时 → `web/DESIGN.md` 的 Layout & Styling + Do/Don't；
+  实体网格列表页（统一卡 / 页头 / 骨架 / 「新建」）→ `web/DESIGN.md` Components → Entity List Cards；
+  详情页 / 概览页（KPI 格 / 分区卡栏头 / 属性面板 / 计数胶囊）→ `web/DESIGN.md` Components → Detail / Overview Workbench；
+  归属争议 → `COMPONENT_GOVERNANCE.md`；改色值 → `globals.css`。
+- 纯文案 / 接 API / 改 props 且不动布局与主题时，不必深读 DESIGN。
 
-- **项目快捷工作流**:
-  - `/fix` / `/修复`: 缺陷修复流程。先系统化调试确认根因,经确认后 TDD 复现与最小修复,最后真实验证并收口。
-  - `/feature` / `/功能`: 功能开发流程。先澄清与设计,必要时走 OpenSpec,多步骤实现先写计划,实现阶段 TDD,最后跑对应模块门禁。
-  - 工具入口按会话类型同步维护:`.agents/skills/source-command-*`、`.claude/commands/`、`.claude/skills/`、`.opencode/command/`、`.opencode/skills/`、`.github/prompts/`。
-- **Agent 工具自检**:会话需要 OpenSpec / projectmem / CodeGraph 时,先确认 `openspec`、`pjm`、`codegraph` 可用;缺失则由 Agent 运行 `scripts/agent-tooling-bootstrap` 补齐并记录结果。MCP 启动统一走 `scripts/projectmem-mcp`、`scripts/codegraph-mcp`,禁止在仓库配置里写个人机器绝对路径。
-- **最小 diff**:仅改需求相关文件与代码块。
-- **避免格式化污染**:只格式化触及文件,不全仓格式化。
-- **变更后必验**:至少跑对应模块最小门禁。
-- **先读再写**:先提证据再下结论,不凭经验补步骤。
-- **不做向后兼容影子设计**:旧入口与现状冲突时直接更新到当前真实入口。
-- **TODO 策略**:无法确认的写 `TODO:` 并附「确认位置(路径+关键词)」。
-- **中文优先**:回答、注释、commit、PR、文档一律中文。
-- **测试红线**:新功能/bugfix **先写测试**(TDD 红-绿-重构);改动代码**覆盖率 ≥75%**;测行为不测实现,**不写凑数/无效测试**。见 [QUALITY_SCORE](QUALITY_SCORE.md)、`server/docs/testing-guide.md`。
-- **下发红线**:向目标主机下发插件/作业,**绝不能致其崩溃、死机或数据丢失**;高危/不可逆操作须 dry-run + 资源边界 + 幂等/可回滚,并有对应测试。见 [RELIABILITY](RELIABILITY.md)。
-- **禁用原生 SQL**:统一走 Django ORM,**禁止** raw SQL / `.raw()` / `RawSQL` / `cursor.execute`(`DB_ENGINE` 多方言,原生 SQL 跨库易碎)。
+## Server 启动硬约束
 
-> 完整信条与「为什么」见 [docs/design-docs/core-beliefs.md](docs/design-docs/core-beliefs.md)。
+修改启动脚本、初始化命令、服务依赖或部署配置前，必须阅读
+`docs/operations/server-startup-dependencies.md`，并核对当前代码和配置。
 
-<!-- CODEGRAPH_START -->
-## CodeGraph
+- `batch_init` 完成前，所有由当前容器 Supervisor 管理的进程都视为不存在且
+  未就绪；启动期不得依赖它们的 HTTP、RPC、消息响应或异步任务。
+- Broker 或端口可连接不代表消费者、RPC responder 或 API 已就绪；相同
+  Supervisor `priority` 也不代表存在就绪顺序。
+- 非关键对账、同步和外部资源声明必须移到运行期，并提供幂等、重试和补偿；
+  失败不得阻断服务启动。
+- 禁止用 `sleep`、延长超时、无限重试或仅捕获异常来掩盖启动期与运行期之间的
+  循环依赖。
 
-本仓库已项目级接入 CodeGraph。需要理解或定位代码结构时,在 `rg`/`find` 或逐文件读取之前优先使用 CodeGraph:
+## 仓库约束
 
-- **MCP 工具**: 可用时使用 `codegraph_explore`,一次获取相关符号源码、调用路径和动态分发关系。
-- **Shell 兜底**: `codegraph explore "<符号名或问题>"`。
+- 只改任务范围，保留无关工作区状态，不做全仓格式化。
+- **拒绝预防性过度设计**：默认不为未来重构或假想风险新增重复契约清单、兼容层、预留抽象或重复防线；只有明确具体事故并说明现有机制为何挡不住时才允许新增。已有安全措施不删，高风险环节仍按项目要求处理。
+- 中文交流和提交；代码标识符遵循现有项目风格。
+- 凭据只由环境注入，不提交或记录 `.env`、keystore、token。
+- 数据库访问使用 Django ORM，禁止 raw SQL、`.raw()`、`RawSQL`、`cursor.execute`。
+- `server/apps/<app>/` 引入日志统一用 `from apps.core.logger import {app_name}_logger as logger`（见 `server/apps/core/logger.py`），禁止 `loguru` 或就地 `logging.getLogger`。
+- 生产日志遵守 `specs/capabilities/backend-engineering.md` §8：使用稳定模板和惰性参数；INFO 只记录生命周期、终态或有界汇总，逐项/阶段信息放 DEBUG；一个失败只由一个边界持有 traceback ERROR，并带关联 ID、`failed_stage`、`error_type`。
+- 生产日志和 stdout 不得包含凭据、payload、响应正文或其他无界对象；不可记录的值直接省略，不以截断凭据作为脱敏。常驻 Server/Agent 禁用 `print`，仅明确面向人的 CLI、诊断脚本和测试可使用 stdout。
+- 修改日志须补行为回归测试：验证模板与独立参数、完整格式化输出、单一 traceback 所有权和敏感哨兵不泄露，并同时锁定原返回值、异常身份、状态与协议契约。
+- 非关键、可重建的外部资源失败不得阻断服务启动。
+- 新增对外 API 一律经 OpenAPI 网关暴露（内部函数用 `@openapi_expose`，外部服务写 KV 注册表），不得新增散落的 `open_api` 端点或对外端口；暴露端点必须附双租户测试并登记。见 `specs/capabilities/openapi-gateway.md`。
+- 向目标主机下发或执行操作必须有资源边界、幂等/回滚和相应测试。
+- Web 改动优先复用 Ant Design、现有组件和 Storybook；共享抽象必须已有多个真实使用方。
+  视觉与布局细则见上文「Web UI 硬约束」，勿每次通读 `web/DESIGN.md`。
 
-仅当仓库根存在 `.codegraph/` 时使用 CodeGraph;索引目录由 `codegraph init` 生成,数据库为本地文件,不提交。
-<!-- CODEGRAPH_END -->
+## Cursor Cloud specific instructions
 
-## TODO（待确认项）
+云上默认没有本机 Postgres/Redis/NATS。开发依赖由 `.cursor/environment.json` 的 `install` 安装（`server`/`stargazer` 的 `uv sync --all-groups --all-extras`，`web` 的 `pnpm install`，`webchat` 的 `npm ci`）。验证时用 sqlite，不要为跑单测去起整套中间件。
 
-由各团队按内部约定追踪;新发现的待确认项写明「确认位置(路径+关键词)」,不散落在本文。
+- Server：`cd server && DB_ENGINE=sqlite DB_NAME=:memory: SECRET_KEY=cursor-cloud-dev ENABLE_CELERY=true uv run pytest <paths> --no-cov`
+- Web：`cd web && pnpm lint` / 相关 `pnpm test:*`；改了类型或布局再跑 `pnpm type-check`
+- 缺 `server/.env` 时按上面的 sqlite 变量补一份即可；不要写入真实密钥
 
-<!-- >>> projectmem bridge >>> -->
-## projectmem (MANDATORY)
+## 交付
 
-This project uses projectmem for persistent memory + workflow rules.
+修改前核对相关事实，修改后运行与影响范围匹配的新鲜验证。无法运行或遇到基线失败时，保留原始证据并明确说明。
 
-SESSION START — call these three MCP tools, in this order, BEFORE
-answering ANY question about this project:
+## PR 提交规范
 
-  1. `get_instructions()` — loads the project's mandatory workflow
-     rules. Without this you will not know how to log work
-     correctly, when to use `add_note` vs `add_decision`, or how
-     the event log is structured.
-  2. `get_summary()` — loads project content. Do NOT answer from
-     conversation history or by re-reading package.json / README /
-     source files.
-  3. `get_project_map()` — loads structural layout when relevant.
-
-BEFORE modifying ANY file:
-  - Call `precheck_file(path)` — check failure history first.
-
-DURING work — use MCP write tools, NEVER edit `.projectmem/`
-files directly via filesystem write:
-  - On a bug discovery → `log_issue(summary, location)`.
-  - After each fix attempt → `record_attempt(summary, outcome)`.
-  - After confirmation → `record_fix(summary)`.
-  - On a design choice → `add_decision(summary)`.
-  - On a gotcha / setup detail → `add_note(summary)`.
-
-Editing `.projectmem/summary.md` or `.projectmem/events.jsonl`
-directly bypasses event logging and breaks audit replay. The
-summary file regenerates from `events.jsonl` automatically — write
-via the MCP tools and the summary will follow. `PROJECT_MAP.md`
-may be edited only when intentionally updating structural project
-memory.
-
-Do not re-scan source files when MCP tools can give you the same
-answer in ~500 tokens instead of ~5000. This is not optional.
-<!-- <<< projectmem bridge <<< -->
+- **禁止直推 `master`**：不要直接向 `master` 推送提交，`master` 只通过 PR 合入。
+- **从 fork 提 PR**：在 fork 仓库的分支上开发，向主仓库（上游）的 `master` 提交 PR。
+- **先同步最新 `master`**：提交 PR 前，建议先把上游最新 `master` 合入自己的分支，解决相关冲突。仍有冲突时，先解决再提交。
+- **关联 Issue**：合入主仓库 `master` 的 PR 须关联对应的 Issue。不限定写法，只要 PR 能正常关联到对应 Issue 即可。没有关联时，先补上关联再提交。
+- **没有 Issue 时补充并分类**：提 PR 时如果没有对应 Issue，先补充一张 Issue，再把 PR 关联到这张 Issue。补充的 Issue 要分类，只打一个 `type:*` 标签：
+  - `type:bug`：已承诺行为坏了，例如回归、崩溃、算错、权限问题。
+  - `type:feature`：新产品承诺，例如新模块、新对外 API、新采集。
+  - `type:enhance`：旧能力还在，体验、性能或可观测性变好。
+  - `type:chore`：用户不可见的工程维护，例如测试、文档、重构。
+- **标题和描述**：标题简要说明改动；描述写清改了什么、为什么改，以及如何验证。一个 PR 只做一件事，不混入无关改动。
+- **合并前确认评审状态**：合并 PR 前，确认该 PR 已进入 review 环节。PR 上没有 `review:agent`、`review:reconfirm`、`review:human` 中的任何一个时，不可手动合入。
+  - `review:agent`：常规评审，按常规评审结论处理。
+  - `review:reconfirm`：二次复核。做合入验证；修改已有单测后验证；小影响面改动后重验。仍不通过转 `review:human`。
+  - `review:human`：回到开发，结合评审内容修正，修正后合入。涉及定档红线也进入 `review:human`，即使实现本身正确。定档红线包括数据（迁移、回填、删数据、租户隔离）、身份与权限、生产与发布、对主机的动作、架构、合同失效、治理自身。xlsx 和模型种子默认不算数据红线；涉及租户回填、删数据或不可逆种子时再转人工。质量红线被违反是退回开发修，不决定档位。

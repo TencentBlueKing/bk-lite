@@ -14,7 +14,7 @@ import {
   ToolOutlined,
   ApiOutlined,
 } from '@ant-design/icons';
-import OperateDrawer from '@/app/node-manager/components/operate-drawer';
+import OperateDrawer from '@/components/operate-drawer';
 import CustomTable from '@/components/custom-table';
 import EditConfig from './updateConfig';
 import { useTranslation } from '@/utils/i18n';
@@ -29,14 +29,28 @@ import {
   TemplateDrawerRef,
 } from '@/app/monitor/types/integration';
 import {
+  canUnbindCollectTemplate,
   getPluginConfigContentState,
   getPluginConfigFetchDecision,
   isPluginConfigurable,
   isSameTemplatePlugin,
 } from './templateConfigDrawerLogic';
+import { comparePackVersions } from '@/app/monitor/utils/collectNeedUpdate';
 
-const TemplateConfigDrawer = forwardRef<TemplateDrawerRef, ModalSuccess>(
-  ({ onSuccess }, ref) => {
+type TemplateConfigDrawerProps = ModalSuccess & {
+  onRequestUnbind?: (payload: {
+    instanceId: number | string;
+    instanceName: string;
+    plugin: PluginItem;
+    plugins: PluginItem[];
+  }) => void;
+};
+
+const TemplateConfigDrawer = forwardRef<
+  TemplateDrawerRef,
+  TemplateConfigDrawerProps
+>(
+  ({ onSuccess, onRequestUnbind }, ref) => {
     const { t } = useTranslation();
     const { convertToLocalizedTime } = useLocalizedTime();
     const { getInstanceChildConfig } = useIntegrationApi();
@@ -53,6 +67,26 @@ const TemplateConfigDrawer = forwardRef<TemplateDrawerRef, ModalSuccess>(
     const [showTemplateList, setShowTemplateList] = useState<boolean>(true);
     const [instanceId, setInstanceId] = useState<number | string>('');
     const [objId, setObjId] = useState<React.Key>('');
+    const [allowUnbind, setAllowUnbind] = useState<boolean>(false);
+
+    const getPackVersionText = (plugin?: PluginItem | null) => {
+      const applied = String(plugin?.applied_pack_version || '').trim();
+      if (applied) return applied;
+      if (plugin?.need_update) {
+        return t('monitor.integrations.unknownAppliedPack');
+      }
+      const latest = String(
+        plugin?.latest_pack_version || plugin?.pack_version || ''
+      ).trim();
+      return latest || t('monitor.integrations.builtinPack');
+    };
+
+    const getLatestPackVersionText = (plugin?: PluginItem | null) => {
+      const latest = String(
+        plugin?.latest_pack_version || plugin?.pack_version || ''
+      ).trim();
+      return latest || t('monitor.integrations.builtinPack');
+    };
 
     const fetchConfigList = async (params?: {
       plugin?: PluginItem;
@@ -100,12 +134,14 @@ const TemplateConfigDrawer = forwardRef<TemplateDrawerRef, ModalSuccess>(
         objName,
         plugins: externalPlugins,
         showTemplateList: shouldShowList = true,
+        allowUnbind: canUnbind = false,
       }: ShowModalParams) => {
         setVisible(true);
         setInstanceName(instanceName);
         setInstanceId(instanceId);
         setObjName(objName || '');
         setShowTemplateList(shouldShowList);
+        setAllowUnbind(canUnbind);
         setPlugins(externalPlugins || []);
         setObjId(monitorObjId || '');
         let selectedTemp: any;
@@ -158,6 +194,27 @@ const TemplateConfigDrawer = forwardRef<TemplateDrawerRef, ModalSuccess>(
           });
         }
       },
+      syncPlugins: (targetInstanceId, nextPlugins) => {
+        if (String(targetInstanceId) !== String(instanceId)) return;
+        const next = nextPlugins || [];
+        const stillSelected =
+          selectedPlugin &&
+          next.some((item) => isSameTemplatePlugin(selectedPlugin, item));
+        setPlugins(next);
+        const nextSelected = stillSelected
+          ? next.find((item) => isSameTemplatePlugin(selectedPlugin, item)) ||
+            null
+          : next[0] || null;
+        setSelectedPlugin(nextSelected);
+        if (nextSelected && isPluginConfigurable(nextSelected)) {
+          void fetchConfigList({
+            plugin: nextSelected,
+            instanceId: targetInstanceId,
+          });
+        } else {
+          setConfigList([]);
+        }
+      },
     }));
 
     const handleCancel = () => {
@@ -170,6 +227,21 @@ const TemplateConfigDrawer = forwardRef<TemplateDrawerRef, ModalSuccess>(
       setObjId('');
       setObjName('');
       setShowTemplateList(true);
+      setAllowUnbind(false);
+    };
+
+    const requestUnbind = (
+      event: React.MouseEvent,
+      plugin: PluginItem
+    ) => {
+      event.stopPropagation();
+      if (!allowUnbind || !canUnbindCollectTemplate(plugin, plugins)) return;
+      onRequestUnbind?.({
+        instanceId,
+        instanceName,
+        plugin,
+        plugins,
+      });
     };
 
     const handlePluginClick = async (plugin: PluginItem) => {
@@ -301,9 +373,9 @@ const TemplateConfigDrawer = forwardRef<TemplateDrawerRef, ModalSuccess>(
           key: 'action',
           dataIndex: 'action',
           fixed: 'right' as const,
-          width: 60,
+          width: 120,
           render: (_: any, record: ConfigItem) => (
-            <>
+            <div className="inline-flex items-center gap-1">
               <Button
                 type="link"
                 disabled={!record.config_ids?.length}
@@ -311,7 +383,20 @@ const TemplateConfigDrawer = forwardRef<TemplateDrawerRef, ModalSuccess>(
               >
                 {t('common.edit')}
               </Button>
-            </>
+              {allowUnbind &&
+              selectedPlugin &&
+              canUnbindCollectTemplate(selectedPlugin, plugins) ? (
+                <Button
+                  type="link"
+                  danger
+                  onClick={(event) =>
+                    requestUnbind(event, selectedPlugin)
+                  }
+                >
+                  {t('monitor.integrations.unbindTemplate')}
+                </Button>
+                ) : null}
+            </div>
           ),
         },
       ];
@@ -321,7 +406,7 @@ const TemplateConfigDrawer = forwardRef<TemplateDrawerRef, ModalSuccess>(
     const showLeftPanel = showTemplateList && plugins.length > 1;
 
     return (
-      <div>
+      <>
         <EditConfig ref={configRef} onSuccess={handleConfigSuccess} />
         <OperateDrawer
           title={instanceName || '--'}
@@ -404,6 +489,9 @@ const TemplateConfigDrawer = forwardRef<TemplateDrawerRef, ModalSuccess>(
                                         ? t('monitor.integrations.manualAccess')
                                         : t('monitor.integrations.autoAccess')}
                                     </Tag>
+                                    <Tag className="text-xs ml-[6px] m-0">
+                                      {getPackVersionText(plugin)}
+                                    </Tag>
                                   </div>
                                 </div>
                                 <RightOutlined className="text-xs" />
@@ -423,7 +511,7 @@ const TemplateConfigDrawer = forwardRef<TemplateDrawerRef, ModalSuccess>(
               {selectedPlugin && (
                 <div className="space-y-4">
                   {/* 标题和标签 */}
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 flex-wrap">
                     <span className="text-sm text-[var(--color-text-2)]">
                       {selectedPlugin.collector
                         ? `${selectedPlugin.name || '--'}（${
@@ -445,6 +533,32 @@ const TemplateConfigDrawer = forwardRef<TemplateDrawerRef, ModalSuccess>(
                         ? t('monitor.integrations.manualAccess')
                         : t('monitor.integrations.autoAccess')}
                     </Tag>
+                    <Tag>{getPackVersionText(selectedPlugin)}</Tag>
+                    {selectedPlugin.need_update ? (
+                      <Tag color="warning">
+                        {(() => {
+                          const version = getLatestPackVersionText(selectedPlugin);
+                          const direction = comparePackVersions(
+                            getPackVersionText(selectedPlugin) ===
+                              t('monitor.integrations.unknownAppliedPack')
+                              ? ''
+                              : getPackVersionText(selectedPlugin),
+                            String(
+                              selectedPlugin.latest_pack_version ||
+                                selectedPlugin.pack_version ||
+                                ''
+                            ).trim()
+                          );
+                          const key =
+                            direction === 'downgrade'
+                              ? 'monitor.integrations.needUpdateToVersionDowngrade'
+                              : direction === 'align'
+                                ? 'monitor.integrations.needUpdateToVersionAlign'
+                                : 'monitor.integrations.needUpdateToVersion';
+                          return t(key, '', { version });
+                        })()}
+                      </Tag>
+                    ) : null}
                   </div>
 
                   {/* 上报状态 */}
@@ -464,6 +578,10 @@ const TemplateConfigDrawer = forwardRef<TemplateDrawerRef, ModalSuccess>(
                       {selectedPlugin.time
                         ? convertToLocalizedTime(selectedPlugin.time)
                         : '--'}
+                    </div>
+                    <div className="text-xs text-[var(--color-text-3)] mt-1">
+                      {t('monitor.integrations.packVersion')}：
+                      {getPackVersionText(selectedPlugin)}
                     </div>
                   </div>
 
@@ -513,7 +631,7 @@ const TemplateConfigDrawer = forwardRef<TemplateDrawerRef, ModalSuccess>(
             </div>
           </div>
         </OperateDrawer>
-      </div>
+      </>
     );
   }
 );

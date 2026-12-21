@@ -20,6 +20,7 @@ import {
   DeleteOutlined,
 } from '@ant-design/icons';
 import { deepClone, getOrganizationDisplayText } from '@/app/cmdb/utils/common';
+import { collectPublicEnumOptionsForSave, trimPublicEnumText } from '@/app/cmdb/utils/publicEnumLibraryInput';
 import { PublicEnumLibraryItem, PublicEnumOption } from '@/app/cmdb/types/assetManage';
 import { useTranslation } from '@/utils/i18n';
 import useUnsavedConfirm from '@/hooks/useUnsavedConfirm';
@@ -204,11 +205,15 @@ const PublicEnumLibraryModal = forwardRef<PublicEnumLibraryModalRef, PublicEnumL
 
     const handleSubmitLibrary = async () => {
       try {
+        libraryFormRef.current?.setFieldValue(
+          'name',
+          trimPublicEnumText(libraryFormRef.current?.getFieldValue('name'))
+        );
         const values = await libraryFormRef.current?.validateFields();
 
         setConfirmLoading(true);
         const params = {
-          name: values.name,
+          name: trimPublicEnumText(values.name),
           team: Array.isArray(values.team) ? values.team : [values.team],
           options:
             libraryModalMode === 'add' ? [] : editingLibrary?.options || [],
@@ -250,7 +255,7 @@ const PublicEnumLibraryModal = forwardRef<PublicEnumLibraryModalRef, PublicEnumL
     const handleSaveOptions = async () => {
       if (!selectedLibrary) return;
 
-      const validOptions = optionList.filter((opt) => opt.id && opt.name);
+      const validOptions = collectPublicEnumOptionsForSave(optionList);
 
 
       const ids = validOptions.map((o) => o.id);
@@ -334,7 +339,7 @@ const PublicEnumLibraryModal = forwardRef<PublicEnumLibraryModalRef, PublicEnumL
                   onMouseLeave={() => setHoveredLibraryId(null)}
                   className={`group px-3 py-2 rounded cursor-pointer transition-colors flex items-center justify-between ${
                     selectedLibrary?.library_id === lib.library_id
-                      ? 'bg-blue-50 text-[var(--color-primary)]'
+                      ? 'bg-[var(--color-primary-bg-active)] text-[var(--color-primary)]'
                       : 'hover:bg-[var(--color-fill-2)]'
                   }`}
                 >
@@ -346,7 +351,7 @@ const PublicEnumLibraryModal = forwardRef<PublicEnumLibraryModalRef, PublicEnumL
                         onClick={(e) => handleEditLibrary(lib, e)}
                       />
                       <DeleteOutlined
-                        className="text-red-500 hover:text-red-600"
+                        className="text-[var(--color-fail)] hover:text-[var(--color-fail)]"
                         onClick={(e) => handleDeleteLibrary(lib, e)}
                       />
                     </span>
@@ -372,7 +377,7 @@ const PublicEnumLibraryModal = forwardRef<PublicEnumLibraryModalRef, PublicEnumL
         <div className="flex-1 pl-4 flex flex-col">
           <div className="mb-2 flex items-start justify-between">
             <div>
-              <h3 className="text-lg font-medium mb-1">
+              <h3 className="text-sm font-semibold mb-1">
                 {selectedLibrary.name}
               </h3>
               <div className="text-sm text-[var(--color-text-quaternary)]">
@@ -442,7 +447,7 @@ const PublicEnumLibraryModal = forwardRef<PublicEnumLibraryModalRef, PublicEnumL
                   disabled={!isEditingOptions}
                 >
                   <ul>
-                    <li className="sticky top-0 z-10 flex items-center mb-2 text-sm text-[var(--color-text-secondary)] bg-white pt-1 pb-2">
+                    <li className="sticky top-0 z-10 flex items-center mb-2 text-sm text-[var(--color-text-secondary)] bg-[var(--color-bg)] pt-1 pb-2">
                       {isEditingOptions && (
                         <span className="mr-2 w-[14px]"></span>
                       )}
@@ -472,6 +477,9 @@ const PublicEnumLibraryModal = forwardRef<PublicEnumLibraryModalRef, PublicEnumL
                           onChange={(e) =>
                             onOptionChange('id', e.target.value, index)
                           }
+                          onBlur={(e) =>
+                            onOptionChange('id', trimPublicEnumText(e.target.value), index)
+                          }
                         />
                         <Input
                           placeholder={t('PublicEnumLibrary.optionName')}
@@ -482,6 +490,9 @@ const PublicEnumLibraryModal = forwardRef<PublicEnumLibraryModalRef, PublicEnumL
                           onChange={(e) =>
                             onOptionChange('name', e.target.value, index)
                           }
+                          onBlur={(e) =>
+                            onOptionChange('name', trimPublicEnumText(e.target.value), index)
+                          }
                         />
                         {isEditingOptions && (
                           <span className="w-[50px] flex items-center gap-1">
@@ -490,7 +501,7 @@ const PublicEnumLibraryModal = forwardRef<PublicEnumLibraryModalRef, PublicEnumL
                               onClick={addOption}
                             />
                             <MinusOutlined
-                              className="cursor-pointer text-red-500 hover:text-red-600"
+                              className="cursor-pointer text-[var(--color-fail)] hover:text-[var(--color-fail)]"
                               onClick={() => deleteOption(index)}
                             />
                           </span>
@@ -552,6 +563,7 @@ const PublicEnumLibraryModal = forwardRef<PublicEnumLibraryModalRef, PublicEnumL
               rules={[
                 {
                   required: true,
+                  whitespace: true,
                   message: t('PublicEnumLibrary.nameRequired'),
                 },
                 {
@@ -559,7 +571,7 @@ const PublicEnumLibraryModal = forwardRef<PublicEnumLibraryModalRef, PublicEnumL
                     if (!value) return Promise.resolve();
                     const isDuplicate = libraries.some(
                       (lib) =>
-                        lib.name === value &&
+                        lib.name === trimPublicEnumText(value) &&
                         lib.library_id !== editingLibrary?.library_id
                     );
                     if (isDuplicate) {
@@ -572,7 +584,12 @@ const PublicEnumLibraryModal = forwardRef<PublicEnumLibraryModalRef, PublicEnumL
                 },
               ]}
             >
-              <Input placeholder={t('PublicEnumLibrary.namePlaceholder')} />
+              <Input
+                placeholder={t('PublicEnumLibrary.namePlaceholder')}
+                onBlur={(e) =>
+                  libraryFormRef.current?.setFieldValue('name', trimPublicEnumText(e.target.value))
+                }
+              />
             </Form.Item>
             <Form.Item
               label={t('PublicEnumLibrary.team')}

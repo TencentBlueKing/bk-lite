@@ -5,7 +5,7 @@ import { Button, Form, Input, Select, Skeleton, Switch, message } from 'antd';
 import { useTranslation } from '@/utils/i18n';
 import Password from '@/components/password';
 import GroupTreeSelect from '@/components/group-tree-select';
-import { VENDOR_LABEL_MAP, VENDOR_OPTIONS } from '@/app/opspilot/constants/provider';
+import { VENDOR_OPTIONS, vendorDisplayName } from '@/app/opspilot/constants/provider';
 import type { ModelVendor, ModelVendorPayload } from '@/app/opspilot/types/provider';
 import { useProviderApi } from '@/app/opspilot/api/provider';
 
@@ -44,6 +44,7 @@ const VendorBasicInfo: React.FC<VendorBasicInfoProps> = ({ vendorId, onUpdated }
         name: detail.name,
         vendor_type: detail.vendor_type,
         api_base: detail.api_base,
+        skip_ssl_verify: detail.skip_ssl_verify ?? false,
         api_key: MASKED_API_KEY,
         team: detail.team || [],
         description: detail.description || '',
@@ -68,6 +69,7 @@ const VendorBasicInfo: React.FC<VendorBasicInfoProps> = ({ vendorId, onUpdated }
       name: values.name,
       vendor_type: values.vendor_type,
       api_base: values.api_base,
+      skip_ssl_verify: values.skip_ssl_verify,
       team: values.team,
       description: values.description,
       enabled: values.enabled,
@@ -95,7 +97,7 @@ const VendorBasicInfo: React.FC<VendorBasicInfoProps> = ({ vendorId, onUpdated }
 
   const handleTestConnection = async () => {
     try {
-      const fieldsToValidate: Array<keyof ModelVendorPayload> = ['api_base'];
+      const fieldsToValidate: Array<keyof ModelVendorPayload> = ['api_base', 'skip_ssl_verify'];
       if (apiKeyChanged) {
         fieldsToValidate.push('api_key');
       }
@@ -104,6 +106,7 @@ const VendorBasicInfo: React.FC<VendorBasicInfoProps> = ({ vendorId, onUpdated }
       setTesting(true);
       const result = await testVendorConnection({
         api_base: values.api_base,
+        skip_ssl_verify: values.skip_ssl_verify,
         api_key: apiKeyChanged ? values.api_key : undefined,
         password_changed: apiKeyChanged,
         original_id: apiKeyChanged ? vendorId : vendorId,
@@ -152,7 +155,7 @@ const VendorBasicInfo: React.FC<VendorBasicInfoProps> = ({ vendorId, onUpdated }
             label={t('provider.vendor.typeLabel')}
             rules={[{ required: true, message: t('provider.vendor.vendorTypeRequired') }]}
           >
-            <Select options={VENDOR_OPTIONS.map((option) => ({ label: VENDOR_LABEL_MAP[option.value], value: option.value }))} />
+            <Select options={VENDOR_OPTIONS.map((option) => ({ label: vendorDisplayName(option.value, t), value: option.value }))} />
           </Form.Item>
         </div>
 
@@ -192,6 +195,10 @@ const VendorBasicInfo: React.FC<VendorBasicInfoProps> = ({ vendorId, onUpdated }
               {t('provider.vendor.testConnection')}
             </Button>
           </div>
+        </Form.Item>
+
+        <Form.Item name="skip_ssl_verify" label={t('provider.vendor.skipSslVerify')} valuePropName="checked">
+          <Switch size="small" />
         </Form.Item>
 
         <Form.Item

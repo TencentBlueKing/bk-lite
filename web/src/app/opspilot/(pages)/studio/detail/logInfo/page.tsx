@@ -12,6 +12,7 @@ import CustomTable from '@/components/custom-table';
 import { LogRecord, Channel, WorkflowTaskResult, WorkflowExecutionDetailItem } from '@/app/opspilot/types/studio';
 import { useLocalizedTime } from '@/hooks/useLocalizedTime';
 import { fetchLogDetails, createConversation } from '@/app/opspilot/utils/logUtils';
+import { formatDurationMs } from '@/app/opspilot/utils/duration';
 import { useStudioApi } from '@/app/opspilot/api/studio';
 import dayjs from 'dayjs';
 
@@ -419,7 +420,6 @@ const StudioLogsPage: React.FC = () => {
       <Timeline
         items={nodes.map((node, idx) => {
           const browserSteps = getBrowserSteps(node.output);
-          const executionLabel = t('studio.logs.executionProcess');
           const executionPanelKey = `${node.id}-execution-process`;
           const isExecutionExpanded = expandedExecutionNodes.includes(executionPanelKey);
           const isFailed = node.status === 'failed';
@@ -463,7 +463,7 @@ const StudioLogsPage: React.FC = () => {
                             </div>
                             <div className="min-w-0 flex-1">
                               <div className="text-(--color-text-1) text-sm font-semibold">
-                                {executionLabel.replace('{{count}}', String(browserSteps.length))}
+                                {t('studio.logs.executionProcess', '执行过程（{count} 个步骤）', { count: browserSteps.length })}
                               </div>
                             </div>
                             <RightOutlined
@@ -690,7 +690,7 @@ const StudioLogsPage: React.FC = () => {
       title: t('studio.logs.table.executionDuration'),
       dataIndex: 'execution_duration',
       key: 'execution_duration',
-      render: (duration) => `${duration || 0}ms`,
+      render: (duration) => formatDurationMs(duration, t),
     },
     {
       title: t('common.actions'),
@@ -792,7 +792,7 @@ const StudioLogsPage: React.FC = () => {
                   showQuickJumper: true,
                   onChange: handleTableChange,
                 }}
-                scroll={{ y: 'calc(100vh - 370px)' }}
+                scroll={{ y: 'calc(100vh - 351px)' }}
                 onChange={(pagination, filters) => {
                   handleChannelFilterChange(filters.channel as string[]);
                 }}

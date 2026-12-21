@@ -13,6 +13,7 @@ export interface SelectCardProps {
   value?: (string | number)[];
   onChange?: (value: (string | number)[]) => void;
   cardWidth?: number;
+  showCheckbox?: boolean;
 }
 
 export interface PluginItem {
@@ -33,10 +34,11 @@ export interface SourceFeild {
 export interface StrategyFields {
   name?: string;
   calculation_unit?: string;
+  threshold_unit?: string;
   metric_unit?: string;
   organizations?: string[];
   source?: SourceFeild;
-  collect_type?: number;
+  collect_type?: string | number;
   schedule?: {
     type: string;
     value: number;
@@ -63,6 +65,7 @@ export interface StrategyFields {
   notice_type?: string;
   notice_type_ids?: number[];
   notice_users?: string[];
+  handlers?: Array<string | number>;
   monitor_object?: number;
   id?: number;
   group_by?: string[];

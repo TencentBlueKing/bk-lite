@@ -2,11 +2,9 @@ import React, { useState } from 'react';
 import {
   AutoComplete,
   Button,
-  Dropdown,
   Input,
   Select,
   Switch,
-  Tag,
   Tooltip,
 } from 'antd';
 import {
@@ -14,17 +12,16 @@ import {
   MinusCircleOutlined,
   ExclamationCircleOutlined,
   SettingOutlined,
-  DownOutlined,
 } from '@ant-design/icons';
 import CustomTable from '@/components/custom-table';
 import type {
-  DashboardActionConfig,
   TableFilterFieldConfig,
   TableColumnConfigItem,
 } from '@/app/ops-analysis/types/dashBoard';
 import type { DisplayColumnRow } from '../utils/columnProbing';
-import CompactEmptyState from '@/app/ops-analysis/components/compactEmptyState';
-import { ActionInteractionModal } from './actionInteractionModal';
+import CompactEmptyState from '@/components/compact-empty-state';
+import { ConfigSectionTitle } from '../configTitles';
+import { ColumnCellStyleModal } from './columnCellStyleModal';
 
 type FilterFieldRow = TableFilterFieldConfig & { id: string };
 
@@ -34,17 +31,22 @@ interface FilterFieldOption {
 }
 
 interface TableSettingsSectionProps {
-  t: (key: string) => string;
+  t: (
+    key: string,
+    defaultMessage?: string,
+    values?: Record<string, string | number>,
+  ) => string;
   displayColumns: DisplayColumnRow[];
   displayColumnOptions: FilterFieldOption[];
-  actions: DashboardActionConfig[];
   filterFields: FilterFieldRow[];
   filterFieldOptions: FilterFieldOption[];
   showFilterFields: boolean;
+  showColumnCellStyle?: boolean;
   invalidConfiguredFieldKeys: string[];
   isProbingColumns: boolean;
   paramsChangedAfterProbe: boolean;
   displayColumnsError: string;
+  columnHint?: string | null;
   onAddFilterField: (index: number) => void;
   onDeleteFilterField: (id: string) => void;
   onFilterFieldChange: (
@@ -58,43 +60,57 @@ interface TableSettingsSectionProps {
   onDisplayColumnChange: (
     id: string,
     fieldName: keyof TableColumnConfigItem,
-    value: string | boolean,
+    value: TableColumnConfigItem[keyof TableColumnConfigItem],
+  ) => void;
+  onDisplayColumnStyleChange: (
+    id: string,
+    style: Pick<
+      TableColumnConfigItem,
+      'cellType' | 'valueMappings' | 'cellThresholdColors'
+    >,
   ) => void;
   onDisplayColumnKeyBlur: (id: string) => void;
   onDisplayColumnDragEnd: (targetTableData: DisplayColumnRow[]) => void;
   onReProbeColumns: () => void;
   onAddNewFilterField: () => void;
-  onAddNewDisplayColumn: (columnType?: 'data' | 'actions') => void;
-  onActionsChange: (actions: DashboardActionConfig[]) => void;
+  onAddNewDisplayColumn: (columnType: 'data') => void;
 }
 
 export const TableSettingsSection: React.FC<TableSettingsSectionProps> = ({
   t,
   displayColumns,
   displayColumnOptions,
-  actions,
   filterFields,
   filterFieldOptions,
   showFilterFields,
+  showColumnCellStyle = false,
   invalidConfiguredFieldKeys,
   isProbingColumns,
   paramsChangedAfterProbe,
   displayColumnsError,
+  columnHint,
   onAddFilterField,
   onDeleteFilterField,
   onFilterFieldChange,
   onAddDisplayColumn,
   onDeleteDisplayColumn,
   onDisplayColumnChange,
+  onDisplayColumnStyleChange,
   onDisplayColumnKeyBlur,
   onDisplayColumnDragEnd,
   onReProbeColumns,
   onAddNewFilterField,
   onAddNewDisplayColumn,
-  onActionsChange,
 }) => {
-  const [interactionColumn, setInteractionColumn] =
-    useState<DisplayColumnRow | null>(null);
+  const [styleColumnId, setStyleColumnId] = useState<string | null>(null);
+
+  const styleColumn =
+    displayColumns.find((column) => column.id === styleColumnId) || null;
+
+  const hasColumnCellStyle = (column: DisplayColumnRow) =>
+    column.cellType === 'colorBackground' ||
+    (column.valueMappings?.length ?? 0) > 0 ||
+    (column.cellThresholdColors?.length ?? 0) > 0;
 
   const localizedFilterInputTypeOptions = [
     { label: t('dashboard.keyword'), value: 'keyword' },
@@ -111,7 +127,7 @@ export const TableSettingsSection: React.FC<TableSettingsSectionProps> = ({
         <Select
           value={record.key || undefined}
           placeholder={t('common.selectTip')}
-          style={{ width: '100%' }}
+          className="w-full"
           onChange={(val) =>
             onFilterFieldChange(record.id, 'key', val, filterFieldOptions)
           }
@@ -150,7 +166,7 @@ export const TableSettingsSection: React.FC<TableSettingsSectionProps> = ({
         <Select
           value={record.inputType}
           options={localizedFilterInputTypeOptions}
-          style={{ width: '100%' }}
+          className="w-full"
           onChange={(val) =>
             onFilterFieldChange(record.id, 'inputType', val, filterFieldOptions)
           }
@@ -162,22 +178,20 @@ export const TableSettingsSection: React.FC<TableSettingsSectionProps> = ({
       key: 'action',
       width: 80,
       render: (_: unknown, record: FilterFieldRow, index: number) => (
-        <div
-          style={{ display: 'flex', gap: '4px', justifyContent: 'flex-start' }}
-        >
+        <div className="flex justify-start gap-1">
           <Button
             type="text"
             size="small"
             icon={<PlusCircleOutlined />}
             onClick={() => onAddFilterField(index)}
-            style={{ border: 'none', padding: '4px' }}
+            className="border-none p-1"
           />
           <Button
             type="text"
             size="small"
             icon={<MinusCircleOutlined />}
             onClick={() => onDeleteFilterField(record.id)}
-            style={{ border: 'none', padding: '4px' }}
+            className="border-none p-1"
           />
         </div>
       ),
@@ -190,26 +204,23 @@ export const TableSettingsSection: React.FC<TableSettingsSectionProps> = ({
       dataIndex: 'key',
       key: 'key',
       width: 180,
-      render: (_: unknown, record: DisplayColumnRow) =>
-        record.columnType === 'actions' ? (
-          <Tag className="m-0">{t('dashboard.operationColumn')}</Tag>
-        ) : (
-          <AutoComplete
-            value={record.key}
-            placeholder={t('dashboard.selectOrInputField')}
-            style={{ width: '100%' }}
-            options={displayColumnOptions}
-            filterOption={(inputValue, option) => {
-              const query = inputValue.toLowerCase();
-              return (
-                (option?.label || '').toString().toLowerCase().includes(query) ||
-                (option?.value || '').toString().toLowerCase().includes(query)
-              );
-            }}
-            onChange={(value) => onDisplayColumnChange(record.id, 'key', value)}
-            onBlur={() => onDisplayColumnKeyBlur(record.id)}
-          />
-        ),
+      render: (_: unknown, record: DisplayColumnRow) => (
+        <AutoComplete
+          value={record.key}
+          placeholder={t('dashboard.selectOrInputField')}
+          className="w-full"
+          options={displayColumnOptions}
+          filterOption={(inputValue, option) => {
+            const query = inputValue.toLowerCase();
+            return (
+              (option?.label || '').toString().toLowerCase().includes(query) ||
+              (option?.value || '').toString().toLowerCase().includes(query)
+            );
+          }}
+          onChange={(value) => onDisplayColumnChange(record.id, 'key', value)}
+          onBlur={() => onDisplayColumnKeyBlur(record.id)}
+        />
+      ),
     },
     {
       title: t('dashboard.filterFieldLabel'),
@@ -244,31 +255,39 @@ export const TableSettingsSection: React.FC<TableSettingsSectionProps> = ({
       key: 'action',
       width: 132,
       render: (_: unknown, record: DisplayColumnRow, index: number) => (
-        <div
-          style={{ display: 'flex', gap: '4px', justifyContent: 'flex-start' }}
-        >
+        <div className="flex justify-start gap-1">
           <Button
             type="text"
             size="small"
             icon={<PlusCircleOutlined />}
             onClick={() => onAddDisplayColumn(index)}
-            style={{ border: 'none', padding: '4px' }}
+            className="border-none p-1"
           />
           <Button
             type="text"
             size="small"
             icon={<MinusCircleOutlined />}
-            onClick={() => onDeleteDisplayColumn(record.id)}
-            style={{ border: 'none', padding: '4px' }}
+            onClick={() => {
+              if (styleColumnId === record.id) {
+                setStyleColumnId(null);
+              }
+              onDeleteDisplayColumn(record.id);
+            }}
+            className="border-none p-1"
           />
-          {record.columnType === 'actions' && (
-            <Tooltip title={t('dashboard.interactionConfig')}>
+          {showColumnCellStyle && (
+            <Tooltip title={t('dashboard.columnCellStyleConfig')}>
               <Button
                 type="text"
                 size="small"
-                icon={<SettingOutlined />}
-                onClick={() => setInteractionColumn(record)}
-                style={{ border: 'none', padding: '4px' }}
+                icon={<SettingOutlined aria-hidden />}
+                aria-label={t('dashboard.columnCellStyleConfig')}
+                onClick={() => setStyleColumnId(record.id)}
+                className={`border-none p-1 ${
+                  hasColumnCellStyle(record)
+                    ? 'text-[var(--color-primary)]'
+                    : 'text-[var(--color-text-2)]'
+                }`}
               />
             </Tooltip>
           )}
@@ -278,87 +297,50 @@ export const TableSettingsSection: React.FC<TableSettingsSectionProps> = ({
   ];
 
   return (
-    <div className="mb-6">
-      <div
-        className="font-bold text-(--color-text-1) mb-4"
-        style={{ display: 'flex', alignItems: 'center', gap: 8 }}
-      >
-        <span>{t('dashboard.tableSettings')}</span>
-      </div>
-
-      <div style={{ marginBottom: '16px' }}>
-        <div
-          style={{
-            marginBottom: '8px',
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-          }}
-        >
-          <span
-            style={{
-              fontWeight: 500,
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 6,
-            }}
-          >
-            <span>{t('dashboard.displayColumns')}</span>
-            {invalidConfiguredFieldKeys.length > 0 && (
+    <div className="space-y-5">
+      <div>
+        <ConfigSectionTitle
+          extra={
+            invalidConfiguredFieldKeys.length > 0 ? (
               <Tooltip
-                title={(
-                  t('dashboard.invalidConfiguredFieldsTip') ||
-                  '部分已配置字段不在当前可用字段集合中，可能不可用：{{fields}}'
-                ).replace('{{fields}}', invalidConfiguredFieldKeys.join('、'))}
+                title={t(
+                  'dashboard.invalidConfiguredFieldsTip',
+                  '部分已配置字段不在当前可用字段集合中，可能不可用：{fields}',
+                  { fields: invalidConfiguredFieldKeys.join('、') },
+                )}
               >
-                <ExclamationCircleOutlined
-                  style={{ color: '#faad14', fontSize: 14 }}
-                />
+                <ExclamationCircleOutlined className="text-[14px] text-[var(--color-warning)]" />
               </Tooltip>
-            )}
-          </span>
-          <div style={{ display: 'flex', gap: 8 }}>
-            <Tooltip
-              title={
-                t('dashboard.reProbeColumnsTip') ||
-                '将基于当前数据源和参数重新探测并恢复默认列，同时保留已有自定义列'
-              }
-            >
+            ) : null
+          }
+          actions={
+            <div className="flex gap-2">
+              <Tooltip title={t('dashboard.reProbeColumnsTip')}>
+                <Button
+                  size="small"
+                  onClick={onReProbeColumns}
+                  loading={isProbingColumns}
+                  type={paramsChangedAfterProbe ? 'primary' : 'default'}
+                >
+                  {t('dashboard.reProbeColumns')}
+                </Button>
+              </Tooltip>
               <Button
+                type="dashed"
                 size="small"
-                onClick={onReProbeColumns}
-                loading={isProbingColumns}
-                type={paramsChangedAfterProbe ? 'primary' : 'default'}
+                icon={<PlusCircleOutlined />}
+                onClick={() => onAddNewDisplayColumn('data')}
               >
-                {t('dashboard.reProbeColumns') || '重新探测列'}
-              </Button>
-            </Tooltip>
-            <Dropdown
-              trigger={['click']}
-              menu={{
-                items: [
-                  {
-                    key: 'data',
-                    label: t('dashboard.addDataColumn'),
-                  },
-                  {
-                    key: 'actions',
-                    label: t('dashboard.addOperationColumn'),
-                  },
-                ],
-                onClick: ({ key }) =>
-                  onAddNewDisplayColumn(
-                    key === 'actions' ? 'actions' : 'data',
-                  ),
-              }}
-            >
-              <Button type="dashed" size="small" icon={<PlusCircleOutlined />}>
                 {t('common.add')}
-                <DownOutlined />
               </Button>
-            </Dropdown>
-          </div>
-        </div>
+            </div>
+          }
+        >
+          {t('dashboard.displayColumns')}
+        </ConfigSectionTitle>
+        {columnHint ? (
+          <div className="pb-1 text-xs text-[var(--color-text-3)]">{columnHint}</div>
+        ) : null}
         {displayColumns.length > 0 ? (
           <div className="pt-1">
             <CustomTable
@@ -366,7 +348,10 @@ export const TableSettingsSection: React.FC<TableSettingsSectionProps> = ({
               columns={displayColumnTableColumns}
               dataSource={displayColumns}
               pagination={false}
-              scroll={{ y: 320 }}
+              scroll={{
+                x: 582,
+                ...(displayColumns.length > 8 ? { y: 320 } : {}),
+              }}
               size="small"
               rowDraggable
               onRowDragEnd={(targetTableData) =>
@@ -384,13 +369,7 @@ export const TableSettingsSection: React.FC<TableSettingsSectionProps> = ({
           />
         )}
         {displayColumnsError && (
-          <div
-            style={{
-              color: 'var(--ant-color-error)',
-              fontSize: 12,
-              marginTop: 8,
-            }}
-          >
+          <div className="mt-2 text-xs text-[var(--color-fail)]">
             {displayColumnsError}
           </div>
         )}
@@ -398,27 +377,21 @@ export const TableSettingsSection: React.FC<TableSettingsSectionProps> = ({
 
       {showFilterFields && (
         <div>
-          <div
-            style={{
-              marginBottom: '8px',
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-            }}
+          <ConfigSectionTitle
+            actions={
+              <Button
+                type="dashed"
+                size="small"
+                icon={<PlusCircleOutlined />}
+                onClick={onAddNewFilterField}
+                disabled={filterFieldOptions.length === 0}
+              >
+                {t('common.add')}
+              </Button>
+            }
           >
-            <span style={{ fontWeight: 500 }}>
-              {t('dashboard.filterFields')}
-            </span>
-            <Button
-              type="dashed"
-              size="small"
-              icon={<PlusCircleOutlined />}
-              onClick={onAddNewFilterField}
-              disabled={filterFieldOptions.length === 0}
-            >
-              {t('common.add')}
-            </Button>
-          </div>
+            {t('dashboard.filterFields')}
+          </ConfigSectionTitle>
           {filterFieldOptions.length === 0 ? (
             <CompactEmptyState description={t('dashboard.noSchemaFields')} />
           ) : filterFields.length > 0 ? (
@@ -427,23 +400,25 @@ export const TableSettingsSection: React.FC<TableSettingsSectionProps> = ({
               columns={filterFieldColumns}
               dataSource={filterFields}
               pagination={false}
-              scroll={{ y: 320 }}
+              scroll={{
+                x: 500,
+                ...(filterFields.length > 8 ? { y: 320 } : {}),
+              }}
             />
           ) : (
             <CompactEmptyState description={t('dashboard.noFilterFields')} />
           )}
         </div>
       )}
-      <ActionInteractionModal
-        open={!!interactionColumn}
-        column={interactionColumn}
-        actions={actions}
-        fieldOptions={displayColumnOptions}
+      <ColumnCellStyleModal
+        open={!!styleColumn}
+        column={styleColumn}
         t={t}
-        onCancel={() => setInteractionColumn(null)}
-        onConfirm={(nextActions) => {
-          onActionsChange(nextActions);
-          setInteractionColumn(null);
+        onCancel={() => setStyleColumnId(null)}
+        onConfirm={(nextStyle) => {
+          if (!styleColumn) return;
+          onDisplayColumnStyleChange(styleColumn.id, nextStyle);
+          setStyleColumnId(null);
         }}
       />
     </div>

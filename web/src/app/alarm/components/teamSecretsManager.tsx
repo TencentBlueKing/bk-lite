@@ -1,13 +1,15 @@
 'use client';
 
 import React, { useState, useEffect, useCallback } from 'react';
-import { Table, Button, message, Popconfirm, Empty, Spin } from 'antd';
-import { PlusOutlined, CopyOutlined, ReloadOutlined, DeleteOutlined } from '@ant-design/icons';
+import { Table, Button, message, Popconfirm, Spin } from 'antd';
+import CompactEmptyState from '@/components/compact-empty-state';
+import { PlusOutlined, ReloadOutlined, DeleteOutlined } from '@ant-design/icons';
 import { useTranslation } from '@/utils/i18n';
-import { useUserInfoContext } from '@/context/userInfo';
+import { useModuleReadOnly, useOperableFlatGroups } from '@/hooks/useOperableGroupTree';
 import { useSourceApi } from '@/app/alarm/api/integration';
 import { TeamSecretItem } from '@/app/alarm/types/integration';
 import GroupTreeSelect from '@/components/group-tree-select';
+import SecretValueDisplay from '@/components/secret-value-display';
 
 interface TeamSecretsManagerProps {
   sourceId: number | string;
@@ -15,14 +17,17 @@ interface TeamSecretsManagerProps {
 
 const TeamSecretsManager: React.FC<TeamSecretsManagerProps> = ({ sourceId }) => {
   const { t } = useTranslation();
-  const { flatGroups } = useUserInfoContext();
-  const { listTeamSecrets, addTeamSecret, regenerateTeamSecret, removeTeamSecret } = useSourceApi();
+  const flatGroups = useOperableFlatGroups();
+  const moduleReadOnly = useModuleReadOnly();
+  const { listTeamSecrets, addTeamSecret, revealTeamSecret, regenerateTeamSecret, removeTeamSecret } = useSourceApi();
 
   const [loading, setLoading] = useState(false);
   const [teamSecrets, setTeamSecrets] = useState<TeamSecretItem[]>([]);
   const [selectedTeamId, setSelectedTeamId] = useState<number | undefined>();
   const [addingSecret, setAddingSecret] = useState(false);
   const [regeneratingTeamId, setRegeneratingTeamId] = useState<string | null>(null);
+  const [revealingTeamId, setRevealingTeamId] = useState<string | null>(null);
+  const [revealedSecrets, setRevealedSecrets] = useState<Record<string, string>>({});
 
   const fetchTeamSecrets = useCallback(async () => {
     setLoading(true);
@@ -37,10 +42,13 @@ const TeamSecretsManager: React.FC<TeamSecretsManagerProps> = ({ sourceId }) => 
   }, [sourceId]);
 
   useEffect(() => {
+    setSelectedTeamId(undefined);
+    setRevealedSecrets({});
     fetchTeamSecrets();
   }, [fetchTeamSecrets]);
 
   const handleAddTeamSecret = async () => {
+    if (moduleReadOnly) return;
     if (!selectedTeamId) {
       message.warning(t('incidents.teamRequired'));
       return;
@@ -48,7 +56,8 @@ const TeamSecretsManager: React.FC<TeamSecretsManagerProps> = ({ sourceId }) => 
 
     setAddingSecret(true);
     try {
-      await addTeamSecret(sourceId, String(selectedTeamId));
+      const result = await addTeamSecret(sourceId, String(selectedTeamId));
+      setRevealedSecrets((current) => ({ ...current, [result.team_id]: result.secret }));
       message.success(t('integration.teamSecretAdded'));
       setSelectedTeamId(undefined);
       fetchTeamSecrets();
@@ -60,9 +69,11 @@ const TeamSecretsManager: React.FC<TeamSecretsManagerProps> = ({ sourceId }) => 
   };
 
   const handleRegenerateSecret = async (teamId: string) => {
+    if (moduleReadOnly) return;
     setRegeneratingTeamId(teamId);
     try {
-      await regenerateTeamSecret(sourceId, teamId);
+      const result = await regenerateTeamSecret(sourceId, teamId);
+      setRevealedSecrets((current) => ({ ...current, [result.team_id]: result.secret }));
       message.success(t('integration.teamSecretRegenerated'));
       fetchTeamSecrets();
     } catch (error) {
@@ -72,19 +83,32 @@ const TeamSecretsManager: React.FC<TeamSecretsManagerProps> = ({ sourceId }) => 
     }
   };
 
+  const handleRevealSecret = async (teamId: string) => {
+    setRevealingTeamId(teamId);
+    try {
+      const result = await revealTeamSecret(sourceId, teamId);
+      setRevealedSecrets((current) => ({ ...current, [result.team_id]: result.secret }));
+    } catch (error) {
+      console.error('Failed to reveal team secret:', error);
+    } finally {
+      setRevealingTeamId(null);
+    }
+  };
+
   const handleRemoveTeamSecret = async (teamId: string) => {
+    if (moduleReadOnly) return;
     try {
       await removeTeamSecret(sourceId, teamId);
+      setRevealedSecrets((current) => {
+        const next = { ...current };
+        delete next[teamId];
+        return next;
+      });
       message.success(t('integration.teamSecretRemoved'));
       fetchTeamSecrets();
     } catch (error) {
       console.error('Failed to remove team secret:', error);
     }
-  };
-
-  const copySecret = (secret: string) => {
-    navigator.clipboard.writeText(secret);
-    message.success(t('alarmCommon.copied'));
   };
 
   const existingTeamIds = teamSecrets.map(ts => ts.team_id);
@@ -107,15 +131,20 @@ const TeamSecretsManager: React.FC<TeamSecretsManagerProps> = ({ sourceId }) => 
       title: t('integration.secret'),
       dataIndex: 'secret',
       key: 'secret',
-      render: (secret: string) => (
-        <div className="flex items-center gap-2">
-          <span className="font-mono">{'******************'}</span>
-          <CopyOutlined
-            className="cursor-pointer hover:text-blue-500"
-            onClick={() => copySecret(secret)}
-          />
-        </div>
-      ),
+      render: (_: unknown, record: TeamSecretItem) => {
+        const secret = revealedSecrets[record.team_id];
+        if (secret) return <SecretValueDisplay value={secret} />;
+        return (
+          <Button
+            type="link"
+            className="h-auto p-0"
+            loading={revealingTeamId === record.team_id}
+            onClick={() => handleRevealSecret(record.team_id)}
+          >
+            {t('common.view')}
+          </Button>
+        );
+      },
     },
     {
       title: t('common.actions'),
@@ -128,17 +157,19 @@ const TeamSecretsManager: React.FC<TeamSecretsManagerProps> = ({ sourceId }) => 
             size="small"
             icon={<ReloadOutlined spin={regeneratingTeamId === record.team_id} />}
             loading={regeneratingTeamId === record.team_id}
+            disabled={moduleReadOnly}
             onClick={() => handleRegenerateSecret(record.team_id)}
           >
             {t('integration.regenerateSecret')}
           </Button>
           <Popconfirm
+            disabled={moduleReadOnly}
             title={t('integration.confirmRemoveTeamSecret')}
             onConfirm={() => handleRemoveTeamSecret(record.team_id)}
             okText={t('common.confirm')}
             cancelText={t('common.cancel')}
           >
-            <Button type="link" size="small" danger icon={<DeleteOutlined />}>
+            <Button type="link" size="small" danger disabled={moduleReadOnly} icon={<DeleteOutlined />}>
               {t('integration.removeTeamSecret')}
             </Button>
           </Popconfirm>
@@ -164,7 +195,7 @@ const TeamSecretsManager: React.FC<TeamSecretsManagerProps> = ({ sourceId }) => 
             type="primary"
             icon={<PlusOutlined />}
             loading={addingSecret}
-            disabled={!selectedTeamId || availableTeamIds.length === 0}
+            disabled={moduleReadOnly || !selectedTeamId || availableTeamIds.length === 0}
             onClick={handleAddTeamSecret}
           >
             {t('integration.addTeamSecret')}
@@ -174,7 +205,7 @@ const TeamSecretsManager: React.FC<TeamSecretsManagerProps> = ({ sourceId }) => 
 
       <Spin spinning={loading}>
         {teamSecrets.length === 0 && !loading ? (
-          <Empty description={t('integration.noTeamSecrets')} />
+          <CompactEmptyState description={t('integration.noTeamSecrets')} />
         ) : (
           <Table
             dataSource={displayTeamSecrets}

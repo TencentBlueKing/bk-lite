@@ -18,6 +18,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+from apps.core.utils.loader import LanguageLoader
+
 SERVER_ROOT = Path(__file__).resolve().parents[3]
 PLUGINS = SERVER_ROOT / "apps" / "monitor" / "support-files" / "plugins" / "Telegraf"
 BRAND_DIR = PLUGINS / "snmp" / "router_benu"
@@ -78,7 +80,7 @@ def toml_text():
 @pytest.fixture(scope="module")
 def languages():
     return {
-        lang: yaml.safe_load((LANGUAGE_DIR / f"{lang}.yaml").read_text(encoding="utf-8"))
+        lang: LanguageLoader("monitor", lang).translations
         for lang in ("zh-Hans", "en")
     }
 
@@ -122,9 +124,16 @@ def test_ui_is_pure_snmp_form(ui):
 @pytest.mark.unit
 def test_metrics_is_vendor_delta_child(metrics):
     names = {metric["name"] for metric in metrics["metrics"]}
-    assert names == EXPECTED_METRICS
-    assert all(name not in names for name in ABSENT_METRICS)
-    assert sorted(metrics["supplementary_indicators"]) == sorted(EXPECTED_METRICS)
+    floor = {"snmp_uptime", "interface_ifHCInOctets", "interface_ifHCOutOctets"}
+    assert floor <= names
+    assert names - floor == EXPECTED_METRICS | {
+        "device_psu_powered",
+        "device_psu_present",
+        "benu_fan_speed_percent",
+        "benu_fan_fault_count",
+    }
+    assert all(name not in names - floor for name in ABSENT_METRICS)
+    assert set(metrics["supplementary_indicators"]) - {"snmp_uptime"} == EXPECTED_METRICS
 
 
 @pytest.mark.unit
@@ -132,14 +141,16 @@ def test_temperature_fan_and_power_metric_contract(metrics):
     by_name = {metric["name"]: metric for metric in metrics["metrics"]}
     assert by_name["device_temperature_celsius"]["unit"] == "celsius"
     assert by_name["device_temperature_celsius"]["metric_group"] == "Temperature"
-    assert by_name["device_temperature_celsius"]["query"].startswith("max(")
+    assert by_name["device_temperature_celsius"]["query"] == f"device_temperature_celsius{{instance_type='router', collect_type='{COLLECT_TYPE}', __$labels__}}"
+    assert [item["name"] for item in by_name["device_temperature_celsius"]["dimensions"]] == ["sensor"]
 
     for name in ("device_fan_state", "device_psu_state"):
         metric = by_name[name]
         assert metric["metric_group"] == "Hardware Status"
         assert metric["data_type"] == "Enum"
         assert {opt["id"] for opt in json.loads(metric["unit"])} == {1, 2}
-        assert metric["query"].startswith("max(")
+        assert metric["query"] == f"{name}{{instance_type='router', collect_type='{COLLECT_TYPE}', __$labels__}}"
+        assert [item["name"] for item in metric["dimensions"]] == [{"device_fan_state": "fan", "device_psu_state": "psu"}[name]]
 
 
 @pytest.mark.unit

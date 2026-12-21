@@ -1,16 +1,13 @@
 # -- coding: utf-8 --
 from rest_framework import serializers
 
-from apps.operation_analysis.constants.import_export import (
-    ObjectType,
-    ScopeType,
-    ConflictAction,
-    CANVAS_TYPES,
-    CONFIG_TYPES,
-)
+from apps.operation_analysis.constants.import_export import CANVAS_TYPES, CONFIG_TYPES, ConflictAction, ObjectType, ScopeType
+from apps.operation_analysis.services.user_messages import oa_message
 
 
 class ExportRequestSerializer(serializers.Serializer):
+    MAX_OBJECT_IDS = 1000
+
     object_type = serializers.ChoiceField(
         choices=[t.value for t in ObjectType],
         help_text="对象类型",
@@ -18,6 +15,7 @@ class ExportRequestSerializer(serializers.Serializer):
     object_ids = serializers.ListField(
         child=serializers.IntegerField(min_value=1),
         min_length=1,
+        max_length=MAX_OBJECT_IDS,
         help_text="要导出的对象ID列表",
     )
 
@@ -29,9 +27,20 @@ class ExportRequestSerializer(serializers.Serializer):
         elif object_type in [t.value for t in CONFIG_TYPES]:
             attrs["scope"] = ScopeType.CONFIG.value
         else:
-            raise serializers.ValidationError("object_type不支持导出")
+            raise serializers.ValidationError(oa_message("messages.object_type_not_exportable", "object_type不支持导出"))
 
         return attrs
+
+
+class ImportUpdateRequestSerializer(serializers.Serializer):
+    """按 URL 上的目标画布覆盖定义，不接收目录冲突决策。"""
+
+    yaml_content = serializers.CharField(help_text="YAML文件内容")
+
+    def validate_yaml_content(self, value):
+        if not value or not value.strip():
+            raise serializers.ValidationError(oa_message("messages.yaml_empty", "YAML内容不能为空"))
+        return value
 
 
 class ImportPrecheckRequestSerializer(serializers.Serializer):
@@ -46,7 +55,7 @@ class ImportPrecheckRequestSerializer(serializers.Serializer):
 
     def validate_yaml_content(self, value):
         if not value or not value.strip():
-            raise serializers.ValidationError("YAML内容不能为空")
+            raise serializers.ValidationError(oa_message("messages.yaml_empty", "YAML内容不能为空"))
         return value
 
 
@@ -88,7 +97,7 @@ class ImportSubmitRequestSerializer(serializers.Serializer):
 
     def validate_yaml_content(self, value):
         if not value or not value.strip():
-            raise serializers.ValidationError("YAML内容不能为空")
+            raise serializers.ValidationError(oa_message("messages.yaml_empty", "YAML内容不能为空"))
         return value
 
 

@@ -30,8 +30,21 @@ i18n:
 collect-static:
 	uv run python manage.py collectstatic --noinput
 
+DEV_HOST ?= 0.0.0.0
+DEV_PORT ?= 8011
+DEV_SSL_CERTFILE ?=
+DEV_SSL_KEYFILE ?=
+
+# deploy/local/scripts/dev_server.sh 在 HTTPS 本地模式下会传入证书路径。
+SSL_OPTS =
+ifneq ($(strip $(DEV_SSL_CERTFILE)),)
+ifneq ($(strip $(DEV_SSL_KEYFILE)),)
+SSL_OPTS = --ssl-certfile $(DEV_SSL_CERTFILE) --ssl-keyfile $(DEV_SSL_KEYFILE)
+endif
+endif
+
 dev:
-	uv run uvicorn asgi:application --host 0.0.0.0 --port 8011 --reload --workers 1
+	uv run uvicorn asgi:application --host $(DEV_HOST) --port $(DEV_PORT) --reload --workers 1 $(SSL_OPTS)
 
 clean-migrate:
 	cd apps &&\
@@ -39,10 +52,13 @@ clean-migrate:
 	find . -path "*/migrations/*.pyc"  -delete
 
 init-buckets:
-	python manage.py initialize_buckets
+	uv run python manage.py initialize_buckets
 
 celery:
-	uv run celery -A apps.core.celery worker --loglevel=info --pool threads
+	uv run python -m apps.core.celery_runtime.launcher --worker $(POOL)
+
+job-celery:
+	uv run celery -A apps.core.celery worker --loglevel=info --pool prefork --concurrency=$${JOB_CELERY_CONCURRENCY:-2} --max-tasks-per-child=$${CELERY_MAX_TASKS_PER_CHILD:-200} --max-memory-per-child=$${CELERY_MAX_MEMORY_PER_CHILD:-512000} -Q job -n job@%%h
 
 celery-beat:
 	uv run celery -A apps.core.celery beat --loglevel=info --scheduler django_celery_beat.schedulers:DatabaseScheduler
@@ -53,8 +69,11 @@ celery-inspect:
 start-nats:
 	uv run python manage.py nats_listener
 
+devshell:
+	uv run python manage.py shell
+
 test:
-	uv run pytest
+	uv run python -m apps.core.testing_runner
 
 # 只跑某个 app：make test-app APP=cmdb
 test-app:
@@ -98,3 +117,17 @@ test-db-down:
 test-db:
 	DB_ENGINE=postgresql DB_NAME=bklite DB_USER=postgres DB_PASSWORD=testpass \
 		DB_HOST=localhost DB_PORT=$(TEST_DB_PORT) uv run pytest
+
+# CMDB e2e 字段漂移报告 —— 扫描 fixtures 跟 model schema 字段对齐
+# 用法:make e2e-drift-report(默认 markdown 到 stdout)
+#      make e2e-drift-report-fmt(写文件到 apps/cmdb/tests/e2e/drift_report.md)
+E2E_DRIFT_OUTPUT ?= apps/cmdb/tests/e2e/drift_report.md
+e2e-drift-report:
+	uv run python -m apps.cmdb.tests.e2e.utils.drift_report --format markdown
+
+e2e-drift-report-fmt:
+	uv run python -m apps.cmdb.tests.e2e.utils.drift_report --format markdown --output $(E2E_DRIFT_OUTPUT)
+
+# 字段漂移报告对应的测试(2 tests)
+e2e-drift-report-test:
+	uv run pytest apps/cmdb/tests/e2e/test_drift_report.py -v --no-cov

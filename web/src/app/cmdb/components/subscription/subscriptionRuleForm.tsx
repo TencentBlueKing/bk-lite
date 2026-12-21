@@ -16,6 +16,8 @@ import type {
 } from '@/app/cmdb/types/subscription';
 import { useChannelApi } from '@/app/system-manager/api/channel';
 import type { AttrFieldType } from '@/app/cmdb/types/assetManage';
+import { pruneRelationFieldsCache } from '@/app/cmdb/utils/relationFieldsCache';
+import { isInstanceFilterReady, lifecycleNeedsWatchFields } from '@/app/cmdb/utils/subscriptionLifecycle';
 
 interface SubscriptionRuleFormProps {
   initialValues?: SubscriptionRule;
@@ -32,7 +34,7 @@ export interface SubscriptionRuleFormRef {
 }
 
 const EMPTY_CONDITION_FILTER = { query_list: [] };
-const EMPTY_INSTANCES_FILTER = { instance_ids: [] };
+const EMPTY_INSTANCES_FILTER = { instance_uuids: [] };
 
 const SubscriptionRuleForm = forwardRef<SubscriptionRuleFormRef, SubscriptionRuleFormProps>(({ 
   initialValues,
@@ -78,7 +80,7 @@ const SubscriptionRuleForm = forwardRef<SubscriptionRuleFormRef, SubscriptionRul
           setModelFields([]);
         });
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+     
   }, [modelId]);
 
   useEffect(() => {
@@ -108,7 +110,7 @@ const SubscriptionRuleForm = forwardRef<SubscriptionRuleFormRef, SubscriptionRul
       .catch(() => {
         setRelatedModels([]);
       });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+     
   }, [modelId, common?.modelList]);
 
   const RELATION_CHANGE_EXCLUDED_FIELD_IDS = useMemo(() => new Set([
@@ -162,8 +164,8 @@ const SubscriptionRuleForm = forwardRef<SubscriptionRuleFormRef, SubscriptionRul
 
   useEffect(() => {
     const selectedModelIds = relationChangeModels.map((item) => item.related_model);
+    setRelationFieldsByModel((prev) => pruneRelationFieldsCache(prev, selectedModelIds));
     if (selectedModelIds.length === 0) {
-      setRelationFieldsByModel({});
       return;
     }
 
@@ -212,17 +214,6 @@ const SubscriptionRuleForm = forwardRef<SubscriptionRuleFormRef, SubscriptionRul
           }));
         });
     });
-
-    setRelationFieldsByModel((prev) => {
-      const next: Record<string, AttrFieldType[]> = {};
-      selectedModelIds.forEach((id) => {
-        if (prev[id]) {
-          next[id] = prev[id];
-        }
-      });
-      return next;
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     relationChangeModels,
     getModelAttrGroupsFullInfo,
@@ -263,7 +254,7 @@ const SubscriptionRuleForm = forwardRef<SubscriptionRuleFormRef, SubscriptionRul
           .filter((item: { label: string; value: number }) => item.label && !Number.isNaN(item.value))
       );
     });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+     
   }, []);
 
   const initialFormValues = useMemo<Partial<SubscriptionRuleCreate>>(() => {
@@ -276,7 +267,7 @@ const SubscriptionRuleForm = forwardRef<SubscriptionRuleFormRef, SubscriptionRul
       organization: quickDefaults?.organization || Number(selectedGroup?.id || 0),
       model_id: quickDefaults?.model_id || modelId,
       filter_type: quickDefaults?.filter_type || 'instances',
-      instance_filter: quickDefaults?.instance_filter || { instance_ids: [] },
+      instance_filter: quickDefaults?.instance_filter || { instance_uuids: [] },
       trigger_types: [],
       trigger_config: {},
       recipients: quickDefaults?.recipients || {
@@ -319,7 +310,7 @@ const SubscriptionRuleForm = forwardRef<SubscriptionRuleFormRef, SubscriptionRul
     const errors: Record<string, string> = {};
     const requiredMsg = t('common.selectMsg');
     
-    if (triggerTypes.includes('attribute_change')) {
+    if (lifecycleNeedsWatchFields(triggerTypes)) {
       const fields = triggerConfig.attribute_change?.fields || [];
       if (fields.length === 0) {
         errors['attribute_change.fields'] = requiredMsg;
@@ -396,19 +387,12 @@ const SubscriptionRuleForm = forwardRef<SubscriptionRuleFormRef, SubscriptionRul
     [form]
   );
 
-  const horizontalLayout = {
-    labelCol: { flex: '80px' },
-    wrapperCol: { flex: 1 },
-  };
-
   return (
     <Form form={form} layout="vertical">
       <Form.Item
         label={t('subscription.ruleName')}
         name="name"
         rules={[{ required: true, message: t('subscription.ruleName') }]}
-        {...horizontalLayout}
-        layout="horizontal"
       >
         <Input maxLength={128} />
       </Form.Item>
@@ -417,8 +401,6 @@ const SubscriptionRuleForm = forwardRef<SubscriptionRuleFormRef, SubscriptionRul
         label={t('subscription.organization')} 
         name="organization" 
         rules={[{ required: true }]}
-        {...horizontalLayout}
-        layout="horizontal"
       > 
         <Select
           disabled
@@ -430,8 +412,6 @@ const SubscriptionRuleForm = forwardRef<SubscriptionRuleFormRef, SubscriptionRul
         label={t('subscription.targetModel')} 
         name="model_id" 
         rules={[{ required: true }]}
-        {...horizontalLayout}
-        layout="horizontal"
       > 
         <Select disabled options={[{ label: modelName, value: modelId }]} />
       </Form.Item>
@@ -439,9 +419,9 @@ const SubscriptionRuleForm = forwardRef<SubscriptionRuleFormRef, SubscriptionRul
       <Form.Item 
         label={t('subscription.filterType')} 
         required
-        style={{ marginBottom: 32 }}
+        style={{ marginBottom: 24 }}
       >
-        <div style={{ marginLeft: 80, marginTop: -30 }}>
+        <div style={{ width: '100%', minWidth: 0 }}>
           <Form.Item name="filter_type" rules={[{ required: true }]} style={{ marginBottom: 8 }}> 
             <Radio.Group
               options={[
@@ -457,15 +437,11 @@ const SubscriptionRuleForm = forwardRef<SubscriptionRuleFormRef, SubscriptionRul
             rules={[
               {
                 validator: async (_, value) => {
-                  if (currentFilterType === 'instances') {
-                    if (Array.isArray(value?.instance_ids) && value.instance_ids.length > 0) {
-                      return;
-                    }
-                    throw new Error(t('subscription.selectInstances'));
-                  }
-
-                  if (Array.isArray(value?.query_list) && value.query_list.length > 0) {
+                  if (isInstanceFilterReady(currentFilterType, value)) {
                     return;
+                  }
+                  if (currentFilterType === 'instances') {
+                    throw new Error(t('subscription.selectInstances'));
                   }
                   throw new Error(t('subscription.filterTypeCondition'));
                 },
@@ -488,9 +464,9 @@ const SubscriptionRuleForm = forwardRef<SubscriptionRuleFormRef, SubscriptionRul
         required
         validateStatus={submitted && triggerTypes.length === 0 ? 'error' : ''}
         help={submitted && triggerTypes.length === 0 ? t('subscription.atLeastOneTriggerType') : ''}
-        style={{ marginBottom: 32 }}
+        style={{ marginBottom: 24 }}
       >
-        <div style={{ marginLeft: 80, marginTop: -30 }}>
+        <div style={{ width: '100%', minWidth: 0 }}>
           <TriggerTypeConfig
             value={triggerTypes}
             onChange={(types, config) => {
@@ -519,8 +495,6 @@ const SubscriptionRuleForm = forwardRef<SubscriptionRuleFormRef, SubscriptionRul
         label={t('subscription.recipients')}
         name="recipients"
         rules={[{ required: true }]}
-        {...horizontalLayout}
-        layout="horizontal"
       >
         <RecipientSelector
           value={form.getFieldValue('recipients') || { users: [] }}
@@ -532,8 +506,6 @@ const SubscriptionRuleForm = forwardRef<SubscriptionRuleFormRef, SubscriptionRul
         label={t('subscription.notificationChannel')}
         name="channel_ids"
         rules={[{ required: true, message: t('subscription.notificationChannel') }]}
-        {...horizontalLayout}
-        layout="horizontal"
       >
         <Select mode="multiple" options={channelOptions} maxTagCount="responsive" maxTagTextLength={12} />
       </Form.Item>

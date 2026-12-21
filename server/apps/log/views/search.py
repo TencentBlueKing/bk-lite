@@ -1,16 +1,19 @@
 import os
 
 from rest_framework.decorators import action
-from rest_framework.viewsets import ViewSet, ModelViewSet
+from rest_framework.viewsets import ModelViewSet, ViewSet
 
+from apps.core.utils.team_utils import get_current_team
 from apps.core.utils.web_utils import WebUtils
-from apps.log.services.search import SearchService
-from apps.log.services.access_scope import LogAccessScopeService
+from apps.log.filters.log_group import SearchConditionFilter
 from apps.log.models.log_group import SearchCondition
+from apps.log.operation_log import log_log
 from apps.log.serializers.log_group import SearchConditionSerializer
 from apps.log.serializers.search import LogFieldValuesSerializer, LogHitsSerializer, LogSearchSerializer, LogTopStatsSerializer
-from apps.log.filters.log_group import SearchConditionFilter
-from apps.core.utils.team_utils import get_current_team
+from apps.log.services.access_scope import LogAccessScopeService
+from apps.log.services.search import SearchService, respond_log_scan
+from apps.system_mgmt.models.operation_log import OperationLog
+from config.drf.renderers import CustomRenderer, EventStreamRenderer
 
 
 class LogSearchViewSet(ViewSet):
@@ -29,16 +32,18 @@ class LogSearchViewSet(ViewSet):
         except ValueError as exc:
             return WebUtils.response_error(error_message=str(exc), status_code=403)
 
-        data = SearchService.field_values(
-            validated_data.get("start_time", ""),
-            validated_data.get("end_time", ""),
-            validated_data["filed"],
-            validated_data.get("limit", 100),
-            query=query,
-            log_groups=scope.log_groups,
-            resolved_groups=scope.resolved_group_objects,
+        return respond_log_scan(
+            request,
+            lambda: SearchService.field_values(
+                validated_data.get("start_time", ""),
+                validated_data.get("end_time", ""),
+                validated_data["filed"],
+                validated_data.get("limit", 100),
+                query=query,
+                log_groups=scope.log_groups,
+                resolved_groups=scope.resolved_group_objects,
+            ),
         )
-        return WebUtils.response_success(data)
 
     @action(methods=["get"], detail=False, url_path="field_names")
     def field_names(self, request):
@@ -67,15 +72,17 @@ class LogSearchViewSet(ViewSet):
         except ValueError as exc:
             return WebUtils.response_error(error_message=str(exc), status_code=403)
 
-        data = SearchService.search_logs(
-            validated_data["query"],
-            validated_data.get("start_time", ""),
-            validated_data.get("end_time", ""),
-            validated_data.get("limit", 10),
-            scope.log_groups,
-            resolved_groups=scope.resolved_group_objects,
+        return respond_log_scan(
+            request,
+            lambda: SearchService.search_logs(
+                validated_data["query"],
+                validated_data.get("start_time", ""),
+                validated_data.get("end_time", ""),
+                validated_data.get("limit", 10),
+                scope.log_groups,
+                resolved_groups=scope.resolved_group_objects,
+            ),
         )
-        return WebUtils.response_success(data)
 
     @action(methods=["post"], detail=False, url_path="hits")
     def hits(self, request):
@@ -92,22 +99,24 @@ class LogSearchViewSet(ViewSet):
         except ValueError as exc:
             return WebUtils.response_error(error_message=str(exc), status_code=403)
 
-        data = SearchService.search_hits(
-            validated_data["query"],
-            validated_data.get("start_time", ""),
-            validated_data.get("end_time", ""),
-            validated_data["field"],
-            validated_data.get("fields_limit", 5),
-            validated_data.get("step", "5m"),
-            scope.log_groups,
-            resolved_groups=scope.resolved_group_objects,
+        return respond_log_scan(
+            request,
+            lambda: SearchService.search_hits(
+                validated_data["query"],
+                validated_data.get("start_time", ""),
+                validated_data.get("end_time", ""),
+                validated_data.get("field", ""),
+                validated_data.get("fields_limit", 5),
+                validated_data.get("step", "5m"),
+                scope.log_groups,
+                resolved_groups=scope.resolved_group_objects,
+            ),
         )
-        return WebUtils.response_success(data)
 
     @action(methods=["post"], detail=False, url_path="top_stats")
     def top_stats(self, request):
         """按字段返回 TopN 统计结果。"""
-        serializer = LogTopStatsSerializer(data=request.data)
+        serializer = LogTopStatsSerializer(data=request.data, context={"request": request})
         serializer.is_valid(raise_exception=True)
 
         validated_data = serializer.validated_data
@@ -118,18 +127,25 @@ class LogSearchViewSet(ViewSet):
         except ValueError as exc:
             return WebUtils.response_error(error_message=str(exc), status_code=403)
 
-        data = SearchService.top_stats(
-            query=validated_data.get("query", "*"),
-            start_time=validated_data.get("start_time", ""),
-            end_time=validated_data.get("end_time", ""),
-            attr=validated_data["attr"],
-            top_num=validated_data.get("top_num", 5),
-            log_groups=scope.log_groups,
-            resolved_groups=scope.resolved_group_objects,
+        return respond_log_scan(
+            request,
+            lambda: SearchService.top_stats(
+                query=validated_data.get("query", "*"),
+                start_time=validated_data.get("start_time", ""),
+                end_time=validated_data.get("end_time", ""),
+                attr=validated_data["attr"],
+                top_num=validated_data.get("top_num", 5),
+                log_groups=scope.log_groups,
+                resolved_groups=scope.resolved_group_objects,
+            ),
         )
-        return WebUtils.response_success(data)
 
-    @action(methods=["get"], detail=False, url_path="tail")
+    @action(
+        methods=["get"],
+        detail=False,
+        url_path="tail",
+        renderer_classes=[CustomRenderer, EventStreamRenderer],
+    )
     def tail_logs(self, request):
         """
         实现长连接接口，用于实时获取日志数据
@@ -196,11 +212,7 @@ class SearchConditionViewSet(ModelViewSet):
             .only("id", "condition")
             .iterator(chunk_size=int(os.getenv("SEARCH_CONDITION_CHUNK_SIZE", "200")))
         )
-        accessible_ids = [
-            row.id
-            for row in slim_qs
-            if self._is_accessible_search_condition(row, accessible_group_ids)
-        ]
+        accessible_ids = [row.id for row in slim_qs if self._is_accessible_search_condition(row, accessible_group_ids)]
         if not accessible_ids:
             return SearchCondition.objects.none()
         return SearchCondition.objects.filter(organization=org_id, id__in=accessible_ids)
@@ -219,7 +231,15 @@ class SearchConditionViewSet(ModelViewSet):
         serializer.validated_data["organization"] = int(current_team)
 
         search_condition = serializer.save()
-
+        log_log(
+            request,
+            OperationLog.ACTION_CREATE,
+            "新增搜索条件",
+            target_type="search_condition",
+            target_id=search_condition.id,
+            target_name=search_condition.name,
+            detail={"id": search_condition.id},
+        )
         return WebUtils.response_success(
             {
                 "id": search_condition.id,
@@ -270,7 +290,15 @@ class SearchConditionViewSet(ModelViewSet):
         serializer.validated_data["updated_by"] = request.user.username
 
         search_condition = serializer.save()
-
+        log_log(
+            request,
+            OperationLog.ACTION_UPDATE,
+            "编辑搜索条件",
+            target_type="search_condition",
+            target_id=search_condition.id,
+            target_name=search_condition.name,
+            detail={"id": search_condition.id},
+        )
         return WebUtils.response_success(
             {
                 "id": search_condition.id,
@@ -292,6 +320,15 @@ class SearchConditionViewSet(ModelViewSet):
 
         instance = self.get_object()
         search_condition_name = instance.name
+        search_condition_id = instance.id
         instance.delete()
-
+        log_log(
+            request,
+            OperationLog.ACTION_DELETE,
+            "删除搜索条件",
+            target_type="search_condition",
+            target_id=search_condition_id,
+            target_name=search_condition_name,
+            detail={"id": search_condition_id},
+        )
         return WebUtils.response_success({"message": f"搜索条件 '{search_condition_name}' 删除成功"})

@@ -31,6 +31,7 @@ export interface AuthSourceTypeConfig {
 
 export interface SystemSettings {
   enable_otp: string;
+  enable_gm_transport?: string;
   login_expired_time: string;
   portal_name?: string;
   portal_logo_url?: string;
@@ -44,4 +45,9 @@ export interface SystemSettings {
   pwd_set_max_retry_count?: string;
   pwd_set_lock_duration?: string;
   pwd_set_expiry_reminder_days?: string;
+  user_create_initial_password_configured?: string;
+  user_create_initial_password_mode?: 'fixed' | 'random' | 'none' | string;
+  user_create_initial_password_random_email_channel_id?: string;
+  otp_whitelist?: string | number[];
+  otp_recommended_apps?: string;
 }

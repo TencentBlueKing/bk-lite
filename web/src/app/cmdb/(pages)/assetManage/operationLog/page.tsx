@@ -1,18 +1,20 @@
 'use client';
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
 import styles from './index.module.scss';
 import type { Dayjs } from 'dayjs';
 import dayjs from 'dayjs';
 import CustomTable from '@/components/custom-table';
-import Introduction from '@/app/cmdb/components/introduction';
+import TopSection from '@/components/top-section';
+import SearchActionBar from '@/components/search-action-bar';
 import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
-import { Input, Select, DatePicker, message, Button } from 'antd';
+import { Select, DatePicker, message, Button } from 'antd';
 import { DownloadOutlined } from '@ant-design/icons';
 import { useTranslation } from '@/utils/i18n';
-import { useCommon } from '@/app/cmdb/context/common';
+import { useCmdbUserList } from '@/app/cmdb/context/common';
 import { UserItem } from '@/app/cmdb/types/assetManage';
 import { useChangeRecordApi } from '@/app/cmdb/api';
+import { localizedEnumLabel, localizedModelObject } from '@/app/cmdb/utils/changeRecordLabel';
 
 interface ListItem {
   id: string;
@@ -37,17 +39,14 @@ const DEFAULT_SCENARIOS = [
   'relation_change',
   'ordinary_attribute_change',
   'collect_automation_change',
+  'owner_handover',
 ];
 
 const OperationLog: React.FC = () => {
   const { t } = useTranslation();
-  const commonContext = useCommon();
-
+  const userList = useCmdbUserList();
   const { getChangeRecords, getChangeRecordScenarioEnum, exportChangeRecords } =
     useChangeRecordApi();
-
-  const users = useRef(commonContext?.userList || []);
-  const userList: UserItem[] = users.current;
   const [tableLoading, setTableLoading] = useState<boolean>(false);
   const [exporting, setExporting] = useState<boolean>(false);
   const [dataList, setDataList] = useState<ListItem[]>([]);
@@ -231,6 +230,7 @@ const OperationLog: React.FC = () => {
         dataIndex: 'model_object',
         key: 'model_object',
         width: 160,
+        render: (value: string) => localizedModelObject(t, value),
       },
       {
         title: t('OperationLog.operationType'),
@@ -245,8 +245,9 @@ const OperationLog: React.FC = () => {
         key: 'scenario',
         width: 140,
         render: (scenario: string) =>
-          scenarioEnum[scenario] ||
-          (scenario ? t(`OperationLog.scenarioOpts.${scenario}`) : '--'),
+          scenario
+            ? localizedEnumLabel(t, 'OperationLog.scenarioOpts', scenario, scenarioEnum)
+            : '--',
       },
       {
         title: t('OperationLog.operationTime'),
@@ -266,22 +267,19 @@ const OperationLog: React.FC = () => {
 
   return (
     <div className={styles.container}>
-      <Introduction
+      <TopSection
         title={t('OperationLog.title')}
-        message={t('OperationLog.description')}
+        content={t('OperationLog.description')}
       />
       <div className={styles.content}>
-        <div className={`${styles.filterWrapper} mb-[20px]`}>
-          <div className="flex items-center gap-4 flex-wrap">
-            <div className="flex items-center">
-              <label className="mr-2 whitespace-nowrap">
-                {t('OperationLog.operator')}:
-              </label>
+        <SearchActionBar
+          filters={(
+            <>
               <Select
                 allowClear
                 showSearch
                 style={{ width: 180 }}
-                placeholder={t('common.selectTip')}
+                placeholder={t('OperationLog.operator')}
                 options={operators}
                 value={filters.operator}
                 onChange={(value) => handleFilterChange('operator', value)}
@@ -294,71 +292,52 @@ const OperationLog: React.FC = () => {
                   return true;
                 }}
               />
-            </div>
-            <div className="flex items-center">
-              <label className="mr-2 whitespace-nowrap">
-                {t('OperationLog.operationType')}:
-              </label>
               <Select
                 style={{ width: 160 }}
-                placeholder={t('common.selectTip')}
+                placeholder={t('OperationLog.operationType')}
                 options={operationTypes}
                 value={filters.type}
                 onChange={(value) => handleFilterChange('type', value)}
                 allowClear
               />
-            </div>
-            <div className="flex items-center">
-              <label className="mr-2 whitespace-nowrap">
-                {t('OperationLog.scenario')}:
-              </label>
               <Select
                 mode="multiple"
                 style={{ minWidth: 220, maxWidth: 360 }}
-                placeholder={t('common.selectTip')}
+                placeholder={t('OperationLog.scenario')}
                 options={scenarioOptions}
                 value={filters.scenarios}
-                onChange={(value) => handleFilterChange('scenarios', value || [])}
+                onChange={(value) =>
+                  handleFilterChange('scenarios', value || [])
+                }
                 allowClear
                 maxTagCount="responsive"
               />
-            </div>
-            <div className="flex items-center">
-              <label className="mr-2 whitespace-nowrap">
-                {t('OperationLog.summary')}:
-              </label>
-              <Input
-                style={{ width: 220 }}
-                placeholder={t('common.inputTip')}
-                value={inputValue}
-                onChange={handleInputChange}
-                onPressEnter={handleInputSearch}
-                onClear={handleInputClear}
-                allowClear
-              />
-            </div>
-            <div className="flex items-center">
-              <label className="mr-2 whitespace-nowrap">
-                {t('OperationLog.timeRange')}:
-              </label>
               <DatePicker.RangePicker
                 style={{ width: 380 }}
                 showTime
                 value={filters.dateRange}
                 onChange={(dates) => handleFilterChange('dateRange', dates)}
               />
-            </div>
-            <div className="flex items-center ml-auto">
-              <Button
-                icon={<DownloadOutlined />}
-                loading={exporting}
-                onClick={handleExport}
-              >
-                {t('OperationLog.export')}
-              </Button>
-            </div>
-          </div>
-        </div>
+            </>
+          )}
+          searchProps={{
+            allowClear: true,
+            placeholder: t('OperationLog.summary'),
+            value: inputValue,
+            onChange: handleInputChange,
+            onSearch: handleInputSearch,
+            onClear: handleInputClear,
+          }}
+          actions={(
+            <Button
+              icon={<DownloadOutlined />}
+              loading={exporting}
+              onClick={handleExport}
+            >
+              {t('OperationLog.export')}
+            </Button>
+          )}
+        />
         <CustomTable
           size="middle"
           rowKey="id"
@@ -367,7 +346,7 @@ const OperationLog: React.FC = () => {
           dataSource={dataList}
           pagination={pagination}
           onChange={handleTableChange}
-          scroll={{ y: 'calc(100vh - 470px)' }}
+          scroll={{ y: 'calc(100vh - 471px)' }}
         />
       </div>
     </div>

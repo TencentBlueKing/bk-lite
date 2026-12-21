@@ -1,6 +1,12 @@
 @import "tailwindcss/preflight";
 @import "tailwindcss/utilities";
 @import "tailwindcss";
+@import "../app/ops-analysis/components/widgets/application3D/application3DChrome.css";
+
+/* Docs mention token patterns; exclude so Tailwind does not emit invalid utilities. */
+@source "../../packages/chat-content/src";
+@source not "../**/*.md";
+@source not "../**/*.mdc";
 
 /* Enterprise generated routes are gitignored, so Tailwind skips them.
    Use direct @source paths (not globs) — parentheses in glob patterns
@@ -8,6 +14,22 @@
    Add a new line here when enterprise routes expand to other modules. */
 @source "../app/system-manager/(pages)/(enterprise)";
 @source "../app/system-manager/(enterprise)";
+
+@theme {
+  --breakpoint-3xl: 120rem;
+  --animate-neutral-pulse: bk-neutral-pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+}
+
+@keyframes bk-neutral-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+
+  50% {
+    opacity: 0.5;
+  }
+}
 
 * {
   scrollbar-width: thin;
@@ -35,137 +57,253 @@
 }
 
 :root {
-  --color-primary: #155AEF;
-  --color-primary-bg-active: #e1edfc;
-  --color-secondary: #F2F4F7;
-  --color-text-1: #1E252E;
-  --color-text-2: #475468;
-  --color-text-3: #7588A3;
-  --color-text-4: #B2BDCC;
-  --color-text-active: #155AEF;
-  --color-text-hover: #1018280A;
-  --color-bg: #FFFFFF;
-  --color-bg-hover: #f2f4f7;
-  --color-bg-active: #155aef14;
-  --color-border: #eaecf0;
-  --color-border-1: #EDEFF3;
-  --color-border-2: #E6E9EE;
-  --color-border-3: #D1D7E1;
-  --color-border-4: #B2BDCC;
-  --color-fill-1: #F6F8F9;
-  --color-fill-2: #F4F5F8;
-  --color-fill-3: #EDEFF3;
-  --color-fill-4: #E6E9EE;
-  --color-fill-5: #D1D7E1;
-  --color-bg-1: #FFFFFF;
-  --color-bg-2: #FFFFFF;
-  --color-bg-3: #FFFFFF;
-  --color-bg-4: #F4F5F8;
-  --color-bg-5: #F4F5F8;
-  --color-bg-6: rgba(255,255,255, 0.16);
-  --color-bg-7: rgba(255,255,255, 0.12);
-  --color-success: #27C274;
-  --color-fail: #F43B2C;
-
-  --color-background-body: var(--color-secondary);
-  --color-components-nav-button-text: var(--color-text-2);
-  --color-components-nav-button-text-active: var(--color-primary);
-  --color-components-nav-button-bg: var(--color-bg);
-  --color-components-nav-button-bg-active: #FCFCFD;
-  --color-components-nav-button-bg-hover: var(--color-text-hover);
-  --color-components-nav-border: var(--color-border);
-
-  --color-components-side-nav-text: var(--color-text-2);
-  --color-components-side-nav-text-active: var(--color-primary);
-  --color-components-side-nav-text-active-bg: var(--color-bg-active);
-  --color-components-side-nav-hover-bg: var(--color-bg-hover);
-  --color-components-side-nav-bg: var(--color-bg);
-
-  --color-primary-bg: var(--color-bg);
-  --color-modal-header-color: #f5f8ff;
-  --color-bg-image-gradient-1: #e3e8ff;
-  --color-bg-image-gradient-2: #f9fafb;
-  --color-portal-card-shadow: rgba(33,59,99, 0.1);
-  --color-portal-surface-soft: #edf4ff;
-  --color-portal-surface-soft-2: #f8fbff;
-  --color-portal-surface-overlay: rgba(255,255,255, 0.76);
-  --color-portal-preview-border: #d9e2f0;
-  --color-portal-preview-border-strong: #d6e1f1;
-  --color-portal-preview-divider: #e7edf6;
-  --color-portal-preview-shell: rgba(255,255,255, 0.96);
-  --color-portal-preview-tab-bg: #edf3fc;
-  --color-portal-preview-icon-bg: #f4f7fc;
-
   --ant-dropdown-padding-block: 5px;
   --ant-popover-inner-padding: 12px;
+  --bk-webchat-dock-width: 0px;
 }
 
-.dark {
-  --color-primary: #155AEF;
-  --color-primary-bg-active: #172637;
-  --color-secondary: #1d1d20;
-  --color-text-1: rgba(255,255,255, 0.9);
-  --color-text-2: rgba(255,255,255, 0.7);
-  --color-text-3: rgba(255,255,255, 0.5);
-  --color-text-4: rgba(255,255,255, 0.3);
-  --color-text-active: #f4f4f5;
-  --color-text-hover: #c8ceda0a;
-  --color-bg: #141414;
-  --color-bg-hover: #c8ceda24;
-  --color-bg-active: #155aef14;
-  --color-border: #333333;
-  --color-border-1: rgba(255,255,255, 0.1);
-  --color-border-2: rgba(255,255,255, 0.2);
-  --color-border-3: rgba(255,255,255, 0.4);
-  --color-border-4: #B2BDCC;
-  --color-fill-1: rgba(255,255,255, 0.04);
-  --color-fill-2: rgba(255,255,255, 0.08);
-  --color-fill-3: rgba(255,255,255, 0.12);
-  --color-fill-4: rgba(255,255,255, 0.16);
-  --color-fill-5: rgba(255,255,255, 0.2);
-  --color-bg-1: #071d2c;
-  --color-bg-2: #0C2536;
-  --color-bg-3: #162d3e;
-  --color-bg-4: #203A4E;
-  --color-bg-5: #3D576A;
-  --color-bg-6: rgba(255,255,255, 0.16);
-  --color-bg-7: rgba(255,255,255, 0.12);
+/* 表格专用配色，避免改变菜单、弹窗等组件的交互状态。 */
+:root {
+  --table-header-bg: #F7F8F9;
+  --table-header-text: #64748B;
+  --table-sort-icon: #C4C7CC;
+  --table-header-split: #E8ECF1;
+  --table-row-border: #EFF2F6;
+  --table-row-hover: #F8FAFD;
+  --table-row-selected: #EDF4FF;
+  --table-row-selected-hover: #E5EFFF;
+  --table-text: #344054;
+  --table-text-secondary: #667085;
+  --table-text-placeholder: #98a2b3;
+  --table-action-bar-border: #DDE2E9;
+  /* 批量条用实色炭黑，避免中灰叠在白表格上发灰发白。阴影只托住底边。 */
+  --table-selection-bg: #2C3340;
+  --table-selection-fg: #FFFFFF;
+  --table-selection-muted: #C8CDD4;
+  --table-selection-line: rgba(255, 255, 255, 0.18);
+  --table-selection-hover: rgba(255, 255, 255, 0.1);
+  --table-selection-danger: #FF7B72;
+  --table-selection-danger-hover: rgba(255, 123, 114, 0.16);
+  --table-selection-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+}
 
-  --color-background-body: var(--color-secondary);
-  --color-components-nav-button-text: var(--color-text-2);
-  --color-components-nav-button-text-active: var(--color-text-active);
-  --color-components-nav-button-bg: var(--color-bg);
-  --color-components-nav-button-bg-active: var(--color-bg-hover);
-  --color-components-nav-button-border: var(--color-border);
-  --color-components-nav-button-bg-hover: var(--color-text-hover);
-  --color-components-nav-border: var(--color-border);
+html.dark {
+  --table-header-bg: var(--color-fill-1);
+  --table-header-text: rgba(255, 255, 255, 0.5);
+  --table-header-split: var(--color-border);
+  --table-sort-icon: var(--color-text-3);
+  --table-row-border: var(--color-border-1);
+  --table-row-hover: var(--color-modal-header-color);
+  --table-row-selected: var(--color-primary-bg-active);
+  --table-row-selected-hover: color-mix(in srgb, var(--color-primary-bg-active) 90%, var(--color-primary));
+  --table-text: rgba(255, 255, 255, 0.88);
+  --table-text-secondary: rgba(255, 255, 255, 0.55);
+  --table-text-placeholder: rgba(255, 255, 255, 0.38);
+  --table-action-bar-border: var(--color-border);
+  --table-selection-bg: #3A4250;
+  --table-selection-shadow: 0 2px 6px rgba(0, 0, 0, 0.5);
+}
 
-  --color-components-side-nav-text: var(--color-text-2);
-  --color-components-side-nav-text-active: var(--color-primary);
-  --color-components-side-nav-text-active-bg: var(--color-bg-active);
-  --color-components-side-nav-hover-bg: var(--color-bg-hover);
-  --color-components-side-nav-bg: var(--color-bg);
+/* 行框 20px。small 字号 13px，middle、large 14px。行高按 24px 控件锁定，按钮不再把行撑高。 */
+.ant-table-wrapper .ant-table {
+  line-height: 20px;
+}
 
-  --color-primary-bg: var(--color-secondary);
-  --color-modal-header-color: var(--color-bg-2);
-  --color-bg-image-gradient-1: #2e313a;
-  --color-bg-image-gradient-2: #161719;
-  --color-portal-card-shadow: rgba(0,0,0, 0.28);
-  --color-portal-surface-soft: #13273a;
-  --color-portal-surface-soft-2: #0e1f2f;
-  --color-portal-surface-overlay: rgba(7,29,44, 0.78);
-  --color-portal-preview-border: rgba(255,255,255, 0.12);
-  --color-portal-preview-border-strong: rgba(255,255,255, 0.16);
-  --color-portal-preview-divider: rgba(255,255,255, 0.08);
-  --color-portal-preview-shell: rgba(7,29,44, 0.88);
-  --color-portal-preview-tab-bg: #213548;
-  --color-portal-preview-icon-bg: rgba(255,255,255, 0.08);
+.ant-table-wrapper .ant-table-tbody > tr > td {
+  color: var(--table-text);
+  font-weight: 400;
+}
+
+.ant-table-wrapper .ant-table-tbody > tr > td [class*='color-text-3']:not(a):not(button):not(.ant-btn):not(.ant-tag) {
+  color: var(--table-text-secondary);
+  font-weight: 400;
+}
+
+.ant-table-wrapper .ant-table-tbody > tr > td [class*='color-text-4']:not(a):not(button):not(.ant-btn):not(.ant-tag),
+.ant-table-wrapper .table-placeholder {
+  color: var(--table-text-placeholder);
+  font-weight: 400;
+}
+
+/* :where 把优先级压到 0，仍用 !important 压过 Ant Design 的单元格内边距。
+   页面上的 !py-* 特异性更高，嵌套表和弹窗表可以保持自己的行距。 */
+:where(.ant-table-wrapper .ant-table-thead > tr > th) {
+  font-size: 13px !important;
+  font-weight: 500 !important;
+  /* large：上下 10 + 行框 20 + 底边 1 = 41。 */
+  height: 41px;
+  padding-block: 10px !important;
+}
+
+:where(.ant-table-wrapper .ant-table-middle .ant-table-thead > tr > th) {
+  /* 上下 6 + 行框 20 + 底边 1 = 33。 */
+  height: 33px;
+  padding-block: 6px !important;
+}
+
+:where(.ant-table-wrapper .ant-table-small .ant-table-thead > tr > th) {
+  /* 上下 5 + 行框 20 + 底边 1 = 31。 */
+  height: 31px;
+  padding-block: 5px !important;
+}
+
+:where(.ant-table-wrapper .ant-table-tbody > tr:not(.ant-table-measure-row):not(.ant-table-expanded-row):not(.ant-table-placeholder) > td) {
+  height: 43px;
+  padding-block: 9px !important;
+  vertical-align: middle;
+}
+
+:where(.ant-table-wrapper .ant-table-middle .ant-table-tbody > tr:not(.ant-table-measure-row):not(.ant-table-expanded-row):not(.ant-table-placeholder) > td) {
+  height: 35px;
+  padding-block: 5px !important;
+}
+
+:where(.ant-table-wrapper .ant-table-small .ant-table-tbody > tr:not(.ant-table-measure-row):not(.ant-table-expanded-row):not(.ant-table-placeholder) > td) {
+  height: 31px;
+  padding-block: 3px !important;
+}
+
+.ant-table-wrapper .ant-table-tbody .ant-btn {
+  height: 24px;
+  padding-block: 0;
+  line-height: 20px;
+}
+
+/* 标题和箭头整体跟随列对齐方式，仅标题在窄列中省略。排序事件仍由 th 处理。 */
+.ant-table-wrapper .ant-table-thead .ant-table-column-sorters {
+  display: inline-flex;
+  max-width: 100%;
+  min-width: 0;
+  vertical-align: top;
+  justify-content: flex-start;
+}
+
+.ant-table-wrapper .ant-table-column-sorters > .ant-table-column-title {
+  flex: 0 1 auto;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.ant-table-wrapper .ant-table-column-sorters > .ant-table-column-sorter {
+  flex: none;
+  margin-inline-start: 6px;
+  color: var(--table-sort-icon);
+  line-height: 1;
+}
+
+.ant-table-wrapper .ant-table-column-sorters:hover > .ant-table-column-sorter {
+  color: var(--table-header-text);
+}
+
+.ant-table-wrapper .ant-table-column-sorter .ant-table-column-sorter-up,
+.ant-table-wrapper .ant-table-column-sorter .ant-table-column-sorter-down {
+  font-size: 10px;
+  line-height: 1;
+}
+
+/* application3D Screen chrome — dark-scene values; identical in both themes. */
+:root,
+html.dark {
+  --color-application3d-text: #ffffff;
+  --color-application3d-text-muted: rgba(255, 255, 255, 0.55);
+  --color-application3d-text-subtle: rgba(255, 255, 255, 0.6);
+  --color-application3d-loading-overlay: rgba(2, 8, 20, 0.7);
+  --color-application3d-refresh-border: #233e67;
+  --color-application3d-refresh-bg: rgba(6, 45, 90, 0.8);
+  --color-application3d-detail-mask: rgba(2, 8, 18, 0.62);
+  --color-application3d-surface-overlay: rgba(0, 0, 0, 0.2);
+  --color-application3d-surface-hover: rgba(255, 255, 255, 0.1);
+  --color-application3d-alarm-panel-bg: linear-gradient(111.38deg, rgba(7, 27, 56, 0.8) 1.8%, rgba(1, 11, 24, 0.8) 98.54%);
+  --color-application3d-alarm-panel-border: #233e67;
+  --color-application3d-alarm-panel-shadow: 0 0 20px rgba(0, 0, 0, 0.76);
+  /* Detail expand layer: shared frosted glass (status is accent only). */
+  --color-application3d-detail-glass-bg: linear-gradient(
+    165deg,
+    rgba(16, 26, 42, 0.92) 0%,
+    rgba(10, 16, 28, 0.94) 48%,
+    rgba(6, 12, 22, 0.96) 100%
+  );
+  --color-application3d-detail-glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  --color-application3d-detail-glass-shadow: 0 12px 40px rgba(0, 0, 0, 0.35);
+  --color-application3d-detail-right-border: rgba(96, 180, 220, 0.42);
+  --color-application3d-detail-right-shadow:
+    0 0 0 1px rgba(96, 180, 220, 0.18),
+    0 0 18px rgba(56, 140, 190, 0.22),
+    0 14px 40px rgba(0, 0, 0, 0.34),
+    inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  --color-application3d-detail-stat-bg: rgba(8, 16, 28, 0.55);
+  --color-application3d-detail-stat-border: rgba(148, 168, 192, 0.22);
+  --color-application3d-detail-row-bg: rgba(10, 18, 32, 0.58);
+  --color-application3d-detail-row-border: rgba(140, 164, 192, 0.24);
+  --color-application3d-detail-row-hover-bg: rgba(16, 26, 42, 0.68);
+  --color-application3d-detail-row-hover-border: rgba(168, 188, 212, 0.36);
+  --color-application3d-alarm-row-critical-border: rgba(255, 118, 108, 0.58);
+  --color-application3d-alarm-row-critical-hover-border: rgba(255, 118, 108, 0.72);
+  --color-application3d-alarm-row-critical-bg: rgba(255, 92, 84, 0.14);
+  --color-application3d-alarm-row-error-border: rgba(232, 148, 72, 0.52);
+  --color-application3d-alarm-row-error-hover-border: rgba(232, 148, 72, 0.66);
+  --color-application3d-alarm-row-error-bg: rgba(232, 140, 60, 0.12);
+  --color-application3d-alarm-row-warning-border: rgba(236, 186, 90, 0.5);
+  --color-application3d-alarm-row-warning-hover-border: rgba(236, 186, 90, 0.64);
+  --color-application3d-alarm-row-warning-bg: rgba(236, 176, 80, 0.11);
+  --color-application3d-alarm-row-info-border: rgba(110, 180, 250, 0.44);
+  --color-application3d-alarm-row-info-hover-border: rgba(110, 180, 250, 0.58);
+  --color-application3d-alarm-row-info-bg: rgba(96, 176, 250, 0.1);
+  --color-application3d-detail-separator: rgba(160, 180, 204, 0.16);
+  --color-application3d-severity-critical: #ff5a52;
+  --color-application3d-severity-error: #e8862a;
+  --color-application3d-severity-warning: #e8b04a;
+  --color-application3d-severity-info: #5eb0ff;
+  /* Host chip healthy accent — same cyan as architecture ARCH_EDGE (0x3ec8d0). */
+  --color-application3d-arch-host-healthy: #3ec8d0;
+  --color-application3d-arch-host-unknown: #94a3b8;
+  --color-application3d-severity-badge-critical-bg: rgba(220, 56, 48, 0.92);
+  --color-application3d-severity-badge-error-bg: rgba(200, 108, 28, 0.9);
+  --color-application3d-severity-badge-warning-bg: rgba(196, 126, 40, 0.9);
+  --color-application3d-severity-badge-info-bg: rgba(59, 112, 168, 0.9);
+  --color-application3d-severity-badge-critical-border: rgba(255, 110, 100, 0.85);
+  --color-application3d-severity-badge-error-border: rgba(232, 140, 60, 0.85);
+  --color-application3d-severity-badge-warning-border: rgba(236, 176, 80, 0.85);
+  --color-application3d-severity-badge-info-border: rgba(110, 180, 250, 0.8);
+  --color-application3d-metric-stroke: #3ecbff;
+  --color-application3d-metric-fill: rgba(62, 203, 255, 0.16);
+  --color-application3d-metric-marker: #ff4d4f;
+  --color-application3d-wall-glass-bg:
+    linear-gradient(120deg, rgba(206, 224, 240, 0.1), transparent 48%),
+    linear-gradient(180deg, rgba(30, 62, 94, 0.7) 0%, rgba(14, 34, 56, 0.68) 100%);
+  --color-application3d-close-cta-focus: rgba(186, 200, 216, 0.4);
+  --color-application3d-wall-page-wing-border: rgba(186, 210, 236, 0.22);
+  --color-application3d-wall-page-wing-border-hover: rgba(214, 236, 255, 0.48);
+  --color-application3d-wall-page-wing-fg: rgba(226, 240, 254, 0.88);
+  --color-application3d-wall-page-wing-fg-hover: var(--color-application3d-text);
+  --color-application3d-wall-page-wing-glow: rgba(56, 189, 248, 0.28);
+  --color-application3d-wall-page-indicator-border: rgba(186, 210, 236, 0.18);
+  --color-application3d-wall-page-indicator-fg: rgba(226, 238, 250, 0.92);
+  --color-application3d-wall-page-indicator-dot: #38bdf8;
+  --color-application3d-panel-normal-gradient: linear-gradient(180deg, #064790 0%, #062d5a 100%);
+  --color-application3d-panel-normal-border: rgba(52, 158, 255, 0.8);
+  --color-application3d-panel-normal-shadow: 0 0 20px 4px rgba(52, 158, 255, 0.57), inset 0 0 4px rgba(52, 158, 255, 0.71);
+  --color-application3d-panel-fatal-gradient: linear-gradient(180deg, #862012 0%, #560f05 100%);
+  --color-application3d-panel-fatal-border: rgba(255, 70, 58, 0.8);
+  --color-application3d-panel-fatal-shadow: 0 0 20px 4px rgba(255, 52, 39, 0.57), inset 0 0 4px rgba(255, 52, 39, 0.71);
+  --color-application3d-panel-warning-gradient: linear-gradient(180deg, #ba561d 0%, #562205 100%);
+  --color-application3d-panel-warning-border: rgba(255, 122, 47, 0.8);
+  --color-application3d-panel-warning-shadow: 0 0 20px 4px rgba(255, 122, 47, 0.57), inset 0 0 4px rgba(255, 122, 47, 0.71);
+  --color-application3d-panel-error-gradient: linear-gradient(180deg, #8a3a12 0%, #4a1c08 100%);
+  --color-application3d-panel-error-border: rgba(217, 112, 7, 0.8);
+  --color-application3d-panel-error-shadow: 0 0 20px 4px rgba(217, 112, 7, 0.45), inset 0 0 4px rgba(217, 112, 7, 0.6);
+  --color-application3d-panel-info-gradient: linear-gradient(180deg, #1d4f7a 0%, #0f2a44 100%);
+  --color-application3d-panel-info-border: rgba(96, 165, 250, 0.7);
+  --color-application3d-panel-info-shadow: 0 0 16px 3px rgba(96, 165, 250, 0.28), inset 0 0 4px rgba(96, 165, 250, 0.4);
+  --color-application3d-panel-remain-gradient: linear-gradient(180deg, #a48639 0%, #553d0f 100%);
+  --color-application3d-panel-remain-border: rgba(255, 188, 17, 0.8);
+  --color-application3d-panel-remain-shadow: 0 0 20px 4px rgba(255, 188, 17, 0.57), inset 0 0 4px rgba(255, 188, 17, 0.71);
 }
 
 body {
   color: var(--color-components-nav-button-text);
   background: var(--color-background-body);
-  min-width: 1280px;
 }
 
 html:not(.dark) body {
@@ -199,97 +337,30 @@ html:not(.dark) body {
 }
 
 .header-bg {
-  background: inherit;
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
+  background: transparent;
+  border-bottom: 1px solid transparent;
   position: sticky;
   top: 0;
   z-index: 1000;
+  transition: background-color 180ms ease, border-color 180ms ease;
+}
+
+.header-bg-scrolled {
+  background-color: var(--color-background-body);
+  border-bottom-color: var(--color-border-1);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+html:not(.dark) .header-bg-scrolled {
+  background-image: url('/system-bg.jpg');
+  background-position: left top;
+  background-size: cover;
+  background-attachment: fixed;
 }
 
 .main-content {
   box-shadow: inset 0 6px 10px -6px rgba(0, 0, 0, 0.03);
-}
-
-.first-loader-wrapper {
-  position: fixed;
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 100%;
-  z-index: 999;
-  background-color: #ffffff;
-}
-.loading-arc {
-  position: absolute;
-  margin: auto;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  left: 0;
-  width: 100px;
-  height: 100px;
-  border-radius: 50%;
-  border-top: 2px solid #ffea29;
-  border-left: 1px solid transparent;
-  border-right: 1px solid transparent;
-  animation: rt 2s infinite linear;
-}
-.loading-arc::before {
-  position: absolute;
-  margin: auto;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  left: 0;
-  width: 70px;
-  height: 70px;
-  border-radius: 50%;
-  border-top: 2px solid #8d29ff;
-  border-left: 1px solid transparent;
-  border-right: 1px solid transparent;
-  animation: rt 4s infinite linear reverse;
-  content: "";
-}
-.loading-arc::after {
-  position: absolute;
-  margin: auto;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  left: 0;
-  width: 0;
-  height: 0;
-  border-radius: 50%;
-  border-top: initial;
-  border-left: initial;
-  border-right: initial;
-  animation: cw 1s infinite;
-  content: "";
-  background: #0b0b14;
-}
-
-.first-loader-wrapper h1 {
-  position: absolute;
-  height: 40px;
-  margin: auto;
-  top: 200px;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  text-transform: uppercase;
-  text-align: center;
-  letter-spacing: 0.1em;
-  font-size: 14px;
-  font-weight: lighter;
-  color: #000000;
-}
-.first-loader-wrapper h1 span {
-  display: none;
-}
-.first-loader-wrapper h1::after {
-  animation: txt 5s infinite;
-  content: "";
 }
 
 .border {
@@ -314,37 +385,6 @@ html:not(.dark) body {
   overflow-y: auto !important;
 }
 
-@keyframes rt {
-  100% {
-      transform: rotate(360deg);
-  }
-}
-@keyframes cw {
-  0% {
-      width: 0;
-      height: 0;
-  }
-  75% {
-      width: 40px;
-      height: 40px;
-  }
-  100% {
-      width: 0;
-      height: 0;
-  }
-}
-@keyframes txt {
-  0% {
-      content: "LOADING.";
-  }
-  50% {
-      content: "LOADING..";
-  }
-  100% {
-      content: "LOADING...";
-  }
-}
-
 /* 禁用的菜单项但允许内部交互 */
 .ant-dropdown-menu-submenu-disabled,
 .ant-dropdown-menu-item-disabled {
@@ -365,4 +405,56 @@ html:not(.dark) body {
 .ant-dropdown-menu-item-disabled .ant-checkbox-wrapper {
   pointer-events: auto !important;
   cursor: pointer !important;
+}
+
+@keyframes apm-edge-flow {
+  to {
+    stroke-dashoffset: -32px;
+  }
+}
+
+.apm-edge-flow-line {
+  animation: apm-edge-flow 1.5s linear infinite;
+  stroke-dasharray: 6 26;
+  will-change: stroke-dashoffset;
+}
+
+/* 流光底层柔光：CSS filter 直接作用在 SVG path 上，避免 SVG filter 区域随细线包围盒被裁切。 */
+.apm-edge-flow-glow {
+  filter: blur(1.2px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .apm-edge-flow-line {
+    animation: none;
+    stroke-dasharray: none;
+    stroke-opacity: 0;
+  }
+}
+
+/* 智能体设置：标签文字右对齐；问号紧跟文字，并留出不被控件盖住的 gutter */
+.skill-settings-form .ant-form-item-label {
+  overflow: visible;
+  padding-right: 24px;
+  text-align: right;
+}
+
+.skill-settings-form .ant-form-item-label > label {
+  position: relative;
+  display: inline-flex;
+  width: max-content;
+  max-width: 100%;
+}
+
+.skill-settings-form .ant-form-item-label > label::after {
+  display: none;
+  content: none;
+}
+
+.skill-settings-form .ant-form-item-tooltip {
+  position: absolute;
+  left: 100%;
+  top: 50%;
+  transform: translateY(-50%);
+  margin-inline-start: 4px;
 }

@@ -14,10 +14,13 @@ export interface ModelItem {
   classification_id: string;
   model_name: string;
   icn: string;
+  app_topo_layer?: 'system' | 'service' | 'host' | 'appService' | 'infrastructure' | 'none';
   organization?: number;
   group?: number | number[];
   is_visible?: boolean;
   order_id?: number;
+  /** 监控中心有对端对象（可联动到监控）；台账类模型为 false */
+  monitor_syncable?: boolean;
   [key: string]: any;
 }
 
@@ -56,7 +59,11 @@ export interface AssoTypeItem {
 export interface AssoFieldType {
   asst_id: string;
   src_model_id: string;
+  src_model_name?: string;
+  src_model_icn?: string;
   dst_model_id: string;
+  dst_model_name?: string;
+  dst_model_icn?: string;
   mapping: string;
   _id?: string;
   [key: string]: unknown;
@@ -91,6 +98,7 @@ export interface ModelIconItem {
 }
 export interface ColumnItem {
   title: string;
+  headerTitle?: React.ReactNode;
   dataIndex: string;
   key: string;
   render?: (_: unknown, record: any) => React.ReactElement;
@@ -133,8 +141,9 @@ export interface AssetDataFieldProps {
   propertyList: AttrFieldType[];
   userList: UserItem[];
   instDetail: InstDetail;
-  onsuccessEdit: () => void;
+  onsuccessEdit?: () => void;
   onSubscribe?: () => void;
+  readOnly?: boolean;
 }
 
 export interface InstDetail {
@@ -171,6 +180,7 @@ export interface TableColumnSpec {
   column_name: string;
   column_type: 'str' | 'number';
   order: number;
+  is_row_key?: boolean;
 }
 
 export type TableAttrOption = TableColumnSpec[];
@@ -219,8 +229,12 @@ export interface AssoInstItem {
 export interface AssoDetailItem {
   asst_id: string;
   src_model_id: string;
+  src_model_name?: string;
+  src_model_icn?: string;
   model_asst_id: string;
   dst_model_id: string;
+  dst_model_name?: string;
+  dst_model_icn?: string;
   inst_list: InstDetail[];
   [key: string]: unknown;
 }
@@ -230,14 +244,20 @@ export interface CrentialsAssoInstItem {
   label: string;
   children: React.ReactElement;
   inst_list: CrentialsAssoDetailItem[];
+  model_asst_id?: string;
+  inst_count?: number;
   [key: string]: unknown;
 }
 
 export interface CrentialsAssoDetailItem {
   credential_type: string;
   name?: string;
+  inst_uuid?: string;
   _id?: number | string | undefined;
   inst_asst_id?: number | string | undefined;
+  src_inst_uuid?: string;
+  dst_inst_uuid?: string;
+  model_asst_id?: string;
   [key: string]: unknown;
 }
 
@@ -253,15 +273,17 @@ export interface ListItem {
 }
 
 export interface RelationListInstItem {
-  id: string | number | undefined;
-  inst_asst_id: string | number | undefined;
+  id: string;
+  src_inst_uuid: string;
+  dst_inst_uuid: string;
+  model_asst_id: string;
 }
 
 export interface RelationInstanceConfig {
   model_id: string;
   list: RelationListInstItem[];
   title: string;
-  instId: string;
+  instUuid: string;
 }
 export interface RelationInstanceRef {
   showModal: (config: RelationInstanceConfig) => void;
@@ -276,6 +298,8 @@ export interface FieldConfig {
   model_id: string;
   list: Array<any>;
   source?: 'create' | 'copy' | 'edit' | 'batchEdit';
+  lockedAttrIds?: string[];
+  hideAssociate?: boolean;
 }
 
 export interface FieldModalRef {
@@ -287,6 +311,7 @@ export interface AttrGroup {
   id: number;
   model_id: string;
   group_name: string;
+  display_name?: string;
   order: number;
   is_collapsed: boolean;
   description: string;
@@ -346,6 +371,7 @@ export interface UniqueRulePayload {
 export interface AutoAssociationRuleMatchPair {
   src_field_id: string;
   dst_field_id: string;
+  dst_tag_key?: string;
 }
 
 export interface AutoAssociationRuleConfig {
@@ -410,6 +436,7 @@ export interface FullInfoAttrItem {
 export interface FullInfoGroupItem {
   id: number;
   group_name: string;
+  display_name?: string;
   order: number;
   is_collapsed: boolean;
   description: string;

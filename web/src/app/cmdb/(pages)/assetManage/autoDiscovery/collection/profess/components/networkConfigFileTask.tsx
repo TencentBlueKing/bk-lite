@@ -3,15 +3,14 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Form, Input, Spin, Tooltip } from 'antd';
 import { InfoCircleOutlined } from '@ant-design/icons';
-import { useLocale } from '@/context/locale';
 import { useUserInfoContext } from '@/context/userInfo';
+import { useTranslation } from '@/utils/i18n';
 import BaseTaskForm, { BaseTaskRef } from './baseTask';
 import CredentialPoolEditor from './credentialPoolEditor';
 import { useTaskForm, getCleanupFormValues, getCycleFormValues } from '../hooks/useTaskForm';
 import { TreeNode, ModelItem } from '@/app/cmdb/types/autoDiscovery';
 import {
   NETWORK_CONFIG_FILE_FORM_INITIAL_VALUES,
-  NETWORK_CONFIG_SUPPORTED_BRANDS,
   PASSWORD_PLACEHOLDER,
   validateNetworkConfigCommands,
 } from '@/app/cmdb/constants/professCollection';
@@ -23,6 +22,8 @@ import {
 } from '../hooks/formatTaskValues';
 import useAssetManageStore from '@/app/cmdb/store/useAssetManage';
 import { useCollectApi } from '@/app/cmdb/api';
+import { useCollectionFormLayout } from '../hooks/useCollectionFormLayout';
+import { resolveCredentialHelp } from './credentialHelp';
 
 interface NetworkConfigFileTaskProps {
   onClose: () => void;
@@ -32,7 +33,14 @@ interface NetworkConfigFileTaskProps {
   editId?: number | null;
 }
 
-const defaultBrandTip = `当前支持厂商：${NETWORK_CONFIG_SUPPORTED_BRANDS.join('、')}`;
+const DEFAULT_BRAND_LABELS = [
+  'Huawei',
+  'H3C / HP Comware',
+  'Cisco',
+  'Juniper',
+  'F5',
+  'Fortinet',
+];
 
 const NetworkConfigFileTask: React.FC<NetworkConfigFileTaskProps> = ({
   onClose,
@@ -41,12 +49,19 @@ const NetworkConfigFileTask: React.FC<NetworkConfigFileTaskProps> = ({
   modelItem,
   editId,
 }) => {
-  const localeContext = useLocale();
+  const { t } = useTranslation();
+  const collectionFormLayout = useCollectionFormLayout();
   const { selectedGroup } = useUserInfoContext();
   const baseRef = useRef<BaseTaskRef>(null as any);
   const copyTaskData = useAssetManageStore((state) => state.copyTaskData);
   const collectApi = useCollectApi();
-  const [brandTip, setBrandTip] = useState(defaultBrandTip);
+  const formatBrandTip = (labels: string[]) =>
+    t('Collection.networkConfigFileTask.supportedVendors', '当前支持厂商：{vendors}', {
+      vendors: labels.join(
+        t('Collection.networkConfigFileTask.vendorSeparator', '、')
+      ),
+    });
+  const [brandTip, setBrandTip] = useState(() => formatBrandTip(DEFAULT_BRAND_LABELS));
   const { model_id: modelId } = modelItem;
   const initialFormValues = useMemo(
     () => ({
@@ -96,15 +111,18 @@ const NetworkConfigFileTask: React.FC<NetworkConfigFileTaskProps> = ({
             if (password && password !== PASSWORD_PLACEHOLDER) {
               credential.password = password;
             }
-            if (enablePassword && enablePassword !== PASSWORD_PLACEHOLDER) {
-              credential.enable_password = enablePassword;
-            }
+            // 空串表示清空；编辑占位符交给后端保留原特权密码。
+            credential.enable_password = enablePassword ?? '';
             if (item.port !== undefined && item.port !== null && item.port !== '') {
               credential.port = item.port;
             }
+            credential.transport_protocol = String(item.transport_protocol || 'ssh').toLowerCase() === 'telnet'
+              ? 'telnet'
+              : 'ssh';
             return credential;
           }),
           params: {
+            ...baseData.params,
             config_name: values.configName?.trim(),
             commands: values.commands,
             need_enable: needEnable,
@@ -117,17 +135,20 @@ const NetworkConfigFileTask: React.FC<NetworkConfigFileTaskProps> = ({
     collectApi.getNetworkConfigBrands().then((data: any) => {
       const labels = (data?.items || []).map((item: any) => item.label).filter(Boolean);
       if (labels.length) {
-        setBrandTip(`当前支持厂商：${labels.join('、')}`);
+        setBrandTip(formatBrandTip(labels));
       }
     });
-  }, [collectApi]);
+  }, [collectApi, t]);
 
   const buildFormValues = (values: any, isCopy: boolean) => ({
     ...NETWORK_CONFIG_FILE_FORM_INITIAL_VALUES,
     credentialPool: normalizeCredentialPool(values.credential).map((item) => ({
       ...item,
+      transport_protocol: String(item.transport_protocol || 'ssh').toLowerCase() === 'telnet'
+        ? 'telnet'
+        : 'ssh',
       password: isCopy ? '' : PASSWORD_PLACEHOLDER,
-      enable_password: isCopy ? '' : PASSWORD_PLACEHOLDER,
+      enable_password: isCopy || !item.enable_password ? '' : PASSWORD_PLACEHOLDER,
     })),
     ...getCleanupFormValues(values),
     ...getCycleFormValues(values),
@@ -135,6 +156,7 @@ const NetworkConfigFileTask: React.FC<NetworkConfigFileTaskProps> = ({
     taskName: isCopy ? '' : values.name,
     organization: values.team || [],
     accessPointId: values.access_point?.[0]?.id,
+    ip_precheck: Boolean(values.params?.ip_precheck),
     configName: values.params?.config_name || '',
     commands: values.params?.commands || '',
   });
@@ -164,9 +186,8 @@ const NetworkConfigFileTask: React.FC<NetworkConfigFileTaskProps> = ({
   return (
     <Spin spinning={loading}>
       <Form
+        {...collectionFormLayout}
         form={form}
-        layout="horizontal"
-        labelCol={{ span: localeContext.locale === 'en' ? 6 : 5 }}
         onFinish={onFinish}
         initialValues={initialFormValues}
       >
@@ -176,12 +197,11 @@ const NetworkConfigFileTask: React.FC<NetworkConfigFileTaskProps> = ({
           modelItem={modelItem}
           onClose={onClose}
           submitLoading={submitLoading}
-          instPlaceholder="选择网络设备"
-          assetOptionLabel="选择网络设备"
+          instPlaceholder={t('Collection.networkConfigFileTask.chooseNetworkDevice', '选择网络设备')}
+          assetOptionLabel={t('Collection.networkConfigFileTask.chooseNetworkDevice', '选择网络设备')}
           timeoutProps={{
             min: 1,
-            defaultValue: 60,
-            addonAfter: '秒',
+            addonAfter: t('Collection.k8sTask.second', '秒'),
           }}
         >
           <Alert
@@ -191,28 +211,28 @@ const NetworkConfigFileTask: React.FC<NetworkConfigFileTaskProps> = ({
             message={(
               <span>
                 {brandTip}
-                <Tooltip title="缺少厂商或厂商不支持的实例不可选择">
-                  <InfoCircleOutlined className="ml-1 text-gray-400" />
+                <Tooltip title={t('Collection.networkConfigFileTask.unsupportedInstance', '缺少厂商或厂商不支持的实例不可选择')}>
+                  <InfoCircleOutlined className="ml-1 text-[var(--color-text-4)]" />
                 </Tooltip>
               </span>
             )}
           />
 
           <Form.Item
-            label="配置名称"
+            label={t('Collection.networkConfigFileTask.configName', '配置名称')}
             name="configName"
-            rules={[{ required: true, message: '请输入配置名称' }]}
+            rules={[{ required: true, message: t('Collection.networkConfigFileTask.configNameRequired', '请输入配置名称') }]}
           >
-            <Input autoComplete="off" placeholder="例如 running-config" />
+            <Input autoComplete="off" placeholder={t('Collection.networkConfigFileTask.configNamePlaceholder', '例如 running-config')} />
           </Form.Item>
 
           <Form.Item
-            label="采集命令"
+            label={t('Collection.networkConfigFileTask.commands', '采集命令')}
             name="commands"
             rules={[
               {
                 validator: async (_, value) => {
-                  const error = validateNetworkConfigCommands(value);
+                  const error = validateNetworkConfigCommands(value, t);
                   if (error) {
                     throw new Error(error);
                   }
@@ -223,12 +243,21 @@ const NetworkConfigFileTask: React.FC<NetworkConfigFileTaskProps> = ({
             <Input.TextArea
               autoComplete="off"
               rows={6}
-              placeholder={'每行一条命令，例如：\nshow running-config\nshow version'}
+              placeholder={t(
+                'Collection.networkConfigFileTask.commandsPlaceholder',
+                '每行一条命令，例如：\nshow running-config\nshow version'
+              )}
             />
           </Form.Item>
 
           <Form.Item name="credentialPool">
-            <CredentialPoolEditor credentialShape="network_config_file" editMode={Boolean(editId)} />
+            <CredentialPoolEditor
+              vaultCategory={modelItem.credential_category}
+              vaultTypeKeys={modelItem.credential_type_keys}
+              credentialShape="network_config_file"
+              credentialHelp={resolveCredentialHelp(modelItem, t)}
+              editMode={Boolean(editId)}
+            />
           </Form.Item>
         </BaseTaskForm>
       </Form>

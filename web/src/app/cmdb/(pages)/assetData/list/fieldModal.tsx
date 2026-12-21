@@ -15,22 +15,26 @@ import {
   Col,
   Row,
   Checkbox,
-  Tooltip,
 } from 'antd';
-import { QuestionCircleOutlined } from '@ant-design/icons';
+import AttrFieldHint from '@/app/cmdb/components/attrFieldHint';
 import OperateModal from '@/components/operate-modal';
 import { useTranslation } from '@/utils/i18n';
 import { useUserInfoContext } from '@/context/userInfo';
 import { AttrFieldType, UserItem, FullInfoGroupItem, FullInfoAttrItem, FieldConfig } from '@/app/cmdb/types/assetManage';
 import { deepClone, getStringValidationRule, getNumberRangeRule, normalizeTimeValueForForm, normalizeTimeValueForSubmit, getFieldItem } from '@/app/cmdb/utils/common';
+import { isCloudRegionAttr, toCloudSelectValue } from '@/app/cmdb/utils/cloudRegion';
 import { getEnumDefaultValueForForm } from '@/app/cmdb/utils/enumDefaultValue';
 import { useInstanceApi } from '@/app/cmdb/api';
 import styles from './filterBar.module.scss';
 import useAssetDataStore from '@/app/cmdb/store/useAssetDataStore';
 
 interface FieldModalProps {
-  onSuccess: (instId?: string) => void;
+  onSuccess: (instUuid?: string, associate?: boolean) => void;
   userList: UserItem[];
+  createHandler?: (payload: {
+    model_id: string;
+    instance_info: Record<string, unknown>;
+  }) => Promise<any>;
 }
 
 export interface FieldModalRef {
@@ -38,7 +42,7 @@ export interface FieldModalRef {
 }
 
 const FieldMoadal = forwardRef<FieldModalRef, FieldModalProps>(
-  ({ onSuccess, userList }, ref) => {
+  ({ onSuccess, userList, createHandler }, ref) => {
     const { selectedGroup } = useUserInfoContext();
     const [groupVisible, setGroupVisible] = useState<boolean>(false);
     const [confirmLoading, setConfirmLoading] = useState<boolean>(false);
@@ -49,6 +53,8 @@ const FieldMoadal = forwardRef<FieldModalRef, FieldModalProps>(
     const [instanceData, setInstanceData] = useState<any>({});
     const [selectedRows, setSelectedRows] = useState<any[]>([]);
     const [modelId, setModelId] = useState<string>('');
+    const [lockedAttrIds, setLockedAttrIds] = useState<string[]>([]);
+    const [hideAssociate, setHideAssociate] = useState<boolean>(false);
     const [enabledFields, setEnabledFields] = useState<Record<string, boolean>>(
       {}
     );
@@ -92,7 +98,7 @@ const FieldMoadal = forwardRef<FieldModalRef, FieldModalProps>(
     useEffect(() => {
       if (modelId === 'host') {
         const cloudName = proxyOptions.find(
-          (opt: any) => opt.proxy_id === +cloudValue,
+          (opt: any) => Number(opt.proxy_id) === Number(cloudValue),
         )?.proxy_name;
         if (ipValue && cloudName) {
           form.setFieldsValue({
@@ -112,6 +118,8 @@ const FieldMoadal = forwardRef<FieldModalRef, FieldModalProps>(
         formInfo,
         model_id,
         list,
+        lockedAttrIds: nextLockedAttrIds,
+        hideAssociate: nextHideAssociate,
       }) => {
         setGroupVisible(true);
         setSubTitle(subTitle);
@@ -120,6 +128,8 @@ const FieldMoadal = forwardRef<FieldModalRef, FieldModalProps>(
         setModelId(model_id);
         setFormItems(attrList);
         setSelectedRows(list);
+        setLockedAttrIds(nextLockedAttrIds || []);
+        setHideAssociate(Boolean(nextHideAssociate));
         const forms = deepClone(formInfo);
 
         const allAttrs = attrList.flatMap((group) => group.attrs || []);
@@ -134,6 +144,11 @@ const FieldMoadal = forwardRef<FieldModalRef, FieldModalProps>(
             forms[key] = forms[key]
               .map((item: any) => Number(item))
               .filter((num: number) => !isNaN(num));
+          } else if (isCloudRegionAttr(target?.attr_id) && forms[key] != null && forms[key] !== '') {
+            const parsed = toCloudSelectValue(forms[key]);
+            if (parsed !== undefined) {
+              forms[key] = parsed;
+            }
           }
         }
 
@@ -174,28 +189,32 @@ const FieldMoadal = forwardRef<FieldModalRef, FieldModalProps>(
     };
 
     const renderFormLabel = (item: FullInfoAttrItem) => {
-      const labelContent = (
+      const hint = (
+        <AttrFieldHint
+          name={item.attr_name}
+          attrType={item.attr_type}
+          userPrompt={item.user_prompt}
+          showType
+          t={t}
+        />
+      );
+      const showCheckbox = type === 'batchEdit' && item.editable && !item.is_only;
+      return (
         <div className="flex items-center">
-          {type === 'batchEdit' && item.editable && !item.is_only ? (
+          {showCheckbox ? (
             <Checkbox
               checked={enabledFields[item.attr_id]}
               onChange={(e) =>
                 handleFieldToggle(item.attr_id, e.target.checked)
               }
             >
-              <span>{item.attr_name}</span>
+              {hint}
             </Checkbox>
           ) : (
-            <span className="ml-1">{item.attr_name}</span>
-          )}
-          {item.user_prompt && (
-            <Tooltip title={item.user_prompt}>
-              <QuestionCircleOutlined className="ml-1 text-gray-400 cursor-help" />
-            </Tooltip>
+            <span className="ml-1">{hint}</span>
           )}
         </div>
       );
-      return labelContent;
     };
 
     const getFieldRules = (item: FullInfoAttrItem) => {
@@ -220,10 +239,12 @@ const FieldMoadal = forwardRef<FieldModalRef, FieldModalProps>(
     };
 
     const renderFormField = (item: FullInfoAttrItem) => {
+      const locked = lockedAttrIds.includes(item.attr_id);
       const fieldDisabled =
-        type === 'batchEdit'
+        locked ||
+        (type === 'batchEdit'
           ? !enabledFields[item.attr_id]
-          : !item.editable && type !== 'add';
+          : !item.editable && type !== 'add');
 
       const hostDisabled = modelId === 'host' && item.attr_id === 'inst_name';
 
@@ -240,7 +261,7 @@ const FieldMoadal = forwardRef<FieldModalRef, FieldModalProps>(
             {proxyOptions.map((opt) => (
               <Select.Option
                 key={String(opt.proxy_id)}
-                value={String(opt.proxy_id)}
+                value={Number(opt.proxy_id)}
               >
                 {opt.proxy_name}
               </Select.Option>
@@ -337,19 +358,26 @@ const FieldMoadal = forwardRef<FieldModalRef, FieldModalProps>(
         );
         let result: any;
         if (type === 'add') {
-          result = await instanceApi.createInstance({
-            model_id: modelId,
-            instance_info: formData,
-          });
+          if (createHandler) {
+            result = await createHandler({
+              model_id: modelId,
+              instance_info: formData,
+            });
+          } else {
+            result = await instanceApi.createInstance({
+              model_id: modelId,
+              instance_info: formData,
+            });
+          }
         } else {
           result = await instanceApi.batchUpdateInstances({
-            inst_ids: type === 'edit' ? [instanceData._id] : selectedRows,
+            inst_uuids: type === 'edit' ? [instanceData.inst_uuid] : selectedRows.map((id: any) => String(id)),
             update_data: formData,
           });
         }
-        const instId = result?._id;
+        const instUuid = result?.inst_uuid;
         message.success(msg);
-        onSuccess(confirmType ? instId : '');
+        onSuccess(type === 'add' ? instUuid : confirmType ? instUuid : '', Boolean(confirmType));
         handleCancel();
       } catch (error) {
         console.log(error);
@@ -371,18 +399,16 @@ const FieldMoadal = forwardRef<FieldModalRef, FieldModalProps>(
           width={730}
           onCancel={handleCancel}
           footer={
-            <div>
+            <div className="flex justify-end gap-2">
               <Button
-                className="mr-[10px]"
                 type="primary"
                 loading={confirmLoading}
                 onClick={() => handleSubmit()}
               >
                 {t('common.confirm')}
               </Button>
-              {type === 'add' && (
+              {type === 'add' && !hideAssociate && (
                 <Button
-                  className="mr-[10px]"
                   loading={confirmLoading}
                   onClick={() => handleSubmit('associate')}
                 >
@@ -432,7 +458,7 @@ const FieldMoadal = forwardRef<FieldModalRef, FieldModalProps>(
 
               return (
                 <div key={group.id}>
-                  <div className={styles.groupOther}>{group.group_name}</div>
+                  <div className={styles.groupOther}>{group.display_name || group.group_name}</div>
                   <Row gutter={24}>
                     {otherAttrs.map((item) => (
                       <Col span={item.attr_type === 'table' ? 24 : 12} key={item.attr_id}>

@@ -5,6 +5,7 @@ import { Empty, Spin, Tag } from 'antd';
 import { useTranslation } from '@/utils/i18n';
 import type { DirItem } from '@/app/ops-analysis/types';
 import { resolveCanvasDescription } from '@/app/ops-analysis/utils/canvasDescription';
+import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
 
 interface StatItem {
   label: string;
@@ -19,6 +20,11 @@ interface BasicCanvasPageProps {
   stats?: StatItem[];
   children?: React.ReactNode;
   extra?: React.ReactNode;
+  /**
+   * 内层容器的额外 className —— 例如网络拓扑需要 ``p-0`` 去掉
+   * 默认 padding，让画布占满全屏。
+   */
+  contentClassName?: string;
 }
 
 const BasicCanvasPage: React.FC<BasicCanvasPageProps> = ({
@@ -29,6 +35,7 @@ const BasicCanvasPage: React.FC<BasicCanvasPageProps> = ({
   stats = [],
   children,
   extra,
+  contentClassName,
 }) => {
   const { t } = useTranslation();
 
@@ -56,9 +63,11 @@ const BasicCanvasPage: React.FC<BasicCanvasPageProps> = ({
               )}
             </div>
             {resolvedDescription && (
-              <p className="mt-1 mb-0 text-sm text-[var(--color-text-2)]">
-                {resolvedDescription}
-              </p>
+              <EllipsisWithTooltip
+                className="mt-1 block w-full min-w-0 truncate text-sm text-(--color-text-2)"
+                text={resolvedDescription}
+                tooltipMaxWidth={480}
+              />
             )}
           </div>
           {extra && <div className="flex shrink-0 items-center gap-2">{extra}</div>}
@@ -82,7 +91,7 @@ const BasicCanvasPage: React.FC<BasicCanvasPageProps> = ({
         )}
       </div>
       <Spin spinning={loading} wrapperClassName="h-full">
-        <div className="h-full flex-1 overflow-auto p-6">{children}</div>
+        <div className={contentClassName ? `h-full flex-1 overflow-auto ${contentClassName}` : 'h-full flex-1 overflow-auto p-6'}>{children}</div>
       </Spin>
     </div>
   );

@@ -9,7 +9,6 @@ import pydantic.root_model  # noqa: F401
 
 from apps.cmdb.collection.collect_plugin.k8s import CollectK8sMetrics
 from apps.cmdb.collection.constants import (
-    K8S_DEPLOYMENT_ANNOTATIONS,
     K8S_NODE_INFO,
     K8S_NODE_ROLE,
     K8S_NODE_STATUS_CAPACITY,
@@ -63,6 +62,7 @@ def test_format_namespace_metrics(monkeypatch):
     assert first["self_cluster"] == CLUSTER
     assert first["assos"][0]["model_id"] == "k8s_cluster"
     assert first["assos"][0]["inst_name"] == CLUSTER
+    assert first["tag"] == []
 
 
 # --------------------------------------------------------------------------
@@ -84,8 +84,8 @@ def test_format_node_metrics_full(monkeypatch):
         {"index_key": K8S_NODE_ROLE, "node": "node-1", "role": "master"},
         {"index_key": K8S_NODE_ROLE, "node": "node-1", "role": "worker"},
         {"index_key": K8S_NODE_STATUS_CAPACITY, "node": "node-1", "resource": "cpu", "index_value": "8"},
-        {"index_key": K8S_NODE_STATUS_CAPACITY, "node": "node-1", "resource": "memory", "index_value": str(16 * 1024 ** 3)},
-        {"index_key": K8S_NODE_STATUS_CAPACITY, "node": "node-1", "resource": "ephemeral_storage", "index_value": str(100 * 1024 ** 3)},
+        {"index_key": K8S_NODE_STATUS_CAPACITY, "node": "node-1", "resource": "memory", "index_value": str(16 * 1024**3)},
+        {"index_key": K8S_NODE_STATUS_CAPACITY, "node": "node-1", "resource": "ephemeral_storage", "index_value": str(100 * 1024**3)},
     ]
     r.format_node_metrics()
     out = r.result["k8s_node"]
@@ -133,9 +133,15 @@ def test_format_pod_metrics_with_node_and_workload_assos(monkeypatch):
             "created_by_kind": "ReplicaSet",
             "created_by_name": "web-rs-abc",
         },
-        {"index_key": K8S_POD_CONTAINER_RESOURCE_LIMITS, "pod": "web-rs-abc-x1", "resource": "cpu", "index_value": "2"},
-        {"index_key": K8S_POD_CONTAINER_RESOURCE_LIMITS, "pod": "web-rs-abc-x1", "resource": "memory", "index_value": str(2 * 1024 ** 3)},
-        {"index_key": K8S_POD_CONTAINER_RESOURCE_REQUESTS, "pod": "web-rs-abc-x1", "resource": "cpu", "index_value": "1"},
+        {"index_key": K8S_POD_CONTAINER_RESOURCE_LIMITS, "pod": "web-rs-abc-x1", "namespace": "default", "resource": "cpu", "index_value": "2"},
+        {
+            "index_key": K8S_POD_CONTAINER_RESOURCE_LIMITS,
+            "pod": "web-rs-abc-x1",
+            "namespace": "default",
+            "resource": "memory",
+            "index_value": str(2 * 1024**3),
+        },
+        {"index_key": K8S_POD_CONTAINER_RESOURCE_REQUESTS, "pod": "web-rs-abc-x1", "namespace": "default", "resource": "cpu", "index_value": "1"},
     ]
     r.format_pod_metrics()
     out = r.result["k8s_pod"]
@@ -171,6 +177,7 @@ def test_format_pod_metrics_replicaset_without_workload_falls_back_to_namespace(
     asso_models = {a["model_asst_id"] for a in pod["assos"]}
     assert POD_NODE_RELATION not in asso_models
     from apps.cmdb.collection.constants import POD_NAMESPACE_RELATION
+
     assert POD_NAMESPACE_RELATION in asso_models
 
 
@@ -198,7 +205,7 @@ def test_format_pod_metrics_direct_workload_kind(monkeypatch):
 # format_workload_metrics
 # --------------------------------------------------------------------------
 def test_format_workload_metrics_deployment_with_replicas(monkeypatch):
-    r = _runner(monkeypatch, replicas_map={"deployment": {"web-deploy": "3"}})
+    r = _runner(monkeypatch, replicas_map={"deployment": {("default", "web-deploy"): "3"}})
     r.collection_metrics_dict["workload"] = [
         {
             "index_key": "prometheus_kube_deployment_created",
@@ -264,11 +271,72 @@ def test_format_workload_metrics_replicaset_without_owner(monkeypatch):
 # --------------------------------------------------------------------------
 # format_annotation_metrics
 # --------------------------------------------------------------------------
+def test_namespace_labels_overwrite_tag_and_keep_colons(monkeypatch):
+    r = _runner(monkeypatch)
+    r.collection_metrics_dict["namespace"] = [
+        {"namespace": "default", "label_env": "prod", "label_owner": "acme:net"},
+        {"namespace": "empty"},
+    ]
+    r.format_namespace_metrics()
+    tagged = next(item for item in r.result["k8s_namespace"] if item["name"] == "default")
+    cleared = next(item for item in r.result["k8s_namespace"] if item["name"] == "empty")
+    assert tagged["tag"] == ["env:prod", "owner:acme%3Anet"]
+    assert cleared["tag"] == []
+
+
+def test_workload_labels_overwrite_tag_only_when_labels_metric_exists(monkeypatch):
+    from apps.cmdb.collection.constants import K8S_DEPLOYMENT_LABELS
+
+    r = _runner(monkeypatch, replicas_map={})
+    r.collection_metrics_dict["workload"] = [
+        {
+            "index_key": "prometheus_kube_deployment_created",
+            "deployment": "web",
+            "namespace": "default",
+            "instance_id": "vm-1",
+        },
+        {
+            "index_key": "prometheus_kube_deployment_created",
+            "deployment": "bare",
+            "namespace": "default",
+            "instance_id": "vm-1",
+        },
+        {
+            "index_key": K8S_DEPLOYMENT_LABELS,
+            "deployment": "web",
+            "namespace": "default",
+            "label_app": "shop",
+            "label_tier": "",
+        },
+    ]
+    r.format_workload_metrics()
+    by_name = {item["name"]: item for item in r.result["k8s_workload"]}
+    assert by_name["web"]["tag"] == ["app:shop", "tier:"]
+    assert "tag" not in by_name["bare"]
+
+
+def test_pod_and_node_labels_overwrite_tag(monkeypatch):
+    from apps.cmdb.collection.constants import K8S_NODE_LABELS, K8S_POD_LABELS
+
+    r = _runner(monkeypatch)
+    r.collection_metrics_dict["pod"] = [
+        {"index_key": K8S_POD_INFO, "pod": "api-0", "namespace": "default", "node": "node-1"},
+        {"index_key": K8S_POD_LABELS, "pod": "api-0", "namespace": "default", "label_app": "api"},
+    ]
+    r.collection_metrics_dict["node"] = [
+        {"index_key": K8S_NODE_INFO, "node": "node-1", "internal_ip": "10.0.0.5"},
+        {"index_key": K8S_NODE_LABELS, "node": "node-1"},
+    ]
+    r.format_pod_metrics()
+    r.format_node_metrics()
+    assert r.result["k8s_pod"][0]["tag"] == ["app:api"]
+    assert r.result["k8s_node"][0]["tag"] == []
+
+
 def test_format_annotation_metrics_extracts_labels():
     import json
-    annotation = {
-        "spec": {"template": {"metadata": {"labels": {"app": "web", "tier": "frontend"}}}}
-    }
+
+    annotation = {"spec": {"template": {"metadata": {"labels": {"app": "web", "tier": "frontend"}}}}}
     metrics = {"annotation_kubectl_kubernetes_io_last_applied_configuration": json.dumps(annotation)}
     labels = CollectK8sMetrics.format_annotation_metrics(metrics)
     assert "app=web" in labels
@@ -286,6 +354,7 @@ def test_format_annotation_metrics_invalid_json():
 
 def test_format_annotation_metrics_no_labels_in_spec():
     import json
+
     annotation = {"spec": {"template": {"metadata": {}}}}
     metrics = {"annotation_kubectl_kubernetes_io_last_applied_configuration": json.dumps(annotation)}
     assert CollectK8sMetrics.format_annotation_metrics(metrics) == ""
@@ -318,7 +387,7 @@ def test_query_data_parses_vm_response(monkeypatch):
     vm_resp = {"data": {"result": [{"metric": {"__name__": "x"}, "value": [1, "2"]}]}}
     monkeypatch.setattr(
         "apps.cmdb.collection.query_vm.Collection.query",
-        lambda self, sql, timeout=60: vm_resp,
+        lambda self, sql, **kw: {"data": {"result": []}} if "snapshot_timestamp" in sql else vm_resp,
     )
     out = r.query_data()
     assert out == vm_resp["data"]
@@ -330,6 +399,7 @@ def test_query_data_parses_vm_response(monkeypatch):
 # --------------------------------------------------------------------------
 def test_format_data_routes_metrics_into_buckets(monkeypatch):
     import time
+
     now_ts = int(time.time())
     r = _runner(monkeypatch)
     # 桩掉子格式化方法以隔离路由逻辑

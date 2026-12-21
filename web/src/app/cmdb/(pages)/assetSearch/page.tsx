@@ -2,8 +2,11 @@
 import React, { useEffect, useState, useRef, useMemo } from 'react';
 import assetSearchStyle from './index.module.scss';
 import { useTranslation } from '@/utils/i18n';
-import { SearchOutlined } from '@ant-design/icons';
-import { ArrowRightOutlined } from '@ant-design/icons';
+import {
+  ArrowLeftOutlined,
+  ArrowRightOutlined,
+  SearchOutlined,
+} from '@ant-design/icons';
 import { AttrFieldType, UserItem } from '@/app/cmdb/types/assetManage';
 import {
   AssetListItem,
@@ -14,27 +17,29 @@ import {
   InstDetailItem,
 } from '@/app/cmdb/types/assetSearch';
 import {
-  Spin,
+  Alert,
+  Skeleton,
   Input,
   Tabs,
   Button,
-  Empty,
   Pagination,
   Checkbox,
   message,
 } from 'antd';
+import CompactEmptyState from '@/components/compact-empty-state';
 import useApiClient from '@/utils/request';
-import { useCommon } from '@/app/cmdb/context/common';
-import { deepClone, getFieldItem, getIconUrl } from '@/app/cmdb/utils/common';
+import { useCommon, useCmdbUserList } from '@/app/cmdb/context/common';
+import { deepClone, getFieldItem } from '@/app/cmdb/utils/common';
 import {
   useChangeRecordApi,
   useClassificationApi,
   useModelApi,
   useInstanceApi,
 } from '@/app/cmdb/api';
-import TagCapsuleGroup from '@/app/cmdb/components/tag-capsule-group';
+import TagCapsuleGroup from '@/components/tag-capsule-group';
 import { normalizeTagValues } from '@/app/cmdb/utils/tag';
-import { useRouter } from 'next/navigation';
+import { resolveCmdbInstUuid } from '@/app/cmdb/utils/instUuid';
+import { applySameOriginNavigation, useScreenAwareRouter } from '@/console-layout';
 import { useUserInfoContext } from '@/context/userInfo';
 import dayjs from 'dayjs';
 import AssetSearchLanding, {
@@ -44,6 +49,7 @@ import AssetSearchLanding, {
   RecentChangeItem,
 } from './landing';
 import { useFollowedAssets } from '@/app/cmdb/hooks/useFollowedAssets';
+import { resolveVisibleFollowedAssets } from '@/app/cmdb/utils/followedAssets';
 import { getChangeOperationTone } from '@/app/cmdb/utils/assetSearchDisplay';
 import {
   buildCategoryEntries,
@@ -67,29 +73,64 @@ interface ChangeRecordListResponse {
   count: number;
 }
 
-interface FollowedAssetDetailResponse {
-  model_id?: string;
+interface FollowedAssetDetailResponse extends AssetListItem {
+  inst_uuid: string;
   model_name?: string;
   inst_name?: string;
   ip_addr?: string;
   classification_id?: string;
   icn?: string;
   organization_display?: string;
-  organization?: string[];
 }
+
+const AssetSearchResultSkeleton = () => (
+  <div className="flex h-full min-h-0 flex-col" aria-busy="true" aria-label="loading">
+    <div className="flex h-11 shrink-0 items-center gap-6 border-b border-[var(--color-border-1)] px-3">
+      <Skeleton.Input active size="small" className="!h-4 !w-28 !min-w-0" />
+      <Skeleton.Input active size="small" className="!h-4 !w-20 !min-w-0" />
+    </div>
+    <div className="grid min-h-0 flex-1 grid-cols-[minmax(280px,0.9fr)_minmax(420px,1.5fr)] overflow-hidden">
+      <div className="min-h-0 border-r border-[var(--color-border-1)] p-3">
+        {Array.from({ length: 6 }, (_, index) => (
+          <div key={index} className="border-b border-[var(--color-border-1)] px-2 py-3">
+            <Skeleton.Input active size="small" className="!h-4 !w-36 !min-w-0" />
+            <div className="mt-2 flex gap-3">
+              <Skeleton.Input active size="small" className="!h-3 !w-24 !min-w-0" />
+              <Skeleton.Input active size="small" className="!h-3 !w-32 !min-w-0" />
+            </div>
+          </div>
+        ))}
+      </div>
+      <div className="min-h-0 p-4">
+        <div className="flex items-center justify-between border-b border-[var(--color-border-1)] pb-3">
+          <Skeleton.Input active size="small" className="!h-5 !w-44 !min-w-0" />
+          <Skeleton.Button active size="small" className="!h-7 !w-16" />
+        </div>
+        <div className="grid grid-cols-2 gap-x-8 gap-y-5 pt-5">
+          {Array.from({ length: 10 }, (_, index) => (
+            <div key={index} className="flex items-center gap-3">
+              <Skeleton.Input active size="small" className="!h-3 !w-20 !min-w-0" />
+              <Skeleton.Input active size="small" className="!h-3 !w-32 !min-w-0" />
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  </div>
+);
 
 const AssetSearch = () => {
   const { t } = useTranslation();
   const { isLoading } = useApiClient();
-  const router = useRouter();
+  const router = useScreenAwareRouter();
   const commonContext = useCommon();
   const { username } = useUserInfoContext();
 
   const { getModelAttrList } = useModelApi();
   const {
+    searchInstances,
     fulltextSearchStats,
     fulltextSearchByModel,
-    getInstanceDetail,
     getModelInstanceCount,
   } = useInstanceApi();
   const { getClassificationList } = useClassificationApi();
@@ -102,8 +143,7 @@ const AssetSearch = () => {
     unfollowAsset,
   } = useFollowedAssets();
 
-  const users = useRef(commonContext?.userList || []);
-  const userList: UserItem[] = users.current;
+  const userList: UserItem[] = useCmdbUserList();
   const modelList = commonContext?.modelList || [];
   const [propertyList, setPropertyList] = useState<AttrFieldType[]>([]);
   const [searchText, setSearchText] = useState<string>('');
@@ -129,6 +169,7 @@ const AssetSearch = () => {
   const [recentChanges, setRecentChanges] = useState<RecentChangeItem[]>([]);
   const [recentChangeFilter, setRecentChangeFilter] = useState<RecentChangeFilter>('all');
   const [followedAssets, setFollowedAssets] = useState<FollowedAssetViewItem[]>([]);
+  const [searchError, setSearchError] = useState(false);
   const [categoryEntries, setCategoryEntries] = useState<CategoryEntryItem[]>([]);
   const recentChangesFetchingRef = useRef(false);
   const followedAssetsLoadedRef = useRef(false);
@@ -283,35 +324,38 @@ const AssetSearch = () => {
   const loadFollowedAssets = async (sourceItems = followedItems) => {
     setFollowedLoading(true);
     try {
-      const visibleItems = sourceItems.slice(0, FOLLOWED_ASSET_LIMIT);
-      const settled = await Promise.allSettled(
-        visibleItems.map(async (item) => {
-          const detail = await getInstanceDetail(String(item.inst_id)) as FollowedAssetDetailResponse;
-          if (!detail || typeof detail !== 'object') {
-            throw new Error('Invalid followed asset detail');
-          }
-          const model =
-            modelList.find((modelItem) => modelItem.model_id === item.model_id) ||
-            modelList.find((modelItem) => modelItem.model_id === detail.model_id);
+      const resolvedAssets = await resolveVisibleFollowedAssets<FollowedAssetDetailResponse>(
+        sourceItems,
+        async (modelId, instanceUuids) => {
+          const response = await searchInstances({
+            model_id: modelId,
+            query_list: [{ field: 'inst_uuid', type: 'str[]', value: instanceUuids }],
+            page: 1,
+            page_size: instanceUuids.length,
+          }) as { insts?: FollowedAssetDetailResponse[] };
+          return response.insts || [];
+        },
+        FOLLOWED_ASSET_LIMIT
+      );
+      const modelById = new Map(
+        modelList.map((modelItem) => [modelItem.model_id, modelItem])
+      );
+      setFollowedAssets(
+        resolvedAssets.map(({ item, detail }) => {
+          const model = modelById.get(item.model_id) || modelById.get(detail.model_id);
           const modelId = item.model_id;
           return {
-            key: `${modelId}-${item.inst_id}`,
-            inst_id: item.inst_id,
+            key: `${modelId}-${item.inst_uuid}`,
+            inst_uuid: item.inst_uuid,
             model_id: modelId,
             model_name: model?.model_name || detail.model_name || modelId,
-            inst_name: detail.inst_name || detail.ip_addr || String(item.inst_id),
+            inst_name: detail.inst_name || detail.ip_addr || String(item.inst_uuid),
             classification_id: model?.classification_id || detail.classification_id || '',
             icn: model?.icn || detail.icn || '',
             organization: detail.organization_display || (Array.isArray(detail.organization) ? detail.organization.join(' / ') : ''),
-            icon: getIconUrl({ icn: model?.icn || detail.icn || '', model_id: modelId }),
             followed: true,
           } as FollowedAssetViewItem;
         })
-      );
-      setFollowedAssets(
-        settled
-          .filter((result): result is PromiseFulfilledResult<FollowedAssetViewItem> => result.status === 'fulfilled')
-          .map((result) => result.value)
       );
     } catch {
       setFollowedAssets([]);
@@ -331,27 +375,45 @@ const AssetSearch = () => {
         modelList,
         instanceCount: instCount,
         limit: 6,
-      }).map((entry) => ({
-        ...entry,
-        icon: entry.target_model_id
-          ? getIconUrl({ icn: entry.target_icn || '', model_id: entry.target_model_id })
-          : '',
-      }));
+      });
       setCategoryEntries(entries);
     } catch {
       setCategoryEntries([]);
     }
   };
 
+  const resetToLanding = () => {
+    setSearchText('');
+    setShowSearch(true);
+    setModelStats([]);
+    setCurrentModelData([]);
+    setItems([]);
+    setPropertyList([]);
+    setActiveTab('');
+    setActiveInstItem(-1);
+    setCurrentPage(1);
+    setTotalCount(0);
+    setPageLoading(false);
+    setSearchError(false);
+  };
+
   const handleTextChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    setSearchText(e.target.value);
+    const nextSearchText = e.target.value;
+    setSearchText(nextSearchText);
+    if (!nextSearchText) {
+      resetToLanding();
+    }
   };
 
   const handleSearch = async (keyword?: string) => {
     const nextSearchText = typeof keyword === 'string' ? keyword : searchText;
+    if (!nextSearchText) {
+      resetToLanding();
+      return;
+    }
     setSearchText(nextSearchText);
-    setShowSearch(!nextSearchText);
-    if (!nextSearchText) return;
+    setShowSearch(false);
+    setSearchError(false);
 
     const histories = deepClone(historyList);
     if (
@@ -389,7 +451,13 @@ const AssetSearch = () => {
       setActiveTab(firstModelId);
       setCurrentPage(1);
 
-      await loadModelData(firstModelId, 1, pageSize, nextSearchText);
+      await loadModelData(
+        firstModelId,
+        1,
+        pageSize,
+        nextSearchText,
+        stats.model_stats
+      );
     } catch (error) {
       console.error('Search failed:', error);
       setModelStats([]);
@@ -401,6 +469,7 @@ const AssetSearch = () => {
       setTotalCount(0);
       setCurrentPage(1);
       setPageLoading(false);
+      setSearchError(true);
     }
   };
 
@@ -408,9 +477,11 @@ const AssetSearch = () => {
     modelId: string,
     page: number,
     size: number,
-    keyword = searchText
+    keyword = searchText,
+    statsList: ModelStat[] = modelStats
   ) => {
     setPageLoading(true);
+    setSearchError(false);
     try {
       const result: SearchByModelResponse = await fulltextSearchByModel({
         search: keyword,
@@ -418,10 +489,14 @@ const AssetSearch = () => {
         page: page,
         page_size: size,
         case_sensitive: caseSensitive,
+        include_count: false,
       });
 
       setCurrentModelData(result.data || []);
-      setTotalCount(result.total);
+      const statsCount = statsList.find((item) => item.model_id === modelId)?.count;
+      setTotalCount(
+        typeof result.total === 'number' ? result.total : statsCount || 0
+      );
 
       const attrList = await getModelAttrList(modelId);
       setPropertyList(attrList);
@@ -432,6 +507,7 @@ const AssetSearch = () => {
       setCurrentModelData([]);
       setTotalCount(0);
       setActiveInstItem(-1);
+      setSearchError(true);
     } finally {
       setPageLoading(false);
     }
@@ -450,7 +526,8 @@ const AssetSearch = () => {
             key: key,
             label: properties.find((item) => item.attr_id === key)?.attr_name,
             children: value,
-            id: desc._id,
+            id: resolveCmdbInstUuid(desc.inst_uuid) || '',
+            inst_uuid: resolveCmdbInstUuid(desc.inst_uuid) || undefined,
           };
         })
         .filter((desc) => !!desc.label);
@@ -475,18 +552,11 @@ const AssetSearch = () => {
         label: `${modelName}(${totalCount})`,
         children: (
           <div className={assetSearchStyle.searchResult}>
-            <div
-              className={assetSearchStyle.list}
-              style={{
-                display: 'flex',
-                flexDirection: 'column',
-                maxHeight: 'calc(100vh - 184px)',
-                minHeight: 'calc(100vh - 184px)',
-              }}
-            >
+            <div className={assetSearchStyle.list}>
               <div style={{ flex: 1, overflow: 'auto' }}>
                 {descItems.map((target: InstDetailItem[], index: number) => (
-                  <div
+                  <button
+                    type="button"
                     key={index}
                     className={`${assetSearchStyle.listItem} ${
                       index === activeInstItem ? assetSearchStyle.active : ''
@@ -536,7 +606,7 @@ const AssetSearch = () => {
                           ) : null;
                       })}
                     </ul>
-                  </div>
+                  </button>
                 ))}
               </div>
               {totalCount > 0 && (
@@ -664,13 +734,21 @@ const AssetSearch = () => {
         key: key,
         label: propertyList.find((item) => item.attr_id === key)?.attr_name,
         children: value,
-        id: currentInst._id,
+        id: resolveCmdbInstUuid(currentInst.inst_uuid) || '',
+        inst_uuid: resolveCmdbInstUuid(currentInst.inst_uuid) || undefined,
       }))
       .filter((desc) => !!desc.label);
   }, [activeInstItem, currentModelData, propertyList]);
 
   const linkToDetail = () => {
     if (currentInstDetail.length === 0) return;
+    const instUuid = resolveCmdbInstUuid(
+      currentInstDetail[0]?.inst_uuid || currentInstDetail[0]?.id
+    );
+    if (!instUuid) {
+      message.warning('实例缺少合法 inst_uuid，请先完成 UUID 存量清洗');
+      return;
+    }
     const params: any = {
       icn: '',
       model_name:
@@ -678,14 +756,17 @@ const AssetSearch = () => {
         '--',
       model_id: activeTab,
       classification_id: '',
-      inst_id: currentInstDetail[0]?.id || '',
+      inst_uuid: instUuid,
       inst_name: currentInstDetail.find(
         (title: InstDetailItem) => title.key === 'inst_name'
       )?.children,
     };
     const queryString = new URLSearchParams(params).toString();
     const url = `/cmdb/assetData/detail/baseInfo?${queryString}`;
-    window.open(url, '_blank', 'noopener,noreferrer');
+    applySameOriginNavigation(url, {
+      currentSearch: window.location.search,
+      preferNewTab: true,
+    });
   };
 
   const onTabChange = async (key: string) => {
@@ -716,12 +797,17 @@ const AssetSearch = () => {
   };
 
   const openFollowedAsset = (item: FollowedAssetViewItem) => {
+    const instUuid = resolveCmdbInstUuid(item.inst_uuid);
+    if (!instUuid) {
+      message.warning('实例缺少合法 inst_uuid，请先完成 UUID 存量清洗');
+      return;
+    }
     const params: any = {
       icn: item.icn || '',
       model_name: item.model_name || '',
       model_id: item.model_id,
       classification_id: item.classification_id || '',
-      inst_id: item.inst_id,
+      inst_uuid: instUuid,
       inst_name: item.inst_name,
     };
     router.push(`/cmdb/assetData/detail/baseInfo?${new URLSearchParams(params).toString()}`);
@@ -729,7 +815,7 @@ const AssetSearch = () => {
 
   const toggleFollowedAsset = async (item: FollowedAssetViewItem) => {
     if (item.followed === false) {
-      await followAsset({ model_id: item.model_id, inst_id: item.inst_id });
+      await followAsset({ model_id: item.model_id, inst_uuid: item.inst_uuid });
       message.success(t('AssetSearch.followSuccess'));
       setFollowedAssets((prev) =>
         prev.map((asset) =>
@@ -739,7 +825,7 @@ const AssetSearch = () => {
       return;
     }
 
-    await unfollowAsset(item.model_id, item.inst_id);
+    await unfollowAsset(item.model_id, item.inst_uuid);
     message.success(t('AssetSearch.unfollowSuccess'));
     setFollowedAssets((prev) =>
       prev.map((asset) =>
@@ -795,7 +881,6 @@ const AssetSearch = () => {
 
   return (
     <div className={assetSearchStyle.assetSearch}>
-      <Spin spinning={pageLoading}>
         {showSearch ? (
           <AssetSearchLanding
             searchText={searchText}
@@ -834,67 +919,66 @@ const AssetSearch = () => {
             onRecentChangeFilterChange={handleRecentChangeFilterChange}
           />
         ) : (
-          <div className={assetSearchStyle.searchDetail}>
-            <div
-              style={{
-                display: 'flex',
-                gap: '12px',
-                alignItems: 'center',
-                marginBottom: '12px',
-              }}
-            >
-              <Search
-                className={assetSearchStyle.input}
-                value={searchText}
-                allowClear
-                placeholder={t('assetSearchTxt')}
-                enterButton={
-                  <div
-                    className={assetSearchStyle.searchBtn}
-                    onClick={() => void handleSearch()}
-                  >
-                    <SearchOutlined className="pr-[8px]" />
-                    {t('common.search')}
-                  </div>
-                }
-                onChange={handleTextChange}
-                onPressEnter={() => void handleSearch()}
-              />
-              <div
-                style={{
-                  border: '1px solid var(--color-border-2)',
-                  borderRadius: '2px',
-                  padding: '4px 12px',
-                  background: 'var(--color-bg-1)',
-                  whiteSpace: 'nowrap',
-                }}
+          <div className={`${assetSearchStyle.searchDetail} flex h-full min-h-0 flex-col p-3`}>
+            <div className="mb-3 flex shrink-0 items-center justify-between gap-4 rounded-lg bg-[var(--color-bg)] p-3">
+              <Button
+                type="text"
+                icon={<ArrowLeftOutlined />}
+                onClick={resetToLanding}
               >
-                <Checkbox
-                  checked={caseSensitive}
-                  onChange={(e) => setCaseSensitive(e.target.checked)}
-                >
-                  {t('FilterBar.exactMatch')}
-                </Checkbox>
+                {t('common.backToHome')}
+              </Button>
+              <div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-2">
+                <Search
+                  className={`${assetSearchStyle.input} !w-80 max-w-full`}
+                  value={searchText}
+                  allowClear
+                  placeholder={t('assetSearchTxt')}
+                  enterButton={(
+                    <span className={assetSearchStyle.searchBtn}>
+                      <SearchOutlined className="pr-[8px]" />
+                      {t('common.search')}
+                    </span>
+                  )}
+                  onChange={handleTextChange}
+                  onSearch={() => void handleSearch()}
+                />
+                <div className="shrink-0 whitespace-nowrap rounded-md border border-[var(--color-border-2)] bg-[var(--color-bg)] px-3 py-1">
+                  <Checkbox
+                    checked={caseSensitive}
+                    onChange={(e) => setCaseSensitive(e.target.checked)}
+                  >
+                    {t('FilterBar.exactMatch')}
+                  </Checkbox>
+                </div>
               </div>
             </div>
-            <div
-              style={{
-                height: 'calc(100vh - 136px)',
-              }}
-            >
-              {modelStats.length ? (
+            <div className="min-h-0 flex-1 overflow-hidden rounded-lg bg-[var(--color-bg)] p-3">
+              {pageLoading ? (
+                <AssetSearchResultSkeleton />
+              ) : searchError ? (
+                <Alert
+                  type="error"
+                  showIcon
+                  message={t('common.loadFailed')}
+                  action={(
+                    <Button size="small" onClick={() => void handleSearch()}>
+                      {t('common.retry')}
+                    </Button>
+                  )}
+                />
+              ) : modelStats.length ? (
                 <Tabs
                   activeKey={activeTab}
                   items={getModelTabs()}
                   onChange={onTabChange}
                 />
               ) : (
-                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} />
+                <CompactEmptyState description={t('common.noData')} />
               )}
             </div>
           </div>
         )}
-      </Spin>
     </div>
   );
 };

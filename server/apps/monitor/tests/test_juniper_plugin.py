@@ -21,6 +21,9 @@ from pathlib import Path
 import pytest
 import yaml
 
+from apps.core.utils.loader import LanguageLoader
+from apps.monitor.tests.snmp_contract_helpers import same_metric_field
+
 SERVER_ROOT = Path(__file__).resolve().parents[3]
 PLUGINS = SERVER_ROOT / "apps" / "monitor" / "support-files" / "plugins" / "Telegraf"
 JUNIPER_DIR = PLUGINS / "snmp" / "switch_juniper"
@@ -72,7 +75,7 @@ def toml_text():
 @pytest.fixture(scope="module")
 def languages():
     return {
-        lang: yaml.safe_load((LANGUAGE_DIR / f"{lang}.yaml").read_text(encoding="utf-8"))
+        lang: LanguageLoader("monitor", lang).translations
         for lang in ("zh-Hans", "en")
     }
 
@@ -153,7 +156,7 @@ def test_fan_psu_enum_unit_byte_identical_to_cisco(metrics, cisco_metrics):
 def test_cpu_usage_raw_single_series(metrics):
     cpu = {m["name"]: m for m in metrics["metrics"]}["device_cpu_usage"]
     assert cpu["unit"] == "percent"
-    assert cpu["query"] == "device_cpu_usage{instance_type='switch', __$labels__}"
+    assert cpu["query"] == f"device_cpu_usage{{instance_type='switch', collect_type='{COLLECT_TYPE}', __$labels__}}"
 
 
 @pytest.mark.unit
@@ -161,7 +164,7 @@ def test_memory_usage_raw_single_series(metrics):
     by_name = {m["name"]: m for m in metrics["metrics"]}
     usage = by_name["device_memory_usage"]
     assert usage["unit"] == "percent"
-    assert usage["query"] == "device_memory_usage{instance_type='switch', __$labels__}"
+    assert usage["query"] == f"device_memory_usage{{instance_type='switch', collect_type='{COLLECT_TYPE}', __$labels__}}"
     # byte-pool decomposition is not modeled for Juniper
     for raw in ("device_memory_used", "device_memory_total", "device_memory_free"):
         assert raw not in by_name, f"{raw} should not exist in a raw-usage model"
@@ -218,9 +221,7 @@ def test_interface_hc_metrics_present_and_match_cisco(metrics, cisco_metrics):
     for name in INTERFACE_METRICS:
         assert name in ext, f"{name} must be declared (toml collects it)"
         for field in ("metric_group", "unit", "query", "dimensions"):
-            assert ext[name][field] == cis[name][field], f"{name}.{field} drift vs Cisco"
-
-
+            assert same_metric_field(field, ext[name][field], cis[name][field]), f"{name}.{field} drift vs Cisco"
 @pytest.mark.unit
 def test_toml_collects_ifhc_counters(toml_text):
     assert "ifHCInOctets" in toml_text and "ifHCOutOctets" in toml_text
@@ -238,10 +239,11 @@ def test_policy_templates_reference_existing_metrics(metrics, policy):
 
 @pytest.mark.unit
 def test_all_metric_units_supported(metrics):
+    supported_units = SUPPORTED_SCALAR_UNITS | {"bitps"}
     bad = [
         f'{m["name"]}:{m["unit"]}'
         for m in metrics["metrics"]
-        if m["data_type"] != "Enum" and m["unit"] not in SUPPORTED_SCALAR_UNITS
+        if m["data_type"] != "Enum" and m["unit"] not in supported_units
     ]
     assert bad == [], f"unsupported units: {bad}"
 
@@ -302,5 +304,7 @@ def test_object_has_bilingual_translation(languages):
 # --------------------------------------------------------------------------- #
 @pytest.mark.unit
 def test_passwords_use_template_vars_not_plaintext(toml_text):
-    for field in ("auth_password", "priv_password"):
-        assert f'{field} = "{{{{ {field} }}}}"' in toml_text, f"{field} must be templated"
+    assert 'auth_password = "${AUTH_PASSWORD__{{ config_id }}}"' in toml_text
+    assert 'priv_password = "${PRIV_PASSWORD__{{ config_id }}}"' in toml_text
+    assert '{{ auth_password }}' not in toml_text
+    assert '{{ priv_password }}' not in toml_text

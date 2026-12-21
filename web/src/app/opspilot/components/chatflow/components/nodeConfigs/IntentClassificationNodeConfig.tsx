@@ -2,10 +2,9 @@ import React from 'react';
 import { Form, Input, Select, Button } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
 import Icon from '@/components/icon';
-import { filterModelOption, getModelOptionText, renderModelOptionLabel } from '@/app/opspilot/utils/modelOption';
+import { filterModelOption, getLlmModelOptions } from '@/app/opspilot/utils/modelOption';
 import type { IntentClassificationNodeConfigProps } from './types';
 
-const { Option } = Select;
 const { TextArea } = Input;
 
 export const IntentClassificationNodeConfig: React.FC<IntentClassificationNodeConfigProps> = ({
@@ -14,6 +13,14 @@ export const IntentClassificationNodeConfig: React.FC<IntentClassificationNodeCo
   loadingLlmModels,
   form,
 }) => {
+  const llmModelId = Form.useWatch('llmModel', form);
+  const llmModelName = Form.useWatch('llmModelName', form);
+  const modelChoices = getLlmModelOptions(
+    llmModels,
+    llmModelId,
+    t,
+    typeof llmModelName === 'string' && llmModelName ? [{ id: Number(llmModelId), name: llmModelName }] : [],
+  );
   return (
     <div className="mb-4">
       <Form.Item
@@ -26,17 +33,12 @@ export const IntentClassificationNodeConfig: React.FC<IntentClassificationNodeCo
           loading={loadingLlmModels}
           showSearch
           filterOption={filterModelOption}
+          options={modelChoices}
           onChange={(modelId) => {
-            const selectedModel = llmModels.find((model) => model.id === modelId);
+            const selectedModel = llmModels?.find((model) => model.id === modelId);
             form.setFieldsValue({ llmModelName: selectedModel?.name || '' });
           }}
-        >
-          {llmModels.map((model) => (
-            <Option key={model.id} value={model.id} title={getModelOptionText(model)}>
-              {renderModelOptionLabel(model)}
-            </Option>
-          ))}
-        </Select>
+        />
       </Form.Item>
       <Form.Item name="llmModelName" className="hidden">
         <Input />

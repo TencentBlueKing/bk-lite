@@ -1,10 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Button, Drawer, Input, Modal, Space } from 'antd';
+import { Button, Drawer, Dropdown, Modal, Space } from 'antd';
+import { DownOutlined } from '@ant-design/icons';
 import { useTranslation } from '@/utils/i18n';
 import useUnsavedConfirm from '@/hooks/useUnsavedConfirm';
 import { useSubscriptionList, useSubscriptionMutation } from '@/app/cmdb/hooks/useSubscription';
 import SubscriptionRuleList from './subscriptionRuleList';
 import SubscriptionRuleForm, { type SubscriptionRuleFormRef } from './subscriptionRuleForm';
+import SearchActionBar from '@/components/search-action-bar';
 import type { QuickSubscribeDefaults, SubscriptionRule } from '@/app/cmdb/types/subscription';
 
 interface SubscriptionDrawerProps {
@@ -13,6 +15,12 @@ interface SubscriptionDrawerProps {
   modelId: string;
   modelName: string;
   quickDefaults?: QuickSubscribeDefaults;
+  quickCreateToken?: number;
+  canCreateFromSelection?: boolean;
+  canCreateFromFilter?: boolean;
+  onCreateFromSelection?: () => void;
+  onCreateFromFilter?: () => void;
+  onCreateBlank?: () => void;
 }
 
 const SubscriptionDrawer: React.FC<SubscriptionDrawerProps> = ({
@@ -21,6 +29,12 @@ const SubscriptionDrawer: React.FC<SubscriptionDrawerProps> = ({
   modelId,
   modelName,
   quickDefaults,
+  quickCreateToken = 0,
+  canCreateFromSelection = false,
+  canCreateFromFilter = false,
+  onCreateFromSelection,
+  onCreateFromFilter,
+  onCreateBlank,
 }) => {
   const { t } = useTranslation();
   const guardClose = useUnsavedConfirm();
@@ -41,18 +55,16 @@ const SubscriptionDrawer: React.FC<SubscriptionDrawerProps> = ({
 
   useEffect(() => {
     if (!open) {
+      setFormOpen(false);
+      setEditingRule(undefined);
       return;
     }
 
     if (quickDefaults?.source && quickDefaults.source !== 'drawer') {
       setEditingRule(undefined);
       setFormOpen(true);
-      return;
     }
-
-    setFormOpen(false);
-    setEditingRule(undefined);
-  }, [open, quickDefaults?.source]);
+  }, [open, quickDefaults?.source, quickCreateToken]);
 
   const handleSearch = (value: string) => {
     setSearch(value);
@@ -90,55 +102,98 @@ const SubscriptionDrawer: React.FC<SubscriptionDrawerProps> = ({
       }}
       title={t('subscription.ruleManagement')}
       destroyOnHidden
+      styles={{
+        body: {
+          display: 'flex',
+          flexDirection: 'column',
+          minHeight: 0,
+          overflow: 'hidden',
+        },
+      }}
     >
-      <div className="flex items-center justify-between gap-2 mb-4">
-        <Input.Search
-          placeholder={t('common.search')}
-          allowClear
-          style={{ width: 240 }}
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          onSearch={handleSearch}
-        />
-        <Button
-          type="primary"
-          onClick={() => {
-            setEditingRule(undefined);
+      <SearchActionBar
+        className="shrink-0"
+        searchClassName="!w-60"
+        searchProps={{
+          placeholder: t('common.search'),
+          allowClear: true,
+          value: search,
+          onChange: (e) => setSearch(e.target.value),
+          onSearch: handleSearch,
+        }}
+        actions={(
+          <Space>
+            {onCreateFromSelection && onCreateFromFilter ? (
+              <Dropdown
+                menu={{
+                  items: [
+                    {
+                      key: 'selection',
+                      label: t('subscription.createFromSelection'),
+                      disabled: !canCreateFromSelection,
+                      onClick: () => onCreateFromSelection(),
+                    },
+                    {
+                      key: 'filter',
+                      label: t('subscription.createFromFilter'),
+                      disabled: !canCreateFromFilter,
+                      onClick: () => onCreateFromFilter(),
+                    },
+                  ],
+                }}
+              >
+                <Button>
+                  <Space>
+                    {t('subscription.createFromCurrent')}
+                    <DownOutlined />
+                  </Space>
+                </Button>
+              </Dropdown>
+            ) : null}
+            <Button
+              type="primary"
+              onClick={() => {
+                onCreateBlank?.();
+                setEditingRule(undefined);
+                setFormOpen(true);
+              }}
+            >
+              {t('subscription.createRule')}
+            </Button>
+          </Space>
+        )}
+      />
+
+      <div className="relative min-h-0 flex-1">
+        <SubscriptionRuleList
+          rules={rules}
+          loading={loading}
+          pagination={pagination}
+          onPageChange={(page, pageSize) => fetchRules({ page, page_size: pageSize, name: search })}
+          onEdit={(rule) => {
+            setEditingRule(rule);
             setFormOpen(true);
           }}
-        >
-          {t('subscription.createRule')}
-        </Button>
+          onDelete={async (id) => {
+            await deleteRule(id);
+            await refresh();
+          }}
+          onToggle={async (id) => {
+            await toggleRule(id);
+            await refresh();
+          }}
+        />
       </div>
-
-      <SubscriptionRuleList
-        rules={rules}
-        loading={loading}
-        pagination={pagination}
-        onPageChange={(page, pageSize) => fetchRules({ page, page_size: pageSize, name: search })}
-        onEdit={(rule) => {
-          setEditingRule(rule);
-          setFormOpen(true);
-        }}
-        onDelete={async (id) => {
-          await deleteRule(id);
-          await refresh();
-        }}
-        onToggle={async (id) => {
-          await toggleRule(id);
-          await refresh();
-        }}
-      />
 
       <Modal
         open={formOpen}
-        width={800}
+        width="min(880px, calc(100vw - 48px))"
         title={editingRule ? t('subscription.editRule') : t('subscription.createRule')}
         centered
         maskClosable={false}
         onCancel={handleRuleFormCancel}
         footer={(
-          <Space style={{ width: '100%', justifyContent: 'flex-end' }}>
+          <Space wrap style={{ width: '100%', justifyContent: 'flex-end' }}>
             <Button
               type="primary"
               loading={submitting}
@@ -169,6 +224,7 @@ const SubscriptionDrawer: React.FC<SubscriptionDrawerProps> = ({
         }}
       >
         <SubscriptionRuleForm
+          key={editingRule?.id ?? `${quickDefaults?.source || 'drawer'}-${quickCreateToken}`}
           ref={formRef}
           initialValues={editingRule}
           quickDefaults={quickDefaults}

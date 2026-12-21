@@ -1,16 +1,16 @@
 """CMDB 模型唯一规则纯逻辑覆盖测试（不触图数据库）。
 
-对照 spec/prd/CMDB·模型管理：唯一规则解析/序列化/重排、批次与现存实例冲突检测。
+对照 specs/capabilities/legacy-prd-cmdb-模型管理.md：唯一规则解析/序列化/重排、批次与现存实例冲突检测。
 """
 
 import json
 
 import pytest
 
+from apps.cmdb.graph.falkordb import FalkorDBClient
 from apps.cmdb.services import unique_rule as ur
 from apps.cmdb.services.unique_rule import ModelUniqueRule
 from apps.core.exceptions.base_app_exception import BaseAppException
-
 
 # --------------------------------------------------------------------------
 # value helpers
@@ -45,6 +45,27 @@ def test_build_rule_signature_with_empty_returns_none():
 def test_build_rule_signature_ok():
     sig = ur._build_rule_signature({"a": "1", "b": "2"}, ["a", "b"])
     assert sig == ('"1"', '"2"')
+
+
+def test_build_rule_signature_cloud_int_matches_numeric_string():
+    assert ur._build_rule_signature({"ip_addr": "10.0.0.1", "cloud": 1}, ["ip_addr", "cloud"]) == ur._build_rule_signature(
+        {"ip_addr": "10.0.0.1", "cloud": "1"},
+        ["ip_addr", "cloud"],
+    )
+
+
+def test_collect_conflicts_cloud_int_vs_legacy_string():
+    rules = [ModelUniqueRule(rule_id="r1", order=1, field_ids=["ip_addr", "cloud"])]
+    items = [{"ip_addr": "10.0.0.1", "cloud": 1, "_id": 10}]
+    exist_items = [{"ip_addr": "10.0.0.1", "cloud": "1", "_id": 1, "inst_name": "old"}]
+    conflicts = ur.collect_unique_rule_conflicts(
+        rules,
+        items,
+        exist_items,
+        {"ip_addr": {"attr_name": "IP"}, "cloud": {"attr_name": "云区域"}},
+    )
+    assert len(conflicts) == 1
+    assert conflicts[0].exist_instance_ids == [1]
 
 
 def test_get_attr_name():
@@ -153,6 +174,34 @@ def test_collect_conflicts_excludes_instance():
     # 排除自身 → 无冲突
     conflicts = ur.collect_unique_rule_conflicts(rules, items, exist_items, {"name": {}}, exclude_instance_ids={1})
     assert conflicts == []
+
+
+@pytest.mark.parametrize("value", [None, "", 0, False])
+def test_instance_single_unique_precheck_matches_legacy_falsy_skip(value):
+    item = {"serial": value}
+    existing = [{"_id": 1, "serial": value}]
+    check_attr_map = {
+        "is_only": {"serial": "序列号"},
+        "unique_rules": [],
+        "attrs_by_id": {"serial": {"attr_id": "serial", "attr_name": "序列号"}},
+    }
+
+    FalkorDBClient.check_unique_attr(item, check_attr_map["is_only"], existing)
+    assert ur.collect_instance_unique_conflicts(check_attr_map, [item], existing) == []
+
+
+def test_instance_single_unique_precheck_matches_legacy_whitespace_conflict():
+    item = {"serial": "   "}
+    existing = [{"_id": 1, "serial": "   "}]
+    check_attr_map = {
+        "is_only": {"serial": "序列号"},
+        "unique_rules": [],
+        "attrs_by_id": {"serial": {"attr_id": "serial", "attr_name": "序列号"}},
+    }
+
+    with pytest.raises(BaseAppException):
+        FalkorDBClient.check_unique_attr(item, check_attr_map["is_only"], existing)
+    assert len(ur.collect_instance_unique_conflicts(check_attr_map, [item], existing)) == 1
 
 
 def test_raise_unique_rule_conflict_raises():
@@ -289,7 +338,7 @@ def test_build_unique_rule_context(monkeypatch):
         {"attr_id": "sn", "attr_name": "序列号", "attr_type": "str", "is_only": True, "is_required": True},
     ]
     monkeypatch.setattr(
-        "apps.cmdb.services.model.ModelManage.search_model_info",
+        "apps.cmdb.services.unique_rule.search_model_info",
         lambda model_id: {"model_id": "host", "attrs": json.dumps(attrs), "unique_rules": "[]"},
     )
     ctx = ur.build_unique_rule_context("host")
@@ -299,7 +348,7 @@ def test_build_unique_rule_context(monkeypatch):
 
 @pytest.mark.django_db
 def test_build_unique_rule_context_model_missing(monkeypatch):
-    monkeypatch.setattr("apps.cmdb.services.model.ModelManage.search_model_info", lambda model_id: {})
+    monkeypatch.setattr("apps.cmdb.services.unique_rule.search_model_info", lambda model_id: {})
     with pytest.raises(BaseAppException):
         ur.build_unique_rule_context("nope")
 
@@ -309,7 +358,7 @@ def test_list_unique_rules(monkeypatch):
     attrs = [{"attr_id": "sn", "attr_name": "序列号", "attr_type": "str", "is_required": True}]
     rules = json.dumps([{"rule_id": "r1", "order": 1, "field_ids": ["sn"]}])
     monkeypatch.setattr(
-        "apps.cmdb.services.model.ModelManage.search_model_info",
+        "apps.cmdb.services.unique_rule.search_model_info",
         lambda model_id: {"model_id": "host", "attrs": json.dumps(attrs), "unique_rules": rules},
     )
     out = ur.list_unique_rules("host")
@@ -323,7 +372,7 @@ def test_list_unique_rule_candidate_fields(monkeypatch):
         {"attr_id": "inst_name", "attr_name": "名称", "attr_type": "str"},
     ]
     monkeypatch.setattr(
-        "apps.cmdb.services.model.ModelManage.search_model_info",
+        "apps.cmdb.services.unique_rule.search_model_info",
         lambda model_id: {"model_id": "host", "attrs": json.dumps(attrs), "unique_rules": "[]"},
     )
     out = ur.list_unique_rule_candidate_fields("host")

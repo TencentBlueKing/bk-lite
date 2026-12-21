@@ -2,8 +2,8 @@
 
 import React, { useEffect, useRef } from 'react';
 import BaseTaskForm, { BaseTaskRef } from './baseTask';
-import { useLocale } from '@/context/locale';
 import { useTranslation } from '@/utils/i18n';
+import { useCollectionFormLayout } from '../hooks/useCollectionFormLayout';
 import { useTaskForm } from '../hooks/useTaskForm';
 import { getCleanupFormValues } from '../hooks/useTaskForm';
 import { TreeNode, ModelItem } from '@/app/cmdb/types/autoDiscovery';
@@ -14,9 +14,10 @@ import {
   VM_FORM_INITIAL_VALUES,
   PASSWORD_PLACEHOLDER,
 } from '@/app/cmdb/constants/professCollection';
-import { formatTaskValues, normalizeCredentialPool, trimFormString } from '../hooks/formatTaskValues';
+import { formatTaskValues, normalizeCredentialPool, trimFormString, withTaskCredentialSource } from '../hooks/formatTaskValues';
 import useAssetManageStore from '@/app/cmdb/store/useAssetManage';
 import CredentialPoolEditor from './credentialPoolEditor';
+import { resolveCredentialHelp } from './credentialHelp';
 
 interface VMTaskFormProps {
   onClose: () => void;
@@ -34,8 +35,8 @@ const VMTask: React.FC<VMTaskFormProps> = ({
   editId,
 }) => {
   const { t } = useTranslation();
+  const collectionFormLayout = useCollectionFormLayout();
   const baseRef = useRef<BaseTaskRef>(null as any);
-  const localeContext = useLocale();
   const { copyTaskData, setCopyTaskData } = useAssetManageStore();
   const { model_id: modelId } = modelItem;
 
@@ -63,7 +64,7 @@ const VMTask: React.FC<VMTaskFormProps> = ({
       });
 
       const instance = baseRef.current?.instOptions?.find(
-        (item: any) => item.value === values.instId
+        (item) => item.value === values.instUuid
       );
 
       const credentialValue = normalizeCredentialPool(values.credentialPool)[0] || {};
@@ -82,28 +83,31 @@ const VMTask: React.FC<VMTaskFormProps> = ({
       return {
         ...baseData,
         instances: instance?.origin && [instance.origin],
-        credential,
+        credential: withTaskCredentialSource(credentialValue, credential),
       };
     },
   });
 
   // 构建表单值，用于复制任务和编辑任务中回填表单数据（true:复制任务，false:编辑任务）
-  const buildFormValues = (values: any, isCopy: boolean) => ({
-    ...getCleanupFormValues(values),
-    ...values,
-    taskName: isCopy ? '' : values.name,
-    enterType:
-      values.input_method === 0 ? ENTER_TYPE.AUTOMATIC : ENTER_TYPE.APPROVAL,
-    accessPointId: values.access_point?.[0]?.id,
-    organization: values.team || [],
-    credentialPool: [{
-      username: values.credential?.username,
-      password: isCopy ? '' : PASSWORD_PLACEHOLDER,
-      port: values.credential?.port || '443',
-      ssl: values.credential?.ssl,
-    }],
-    instId: values.instances?.[0]?._id,
-  });
+  const buildFormValues = (values: any, isCopy: boolean) => {
+    const credential = normalizeCredentialPool(values.credential)[0] || {};
+    return {
+      ...getCleanupFormValues(values),
+      ...values,
+      taskName: isCopy ? '' : values.name,
+      enterType:
+        values.input_method === 0 ? ENTER_TYPE.AUTOMATIC : ENTER_TYPE.APPROVAL,
+      accessPointId: values.access_point?.[0]?.id,
+      organization: values.team || [],
+      credentialPool: [withTaskCredentialSource(credential, {
+        username: credential.username,
+        password: isCopy ? '' : PASSWORD_PLACEHOLDER,
+        port: credential.port || '443',
+        ssl: credential.ssl,
+      })],
+      instUuid: values.instances?.[0]?.inst_uuid,
+    };
+  };
 
   useEffect(() => {
     const initForm = async () => {
@@ -129,10 +133,13 @@ const VMTask: React.FC<VMTaskFormProps> = ({
 
   const validateCredentialPool = (_: any, value?: any[]) => {
     const credentialValue = normalizeCredentialPool(value)[0] || {};
-    if (!trimFormString(credentialValue.username)) {
+    if (credentialValue.credential_source === 'vault' && !credentialValue.vault_credential_id) {
+      return Promise.reject(new Error('请选择已有凭据'));
+    }
+    if (credentialValue.credential_source !== 'vault' && !trimFormString(credentialValue.username)) {
       return Promise.reject(new Error(`${t('common.inputMsg')}${t('Collection.VMTask.username')}`));
     }
-    if (!trimFormString(credentialValue.password)) {
+    if (credentialValue.credential_source !== 'vault' && !trimFormString(credentialValue.password)) {
       return Promise.reject(new Error(`${t('common.inputMsg')}${t('Collection.VMTask.password')}`));
     }
     if (!credentialValue.port) {
@@ -144,9 +151,8 @@ const VMTask: React.FC<VMTaskFormProps> = ({
   return (
     <Spin spinning={loading}>
       <Form
+        {...collectionFormLayout}
         form={form}
-        layout="horizontal"
-        labelCol={{ span: localeContext.locale === 'en' ? 6 : 5 }}
         onFinish={onFinish}
         initialValues={VM_FORM_INITIAL_VALUES}
       >
@@ -158,8 +164,7 @@ const VMTask: React.FC<VMTaskFormProps> = ({
           submitLoading={submitLoading}
           instPlaceholder={`${t('common.select')} ${t('Collection.VMTask.chooseVCenter')}`}
           timeoutProps={{
-            min: 0,
-            defaultValue: 600,
+            min: 1,
             addonAfter: t('Collection.k8sTask.second'),
           }}
         >
@@ -169,7 +174,10 @@ const VMTask: React.FC<VMTaskFormProps> = ({
             validateTrigger={[]}
           >
             <CredentialPoolEditor
+              vaultCategory={modelItem.credential_category}
+              vaultTypeKeys={modelItem.credential_type_keys}
               credentialShape="vm"
+              credentialHelp={resolveCredentialHelp(modelItem, t)}
               editMode={Boolean(editId)}
               maxCount={1}
               allowAdd={false}

@@ -1,6 +1,6 @@
 """系统设置与告警策略视图集覆盖测试。
 
-对照 spec/prd/告警中心·配置：系统配置维护、相关性(告警)策略增删改查与缺失检查校验。
+对照 specs/capabilities/legacy-prd-告警中心-配置.md：系统配置维护、相关性(告警)策略增删改查与缺失检查校验。
 """
 
 import json
@@ -106,7 +106,9 @@ def test_system_setting_update_no_dispatch_activates_task(superuser, monkeypatch
     monkeypatch.setattr(ss_mod, "CeleryUtils", FakeCelery)
 
     setting = SystemSetting.objects.create(
-        key="no_dispatch_alert_notice", value={"notify_every": 30}, is_activate=False,
+        key="no_dispatch_alert_notice",
+        value={"notify_every": 30},
+        is_activate=False,
     )
     data = {"value": {"notify_every": 30}, "is_activate": True}
     request = _request("patch", f"/settings/{setting.id}/", superuser, data=data)
@@ -136,12 +138,14 @@ def test_convert_minutes_to_crontab_non_positive_defaults_60():
 
 
 @pytest.mark.django_db
-def test_system_setting_get_channel_list(superuser):
+def test_system_setting_get_channel_list_accepts_global_config_permission(authenticated_user):
     from apps.system_mgmt.models.channel import Channel
 
-    Channel.objects.create(name="邮件", channel_type="email")
-    Channel.objects.create(name="内部", channel_type="nats")
-    request = _request("get", "/settings/get_channel_list/", superuser)
+    Channel.objects.create(name="邮件", channel_type="email", team=[1])
+    Channel.objects.create(name="内部", channel_type="nats", team=[1])
+    authenticated_user.permission = {"alarm": {"global_config-View"}}
+    request = _request("get", "/settings/get_channel_list/", authenticated_user)
+    request.COOKIES["current_team"] = "1"
     response = SystemSettingModelViewSet.as_view({"get": "get_channel_list"})(request)
     payload = _render(response)
     assert response.status_code == status.HTTP_200_OK
@@ -149,6 +153,88 @@ def test_system_setting_get_channel_list(superuser):
     names = [c["channel_type"] for c in payload["data"]]
     assert "nats" not in names
     assert "email" in names
+
+
+def _as_non_superuser(user, permissions):
+    user.is_superuser = False
+    user.permission = {"alarm": set(permissions)}
+    return user
+
+
+@pytest.mark.django_db
+def test_system_setting_view_user_cannot_delete_no_dispatch_notice(authenticated_user):
+    user = _as_non_superuser(authenticated_user, {"global_config-View"})
+    setting = SystemSetting.objects.create(
+        key="no_dispatch_alert_notice",
+        value={"notify_every": 60},
+        is_activate=True,
+    )
+    request = _request("delete", f"/settings/{setting.id}/", user)
+    response = SystemSettingModelViewSet.as_view({"delete": "destroy"})(request, pk=str(setting.id))
+    assert response.status_code == status.HTTP_403_FORBIDDEN
+    assert SystemSetting.objects.filter(id=setting.id, key="no_dispatch_alert_notice").exists()
+
+
+@pytest.mark.django_db
+def test_system_setting_edit_user_can_delete_no_dispatch_notice(authenticated_user):
+    user = _as_non_superuser(authenticated_user, {"global_config-Edit"})
+    setting = SystemSetting.objects.create(
+        key="no_dispatch_alert_notice",
+        value={"notify_every": 60},
+        is_activate=True,
+    )
+    request = _request("delete", f"/settings/{setting.id}/", user)
+    response = SystemSettingModelViewSet.as_view({"delete": "destroy"})(request, pk=str(setting.id))
+    _render(response)
+    assert response.status_code == status.HTTP_200_OK
+    assert not SystemSetting.objects.filter(id=setting.id).exists()
+
+
+@pytest.mark.django_db
+def test_system_setting_retrieve_requires_global_config_view(authenticated_user):
+    setting = SystemSetting.objects.create(
+        key="no_dispatch_alert_notice",
+        value={"notify_every": 60},
+        is_activate=True,
+    )
+    denied = _as_non_superuser(authenticated_user, set())
+    denied_request = _request("get", f"/settings/{setting.id}/", denied)
+    denied_response = SystemSettingModelViewSet.as_view({"get": "retrieve"})(denied_request, pk=str(setting.id))
+    assert denied_response.status_code == status.HTTP_403_FORBIDDEN
+    assert SystemSetting.objects.filter(id=setting.id, key="no_dispatch_alert_notice").exists()
+
+    allowed = _as_non_superuser(authenticated_user, {"global_config-View"})
+    allowed_request = _request("get", f"/settings/{setting.id}/", allowed)
+    allowed_response = SystemSettingModelViewSet.as_view({"get": "retrieve"})(allowed_request, pk=str(setting.id))
+    payload = _render(allowed_response)
+    assert allowed_response.status_code == status.HTTP_200_OK
+    assert payload["data"]["key"] == "no_dispatch_alert_notice"
+    assert SystemSetting.objects.filter(id=setting.id, key="no_dispatch_alert_notice").exists()
+
+
+@pytest.mark.django_db
+def test_system_setting_superuser_can_retrieve_and_delete(superuser):
+    setting = SystemSetting.objects.create(
+        key="no_dispatch_alert_notice",
+        value={"notify_every": 60},
+        is_activate=True,
+    )
+    retrieve_request = _request("get", f"/settings/{setting.id}/", superuser)
+    retrieve_response = SystemSettingModelViewSet.as_view({"get": "retrieve"})(
+        retrieve_request, pk=str(setting.id)
+    )
+    payload = _render(retrieve_response)
+    assert retrieve_response.status_code == status.HTTP_200_OK
+    assert payload["data"]["key"] == "no_dispatch_alert_notice"
+    assert SystemSetting.objects.filter(id=setting.id).exists()
+
+    delete_request = _request("delete", f"/settings/{setting.id}/", superuser)
+    delete_response = SystemSettingModelViewSet.as_view({"delete": "destroy"})(
+        delete_request, pk=str(setting.id)
+    )
+    _render(delete_response)
+    assert delete_response.status_code == status.HTTP_200_OK
+    assert not SystemSetting.objects.filter(id=setting.id).exists()
 
 
 # --------------------------------------------------------------------------
@@ -250,8 +336,12 @@ def test_strategy_retrieve(superuser):
 @pytest.mark.django_db
 def test_strategy_update(superuser):
     strategy = AlarmStrategy.objects.create(
-        name="s1", strategy_type="smart_denoise", team=[1], dispatch_team=[1],
-        match_rules=[], params={"window_size": 10},
+        name="s1",
+        strategy_type="smart_denoise",
+        team=[1],
+        dispatch_team=[1],
+        match_rules=[],
+        params={"window_size": 10},
     )
     data = {
         "name": "s1-改",
@@ -276,8 +366,12 @@ def test_strategy_update(superuser):
 @pytest.mark.django_db
 def test_strategy_partial_update(superuser):
     strategy = AlarmStrategy.objects.create(
-        name="s1", strategy_type="smart_denoise", team=[1], dispatch_team=[1],
-        match_rules=[], params={"window_size": 10},
+        name="s1",
+        strategy_type="smart_denoise",
+        team=[1],
+        dispatch_team=[1],
+        match_rules=[],
+        params={"window_size": 10},
     )
     request = _request("patch", f"/alarm_strategy/{strategy.id}/", superuser, data={"description": "新描述"})
     response = AlarmStrategyModelViewSet.as_view({"patch": "partial_update"})(request, pk=str(strategy.id))

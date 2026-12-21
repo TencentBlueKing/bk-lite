@@ -1,32 +1,30 @@
 import ast
 import json
-import re
 
 import openpyxl
 
 from apps.cmdb.constants.constants import (
+    ENUM,
+    ENUM_SELECT_MODE_DEFAULT,
+    ENUM_SELECT_MODE_MULTIPLE,
     INSTANCE,
+    INSTANCE_ASSOCIATION,
     NEED_CONVERSION_TYPE,
     ORGANIZATION,
     USER,
-    ENUM,
-    INSTANCE_ASSOCIATION,
     ModelConstraintKey,
-    ENUM_SELECT_MODE_MULTIPLE,
-    ENUM_SELECT_MODE_DEFAULT,
 )
 from apps.cmdb.constants.field_constraints import TAG_ATTR_ID, TAG_MODE_FREE
 from apps.cmdb.graph.drivers.graph_client import GraphClient
-from apps.cmdb.models import CREATE_INST_ASST
 from apps.cmdb.model_ops.extensions import is_file_attr_type
+from apps.cmdb.models import CREATE_INST_ASST
+from apps.cmdb.services.host_sync_identity import CLOUD_ATTR_BY_MODEL, parse_cloud_id
+from apps.cmdb.services.instance_identity import prepare_new_instance_identity
 from apps.cmdb.services.model import ModelManage
 from apps.cmdb.services.unique_rule import build_unique_rule_context
-from apps.cmdb.validators.field_validator import (
-    normalize_tag_field_option,
-    normalize_tag_input_values,
-    validate_tag_values,
-)
 from apps.cmdb.utils.change_record import create_change_record_by_asso
+from apps.cmdb.utils.excel_template import data_start_row
+from apps.cmdb.validators.field_validator import normalize_tag_field_option, normalize_tag_input_values, validate_tag_values
 from apps.core.exceptions.base_app_exception import BaseAppException
 from apps.core.logger import cmdb_logger as logger
 from apps.system_mgmt.models import Group
@@ -49,8 +47,14 @@ class Import:
         self.model_asso_map = self.get_model_asso_map()
         # 用于收集数据验证错误
         self.validation_errors = []
+        # 一次导入只拉一次节点管理云区域。不可用时拒绝该字段，不把未核对的值写入。
+        self._cloud_region_loaded = False
+        self._cloud_region_rows = []
+        self._cloud_region_unavailable = False
         # 缓存的字段映射，由 _build_field_maps 初始化
         self._field_maps = None
+        # 异步导入按 Excel 列号记住字段位置，供错误报告定位。
+        self.transfer_columns = {}
 
     @staticmethod
     def _normalize_user_token(token):
@@ -72,6 +76,13 @@ class Import:
         if s.endswith("）") and "（" in s:
             return s.rsplit("（", 1)[-1].rstrip("）").strip()
         return s
+
+    @staticmethod
+    def _is_blank_imported_token(value):
+        """导出把 JSON null 写成了文本 None，用户和组织列遇到它应视为空。"""
+        if value is None:
+            return True
+        return str(value).strip() in {"", "None"}
 
     def _build_field_maps(self):
         """构建字段类型映射表，用于Excel数据解析。
@@ -104,7 +115,16 @@ class Import:
             elif attr_type == "tag":
                 field_maps["tag_fields"].add(attr_id)
             elif attr_type in {ORGANIZATION, USER, ENUM}:
-                field_maps["need_val_to_id"][attr_id] = {i["name"]: i["id"] for i in attr_info["option"]}
+                mapping = {}
+                for item in attr_info["option"]:
+                    if attr_type == USER:
+                        # 导出写的是用户名，或 operator 的 display_name(username)。不把数字 id 当作可导入的名字。
+                        for token in (item.get("username"), item.get("name")):
+                            if token not in (None, ""):
+                                mapping[str(token)] = item["id"]
+                    elif item.get("name") not in (None, ""):
+                        mapping[item["name"]] = item["id"]
+                field_maps["need_val_to_id"][attr_id] = mapping
                 if attr_type in {ORGANIZATION, USER}:
                     field_maps["org_user"][attr_id] = attr_type
                 if attr_type == ENUM:
@@ -157,16 +177,18 @@ class Import:
         Returns:
             tuple: (enum_ids, error_msg, organization_cell_provided)
         """
-        # 解析值列表
+        # 解析值列表。文本 None 是导出空值的产物，不参与用户名或组织名匹配。
         if not isinstance(value, list):
-            if "," in str(value):
-                value_list = str(value).split(",")
-            elif "，" in str(value):
-                value_list = str(value).split("，")
+            if isinstance(value, str) and ("," in value or "，" in value):
+                splitter = "，" if "，" in value else ","
+                value_list = value.split(splitter)
             else:
-                value_list = [str(value)]
+                value_list = [value]
         else:
             value_list = value
+        value_list = [item for item in value_list if not self._is_blank_imported_token(item)]
+        if not value_list:
+            return [], None, False
 
         field_type = field_maps["org_user"][key]
 
@@ -372,6 +394,56 @@ class Import:
 
         return enum_id, None, organization_cell_provided
 
+    def _ensure_cloud_regions(self):
+        """一次导入只问一次节点管理。清单不是列表或调用失败时，本文件内的云区域都拒绝。"""
+        if self._cloud_region_loaded:
+            return
+        self._cloud_region_loaded = True
+        try:
+            from apps.rpc.node_mgmt import NodeMgmt
+
+            rows = NodeMgmt().cloud_region_list()
+        except Exception:  # noqa: BLE001 - 节点管理不可用时按行拒绝，不把异常文本带回单元格
+            self._cloud_region_unavailable = True
+            return
+        if not isinstance(rows, list):
+            self._cloud_region_unavailable = True
+            return
+        self._cloud_region_rows = rows
+
+    @staticmethod
+    def match_cloud_region(value, regions):
+        """单元格按云区域 ID 或名称命中节点管理清单时，返回该云区域 ID。"""
+        by_id = {}
+        by_name = {}
+        for item in regions or []:
+            if not isinstance(item, dict):
+                continue
+            region_id = parse_cloud_id(item.get("id"))
+            if region_id is None:
+                continue
+            by_id[region_id] = region_id
+            name = str(item.get("name") or "").strip()
+            if name and name not in by_name:
+                by_name[name] = region_id
+        parsed = parse_cloud_id(value)
+        if parsed is not None and parsed in by_id:
+            return parsed
+        text = "" if value is None else str(value).strip()
+        if text in by_name:
+            return by_name[text]
+        return None
+
+    def _validated_cloud_region(self, key, value, row_index, field_maps):
+        attr_name = field_maps["attr_name_map"].get(key, key)
+        self._ensure_cloud_regions()
+        if self._cloud_region_unavailable:
+            return None, f"第{row_index}行，字段'{attr_name}'暂时无法核对云区域"
+        region_id = self.match_cloud_region(value, self._cloud_region_rows)
+        if region_id is None:
+            return None, f"第{row_index}行，字段'{attr_name}'的值'{value}'不在节点管理云区域中"
+        return region_id, None
+
     def _process_cell_value(self, key, value, row_index, field_maps, allowed_org_set, item):
         """处理单个单元格的值。
 
@@ -387,6 +459,14 @@ class Import:
             tuple: (should_continue, error_msg, organization_cell_provided)
         """
         organization_cell_provided = False
+
+        cloud_field = CLOUD_ATTR_BY_MODEL.get(self.model_id)
+        if cloud_field and key == cloud_field:
+            region_id, error_msg = self._validated_cloud_region(key, value, row_index, field_maps)
+            if error_msg:
+                return True, error_msg, organization_cell_provided
+            item[key] = region_id
+            return True, None, organization_cell_provided
 
         # 处理类型转换字段
         if key in field_maps["need_update_type"]:
@@ -449,7 +529,12 @@ class Import:
             except Exception:  # noqa: BLE001 - 字面量解析失败时使用原始值
                 value = cell.value
 
-            if not value:
+            # 0、0.0 和 False 是有效值。只省略空单元格、空白文本、文本 None 和空容器。
+            if (
+                value is None
+                or (isinstance(value, str) and value.strip() in {"", "None"})
+                or (isinstance(value, (list, dict, tuple)) and len(value) == 0)
+            ):
                 continue
 
             row_has_data = True
@@ -458,9 +543,9 @@ class Import:
             if key == "inst_name":
                 inst_name = value
 
-            # 处理关联字段
+            # 关联列只接受非空字符串。0 和 False 不能调用 split，也不写出关联。
             if key in asso_key_map:
-                if inst_name:
+                if inst_name and isinstance(value, str) and value.strip():
                     split_value = value.split(",")
                     asso_key_map[key].setdefault(inst_name, []).extend(split_value)
                 continue
@@ -480,6 +565,66 @@ class Import:
         row_has_validation_errors = len(self.validation_errors) > row_validation_errors_count
 
         return item, row_has_data, row_has_validation_errors
+
+    def remember_transfer_columns(self, headers, keys):
+        """按模板第 1 行标题和第 3 行字段标识记录列位置，例如 ``C 数量``。"""
+        from openpyxl.utils import get_column_letter
+
+        columns = {}
+        for index, key in enumerate(keys):
+            if not key or key == "字段标识(请勿编辑)":
+                continue
+            header = headers[index] if index < len(headers) and headers[index] else key
+            columns[key] = f"{get_column_letter(index + 1)} {header}"
+        self.transfer_columns = columns
+
+    def column_label(self, field_id):
+        return self.transfer_columns.get(field_id) or str(field_id or "")
+
+    def iter_transfer_rows(self, stream, allowed_org_ids):
+        """有界异步导入解析。单元格问题沿用同步导入的字段说明，并带上列位置。"""
+        maps = self._build_field_maps()
+        book = openpyxl.load_workbook(stream, read_only=True, data_only=False, keep_links=False)
+        try:
+            sheet = book.worksheets[0]
+            sheet.reset_dimensions()
+            headers = [cell.value for cell in sheet[1]]
+            keys = [cell.value for cell in sheet[3]]
+            self.remember_transfer_columns(headers, keys)
+            try:
+                fourth = [cell.value for cell in sheet[4]]
+                fourth_label = fourth[0] if fourth else None
+            except IndexError:
+                fourth_label = None
+            start = data_start_row(fourth_label)
+            for number, row in enumerate(sheet.iter_rows(min_row=start), start):
+                if all(cell.value is None for cell in row):
+                    continue
+                item = {"model_id": self.model_id}
+                relations = {}
+                problems = []
+                for key, cell in zip(keys, row):
+                    if key == "字段标识(请勿编辑)" or cell.value is None:
+                        continue
+                    value = cell.value
+                    try:
+                        value = ast.literal_eval(value) if isinstance(value, str) else value
+                    except (ValueError, SyntaxError):
+                        pass
+                    if key in self.model_asso_map:
+                        if not isinstance(value, str):
+                            problems.append((self.column_label(key), key, "关联值必须是逗号分隔的实例名"))
+                        else:
+                            relations[key] = [name.strip() for name in value.split(",") if name.strip()]
+                        continue
+                    handled, invalid, _ = self._process_cell_value(key, value, number, maps, set(allowed_org_ids), item)
+                    if invalid:
+                        problems.append((self.column_label(key), key, invalid))
+                    elif not handled:
+                        item[key] = value
+                yield number, item, relations, problems
+        finally:
+            book.close()
 
     def format_excel_data(self, excel_meta: bytes, allowed_org_ids: list = None):
         """格式化excel数据。
@@ -503,9 +648,10 @@ class Import:
         if sheet1.title != self.model_id:
             raise ValueError(f"Excel sheet name '{sheet1.title}' does not match model_id '{self.model_id}'.")
 
-        # 获取列键名
+        # 获取列键名。字段说明行存在时，数据从下一行开始。
         keys = [cell.value for cell in sheet1[3]]
         seckeys = [cell.value for cell in sheet1[2]]
+        start = data_start_row(sheet1.cell(4, 1).value)
 
         # 构建关联字段映射
         asso_key_map = {}
@@ -515,7 +661,7 @@ class Import:
 
         # 处理数据行
         result = []
-        for row_index, row in enumerate(sheet1.iter_rows(min_row=4, min_col=1), start=4):
+        for row_index, row in enumerate(sheet1.iter_rows(min_row=start, min_col=1), start=start):
             item, row_has_data, row_has_errors = self._process_excel_row(row, keys, row_index, field_maps, allowed_org_set, asso_key_map)
 
             if row_has_data and len(item) > 1 and not row_has_errors:
@@ -524,10 +670,12 @@ class Import:
         return result, asso_key_map
 
     def get_check_attr_map(self):
+        from apps.cmdb.services.module_ingest import is_unique_identity_attr
+
         check_attr_map = dict(is_only={}, is_required={}, editable={})
         unique_ctx = build_unique_rule_context(self.model_id)
         for attr in self.attrs:
-            if attr.get(ModelConstraintKey.unique.value, False):
+            if is_unique_identity_attr(attr):
                 check_attr_map[ModelConstraintKey.unique.value][attr["attr_id"]] = attr["attr_name"]
             if attr.get(ModelConstraintKey.required.value, False):
                 check_attr_map[ModelConstraintKey.required.value][attr["attr_id"]] = attr["attr_name"]
@@ -546,8 +694,8 @@ class Import:
         Returns:
             list: 处理后的实例列表
         """
-        from apps.cmdb.validators import FieldValidator
         from apps.cmdb.display_field import DisplayFieldHandler
+        from apps.cmdb.validators import FieldValidator
 
         inst_list = self._normalize_and_merge_tag_records(inst_list)
 
@@ -570,7 +718,7 @@ class Import:
 
     def inst_list_save(self, inst_list):
         """实例列表保存"""
-        processed_inst_list = self._prepare_instances_for_save(inst_list)
+        processed_inst_list = [prepare_new_instance_identity(item) for item in self._prepare_instances_for_save(inst_list)]
 
         with GraphClient() as ag:
             result = ag.batch_create_entity(
@@ -584,14 +732,26 @@ class Import:
         return result
 
     def inst_list_update(self, inst_list):
-        """实例列表更新"""
+        """实例列表更新。值变化的字段记为人工来源，新增行不标记。"""
+        from apps.cmdb.collection.field_reconcile import COLLECT_SOURCES_ATTR, stamp_manual_sources
+
         processed_inst_list = self._prepare_instances_for_save(inst_list)
+        existing = {item.get("inst_name"): item for item in self.exist_items or [] if item.get("inst_name")}
+        for row in processed_inst_list:
+            old = existing.get(row.get("inst_name"))
+            if not old:
+                continue
+            stamped = stamp_manual_sources(old, row)
+            if stamped is not None:
+                row[COLLECT_SOURCES_ATTR] = stamped
+        check_attr_map = self.get_check_attr_map()
+        check_attr_map.setdefault("editable", {})[COLLECT_SOURCES_ATTR] = COLLECT_SOURCES_ATTR
 
         with GraphClient() as ag:
             add_results, update_results = ag.batch_save_entity(
                 INSTANCE,
                 processed_inst_list,
-                self.get_check_attr_map(),
+                check_attr_map,
                 self.exist_items,
                 self.operator,
                 self.attrs,
@@ -634,18 +794,74 @@ class Import:
 
         return normalized_records
 
+    def _load_import_exist_items(self, inst_list):
+        """解析出行后再按唯一字段与实例名加载候选，避免导入前全表拉取。"""
+        from apps.cmdb.services.instance import InstanceManage
+
+        with GraphClient() as ag:
+            self.exist_items = InstanceManage._query_import_exist_items(
+                ag,
+                self.model_id,
+                inst_list,
+                self.get_check_attr_map(),
+            )
+
     def import_inst_list(self, file_stream: bytes):
         """将excel主机数据导入"""
         inst_list, _asso_key_map = self.format_excel_data(file_stream)
+        self._load_import_exist_items(inst_list)
         result = self.inst_list_save(inst_list)
         return result
 
-    def import_inst_list_support_edit(self, file_stream: bytes, allowed_org_ids: list = None):
+    def _unique_match_key(self, record, unique_fields):
+        """与 batch_save_entity 相同：只取记录里实际出现的唯一字段，按字段顺序组成元组。"""
+        return tuple(record.get(field) for field in unique_fields if field in record)
+
+    def _reject_unauthorized_matched_updates(self, inst_list, asso_key_map, permission_check):
+        """命中旧资产的行必须通过调用方给出的编辑权限检查，否则记为更新失败。
+
+        未传入检查函数时，命中行一律拒绝。未命中的新行保留给原有新建逻辑。
+        """
+        unique_fields = list(self.get_check_attr_map().get(ModelConstraintKey.unique.value, {}).keys())
+        if not unique_fields:
+            return inst_list, []
+
+        exist_by_key = {}
+        for item in self.exist_items or []:
+            exist_by_key[self._unique_match_key(item, unique_fields)] = item
+
+        kept = []
+        denied = []
+        for row in inst_list:
+            matched = exist_by_key.get(self._unique_match_key(row, unique_fields))
+            if matched is None:
+                kept.append(row)
+                continue
+            if permission_check is not None and permission_check(matched):
+                kept.append(row)
+                continue
+
+            inst_name = row.get("inst_name")
+            if inst_name:
+                for names in asso_key_map.values():
+                    if isinstance(names, dict):
+                        names.pop(inst_name, None)
+            denied.append({"success": False, "data": row, "message": "抱歉！您没有此实例的权限"})
+        return kept, denied
+
+    def import_inst_list_support_edit(self, file_stream: bytes, allowed_org_ids: list = None, matched_instance_permission_check=None):
         """将excel主机数据导入"""
         inst_list, asso_key_map = self.format_excel_data(file_stream, allowed_org_ids=allowed_org_ids)
         self.inst_list = inst_list
-        # 执行导入（有错误的已在 format_excel_data 中被过滤）
+        self._load_import_exist_items(inst_list)
+        inst_list, denied_updates = self._reject_unauthorized_matched_updates(
+            inst_list,
+            asso_key_map,
+            matched_instance_permission_check,
+        )
+        # 执行导入（有错误的已在 format_excel_data 中被过滤）。剩余行仍走原更新/新建。
         add_results, update_results = self.inst_list_update(inst_list)
+        update_results = denied_updates + list(update_results or [])
 
         # 处理关联数据
         if not self.model_asso_map:
@@ -710,6 +926,19 @@ class Import:
                 self.import_result_message["asso"]["error"] += 1
             self.import_result_message["asso"]["data"].append(data)
 
+    def _load_asso_name_map(self, graph, model_id, names):
+        from apps.cmdb.services.instance import InstanceManage
+
+        items = []
+        filtered_names = [name for name in names if name]
+        for chunk in InstanceManage._chunk_values(filtered_names):
+            rows = graph.query_entity_by_inst_names(chunk, model_id=model_id) or []
+            items.extend(row for row in rows if isinstance(row, dict))
+        if len(items) > InstanceManage.IMPORT_EXIST_CANDIDATE_LIMIT:
+            raise BaseAppException("导入关联候选超过 5000 条，请缩小本次导入范围后重试")
+        self.inst_name_id_map[model_id] = {item["inst_name"]: item["_id"] for item in items if item.get("inst_name") is not None}
+        self.inst_id_name_map[model_id] = {item["_id"]: item["inst_name"] for item in items if item.get("_id") is not None}
+
     def format_import_asso_data(self, asso_key_map):
         """
         格式化关联数据
@@ -722,27 +951,29 @@ class Import:
             i["model_asst_id"]: i["src_model_id"] if self.model_id != i["src_model_id"] else i["dst_model_id"] for i in self.model_asso_map.values()
         }
 
-        with GraphClient() as ag:
-            # 获取当前模型的实例名称与ID映射
-            exist_items, _ = ag.query_entity(
-                INSTANCE,
-                [{"field": "model_id", "type": "str=", "value": self.model_id}],
-            )
-            self.inst_name_id_map[self.model_id] = {item["inst_name"]: item["_id"] for item in exist_items}
-            self.inst_id_name_map[self.model_id] = {item["_id"]: item["inst_name"] for item in exist_items}
+        current_names = []
+        seen_current = set()
+        related_names = {}
+        related_seen = {}
+        for asso_key, inst_name_list in asso_key_map.items():
+            if not inst_name_list:
+                continue
+            src_model = model_asso_map[asso_key]
+            for inst_name, dst_names in inst_name_list.items():
+                if inst_name and inst_name not in seen_current:
+                    seen_current.add(inst_name)
+                    current_names.append(inst_name)
+                bucket = related_names.setdefault(src_model, [])
+                seen_related = related_seen.setdefault(src_model, set())
+                for dst_name in dst_names or []:
+                    if dst_name and dst_name not in seen_related:
+                        seen_related.add(dst_name)
+                        bucket.append(dst_name)
 
-            # 获取关联模型的实例名称与ID映射
-            for asso_key, inst_name_list in asso_key_map.items():
-                if not inst_name_list:
-                    continue
-                src_model = model_asso_map[asso_key]
-                exist_items, _ = ag.query_entity(
-                    INSTANCE,
-                    [{"field": "model_id", "type": "str=", "value": src_model}],
-                )
-                self.inst_name_id_map[src_model] = {item["inst_name"]: item["_id"] for item in exist_items}
-                # 反转实例名称与ID映射
-                self.inst_id_name_map[src_model] = {item["_id"]: item["inst_name"] for item in exist_items}
+        with GraphClient() as ag:
+            self._load_asso_name_map(ag, self.model_id, current_names)
+            for related_model, names in related_names.items():
+                self._load_asso_name_map(ag, related_model, names)
 
     def get_model_asso_map(self):
         """
@@ -844,7 +1075,7 @@ class Import:
             from apps.cmdb.services.instance import InstanceManage
 
             InstanceManage.check_asso_mapping(data)
-        except Exception as err:
+        except Exception:
             import traceback
 
             logger.error("校验关联约束失败: {}".format(traceback.format_exc()))
@@ -872,7 +1103,11 @@ class Import:
                 return {"success": False, "message": message}
 
         asso_info = InstanceManage.instance_association_by_asso_id(edge["_id"])
-        message = f"创建模型关联关系. 原模型: {asso_info['src']['model_id']} 原模型实例: {asso_info['src']['inst_name']}  目标模型ID: {asso_info['dst']['model_id']} 目标模型实例: {asso_info['dst'].get('inst_name') or asso_info['dst'].get('ip_addr', '')}"
+        dst_name = asso_info["dst"].get("inst_name") or asso_info["dst"].get("ip_addr", "")
+        message = (
+            f"创建模型关联关系. 原模型: {asso_info['src']['model_id']} 原模型实例: {asso_info['src']['inst_name']}  "
+            f"目标模型ID: {asso_info['dst']['model_id']} 目标模型实例: {dst_name}"
+        )
         create_change_record_by_asso(
             INSTANCE_ASSOCIATION,
             CREATE_INST_ASST,

@@ -1,11 +1,12 @@
 import React, { useMemo } from 'react';
-import { Button, Input, Spin, Popconfirm, Form, Select, Modal } from 'antd';
+import { Button, Popconfirm, Form, Select, Modal } from 'antd';
 import CustomTable from '@/components/custom-table';
+import SystemManagerFillTable from '@/app/system-manager/components/system-manager-fill-table';
 import OperateModal from '@/components/operate-modal';
 import PermissionWrapper from "@/components/permission";
+import SearchActionBar from '@/components/search-action-bar';
 import type { User } from '@/app/system-manager/types/application';
 
-const { Search } = Input;
 const { Option } = Select;
 const { confirm } = Modal;
 
@@ -30,6 +31,8 @@ interface UserTabProps {
   onDeleteUser: (record: User) => Promise<void>;
   onBatchDelete: () => Promise<boolean>;
   onFetchAllUsers: () => Promise<void>;
+  hidePlatformIdentities?: boolean;
+  canManageUsers?: boolean;
 }
 
 const UserTab: React.FC<UserTabProps> = ({
@@ -52,7 +55,9 @@ const UserTab: React.FC<UserTabProps> = ({
   onAddUser,
   onDeleteUser,
   onBatchDelete,
-  onFetchAllUsers
+  onFetchAllUsers,
+  hidePlatformIdentities = false,
+  canManageUsers = true,
 }) => {
   const [addUserForm] = Form.useForm();
 
@@ -70,7 +75,7 @@ const UserTab: React.FC<UserTabProps> = ({
     {
       title: t('common.actions'),
       key: 'actions',
-      render: (_: unknown, record: User) => (
+      render: (_: unknown, record: User) => canManageUsers ? (
         <PermissionWrapper requiredPermissions={['Remove user']}>
           <Popconfirm
             title={t('common.delConfirm')}
@@ -81,9 +86,9 @@ const UserTab: React.FC<UserTabProps> = ({
             <Button type="link">{t('common.delete')}</Button>
           </Popconfirm>
         </PermissionWrapper>
-      ),
+      ) : null,
     },
-  ], [t, onDeleteUser]);
+  ], [t, onDeleteUser, canManageUsers]);
 
   const openUserModal = () => {
     if (!allUserList.length) onFetchAllUsers();
@@ -115,37 +120,38 @@ const UserTab: React.FC<UserTabProps> = ({
   };
 
   return (
-    <>
-      <div className="flex justify-end mb-4">
-        <Search
-          allowClear
-          enterButton
-          className='w-60 mr-[8px]'
-          onSearch={onSearch}
-          placeholder={`${t('common.search')}`}
-        />
-        <PermissionWrapper requiredPermissions={['Add user']}>
-          <Button
-            className="mr-[8px]"
-            type="primary"
-            onClick={openUserModal}
-          >
-            +{t('common.add')}
-          </Button>
-        </PermissionWrapper>
-        <PermissionWrapper requiredPermissions={['Remove user']}>
-          <Button
-            loading={deleteLoading}
-            onClick={handleBatchDeleteClick}
-            disabled={selectedUserKeys.length === 0 || deleteLoading}
-          >
-            {t('system.common.modifydelete')}
-          </Button>
-        </PermissionWrapper>
-      </div>
-      <Spin spinning={loading}>
+    <div className="flex h-full min-h-0 flex-col">
+      <SearchActionBar
+        searchProps={{
+          placeholder: `${t('common.search')}`,
+          onSearch,
+        }}
+        actions={(
+          <>
+            <PermissionWrapper requiredPermissions={['Remove user']}>
+              <Button
+                loading={deleteLoading}
+                disabled={!canManageUsers || selectedUserKeys.length === 0 || deleteLoading}
+                onClick={handleBatchDeleteClick}
+              >
+                {t('system.common.modifydelete')}
+              </Button>
+            </PermissionWrapper>
+            <PermissionWrapper requiredPermissions={['Add user']}>
+              <Button
+                type="primary"
+                disabled={!canManageUsers}
+                onClick={openUserModal}
+              >
+                {t('common.new')}
+              </Button>
+            </PermissionWrapper>
+          </>
+        )}
+      />
+      <SystemManagerFillTable>
         <CustomTable
-          scroll={{ y: 'calc(100vh - 435px)' }}
+          loading={loading}
           rowSelection={{
             selectedRowKeys: selectedUserKeys,
             onChange: (selectedRowKeys) => setSelectedUserKeys(selectedRowKeys as React.Key[]),
@@ -157,10 +163,11 @@ const UserTab: React.FC<UserTabProps> = ({
             current: currentPage,
             pageSize: pageSize,
             total: total,
+            showSizeChanger: true,
             onChange: onTableChange,
           }}
         />
-      </Spin>
+      </SystemManagerFillTable>
       <OperateModal
         title={t('system.role.addUser')}
         closable={false}
@@ -188,7 +195,7 @@ const UserTab: React.FC<UserTabProps> = ({
                 typeof option?.label === 'string' && option.label.toLowerCase().includes(input.toLowerCase())
               }
             >
-              {allUserList.map(user => (
+              {allUserList.filter((user) => !hidePlatformIdentities || (!user.is_auditor && !user.is_superuser)).map(user => (
                 <Option key={user.id} value={user.id} label={`${user.display_name}(${user.username})`}>
                   {user.display_name}({user.username})
                 </Option>
@@ -197,7 +204,7 @@ const UserTab: React.FC<UserTabProps> = ({
           </Form.Item>
         </Form>
       </OperateModal>
-    </>
+    </div>
   );
 };
 

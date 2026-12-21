@@ -10,11 +10,13 @@ _set_auth_cookie_on_response）以及各登录/用户/客户端视图函数。
 """
 
 import json
+import logging
 from unittest.mock import MagicMock, patch
 
 import pytest
 from django.test import RequestFactory
 
+from apps.core.logger import SafeLogException
 from apps.core.views import index_view
 
 
@@ -41,9 +43,13 @@ def _post(data=None, cookies=None, user=None):
 
 
 class TestCheckFirstLogin:
-    def test_empty_group_list_is_first_login(self):
+    def test_empty_group_list_is_not_first_login(self):
         user = MagicMock(group_list=[])
-        assert index_view._check_first_login(user, "Default") is True
+        assert index_view._check_first_login(user, "Default") is False
+
+    def test_missing_group_list_is_not_first_login(self):
+        user = MagicMock(spec=[])
+        assert index_view._check_first_login(user, "Default") is False
 
     def test_single_group_matching_default_is_first_login(self):
         user = MagicMock(group_list=[{"name": "Default"}])
@@ -97,28 +103,54 @@ class TestParseRequestData:
         assert index_view._parse_request_data(req) == {"k": "v"}
 
 
+@pytest.mark.django_db
 class TestSafeGetUserIdByUsername:
     def test_returns_matching_user_id(self):
-        client = MagicMock()
-        client.search_users.return_value = {
-            "data": {"users": [{"username": "alice", "id": 7}, {"username": "bob", "id": 8}]}
-        }
-        assert index_view._safe_get_user_id_by_username(client, "bob") == 8
+        from apps.system_mgmt.models import User
+
+        user = User.objects.create(
+            username="index-lookup-bob",
+            password="x",
+            display_name="Bob",
+            email="index-lookup-bob@example.com",
+            domain="domain.com",
+        )
+        assert index_view._safe_get_user_id_by_username("index-lookup-bob", "domain.com") == user.id
 
     def test_returns_none_when_no_users(self):
-        client = MagicMock()
-        client.search_users.return_value = {"data": {"users": []}}
-        assert index_view._safe_get_user_id_by_username(client, "bob") is None
+        assert index_view._safe_get_user_id_by_username("index-lookup-missing", "domain.com") is None
 
     def test_returns_none_when_no_username_match(self):
-        client = MagicMock()
-        client.search_users.return_value = {"data": {"users": [{"username": "alice", "id": 7}]}}
-        assert index_view._safe_get_user_id_by_username(client, "bob") is None
+        from apps.system_mgmt.models import User
 
-    def test_returns_none_on_exception(self):
-        client = MagicMock()
-        client.search_users.side_effect = RuntimeError("boom")
-        assert index_view._safe_get_user_id_by_username(client, "bob") is None
+        User.objects.create(
+            username="index-lookup-alice",
+            password="x",
+            display_name="Alice",
+            email="index-lookup-alice@example.com",
+            domain="domain.com",
+        )
+        assert index_view._safe_get_user_id_by_username("index-lookup-bob", "domain.com") is None
+
+    def test_returns_none_on_exception(self, mocker, caplog):
+        secret = "password=SUPER-SECRET-TOKEN"
+        original = RuntimeError(secret)
+        mocker.patch.object(index_view.SystemMgmtUser.objects, "filter", side_effect=original)
+        caplog.set_level(logging.ERROR, logger="app")
+        assert index_view._safe_get_user_id_by_username("index-lookup-bob", "domain.com") is None
+        records = [record for record in caplog.records if record.name == "app" and "event=user_id_lookup_failed" in record.getMessage()]
+        assert len(records) == 1
+        record = records[0]
+        assert record.msg == "event=user_id_lookup_failed failed_stage=username_lookup error_type=%s"
+        assert record.args == ("RuntimeError",)
+        assert record.getMessage() == "event=user_id_lookup_failed failed_stage=username_lookup error_type=RuntimeError"
+        assert record.exc_info is not None
+        assert record.exc_info[0] is SafeLogException
+        assert record.exc_info[2] is original.__traceback__
+        formatted = logging.Formatter().format(record)
+        assert secret not in record.getMessage()
+        assert secret not in formatted
+        assert secret not in caplog.text
 
 
 @pytest.mark.django_db
@@ -136,27 +168,27 @@ class TestPortalBrandingAndCookie:
         assert result["watermark_text"] == "secret"
         assert "unrelated_key" not in result
 
-    def test_set_auth_cookie_uses_login_expired_time_setting(self):
+    def test_set_auth_cookie_uses_seven_day_ceiling(self):
         from django.http import JsonResponse
+
         from apps.system_mgmt.models.system_settings import SystemSettings
 
-        SystemSettings.objects.update_or_create(key="login_expired_time", defaults={"value": "2"})  # 2 hours
+        SystemSettings.objects.update_or_create(key="login_expired_time", defaults={"value": "2"})
         response = JsonResponse({"ok": True})
         index_view._set_auth_cookie_on_response(response, "tok123")
 
         cookie = response.cookies["bklite_token"]
         assert cookie.value == "tok123"
-        assert int(cookie["max-age"]) == 2 * 3600
+        assert int(cookie["max-age"]) == 7 * 24 * 3600
         assert cookie["httponly"] is True
         assert cookie["samesite"] == "Lax"
 
-    def test_set_auth_cookie_defaults_when_no_setting(self):
+    def test_set_auth_cookie_ignores_missing_idle_setting(self):
         from django.http import JsonResponse
 
         response = JsonResponse({"ok": True})
         index_view._set_auth_cookie_on_response(response, "tok")
-        # 默认 24h
-        assert int(response.cookies["bklite_token"]["max-age"]) == 24 * 3600
+        assert int(response.cookies["bklite_token"]["max-age"]) == 7 * 24 * 3600
 
 
 # ---------------------------------------------------------------------------
@@ -219,9 +251,7 @@ class TestLoginView:
             patch.object(index_view, "log_user_login_from_request"),
         ):
             MockSM.return_value.login.return_value = {"result": True, "data": {"token": "T"}}
-            resp = index_view.login(
-                _post({"username": "a", "password": "p", "domain": "domain.com", "redirect_url": "/home"})
-            )
+            resp = index_view.login(_post({"username": "a", "password": "p", "domain": "domain.com", "redirect_url": "/home"}))
         assert _json(resp)["data"]["redirect_url"] == "/home"
 
 
@@ -272,6 +302,7 @@ class TestLogoutView:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.django_db
 class TestLoginInfoView:
     """login_info 用 @api_view(['GET']) 装饰，需经 DRF APIRequestFactory 调用并强制认证。"""
 
@@ -291,28 +322,49 @@ class TestLoginInfoView:
             group_list=[{"name": "T"}],
             roles=["r1"],
             group_tree=[],
+            module_group_tree=[],
+            module_admin_apps=[],
+            module_auditor_apps=[],
             locale="en",
             timezone="UTC",
         )
         req = self._get(user)
-        with (
-            patch.object(index_view, "_create_system_mgmt_client"),
-            patch.object(index_view, "_safe_get_user_id_by_username", return_value=42),
-        ):
+        with patch.object(index_view, "_safe_get_user_id_by_username", return_value=42):
             resp = index_view.login_info(req)
         data = json.loads(resp.content)
         assert data["result"] is True
         assert data["data"]["user_id"] == 42
         assert data["data"]["username"] == "alice"
         assert data["data"]["is_superuser"] is True
+        assert data["data"]["active_group_id"] is None
+
+    def test_returns_auditor_flag_without_superuser(self):
+        user = MagicMock(
+            username="auditor",
+            display_name="Auditor",
+            is_superuser=False,
+            is_auditor=True,
+            group_list=[],
+            roles=["auditor"],
+            group_tree=[],
+            module_group_tree=[],
+            module_admin_apps=[],
+            module_auditor_apps=[],
+            locale="en",
+            timezone="UTC",
+        )
+        req = self._get(user)
+        with patch.object(index_view, "_safe_get_user_id_by_username", return_value=7):
+            resp = index_view.login_info(req)
+        data = json.loads(resp.content)
+        assert data["result"] is True
+        assert data["data"]["is_superuser"] is False
+        assert data["data"]["is_auditor"] is True
 
     def test_user_not_found_returns_error(self):
         user = MagicMock(username="ghost", group_list=[])
         req = self._get(user)
-        with (
-            patch.object(index_view, "_create_system_mgmt_client"),
-            patch.object(index_view, "_safe_get_user_id_by_username", return_value=None),
-        ):
+        with patch.object(index_view, "_safe_get_user_id_by_username", return_value=None):
             resp = index_view.login_info(req)
         assert json.loads(resp.content)["result"] is False
 
@@ -337,9 +389,17 @@ class TestResetPwdView:
             mock_client.return_value.reset_pwd.return_value = {"result": True}
             resp = index_view.reset_pwd(req)
         assert _json(resp)["result"] is True
-        mock_client.return_value.reset_pwd.assert_called_once_with(
-            "u", "domain.com", "new", caller_token="ct"
-        )
+        mock_client.return_value.reset_pwd.assert_called_once_with("u", "domain.com", "new", caller_token="ct")
+        assert "bklite_token" not in resp.cookies
+
+    @pytest.mark.django_db
+    def test_success_writes_rotated_session_cookie(self):
+        user = MagicMock(username="u", domain="domain.com")
+        req = _post({"password": "new"}, cookies={"bklite_token": "ct"}, user=user)
+        with patch.object(index_view, "_create_system_mgmt_client") as mock_client:
+            mock_client.return_value.reset_pwd.return_value = {"result": True, "data": {"token": "rotated-token"}}
+            resp = index_view.reset_pwd(req)
+        assert resp.cookies["bklite_token"].value == "rotated-token"
 
 
 class TestOtpViews:
@@ -428,6 +488,17 @@ class TestClientViews:
         _, kwargs = mock_client.return_value.get_user_menus.call_args
         assert kwargs["is_superuser"] is True
 
+    def test_get_user_menus_auditor_is_not_superuser(self):
+        factory = RequestFactory()
+        req = factory.get("/api/user_menus/?name=cmdb")
+        req.user = MagicMock(is_superuser=False, is_auditor=True, roles=["auditor"], role_ids=[1], username="aud")
+        with patch.object(index_view, "_create_system_mgmt_client") as mock_client:
+            mock_client.return_value.get_user_menus.return_value = {"result": True, "data": []}
+            index_view.get_user_menus(req)
+        _, kwargs = mock_client.return_value.get_user_menus.call_args
+        assert kwargs["is_superuser"] is False
+        assert kwargs["is_auditor"] is True
+
     def test_get_all_groups_non_superuser_denied(self):
         req = _post({}, user=MagicMock(is_superuser=False))
         resp = index_view.get_all_groups(req)
@@ -491,9 +562,11 @@ class TestGetClientView:
                 {"is_build_in": False, "description": "app.custom"},
             ],
         }
-        with patch.object(index_view, "_create_system_mgmt_client") as mock_client:
+        with patch.dict(
+            "sys.modules",
+            {"apps.core.enterprise.license_filter": MagicMock(filter_clients_by_license=lambda data: data)},
+        ), patch.object(index_view, "_create_system_mgmt_client") as mock_client:
             mock_client.return_value.get_client.return_value = return_data
-            # 不 patch license_filter 模块 -> ImportError 分支被静默兜底
             resp = index_view.get_client(req)
         data = _json(resp)
         assert data["result"] is True
@@ -521,6 +594,60 @@ class TestGetClientView:
         assert data["result"] is True
         # description 经 loader.get 处理后非空（找不到翻译则回退原 key）
         assert data["data"]["description"]
+
+    def test_get_client_detail_translates_display_name(self):
+        factory = RequestFactory()
+        req = factory.get("/api/client_detail/?name=monitor")
+        req.user = MagicMock(locale="zh-Hans")
+        with patch.object(index_view, "_create_system_mgmt_client") as mock_client:
+            mock_client.return_value.get_client_detail.return_value = {
+                "result": True,
+                "data": {
+                    "name": "monitor",
+                    "display_name": "Monitor",
+                    "description": "app.monitor",
+                    "is_build_in": True,
+                },
+            }
+            resp = index_view.get_client_detail(req)
+        data = _json(resp)
+        assert data["data"]["display_name"] == "监控中心"
+
+    def test_get_client_translates_workflow_like_job(self):
+        req = _post({}, user=MagicMock(username="alice", domain="domain.com", locale="zh-Hans"))
+        return_data = {
+            "result": True,
+            "data": [
+                {
+                    "name": "job",
+                    "display_name": "Job",
+                    "is_build_in": True,
+                    "description": "app.job",
+                    "tags": ["tag.job_execution"],
+                },
+                {
+                    "name": "workflow",
+                    "display_name": "Workflow",
+                    "is_build_in": True,
+                    "description": "app.workflow",
+                    "tags": ["tag.workflow_design", "tag.approval"],
+                },
+            ],
+        }
+        with patch.dict(
+            "sys.modules",
+            {"apps.core.enterprise.license_filter": MagicMock(filter_clients_by_license=lambda data: data)},
+        ), patch.object(index_view, "_create_system_mgmt_client") as mock_client:
+            mock_client.return_value.get_client.return_value = return_data
+            resp = index_view.get_client(req)
+        data = _json(resp)
+        job, workflow = data["data"]
+        assert job["display_name"] == "作业管理"
+        assert job["description"] == "快速创建并执行作业，统一管理脚本执行、文件分发和定时任务"
+        assert job["tags"] == ["作业执行"]
+        assert workflow["display_name"] == "编排中心"
+        assert workflow["description"] == ("通过可视化流程设计、自动化执行、人工审批与运行追踪，统一编排跨系统运维任务。")
+        assert workflow["tags"] == ["流程设计", "人工审批"]
 
 
 class TestViewExceptionPaths:

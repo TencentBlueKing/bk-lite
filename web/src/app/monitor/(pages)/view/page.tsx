@@ -1,6 +1,10 @@
 'use client';
+import './register-view-pilot';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Segmented } from 'antd';
+import CompactEmptyState from '@/components/compact-empty-state';
+import { useSearchParams } from 'next/navigation';
+import { useTranslation } from '@/utils/i18n';
 import useApiClient from '@/utils/request';
 import useMonitorApi from '@/app/monitor/api';
 import { TreeItem, ObjectItem } from '@/app/monitor/types';
@@ -9,11 +13,23 @@ import viewStyle from './index.module.scss';
 import TreeSelector from '@/app/monitor/components/treeSelector';
 import ViewList from './viewList';
 import ViewHive from './viewHive';
+import { GoToIntegrationButton } from './integrationOnboard';
 import ResizableSidebar from '@/app/monitor/components/resizableSidebar';
 import { cloneDeep } from 'lodash';
+import { getProfessionalObjectDisplayName } from '@/app/monitor/dashboards/registry';
+import { findByMonitorId, toMonitorIdString } from '@/app/monitor/utils/monitorIds';
+import { buildMonitorObjectSidebarTree } from '@/app/monitor/utils/monitorObject';
+import { useMonitorObjectQuery } from '@/app/monitor/hooks/useMonitorObjectQuery';
+import {
+  VIEW_OBJECT_QUERY_PARAM,
+  resolveMonitorObjectQueryId
+} from '@/app/monitor/utils/monitorObjectQuery';
 
 const Integration = () => {
   const { isLoading } = useApiClient();
+  const { t } = useTranslation();
+  const searchParams = useSearchParams();
+  const { syncObjectId } = useMonitorObjectQuery(VIEW_OBJECT_QUERY_PARAM);
   const { getMonitorObject } = useMonitorApi();
   const [treeData, setTreeData] = useState<TreeItem[]>([]);
   const [objects, setObjects] = useState<ObjectItem[]>([]);
@@ -23,10 +39,15 @@ const Integration = () => {
   const [displayType, setDisplayType] = useState<string>('list');
   const tableOptions = useTableOptions();
 
+  const activeObject = useMemo(
+    () => findByMonitorId(objects, objectId),
+    [objects, objectId]
+  );
+
   const showTab = useMemo(() => {
-    const objectName = objects.find((item) => item.id === objectId)?.name || '';
+    const objectName = activeObject?.name || '';
     return ['Pod', 'Node'].includes(objectName);
-  }, [objects, objectId]);
+  }, [activeObject]);
 
   useEffect(() => {
     if (isLoading) return;
@@ -36,6 +57,7 @@ const Integration = () => {
   const handleObjectChange = async (id: string) => {
     setObjectId(id);
     setDisplayType('list');
+    syncObjectId(id);
   };
 
   const onDisplayTypeChange = async (value: string) => {
@@ -52,37 +74,50 @@ const Integration = () => {
       setTreeData(_treeData);
       if (type === 'update') return;
       setObjects(data);
-      setDefaultSelectObj(data[0]?.id);
     } finally {
       setTreeLoading(false);
     }
   };
 
+  useEffect(() => {
+    if (!objects.length) return;
+    const selectedId = resolveMonitorObjectQueryId({
+      searchParams,
+      objects,
+      fallback: objects[0]?.id
+    });
+    setObjectId(selectedId);
+    setDefaultSelectObj(selectedId);
+    if (selectedId) {
+      syncObjectId(selectedId);
+    }
+  }, [objects, searchParams, syncObjectId]);
+
+  useEffect(() => {
+    if (!objects.length || !objectId || activeObject) return;
+    const fallbackId = resolveMonitorObjectQueryId({
+      searchParams,
+      objects,
+      fallback: objects[0]?.id
+    });
+    if (!fallbackId || String(fallbackId) === String(objectId)) return;
+    setObjectId(fallbackId);
+    setDefaultSelectObj(fallbackId);
+    syncObjectId(fallbackId);
+  }, [activeObject, objectId, objects, searchParams, syncObjectId]);
+
   const getTreeData = (data: ObjectItem[]): TreeItem[] => {
-    const groupedData = data.reduce((acc, item) => {
-      if (!acc[item.type]) {
-        acc[item.type] = {
-          title: item.display_type || '--',
-          key: item.type,
-          children: [],
-        };
-      }
-      acc[item.type].children.push({
-        title: item.display_name || '--',
+    return buildMonitorObjectSidebarTree(
+      data,
+      (item) => ({
+        title: getProfessionalObjectDisplayName(item.name, item.display_name) || '--',
         label: item.name || '--',
-        key: item.id,
+        key: toMonitorIdString(item.id),
         icon: item.icon,
         count: item.instance_count || 0,
         children: [],
-      });
-      return acc;
-    }, {} as Record<string, TreeItem>);
-    if (groupedData.Other) {
-      groupedData.Other.children = groupedData.Other.children.filter(
-        (item) => item.label !== 'SNMP Trap'
-      );
-    }
-    return Object.values(groupedData);
+      })
+    );
   };
 
   const updateTree = () => {
@@ -104,19 +139,44 @@ const Integration = () => {
       <div className={viewStyle.table}>
         {showTab && (
           <Segmented
-            className="mb-[16px]"
+            className="mb-[16px] shrink-0"
             options={tableOptions}
             value={displayType}
             onChange={onDisplayTypeChange}
           />
         )}
-        {displayType === 'list' ? (
-          <ViewList
-            objects={objects}
-            objectId={objectId}
-            showTab={showTab}
-            updateTree={updateTree}
-          />
+        {treeLoading ? (
+          <div className="space-y-3 p-1" aria-busy="true" aria-label="loading">
+            <div className="h-10 animate-neutral-pulse rounded-md bg-[var(--color-fill-2)]" />
+            <div className="h-10 animate-neutral-pulse rounded-md bg-[var(--color-fill-2)]" />
+            {Array.from({ length: 6 }).map((_, index) => (
+              <div key={index} className="h-8 animate-neutral-pulse rounded-md bg-[var(--color-fill-1)]" />
+            ))}
+          </div>
+        ) : !objects.length ? (
+          <CompactEmptyState
+            description={t('monitor.views.noMonitorObject')}
+            className="mt-[80px]"
+          >
+            <div className="mt-2 flex flex-col items-center gap-2">
+              <span className="text-xs leading-4 text-[var(--color-text-3)]">
+                {t('monitor.views.emptyObjectGuide')}
+              </span>
+              <GoToIntegrationButton variant="primary" />
+            </div>
+          </CompactEmptyState>
+        ) : !activeObject ? (
+          <CompactEmptyState description="请选择左侧监控对象" className="mt-[80px]" />
+        ) : displayType === 'list' ? (
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            <ViewList
+              key={objectId}
+              objects={objects}
+              objectId={objectId}
+              showTab={showTab}
+              updateTree={updateTree}
+            />
+          </div>
         ) : (
           <ViewHive
             objects={objects}

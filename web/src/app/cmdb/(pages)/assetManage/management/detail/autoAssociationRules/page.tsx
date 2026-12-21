@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Modal, Space, Switch, Tag, message } from 'antd';
+import { PlusOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import CustomTable from '@/components/custom-table';
 import PermissionWrapper from '@/components/permission';
@@ -19,6 +20,10 @@ import type {
 } from '@/app/cmdb/types/assetManage';
 import AutoAssociationRuleModal, { AutoAssociationRuleModalRef } from './autoAssociationRuleModal';
 import { CONSTRAINT_List } from '@/app/cmdb/constants/asset';
+import {
+  formatAutoAssociationPairLabel,
+  hasAutoAssociationPairableFields,
+} from '@/app/cmdb/utils/autoAssociationTagMatch';
 
 const AutoAssociationRulesPage: React.FC = () => {
   const { t } = useTranslation();
@@ -32,6 +37,7 @@ const AutoAssociationRulesPage: React.FC = () => {
   const modelList = commonContext?.modelList || [];
   const {
     getModelAttrList,
+    getModelAttrListBatch,
     getModelAssociations,
     getModelAutoAssociationRules,
     createModelAutoAssociationRule,
@@ -86,13 +92,8 @@ const AutoAssociationRulesPage: React.FC = () => {
             .filter(Boolean),
         ),
       );
-      const targetAttrEntries = await Promise.all(
-        targetModelIds.map(async (targetModelId) => {
-          const attrs = await getModelAttrList(targetModelId) as AttrFieldType[];
-          return [targetModelId, attrs || []] as const;
-        }),
-      );
-      setAllModelAttrsMap(Object.fromEntries(targetAttrEntries));
+      const targetAttrs = await getModelAttrListBatch(targetModelIds);
+      setAllModelAttrsMap(targetAttrs as Record<string, AttrFieldType[]>);
     } finally {
       setLoading(false);
     }
@@ -102,23 +103,15 @@ const AutoAssociationRulesPage: React.FC = () => {
     loadData();
   }, [modelDetail?.model_name, modelId, modelNameMap]);
 
-  const unsupportedAttrTypes = useMemo(() => new Set(['enum', 'tag', 'table', 'organization', 'user']), []);
-
   const creatableRules = useMemo(() => {
-    return editableAssociations.filter((item) => {
-      const validCurrentAttrs = currentModelAttrs.filter((field) => {
-        const attrType = String(field.attr_type || '');
-        return attrType && !unsupportedAttrTypes.has(attrType);
-      });
-      const targetAttrs = allModelAttrsMap[item.form_target_model_id] || [];
-      const validTargetTypes = new Set(
-        targetAttrs
-          .map((field) => String(field.attr_type || ''))
-          .filter((attrType) => attrType && !unsupportedAttrTypes.has(attrType)),
-      );
-      return validCurrentAttrs.some((field) => validTargetTypes.has(String(field.attr_type || '')));
-    });
-  }, [allModelAttrsMap, currentModelAttrs, editableAssociations, unsupportedAttrTypes]);
+    return editableAssociations.filter((item) =>
+      hasAutoAssociationPairableFields(
+        currentModelAttrs,
+        allModelAttrsMap[item.form_target_model_id] || [],
+        item.current_side,
+      ),
+    );
+  }, [allModelAttrsMap, currentModelAttrs, editableAssociations]);
 
   const showModal = (mode: 'create' | 'edit', rule?: ModelAutoAssociationRuleItem) => {
     modalRef.current?.showModal({
@@ -211,10 +204,8 @@ const AutoAssociationRulesPage: React.FC = () => {
         return pairs.length ? (
             <Space wrap>
               {pairs.map((pair) => (
-                <Tag key={`${record.model_asst_id}-${record.rule_id}-${pair.src_field_id}-${pair.dst_field_id}`}>
-                  {getCurrentSide(record) === 'src'
-                    ? `${pair.src_field_id} = ${pair.dst_field_id}`
-                    : `${pair.dst_field_id} = ${pair.src_field_id}`}
+                <Tag key={`${record.model_asst_id}-${record.rule_id}-${pair.src_field_id}-${pair.dst_field_id}-${pair.dst_tag_key || ''}`}>
+                  {formatAutoAssociationPairLabel(pair, getCurrentSide(record))}
                 </Tag>
               ))}
           </Space>
@@ -279,12 +270,17 @@ const AutoAssociationRulesPage: React.FC = () => {
   ];
 
   return (
-    <div>
+    <div className="min-w-0 w-full">
       <Alert className="mb-[12px]" type="info" showIcon banner message={t('Model.autoAssociationRuleTip')} />
       <div className="flex justify-end mb-[16px]">
         <PermissionWrapper requiredPermissions={['Edit Model']} instPermissions={modelPermission}>
-          <Button type="primary" disabled={!creatableRules.length} onClick={() => showModal('create')}>
-            {t('Model.addAutoAssociationRule')}
+          <Button
+            type="primary"
+            icon={<PlusOutlined />}
+            disabled={!creatableRules.length}
+            onClick={() => showModal('create')}
+          >
+            {t('common.new')}
           </Button>
         </PermissionWrapper>
       </div>

@@ -3,7 +3,7 @@ export const useStorageConfig = () => {
     instance_type: 'storage',
     dashboardDisplay: [
       {
-        indexId: 'device_cpu_usage',
+        indexId: 'sangfor_eds_cluster_host_num',
         displayType: 'single',
         sortIndex: 0,
         displayDimension: [],
@@ -13,7 +13,7 @@ export const useStorageConfig = () => {
         }
       },
       {
-        indexId: 'device_memory_usage',
+        indexId: 'sangfor_eds_cluster_physical_usage_percent',
         displayType: 'single',
         sortIndex: 1,
         displayDimension: [],
@@ -23,7 +23,7 @@ export const useStorageConfig = () => {
         }
       },
       {
-        indexId: 'device_total_incoming_traffic',
+        indexId: 'sangfor_eds_cluster_total_physical_bytes',
         displayType: 'single',
         sortIndex: 2,
         displayDimension: [],
@@ -33,7 +33,7 @@ export const useStorageConfig = () => {
         }
       },
       {
-        indexId: 'device_total_outgoing_traffic',
+        indexId: 'sangfor_eds_cluster_used_physical_bytes',
         displayType: 'single',
         sortIndex: 3,
         displayDimension: [],
@@ -43,82 +43,33 @@ export const useStorageConfig = () => {
         }
       },
       {
-        indexId: 'snmp_uptime',
-        displayType: 'lineChart',
+        indexId: 'sangfor_eds_block_pool_usage_rate',
+        displayType: 'single',
         sortIndex: 4,
         displayDimension: [],
         style: {
           height: '200px',
-          width: '49%'
+          width: '24%'
         }
       },
       {
-        indexId: 'device_temperature_celsius',
-        displayType: 'lineChart',
+        indexId: 'sangfor_eds_capacity_pool_usage_rate',
+        displayType: 'single',
         sortIndex: 5,
-        displayDimension: ['descr'],
+        displayDimension: [],
         style: {
           height: '200px',
-          width: '49%'
+          width: '24%'
         }
       },
       {
-        indexId: 'interfaces',
-        displayType: 'multipleIndexsTable',
+        indexId: 'sangfor_eds_cluster_abnormal_manage_nic_num',
+        displayType: 'single',
         sortIndex: 6,
-        displayDimension: [
-          'ifOperStatus',
-          'ifHighSpeed',
-          'ifInErrors',
-          'ifOutErrors',
-          'ifInUcastPkts',
-          'ifOutUcastPkts',
-          'ifInOctets',
-          'ifOutOctets'
-        ],
-        style: {
-          height: '400px',
-          width: '100%'
-        }
-      },
-      {
-        indexId: 'device_fan_state',
-        displayType: 'lineChart',
-        sortIndex: 7,
-        displayDimension: ['descr'],
+        displayDimension: [],
         style: {
           height: '200px',
-          width: '49%'
-        }
-      },
-      {
-        indexId: 'device_psu_state',
-        displayType: 'lineChart',
-        sortIndex: 8,
-        displayDimension: ['descr'],
-        style: {
-          height: '200px',
-          width: '49%'
-        }
-      },
-      {
-        indexId: 'device_disk_state',
-        displayType: 'lineChart',
-        sortIndex: 9,
-        displayDimension: ['descr'],
-        style: {
-          height: '200px',
-          width: '49%'
-        }
-      },
-      {
-        indexId: 'device_raid_state',
-        displayType: 'lineChart',
-        sortIndex: 10,
-        displayDimension: ['descr'],
-        style: {
-          height: '200px',
-          width: '49%'
+          width: '24%'
         }
       }
     ],
@@ -127,18 +78,7 @@ export const useStorageConfig = () => {
       default: ['instance_id']
     },
     collectTypes: {
-      'Storage IPMI': 'ipmi',
-      OceanStor: 'oceanstor',
-      'Storage Synology SNMP': 'snmp_synology',
-      'Storage MacroSAN SNMP': 'snmp_macrosan',
-      'Storage Sugon SNMP': 'snmp_sugon',
-      'Storage NetApp SNMP': 'snmp_netapp',
-      'Storage Fujitsu SNMP': 'snmp_fujitsu',
-      'Storage Inspur SNMP': 'snmp_inspur',
-      'Storage CeresData SNMP': 'snmp_ceresdata',
-      'Storage Dell SC8000 SNMP': 'snmp_dellsc8000',
-      'Storage Dell PowerVault SNMP': 'snmp_dellpowervault',
-      'Storage Hikvision SNMP': 'snmp_hikvision',
-    },
+      'Storage Sangfor EDS SNMP': 'snmp_storage_sangfor_eds'
+    }
   };
 };

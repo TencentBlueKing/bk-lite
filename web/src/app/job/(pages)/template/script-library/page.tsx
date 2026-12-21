@@ -1,30 +1,51 @@
 'use client';
 
-import React, { useEffect, useState, useCallback, useMemo } from 'react';
+import React, { useState, useRef } from 'react';
 import {
   Button,
   Tag,
-  Modal,
+  Popconfirm,
   message,
   Form,
   Input,
   Switch,
-  Table,
+  Upload,
+  Modal,
+  Radio,
+  Select,
 } from 'antd';
-import { PlusOutlined, DeleteOutlined, CheckOutlined, CloseOutlined } from '@ant-design/icons';
+import {
+  PlusOutlined,
+  MinusOutlined,
+  DeleteOutlined,
+  CheckOutlined,
+  CloseOutlined,
+} from '@ant-design/icons';
 import CustomTable from '@/components/custom-table';
 import OperateModal from '@/components/operate-modal';
+import ImportFileModalShell from '@/components/import-file-modal-shell';
 import { useTranslation } from '@/utils/i18n';
-import useApiClient from '@/utils/request';
+import { useUserInfoContext } from '@/context/userInfo';
+import usePermissions from '@/hooks/usePermissions';
+import LibraryBatchMenu from '../library-batch-menu';
+import useTemplateLibraryList from '../use-template-library-list';
 import useJobApi from '@/app/job/api';
-import { Script, ScriptFormData, ScriptParam, ScriptType } from '@/app/job/types';
+import { RECORD_ENTRY } from '@/app/job/utils/record-return';
+import { Script, ScriptFormData, ScriptParam, ScriptParamType, ScriptType } from '@/app/job/types';
 import { ColumnItem } from '@/types';
 import GroupTreeSelect from '@/components/group-tree-select';
-import SearchCombination from '@/components/search-combination';
-import { SearchFilters, FieldConfig } from '@/components/search-combination/types';
-import ScriptEditor from '@/app/job/components/script-editor';
+import SearchActionBar from '@/components/search-action-bar';
+import TopSection from '@/components/top-section';
+import ScriptEditor from '@/components/script-editor';
+import { buildJobBuiltinScriptVariables } from '@/app/job/constants/builtin-script-vars';
+import TemplateVersionDrawer from '@/app/job/components/template-version-drawer';
+import VersionBadge from '@/components/version-badge';
+import OrganizationTags, { getOrganizationColumnWidth } from '@/app/job/components/organization-tags';
+import Permission from '@/components/permission';
 import { useRouter } from 'next/navigation';
 import styles from './page.module.scss';
+
+const PARAM_FORM_NAME = 'scriptParameter';
 
 const SCRIPT_TYPE_COLOR: Record<ScriptType, string> = {
   shell: 'blue',
@@ -40,36 +61,98 @@ const SCRIPT_TYPE_OPTIONS: { value: ScriptType; label: string }[] = [
   { value: 'powershell', label: 'PowerShell' },
 ];
 
+interface EnumOptionsEditorProps {
+  value?: string[];
+  onChange?: (value: string[]) => void;
+  placeholder?: string;
+}
+
+/** Form 受控组件：枚举选项加减行编辑 */
+const EnumOptionsEditor: React.FC<EnumOptionsEditorProps> = ({
+  value,
+  onChange,
+  placeholder,
+}) => {
+  const options = value && value.length > 0 ? value : [''];
+
+  const update = (next: string[]) => {
+    onChange?.(next);
+  };
+
+  return (
+    <ul className="m-0 p-0 list-none">
+      {options.map((option, index) => (
+        <li key={`enum-opt-${index}`} className="mb-2 flex items-center">
+          <Input
+            className="mr-[10px] flex-1"
+            value={option}
+            placeholder={placeholder}
+            onChange={(e) => {
+              const next = options.map((item, i) => (i === index ? e.target.value : item));
+              update(next);
+            }}
+          />
+          <PlusOutlined
+            className="mr-[10px] cursor-pointer text-[var(--color-primary)]"
+            onClick={() => {
+              const next = [...options];
+              next.splice(index + 1, 0, '');
+              update(next);
+            }}
+          />
+          {options.length > 1 && (
+            <MinusOutlined
+              className="cursor-pointer text-[var(--color-primary)]"
+              onClick={() => update(options.filter((_, i) => i !== index))}
+            />
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+};
+
 const ScriptLibraryPage = () => {
+  const { userId, selectedGroup } = useUserInfoContext();
+  return <ScriptLibrary key={JSON.stringify([userId, selectedGroup?.id])} />;
+};
+
+const ScriptLibrary = () => {
   const { t } = useTranslation();
-  const { isLoading: isApiReady } = useApiClient();
+  const { hasPermission } = usePermissions();
   const {
     getScriptList,
+    getScriptSelectionIds,
+    batchDeleteScripts,
     getScriptDetail,
     createScript,
     updateScript,
     deleteScript,
+    exportScripts,
+    importScripts,
   } = useJobApi();
   const router = useRouter();
 
   const [form] = Form.useForm();
-  const [paramForm] = Form.useForm();
-  const [data, setData] = useState<Script[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [searchFilters, setSearchFilters] = useState<SearchFilters>({});
-  const [pagination, setPagination] = useState({
-    current: 1,
-    total: 0,
-    pageSize: 20,
-  });
+  const [paramForm] = Form.useForm<ScriptParam>();
+  const [importForm] = Form.useForm();
+  const {
+    data, loading, searchKey, setSearchKey, appliedSearch, pagination, selection, fetchData, handleSearch, handleTableChange,
+  } = useTemplateLibraryList({ resource: 'script', loadPage: getScriptList, loadIds: getScriptSelectionIds });
 
   const [modalOpen, setModalOpen] = useState(false);
   const [modalType, setModalType] = useState<'add' | 'edit' | 'view'>('add');
   const [editingScript, setEditingScript] = useState<Script | null>(null);
   const [confirmLoading, setConfirmLoading] = useState(false);
 
+  const [importModalOpen, setImportModalOpen] = useState(false);
+  const [versionScriptId, setVersionScriptId] = useState<number | null>(null);
+  const [importFile, setImportFile] = useState<File | null>(null);
+  const [importConfirmLoading, setImportConfirmLoading] = useState(false);
+
   // Script editor state
   const [scriptLang, setScriptLang] = useState<ScriptType>('shell');
+  const [scriptVariablePanelExpanded, setScriptVariablePanelExpanded] = useState(false);
   const [scriptContent, setScriptContent] = useState<Record<ScriptType, string>>({
     shell: '',
     bat: '',
@@ -79,92 +162,12 @@ const ScriptLibraryPage = () => {
 
   // Params management
   const [params, setParams] = useState<ScriptParam[]>([]);
-  const [paramFormVisible, setParamFormVisible] = useState(false);
-  const [editingParamIndex, setEditingParamIndex] = useState<number | null>(null);
-
-  const fetchData = useCallback(
-    async (fetchParams: { filters?: SearchFilters; current?: number; pageSize?: number } = {}) => {
-      setLoading(true);
-      try {
-        const filters = fetchParams.filters ?? searchFilters;
-        const queryParams: Record<string, unknown> = {
-          page: fetchParams.current ?? pagination.current,
-          page_size: fetchParams.pageSize ?? pagination.pageSize,
-        };
-        if (filters && Object.keys(filters).length > 0) {
-          Object.entries(filters).forEach(([field, conditions]) => {
-            conditions.forEach((condition) => {
-              if (condition.lookup_expr === 'in' && Array.isArray(condition.value)) {
-                queryParams[field] = (condition.value as string[]).join(',');
-              } else {
-                queryParams[field] = condition.value;
-              }
-            });
-          });
-        }
-        const res = await getScriptList(queryParams as any);
-        setData(res.items || []);
-        setPagination((prev) => ({
-          ...prev,
-          total: res.count || 0,
-        }));
-      } finally {
-        setLoading(false);
-      }
-    },
-    [searchFilters, pagination.current, pagination.pageSize]
-  );
-
-  useEffect(() => {
-    if (!isApiReady) {
-      fetchData();
-    }
-  }, [isApiReady]);
-
-  useEffect(() => {
-    if (!isApiReady) {
-      fetchData();
-    }
-  }, [pagination.current, pagination.pageSize]);
-
-  const handleSearchChange = useCallback((filters: SearchFilters) => {
-    setSearchFilters(filters);
-    setPagination((prev) => ({ ...prev, current: 1 }));
-    fetchData({ filters, current: 1 });
-  }, [fetchData]);
-
-  const fieldConfigs: FieldConfig[] = useMemo(() => [
-    {
-      name: 'name',
-      label: t('job.scriptName'),
-      lookup_expr: 'icontains',
-    },
-    {
-      name: 'script_type',
-      label: t('job.scriptType'),
-      lookup_expr: 'in',
-      options: SCRIPT_TYPE_OPTIONS.map((o) => ({ id: o.value, name: o.label })),
-    },
-    {
-      name: 'team',
-      label: t('job.organization'),
-      lookup_expr: 'icontains',
-    },
-    {
-      name: 'created_by',
-      label: t('job.creator'),
-      lookup_expr: 'icontains',
-    },
-    {
-      name: 'description',
-      label: t('job.scriptDescription'),
-      lookup_expr: 'icontains',
-    },
-  ], [t]);
-
-  const handleTableChange = (pag: any) => {
-    setPagination(pag);
-  };
+  const [paramEditor, setParamEditor] = useState<'add' | number | null>(null);
+  const paramListRef = useRef<HTMLDivElement>(null);
+  const confirmedParamIndex = useRef<number | null>(null);
+  const isEnumParam = Form.useWatch('type', paramForm) === 'enum';
+  const enumOptionsWatch = Form.useWatch('options', paramForm);
+  const enumOptions = enumOptionsWatch && enumOptionsWatch.length > 0 ? enumOptionsWatch : [''];
 
   const formatTime = (timeStr: string) => {
     if (!timeStr) return '-';
@@ -173,17 +176,25 @@ const ScriptLibraryPage = () => {
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
   };
 
-  const resetEditorState = () => {
+  const resetEditorState = (content = { shell: '', bat: '', python: '', powershell: '' }) => {
     setScriptLang('shell');
-    setScriptContent({ shell: '', bat: '', python: '', powershell: '' });
+    setScriptContent(content);
     setParams([]);
+    setParamEditor(null);
+    confirmedParamIndex.current = null;
+    setScriptVariablePanelExpanded(false);
   };
 
   const openAddModal = () => {
     setModalType('add');
     setEditingScript(null);
     form.resetFields();
-    resetEditorState();
+    resetEditorState({
+      shell: t('job.scriptTemplateShell'),
+      bat: t('job.scriptTemplateBat'),
+      python: t('job.scriptTemplatePython'),
+      powershell: t('job.scriptTemplatePowershell'),
+    });
     setModalOpen(true);
   };
 
@@ -253,19 +264,11 @@ const ScriptLibraryPage = () => {
     })();
   };
 
-  const handleDelete = (record: Script) => {
-    Modal.confirm({
-      title: t('job.deleteScript'),
-      content: t('job.deleteScriptConfirm'),
-      okText: t('job.confirm'),
-      cancelText: t('job.cancel'),
-      centered: true,
-      onOk: async () => {
-        await deleteScript(record.id);
-        message.success(t('job.deleteScript'));
-        fetchData();
-      },
-    });
+  const handleDelete = async (record: Script) => {
+    await deleteScript(record.id);
+    selection.removeFromSelection(record.id);
+    message.success(t('job.deleteScript'));
+    fetchData();
   };
 
   const handleSubmit = async () => {
@@ -297,70 +300,177 @@ const ScriptLibraryPage = () => {
     }
   };
 
-  // Inline param form handlers
+  const handleExportScripts = async (ids: number[]) => {
+    try {
+      const blob = await exportScripts(ids);
+      const url = window.URL.createObjectURL(new Blob([blob]));
+      const link = document.createElement('a');
+      link.href = url;
+      link.setAttribute('download', 'script-pack.zip');
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(url);
+      message.success(t('job.exportScriptsSuccess'));
+    } catch {
+      message.error(t('job.exportScriptsFailed'));
+    }
+  };
+
+  const openImportModal = () => {
+    importForm.resetFields();
+    setImportFile(null);
+    setImportModalOpen(true);
+  };
+
+  const handleImportScripts = async () => {
+    try {
+      const values = await importForm.validateFields();
+      if (!importFile) {
+        message.warning(t('job.pleaseUploadFile'));
+        return;
+      }
+      setImportConfirmLoading(true);
+      const result = await importScripts(importFile, values.team || []);
+      setImportModalOpen(false);
+      selection.clearSelection();
+      const summary = t('job.importScriptsResult', undefined, {
+        created: result.created.length,
+        skipped: result.skipped.length,
+        failed: result.failed.length,
+      });
+      const detailLines = [
+        ...result.skipped.map((item) => `${item.name}: ${item.reason}`),
+        ...result.failed.map((item) => `${item.name}: ${item.reason}`),
+      ];
+      Modal.info({
+        title: t('job.importScriptsSuccess'),
+        content: (
+          <div className="space-y-2">
+            <div>{summary}</div>
+            {detailLines.length > 0 && (
+              <ul className="m-0 pl-4 text-[var(--color-text-3)]">
+                {detailLines.map((line) => (
+                  <li key={line}>{line}</li>
+                ))}
+              </ul>
+            )}
+          </div>
+        ),
+      });
+      fetchData();
+    } catch {
+      // validation or API error
+    } finally {
+      setImportConfirmLoading(false);
+    }
+  };
+
   const openAddParamForm = () => {
-    setEditingParamIndex(null);
     paramForm.resetFields();
-    paramForm.setFieldsValue({ is_encrypted: false, is_required: false });
-    setParamFormVisible(true);
+    paramForm.setFieldsValue({
+      type: 'text',
+      is_encrypted: false,
+      is_required: false,
+      default: undefined,
+      description: undefined,
+      options: [''],
+    });
+    setParamEditor('add');
   };
 
   const openEditParamForm = (index: number) => {
-    setEditingParamIndex(index);
+    const current = params[index];
+    const type: ScriptParamType = current.type === 'enum' ? 'enum' : 'text';
+    const initialOptions =
+      type === 'enum' && current.options && current.options.length > 0
+        ? [...current.options]
+        : [''];
     paramForm.resetFields();
-    paramForm.setFieldsValue(params[index]);
-    setParamFormVisible(true);
+    paramForm.setFieldsValue({
+      ...current,
+      type,
+      // 空默认用 undefined，避免 Select allowClear 把 '' 当成有值而显示清空图标
+      default: current.default || undefined,
+      is_encrypted: type === 'enum' ? false : !!current.is_encrypted,
+      options: initialOptions,
+    });
+    setParamEditor(index);
   };
 
-  const cancelParamForm = () => {
-    paramForm.resetFields();
-    setEditingParamIndex(null);
-    setParamFormVisible(false);
-  };
-
-  const handleParamSubmit = async () => {
-    try {
-      const values = await paramForm.validateFields();
-      const param: ScriptParam = {
-        name: values.name,
-        description: values.description || '',
-        default: values.default || '',
-        is_encrypted: values.is_encrypted || false,
-        is_required: values.is_required || false,
-      };
-      if (editingParamIndex !== null) {
-        const updated = [...params];
-        updated[editingParamIndex] = param;
-        setParams(updated);
-      } else {
-        setParams([...params, param]);
-      }
-      cancelParamForm();
-    } catch {
-      // validation error
+  const focusConfirmedParam = () => {
+    const index = confirmedParamIndex.current;
+    if (index !== null) {
+      paramListRef.current?.querySelector<HTMLButtonElement>(`[data-param-edit="${index}"]`)?.focus();
+      confirmedParamIndex.current = null;
     }
+  };
+
+  const handleParamTypeChange = (type: ScriptParamType) => {
+    if (type === 'enum') {
+      const currentOptions = paramForm.getFieldValue('options');
+      const nextOptions = currentOptions && currentOptions.length > 0 ? currentOptions : [''];
+      paramForm.setFieldsValue({ is_encrypted: false, options: nextOptions });
+      const currentDefault = paramForm.getFieldValue('default');
+      if (currentDefault && !nextOptions.map((item) => item.trim()).includes(currentDefault)) {
+        paramForm.setFieldsValue({ default: undefined });
+      }
+    }
+  };
+
+  const handleParamSubmit = (values: ScriptParam) => {
+    if (paramEditor === null) return;
+    const type = values.type ?? 'text';
+    const param: ScriptParam = {
+      name: values.name,
+      description: values.description || '',
+      default: values.default || '',
+      is_encrypted: type === 'enum' ? false : !!values.is_encrypted,
+      is_required: !!values.is_required,
+      type,
+    };
+    if (type === 'enum') {
+      param.options = (values.options ?? []).map((item) => item.trim()).filter(Boolean);
+    }
+    const index = paramEditor === 'add' ? params.length : paramEditor;
+    const updated = [...params];
+    updated[index] = param;
+    setParams(updated);
+    confirmedParamIndex.current = index;
+    setParamEditor(null);
   };
 
   const handleDeleteParam = (index: number) => {
     setParams(params.filter((_, i) => i !== index));
   };
 
+  // name / default / description 不写 render，交给 CustomTable 的 EllipsisWithTooltip
   const paramColumns = [
     {
       title: t('job.paramName'),
       dataIndex: 'name',
       key: 'name',
+      width: 120,
+    },
+    {
+      title: t('job.paramType'),
+      dataIndex: 'type',
+      key: 'type',
+      width: 72,
+      render: (val: ScriptParamType | undefined) =>
+        val === 'enum' ? t('job.paramTypeEnum') : t('job.paramTypeText'),
     },
     {
       title: t('job.defaultValue'),
       dataIndex: 'default',
       key: 'default',
-      render: (val: string) => val || '-',
+      width: 100,
     },
     {
       title: t('job.isRequired'),
       dataIndex: 'is_required',
       key: 'is_required',
+      width: 88,
       render: (val: boolean) =>
         val ? <CheckOutlined className="text-green-500" /> : <CloseOutlined className="text-gray-400" />,
     },
@@ -368,6 +478,7 @@ const ScriptLibraryPage = () => {
       title: t('job.isEncrypted'),
       dataIndex: 'is_encrypted',
       key: 'is_encrypted',
+      width: 88,
       render: (val: boolean) =>
         val ? <CheckOutlined className="text-green-500" /> : <CloseOutlined className="text-gray-400" />,
     },
@@ -375,30 +486,40 @@ const ScriptLibraryPage = () => {
       title: t('job.paramDescription'),
       dataIndex: 'description',
       key: 'description',
-      render: (val: string) => val || '-',
     },
     {
       title: t('job.operation'),
       key: 'action',
       width: 100,
+      fixed: 'right' as const,
       render: (_: unknown, __: ScriptParam, index: number) => (
         <div className="flex items-center gap-3">
-          <a
-            className="text-[var(--color-primary)] cursor-pointer"
+          <Button
+            type="link"
+            size="small"
+            className="!p-0"
+            data-param-edit={index}
             onClick={() => openEditParamForm(index)}
           >
             {t('job.editRule')}
-          </a>
-          <a
-            className="text-red-500 cursor-pointer"
-            onClick={() => handleDeleteParam(index)}
+          </Button>
+          <Popconfirm
+            title={t('common.deleteConfirm')}
+            okText={t('job.confirm')}
+            cancelText={t('job.cancel')}
+            okButtonProps={{ danger: true }}
+            onConfirm={() => handleDeleteParam(index)}
           >
-            <DeleteOutlined />
-          </a>
+            <a className="text-red-500 cursor-pointer">
+              <DeleteOutlined />
+            </a>
+          </Popconfirm>
         </div>
       ),
     },
   ];
+
+  const organizationColumnWidth = getOrganizationColumnWidth(data);
 
   const columns: ColumnItem[] = [
     {
@@ -413,7 +534,7 @@ const ScriptLibraryPage = () => {
       key: 'script_type',
       width: 120,
       render: (_: unknown, record: Script) => (
-        <Tag color={SCRIPT_TYPE_COLOR[record.script_type] || 'default'} style={{ margin: 0 }}>
+        <Tag color={SCRIPT_TYPE_COLOR[record.script_type] || 'default'} className="m-0">
           {record.script_type_display || record.script_type?.toUpperCase()}
         </Tag>
       ),
@@ -422,22 +543,21 @@ const ScriptLibraryPage = () => {
       title: t('job.organization'),
       dataIndex: 'team_name',
       key: 'team_name',
-      width: 120,
-      render: (_: unknown, record: Script) => (
-        <div className="flex flex-wrap gap-1">
-          {(record.team_name && record.team_name.length > 0)
-            ? record.team_name.map((name: string, idx: number) => (
-              <Tag key={idx}>{name}</Tag>
-            ))
-            : '-'}
-        </div>
-      ),
+      width: organizationColumnWidth,
+      render: (_: unknown, record: Script) => <OrganizationTags names={record.team_name} />,
     },
     {
       title: t('job.creator'),
       dataIndex: 'created_by',
       key: 'created_by',
       width: 120,
+    },
+    {
+      title: t('job.version'),
+      dataIndex: 'current_revision_label',
+      key: 'current_revision_label',
+      width: 160,
+      render: (value: string) => <VersionBadge value={value} fallback="--" />,
     },
     {
       title: t('job.updateTime'),
@@ -457,7 +577,8 @@ const ScriptLibraryPage = () => {
       title: t('job.operation'),
       dataIndex: 'action',
       key: 'action',
-      width: 220,
+      width: 260,
+      fixed: 'right',
       render: (_: unknown, record: Script) => (
         <div className="flex items-center gap-3">
           <a
@@ -466,24 +587,42 @@ const ScriptLibraryPage = () => {
           >
             {t('job.viewScript')}
           </a>
+          <Permission requiredPermissions={['Edit']}>
+            <a
+              className="text-[var(--color-primary)] cursor-pointer"
+              onClick={() => openEditModal(record)}
+            >
+              {t('job.editRule')}
+            </a>
+          </Permission>
+          <Permission requiredPermissions={['Add']} permissionPath="/job/execution/quick-exec">
+            <a
+              className="text-[var(--color-primary)] cursor-pointer"
+              onClick={() => router.push(`/job/execution/quick-exec?script_id=${record.id}&from=${RECORD_ENTRY.scriptLibrary}`)}
+            >
+              {t('job.executeScript')}
+            </a>
+          </Permission>
           <a
             className="text-[var(--color-primary)] cursor-pointer"
-            onClick={() => openEditModal(record)}
+            onClick={() => setVersionScriptId(record.id)}
           >
-            {t('job.editRule')}
+            {t('job.version')}
           </a>
-          <a
-            className="text-[var(--color-primary)] cursor-pointer"
-            onClick={() => router.push(`/job/execution/quick-exec?script_id=${record.id}`)}
-          >
-            {t('job.executeScript')}
-          </a>
-          <a
-            className="text-[var(--color-primary)] cursor-pointer"
-            onClick={() => handleDelete(record)}
-          >
-            {t('job.deleteScript')}
-          </a>
+          <Permission requiredPermissions={['Delete']}>
+            <Popconfirm
+              title={t('job.deleteScript')}
+              description={t('job.deleteScriptConfirm')}
+              okText={t('job.confirm')}
+              cancelText={t('job.cancel')}
+              okButtonProps={{ danger: true }}
+              onConfirm={() => handleDelete(record)}
+            >
+              <a className="text-[var(--color-primary)] cursor-pointer">
+                {t('job.deleteScript')}
+              </a>
+            </Popconfirm>
+          </Permission>
         </div>
       ),
     },
@@ -493,51 +632,52 @@ const ScriptLibraryPage = () => {
 
   return (
     <div className="w-full h-full flex flex-col overflow-hidden">
-      {/* Header */}
-      <div
-        className="rounded-lg px-6 py-4 mb-4 flex-shrink-0"
-        style={{
-          background: 'var(--color-bg-1)',
-          border: '1px solid var(--color-border-1)',
-        }}
-      >
-        <h2
-          className="text-base font-medium m-0 mb-1"
-          style={{ color: 'var(--color-text-1)' }}
-        >
-          {t('job.scriptLibraryTitle')}
-        </h2>
-        <p className="text-sm m-0" style={{ color: 'var(--color-text-3)' }}>
-          {t('job.scriptLibraryDesc')}
-        </p>
-      </div>
+      <TopSection
+        title={t('job.scriptLibraryTitle')}
+        content={t('job.scriptLibraryDesc')}
+        className="mb-4 shrink-0"
+      />
 
       {/* Table Section */}
       <div
-        className="rounded-lg px-6 py-6 flex-1 min-h-0 flex flex-col"
-        style={{
-          background: 'var(--color-bg-1)',
-          border: '1px solid var(--color-border-1)',
-        }}
+        className="rounded-lg px-6 py-6 flex-1 min-h-0 flex flex-col bg-[var(--color-bg-1)] border border-[var(--color-border-1)]"
       >
-        {/* Toolbar */}
-        <div className="flex justify-between mb-4 flex-shrink-0">
-          <SearchCombination
-            fieldConfigs={fieldConfigs}
-            onChange={handleSearchChange}
-            fieldWidth={120}
-            selectWidth={300}
-          />
-          <div className="flex gap-2">
-            <Button
-              type="primary"
-              icon={<PlusOutlined />}
-              onClick={openAddModal}
-            >
-              {t('job.addScript')}
-            </Button>
-          </div>
-        </div>
+        <SearchActionBar
+          searchProps={{
+            placeholder: t('common.search'),
+            allowClear: true,
+            value: searchKey,
+            onChange: (event) => setSearchKey(event.target.value),
+            onSearch: handleSearch,
+          }}
+          actions={(
+            <>
+              <LibraryBatchMenu
+                key={appliedSearch}
+                resource="script"
+                selectedIds={selection.selectedIds}
+                busy={loading || selection.selectingAll}
+                selectionVersion={selection.selectionVersion}
+                deleteItems={batchDeleteScripts}
+                onSuccess={() => {
+                  selection.clearSelection();
+                  fetchData();
+                }}
+                onImport={openImportModal}
+                onExport={handleExportScripts}
+              />
+              <Permission requiredPermissions={['Add']}>
+                <Button
+                  type="primary"
+                  icon={<PlusOutlined />}
+                  onClick={openAddModal}
+                >
+                  {t('common.new')}
+                </Button>
+              </Permission>
+            </>
+          )}
+        />
 
         {/* Table */}
         <div className="flex-1 min-h-0">
@@ -548,6 +688,7 @@ const ScriptLibraryPage = () => {
             rowKey="id"
             pagination={pagination}
             onChange={handleTableChange}
+            rowSelection={hasPermission(['View', 'Edit', 'Delete']) ? selection.rowSelection : undefined}
           />
         </div>
       </div>
@@ -577,7 +718,7 @@ const ScriptLibraryPage = () => {
             </div>
           )
         }
-        width={720}
+        width={scriptVariablePanelExpanded ? 1080 : 720}
       >
         <Form form={form} layout="vertical" colon={false} disabled={isViewMode}>
           <Form.Item
@@ -588,13 +729,20 @@ const ScriptLibraryPage = () => {
             <Input placeholder={t('job.scriptNamePlaceholder')} />
           </Form.Item>
 
-          <Form.Item label={t('job.scriptContent')}>
+          <Form.Item label={t('job.scriptContent')} tooltip={t('job.optionalVariablesHint')}>
             <ScriptEditor
               value={scriptContent}
               onChange={isViewMode ? undefined : setScriptContent}
               activeLang={scriptLang}
               onLangChange={setScriptLang}
               readOnly={isViewMode}
+              variablePanel={{
+                visible: true,
+                followFullscreen: false,
+                defaultExpanded: false,
+                variables: buildJobBuiltinScriptVariables(t),
+              }}
+              onVariablePanelExpandedChange={setScriptVariablePanelExpanded}
             />
           </Form.Item>
 
@@ -606,6 +754,34 @@ const ScriptLibraryPage = () => {
             <GroupTreeSelect multiple placeholder={t('job.organizationPlaceholder')} />
           </Form.Item>
 
+          <Form.Item label={t('job.paramDefinition')}>
+            <div ref={paramListRef}>
+              {params.length > 0 && (
+                <CustomTable
+                  columns={isViewMode ? paramColumns.filter((c) => c.key !== 'action') : paramColumns}
+                  dataSource={params}
+                  rowKey={(_, index) => String(index)}
+                  pagination={false}
+                  size="small"
+                  scroll={{ x: 720 }}
+                />
+              )}
+
+              {!isViewMode && (
+                <div className={styles.addParamWrapper}>
+                  <Button
+                    type="text"
+                    icon={<PlusOutlined />}
+                    className={styles.addParamButton}
+                    onClick={openAddParamForm}
+                  >
+                    {t('job.addParam')}
+                  </Button>
+                </div>
+              )}
+            </div>
+          </Form.Item>
+
           <Form.Item
             name="description"
             label={t('job.scriptDescription')}
@@ -615,84 +791,184 @@ const ScriptLibraryPage = () => {
               placeholder={t('job.scriptDescriptionPlaceholder')}
             />
           </Form.Item>
-
         </Form>
 
-        {/* Parameter Definition（置于主表单之外，内联表单使用独立的 paramForm 实例，避免 Form 嵌套） */}
-        <div className="mb-2">
-          <div className="mb-2">
-            <span className="text-sm font-medium" style={{ color: 'var(--color-text-1)' }}>
-              {t('job.paramDefinition')}
-            </span>
-          </div>
-          {params.length > 0 && (
-            <Table
-              columns={isViewMode ? paramColumns.filter((c) => c.key !== 'action') : paramColumns}
-              dataSource={params}
-              rowKey={(_, index) => String(index)}
-              pagination={false}
-              size="small"
-            />
-          )}
-
-          {!isViewMode && !paramFormVisible && (
-            <div className={styles.addParamWrapper}>
-              <Button
-                type="text"
-                icon={<PlusOutlined />}
-                className={styles.addParamButton}
-                onClick={openAddParamForm}
-              >
-                {t('job.addParam')}
-              </Button>
-            </div>
-          )}
-
-          {!isViewMode && paramFormVisible && (
-            <div
-              className="mt-2 rounded-md p-4"
-              style={{ border: '1px solid var(--color-border-1)', background: 'var(--color-fill-1)' }}
+        <OperateModal
+          title={t(typeof paramEditor === 'number' ? 'job.editParam' : 'job.addParamTitle')}
+          open={paramEditor !== null}
+          okText={t('job.confirm')}
+          cancelText={t('job.cancel')}
+          okButtonProps={{ htmlType: 'submit', form: PARAM_FORM_NAME }}
+          onCancel={() => setParamEditor(null)}
+          afterClose={focusConfirmedParam}
+        >
+          <Form
+            name={PARAM_FORM_NAME}
+            form={paramForm}
+            onFinish={handleParamSubmit}
+            layout="vertical"
+            colon={false}
+            onValuesChange={(changed, all) => {
+              if (!('options' in changed) || !all.default) {
+                return;
+              }
+              const nextOptions = (changed.options as string[] | undefined) || [];
+              if (!nextOptions.includes(all.default)) {
+                paramForm.setFieldsValue({ default: undefined });
+              }
+            }}
+          >
+            <Form.Item
+              name="name"
+              label={t('job.paramName')}
+              rules={[{ required: true, message: t('job.paramNamePlaceholder') }]}
             >
-              <div className="mb-3 text-sm font-medium" style={{ color: 'var(--color-text-1)' }}>
-                {editingParamIndex !== null ? t('job.editParam') : t('job.addParamTitle')}
-              </div>
-              <Form form={paramForm} layout="vertical" colon={false}>
-                <Form.Item
-                  name="name"
-                  label={t('job.paramName')}
-                  rules={[{ required: true, message: t('job.paramNamePlaceholder') }]}
-                >
-                  <Input placeholder={t('job.paramNamePlaceholder')} />
+              <Input placeholder={t('job.paramNamePlaceholder')} />
+            </Form.Item>
+
+            <Form.Item
+              name="type"
+              label={t('job.paramType')}
+              initialValue="text"
+              rules={[{ required: true, message: t('job.paramTypePlaceholder') }]}
+            >
+              <Radio.Group
+                options={[
+                  { label: t('job.paramTypeText'), value: 'text' },
+                  { label: t('job.paramTypeEnum'), value: 'enum' },
+                ]}
+                onChange={(e) => handleParamTypeChange(e.target.value)}
+              />
+            </Form.Item>
+
+            <div className="flex gap-12">
+              <Form.Item name="is_required" label={t('job.isRequired')} valuePropName="checked">
+                <Switch />
+              </Form.Item>
+              {!isEnumParam && (
+                <Form.Item name="is_encrypted" label={t('job.isEncrypted')} valuePropName="checked">
+                  <Switch />
                 </Form.Item>
-
-                <div className="flex gap-12">
-                  <Form.Item name="is_required" label={t('job.isRequired')} valuePropName="checked">
-                    <Switch />
-                  </Form.Item>
-                  <Form.Item name="is_encrypted" label={t('job.isEncrypted')} valuePropName="checked">
-                    <Switch />
-                  </Form.Item>
-                </div>
-
-                <Form.Item name="default" label={t('job.defaultValue')}>
-                  <Input placeholder={t('job.defaultValuePlaceholder')} />
-                </Form.Item>
-
-                <Form.Item name="description" label={t('job.paramDescription')}>
-                  <Input.TextArea rows={2} placeholder={t('job.paramDescriptionPlaceholder')} />
-                </Form.Item>
-
-                <div className="flex justify-end gap-2">
-                  <Button onClick={cancelParamForm}>{t('job.cancel')}</Button>
-                  <Button type="primary" onClick={handleParamSubmit}>
-                    {t('job.confirm')}
-                  </Button>
-                </div>
-              </Form>
+              )}
             </div>
-          )}
-        </div>
+
+            {isEnumParam && (
+              <Form.Item
+                name="options"
+                label={t('job.paramOptions')}
+                required
+                rules={[
+                  {
+                    validator: async (_, value: string[] | undefined) => {
+                      const cleaned = (value || []).map((item) => item.trim()).filter(Boolean);
+                      if (cleaned.length === 0) {
+                        return Promise.reject(new Error(t('job.paramEnumOptionsRequired')));
+                      }
+                    },
+                  },
+                ]}
+              >
+                <EnumOptionsEditor placeholder={t('job.paramOptionPlaceholder')} />
+              </Form.Item>
+            )}
+
+            <Form.Item
+              name="default"
+              label={t('job.defaultValue')}
+              rules={
+                isEnumParam
+                  ? [
+                    {
+                      validator: async (_, value: string | undefined) => {
+                        if (!value) {
+                          return;
+                        }
+                        const cleaned = enumOptions.map((item) => item.trim()).filter(Boolean);
+                        if (!cleaned.includes(value)) {
+                          return Promise.reject(new Error(t('job.paramEnumDefaultInvalid')));
+                        }
+                      },
+                    },
+                  ]
+                  : undefined
+              }
+            >
+              {isEnumParam ? (
+                <Select
+                  allowClear
+                  placeholder={t('job.defaultValuePlaceholder')}
+                  options={enumOptions
+                    .map((item) => item.trim())
+                    .filter(Boolean)
+                    .map((item) => ({ label: item, value: item }))}
+                />
+              ) : (
+                <Input placeholder={t('job.defaultValuePlaceholder')} />
+              )}
+            </Form.Item>
+
+            <Form.Item name="description" label={t('job.paramDescription')}>
+              <Input.TextArea rows={2} placeholder={t('job.paramDescriptionPlaceholder')} />
+            </Form.Item>
+          </Form>
+        </OperateModal>
       </OperateModal>
+
+      <ImportFileModalShell
+        title={t('job.importScriptsTitle')}
+        open={importModalOpen}
+        width={600}
+        confirmLoading={importConfirmLoading}
+        confirmText={t('job.confirmImport')}
+        cancelText={t('job.cancel')}
+        confirmDisabled={!importFile}
+        onConfirm={handleImportScripts}
+        onCancel={() => setImportModalOpen(false)}
+        primaryFirst={false}
+        uploadProps={{
+          accept: '.zip',
+          maxCount: 1,
+          fileList: importFile
+            ? [{ uid: '-1', name: importFile.name, status: 'done' as const }]
+            : [],
+          beforeUpload: (file) => {
+            if (!file.name.toLowerCase().endsWith('.zip')) {
+              message.error(t('job.onlyZipAllowed'));
+              return Upload.LIST_IGNORE;
+            }
+            setImportFile(file);
+            return false;
+          },
+          onRemove: () => {
+            setImportFile(null);
+          },
+          uploadText: t('job.dragUploadText'),
+          uploadHint: (
+            <>
+              <div>{t('job.importScriptsHint')}</div>
+              <div>{t('job.importScriptsLimitHint')}</div>
+            </>
+          ),
+        }}
+        afterUploadPanel={
+          <Form form={importForm} layout="vertical" colon={false} className="mt-4">
+            <Form.Item
+              name="team"
+              label={t('job.organization')}
+              rules={[{ required: true, message: t('job.organizationRequired') }]}
+            >
+              <GroupTreeSelect multiple placeholder={t('job.organizationPlaceholder')} />
+            </Form.Item>
+          </Form>
+        }
+      />
+      <TemplateVersionDrawer
+        open={versionScriptId !== null}
+        kind="script"
+        targetId={versionScriptId}
+        onClose={() => setVersionScriptId(null)}
+        onRestored={() => fetchData()}
+      />
     </div>
   );
 };

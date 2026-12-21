@@ -3,11 +3,12 @@
 SELECT
   {{ macros.fingerprint_expr(dimensions, strategy_id) }} as fingerprint,
   {{ macros.effective_dimension(dimensions) }} as effective_group_dimension,
+  BOOL_OR({{ macros.dimension_fallback_flag(dimensions) }}) as used_dimension_fallback,
   {{ macros.aggregate_fields() }},
   '{{ session_end_time }}' as session_end_time
 FROM events_table
 WHERE
-  {{ macros.time_filter(window_start) }}
+  {{ macros.time_filter(window_start, window_end) }}
   AND {{ macros.event_action_filter() }}
 GROUP BY {{ macros.effective_dimension(dimensions) }}
 HAVING COUNT(*) >= {{ min_event_count | default(1) }}

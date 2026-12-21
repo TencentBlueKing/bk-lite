@@ -20,6 +20,9 @@
     "moduleResolution": "bundler",
     "resolveJsonModule": true,
     "isolatedModules": true,
+    "types": [
+      "vitest/globals"
+    ],
     "jsx": "react-jsx",
     "incremental": true,
     "plugins": [
@@ -38,6 +41,12 @@
       "@/app/system-manager/(enterprise)/*": [
         "./src/app/system-manager/(enterprise)/*",
         "./src/lib/enterpriseStub.ts"
+      ],
+      "@/app/system-manager/api/license_mgmt": [
+        "./src/app/system-manager/(enterprise)/api/license_mgmt"
+      ],
+      "@/app/system-manager/api/sensitive_info": [
+        "./src/app/system-manager/(enterprise)/api/sensitive_info"
       ],
       "@/app/alarm/(enterprise)/*": [
         "./src/app/alarm/(enterprise)/*",
@@ -74,6 +83,22 @@
       "@/app/opspilot/(enterprise)/*": [
         "./src/app/opspilot/(enterprise)/*",
         "./src/lib/enterpriseStub.ts"
+      ],
+      "@/app/patch-manager/(enterprise)/*": [
+        "./src/app/patch-manager/(enterprise)/*",
+        "./src/lib/enterpriseStub.ts"
+      ],
+      "@/app/apm/(enterprise)/*": [
+        "./src/app/apm/(enterprise)/*",
+        "./src/lib/enterpriseStub.ts"
+      ],
+      "@/app/workflow/(enterprise)/*": [
+        "./src/app/workflow/(enterprise)/*",
+        "./src/lib/enterpriseStub.ts"
+      ],
+      "@/app/rum/(enterprise)/*": [
+        "./src/app/rum/(enterprise)/*",
+        "./src/lib/enterpriseStub.ts"
       ]
     }
   },
@@ -88,6 +113,8 @@
   ],
   "exclude": [
     "node_modules",
+    "scripts",
+    "packages",
     "src/app/*/node_modules",
     "src/app/*/package.json"
   ]

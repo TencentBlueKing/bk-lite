@@ -1,17 +1,18 @@
 'use client';
 
 import React, { useRef, useState, useEffect } from 'react';
-import Image from 'next/image';
 import WithSideMenuLayout from '@/components/sub-layout';
 import ModelModal from '../list/modelModal';
 import CopyModelModal from '../list/copyModelModal';
 import attrLayoutStyle from './layout.module.scss';
 import useApiClient from '@/utils/request';
 import PermissionWrapper from '@/components/permission';
-import { Card, Modal, message, Tooltip } from 'antd';
-import { useRouter } from 'next/navigation';
-import { getIconUrl } from '@/app/cmdb/utils/common';
-import { EditTwoTone, DeleteTwoTone, CopyOutlined } from '@ant-design/icons';
+import { Button, Modal, message, Tooltip } from 'antd';
+import { useScreenAwareRouter } from '@/console-layout';
+import TopSection from '@/components/top-section';
+import ModelIcon from '@/app/cmdb/components/model-icon';
+import SourceOriginBadge from '@/components/source-origin-badge';
+import { CopyOutlined, DeleteOutlined, EditOutlined } from '@ant-design/icons';
 import { useSearchParams } from 'next/navigation';
 import { ClassificationItem } from '@/app/cmdb/types/assetManage';
 import type { MenuItem } from '@/types';
@@ -25,7 +26,7 @@ const AboutLayout = ({ children }: { children: React.ReactNode }) => {
   const { isLoading } = useApiClient();
   const { t } = useTranslation();
   const { confirm } = Modal;
-  const router = useRouter();
+  const router = useScreenAwareRouter();
   const commonContext = useCommon();
 
   const { getClassificationList } = useClassificationApi();
@@ -68,10 +69,13 @@ const AboutLayout = ({ children }: { children: React.ReactNode }) => {
   const onSuccess = async (info: any) => {
     const params = new URLSearchParams({
       icn: info.icn || modelDetail.icn || '',
-      model_name: info.model_name,
-      model_id: info.model_id,
-      classification_id: info.classification_id,
-      is_pre: info.is_pre || searchParams.get('is_pre') || 'false',
+      model_name: info.model_name || modelDetail.model_name || '',
+      model_id: info.model_id || modelId,
+      classification_id:
+        info.classification_id || modelDetail.classification_id || '',
+      is_pre: String(
+        info.is_pre ?? searchParams.get('is_pre') ?? modelDetail.is_pre ?? 'false'
+      ),
     }).toString();
     router.replace(`/cmdb/assetManage/management/detail/attributes?${params}`);
     fetchModelDetail();
@@ -174,6 +178,13 @@ const AboutLayout = ({ children }: { children: React.ReactNode }) => {
       operation: [],
     },
     {
+      name: 'duplicateRules',
+      title: t('Model.duplicateRules'),
+      url: '/cmdb/assetManage/management/detail/duplicateRules',
+      icon: '',
+      operation: [],
+    },
+    {
       name: 'autoAssociationRules',
       title: t('Model.autoAssociationRules'),
       url: '/cmdb/assetManage/management/detail/autoAssociationRules',
@@ -184,92 +195,104 @@ const AboutLayout = ({ children }: { children: React.ReactNode }) => {
 
   return (
     <ModelDetailContext.Provider value={modelDetail}>
-      <div className={`${attrLayoutStyle.attrLayout}`}>
-        <Card style={{ width: '100%' }} className="mb-[20px]">
-          <header className="flex items-center">
-            <Image
-              src={getIconUrl({
-                icn: modelDetail.icn || '',
-                model_id: modelId,
-              })}
-              className="block mr-[20px]"
-              alt={t('picture')}
-              width={30}
-              height={30}
-            />
-            <div>
-              <div className="flex items-center mb-[2px]">
-                <div
-                  className={`text-[14px] font-[800] ${attrLayoutStyle.ellipsisText} break-all`}
-                >
-                  {modelDetail.model_name || ''}
-                </div>
-                <div className="flex items-center gap-[14px] ml-[24px]">
-                  {!isPre && (
-                    <>
-                      <PermissionWrapper
-                        requiredPermissions={['Edit Model']}
-                        instPermissions={modelDetail.permission || []}
-                      >
-                        <EditTwoTone
-                          className="edit text-[14px] cursor-pointer"
-                          onClick={() =>
-                            shoModelModal('edit', {
-                              model_name: modelDetail.model_name || '',
-                              model_id: modelId,
-                              classification_id:
-                                modelDetail.classification_id || '',
-                              icn: modelDetail.icn || '',
-                              group: modelDetail.group,
-                            })
-                          }
-                        />
-                      </PermissionWrapper>
-                      <PermissionWrapper
-                        requiredPermissions={['Delete Model']}
-                        instPermissions={modelDetail.permission || []}
-                      >
-                        <DeleteTwoTone
-                          className="delete text-[14px] cursor-pointer"
-                          onClick={() =>
-                            showDeleteConfirm({
-                              model_id: modelId,
-                            })
-                          }
-                        />
-                      </PermissionWrapper>
-                    </>
-                  )}
-                  <PermissionWrapper
-                    requiredPermissions={['Add Model']}
-                    instPermissions={modelDetail.permission || []}
-                  >
-                    <Tooltip title={t('Model.copyModel')}>
-                      <CopyOutlined
-                        className="copy text-[14px] cursor-pointer"
-                        style={{ color: 'var(--color-primary)' }}
-                        onClick={showCopyModelModal}
-                      />
-                    </Tooltip>
-                  </PermissionWrapper>
-                </div>
-              </div>
-              <div className="text-[var(--color-text-2)] text-[12px] break-all">
+      <div className={`${attrLayoutStyle.attrLayout} flex h-full min-h-0 min-w-0 w-full flex-col`}>
+        <div className="mb-4 flex shrink-0 items-center rounded-md bg-[var(--color-bg)]">
+          <TopSection
+            className="min-w-0 flex-1"
+            title={(
+              <span className="inline-flex max-w-full items-center gap-2">
+                <span className="min-w-0 truncate">{modelDetail.model_name || ''}</span>
+                <SourceOriginBadge
+                  kind={(modelDetail.is_pre ?? isPre) ? 'builtin' : 'custom'}
+                />
+              </span>
+            )}
+            content={(
+              <span>
                 {modelId}
                 <span className="ml-2">
-                  【{t('associatedOrganization')}：
-                  <OrganizationField value={modelDetail.group} />】
+                  {t('associatedOrganization')}：
+                  <OrganizationField value={modelDetail.group} />
                 </span>
-              </div>
-            </div>
-          </header>
-        </Card>
+              </span>
+            )}
+            icon={(
+              <ModelIcon
+                icon={modelDetail.icn}
+                modelId={modelId}
+                className="block"
+                alt={t('picture')}
+                width={40}
+                height={40}
+              />
+            )}
+          />
+          <div className="flex shrink-0 items-center gap-1 pr-4">
+            <PermissionWrapper
+              requiredPermissions={['Edit Model']}
+              instPermissions={modelDetail.permission || []}
+            >
+              <Tooltip title={t('common.edit')}>
+                <Button
+                  type="text"
+                  size="small"
+                  aria-label={t('common.edit')}
+                  icon={<EditOutlined />}
+                  onClick={() =>
+                    shoModelModal('edit', {
+                      model_name: modelDetail.model_name || '',
+                      model_id: modelId,
+                      classification_id:
+                        modelDetail.classification_id || '',
+                      icn: modelDetail.icn || '',
+                      group: modelDetail.group,
+                      app_topo_layer: modelDetail.app_topo_layer,
+                      is_pre: modelDetail.is_pre,
+                    })
+                  }
+                />
+              </Tooltip>
+            </PermissionWrapper>
+            {!isPre && (
+              <PermissionWrapper
+                requiredPermissions={['Delete Model']}
+                instPermissions={modelDetail.permission || []}
+              >
+                <Tooltip title={t('common.delete')}>
+                  <Button
+                    type="text"
+                    size="small"
+                    danger
+                    aria-label={t('common.delete')}
+                    icon={<DeleteOutlined />}
+                    onClick={() =>
+                      showDeleteConfirm({
+                        model_id: modelId,
+                      })
+                    }
+                  />
+                </Tooltip>
+              </PermissionWrapper>
+            )}
+            <PermissionWrapper
+              requiredPermissions={['Add Model']}
+              instPermissions={modelDetail.permission || []}
+            >
+              <Tooltip title={t('Model.copyModel')}>
+                <Button
+                  type="text"
+                  size="small"
+                  aria-label={t('Model.copyModel')}
+                  icon={<CopyOutlined />}
+                  onClick={showCopyModelModal}
+                />
+              </Tooltip>
+            </PermissionWrapper>
+          </div>
+        </div>
         <div
-          style={{
-            height: 'calc(100vh - 244px)',
-            ['--custom-height' as string]: 'calc(100vh - 244px)',
-          }}
-          className={attrLayoutStyle.attrLayout}
+          className={`${attrLayoutStyle.attrLayout} min-h-0 min-w-0 flex-1`}
+          style={{ ['--custom-height' as string]: '100%' }}
         >
           <WithSideMenuLayout
             showBackButton={true}

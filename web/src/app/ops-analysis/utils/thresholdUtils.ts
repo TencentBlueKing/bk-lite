@@ -10,6 +10,25 @@ export interface ThresholdColorConfig {
   color: string;
 }
 
+/** 写盘时保留用户显式给出的列表（含空数组）；缺省或非数组则省略。 */
+export const persistThresholdColorConfig = (
+  colors: unknown,
+): ThresholdColorConfig[] | undefined => {
+  if (!Array.isArray(colors)) return undefined;
+  return colors.flatMap((item) => {
+    if (!item || typeof item !== 'object') return [];
+    const row = item as Record<string, unknown>;
+    const value = String(row.value ?? '').trim();
+    const color = String(row.color ?? '').trim();
+    if (!value && !color) return [];
+    return [{ value, color }];
+  });
+};
+
+/** InputNumber 清空后是 null；只有有限数字才视为用户显式配置。 */
+export const isFiniteNumber = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isFinite(value);
+
 /**
  * 初始化阈值颜色：如果传入有效数组则按值降序排列，否则返回默认值
  */
@@ -22,6 +41,71 @@ export const initThresholdColors = (
     );
   }
   return DEFAULT_THRESHOLD_COLORS;
+};
+
+const clampRatio = (value: number, min: number, max: number) => {
+  if (value < min) return min;
+  if (value > max) return max;
+  return value;
+};
+
+/**
+ * 将「当值 ≥ N」阈值转为 ECharts gauge axisLine.lineStyle.color。
+ * ECharts 语义是「该颜色画到该比例为止」，因此每档颜色应延伸到下一更高阈值
+ * （最后一档延伸到 max），而不是停在本档阈值起点。
+ */
+export const buildGaugeAxisLineColor = (
+  min: number,
+  max: number,
+  thresholds: Array<{ value: string; color: string }> = [],
+  defaultColor: string = '#366CE4',
+): Array<[number, string]> => {
+  if (!thresholds.length || max <= min) {
+    return [[1, defaultColor]];
+  }
+
+  const range = max - min;
+  const sorted = [...thresholds]
+    .map((item) => ({
+      value: Number(item.value),
+      color: item.color,
+    }))
+    .filter((item) => Number.isFinite(item.value))
+    .sort((a, b) => a.value - b.value);
+
+  if (!sorted.length) {
+    return [[1, defaultColor]];
+  }
+
+  const axisLine: Array<[number, string]> = [];
+  sorted.forEach((item, index) => {
+    const endRatio =
+      index === sorted.length - 1
+        ? 1
+        : clampRatio((sorted[index + 1].value - min) / range, 0, 1);
+    if (endRatio <= 0) {
+      return;
+    }
+    const prevRatio = axisLine.length ? axisLine[axisLine.length - 1][0] : 0;
+    if (endRatio <= prevRatio) {
+      // 同比例时保留更高阈值色（后写入覆盖）
+      if (endRatio === prevRatio && axisLine.length) {
+        axisLine[axisLine.length - 1] = [endRatio, item.color];
+      }
+      return;
+    }
+    axisLine.push([endRatio, item.color]);
+  });
+
+  if (!axisLine.length) {
+    return [[1, sorted[sorted.length - 1].color]];
+  }
+
+  if (axisLine[axisLine.length - 1][0] < 1) {
+    axisLine.push([1, sorted[sorted.length - 1].color]);
+  }
+
+  return axisLine;
 };
 
 /**
@@ -89,11 +173,18 @@ export const formatDisplayValue = (
   conversionFactor?: number,
   unitId?: string
 ): string => {
+  const resolvedDecimalPlaces = isFiniteNumber(decimalPlaces)
+    ? decimalPlaces
+    : undefined;
+  const resolvedConversionFactor = isFiniteNumber(conversionFactor)
+    ? conversionFactor
+    : undefined;
+
   // 结构化单位：委托单位库（opt-in，旧调用不受影响）
   if (unitId && unitId.trim()) {
     return formatUnit(value, unitId, {
-      decimals: decimalPlaces,
-      conversionFactor,
+      decimals: resolvedDecimalPlaces,
+      conversionFactor: resolvedConversionFactor,
     }).text;
   }
 
@@ -107,13 +198,13 @@ export const formatDisplayValue = (
     return String(value);
   }
 
-  // 应用换算系数
-  const factor = conversionFactor !== undefined ? conversionFactor : 1;
+  // 应用换算系数；清空后的 null 回退为 1，避免 `value * null === 0`
+  const factor = resolvedConversionFactor ?? 1;
   const convertedValue = numValue * factor;
 
-  // 格式化小数位
-  let formattedValue = decimalPlaces !== undefined
-    ? convertedValue.toFixed(decimalPlaces)
+  // 格式化小数位；清空后的 null 回退默认展示，避免 `toFixed(null)` 变成 0 位
+  let formattedValue = resolvedDecimalPlaces !== undefined
+    ? convertedValue.toFixed(resolvedDecimalPlaces)
     : String(convertedValue);
 
   // 添加单位

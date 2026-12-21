@@ -22,6 +22,9 @@ collect_type:
     file:
       description: 从文件采集日志数据，用于集中式日志记录和分析。
       name: 文件采集
+    kafka_subscribe:
+      name: Kafka 日志订阅
+      description: 订阅平台外 Kafka Topic 中的日志并转发到日志系统，不是采集 Kafka 进程日志文件。
   Packetbeat:
     http:
       description: 监控 HTTP 流量，分析 Web 应用程序性能并检测异常。
@@ -100,3 +103,163 @@ display_category:
   security:
     name: 安全与审计
     description: 系统审计、文件完整性、安全事件监控
+error:
+  extractor_name_required: 名称不能为空
+  extractor_instance_locked: 编辑时不能更换采集实例
+  extractor_type_locked: 编辑时不能更换采集类型
+  must_be_list: 必须是一个列表
+  list_items_must_be_int: 列表中的元素必须是整数
+  log_group_rule_object: 日志分组规则必须是对象（object）格式
+  organization_required: 至少需要一个组织
+  search_condition_object: 搜索条件配置必须是字典格式
+  search_condition_query_required: 搜索条件配置中必须包含query字段
+  search_condition_groups_required: 搜索条件配置中必须包含log_groups字段
+  log_groups_must_be_list: log_groups必须是列表格式
+  log_groups_missing: "以下日志分组不存在: {names}"
+  handler_invalid: 处理人标识无效
+  handler_required: 至少指定一名处理人
+  policy_name_exists: 当前范围下策略名称已存在
+  policy_aggregate_func_unsupported: 不支持的聚合函数
+  policy_numeric_op_only: 该函数只支持数值比较
+  policy_threshold_number: 阈值必须是数字
+  policy_threshold_level_invalid: 阈值级别必须是警告、错误或严重，且不能重复、不能超过 3 档
+  policy_threshold_required: 至少填写一档阈值
+  policy_threshold_order: 多档阈值必须按级别严格单调
+  policy_threshold_single: 该运算符或非数值比较只允许一档阈值
+  policy_level_set_mismatch: 全部满足时，这一档还没填完
+  policy_role_invalid: 条件类型只能是常规或前置条件
+  policy_guard_not_absolute: 前置条件只能比当前值
+  policy_guard_no_ladder: 前置条件只有一个门槛
+  policy_guard_with_or: 任意满足不能带前置条件，请先去掉前置或改回全部满足
+  policy_regular_required: 至少要有一条常规条件
+  policy_compare_invalid: 比较方式或对照无效
+  policy_compare_func_unsupported: 该函数不支持这种比较方式
+  policy_quantile_invalid: 分位数必须是 0.5、0.9、0.95 或 0.99
+  policy_ratio_filter_invalid: 占比筛选无效
+  policy_field_required: 聚合字段不能为空
+  policy_trigger_count_range: 连续满足次数须在 1 到 5 之间
+  policy_recover_after_range: 自动恢复周期须在 1 到 10 之间
+  policy_min_hits_range: 命中条数须在 1 到 100000 之间
+  policy_group_by_invalid: 分组字段格式错误
+  policy_sample_limit_range: 样本条数须在 1 到 10 之间
+  topn_unsupported: 该字段不支持 TopN 统计
+  scan_timeout: 这个时间范围的日志太多，统计超时了。请缩短时间后再查。
+  time_range_rejected: 查询时间范围超过了日志库允许的上限。请缩短时间后再查。
+  type_extractor_unsupported: 仅 syslog 与 snmp_trap 支持类型级提取器
+  collect_type_missing: 采集类型不存在
+  instance_rule_limit: "单个采集实例最多 {count} 条规则"
+  instance_name_duplicate: 实例内名称或顺序重复
+  type_rule_limit: "单个采集类型最多 {count} 条规则"
+  type_name_duplicate: 类型内名称或顺序重复
+  scope_name_duplicate: 作用域内名称重复
+  rule_ids_unique: 必须提交无重复的完整规则 ID 列表
+  instance_rule_ids_exact: 必须提交当前实例全部且仅全部规则 ID
+  type_rule_ids_exact: 必须提交当前采集类型全部且仅全部规则 ID
+  event_object_required: 必须是日志事件对象
+  rule_out_of_scope: 规则不属于当前作用域
+  collect_instance_required: 采集实例必填
+  scope_exclusive: 必须且只能提供采集实例或采集类型之一
+  generation_published: 当前 generation 已发布
+  channel_query_failed: 通知通道查询失败
+  collect_config_child_or_base: 需要提供 child 或 base 配置
+grok_pattern:
+  WORD:
+    description: 由字母、数字或下划线组成的词
+  NOTSPACE:
+    description: 不含空白的连续文本
+  SPACE:
+    description: 空白，整段匹配为空时视为未命中
+  DATA:
+    description: 非贪婪匹配任意文本，整段匹配为空时视为未命中
+  GREEDYDATA:
+    description: 贪婪匹配任意文本
+  QUOTEDSTRING:
+    description: 单引号或双引号包裹的字符串
+  UUID:
+    description: UUID
+  USERNAME:
+    description: 用户名
+  EMAILADDRESS:
+    description: 电子邮件地址
+  INT:
+    description: 可带正负号的整数
+  POSINT:
+    description: 正整数
+  NONNEGINT:
+    description: 非负整数
+  NUMBER:
+    description: 整数或小数
+  BASE16NUM:
+    description: 十六进制数
+  IPV4:
+    description: IPv4 地址
+  IPV6:
+    description: IPv6 地址
+  IP:
+    description: IPv4 或 IPv6 地址
+  HOSTNAME:
+    description: 主机名
+  IPORHOST:
+    description: IP 地址或主机名
+  HOSTPORT:
+    description: 主机和端口
+  MAC:
+    description: MAC 地址
+  UNIXPATH:
+    description: Unix 路径
+  WINPATH:
+    description: Windows 路径
+  PATH:
+    description: Unix 或 Windows 路径
+  URIPROTO:
+    description: URI 协议
+  URIHOST:
+    description: 可带端口的 URI 主机
+  URIPATH:
+    description: URI 路径
+  URIPARAM:
+    description: URI 查询参数
+  URIPATHPARAM:
+    description: URI 路径，可带查询参数
+  URI:
+    description: URI
+  YEAR:
+    description: 四位年份
+  MONTH:
+    description: 英文月份
+  MONTHNUM:
+    description: 月份数字
+  MONTHDAY:
+    description: 日
+  DAY:
+    description: 英文星期
+  HOUR:
+    description: 小时
+  MINUTE:
+    description: 分钟
+  SECOND:
+    description: 秒
+  TIME:
+    description: 时间
+  DATE:
+    description: 日期
+  DATESTAMP:
+    description: 日期和时间
+  TIMESTAMP_ISO8601:
+    description: 带可选小数秒的 ISO 8601 时间
+  HTTPDATE:
+    description: HTTP 日期
+  SYSLOGTIMESTAMP:
+    description: syslog 时间戳
+  LOGLEVEL:
+    description: 按词匹配的日志级别，包含 INF、WRN、DBG、TRC
+  PROG:
+    description: 程序名
+  SYSLOGHOST:
+    description: syslog 主机
+  COMMONAPACHELOG:
+    description: Apache common 访问日志
+  COMBINEDAPACHELOG:
+    description: Apache combined 访问日志，同样适用于 Nginx 默认 combined 格式
+  SYSLOGBASE:
+    description: syslog 行头，包含时间、主机、程序名和可选进程号

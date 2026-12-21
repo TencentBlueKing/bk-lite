@@ -17,6 +17,7 @@ from apps.opspilot.models import Bot, BotChannel, BotWorkFlow, LLMSkill, UserPin
 from apps.opspilot.serializers import BotSerializer
 from apps.opspilot.services.memory_write_buffer_service import find_memory_write_nodes_to_flush
 from apps.opspilot.services.nats_channel_sync import cleanup_opspilot_nats_channels_for_bot, sync_opspilot_nats_channels_for_bot
+from apps.opspilot.services.usage_team import merge_usage_team as _merge_usage_team
 from apps.opspilot.tasks import flush_memory_write_cache_for_node
 from apps.opspilot.utils.bot_utils import set_time_range
 from apps.opspilot.utils.celery_task_utils import create_celery_task, delete_celery_task
@@ -42,15 +43,6 @@ def _schedule_memory_write_cache_flush(workflow: BotWorkFlow, old_flow_json, new
             title=config.get("title", "") or f"自动记忆-{node_id}",
             model_id=config.get("llmModel"),
         )
-
-
-def _merge_usage_team(team, usage_team):
-    """保证不变式 team ⊆ usage_team：管理组织恒在使用组织内、去重、保持顺序（管理组织在前）。"""
-    merged = list(team or [])
-    for org in usage_team or []:
-        if org not in merged:
-            merged.append(org)
-    return merged
 
 
 class BotFilter(FilterSet):
@@ -214,15 +206,24 @@ class BotViewSet(PinMixin, AuthViewSet):
             workflow_data = merge_masked_workflow_sensitive_config(workflow_data, old_flow_json)
             flow.flow_json = workflow_data
             flow.web_json = workflow_data
+            # flow.save() 末尾的 ChatApplication.sync_applications_from_workflow 会按
+            # bot.online 决定创建/删除 ChatApplication 记录;若此时 online 还是旧值
+            # (False),sync 会把 ChatApplication 全部删掉,导致"workflow publish 后
+            # 应用对话页面列表查不到,要再点开 web 应用节点保存一次才出现"的竞态。
+            # 这里先 obj.save() 把 is_publish 同步到 online,再 flow.save() 触发 sync,
+            # 保证 sync 读到的是最新 online 状态。
+            obj.updated_by = request.user.username
+            obj.online = bool(is_publish)
+            obj.save()
             flow.save()
             _schedule_memory_write_cache_flush(flow, old_flow_json, workflow_data)
-        obj.updated_by = request.user.username
-        obj.save()
+        else:
+            obj.updated_by = request.user.username
+            obj.save()
         if is_publish:
             # 只有 CHAT_FLOW 类型,创建 Celery 任务
             create_celery_task(obj.id, workflow_data)
-            obj.online = is_publish
-            obj.save()
+            # online 已在 flow.save() 之前更新,这里不重复写,避免多写一次 DB
             # 发布时同步 nats 触发节点对应的 system_mgmt 通道
             sync_opspilot_nats_channels_for_bot(obj)
 
@@ -629,16 +630,19 @@ class BotViewSet(PinMixin, AuthViewSet):
         Returns:
             result: bool - Success flag
             data: list - List of next execution times in "YYYY-MM-DD HH:MM:SS" format
+                (wall clock in the current user's timezone)
             message: str - Error message if failed
         """
         crontab_expression = request.data.get("crontab_expression", "")
         count = min(int(request.data.get("count", 6)), 20)  # Max 20
+        # Prefer profile timezone; auth backend also activates it as Django current TZ.
+        user_timezone = getattr(request.user, "timezone", None) or request.data.get("timezone")
 
         if not crontab_expression:
             message = self.loader.get("error.crontab_expression_required") if self.loader else "crontab_expression is required"
             return JsonResponse({"result": False, "message": message})
         try:
-            next_runs = get_crontab_next_runs(crontab_expression, count=count)
+            next_runs = get_crontab_next_runs(crontab_expression, count=count, tz=user_timezone)
             return JsonResponse({"result": True, "data": next_runs})
         except ValueError:
             template = self.loader.get("error.invalid_crontab_expression") if self.loader else "Invalid crontab expression: {expression}"

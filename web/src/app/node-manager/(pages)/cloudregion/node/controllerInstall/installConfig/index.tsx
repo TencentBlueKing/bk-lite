@@ -6,13 +6,14 @@ import React, {
   useCallback,
   useMemo
 } from 'react';
-import { Alert, Button, Form, Select, Segmented } from 'antd';
+import { Alert, Button, Checkbox, Form, InputNumber, Select, Segmented } from 'antd';
 import useApiClient from '@/utils/request';
 import { useTranslation } from '@/utils/i18n';
+import { useLocalizedTime } from '@/hooks/useLocalizedTime';
 import { TableDataItem } from '@/app/node-manager/types';
 import { ControllerInstallFields } from '@/app/node-manager/types/cloudregion';
 import { ManualInstallController } from '@/app/node-manager/types/controller';
-import { useSearchParams } from 'next/navigation';
+import { usePathname, useSearchParams } from 'next/navigation';
 import {
   CPU_ARCHITECTURE_OPTIONS,
   OPERATE_SYSTEMS
@@ -22,7 +23,7 @@ import BatchEditModal from './batchEditModal';
 import ExcelImportModal from './excelImportModal';
 import { useTableConfig } from './tableConfig';
 import { useTableRenderer } from './tableRenderer';
-import { DownOutlined, UploadOutlined } from '@ant-design/icons';
+import { CopyOutlined, DownOutlined, UploadOutlined } from '@ant-design/icons';
 import { Dropdown, Modal } from 'antd';
 import type { MenuProps } from 'antd';
 import { v4 as uuidv4 } from 'uuid';
@@ -31,8 +32,54 @@ import useNodeManagerApi from '@/app/node-manager/api';
 import useControllerApi from '@/app/node-manager/api/useControllerApi';
 import useCloudId from '@/app/node-manager/hooks/useCloudRegionId';
 import { useInstallWays } from '@/app/node-manager/hooks/node';
+import { useHandleCopy } from '@/app/node-manager/hooks';
 import { useUserInfoContext } from '@/context/userInfo';
+import { hasModulePrivilege } from '@/app/system-manager/utils/moduleRoles';
+import { useOperableFlatGroups, useOperableGroupTree } from '@/hooks/useOperableGroupTree';
+import { useClientData } from '@/context/client';
+import { getSoldModulePushTargets } from '@/app/node-manager/utils/modulePush';
+import { asControllerInstallInstant } from '@/app/node-manager/utils/installerProgress';
 import { message } from 'antd';
+import {
+  applyIpAsDefaultNodeName,
+  applyWinrmCertificateValidation,
+  DEFAULT_WINRM_CERTIFICATE_VALIDATION,
+  mergeCurrentOrganization,
+  pickLatestPackage
+} from './utils';
+import { buildOrganizationOptions } from './excelImportUtils';
+import {
+  collectIpsFromRows,
+  findInstallIpUniquenessError
+} from './ipUniqueness';
+import WinrmCertificateValidationField from '@/app/node-manager/components/winrm-certificate-validation-field';
+import WinrmSchemeField from '@/app/node-manager/components/winrm-scheme-field';
+import {
+  applyWinrmScheme,
+  defaultWinrmPort,
+  isWinrmSchemePortMismatch,
+  type WinrmScheme
+} from '@/app/node-manager/utils/winrm';
+import { countAccessAssets, rowsAfterExcelImport } from './installNodeCount';
+import {
+  BULK_DEFAULT_EXPIRE_COUNT,
+  BULK_DEFAULT_EXPIRE_UNIT,
+  BULK_DEFAULT_SUCCESS_COUNT,
+  BULK_EXPIRE_UNIT_MAX,
+  BULK_EXPIRE_UNITS,
+  BULK_INSTALL_METHOD,
+  BULK_SUCCESS_COUNT_OPTIONS,
+  BulkExpireUnit,
+  bulkExpireDays,
+  bulkExpirePreviewTime,
+  clampBulkExpireCount,
+  copyBulkCommand,
+  dedupeControllerPackages,
+  saveBlobAsFile,
+  installMethodForPlatform,
+  installWaysForOs
+} from './bulkInstall';
+import { BulkInstallBatch } from '@/app/node-manager/types/controller';
 
 interface InstallConfigProps {
   onNext: (data: any) => void;
@@ -45,35 +92,72 @@ interface ControllerPlatformOption {
   description?: string;
 }
 
+const fieldHintTextClass =
+  'text-xs font-normal leading-[18px] text-[var(--color-text-3)]';
+const fieldHintClass = `mt-2 ${fieldHintTextClass}`;
+
 const InstallConfig: React.FC<InstallConfigProps> = ({ onNext, cancel }) => {
   const { t } = useTranslation();
   const { isLoading } = useApiClient();
-  const { installController } = useNodeManagerApi();
-  const { manualInstallController, getControllerList } = useControllerApi();
+  const { installController, getNodeList } = useNodeManagerApi();
+  const {
+    manualInstallController,
+    getControllerList,
+    createBulkInstall,
+    copyBulkInstall,
+    downloadBulkBootstrap
+  } = useControllerApi();
+  const { handleCopy } = useHandleCopy();
   const commonContext = useUserInfoContext();
-  const INFO_ITEM = useMemo(
-    () => ({
-      key: uuidv4(),
-      ip: null,
-      organizations: [commonContext.selectedGroup?.id],
-      port: 22,
-      username: 'root',
-      auth_type: 'password',
-      password: null,
-      node_name: null
-    }),
-    [commonContext.selectedGroup?.id]
+  const operableGroupTree = useOperableGroupTree();
+  const operableFlatGroups = useOperableFlatGroups();
+  const pathname = usePathname();
+  const { clientData } = useClientData();
+  const { convertToLocalizedTime } = useLocalizedTime();
+  const formatInstallTime = (value: string | number) => {
+    const instant = typeof value === 'number'
+      ? new Date(value).toISOString()
+      : asControllerInstallInstant(value);
+    if (Number.isNaN(new Date(instant).getTime())) {
+      return String(value);
+    }
+    return convertToLocalizedTime(instant);
+  };
+  const soldPushTargets = useMemo(
+    () => getSoldModulePushTargets(clientData),
+    [clientData]
   );
   const { getPackages } = useNodeManagerApi();
   const cloudId = useCloudId();
   const searchParams = useSearchParams();
   const [form] = Form.useForm();
+  const expiresCount = Form.useWatch('expires_count', form);
+  const expiresUnit = Form.useWatch('expires_unit', form) as BulkExpireUnit | undefined;
+  const expireUnit = expiresUnit ?? BULK_DEFAULT_EXPIRE_UNIT;
+  const expireCount = typeof expiresCount === 'number' ? expiresCount : null;
+  const expireDays = expireCount == null ? null : bulkExpireDays(expireCount, expireUnit);
+  const expirePreviewAt =
+    expireCount == null ? null : bulkExpirePreviewTime(expireCount, expireUnit, Date.now());
+  const expireUnitLabels: Record<BulkExpireUnit, string> = {
+    day: t('node-manager.cloudregion.node.bulkExpireUnitDay', '天'),
+    month: t('node-manager.cloudregion.node.bulkExpireUnitMonth', '月'),
+    year: t('node-manager.cloudregion.node.bulkExpireUnitYear', '年')
+  };
   const installWays = useInstallWays();
   const name = searchParams.get('name') || '';
-  const groupList = (commonContext?.groups || []).map((item) => ({
-    label: item.name,
-    value: item.id
-  }));
+  const groupList = (hasModulePrivilege(commonContext.roles, pathname)
+    ? operableFlatGroups
+    : commonContext.groups || []
+  ).map((item) => ({ label: item.name, value: item.id }));
+  const excelGroupList = useMemo(
+    () =>
+      buildOrganizationOptions(
+        operableGroupTree?.length
+          ? operableGroupTree
+          : commonContext?.groups || []
+      ),
+    [operableGroupTree, commonContext?.groups]
+  );
   const batchEditModalRef = useRef<any>(null);
   const excelImportModalRef = useRef<any>(null);
   const hasFetchedPlatformsRef = useRef<boolean>(false);
@@ -82,6 +166,10 @@ const InstallConfig: React.FC<InstallConfigProps> = ({ onNext, cancel }) => {
   const [versionLoading, setVersionLoading] = useState<boolean>(false);
   const [platformLoading, setPlatformLoading] = useState<boolean>(false);
   const [installMethod, setInstallMethod] = useState<string>('remoteInstall');
+  const [bulkBatch, setBulkBatch] = useState<BulkInstallBatch | null>(null);
+  const [winrmCertValidation, setWinrmCertValidation] =
+    useState<boolean>(DEFAULT_WINRM_CERTIFICATE_VALIDATION);
+  const [winrmScheme, setWinrmScheme] = useState<WinrmScheme>('https');
   const [os, setOs] = useState<string>('');
   const [cpuArchitecture, setCpuArchitecture] = useState<string>('');
   const [controllerPlatforms, setControllerPlatforms] = useState<
@@ -92,7 +180,45 @@ const InstallConfig: React.FC<InstallConfigProps> = ({ onNext, cancel }) => {
   );
   const [tableData, setTableData] = useState<TableDataItem[]>([]);
   const { confirm } = Modal;
-  const { renderTableColumn, renderActionColumn } = useTableRenderer();
+  const currentOrganizationId = commonContext.selectedGroup?.id;
+  const lockedOrganizationIds = useMemo(
+    () => mergeCurrentOrganization(undefined, currentOrganizationId),
+    [currentOrganizationId]
+  );
+  const { renderTableColumn, renderActionColumn } = useTableRenderer(
+    lockedOrganizationIds
+  );
+
+  useEffect(() => {
+    form.setFieldsValue({ push_targets: soldPushTargets });
+  }, [form, soldPushTargets]);
+  const createInfoItem = useCallback(
+    (
+      targetOS: string,
+      validateWinrmCertificate = DEFAULT_WINRM_CERTIFICATE_VALIDATION,
+      scheme: WinrmScheme = 'https'
+    ) => ({
+      key: uuidv4(),
+      ip: null,
+      organizations: mergeCurrentOrganization(undefined, currentOrganizationId),
+      port: targetOS === 'windows' ? defaultWinrmPort(scheme) : 22,
+      username: targetOS === 'windows' ? 'Administrator' : 'root',
+      auth_type: 'password',
+      password: null,
+      winrm_scheme: targetOS === 'windows' ? scheme : 'https',
+      winrm_transport: 'ntlm',
+      winrm_cert_validation:
+        targetOS === 'windows' && scheme === 'https'
+          ? validateWinrmCertificate
+          : targetOS !== 'windows',
+      node_name: null
+    }),
+    [currentOrganizationId]
+  );
+  const INFO_ITEM = useMemo(
+    () => createInfoItem(os, winrmCertValidation, winrmScheme),
+    [createInfoItem, os, winrmCertValidation, winrmScheme]
+  );
 
   useEffect(() => {
     if (tableData.length === 0) {
@@ -101,7 +227,11 @@ const InstallConfig: React.FC<InstallConfigProps> = ({ onNext, cancel }) => {
   }, [INFO_ITEM]);
 
   // 获取表格配置
-  const tableConfig = useTableConfig(installMethod);
+  const tableConfig = useTableConfig(installMethod, os);
+  const installNodeCount = useMemo(
+    () => countAccessAssets(tableData, tableConfig, INFO_ITEM),
+    [tableData, tableConfig, INFO_ITEM]
+  );
 
   // 添加行
   const addInfoItem = useCallback(
@@ -154,6 +284,20 @@ const InstallConfig: React.FC<InstallConfigProps> = ({ onNext, cancel }) => {
   const isRemote = useMemo(() => {
     return installMethod === 'remoteInstall';
   }, [installMethod]);
+  const isBulk = installMethod === BULK_INSTALL_METHOD;
+  const installWayOptions = useMemo(
+    () =>
+      installWaysForOs(
+        installWays,
+        os,
+        {
+          label: t('node-manager.cloudregion.node.bulkInstall'),
+          value: BULK_INSTALL_METHOD
+        },
+        cpuArchitecture
+      ),
+    [cpuArchitecture, installWays, os, t]
+  );
 
   const availableOSOptions = useMemo(() => {
     const osSet = new Set(controllerPlatforms.map((item) => item.os));
@@ -180,28 +324,16 @@ const InstallConfig: React.FC<InstallConfigProps> = ({ onNext, cancel }) => {
     );
   }, [controllerPlatforms, cpuArchitecture, os]);
 
-  // Windows 系统只支持手动安装
-  const availableInstallWays = useMemo(() => {
-    if (os === 'windows') {
-      return installWays.filter((way) => way.value === 'manualInstall');
-    }
-    return installWays;
-  }, [os, installWays]);
-
-  // 对当前查询结果做去重，接口已按操作系统和 CPU 架构精确过滤
-  const filteredSidecarVersionList = useMemo(() => {
-    const deduped = new Map();
-    sidecarVersionList.forEach((item) => {
-      const key = `${item.os}-${item.cpu_architecture}-${item.version}`;
-      if (!deduped.has(key)) {
-        deduped.set(key, item);
-      }
-    });
-    return Array.from(deduped.values());
-  }, [sidecarVersionList]);
+  const filteredSidecarVersionList = useMemo(
+    () => dedupeControllerPackages(sidecarVersionList, isBulk),
+    [isBulk, sidecarVersionList]
+  );
 
   const noVersionAvailable = useMemo(() => {
-    return !!selectedPlatform && !versionLoading && filteredSidecarVersionList.length === 0;
+    if (versionLoading) {
+      return false;
+    }
+    return !!selectedPlatform && filteredSidecarVersionList.length === 0;
   }, [filteredSidecarVersionList.length, selectedPlatform, versionLoading]);
 
   const getControllerPlatforms = useCallback(async () => {
@@ -276,8 +408,30 @@ const InstallConfig: React.FC<InstallConfigProps> = ({ onNext, cancel }) => {
       form.setFieldValue('sidecar_package', null);
     }
 
+    const nextMethod = installMethodForPlatform(
+      installMethod,
+      nextOs,
+      nextArchitecture
+    );
+    if (nextMethod !== installMethod) {
+      setInstallMethod(nextMethod);
+    }
+
     if (nextOs !== os) {
       setOs(nextOs);
+      setWinrmScheme('https');
+      setWinrmCertValidation(DEFAULT_WINRM_CERTIFICATE_VALIDATION);
+      setTableData([
+        {
+          ...createInfoItem(
+            nextOs,
+            DEFAULT_WINRM_CERTIFICATE_VALIDATION,
+            'https'
+          ),
+          key: uuidv4()
+        }
+      ]);
+      setSelectedRowKeys([]);
     }
 
     if (nextArchitecture !== cpuArchitecture) {
@@ -288,7 +442,16 @@ const InstallConfig: React.FC<InstallConfigProps> = ({ onNext, cancel }) => {
       os: nextOs || undefined,
       cpu_architecture: nextArchitecture || undefined
     });
-  }, [availableOSOptions, controllerPlatforms, cpuArchitecture, form, os, platformLoading]);
+  }, [
+    availableOSOptions,
+    controllerPlatforms,
+    cpuArchitecture,
+    createInfoItem,
+    form,
+    installMethod,
+    os,
+    platformLoading
+  ]);
 
   useEffect(() => {
     if (isLoading || hasFetchedPlatformsRef.current) {
@@ -305,15 +468,7 @@ const InstallConfig: React.FC<InstallConfigProps> = ({ onNext, cancel }) => {
       return;
     }
     setSidecarVersionList([]);
-  }, [isLoading, os, cpuArchitecture]);
-
-  useEffect(() => {
-    if (os === 'windows' && installMethod !== 'manualInstall') {
-      setInstallMethod('manualInstall');
-      setTableData([{ ...INFO_ITEM, key: uuidv4() }]);
-      setSelectedRowKeys([]);
-    }
-  }, [INFO_ITEM, installMethod, os]);
+  }, [cpuArchitecture, isLoading, os]);
 
   useEffect(() => {
     form.setFieldValue('install', installMethod);
@@ -333,10 +488,33 @@ const InstallConfig: React.FC<InstallConfigProps> = ({ onNext, cancel }) => {
   const handleBatchEditSuccess = (editedFields: any) => {
     const updatedData = tableData.map((item) => {
       if (selectedRowKeys.includes(item.key as string)) {
-        return {
-          ...item,
-          ...editedFields
+        const rowWithIpDefault = Object.prototype.hasOwnProperty.call(
+          editedFields,
+          'ip'
+        )
+          ? applyIpAsDefaultNodeName(item, editedFields.ip)
+          : item;
+        const nodeNameWasSynced =
+          rowWithIpDefault.node_name !== item.node_name;
+        const updatedRow = {
+          ...rowWithIpDefault,
+          ...editedFields,
+          ...(Object.prototype.hasOwnProperty.call(editedFields, 'organizations')
+            ? {
+              organizations: mergeCurrentOrganization(
+                editedFields.organizations,
+                currentOrganizationId
+              )
+            }
+            : {})
         };
+        if (
+          nodeNameWasSynced ||
+          Object.prototype.hasOwnProperty.call(editedFields, 'node_name')
+        ) {
+          updatedRow.node_name_error = null;
+        }
+        return updatedRow;
       }
       return item;
     });
@@ -363,20 +541,44 @@ const InstallConfig: React.FC<InstallConfigProps> = ({ onNext, cancel }) => {
     });
   };
 
-  const handleImport = () => {
+  const loadExistingNodeIps = useCallback(async (): Promise<string[]> => {
+    try {
+      const res = await getNodeList({
+        cloud_region_id: cloudId,
+        page: 1,
+        page_size: 500
+      });
+      return collectIpsFromRows(res?.items || []);
+    } catch {
+      return [];
+    }
+  }, [cloudId, getNodeList]);
+
+  const handleImport = async () => {
+    const nodeIps = await loadExistingNodeIps();
     excelImportModalRef.current?.showModal({
       title: t('node-manager.cloudregion.integrations.importData'),
       columns: tableConfig,
-      groupList
+      groupList: excelGroupList,
+      existingIps: nodeIps,
+      occupiedIps: collectIpsFromRows(tableData)
     });
   };
 
   const handleImportSuccess = (importedData: any[]) => {
-    const newRows = importedData.map((row) => ({
-      ...row,
-      key: uuidv4()
-    }));
-    setTableData([...tableData, ...newRows]);
+      const newRows = importedData.map((row) => ({
+        ...createInfoItem(os, winrmCertValidation, winrmScheme),
+        ...row,
+        organizations: mergeCurrentOrganization(
+          row.organizations,
+          currentOrganizationId
+        ),
+        winrm_scheme: winrmScheme,
+        key: uuidv4()
+      }));
+    setTableData(
+      rowsAfterExcelImport(tableData, newRows, tableConfig, INFO_ITEM)
+    );
   };
 
   const batchMenuItems: MenuProps['items'] = [
@@ -399,7 +601,7 @@ const InstallConfig: React.FC<InstallConfigProps> = ({ onNext, cancel }) => {
     }
   };
 
-  const validateTableData = (): boolean => {
+  const validateTableData = (existingIps: string[] = []): boolean => {
     if (!tableConfig) return true;
     let hasError = false;
     const newData = [...tableData];
@@ -450,6 +652,14 @@ const InstallConfig: React.FC<InstallConfigProps> = ({ onNext, cancel }) => {
             }
           }
         }
+        if (
+          !errorMsg &&
+          name === 'port' &&
+          os === 'windows' &&
+          isWinrmSchemePortMismatch(row.winrm_scheme || winrmScheme, Number(value))
+        ) {
+          errorMsg = t('node-manager.cloudregion.node.winrmSchemePortMismatch');
+        }
         if (errorMsg) {
           hasError = true;
           newData[index] = {
@@ -459,6 +669,27 @@ const InstallConfig: React.FC<InstallConfigProps> = ({ onNext, cancel }) => {
         }
       });
     });
+    const ipUniquenessError = findInstallIpUniquenessError(newData, existingIps);
+    if (ipUniquenessError) {
+      hasError = true;
+      const errorMsg =
+        ipUniquenessError.kind === 'exists'
+          ? t('node-manager.cloudregion.node.ipExistsInCloudRegion', '', {
+            ip: ipUniquenessError.ip
+          })
+          : t('node-manager.cloudregion.node.duplicateIp', '', {
+            ip: ipUniquenessError.ip
+          });
+      newData.forEach((row, index) => {
+        if (String(row.ip || '').trim() === ipUniquenessError.ip) {
+          newData[index] = {
+            ...newData[index],
+            ip_error: errorMsg
+          };
+        }
+      });
+      message.error(errorMsg);
+    }
     // 更新数据源以显示错误状态
     setTableData(newData);
     if (hasError) {
@@ -476,8 +707,31 @@ const InstallConfig: React.FC<InstallConfigProps> = ({ onNext, cancel }) => {
 
   const changeCollectType = (id: string) => {
     setInstallMethod(id);
-    setTableData([{ ...INFO_ITEM, key: uuidv4() }]);
+    setBulkBatch(null);
+    setWinrmScheme('https');
+    setWinrmCertValidation(DEFAULT_WINRM_CERTIFICATE_VALIDATION);
+    setTableData([
+      {
+        ...createInfoItem(os, DEFAULT_WINRM_CERTIFICATE_VALIDATION, 'https'),
+        key: uuidv4()
+      }
+    ]);
     setSelectedRowKeys([]);
+  };
+
+  const changeWinrmScheme = (scheme: WinrmScheme) => {
+    setWinrmScheme(scheme);
+    if (scheme === 'http') {
+      setWinrmCertValidation(false);
+    }
+    setTableData((rows) => applyWinrmScheme(rows, scheme));
+  };
+
+  const changeWinrmCertValidation = (enabled: boolean) => {
+    setWinrmCertValidation(enabled);
+    setTableData((rows) =>
+      applyWinrmCertificateValidation(rows, enabled)
+    );
   };
 
   const getSidecarList = async () => {
@@ -489,17 +743,62 @@ const InstallConfig: React.FC<InstallConfigProps> = ({ onNext, cancel }) => {
         type: 'controller',
         object: 'Controller'
       });
-      setSidecarVersionList(data);
+      const packages = Array.isArray(data) ? data : [];
+      setSidecarVersionList(packages);
+      const latestPackage = pickLatestPackage(packages);
+      form.setFieldValue('sidecar_package', latestPackage?.id ?? null);
     } finally {
       setVersionLoading(false);
     }
   };
 
-  const handleCreate = async () => {
+  const handleGenerateBulkCommand = async () => {
     setConfirmLoading(true);
     try {
       const values = await form.validateFields();
-      if (!validateTableData()) {
+      const expiresInDays = bulkExpireDays(
+        values.expires_count ?? BULK_DEFAULT_EXPIRE_COUNT,
+        values.expires_unit ?? BULK_DEFAULT_EXPIRE_UNIT
+      );
+      if (expiresInDays == null) {
+        return;
+      }
+      const payload = await createBulkInstall({
+        cloud_region_id: cloudId,
+        package_id: Number(values.sidecar_package),
+        max_success_count: values.max_success_count ?? BULK_DEFAULT_SUCCESS_COUNT,
+        expires_in_days: expiresInDays,
+        push_targets: values.push_targets || []
+      });
+      setBulkBatch(payload);
+      message.success(t('node-manager.cloudregion.node.bulkCommandReady'));
+    } finally {
+      setConfirmLoading(false);
+    }
+  };
+
+  const openBulkProgress = () => {
+    if (!bulkBatch) {
+      return;
+    }
+    onNext({
+      installMethod: BULK_INSTALL_METHOD,
+      os,
+      bulkBatchId: bulkBatch.batch_id,
+      command: bulkBatch.command
+    });
+  };
+
+  const handleCreate = async () => {
+    if (isBulk) {
+      await handleGenerateBulkCommand();
+      return;
+    }
+    setConfirmLoading(true);
+    try {
+      const values = await form.validateFields();
+      const existingIps = await loadExistingNodeIps();
+      if (!validateTableData(existingIps)) {
         setConfirmLoading(false);
         return;
       }
@@ -509,24 +808,34 @@ const InstallConfig: React.FC<InstallConfigProps> = ({ onNext, cancel }) => {
         cloud_region_id: cloudId,
         work_node: name,
         package_id: values.sidecar_package || '',
-        cpu_architecture: cpuArchitecture
+        cpu_architecture: cpuArchitecture,
+        push_targets: values.push_targets || []
       };
       if (isRemote) {
         params.nodes = tableData.map((item) => ({
           ip: item.ip,
           os: os,
           cpu_architecture: cpuArchitecture,
-          organizations: item.organizations,
+          organizations: mergeCurrentOrganization(
+            item.organizations,
+            currentOrganizationId
+          ),
           port: item.port,
           username: item.username,
           password: item.private_key ? '' : item.password,
           private_key: item.private_key || '',
+          winrm_scheme: item.winrm_scheme,
+          winrm_transport: item.winrm_transport,
+          winrm_cert_validation: item.winrm_cert_validation,
           node_name: item.node_name
         }));
       } else {
         params.nodes = tableData.map((item) => ({
           ip: item.ip,
-          organizations: item.organizations,
+          organizations: mergeCurrentOrganization(
+            item.organizations,
+            currentOrganizationId
+          ),
           node_name: item.node_name,
           node_id: item.key
         }));
@@ -542,10 +851,14 @@ const InstallConfig: React.FC<InstallConfigProps> = ({ onNext, cancel }) => {
           os: os,
           cpu_architecture: cpuArchitecture,
           package_id: values.sidecar_package || '',
+          push_targets: values.push_targets || [],
           nodes: tableData.map((item) => ({
             ip: item.ip,
             node_name: item.node_name,
-            organizations: item.organizations,
+            organizations: mergeCurrentOrganization(
+              item.organizations,
+              currentOrganizationId
+            ),
             node_id: item.key as string,
             cpu_architecture: cpuArchitecture
           }))
@@ -575,8 +888,29 @@ const InstallConfig: React.FC<InstallConfigProps> = ({ onNext, cancel }) => {
   };
 
   return (
-    <div className="w-full min-w-[600px]">
-      <Form form={form} name="basic" layout="vertical">
+    <div className="w-full min-w-0 max-w-full">
+      <Form
+        form={form}
+        name="basic"
+        layout="vertical"
+        onValuesChange={(changed) => {
+          if ('expires_unit' in changed) {
+            form.setFieldValue(
+              'expires_count',
+              clampBulkExpireCount(form.getFieldValue('expires_count'), changed.expires_unit)
+            );
+          }
+          if (
+            'max_success_count' in changed ||
+            'expires_count' in changed ||
+            'expires_unit' in changed ||
+            'sidecar_package' in changed ||
+            'push_targets' in changed
+          ) {
+            setBulkBatch(null);
+          }
+        }}
+      >
         <Form.Item
           name="os"
           required
@@ -587,6 +921,20 @@ const InstallConfig: React.FC<InstallConfigProps> = ({ onNext, cancel }) => {
             value={os}
             onChange={(value) => {
               setOs(value);
+              setBulkBatch(null);
+              setWinrmScheme('https');
+              setWinrmCertValidation(DEFAULT_WINRM_CERTIFICATE_VALIDATION);
+              setTableData([
+                {
+                  ...createInfoItem(
+                    value,
+                    DEFAULT_WINRM_CERTIFICATE_VALIDATION,
+                    'https'
+                  ),
+                  key: uuidv4()
+                }
+              ]);
+              setSelectedRowKeys([]);
               form.setFieldValue('sidecar_package', null);
             }}
             disabled={platformLoading || availableOSOptions.length <= 1}
@@ -604,6 +952,10 @@ const InstallConfig: React.FC<InstallConfigProps> = ({ onNext, cancel }) => {
             value={cpuArchitecture}
             onChange={(value) => {
               setCpuArchitecture(value);
+              setBulkBatch(null);
+              setInstallMethod((current) =>
+                installMethodForPlatform(current, os, value)
+              );
               form.setFieldValue('cpu_architecture', value);
               form.setFieldValue('sidecar_package', null);
             }}
@@ -615,17 +967,41 @@ const InstallConfig: React.FC<InstallConfigProps> = ({ onNext, cancel }) => {
         >
           <Form.Item name="install" noStyle>
             <Segmented
-              options={availableInstallWays}
+              options={installWayOptions}
               value={installMethod}
               onChange={changeCollectType}
             />
           </Form.Item>
-          <div className="mt-[8px] text-[12px] text-[var(--color-text-3)]">
-            {isRemote
-              ? t('node-manager.cloudregion.node.installWayDes')
-              : t('node-manager.cloudregion.node.autoInstallDes')}
+          <div className={fieldHintClass}>
+            {isBulk
+              ? t(
+                os === 'windows'
+                  ? 'node-manager.cloudregion.node.windowsBulkInstallDes'
+                  : 'node-manager.cloudregion.node.bulkInstallDes'
+              )
+              : isRemote
+                ? t(
+                  os === 'windows'
+                    ? 'node-manager.cloudregion.node.windowsRemoteInstallDes'
+                    : 'node-manager.cloudregion.node.installWayDes'
+                )
+                : t('node-manager.cloudregion.node.autoInstallDes')}
           </div>
         </Form.Item>
+        {isRemote && os === 'windows' && (
+          <>
+            <WinrmSchemeField
+              value={winrmScheme}
+              onChange={changeWinrmScheme}
+            />
+            {winrmScheme === 'https' && (
+              <WinrmCertificateValidationField
+                checked={winrmCertValidation}
+                onChange={changeWinrmCertValidation}
+              />
+            )}
+          </>
+        )}
         <Form.Item<ControllerInstallFields>
           required
           label={t('node-manager.cloudregion.node.sidecarVersion')}
@@ -654,10 +1030,16 @@ const InstallConfig: React.FC<InstallConfigProps> = ({ onNext, cancel }) => {
               }))}
             />
           </Form.Item>
-          <div className="mt-[8px] text-[12px] text-[var(--color-text-3)]">
-            {t('node-manager.cloudregion.node.sidecarVersionDes', undefined, {
-              architecture: cpuArchitecture === 'arm64' ? 'ARM64' : cpuArchitecture
-            })}
+          <div className={fieldHintClass}>
+            {isBulk
+              ? t(
+                os === 'windows'
+                  ? 'node-manager.cloudregion.node.windowsBulkSidecarVersionDes'
+                  : 'node-manager.cloudregion.node.bulkSidecarVersionDes'
+              )
+              : t('node-manager.cloudregion.node.sidecarVersionDes', undefined, {
+                architecture: cpuArchitecture === 'arm64' ? 'ARM64' : cpuArchitecture
+              })}
           </div>
           {noVersionAvailable && (
             <div className="mt-[8px] max-w-[420px]">
@@ -673,16 +1055,195 @@ const InstallConfig: React.FC<InstallConfigProps> = ({ onNext, cancel }) => {
             </div>
           )}
         </Form.Item>
-        <div className="flex items-center justify-between mb-[10px]">
-          <span className="text-[14px]">
-            {t('node-manager.cloudregion.node.installInfo')}
-            <span
-              className="text-[#ff4d4f] align-middle text-[14px] ml-[4px]"
-              style={{ fontFamily: 'SimSun, sans-serif' }}
+        {soldPushTargets.length > 0 && (
+          <Form.Item label={t('node-manager.cloudregion.node.pushTargets')}>
+            <Form.Item
+              name="push_targets"
+              noStyle
+              initialValue={soldPushTargets}
             >
-              *
+              <Checkbox.Group
+                options={soldPushTargets.map((target) => ({
+                  label:
+                    target === 'cmdb'
+                      ? t('node-manager.cloudregion.node.pushTargetCmdb')
+                      : t('node-manager.cloudregion.node.pushTargetMonitor'),
+                  value: target
+                }))}
+              />
+            </Form.Item>
+            <div className={fieldHintClass}>
+              {t('node-manager.cloudregion.node.pushTargetsHint')}
+            </div>
+          </Form.Item>
+        )}
+        {isBulk && (
+          <>
+            <Form.Item
+              required
+              label={t('node-manager.cloudregion.node.bulkMaxSuccessCount')}
+            >
+              <Form.Item
+                name="max_success_count"
+                noStyle
+                initialValue={BULK_DEFAULT_SUCCESS_COUNT}
+                rules={[{ required: true, message: t('common.required') }]}
+              >
+                <Select
+                  style={{ width: 300 }}
+                  options={BULK_SUCCESS_COUNT_OPTIONS.map((count) => ({
+                    value: count,
+                    label: t('node-manager.cloudregion.node.bulkSuccessCountOption', '', { count })
+                  }))}
+                />
+              </Form.Item>
+              <div className={fieldHintClass}>
+                {t('node-manager.cloudregion.node.bulkMaxSuccessCountHint')}
+              </div>
+            </Form.Item>
+            <Form.Item
+              required
+              label={t('node-manager.cloudregion.node.bulkExpireDays')}
+            >
+              <div className="flex w-[300px]">
+                <Form.Item
+                  name="expires_count"
+                  noStyle
+                  initialValue={BULK_DEFAULT_EXPIRE_COUNT}
+                  rules={[
+                    {
+                      validator: (_, value) => {
+                        if (bulkExpireDays(value, expireUnit) == null) {
+                          return Promise.reject(new Error(t('node-manager.cloudregion.node.bulkExpireInvalid')));
+                        }
+                        return Promise.resolve();
+                      }
+                    }
+                  ]}
+                >
+                  <InputNumber
+                    min={1}
+                    max={BULK_EXPIRE_UNIT_MAX[expireUnit]}
+                    precision={0}
+                    step={1}
+                    style={{ width: 180 }}
+                  />
+                </Form.Item>
+                <Form.Item
+                  name="expires_unit"
+                  noStyle
+                  initialValue={BULK_DEFAULT_EXPIRE_UNIT}
+                >
+                  <Select
+                    className="ml-2"
+                    style={{ width: 112 }}
+                    options={BULK_EXPIRE_UNITS.map((unit) => ({
+                      value: unit,
+                      label: expireUnitLabels[unit]
+                    }))}
+                  />
+                </Form.Item>
+              </div>
+              {expireDays != null && expirePreviewAt != null && (
+                <div className={fieldHintClass}>
+                  {t('node-manager.cloudregion.node.bulkExpirePreview', '', {
+                    days: expireDays,
+                    time: formatInstallTime(expirePreviewAt)
+                  })}
+                </div>
+              )}
+              <div className={fieldHintClass}>
+                {t('node-manager.cloudregion.node.bulkExpireDaysHint')}
+              </div>
+            </Form.Item>
+            {bulkBatch && (
+              <div className="mb-[16px]">
+                {os === 'windows' && bulkBatch.download?.filename && (
+                  <div className="mb-[8px]">
+                    <Button
+                      type="link"
+                      htmlType="button"
+                      className="h-auto px-0 text-[14px] underline"
+                      onClick={() => {
+                        const filename = bulkBatch.download?.filename;
+                        if (!filename) {
+                          return;
+                        }
+                        void downloadBulkBootstrap(bulkBatch.batch_id)
+                          .then((blob) => {
+                            saveBlobAsFile(blob, filename);
+                          })
+                          .catch(() => {
+                            message.error(
+                              t('node-manager.cloudregion.node.downloadFailed')
+                            );
+                          });
+                      }}
+                    >
+                      {bulkBatch.download.filename}
+                    </Button>
+                  </div>
+                )}
+                <div className="mb-[8px] flex items-center justify-between gap-[8px]">
+                  <span className="text-[14px]">
+                    {t('node-manager.cloudregion.node.bulkCommand')}
+                  </span>
+                  <Button
+                    icon={<CopyOutlined />}
+                    onClick={() => {
+                      void copyBulkCommand({
+                        requestCopy: () => copyBulkInstall(bulkBatch.batch_id),
+                        writeClipboard: (command) => {
+                          handleCopy({ value: command });
+                        }
+                      });
+                    }}
+                  >
+                    {t('node-manager.cloudregion.node.bulkCopyCommand')}
+                  </Button>
+                </div>
+                <pre className="max-w-full overflow-x-auto whitespace-pre-wrap break-all rounded border border-[var(--color-border-1)] bg-[var(--color-bg-7)] p-[12px] text-[12px]">
+                  {bulkBatch.command}
+                </pre>
+                <div className={fieldHintClass}>
+                  {os === 'windows'
+                    ? t('node-manager.cloudregion.node.windowsBulkCommandHint')
+                    : t('node-manager.cloudregion.node.bulkCommandHint')}
+                </div>
+                <div className={`mt-1 ${fieldHintTextClass}`}>
+                  {t('node-manager.cloudregion.node.bulkExpiresAt', '', {
+                    time: formatInstallTime(bulkBatch.expires_at)
+                  })}
+                </div>
+              </div>
+            )}
+          </>
+        )}
+        {!isBulk && (
+        <>
+        <div className="flex items-center justify-between mb-[10px]">
+          <div className="flex items-center gap-[8px]">
+            <span className="text-[14px]">
+              {t('node-manager.cloudregion.node.installInfo')}
+              <span
+                className="text-[#ff4d4f] align-middle text-[14px] ml-[4px]"
+                style={{ fontFamily: 'SimSun, sans-serif' }}
+              >
+                *
+              </span>
             </span>
-          </span>
+            <span
+              aria-live="polite"
+              className="text-sm tabular-nums text-[var(--color-text-2)]"
+            >
+              {t('node-manager.cloudregion.node.installNodeCount', '', {
+                count: installNodeCount
+              })}
+            </span>
+            <span className={fieldHintTextClass}>
+              {t('node-manager.cloudregion.node.installNodeCountHint')}
+            </span>
+          </div>
           <div className="flex gap-[8px]">
             <Button
               icon={<UploadOutlined />}
@@ -721,26 +1282,53 @@ const InstallConfig: React.FC<InstallConfigProps> = ({ onNext, cancel }) => {
         >
           <CustomTable
             rowKey="key"
-            scroll={{ x: 'calc(100vw - 320px)' }}
+            scroll={{ x: 'max-content' }}
             columns={tableColumns}
             dataSource={tableData}
             rowSelection={rowSelection}
           />
         </Form.Item>
+        </>
+        )}
       </Form>
-      <div className="mt-[10px] pl-[20px]">
-        <Button
-          type="primary"
-          className="mr-[10px]"
-          loading={confirmLoading}
-          disabled={noVersionAvailable}
-          onClick={handleCreate}
-        >
-          {`${t('node-manager.cloudregion.node.toInstall')} (${
-            tableData.length
-          })`}
+      <div className="mt-2.5 flex flex-wrap items-center gap-2">
+        {isBulk ? (
+          <>
+            <Button
+              type="primary"
+              autoInsertSpace={false}
+              loading={confirmLoading}
+              disabled={noVersionAvailable}
+              onClick={handleCreate}
+            >
+              {bulkBatch
+                ? t('node-manager.cloudregion.node.bulkRegenerateCommand')
+                : t('node-manager.cloudregion.node.bulkGenerateCommand')}
+            </Button>
+            <Button
+              autoInsertSpace={false}
+              disabled={!bulkBatch}
+              onClick={openBulkProgress}
+            >
+              {t('node-manager.cloudregion.node.bulkViewProgress')}
+            </Button>
+          </>
+        ) : (
+          <Button
+            type="primary"
+            autoInsertSpace={false}
+            loading={confirmLoading}
+            disabled={noVersionAvailable}
+            onClick={handleCreate}
+          >
+            {`${t('node-manager.cloudregion.node.toInstall')} (${
+              tableData.length
+            })`}
+          </Button>
+        )}
+        <Button autoInsertSpace={false} onClick={cancel}>
+          {t('common.cancel')}
         </Button>
-        <Button onClick={cancel}>{t('common.cancel')}</Button>
       </div>
       <BatchEditModal
         ref={batchEditModalRef}

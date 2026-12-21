@@ -1,0 +1,27 @@
+{% if ports %}
+{% for port in ports %}
+{%- set probe = (probe_address | default('', true) ~ '') | trim -%}
+{%- set inner = probe -%}
+{%- if probe[:1] == '[' and probe[-1:] == ']' -%}
+{%- set inner = (probe[1:-1] ~ '') | trim -%}
+{%- endif -%}
+{%- if not inner -%}
+{%- set inner = '127.0.0.1' -%}
+{%- endif %}
+[[inputs.net_response]]
+    startup_error_behavior = "retry"
+    protocol = "tcp"
+    address = "{% if ':' in inner %}[{{ inner }}]{% else %}{{ inner }}{% endif %}:{{ port }}"
+    timeout = "5s"
+    interval = "{{ interval }}s"
+    [inputs.net_response.tags]
+        instance_id = "{{ instance_id }}"
+        instance_type = "process"
+        collect_type = "host"
+        config_type = "net_response"
+        process_name = "{{ process_name }}"
+        port = "{{ port }}"
+{% endfor %}
+{% else %}
+# No ports configured for process {{ process_name }}; skip TCP liveness probes.
+{% endif %}

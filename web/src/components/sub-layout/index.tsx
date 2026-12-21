@@ -4,10 +4,17 @@ import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import SideMenu from './side-menu';
 import sideMenuStyle from './index.module.scss';
 import { Segmented } from 'antd';
-import { usePathname, useRouter } from 'next/navigation';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { MenuItem } from '@/types/index';
 import Icon from '@/components/icon';
 import { usePermissions } from '@/context/permissions';
+import {
+  getDeepestMatchedMenuItems,
+  getFirstLayerSiblingMenuItems,
+  groupRuleListUrlFromEditor,
+  resolveSegmentedSelectedUrl,
+} from '@/utils/menuHelpers';
+import { isScreenModeEnabled, withScreenQuery } from '@/console-layout';
 
 interface WithSideMenuLayoutProps {
   intro?: React.ReactNode;
@@ -24,6 +31,8 @@ interface WithSideMenuLayoutProps {
   pagePathName?: string;
   customMenuItems?: MenuItem[];
   menuLevel?: number;
+  /** separate=分卡（默认）；unified=左侧整块+分割线 */
+  introLayout?: 'separate' | 'unified';
 }
 
 const WithSideMenuLayout: React.FC<WithSideMenuLayoutProps> = ({
@@ -40,10 +49,14 @@ const WithSideMenuLayout: React.FC<WithSideMenuLayoutProps> = ({
   taskProgressComponent,
   pagePathName,
   customMenuItems,
-  menuLevel // 可选参数
+  menuLevel, // 可选参数
+  introLayout = 'separate',
 }) => {
   const router = useRouter();
   const curRouterName = usePathname();
+  const searchParams = useSearchParams();
+  const screenMode = isScreenModeEnabled(searchParams);
+  const editorType = searchParams.get('type');
   const pathname = pagePathName ?? curRouterName;
   const { menus } = usePermissions();
   const [selectedKey, setSelectedKey] = useState<string>(pathname ?? '');
@@ -52,87 +65,13 @@ const WithSideMenuLayout: React.FC<WithSideMenuLayoutProps> = ({
   const getMenuItemsForPath = useCallback((menus: MenuItem[], currentPath: string, targetLevel?: number): MenuItem[] => {
     if (!currentPath || menus.length === 0) return [];
 
-    // Auto mode: find the deepest matching menu layer and return its items
+    // Longest-path matching + leaf sibling fallback (see menuHelpers).
     if (targetLevel === undefined) {
-      const findMatchedMenuPath = (items: MenuItem[], path: MenuItem[] = []): MenuItem[] | null => {
-        for (const item of items) {
-          const currentPath_inner = [...path, item];
-          
-          if (item.url) {
-            if (item.url === currentPath || currentPath.startsWith(item.url)) {
-              if (item.children?.length) {
-                const childMatch = findMatchedMenuPath(item.children, currentPath_inner);
-                if (childMatch) return childMatch;
-              }
-              return currentPath_inner;
-            }
-          }
-
-          if (item.children?.length) {
-            const found = findMatchedMenuPath(item.children, currentPath_inner);
-            if (found) return found;
-          }
-        }
-        return null;
-      };
-
-      const menuPath = findMatchedMenuPath(menus);
-      
-      if (menuPath && menuPath.length > 0) {
-        const lastLayer = menuPath[menuPath.length - 1];
-        
-        if (lastLayer.children?.length) {
-          const result = lastLayer.children.filter(m => !m.isNotMenuItem && !m.isDirectory);
-          return result;
-        }
-        else if (menuPath.length >= 2) {
-          const secondLastLayer = menuPath[menuPath.length - 2];
-          if (secondLastLayer.children?.length) {
-            const result = secondLastLayer.children.filter(m => !m.isNotMenuItem && !m.isDirectory);
-            return result;
-          }
-        }
-      }
-
-      return [];
+      return getDeepestMatchedMenuItems(menus, currentPath);
     }
 
-    // Target level mode: return menus at specified layer (e.g., menuLevel=1 returns siblings of layer 1)
     if (targetLevel === 1) {
-      const findMatchedMenuPath = (items: MenuItem[], path: MenuItem[] = []): MenuItem[] | null => {
-        for (const item of items) {
-          const currentPath_inner = [...path, item];
-          
-          if (item.url) {
-            if (item.url === currentPath || currentPath.startsWith(item.url)) {
-              if (item.children?.length) {
-                const childMatch = findMatchedMenuPath(item.children, currentPath_inner);
-                if (childMatch) return childMatch;
-              }
-              return currentPath_inner;
-            }
-          }
-
-          if (item.children?.length) {
-            const found = findMatchedMenuPath(item.children, currentPath_inner);
-            if (found) return found;
-          }
-        }
-        return null;
-      };
-
-      const menuPath = findMatchedMenuPath(menus);
-      
-      // Return siblings of layer 1 (children of layer 0)
-      if (menuPath && menuPath.length >= 2) {
-        const parentLayer = menuPath[0];
-        if (parentLayer.children?.length) {
-          const result = parentLayer.children.filter(m => !m.isNotMenuItem && !m.isDirectory);
-          return result;
-        }
-      }
-
-      return [];
+      return getFirstLayerSiblingMenuItems(menus, currentPath);
     }
 
     return [];
@@ -155,55 +94,57 @@ const WithSideMenuLayout: React.FC<WithSideMenuLayoutProps> = ({
 
     // Update selectedKey with improved matching logic
     if (filteredItems.length > 0) {
-      let urlKey = filteredItems.find((menu) => menu.url === curRouterName)?.url;
-      
-      if (!urlKey) {
-        urlKey = filteredItems.find(
-          (menu) => menu.url && curRouterName && curRouterName.startsWith(menu.url)
-        )?.url;
-      }
-      
-      if (!urlKey && curRouterName) {
-        const pathSegments = curRouterName.split('/').filter(Boolean);
-        const lastSegment = pathSegments[pathSegments.length - 1];
-        urlKey = filteredItems.find((menu) => menu.name === lastSegment)?.url;
-      }
-      
-      setSelectedKey(urlKey || curRouterName || '');
+      setSelectedKey(resolveSegmentedSelectedUrl(curRouterName || '', filteredItems, editorType));
     } else {
       setSelectedKey(curRouterName || '');
     }
-  }, [updateMenuItems, curRouterName, pagePathName]);
+  }, [updateMenuItems, curRouterName, pagePathName, editorType]);
 
   const handleSegmentChange = useCallback((key: string | number) => {
-    router.push(key as string);
+    router.push(withScreenQuery(key as string, isScreenModeEnabled(searchParams)));
     setSelectedKey(key as string);
-  }, [router]);
+  }, [router, searchParams]);
 
   const segmentedOptions = useMemo(() => {
     return menuItems.map(item => ({
       label: (
-        <div className="flex items-center justify-center">
-          {item.icon && (
+        <div
+          className="flex items-center justify-center"
+          onClick={() => {
+            if (item.url !== selectedKey) return;
+            const target = groupRuleListUrlFromEditor(
+              curRouterName || '',
+              editorType,
+              searchParams.get('monitorObjId'),
+            );
+            if (!target || !item.url || !target.startsWith(item.url)) return;
+            router.push(withScreenQuery(target, isScreenModeEnabled(searchParams)));
+          }}
+        >
+          {item.iconNode ? (
+            <span className="mr-2 flex h-4 w-4 items-center justify-center text-[14px] leading-none">
+              {item.iconNode}
+            </span>
+          ) : item.icon && (
             <Icon type={item.icon} className="mr-2 text-sm" />
           )} {item.title}
         </div>
       ),
       value: item.url,
     }));
-  }, [menuItems]);
+  }, [menuItems, selectedKey, curRouterName, editorType, searchParams, router]);
 
   return (
-    <div className={`flex w-full h-full text-sm ${sideMenuStyle.sideMenuLayout} ${(intro && topSection) ? 'grow' : 'flex-col'}`}>
+    <div className={`flex h-full min-h-0 min-w-0 w-full text-sm ${sideMenuStyle.sideMenuLayout} ${(intro && topSection) ? 'grow' : 'flex-col'}`}>
       {layoutType === 'sideMenu' ? (
         <>
           {(!intro && topSection) && (
-            <div className="mb-4 w-full rounded-md">
+            <div className="mb-4 w-full shrink-0 rounded-md">
               {topSection}
             </div>
           )}
-          <div className="w-full flex grow flex-1 h-full">
-            {showSideMenu && menuItems.length > 0 && (
+          <div className="flex h-full min-h-0 min-w-0 w-full grow flex-1 overflow-hidden">
+            {showSideMenu && menuItems.length > 0 && !screenMode && (
               <SideMenu
                 menuItems={menuItems}
                 showBackButton={showBackButton}
@@ -212,25 +153,26 @@ const WithSideMenuLayout: React.FC<WithSideMenuLayoutProps> = ({
                 showProgress={showProgress}
                 taskProgressComponent={taskProgressComponent}
                 onBackButtonClick={onBackButtonClick}
+                introLayout={introLayout}
               >
                 {intro}
               </SideMenu>
             )}
-            <section className="flex-1 flex flex-col overflow-hidden">
+            <section className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
               {(intro && topSection) && (
-                <div className={`mb-4 w-full rounded-md ${sideMenuStyle.sectionContainer}`}>
+                <div className={`mb-4 w-full shrink-0 rounded-md ${sideMenuStyle.sectionContainer}`}>
                   {topSection}
                 </div>
               )}
-              <div className={`p-4 flex-1 rounded-md overflow-auto ${sideMenuStyle.sectionContainer} ${sideMenuStyle.sectionContext}`}>
+              <div className={`flex-1 min-h-0 min-w-0 overflow-auto rounded-md p-4 ${sideMenuStyle.sectionContainer} ${sideMenuStyle.sectionContext}`}>
                 {children}
               </div>
             </section>
           </div>
         </>
       ) : (
-        <div className={`flex flex-col w-full h-full ${sideMenuStyle.segmented}`}>
-          {menuItems.length > 0 ? (
+        <div className={`flex h-full min-h-0 min-w-0 w-full flex-col ${sideMenuStyle.segmented}`}>
+          {menuItems.length > 0 && !screenMode ? (
             <>
               <div className={sideMenuStyle.segmentedNav}>
                 <Segmented
@@ -240,12 +182,12 @@ const WithSideMenuLayout: React.FC<WithSideMenuLayoutProps> = ({
                   onChange={handleSegmentChange}
                 />
               </div>
-              <div className="flex-1 pt-4 rounded-md overflow-auto">
+              <div className="flex min-h-0 min-w-0 w-full max-w-full flex-1 flex-col overflow-auto rounded-lg [&>*]:w-full [&>*]:max-w-full [&>*]:min-w-0">
                 {children}
               </div>
             </>
           ) : (
-            <div className="flex-1 rounded-md overflow-auto">
+            <div className="flex min-h-0 min-w-0 w-full max-w-full flex-1 flex-col overflow-auto rounded-md [&>*]:w-full [&>*]:max-w-full [&>*]:min-w-0">
               {children}
             </div>
           )}

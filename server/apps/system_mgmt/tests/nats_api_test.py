@@ -2,6 +2,7 @@ import importlib.util
 import logging
 import sys
 import types
+import uuid
 from pathlib import Path
 
 import pytest
@@ -13,6 +14,7 @@ from apps.job_mgmt.models import JobExecution
 from apps.job_mgmt.nats_api import ansible_task_callback
 from apps.job_mgmt.services.file_distribution_runner import FileDistributionRunner
 from apps.job_mgmt.services.script_execution_runner import ScriptExecutionRunner
+from apps.job_mgmt.tests.callback_helpers import authorize_execution, with_callback_identity
 from apps.rpc.ansible import AnsibleExecutor
 from apps.system_mgmt import nats_api
 from apps.system_mgmt.models import User
@@ -75,18 +77,28 @@ def _load_target_view(monkeypatch):
     _install_module(monkeypatch, "rest_framework.response", Response=Response)
     _install_module(monkeypatch, "apps.core.decorators.api_permission", HasPermission=has_permission)
     _install_module(monkeypatch, "apps.core.exceptions.base_app_exception", BaseAppException=BaseAppException)
-    _install_module(monkeypatch, "apps.core.logger", job_logger=types.SimpleNamespace(exception=lambda *args, **kwargs: None))
+    _install_module(
+        monkeypatch,
+        "apps.core.logger",
+        job_logger=types.SimpleNamespace(exception=lambda *args, **kwargs: None),
+        logger=types.SimpleNamespace(warning=lambda *args, **kwargs: None),
+        safe_exception_info=lambda error: None,
+    )
     _install_module(monkeypatch, "apps.core.utils.viewset_utils", AuthViewSet=AuthViewSet)
     _install_module(
         monkeypatch,
         "apps.job_mgmt.constants",
         OSType=object(),
+        CredentialSource=types.SimpleNamespace(MANUAL="manual"),
         SSHCredentialType=object(),
+        WinRMTransport=object(),
         DangerousLevel=object(),
         MatchType=object(),
     )
     _install_module(monkeypatch, "apps.job_mgmt.filters.target", TargetFilter=object)
-    _install_module(monkeypatch, "apps.job_mgmt.models", Target=_Target)
+    _install_module(
+        monkeypatch, "apps.job_mgmt.models", Target=_Target, TargetTeamConcurrentUpdateError=type("TargetTeamConcurrentUpdateError", (Exception,), {})
+    )
     _install_module(
         monkeypatch,
         "apps.job_mgmt.serializers.target",
@@ -98,15 +110,41 @@ def _load_target_view(monkeypatch):
     _install_module(monkeypatch, "apps.rpc.executor", Executor=object)
     _install_module(monkeypatch, "apps.rpc.node_mgmt", NodeMgmt=object)
     _install_module(monkeypatch, "apps.rpc.system_mgmt", SystemMgmt=object)
+
     # 忠实复刻 exception_to_response 对 BaseAppException 的处理：返回 400 + 规范化外壳
     # （生产 CustomRenderer 会把 {"message": ...} 包装为 {"result": False, "message": ...}）
-    def _fake_exception_to_response(e, context="", default_message="查询失败"):
+    def _fake_exception_to_response(e, context="", default_message="查询失败", request=None):
         if isinstance(e, BaseAppException):
             return Response({"result": False, "message": str(e)}, status=400)
-        return Response({"result": False, "message": default_message}, status=500)
+        return Response({"result": False, "message": str(e)}, status=500)
 
     _install_module(monkeypatch, "apps.job_mgmt.services.error_response", exception_to_response=_fake_exception_to_response)
     _install_module(monkeypatch, "apps.job_mgmt.services.execution_base_service", ExecutionTaskBaseService=object)
+    _install_module(monkeypatch, "apps.job_mgmt.serializers.organization_batch", OrganizationAdjustmentSerializer=object)
+    _install_module(
+        monkeypatch,
+        "apps.job_mgmt.services.manual_target_secret",
+        is_unconfigured_manual_message=lambda value: False,
+        manual_secret_ready=lambda *args, **kwargs: True,
+        manual_unconfigured_message=lambda *args, **kwargs: "",
+    )
+    _install_module(
+        monkeypatch,
+        "apps.job_mgmt.services.target_import",
+        TargetImportRowError=type("TargetImportRowError", (Exception,), {}),
+        import_target_workbook=lambda *args, **kwargs: None,
+    )
+    _install_module(
+        monkeypatch,
+        "apps.job_mgmt.services.target_import_excel",
+        TEMPLATE_FILENAME="test.xlsx",
+        TargetImportFileError=type("TargetImportFileError", (Exception,), {}),
+        build_target_import_template=lambda *args, **kwargs: None,
+    )
+    _install_module(monkeypatch, "apps.job_mgmt.services.target_vault", request_credential_actor=lambda *args, **kwargs: None)
+    _install_module(monkeypatch, "apps.job_mgmt.utils.i18n", job_message=lambda *args, **kwargs: "")
+    _install_module(monkeypatch, "apps.job_mgmt.views.organization_batch", OrganizationBatchMixin=type("OrganizationBatchMixin", (), {}))
+    _install_module(monkeypatch, "apps.system_mgmt.services.instance_rule_cleanup", remove_organization_instance_rules=lambda *args, **kwargs: None)
     _install_module(monkeypatch, "apps.system_mgmt.utils.operation_log_utils", log_operation=lambda *a, **k: None)
     # 使用真实 get_current_team（从 request.COOKIES 读取），不 stub
     # 预置 views 包及 mixins 子模块，避免 from apps.job_mgmt.views.mixins import ...
@@ -124,6 +162,7 @@ def create_test_users():
     """创建测试用户数据"""
     test_users = [
         {
+            "user_id": str(uuid.uuid4()),
             "username": "test_user1",
             "display_name": "测试用户1",
             "email": "test1@example.com",
@@ -131,6 +170,7 @@ def create_test_users():
             "locale": "zh-Hans",
         },
         {
+            "user_id": str(uuid.uuid4()),
             "username": "test_user2",
             "display_name": "测试用户2",
             "email": "test2@example.com",
@@ -167,8 +207,15 @@ def test_get_all_users():
     assert "test_user2" in usernames
 
 
+@pytest.mark.django_db
 def test_get_authorized_groups_scoped_rejects_forged_current_team(monkeypatch):
-    user = types.SimpleNamespace(username="scope-user", domain="domain.com", group_list=[1])
+    user = types.SimpleNamespace(
+        username="scope-user",
+        domain="domain.com",
+        group_list=[1],
+        role_list=[],
+        is_superuser=False,
+    )
 
     class _UserQuerySet:
         @staticmethod
@@ -192,11 +239,18 @@ def test_get_authorized_groups_scoped_rejects_forged_current_team(monkeypatch):
         include_children=True,
     )
 
-    assert result == {"result": True, "data": []}
+    assert result == {"result": True, "data": [], "is_superuser": False}
 
 
+@pytest.mark.django_db
 def test_get_authorized_groups_scoped_keeps_include_children(monkeypatch):
-    user = types.SimpleNamespace(username="scope-children-user", domain="domain.com", group_list=[1])
+    user = types.SimpleNamespace(
+        username="scope-children-user",
+        domain="domain.com",
+        group_list=[1],
+        role_list=[],
+        is_superuser=False,
+    )
 
     class _UserQuerySet:
         @staticmethod
@@ -230,7 +284,11 @@ def test_get_authorized_groups_scoped_keeps_include_children(monkeypatch):
         include_children=True,
     )
 
-    assert result == {"result": True, "data": [1, 11]}
+    assert result == {
+        "result": True,
+        "data": [1, 11],
+        "is_superuser": False,
+    }
     assert captured == {
         "user_group_list": [1],
         "target_group_id": 1,
@@ -280,7 +338,13 @@ def test_send_email_to_user_keeps_ascii_attachment_filename_clean(monkeypatch):
 
 
 def test_get_authorized_groups_scoped_rejects_invalid_current_team(monkeypatch):
-    user = types.SimpleNamespace(username="scope-invalid-user", domain="domain.com", group_list=[1])
+    user = types.SimpleNamespace(
+        username="scope-invalid-user",
+        domain="domain.com",
+        group_list=[1],
+        role_list=[],
+        is_superuser=False,
+    )
 
     class _UserQuerySet:
         @staticmethod
@@ -304,7 +368,7 @@ def test_get_authorized_groups_scoped_rejects_invalid_current_team(monkeypatch):
         include_children=False,
     )
 
-    assert result == {"result": True, "data": []}
+    assert result == {"result": True, "data": [], "is_superuser": False}
 
 
 def test_target_query_nodes_propagates_authorized_scope_and_include_children(monkeypatch):
@@ -349,11 +413,12 @@ def test_target_query_nodes_propagates_authorized_scope_and_include_children(mon
 
     response = module.TargetViewSet().query_nodes(request)
 
-    assert response.data["result"] is True
+    assert response.data["result"] is True, response.data
     assert captured["actor_context"] == {
         "username": "job-user",
         "domain": "domain.com",
         "current_team": 3,
+        "app": "",
         "include_children": True,
         "is_superuser": False,
     }
@@ -442,8 +507,7 @@ def parse_data(data):
 
 @pytest.mark.django_db
 def test_ansible_task_callback_records_ansible_failure_payload(monkeypatch):
-    # 屏蔽 NATS 流推送（外部边界），仅验证回调对 JobExecution 的 DB 副作用
-    monkeypatch.setattr("apps.job_mgmt.nats_api.publish_done_sentinel", lambda *a, **k: None)
+    # 回调终态经事务性 outbox 投递，此处仅验证 JobExecution 的 DB 副作用。
     execution = JobExecution.objects.create(
         name="ansible failure callback",
         job_type="script",
@@ -451,6 +515,7 @@ def test_ansible_task_callback_records_ansible_failure_payload(monkeypatch):
         target_list=[{"target_id": 1, "name": "host-1", "ip": "10.10.41.149"}],
         started_at=timezone.now(),
     )
+    authorize_execution(execution)
     payload = {
         "task_id": str(execution.id),
         "task_type": "adhoc",
@@ -472,7 +537,7 @@ def test_ansible_task_callback_records_ansible_failure_payload(monkeypatch):
         "finished_at": "2026-03-27T09:50:11.536357+00:00",
     }
 
-    result = ansible_task_callback(payload)
+    result = ansible_task_callback(with_callback_identity(execution, payload))
 
     execution.refresh_from_db()
 
@@ -490,8 +555,7 @@ def test_ansible_task_callback_records_ansible_failure_payload(monkeypatch):
 
 @pytest.mark.django_db
 def test_ansible_task_callback_consumes_per_host_result_array(monkeypatch):
-    # 屏蔽 NATS 流推送（外部边界），仅验证回调对 JobExecution 的 DB 副作用
-    monkeypatch.setattr("apps.job_mgmt.nats_api.publish_done_sentinel", lambda *a, **k: None)
+    # 回调终态经事务性 outbox 投递，此处仅验证 JobExecution 的 DB 副作用。
     execution = JobExecution.objects.create(
         name="ansible host array callback",
         job_type="script",
@@ -502,6 +566,7 @@ def test_ansible_task_callback_consumes_per_host_result_array(monkeypatch):
         ],
         started_at=timezone.now(),
     )
+    authorize_execution(execution)
     payload = {
         "task_id": str(execution.id),
         "task_type": "adhoc",
@@ -532,7 +597,7 @@ def test_ansible_task_callback_consumes_per_host_result_array(monkeypatch):
         "finished_at": "2026-03-27T09:50:11.536357+00:00",
     }
 
-    result = ansible_task_callback(payload)
+    result = ansible_task_callback(with_callback_identity(execution, payload))
 
     execution.refresh_from_db()
 
@@ -583,6 +648,7 @@ def test_file_distribution_normalizes_windows_target_path_before_remote_download
                         (),
                         {
                             "driver": "executor",
+                            "credential_source": "manual",
                             "cloud_region_id": None,
                             "os_type": OSType.WINDOWS,
                             "ip": "10.10.41.149",
@@ -670,6 +736,7 @@ def test_file_distribution_uses_winrm_password_for_windows_manual_target(monkeyp
                         (),
                         {
                             "driver": "executor",
+                            "credential_source": "manual",
                             "cloud_region_id": None,
                             "os_type": OSType.WINDOWS,
                             "ip": "10.10.41.149",
@@ -732,7 +799,7 @@ def test_manual_windows_script_execution_routes_to_ansible(monkeypatch):
         ScriptExecutionRunner,
         "_execute_script_via_ansible",
         classmethod(
-            lambda cls, execution, target_list, script_content, script_type: captured.update(
+            lambda cls, execution, target_list, script_content, script_type, bat_args=None: captured.update(
                 {
                     "called": True,
                     "target_list": target_list,
@@ -1183,7 +1250,7 @@ def test_send_msg_with_channel_nats_passthrough_for_alert_center(monkeypatch):
     )
     monkeypatch.setattr("apps.system_mgmt.nats_api.send_nats_message", fake_send_nats_message)
 
-    payload = {"source_id": "nats", "pusher": "lite-monitor", "events": [{"title": "x", "organizations": [3]}]}
+    payload = {"source_id": "nats", "pusher": "test-producer", "events": [{"title": "x", "organizations": [3]}]}
     result = send_msg_with_channel(channel.id, "", payload, [])
 
     assert result == {"result": True}
@@ -1459,6 +1526,7 @@ def test_reset_pwd_caller与目标用户不一致时拒绝(monkeypatch):
     assert "Unauthorized" in result["message"]
 
 
+@pytest.mark.django_db
 def test_reset_pwd_caller与目标用户一致时允许执行(monkeypatch):
     """token 属于 alice，重置 alice 自己的密码——应通过校验并更新密码。"""
     caller = _make_caller("alice", "domain.com")
@@ -1467,6 +1535,7 @@ def test_reset_pwd_caller与目标用户一致时允许执行(monkeypatch):
     saved = {}
 
     class _FakeUser:
+        id = 1
         username = "alice"
         domain = "domain.com"
         temporary_pwd = True
@@ -1492,6 +1561,7 @@ def test_reset_pwd_caller与目标用户一致时允许执行(monkeypatch):
     assert saved["temporary_pwd"] is False
 
 
+@pytest.mark.django_db
 def test_reset_pwd_空domain与default_domain等价_不被跨domain绕过(monkeypatch):
     """caller.domain='domain.com' 与 target domain='' 应被视为同一域，不应误拒或被绕过。"""
     # caller domain 为 domain.com（默认域），目标 domain 为空（等价 domain.com）
@@ -1501,6 +1571,7 @@ def test_reset_pwd_空domain与default_domain等价_不被跨domain绕过(monkey
     saved = {}
 
     class _FakeUser:
+        id = 1
         username = "alice"
         domain = "domain.com"
         temporary_pwd = True
@@ -1558,10 +1629,10 @@ def test_search_opspilot_nats_channels_filters_by_source_and_bot():
     names = {c["name"] for c in all_res["data"]}
     assert "manual" not in names
     assert len(all_res["data"]) == 3
-    # 返回路由字段
     sample = all_res["data"][0]
-    assert set(sample.keys()) >= {"id", "name", "description", "team", "bot_id", "node_id"}
-
+    assert set(sample.keys()) >= {"id", "name", "description", "team", "bot_id", "node_id", "supports_notify_person"}
+    assert sample["supports_notify_person"] is False
+    assert "config" not in sample
     # 按 bot_id 过滤
     bot7 = search_opspilot_nats_channels(bot_id=7)
     assert {c["node_id"] for c in bot7["data"]} == {"n1", "n2"}
@@ -1572,6 +1643,33 @@ def test_search_opspilot_nats_channels_filters_by_source_and_bot():
     assert {c["node_id"] for c in team3["data"]} == {"m1"}
 
 
+@pytest.mark.django_db
+def test_search_opspilot_nats_channels_projects_strict_notify_person():
+    from apps.system_mgmt.models import Channel, ChannelChoices
+    from apps.system_mgmt.nats_api import search_opspilot_nats_channels
+
+    Channel.objects.create(
+        name="managed-enabled",
+        channel_type=ChannelChoices.NATS,
+        config={"source": "opspilot", "supports_notify_person": True, "bot_id": 10, "node_id": "enabled"},
+        team=[4],
+        description="d",
+    )
+    Channel.objects.create(
+        name="managed-disabled",
+        channel_type=ChannelChoices.NATS,
+        config={"source": "opspilot", "supports_notify_person": 1, "bot_id": 10, "node_id": "disabled"},
+        team=[4],
+        description="d",
+    )
+
+    result = search_opspilot_nats_channels()
+    by_name = {item["name"]: item for item in result["data"]}
+    assert by_name["managed-enabled"]["supports_notify_person"] is True
+    assert by_name["managed-disabled"]["supports_notify_person"] is False
+    assert "config" not in by_name["managed-enabled"]
+
+
 @pytest.mark.django_db(transaction=True)
 def test_wechat_user_register_uses_select_for_update_inside_transaction(monkeypatch):
     """
@@ -1579,17 +1677,15 @@ def test_wechat_user_register_uses_select_for_update_inside_transaction(monkeypa
     若将修复代码 revert（去掉 transaction.atomic + select_for_update），本测试必须失败。
     """
     import threading
-    from unittest.mock import MagicMock, patch, call
+    from unittest.mock import MagicMock
+
     from apps.system_mgmt.nats_api import wechat_user_register
 
     select_for_update_called = threading.Event()
-    atomic_entered = threading.Event()
-
-    # 拦截 User.objects.select_for_update() 调用链
-    original_user_objects = nats_api.User.objects
 
     class _SFUQuerSet:
         """模拟 select_for_update() 返回的 queryset，支持 get_or_create"""
+
         def get_or_create(self, username, defaults=None):
             select_for_update_called.set()
             # 构造最小 User 对象
@@ -1615,21 +1711,32 @@ def test_wechat_user_register_uses_select_for_update_inside_transaction(monkeypa
     monkeypatch.setattr(nats_api.User, "objects", _FakeUserObjects())
 
     # 让 Group / Role 查询返回空，简化测试
-    monkeypatch.setattr(nats_api.Group, "objects", MagicMock(**{
-        "filter.return_value.first.return_value": None,
-    }))
-    monkeypatch.setattr(nats_api.Role, "objects", MagicMock(**{
-        "filter.return_value.values_list.return_value": [],
-    }))
+    monkeypatch.setattr(
+        nats_api.Group,
+        "objects",
+        MagicMock(
+            **{
+                "filter.return_value.first.return_value": None,
+            }
+        ),
+    )
+    monkeypatch.setattr(
+        nats_api.Role,
+        "objects",
+        MagicMock(
+            **{
+                "filter.return_value.values_list.return_value": [],
+            }
+        ),
+    )
 
     # 屏蔽 JWT 签名
     monkeypatch.setattr(nats_api, "_build_jwt_payload", lambda user_id: {})
     import jwt as _jwt
+
     monkeypatch.setattr(_jwt, "encode", lambda **kwargs: "fake-token")
 
     result = wechat_user_register("wx_test_race", "测试用户")
 
     assert result["result"] is True, "wechat_user_register 应返回 result=True"
-    assert select_for_update_called.is_set(), (
-        "select_for_update() 未被调用——RMW 操作缺少悲观锁，并发时会丢失更新（issue #3460）"
-    )
+    assert select_for_update_called.is_set(), "select_for_update() 未被调用——RMW 操作缺少悲观锁，并发时会丢失更新（issue #3460）"

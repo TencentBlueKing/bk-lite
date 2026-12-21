@@ -1,36 +1,67 @@
 'use client';
 
+import TransferDrawer from '@/app/cmdb/components/transfer/TransferDrawer';
+import { useTransferTasks } from '@/app/cmdb/hooks/useTransferTasks';
+import type { TransferTask } from '@/app/cmdb/types/transfer';
+
 import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
-import { KeepAlive, useActivate } from 'react-activation';
+import { KeepAlive, useActivate, useUnactivate } from 'react-activation';
 import {
+  Alert,
   Button,
-  Space,
   Modal,
   message,
-  Spin,
-  Dropdown,
   TablePaginationConfig,
   Tree,
   Input,
-  Empty,
-  Tag,
   Tooltip,
+  Skeleton,
 } from 'antd';
+import CompactEmptyState from '@/components/compact-empty-state';
 import type { MenuProps } from 'antd';
-import { DownOutlined, StarFilled, StarOutlined, UnorderedListOutlined } from '@ant-design/icons';
-import { useSearchParams, usePathname, useRouter } from 'next/navigation';
+import {
+  MinusSquareOutlined,
+  PlusSquareOutlined,
+  StarFilled,
+  StarOutlined,
+} from '@ant-design/icons';
+import InstUuidCopy from './instUuidCopy';
+import { useSearchParams, usePathname } from 'next/navigation';
+import { useScreenAwareRouter } from '@/console-layout';
 import CustomTable from '@/components/custom-table';
-import GroupTreeSelector from '@/components/group-tree-select';
 import PermissionWrapper from '@/components/permission';
+import useBtnPermissions from '@/hooks/usePermissions';
 import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
-import RefreshIconButton from '@/components/refresh-icon-button';
+import EmptyModelVisibilityToggle from '@/components/empty-model-visibility-toggle';
+import { useHideEmptyModelPreference } from '@/components/empty-model-visibility-toggle/useHideEmptyModelPreference';
 import { useTranslation } from '@/utils/i18n';
+import {
+  CMDB_OBJECT_TREE_HIDE_EMPTY_MODEL_KEY,
+  omitEmptyModelGroups,
+} from '@/utils/emptyModelTree';
 import { useUserInfoContext } from '@/context/userInfo';
+import { useClientData } from '@/context/client';
+import { useModuleLinkApi } from '@/app/module-link/api';
 import { deepClone, getAssetColumns } from '@/app/cmdb/utils/common';
+import {
+  canOpenMonitorLink,
+  canSyncMonitor,
+  buildCmdbToMonitorFollowUp,
+  cmdbToMonitorFollowUpTitleKey,
+  resolveImportFollowUpOffer,
+  type LinkFollowUpSource,
+  isSystemLinkAttr,
+  resolveListDisplayFieldKeys,
+  buildExternalIdLines,
+  displayExternalIdValue,
+  EXTERNAL_ID_COLUMN_KEY,
+} from '@/app/cmdb/utils/systemLinkage';
 import {
   ensureCollectTaskMap,
 } from '@/app/cmdb/utils/collectTask';
-import { useCommon } from '@/app/cmdb/context/common';
+import { useCommon, useCmdbUserList } from '@/app/cmdb/context/common';
+import { INST_UUID_COLUMN_KEY, resolveCmdbInstUuid } from '@/app/cmdb/utils/instUuid';
+import { instanceUuidFilterAttr } from './searchFilterAttrs';
 import { useAssetDataStore, type FilterItem } from '@/app/cmdb/store';
 import { useModelApi, useClassificationApi, useInstanceApi, useCollectApi } from '@/app/cmdb/api';
 import {
@@ -44,8 +75,11 @@ import {
   FullInfoGroupItem,
 } from '@/app/cmdb/types/assetManage';
 import { ExportModalRef } from '@/app/cmdb/types/assetData';
-import SearchFilter from './list/searchFilter';
+import AssetListToolbar from './list/assetListToolbar';
+import { quickFilterSlots, type QuickFilterSlot, type RelationFilter } from './list/relationQuickFilter';
+import SelectionActionBar from './list/selectionActionBar';
 import FilterBar from './list/filterBar';
+import AdvancedFilterDrawer, { AdvancedFilterChips } from './list/advancedFilterDrawer';
 import ImportInst from './list/importInst';
 import FieldModal from './list/fieldModal';
 import SelectInstance from './detail/relationships/selectInstance';
@@ -56,14 +90,58 @@ import { useQuickSubscribeDefaults, useSubscriptionMutation } from '@/app/cmdb/h
 import { useFollowedAssets } from '@/app/cmdb/hooks/useFollowedAssets';
 import type { QuickSubscribeDefaults, QuickSubscribeSource } from '@/app/cmdb/types/subscription';
 import assetDataStyle from './index.module.scss';
+import {
+  applyTreeExpansionPreferenceOperation,
+  buildGroupKey,
+  createTreeExpansionPreferenceState,
+  getClassificationIdFromGroupKey,
+  readCollapsedClassificationIds,
+  reconcileTreeExpansionPreference,
+  recordTreeExpansionPreferenceWrite,
+  selectCollapsedClassificationIds,
+  transitionTreeExpansionSearch,
+  updateCollapsedClassificationIds,
+  writeCollapsedClassificationIds,
+} from './treeExpansionPreference';
+import { resetListPaginationToFirstPage } from './listPagination';
+import { columnSortOrder, readColumnSortOrder } from './listSort';
+import {
+  planFirstVisitTreeScroll,
+  queryAssetModelTreeNode,
+  scrollElementIntoContainer,
+  shouldFinishFirstVisitTreeScroll,
+} from './treeSelectedNodeScroll';
+import { resolveDefaultAssetSelection } from './defaultAssetSelection';
 
 const { confirm } = Modal;
 
-const GROUP_KEY_PREFIX = 'group:';
-const COPY_EXCLUDE_FIELDS = ['_id', 'inst_id', 'id', 'created_at', 'updated_at', 'created_by', 'updated_by'];
+const AssetDataWorkspaceSkeleton = () => (
+  <div className="flex h-full min-h-0 gap-3 p-3" aria-busy="true" aria-label="loading">
+    <div className="w-60 shrink-0 rounded-lg bg-[var(--color-bg)] p-3">
+      <Skeleton.Input active className="!h-8 !w-full !min-w-0" />
+      <Skeleton active title={false} paragraph={{ rows: 8 }} className="mt-4" />
+    </div>
+    <div className="min-w-0 flex-1 rounded-lg bg-[var(--color-bg)] p-4">
+      <div className="mb-4 flex justify-end gap-2">
+        <Skeleton.Input active className="!h-8 !w-64 !min-w-0" />
+        <Skeleton.Button active className="!h-8 !w-20" />
+      </div>
+      <Skeleton active title={false} paragraph={{ rows: 9 }} />
+    </div>
+  </div>
+);
 
-const buildGroupKey = (classificationId: string) => `${GROUP_KEY_PREFIX}${classificationId}`;
-const isGroupKey = (key: string) => key.startsWith(GROUP_KEY_PREFIX);
+const COPY_EXCLUDE_FIELDS = ['_id', 'inst_id', 'inst_uuid', 'id', 'created_at', 'updated_at', 'created_by', 'updated_by'];
+
+const isGroupKey = (key: string) => getClassificationIdFromGroupKey(key) !== null;
+
+const getBrowserStorage = () => {
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+};
 
 const parseUrlQueryList = (urlQueryList: string): FilterItem[] | null => {
   if (!urlQueryList) return null;
@@ -170,8 +248,11 @@ interface ImportRef {
 
 const AssetDataContent = () => {
   const { t } = useTranslation();
-  const { selectedGroup, userId } = useUserInfoContext();
-  const { getModelAssociationTypes, getModelAttrList, getModelAttrGroupsFullInfo } = useModelApi();
+  const { hasPermission } = useBtnPermissions();
+  const canExportAssets = hasPermission(['Export']);
+  const { selectedGroup, userId, groupTree } = useUserInfoContext();
+  const { clientData, loading: clientLoading } = useClientData();
+  const { getModelAssociationTypes, getModelAssociations, getModelAttrList, getModelAttrGroupsFullInfo } = useModelApi();
   const { getClassificationList } = useClassificationApi();
   const {
     getInstanceProxys,
@@ -182,8 +263,9 @@ const AssetDataContent = () => {
     deleteInstance,
     batchDeleteInstances,
   } = useInstanceApi();
+  const { createCmdbMonitorTask } = useModuleLinkApi();
   const { getCollectTaskNames } = useCollectApi();
-  const router = useRouter();
+  const router = useScreenAwareRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const assetModelId: string = searchParams.get('modelId') || '';
@@ -191,19 +273,18 @@ const AssetDataContent = () => {
     searchParams.get('classificationId') || '';
   const urlQueryList: string = searchParams.get('query_list') || '';
   const commonContext = useCommon();
-  const users = useRef(commonContext?.userList || []);
-  const userList: UserItem[] = users.current;
+  const userList: UserItem[] = useCmdbUserList();
   const modelListFromContext = commonContext?.modelList || [];
   const fieldRef = useRef<FieldRef>(null);
   const importRef = useRef<ImportRef>(null);
   const instanceRef = useRef<RelationInstanceRef>(null);
   const exportRef = useRef<ExportModalRef>(null);
-  const topRowRef = useRef<HTMLDivElement | null>(null);
-  const leftActionsRef = useRef<HTMLDivElement | null>(null);
-  const actionSizerRef = useRef<HTMLDivElement | null>(null);
+  const [transferOpen, setTransferOpen] = useState(false);
+  const [transferPageActive, setTransferPageActive] = useState(true);
   const [selectedRowKeys, setSelectedRowKeys] = useState<Array<any>>([]);
   const [loading, setLoading] = useState<boolean>(false);
   const [tableLoading, setTableLoading] = useState<boolean>(false);
+  const [loadError, setLoadError] = useState(false);
   const [modelGroup, setModelGroup] = useState<GroupItem[]>([]);
   const [originModels, setOriginModels] = useState<ModelItem[]>([]);
   const [groupId, setGroupId] = useState<string>('');
@@ -215,11 +296,15 @@ const AssetDataContent = () => {
   const [columns, setColumns] = useState<ColumnItem[]>([]);
   const [currentColumns, setCurrentColumns] = useState<ColumnItem[]>([]);
   const [assoTypes, setAssoTypes] = useState<AssoTypeItem[]>([]);
-  const [queryList, setQueryList] = useState<FilterItem | FilterItem[] | null>(null);
+  const storeQueryList = useAssetDataStore((state) => state.query_list);
   const [tableData, setTableData] = useState<any[]>([]);
   const [organization, setOrganization] = useState<number[]>([]);
   const [selectedTreeKeys, setSelectedTreeKeys] = useState<string[]>([]);
   const [expandedTreeKeys, setExpandedTreeKeys] = useState<string[]>([]);
+  // 当前模型能否联动到监控：后端模型列表下发（台账类模型为 false）
+  const monitorSyncable = originModels.find((item) => item.model_id === modelId)?.monitor_syncable;
+  const monitorCapability = { monitorSyncable };
+  const preferenceStateRef = useRef(createTreeExpansionPreferenceState());
   const [subscriptionDrawerOpen, setSubscriptionDrawerOpen] = useState(false);
   const [quickSubscribeModalOpen, setQuickSubscribeModalOpen] = useState(false);
   const [subscriptionSource, setSubscriptionSource] = useState<QuickSubscribeSource>('drawer');
@@ -232,30 +317,48 @@ const AssetDataContent = () => {
   } = useFollowedAssets();
   const [followPendingKey, setFollowPendingKey] = useState<string>('');
   const [quickContext, setQuickContext] = useState<{
-    selectedInstanceIds?: number[];
+    selectedInstanceUuids?: string[];
     queryList?: any[];
-    currentInstanceId?: number;
+    currentInstanceUuid?: string;
     currentInstanceName?: string;
   }>({});
   const [proxyOptions, setProxyOptions] = useState<
     { proxy_id: string; proxy_name: string }[]
   >([]);
+  const [listOrder, setListOrder] = useState('');
   const [pagination, setPagination] = useState<TablePaginationConfig>({
     current: 1,
     total: 0,
     pageSize: 20,
   });
   const [treeSearchText, setTreeSearchText] = useState('');
+  const appliedTreeSearchRef = useRef('');
+  const {
+    hideEmptyModels,
+    preferenceReady,
+    updateHideEmptyModels,
+  } = useHideEmptyModelPreference(CMDB_OBJECT_TREE_HIDE_EMPTY_MODEL_KEY);
   const [filteredTreeData, setFilteredTreeData] = useState<any[]>([]);
   const [modelInstCount, setModelInstCount] = useState<Record<string, number>>(
     {}
   );
-  // 是否折叠操作栏
-  const [isActionsCollapsed, setIsActionsCollapsed] = useState(false);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [relationSlots, setRelationSlots] = useState<QuickFilterSlot[]>([]);
+  const relationFiltersRef = useRef<RelationFilter[]>([]);
+  const relationFiltersDraftRef = useRef<RelationFilter[]>([]);
+  const getModelAssociationsRef = useRef(getModelAssociations);
+  getModelAssociationsRef.current = getModelAssociations;
+  const [quickCreateToken, setQuickCreateToken] = useState(0);
+  const storeAdvancedFilter = useAssetDataStore((state) => state.advanced_filter);
   const urlQueryInitialized = useRef(false);
+  const suppressListFetchRef = useRef(false);
   const initialDataLoaded = useRef(false);
+  const treeWrapperRef = useRef<HTMLDivElement | null>(null);
+  const firstVisitTreeScrollAttemptedRef = useRef(false);
 
+  useUnactivate(() => { setTransferPageActive(false); setTransferOpen(false); });
   useActivate(() => {
+    setTransferPageActive(true);
     const { needRefresh, setNeedRefresh } = useAssetDataStore.getState();
     if (needRefresh && modelId) {
       fetchData();
@@ -263,42 +366,29 @@ const AssetDataContent = () => {
     }
   });
 
-  // 监听窗口大小变化，更新折叠状态
   useEffect(() => {
-    const rowEl = topRowRef.current;
-    const leftEl = leftActionsRef.current;
-    const sizerEl = actionSizerRef.current;
-    if (!rowEl || !leftEl || !sizerEl) return;
+    relationFiltersRef.current = [];
+    relationFiltersDraftRef.current = [];
+  }, [modelId]);
 
-    let frameId: number | null = null;
-    const updateCollapseState = () => {
-      if (!rowEl || !leftEl || !sizerEl) return;
-      const rowWidth = rowEl.getBoundingClientRect().width;
-      const leftContentWidth = leftEl.scrollWidth;
-      const sizerWidth = sizerEl.getBoundingClientRect().width;
-      const recoveryBuffer = 30;
-      const shouldCollapse = leftContentWidth + sizerWidth > rowWidth + recoveryBuffer;
-      setIsActionsCollapsed((prev) => (prev === shouldCollapse ? prev : shouldCollapse));
-    };
-
-    // 创建一个观察器，当窗口大小变化时，更新折叠状态
-    const observer = new ResizeObserver(() => {
-      if (frameId) cancelAnimationFrame(frameId);
-      frameId = requestAnimationFrame(updateCollapseState);
-    });
-
-    // 监听窗口大小变化
-    observer.observe(rowEl);
-    observer.observe(leftEl);
-    observer.observe(sizerEl);
-    updateCollapseState();  // 更新折叠状态
-
-    // 不要忘记清理内存
+  useEffect(() => {
+    let cancelled = false;
+    if (!modelId) {
+      setRelationSlots([]);
+      return;
+    }
+    const modelName = (id: string) => originModels.find((item) => item.model_id === id)?.model_name || id;
+    getModelAssociationsRef.current(modelId)
+      .then((rows) => {
+        if (!cancelled) setRelationSlots(quickFilterSlots(modelId, rows || [], modelName));
+      })
+      .catch(() => {
+        if (!cancelled) setRelationSlots([]);
+      });
     return () => {
-      if (frameId) cancelAnimationFrame(frameId);
-      observer.disconnect();
+      cancelled = true;
     };
-  }, []);
+  }, [modelId, originModels]);
 
   useEffect(() => {
     // 主页中当模型为host时，获取云区域选项test8.7
@@ -339,7 +429,7 @@ const AssetDataContent = () => {
         break;
       case 'currentPage':
         title = `${t('export')}${t('currentPage')}`;
-        selectedKeys = tableData.map((item) => item._id);
+        selectedKeys = tableData.map((item) => item.inst_uuid);
         break;
       case 'all':
         title = `${t('export')}${t('all')}`;
@@ -350,11 +440,19 @@ const AssetDataContent = () => {
     exportRef.current?.showModal({
       title,
       modelId,
-      columns,
-      displayFieldKeys,
+      columns: columns.filter(
+        (col) => col.key !== EXTERNAL_ID_COLUMN_KEY && col.key !== INST_UUID_COLUMN_KEY,
+      ),
+      displayFieldKeys: displayFieldKeys.filter(
+        (key) => key !== EXTERNAL_ID_COLUMN_KEY && key !== INST_UUID_COLUMN_KEY,
+      ),
       selectedKeys,
       exportType,
+      total: exportType === 'all' && typeof pagination.total === 'number' ? pagination.total : undefined,
       tableData,
+      queryList: exportType === 'all' ? useAssetDataStore.getState().query_list : undefined,
+      advancedFilter: exportType === 'all' ? useAssetDataStore.getState().advanced_filter : undefined,
+      relationFilters: exportType === 'all' ? relationFiltersRef.current : undefined,
     } as any);
   };
 
@@ -365,9 +463,9 @@ const AssetDataContent = () => {
   const quickDefaults: QuickSubscribeDefaults = useQuickSubscribeDefaults(subscriptionSource, {
     model_id: modelId,
     model_name: currentModelName,
-    selectedInstanceIds: quickContext.selectedInstanceIds,
+    selectedInstanceUuids: quickContext.selectedInstanceUuids,
     queryList: quickContext.queryList,
-    currentInstanceId: quickContext.currentInstanceId,
+    currentInstanceUuid: quickContext.currentInstanceUuid,
     currentInstanceName: quickContext.currentInstanceName,
     currentUser: Number(userId || userList[0]?.id || 0),
     currentOrganization: Number(selectedGroup?.id || 0),
@@ -376,7 +474,7 @@ const AssetDataContent = () => {
   const openSubscription = (source: QuickSubscribeSource) => {
     setSubscriptionSource(source);
     if (source === 'list_selection') {
-      setQuickContext({ selectedInstanceIds: selectedRowKeys.map((k) => Number(k)) });
+      setQuickContext({ selectedInstanceUuids: selectedRowKeys.map((k) => String(k)) });
     } else if (source === 'list_filter') {
       setQuickContext({ queryList: storeQueryList });
     } else {
@@ -398,19 +496,19 @@ const AssetDataContent = () => {
   const handleFollowToggle = useCallback(
     async (record: any, event: React.MouseEvent<HTMLElement>) => {
       event.stopPropagation();
-      if (!modelId || !record?._id) return;
-      const pendingKey = `${modelId}:${record._id}`;
+      if (!modelId || !record?.inst_uuid) return;
+      const pendingKey = `${modelId}:${record.inst_uuid}`;
       if (followPendingKey) return;
 
       setFollowPendingKey(pendingKey);
       try {
-        if (isFollowed(modelId, record._id)) {
-          await unfollowAsset(modelId, record._id);
+        if (isFollowed(modelId, record.inst_uuid)) {
+          await unfollowAsset(modelId, record.inst_uuid);
           message.success(t('AssetSearch.unfollowSuccess'));
           return;
         }
 
-        await followAsset({ model_id: modelId, inst_id: record._id });
+        await followAsset({ model_id: modelId, inst_uuid: record.inst_uuid });
         message.success(t('AssetSearch.followSuccess'));
       } finally {
         setFollowPendingKey('');
@@ -457,24 +555,70 @@ const AssetDataContent = () => {
   }, [modelListFromContext]);
 
   useEffect(() => {
+    if (suppressListFetchRef.current) {
+      suppressListFetchRef.current = false;
+      return;
+    }
     if (modelId && initialDataLoaded.current) {
       setSelectedTreeKeys([modelId]);
       fetchData();
     }
-  }, [pagination?.current, pagination?.pageSize, queryList, organization]);
+  }, [pagination?.current, pagination?.pageSize, storeQueryList, organization, storeAdvancedFilter, listOrder]);
 
   useEffect(() => {
-    setExpandedTreeKeys(modelGroup.map((item) => buildGroupKey(item.classification_id)));
-  }, [modelGroup]);
+    const validClassificationIds = modelGroup.map((item) => item.classification_id);
+    if (validClassificationIds.length === 0) {
+      if (!preferenceStateRef.current.searchActive) setExpandedTreeKeys([]);
+      return;
+    }
 
-  const fetchData = async () => {
+    const preferenceUserId = userId ? String(userId) : null;
+    const storedCollapsedClassificationIds = preferenceUserId
+      ? readCollapsedClassificationIds(
+        getBrowserStorage(),
+        preferenceUserId,
+        validClassificationIds
+      )
+      : [];
+    const transition = reconcileTreeExpansionPreference(
+      preferenceStateRef.current,
+      preferenceUserId,
+      validClassificationIds,
+      storedCollapsedClassificationIds
+    );
+    preferenceStateRef.current = transition.state;
+    if (transition.writeRequest) {
+      const { userId: writeUserId, collapsedClassificationIds } = transition.writeRequest;
+      const succeeded = writeCollapsedClassificationIds(
+        getBrowserStorage(),
+        writeUserId,
+        collapsedClassificationIds
+      );
+      preferenceStateRef.current = recordTreeExpansionPreferenceWrite(
+        preferenceStateRef.current,
+        writeUserId,
+        succeeded
+      );
+    }
+
+    if (!preferenceStateRef.current.searchActive) {
+      setExpandedTreeKeys(transition.expandedKeys);
+    }
+  }, [modelGroup, userId]);
+
+  const fetchData = async (page?: number) => {
     setTableLoading(true);
     try {
-      const data = await searchInstances(getTableParams());
+      const data = await searchInstances(getTableParams(undefined, page));
       setTableData(data.insts);
       setPagination(prev => ({ ...prev, total: data.count }));
     } catch (error) {
       if ((error as { name?: string })?.name === 'CanceledError') return;
+      if (useAssetDataStore.getState().advanced_filter || relationFiltersRef.current.length) {
+        const failed = error as { message?: string; response?: { data?: { message?: string } } };
+        message.error(failed.response?.data?.message || failed.message || t('AdvancedFilter.queryFailed'));
+        if (useAssetDataStore.getState().advanced_filter) setAdvancedOpen(true);
+      }
     } finally {
       setTableLoading(false);
     }
@@ -483,6 +627,7 @@ const AssetDataContent = () => {
   const getModelGroup = async () => {
     try {
       setLoading(true);
+      setLoadError(false);
       const [groupData, assoType, instCount] = await Promise.all([
         getClassificationList(),
         getModelAssociationTypes(),
@@ -490,20 +635,31 @@ const AssetDataContent = () => {
       ]);
 
       const groups = buildModelGroups(groupData, modelListFromContext);
-      const defaultGroupId = assetClassificationId || groupData[0].classification_id;
-      const filteredModels = modelListFromContext
-        .filter((item: ModelItem) => item.classification_id === defaultGroupId)
-        .map((item: ModelItem) => ({ key: item.model_id, label: item.model_name, icn: item.icn }));
-      const defaultModelId = assetModelId || filteredModels[0].key;
+      const selection = resolveDefaultAssetSelection(groups, assetClassificationId, assetModelId);
 
       setModelInstCount(instCount);
-      setGroupId(defaultGroupId);
       setModelGroup(groups);
       setOriginModels(modelListFromContext);
       setAssoTypes(assoType);
+
+      if (!selection) {
+        setGroupId('');
+        setModelList([]);
+        setModelId('');
+        setSelectedTreeKeys([]);
+        setLoading(false);
+        return;
+      }
+
+      const filteredModels = selection.models.map((item: ModelItem) => ({
+        key: item.model_id,
+        label: item.model_name,
+        icn: item.icn,
+      }));
+      setGroupId(selection.groupId);
       setModelList(filteredModels);
-      setModelId(defaultModelId);
-      setSelectedTreeKeys([defaultModelId]);
+      setModelId(selection.modelId);
+      setSelectedTreeKeys([selection.modelId]);
 
       const initialQueryList = parseUrlQueryList(urlQueryList);
       if (initialQueryList) {
@@ -511,9 +667,10 @@ const AssetDataContent = () => {
       }
       urlQueryInitialized.current = true;
 
-      getInitData(defaultModelId, initialQueryList);
-      updateUrl(defaultModelId, defaultGroupId, urlQueryList);
+      getInitData(selection.modelId, initialQueryList);
+      updateUrl(selection.modelId, selection.groupId, urlQueryList);
     } catch {
+      setLoadError(true);
       setLoading(false);
     }
   };
@@ -526,8 +683,12 @@ const AssetDataContent = () => {
     router.replace(`/cmdb/assetData?${urlParams.toString()}`);
   };
 
-  const getTableParams = (overrideQueryList?: FilterItem | FilterItem[] | null, overridePage?: number) => {
-    const activeQueryList = overrideQueryList !== undefined ? overrideQueryList : queryList;
+  const getTableParams = (
+    overrideQueryList?: FilterItem | FilterItem[] | null,
+    overridePage?: number,
+    overrideOrder?: string,
+  ) => {
+    const activeQueryList = overrideQueryList !== undefined ? overrideQueryList : storeQueryList;
     const orgCondition = organization?.length
       ? [{ field: 'organization', type: 'list[]', value: organization }]
       : [];
@@ -542,38 +703,47 @@ const AssetDataContent = () => {
       finalQueryList = orgCondition;
     }
 
+    const advancedFilter = useAssetDataStore.getState().advanced_filter;
     return {
       query_list: finalQueryList,
       page: overridePage ?? pagination.current,
       page_size: pagination.pageSize,
-      order: '',
+      order: overrideOrder ?? listOrder,
       model_id: modelId,
       role: '',
       case_sensitive: caseSensitive,
+      ...(advancedFilter ? { advanced_filter: advancedFilter } : {}),
+      ...(relationFiltersRef.current.length ? { relation_filters: relationFiltersRef.current } : {}),
     };
   };
 
-  const getInitData = (id: string, overrideQueryList?: FilterItem[] | null, overridePage?: number) => {
-    const tableParams = getTableParams(overrideQueryList, overridePage);
+  const getInitData = (
+    id: string,
+    overrideQueryList?: FilterItem[] | null,
+    overridePage?: number,
+    overrideOrder?: string,
+  ) => {
+    const tableParams = getTableParams(overrideQueryList, overridePage, overrideOrder);
 
     getModelAttrGroupsFullInfo(id)
       .then((res) => setPropertyListGroups(res.groups))
       .catch(() => message.error(t('common.loadFailed')));
 
     setLoading(true);
+    setLoadError(false);
     Promise.all([
       getModelAttrList(id),
       searchInstances({ ...tableParams, model_id: id }),
       getInstanceShowFieldDetail(id),
     ])
       .then(([attrList, instData, displayFields]) => {
-        const fieldKeys = displayFields?.show_fields || attrList.map((item: AttrFieldType) => item.attr_id);
+        const fieldKeys = resolveListDisplayFieldKeys(displayFields?.show_fields, attrList);
         setDisplayFieldKeys(fieldKeys);
         setPropertyList(attrList);
         setTableData(instData.insts);
         setPagination(prev => ({ ...prev, total: instData.count }));
-
       })
+      .catch(() => setLoadError(true))
       .finally(() => {
         setLoading(false);
         requestAnimationFrame(() => {
@@ -588,6 +758,8 @@ const AssetDataContent = () => {
 
   const rowSelection = {
     selectedRowKeys,
+    // 列表是服务端分页，当前页数据源里没有上一页的行。保留已选 key，翻页后再勾选才会累加。
+    preserveSelectedRowKeys: true,
     onChange: onSelectChange,
   };
 
@@ -596,7 +768,7 @@ const AssetDataContent = () => {
     try {
       await setInstanceShowFieldSettings(modelId, fields);
       message.success(t('successfulSetted'));
-      getInitData(modelId, queryList ? (Array.isArray(queryList) ? queryList : [queryList]) : null);
+      getInitData(modelId, storeQueryList.length ? storeQueryList : null);
     } finally {
       setLoading(false);
     }
@@ -624,12 +796,55 @@ const AssetDataContent = () => {
     });
   };
 
-  const showDeleteConfirm = (row: { _id: string }) => {
-    handleDeleteWithConfirm(() => deleteInstance(row._id));
+  const showDeleteConfirm = (row: { inst_uuid: string }) => {
+    handleDeleteWithConfirm(() => deleteInstance(row.inst_uuid));
   };
 
   const batchDeleteConfirm = () => {
-    handleDeleteWithConfirm(() => batchDeleteInstances(selectedRowKeys));
+    handleDeleteWithConfirm(() => batchDeleteInstances(selectedRowKeys.map((k) => String(k))));
+  };
+
+  const confirmMonitorFollowUp = (
+    rawIds: unknown[],
+    createdCount?: number,
+    source: LinkFollowUpSource = 'selection',
+  ) => {
+    const offer = buildCmdbToMonitorFollowUp(
+      clientData,
+      clientLoading,
+      modelId,
+      rawIds,
+      createdCount,
+      monitorCapability,
+    );
+    if (!offer) return false;
+    confirm({
+      title: t(cmdbToMonitorFollowUpTitleKey(source, Boolean(offer.overflow)), '', {
+        count: offer.ids.length,
+        total: offer.ids.length + offer.overflow,
+      }),
+      okText: t('common.confirm'),
+      cancelText: t('common.cancel'),
+      centered: true,
+      async onOk() {
+        try {
+          const task = await createCmdbMonitorTask(offer.ids);
+          const taskId = String(task?.id || '').trim();
+          if (!taskId) {
+            message.error(t('Model.systemLinkageSyncFailed'));
+            return;
+          }
+          router.push(`/module-link/cmdb-monitor/tasks/${taskId}`);
+        } catch {
+          message.error(t('Model.systemLinkageSyncFailed'));
+        }
+      },
+    });
+    return true;
+  };
+
+  const batchSyncMonitorConfirm = () => {
+    confirmMonitorFollowUp(selectedRowKeys.map((k) => String(k)));
   };
 
   // 导出菜单项
@@ -670,11 +885,15 @@ const AssetDataContent = () => {
     },
   ];
 
-  const updateFieldList = async (id?: string) => {
+  const updateFieldList = async (id?: string, associate?: boolean) => {
     await fetchData();
     const instCount = await getModelInstanceCount().catch(() => null);
     if (instCount) setModelInstCount(instCount);
-    if (id) showInstanceModal({ _id: id });
+    if (associate && id) {
+      showInstanceModal({ inst_uuid: id });
+      return;
+    }
+    if (id) confirmMonitorFollowUp([id], undefined, 'created');
   };
 
   const showAttrModal = (type: 'add' | 'edit' | 'batchEdit', row = {}) => {
@@ -712,11 +931,26 @@ const AssetDataContent = () => {
     });
   };
 
-  const handleTableChange = (pagination = {}) => {
-    setPagination(pagination);
+  const handleTableChange = (
+    nextPagination: TablePaginationConfig = {},
+    _filters?: unknown,
+    sorter?: Parameters<typeof readColumnSortOrder>[0],
+    extra?: { action?: string },
+  ) => {
+    if (extra?.action === 'sort') {
+      setListOrder(readColumnSortOrder(sorter));
+      setPagination((prev) => resetListPaginationToFirstPage({
+        ...prev,
+        pageSize: nextPagination.pageSize ?? prev.pageSize,
+      }));
+      return;
+    }
+    setPagination(nextPagination);
   };
 
   const handleSearch = (condition: FilterItem | null) => {
+    relationFiltersRef.current = relationFiltersDraftRef.current;
+    const before = JSON.stringify(useAssetDataStore.getState().query_list);
     const { add, remove, update, query_list: currentList } = useAssetDataStore.getState();
     const isClearCondition = !condition || !condition.type;
 
@@ -725,18 +959,24 @@ const AssetDataContent = () => {
         const index = currentList.findIndex((item) => item.field === condition.field);
         if (index !== -1) remove(index);
       }
-      return;
+    } else {
+      const existingIndex = currentList.findIndex((item) => item.field === condition.field);
+      if (existingIndex !== -1) {
+        update(existingIndex, condition);
+      } else {
+        add(condition);
+      }
     }
 
-    const existingIndex = currentList.findIndex((item) => item.field === condition.field);
-    if (existingIndex !== -1) {
-      update(existingIndex, condition);
-    } else {
-      add(condition);
+    if (before === JSON.stringify(useAssetDataStore.getState().query_list)) {
+      setPagination((prev) => {
+        const next = resetListPaginationToFirstPage(prev);
+        if (next !== prev) suppressListFetchRef.current = true;
+        return next;
+      });
+      void fetchData(1);
     }
   };
-
-  const storeQueryList = useAssetDataStore((state) => state.query_list);
 
   const IP_CONFLICT_FILTER: FilterItem = { field: 'ip_status', type: 'list_any[]', value: ['conflict'] };
 
@@ -760,13 +1000,8 @@ const AssetDataContent = () => {
   };
 
   useEffect(() => {
-    // 如果查询条件为空，则设置为 null，否则设置为查询条件
-    const newQueryList = storeQueryList.length === 0 ? null
-      : storeQueryList.length === 1
-        ? storeQueryList[0]
-        : storeQueryList;
-    setQueryList(newQueryList);
-  }, [storeQueryList]);
+    setPagination((prev) => resetListPaginationToFirstPage(prev));
+  }, [storeQueryList, storeAdvancedFilter]);
 
   useEffect(() => {
     if (!urlQueryInitialized.current || !modelId) return;
@@ -787,11 +1022,16 @@ const AssetDataContent = () => {
 
   const handleFilterBarChange = useCallback(() => { }, []);
 
-  const checkDetail = (row = { _id: '', inst_name: '', ip_addr: '' }) => {
+  const checkDetail = (row = { inst_uuid: '', inst_name: '', ip_addr: '' }) => {
+    const instUuid = resolveCmdbInstUuid(row.inst_uuid);
+    if (!instUuid) {
+      message.warning('实例缺少合法 inst_uuid，请先完成 UUID 存量清洗');
+      return;
+    }
     const modelItem = modelList.find((item) => item.key === modelId);
     router.push(
       `/cmdb/assetData/detail/baseInfo?icn=${modelItem?.icn || ''}&model_name=${modelItem?.label || ''
-      }&model_id=${modelId}&classification_id=${groupId}&inst_id=${row._id
+      }&model_id=${modelId}&classification_id=${groupId}&inst_uuid=${instUuid
       }&${row.inst_name ? `inst_name=${row.inst_name}` : `ip_addr=${row.ip_addr}`}`
     );
   };
@@ -799,48 +1039,161 @@ const AssetDataContent = () => {
   const selectOrganization = (value: number | number[] | undefined) => {
     const orgArray = Array.isArray(value) ? value : (value ? [value] : []);
     setOrganization(orgArray);
+    setPagination((prev) => resetListPaginationToFirstPage(prev));
   };
 
-  const showInstanceModal = (row = { _id: '' }) => {
+  const showInstanceModal = (row = { inst_uuid: '' }) => {
     instanceRef.current?.showModal({
       title: t('Model.association'),
       model_id: modelId,
       list: [],
-      instId: row._id,
+      instUuid: row.inst_uuid,
     });
   };
 
   const renderModelTitle = useCallback(
     (modelName: string, modelId: string) => (
-      <div className="flex items-center">
+      <div className="flex items-center" data-asset-model-id={modelId}>
         <EllipsisWithTooltip text={modelName} className={assetDataStyle.treeLabel} />
-        <span className="ml-1 text-gray-400">({modelInstCount[modelId] || 0})</span>
+        <span className="ml-1 text-[var(--color-text-4)]">({modelInstCount[modelId] || 0})</span>
       </div>
     ),
     [modelInstCount]
   );
 
-  const handleTreeSearch = useCallback(
-    (searchText: string) => {
-      setTreeSearchText(searchText);
-      const treeData = buildTreeData(modelGroup, renderModelTitle);
-      const filtered = filterTreeNodes(treeData, searchText, renderModelTitle);
-      setFilteredTreeData(filtered);
-
-      const expandedKeys = searchText
-        ? getAllTreeKeys(filtered)
-        : modelGroup.map((item) => buildGroupKey(item.classification_id));
-      setExpandedTreeKeys(expandedKeys);
+  const persistCollapsedClassificationIds = useCallback(
+    (nextIds: string[]) => {
+      const validClassificationIds = modelGroup.map((item) => item.classification_id);
+      const transition = applyTreeExpansionPreferenceOperation(
+        preferenceStateRef.current,
+        userId ? String(userId) : null,
+        validClassificationIds,
+        nextIds
+      );
+      preferenceStateRef.current = transition.state;
+      if (transition.writeRequest) {
+        const { userId: writeUserId, collapsedClassificationIds } = transition.writeRequest;
+        const succeeded = writeCollapsedClassificationIds(
+          getBrowserStorage(),
+          writeUserId,
+          collapsedClassificationIds
+        );
+        preferenceStateRef.current = recordTreeExpansionPreferenceWrite(
+          preferenceStateRef.current,
+          writeUserId,
+          succeeded
+        );
+      }
+      return transition;
     },
-    [modelGroup, renderModelTitle]
+    [modelGroup, userId]
+  );
+
+  const handleTreeExpand = useCallback(
+    (keys: React.Key[], info: { expanded: boolean; node: { key: React.Key } }) => {
+      setExpandedTreeKeys(keys.map(String));
+      const classificationId = getClassificationIdFromGroupKey(String(info.node.key));
+      if (!classificationId) return;
+
+      const validClassificationIds = modelGroup.map((item) => item.classification_id);
+      const nextIds = updateCollapsedClassificationIds(
+        validClassificationIds,
+        selectCollapsedClassificationIds(
+          preferenceStateRef.current,
+          userId ? String(userId) : null,
+          validClassificationIds
+        ),
+        classificationId,
+        info.expanded
+      );
+      persistCollapsedClassificationIds(nextIds);
+    },
+    [modelGroup, persistCollapsedClassificationIds, userId]
+  );
+
+  const handleExpandAllTreeGroups = useCallback(() => {
+    const transition = persistCollapsedClassificationIds([]);
+    setExpandedTreeKeys(transition.expandedKeys);
+  }, [modelGroup, persistCollapsedClassificationIds]);
+
+  const handleCollapseAllTreeGroups = useCallback(() => {
+    const validClassificationIds = modelGroup.map((item) => item.classification_id);
+    persistCollapsedClassificationIds(validClassificationIds);
+    setExpandedTreeKeys([]);
+  }, [modelGroup, persistCollapsedClassificationIds]);
+
+  const buildVisibleTree = useCallback(
+    (searchText: string) => {
+      const source = hideEmptyModels
+        ? omitEmptyModelGroups(modelGroup, modelInstCount)
+        : modelGroup;
+      const treeData = buildTreeData(source, renderModelTitle);
+      return filterTreeNodes(treeData, searchText, renderModelTitle);
+    },
+    [hideEmptyModels, modelGroup, modelInstCount, renderModelTitle]
   );
 
   useEffect(() => {
-    setFilteredTreeData(buildTreeData(modelGroup, renderModelTitle));
-  }, [modelGroup, renderModelTitle]);
+    setFilteredTreeData(buildVisibleTree(appliedTreeSearchRef.current));
+  }, [buildVisibleTree]);
+
+  const handleTreeSearch = useCallback(
+    (searchText: string) => {
+      appliedTreeSearchRef.current = searchText;
+      setTreeSearchText(searchText);
+      const filtered = buildVisibleTree(searchText);
+      setFilteredTreeData(filtered);
+      const validClassificationIds = modelGroup.map((item) => item.classification_id);
+      const transition = transitionTreeExpansionSearch(
+        preferenceStateRef.current,
+        userId ? String(userId) : null,
+        validClassificationIds,
+        searchText ? getAllTreeKeys(filtered) : null
+      );
+      preferenceStateRef.current = transition.state;
+      setExpandedTreeKeys(transition.expandedKeys);
+    },
+    [buildVisibleTree, modelGroup, userId]
+  );
+
+  useEffect(() => {
+    const plan = planFirstVisitTreeScroll({
+      alreadyAttempted: firstVisitTreeScrollAttemptedRef.current,
+      selectedModelId: modelId,
+      treeLoaded: filteredTreeData.length > 0,
+      modelGroup,
+      expandedKeys: expandedTreeKeys,
+    });
+    if (plan.action === 'wait') return;
+    if (plan.action === 'skip') {
+      firstVisitTreeScrollAttemptedRef.current = true;
+      return;
+    }
+    if (plan.action === 'expand') {
+      setExpandedTreeKeys((prev) =>
+        prev.includes(plan.groupKey) ? prev : [...prev, plan.groupKey]
+      );
+      return;
+    }
+
+    const frame = window.requestAnimationFrame(() => {
+      if (firstVisitTreeScrollAttemptedRef.current) return;
+      const didScroll = scrollElementIntoContainer(
+        treeWrapperRef.current,
+        queryAssetModelTreeNode(treeWrapperRef.current, plan.modelId)
+      );
+      if (shouldFinishFirstVisitTreeScroll({ didScroll, loading })) {
+        firstVisitTreeScrollAttemptedRef.current = true;
+      }
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [expandedTreeKeys, filteredTreeData, loading, modelGroup, modelId]);
 
   const onSelectUnified = (selectedKeys: React.Key[]) => {
+    relationFiltersRef.current = [];
+    relationFiltersDraftRef.current = [];
     useAssetDataStore.getState().clear();
+    useAssetDataStore.getState().setAdvancedFilter(null);
     useAssetDataStore.setState((state) => ({ ...state, searchAttr: '' }));
     urlQueryInitialized.current = true;
 
@@ -853,23 +1206,28 @@ const AssetDataContent = () => {
 
     initialDataLoaded.current = false;
 
-    setQueryList(null);
     setSelectedTreeKeys([key]);
     setModelId(key);
     setSelectedRowKeys([]);
+    setListOrder('');
     setPagination((prev) => ({ ...prev, current: 1 }));
     setGroupId(targetGroup.classification_id);
     setModelList(targetGroup.list.map((item) => ({ key: item.model_id, label: item.model_name, icn: item.icn })));
     setPropertyListGroups([]);
     setPropertyList([]);
     router.push(`/cmdb/assetData?modelId=${key}&classificationId=${targetGroup.classification_id}`);
-    getInitData(key, null, 1);
+    getInitData(key, null, 1, '');
   };
 
   useEffect(() => {
     if (!propertyList.length) return;
 
-    const attrList = getAssetColumns({ attrList: propertyList, userList, t });
+    const attrList = getAssetColumns({
+      attrList: propertyList.filter((item) => !isSystemLinkAttr(item)),
+      userList,
+      t,
+      sortable: true,
+    });
     const columnsWithFollow = attrList.map((column) => {
       if (column.key !== 'inst_name') return column;
 
@@ -878,8 +1236,8 @@ const AssetDataContent = () => {
         ...column,
         width: Math.max(Number(column.width) || 180, 220),
         render: (value: unknown, record: any) => {
-          const followed = isFollowed(modelId, record._id);
-          const pendingKey = `${modelId}:${record._id}`;
+          const followed = isFollowed(modelId, record.inst_uuid);
+          const pendingKey = `${modelId}:${record.inst_uuid}`;
           const isPending = followPendingKey === pendingKey;
           const content = originRender ? originRender(value, record) : <>{record.inst_name || '--'}</>;
 
@@ -903,6 +1261,50 @@ const AssetDataContent = () => {
         },
       };
     });
+    const externalIdColumn: ColumnItem | null = canSyncMonitor(modelId)
+      ? {
+        title: t('Model.systemLinkageExternalId'),
+        key: EXTERNAL_ID_COLUMN_KEY,
+        dataIndex: EXTERNAL_ID_COLUMN_KEY,
+        width: 100,
+        ellipsis: { showTitle: false },
+        onHeaderCell: () => ({ className: 'w-[100px] max-w-[100px]' }),
+        onCell: () => ({ className: 'w-[100px] max-w-[100px] overflow-hidden' }),
+        render: (_: unknown, record: any) => {
+          const lines = buildExternalIdLines(modelId, record);
+          const lineLabel = (key: string) =>
+            key === 'node_id'
+              ? t('Model.systemLinkageNodeId')
+              : t('Model.systemLinkageMonitorId');
+          return (
+            <Tooltip
+              title={
+                <div className="text-xs leading-5">
+                  {lines.map((line) => (
+                    <div key={line.key}>
+                      {lineLabel(line.key)}: {displayExternalIdValue(line.value)}
+                    </div>
+                  ))}
+                </div>
+              }
+            >
+              <div className="block w-[100px] max-w-[100px] overflow-hidden cursor-default">
+                {lines.map((line, index) => (
+                  <div
+                    key={line.key}
+                    className={`overflow-hidden text-ellipsis whitespace-nowrap font-mono text-[12px] leading-[18px] ${
+                      index > 0 ? 'text-[var(--color-text-3)]' : ''
+                    }`}
+                  >
+                    {displayExternalIdValue(line.value)}
+                  </div>
+                ))}
+              </div>
+            </Tooltip>
+          );
+        },
+      }
+      : null;
     const actionColumn: ColumnItem = {
       title: t('common.actions'),
       key: 'action',
@@ -910,122 +1312,115 @@ const AssetDataContent = () => {
       width: 280,
       fixed: 'right',
       render: (_: unknown, record: any) => (
-        <>
-          <Button type="link" className="mr-[10px]" onClick={() => checkDetail(record)}>
+        <div className="flex items-center gap-2">
+          <Button type="link" size="small" onClick={() => checkDetail(record)}>
             {t('common.detail')}
           </Button>
           <PermissionWrapper requiredPermissions={['Add Associate']} instPermissions={record.permission}>
-            <Button type="link" className="mr-[10px]" onClick={() => showInstanceModal(record)}>
+            <Button type="link" size="small" onClick={() => showInstanceModal(record)}>
               {t('Model.association')}
             </Button>
           </PermissionWrapper>
           <PermissionWrapper requiredPermissions={['Add']}>
-            <Button type="link" className="mr-[10px]" disabled={!propertyListGroups.length} onClick={() => showCopyModal(record)}>
+            <Button type="link" size="small" disabled={!propertyListGroups.length} onClick={() => showCopyModal(record)}>
               {t('common.copy')}
             </Button>
           </PermissionWrapper>
           <PermissionWrapper requiredPermissions={['Edit']} instPermissions={record.permission}>
-            <Button type="link" className="mr-[10px]" disabled={!propertyListGroups.length} onClick={() => showAttrModal('edit', record)}>
+            <Button type="link" size="small" disabled={!propertyListGroups.length} onClick={() => showAttrModal('edit', record)}>
               {t('common.edit')}
             </Button>
           </PermissionWrapper>
           <PermissionWrapper requiredPermissions={['Delete']} instPermissions={record.permission}>
-            <Button type="link" danger onClick={() => showDeleteConfirm(record)}>
+            <Button type="link" size="small" danger onClick={() => showDeleteConfirm(record)}>
               {t('common.delete')}
             </Button>
           </PermissionWrapper>
-        </>
+        </div>
       ),
     };
-    const tableColumns = [...columnsWithFollow, actionColumn];
+    const uuidColumn: ColumnItem = {
+      title: t('Model.instanceUuid'),
+      key: INST_UUID_COLUMN_KEY,
+      dataIndex: INST_UUID_COLUMN_KEY,
+      width: 240,
+      ellipsis: true,
+      render: (value: unknown) => (
+        <InstUuidCopy value={value ? String(value) : ''} className="font-mono text-[12px]" />
+      ),
+    };
+    const tableColumns = [
+      ...columnsWithFollow,
+      uuidColumn,
+      ...(externalIdColumn ? [externalIdColumn] : []),
+      actionColumn,
+    ];
     setColumns(tableColumns);
 
     const orderedColumns = tableColumns
       .filter((col) => displayFieldKeys.includes(col.key as string))
-      .sort((a, b) => displayFieldKeys.indexOf(a.key as string) - displayFieldKeys.indexOf(b.key as string));
+      .sort((a, b) => displayFieldKeys.indexOf(a.key as string) - displayFieldKeys.indexOf(b.key as string))
+      .map((col) => (
+        'sorter' in col && col.sorter
+          ? { ...col, sortOrder: columnSortOrder(listOrder, String(col.key)) }
+          : col
+      ));
     setCurrentColumns([...orderedColumns, actionColumn]);
-  }, [propertyList, displayFieldKeys, propertyListGroups, modelId, followPendingKey, handleFollowToggle, isFollowed, t]);
+  }, [propertyList, displayFieldKeys, propertyListGroups, modelId, followPendingKey, handleFollowToggle, isFollowed, t, userList, listOrder]);
 
-  const showSubscribeAction = selectedRowKeys.length > 0 || storeQueryList.length > 0;
-
-  const batchOperateItems: MenuProps['items'] = [
-    {
-      key: 'subscribe',
-      label: (
-        <a onClick={() => openSubscription(selectedRowKeys.length > 0 ? 'list_selection' : 'list_filter')}>
-          {t('subscription.subscribe')}
-        </a>
-      ),
-      disabled: !showSubscribeAction,
-    },
-    {
-      key: 'batchEdit',
-      label: (
-        <PermissionWrapper requiredPermissions={['Edit']}>
-          <a
-            onClick={() => {
-              showAttrModal('batchEdit');
-            }}
-          >
-            {t('batchEdit')}
-          </a>
-        </PermissionWrapper>
-      ),
-      disabled: !selectedRowKeys.length || !propertyListGroups.length,
-    },
-    {
-      key: 'batchDelete',
-      label: (
-        <PermissionWrapper requiredPermissions={['Delete']}>
-          <a onClick={batchDeleteConfirm}>{t('common.batchDelete')}</a>
-        </PermissionWrapper>
-      ),
-      disabled: !selectedRowKeys.length,
-    },
-  ];
-
-  // 添加实例菜单项，添加权限检查
-  const addInstItemsWithPermission: MenuProps['items'] = addInstItems.map(
-    (item) => {
-      if (!item || ('type' in item && item.type === 'divider') || !('label' in item)) {
-        return item;
-      }
-      return {
-        ...item,
-        label: (
-          <PermissionWrapper requiredPermissions={['Add']} fallback={item.label}>
-            {item.label}
-          </PermissionWrapper>
-        ),
-      };
-    }
-  );
-
-  const buildPrefixedItems = (items: MenuProps['items'], prefix: string) =>
-    items.map((item, index) => {
-      if (!item) return item;
-      const baseKey = 'key' in item && item.key ? item.key : `${prefix}-${index}`;
-      return {
-        ...item,
-        key: `${prefix}-${baseKey}`,
-      };
+  const showBatchSyncMonitor = canOpenMonitorLink(clientData, clientLoading, modelId, monitorCapability);
+  const transfers = useTransferTasks(transferOpen, (task) => {
+    if (task.model_id === modelId) void updateFieldList();
+    const offer = resolveImportFollowUpOffer({
+      task,
+      currentModelId: modelId,
+      clientData,
+      clientLoading,
+      monitorSyncable,
     });
+    if (offer) confirmMonitorFollowUp(offer.ids, offer.ids.length + offer.overflow, 'created');
+  }, transferPageActive);
+  const pendingTransfers = transfers.tasks.filter(task => ['queued', 'running'].includes(task.status)).length;
+  const onTransferSubmitted = (task: TransferTask) => {
+    transfers.submitted(task);
+    setTransferOpen(true);
+  };
 
-  const collapsedMoreItems: MenuProps['items'] = [
-    ...buildPrefixedItems(addInstItemsWithPermission, 'add'),
-    { type: 'divider', key: 'divider-add-export' },
-    ...buildPrefixedItems(exportItems, 'export'),
-    { type: 'divider', key: 'divider-export-batch' },
-    ...buildPrefixedItems(batchOperateItems, 'batch'),
-  ];
+  const openQuickCreate = (source: 'list_selection' | 'list_filter') => {
+    setSubscriptionSource(source);
+    if (source === 'list_selection') {
+      setQuickContext({ selectedInstanceUuids: selectedRowKeys.map((key) => String(key)) });
+    } else {
+      setQuickContext({ queryList: storeQueryList });
+    }
+    setQuickCreateToken((token) => token + 1);
+    setSubscriptionDrawerOpen(true);
+  };
 
   return (
-    <Spin spinning={loading} wrapperClassName={assetDataStyle.assetLoading}>
+    <div className={assetDataStyle.assetLoading}>
+      {loading && modelGroup.length === 0 ? (
+        <AssetDataWorkspaceSkeleton />
+      ) : loadError && modelGroup.length === 0 ? (
+        <div className="h-full p-3">
+          <Alert
+            type="error"
+            showIcon
+            message={t('common.loadFailed')}
+            action={(
+              <Button size="small" onClick={() => void getModelGroup()}>
+                {t('common.retry')}
+              </Button>
+            )}
+          />
+        </div>
+      ) : (
       <div className={assetDataStyle.assetData}>
         {/* 左侧树形选择器 */}
         <div className={`${assetDataStyle.groupSelector}`}>
           <div className={assetDataStyle.treeSearchWrapper}>
             <Input.Search
+              className={assetDataStyle.treeSearchInput}
               placeholder={t('common.search')}
               value={treeSearchText}
               allowClear
@@ -1033,182 +1428,175 @@ const AssetDataContent = () => {
               onSearch={handleTreeSearch}
               onChange={(e) => setTreeSearchText(e.target.value)}
             />
+            <div className={assetDataStyle.treeSearchActions}>
+              {preferenceReady ? (
+                <EmptyModelVisibilityToggle
+                  hideEmptyModels={hideEmptyModels}
+                  onChange={updateHideEmptyModels}
+                />
+              ) : null}
+              <div className="ml-auto flex shrink-0 items-center gap-1">
+                <Tooltip title={t('common.expandAll')}>
+                  <Button
+                    type="text"
+                    size="small"
+                    icon={<PlusSquareOutlined aria-hidden="true" />}
+                    aria-label={t('common.expandAll')}
+                    disabled={modelGroup.length === 0}
+                    onClick={handleExpandAllTreeGroups}
+                  />
+                </Tooltip>
+                <Tooltip title={t('common.collapseAll')}>
+                  <Button
+                    type="text"
+                    size="small"
+                    icon={<MinusSquareOutlined aria-hidden="true" />}
+                    aria-label={t('common.collapseAll')}
+                    disabled={modelGroup.length === 0}
+                    onClick={handleCollapseAllTreeGroups}
+                  />
+                </Tooltip>
+              </div>
+            </div>
           </div>
-          <div className={assetDataStyle.treeWrapper}>
+          <div ref={treeWrapperRef} className={assetDataStyle.treeWrapper}>
             {filteredTreeData.length > 0 ? (
               <Tree
                 showLine
                 selectedKeys={selectedTreeKeys}
                 expandedKeys={expandedTreeKeys}
-                onExpand={(keys) => setExpandedTreeKeys(keys as string[])}
+                onExpand={handleTreeExpand}
                 onSelect={onSelectUnified}
                 treeData={filteredTreeData}
               />
             ) : (
               <div className="flex justify-center items-center h-full">
-                <Empty
-                  image={Empty.PRESENTED_IMAGE_SIMPLE}
-                  description={t('common.noData')}
-                />
+                <CompactEmptyState description={t('common.noData')} />
               </div>
             )}
           </div>
         </div>
         {/* 右侧资产列表 */}
         <div className={assetDataStyle.assetList}>
-          <div
-            ref={topRowRef}
-            className={`flex justify-between ${storeQueryList.length === 0 ? 'mb-4' : ''}`}
-          >
-            {/* 左侧组织搜索框 */}
-            <div ref={leftActionsRef}>
-              <Space>
-                <GroupTreeSelector
-                  style={{
-                    width: '200px',
-                  }}
-                  placeholder={t('common.selectTip')}
-                  value={organization}
-                  onChange={selectOrganization}
-                  filterByRootId={
-                    selectedGroup?.id ? Number(selectedGroup.id) : undefined
-                  }
-                />
-                {/* 中间部分 */}
-                <SearchFilter
-                  key={modelId}
-                  proxyOptions={proxyOptions}
-                  userList={userList}
-                  modelId={modelId}
-                  attrList={propertyList.filter(
-                    (item) => item.attr_type !== 'organization'
-                  )}
-                  onSearch={handleSearch}
-                  onChange={handleFilterBarChange}
-                  onFilterChange={handleFilterBarChange}
-                />
-                {modelId === 'ip' && (
-                  <Tag
-                    color={isConflictFilterActive ? 'error' : 'default'}
-                    style={{ cursor: 'pointer', userSelect: 'none' }}
-                    onClick={handleConflictFilterToggle}
-                  >
-                    {t('IPAM.conflictFilter')}
-                  </Tag>
-                )}
-                <RefreshIconButton
-                  loading={loading}
-                  onClick={() => fetchData()}
-                />
-              </Space>
-            </div>
-            {/* 右侧操作按钮 */}
-            <Space>
-              <div
-                className={`${assetDataStyle.actionGroup} ${isActionsCollapsed ? assetDataStyle.actionGroupCollapsed : ''}`}
-                aria-hidden={isActionsCollapsed}
-              >
-                <PermissionWrapper requiredPermissions={['Add']}>
-                  <Dropdown menu={{ items: addInstItems }} placement="bottom">
-                    <Button type="primary">
-                      <Space>
-                        {t('common.addNew')}
-                        <DownOutlined />
-                      </Space>
-                    </Button>
-                  </Dropdown>
-                </PermissionWrapper>
-                <Dropdown menu={{ items: exportItems }} placement="bottom">
-                  <Button>
-                    <Space>
-                      {t('export')}
-                      <DownOutlined />
-                    </Space>
-                  </Button>
-                </Dropdown>
-              </div>
-              <Dropdown
-                menu={{ items: isActionsCollapsed ? collapsedMoreItems : batchOperateItems }}
-                placement="bottom"
-              >
-                <Button>
-                  <Space>
-                    {t('more')}
-                    <DownOutlined />
-                  </Space>
-                </Button>
-              </Dropdown>
-              <Button icon={<UnorderedListOutlined aria-hidden="true" />} onClick={() => openSubscription('drawer')}>
-                {t('subscription.dataSubscription')}
-              </Button>
-            </Space>
-          </div>
-          <div ref={actionSizerRef} className={assetDataStyle.actionSizer}>
-            <Space>
-              <Button type="primary">
-                <Space>
-                  {t('common.addNew')}
-                  <DownOutlined aria-hidden="true" />
-                </Space>
-              </Button>
-              <Button>
-                <Space>
-                  {t('export')}
-                  <DownOutlined aria-hidden="true" />
-                </Space>
-              </Button>
-              <Button>
-                <Space>
-                  {t('more')}
-                  <DownOutlined aria-hidden="true" />
-                </Space>
-              </Button>
-              <Button icon={<UnorderedListOutlined aria-hidden="true" />}>
-                {t('subscription.dataSubscription')}
-              </Button>
-            </Space>
-          </div>
+          <AssetListToolbar
+            flushBottom={storeQueryList.length > 0 || Boolean(storeAdvancedFilter?.conditions.length)}
+            loading={loading}
+            onRefresh={() => fetchData()}
+            groups={groupTree}
+            organization={organization}
+            onOrganizationChange={selectOrganization}
+            organizationRootId={selectedGroup?.id ? Number(selectedGroup.id) : undefined}
+            showConflictFilter={modelId === 'ip'}
+            conflictFilterActive={isConflictFilterActive}
+            onConflictFilterToggle={handleConflictFilterToggle}
+            modelId={modelId}
+            relationSlots={relationSlots}
+            onRelationFiltersChange={(filters) => {
+              relationFiltersDraftRef.current = filters;
+            }}
+            proxyOptions={proxyOptions}
+            userList={userList}
+            displayFieldKeys={displayFieldKeys}
+            attrList={
+              displayFieldKeys.includes(INST_UUID_COLUMN_KEY)
+                ? [
+                  ...propertyList.filter((item) => item.attr_type !== 'organization'),
+                  instanceUuidFilterAttr(t('Model.instanceUuid')),
+                ]
+                : propertyList.filter((item) => item.attr_type !== 'organization')
+            }
+            onSearch={handleSearch}
+            onFilterChange={handleFilterBarChange}
+            onOpenAdvanced={() => setAdvancedOpen(true)}
+            canExport={canExportAssets}
+            exportItems={exportItems}
+            addItems={addInstItems}
+            advancedActive={Boolean(storeAdvancedFilter?.conditions.length)}
+            pendingTransfers={pendingTransfers}
+            onOpenTransfers={() => setTransferOpen(true)}
+            onOpenSubscription={() => openSubscription('drawer')}
+          />
 
           <div className="w-full">
             <FilterBar
-              attrList={propertyList}
+              advancedChips={
+                <AdvancedFilterChips
+                  modelId={modelId}
+                  filter={storeAdvancedFilter}
+                  attrList={propertyList}
+                  userList={userList}
+                  groups={groupTree}
+                  clouds={proxyOptions}
+                  assoTypes={assoTypes}
+                  models={originModels}
+                  onChange={(filter) => useAssetDataStore.getState().setAdvancedFilter(filter)}
+                />
+              }
+              attrList={[...propertyList, instanceUuidFilterAttr(t('Model.instanceUuid'))]}
               userList={userList}
               proxyOptions={proxyOptions}
+              groups={groupTree}
               modelId={modelId}
               onChange={handleFilterBarChange}
               onFilterChange={handleFilterBarChange}
+              onSubscribe={() => openSubscription('list_filter')}
             />
           </div>
 
-          <CustomTable
-            style={{ marginTop: '-1px' }}
-            size="small"
-            rowSelection={rowSelection}
-            dataSource={tableData}
-            columns={currentColumns}
-            pagination={pagination}
-            loading={tableLoading}
-            scroll={{
-              x: 'calc(100vw - 400px)',
-              y: storeQueryList.length > 0
-                ? 'calc(100vh - 320px)'
-                : 'calc(100vh - 300px)'
+          <div className={assetDataStyle.tableArea}>
+            {loadError ? (
+              <Alert
+                type="error"
+                showIcon
+                message={t('common.loadFailed')}
+                action={(
+                  <Button size="small" onClick={() => getInitData(modelId)}>
+                    {t('common.retry')}
+                  </Button>
+                )}
+              />
+            ) : (
+              <CustomTable
+                style={{ marginTop: '-1px' }}
+                rowSelection={rowSelection}
+                dataSource={tableData}
+                columns={currentColumns}
+                pagination={pagination}
+                loading={loading || tableLoading}
+                scroll={{ x: 'max-content' }}
+                fieldSetting={{
+                  showSetting: true,
+                  displayFieldKeys,
+                  choosableFields: columns.filter((item) => item.key !== 'action'),
+                }}
+                onSelectFields={onSelectFields}
+                rowKey="inst_uuid"
+                onChange={handleTableChange}
+              />
+            )}
+          </div>
+          <SelectionActionBar
+            count={selectedRowKeys.length}
+            canBatchEdit={propertyListGroups.length > 0}
+            showMonitorLink={showBatchSyncMonitor}
+            onBatchEdit={() => showAttrModal('batchEdit')}
+            canExport={canExportAssets}
+            onExport={() => {
+              void handleExport('selected');
             }}
-            fieldSetting={{
-              showSetting: true,
-              displayFieldKeys,
-              choosableFields: columns.filter((item) => item.key !== 'action'),
-            }}
-            onSelectFields={onSelectFields}
-            rowKey="_id"
-            onChange={handleTableChange}
+            onSubscribe={() => openSubscription('list_selection')}
+            onMonitorLink={batchSyncMonitorConfirm}
+            onDelete={batchDeleteConfirm}
+            onClear={() => setSelectedRowKeys([])}
           />
           <FieldModal
             ref={fieldRef}
             userList={userList}
             onSuccess={updateFieldList}
           />
-          <ImportInst ref={importRef} onSuccess={updateFieldList} />
+          <ImportInst ref={importRef} onSubmitted={onTransferSubmitted} canSubmit={transfers.canSubmit} />
+          <TransferDrawer open={transferOpen} onClose={() => setTransferOpen(false)} tasks={transfers.tasks}
+            error={transfers.error} loading={transfers.loading} onRefresh={transfers.refresh} />
           <SelectInstance
             ref={instanceRef}
             userList={userList}
@@ -1216,8 +1604,27 @@ const AssetDataContent = () => {
             assoTypes={assoTypes}
             needFetchAssoInstIds
           />
+          <AdvancedFilterDrawer
+            open={advancedOpen}
+            modelId={modelId}
+            applied={storeAdvancedFilter}
+            attrList={propertyList}
+            userList={userList}
+            groups={groupTree}
+            clouds={proxyOptions}
+            assoTypes={assoTypes}
+            models={originModels}
+            onClose={() => setAdvancedOpen(false)}
+            onApply={(filter) => {
+              useAssetDataStore.getState().setAdvancedFilter(filter);
+              setAdvancedOpen(false);
+            }}
+          />
           <ExportModal
             ref={exportRef}
+            onSubmitStart={() => setTransferOpen(true)}
+            onSubmitted={onTransferSubmitted}
+            canSubmit={transfers.canSubmit}
             userList={userList}
             models={originModels}
             assoTypes={assoTypes}
@@ -1228,6 +1635,15 @@ const AssetDataContent = () => {
             modelId={modelId}
             modelName={currentModelName}
             quickDefaults={quickDefaults}
+            quickCreateToken={quickCreateToken}
+            canCreateFromSelection={selectedRowKeys.length > 0}
+            canCreateFromFilter={storeQueryList.length > 0}
+            onCreateFromSelection={() => openQuickCreate('list_selection')}
+            onCreateFromFilter={() => openQuickCreate('list_filter')}
+            onCreateBlank={() => {
+              setSubscriptionSource('drawer');
+              setQuickContext({});
+            }}
           />
           <Modal
             open={quickSubscribeModalOpen}
@@ -1236,7 +1652,7 @@ const AssetDataContent = () => {
             centered
             onCancel={() => setQuickSubscribeModalOpen(false)}
             footer={(
-              <Space style={{ width: '100%', justifyContent: 'flex-end' }}>
+              <div className="flex justify-end gap-2">
                 <Button
                   type="primary"
                   loading={quickSubscribeSubmitting}
@@ -1253,7 +1669,7 @@ const AssetDataContent = () => {
                 <Button onClick={() => setQuickSubscribeModalOpen(false)}>
                   {t('subscription.cancel')}
                 </Button>
-              </Space>
+              </div>
             )}
             destroyOnHidden
             styles={{
@@ -1277,7 +1693,8 @@ const AssetDataContent = () => {
           </Modal>
         </div>
       </div>
-    </Spin>
+      )}
+    </div>
   );
 };
 

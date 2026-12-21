@@ -17,6 +17,9 @@ collector:
       with native monitoring capabilities for diverse objects. It also serves as a
       data hub that stores information collected by other monitoring and CMDB collectors
       into the platform.
+  otelcollector_linux:
+    name: OTel Collector
+    description: OTel Collector (Linux) is the regional OpenTelemetry collector managed by the container-node Sidecar. It receives traces from language probes and publishes them to apm.traces.<cloud_region>.
   jmx_weblogic_linux:
     description: The WebLogic JMX (Linux) collector gathers various monitoring metrics
       from WebLogic servers based on the Java Management Extensions (JMX) technology.
@@ -66,6 +69,10 @@ collector:
   exporter_kafka_linux:
     description: The Kafka Exporter (Linux) collector connects to Kafka to gather
       various monitoring metrics.
+    name: Kafka Exporter
+  exporter_kafka_linux_arm64:
+    description: The Kafka Exporter (Linux ARM64) collector connects to Kafka to
+      gather various monitoring metrics.
     name: Kafka Exporter
   telegraf_windows:
     name: Telegraf
@@ -130,8 +137,10 @@ collector_tag:
   log: Log
   beat: Beat
   monitor: Monitor
+  apm: APM
   jmx: JMX
   cmdb: CMDB
+  executor: Executor
   windows: Windows
   linux: Linux
 controller_status:
@@ -141,16 +150,16 @@ controller_status:
 controller:
   linux:
     name: Linux Controller
-    description: Linux Controller is composed of Sidecar and NATS Executor, used to
-      manage Linux nodes and various collectors on the nodes, enabling automated deployment,
-      resource coordination, and task execution on the nodes. By default, the controller
-      integrates Telegraf and Vector collectors.
+    description: Linux Controller is the Sidecar used to manage Linux nodes and hosted
+      components, enabling automated deployment, resource coordination, and task execution.
+      NATS-Executor and Ansible-Executor are managed separately as hosted components.
   windows:
-    description: Windows Controller is composed of Sidecar and NATS Executor, used
-      to manage Windows nodes and various collectors on the nodes, enabling automated
-      deployment, resource coordination, and task execution on the nodes. By default,
-      the controller integrates Telegraf and Vector collectors.
+    description: Windows Controller is the Sidecar used to manage Windows nodes and
+      hosted components, enabling automated deployment, resource coordination, and
+      task execution. NATS-Executor is managed separately as a hosted component.
     name: Windows Controller
 controller_install_method:
   manual: Manual Installation
   auto: Remote installation
+package:
+  unsupported_type: Unsupported package type

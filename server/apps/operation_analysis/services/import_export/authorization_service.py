@@ -1,25 +1,29 @@
 # -- coding: utf-8 --
 from __future__ import annotations
 
+import os
 from typing import Any
 
-from django.db.models import Q
 from rest_framework.exceptions import PermissionDenied
 
+from apps.core.utils.module_scope import effective_module_privilege
 from apps.core.utils.permission_utils import get_permission_rules
 from apps.operation_analysis.constants.import_export import ConflictAction, ConflictReason, ImportExportErrorCode, ObjectType
 from apps.operation_analysis.schemas.import_export_schema import YAMLDocument
+from apps.operation_analysis.services.user_messages import oa_message
 
 
 class ImportExportAuthorizationService:
     APP_NAME = "operation_analysis"
     APP_PERMISSION_NAME = "ops-analysis"
+    EXPORT_DEPENDENCY_PERMISSION_MODE_ENV = "OPS_ANALYSIS_EXPORT_DEPENDENCY_PERMISSION_MODE"
     ORG_SCOPED_OBJECT_TYPES = {
         ObjectType.DASHBOARD,
         ObjectType.TOPOLOGY,
         ObjectType.ARCHITECTURE,
         ObjectType.SCREEN,
         ObjectType.REPORT,
+        ObjectType.NETWORK_TOPOLOGY,
         ObjectType.DATASOURCE,
     }
 
@@ -29,6 +33,7 @@ class ImportExportAuthorizationService:
         ObjectType.ARCHITECTURE: {"permission": "view-View", "permission_key": "directory.architecture"},
         ObjectType.SCREEN: {"permission": "view-View", "permission_key": "directory.screen"},
         ObjectType.REPORT: {"permission": "view-View", "permission_key": "directory.report"},
+        ObjectType.NETWORK_TOPOLOGY: {"permission": "view-View", "permission_key": "directory.networkTopology"},
         ObjectType.DATASOURCE: {"permission": "data_source-View", "permission_key": "datasource"},
         ObjectType.NAMESPACE: {"permission": "namespace-View", "permission_key": None},
     }
@@ -39,6 +44,7 @@ class ImportExportAuthorizationService:
         ObjectType.ARCHITECTURE: {"create": "view-AddChart", "overwrite": "view-EditChart"},
         ObjectType.SCREEN: {"create": "view-AddChart", "overwrite": "view-EditChart"},
         ObjectType.REPORT: {"create": "view-AddChart", "overwrite": "view-EditChart"},
+        ObjectType.NETWORK_TOPOLOGY: {"create": "view-AddChart", "overwrite": "view-EditChart"},
         ObjectType.DATASOURCE: {"create": "data_source-Add", "overwrite": "data_source-Edit"},
         ObjectType.NAMESPACE: {"create": "namespace-Add", "overwrite": "namespace-Edit"},
     }
@@ -66,28 +72,100 @@ class ImportExportAuthorizationService:
             return current_team
 
         if not current_team:
-            raise PermissionDenied("无权访问该团队数据")
+            raise PermissionDenied(oa_message("messages.team_access_denied", "无权访问该团队数据"))
+
+        if effective_module_privilege(request.user, cls.APP_PERMISSION_NAME) == "admin":
+            return current_team
 
         user_group_ids = cls._normalize_ids(getattr(request.user, "group_list", []))
         if current_team not in user_group_ids:
-            raise PermissionDenied("无权访问该团队数据")
+            raise PermissionDenied(oa_message("messages.team_access_denied", "无权访问该团队数据"))
         return current_team
 
     @classmethod
-    def filter_export_object_ids(cls, request, object_type: str, object_ids: list[int], current_team: int | None) -> list[int]:
+    def filter_export_object_ids(
+        cls,
+        request,
+        object_type: str,
+        object_ids: list[int],
+        current_team: int | None,
+        *,
+        allow_partial: bool = False,
+    ) -> list[int]:
         object_enum = ObjectType(object_type)
         cls.validate_current_team(request, current_team)
 
         export_config = cls.EXPORT_PERMISSION_MAP[object_enum]
         if not cls.has_permission(request, export_config["permission"]):
-            raise PermissionDenied(f"缺少导出 {object_enum.value} 所需权限 {export_config['permission']}")
+            raise PermissionDenied(
+                oa_message(
+                    "messages.export_permission_missing",
+                    "缺少导出 {object_type} 所需权限 {permission}",
+                    object_type=object_enum.value,
+                    permission=export_config["permission"],
+                )
+            )
 
         group_ids = cls._get_export_group_ids(request, current_team)
         filtered_ids = cls._filter_ids_by_org(object_enum, object_ids, current_team, group_ids)
         filtered_ids = cls._filter_ids_by_scope(request, object_enum, filtered_ids, current_team)
-        if not filtered_ids:
-            raise PermissionDenied("无权导出所选对象或对象不存在")
+        if not filtered_ids or (not allow_partial and set(filtered_ids) != set(object_ids)):
+            raise PermissionDenied(oa_message("messages.export_objects_denied", "无权导出所选对象或对象不存在"))
         return filtered_ids
+
+    @classmethod
+    def is_legacy_export_dependency_permission_mode(cls) -> bool:
+        return os.getenv(cls.EXPORT_DEPENDENCY_PERMISSION_MODE_ENV, "enforce").strip().lower() == "legacy"
+
+    @classmethod
+    def validate_export_dependencies(
+        cls,
+        request,
+        scope_type: str,
+        object_type: str,
+        object_ids: list[int],
+        current_team: int | None,
+    ) -> tuple[set[int], set[int], dict[int, set[int]]]:
+        """校验导出闭包中的每类依赖，避免顶层授权后的隐式扩展绕过权限。"""
+        from apps.operation_analysis.services.import_export.export_service import ExportService
+
+        datasource_ids, namespace_ids, datasource_namespace_ids = ExportService.collect_export_dependencies(
+            scope_type,
+            object_type,
+            object_ids,
+            lock=True,
+        )
+        locked_root_ids = cls.filter_export_object_ids(request, object_type, object_ids, current_team)
+        if set(locked_root_ids) != set(object_ids):
+            raise PermissionDenied(oa_message("messages.export_scope_changed", "导出对象的权限范围已发生变化"))
+
+        if cls.is_legacy_export_dependency_permission_mode():
+            return datasource_ids, namespace_ids, datasource_namespace_ids
+
+        cls._validate_export_dependency_ids(request, ObjectType.DATASOURCE, datasource_ids, current_team)
+        cls._validate_export_dependency_ids(request, ObjectType.NAMESPACE, namespace_ids, current_team)
+        return datasource_ids, namespace_ids, datasource_namespace_ids
+
+    @classmethod
+    def _validate_export_dependency_ids(
+        cls,
+        request,
+        object_type: ObjectType,
+        object_ids: set[int],
+        current_team: int | None,
+    ) -> None:
+        if not object_ids:
+            return
+
+        ordered_ids = sorted(object_ids)
+        allowed_ids = cls.filter_export_object_ids(
+            request,
+            object_type.value,
+            ordered_ids,
+            current_team,
+        )
+        if set(allowed_ids) != object_ids:
+            raise PermissionDenied(oa_message("messages.export_dependency_denied", "导出依赖包含当前用户无权访问的对象"))
 
     @classmethod
     def apply_precheck_permissions(
@@ -113,6 +191,19 @@ class ImportExportAuthorizationService:
             existing_map = cls.get_existing_objects_batch(object_type, items)
 
             for item in items:
+                conflict = conflict_map.get(item.key)
+                if object_type == ObjectType.DATASOURCE and cls._apply_identity_conflict_permissions(
+                    request,
+                    item,
+                    conflict,
+                    create_allowed,
+                    view_allowed,
+                    current_team,
+                    permission_errors,
+                    permission_config,
+                ):
+                    continue
+
                 existing = existing_map.get(cls._item_lookup_key(object_type, item))
                 if not existing:
                     if not create_allowed:
@@ -121,17 +212,23 @@ class ImportExportAuthorizationService:
                                 object_type,
                                 item,
                                 [permission_config["create"]],
-                                f"{object_type.value} '{item.name}' 缺少权限 {permission_config['create']}",
+                                oa_message(
+                                    "messages.import_item_permission_missing",
+                                    "{object_type} '{name}' 缺少权限 {permission}",
+                                    object_type=object_type.value,
+                                    name=item.name,
+                                    permission=permission_config["create"],
+                                ),
                             )
                         )
                     continue
 
-                conflict = conflict_map.get(item.key)
                 if not conflict:
                     continue
 
                 if not view_allowed or not cls.can_access_existing_object(request, object_type, existing, current_team):
-                    suggested_actions = [ConflictAction.RENAME.value] if create_allowed else []
+                    permission_actions = [ConflictAction.RENAME.value] if create_allowed else []
+                    suggested_actions = cls._intersect_precheck_actions(conflict, permission_actions)
                     conflict["reason"] = ConflictReason.NO_PERMISSION_CONFLICT
                     conflict["suggested_actions"] = suggested_actions
                     if not suggested_actions:
@@ -140,26 +237,89 @@ class ImportExportAuthorizationService:
                                 object_type,
                                 item,
                                 [cls.EXPORT_PERMISSION_MAP[object_type]["permission"], permission_config["create"]],
-                                f"{object_type.value} '{item.name}' 无权访问现有对象且缺少重命名所需权限",
+                                oa_message(
+                                    "messages.import_item_existing_denied",
+                                    "{object_type} '{name}' 无权访问现有对象且缺少重命名所需权限",
+                                    object_type=object_type.value,
+                                    name=item.name,
+                                ),
                             )
                         )
                     continue
 
-                suggested_actions = []
+                permission_actions = []
                 if overwrite_allowed:
-                    suggested_actions.append(ConflictAction.OVERWRITE.value)
-                suggested_actions.append(ConflictAction.SKIP.value)
+                    permission_actions.append(ConflictAction.OVERWRITE.value)
+                permission_actions.append(ConflictAction.SKIP.value)
                 if create_allowed:
-                    suggested_actions.append(ConflictAction.RENAME.value)
+                    permission_actions.append(ConflictAction.RENAME.value)
 
                 conflict["reason"] = ConflictReason.NAME_CONFLICT
-                conflict["suggested_actions"] = suggested_actions
+                conflict["suggested_actions"] = cls._intersect_precheck_actions(conflict, permission_actions)
 
         if permission_errors:
             result["valid"] = False
             result.setdefault("errors", []).extend(permission_errors)
 
         return result
+
+    @classmethod
+    def _apply_identity_conflict_permissions(
+        cls,
+        request,
+        item,
+        conflict,
+        create_allowed: bool,
+        view_allowed: bool,
+        current_team: int | None,
+        permission_errors: list,
+        permission_config: dict,
+    ) -> bool:
+        """身份冲突只保留复用和另存。不能被名称冲突的覆盖/跳过动作改掉。"""
+        if not conflict:
+            return False
+        from apps.operation_analysis.services.import_export.datasource_package_identity import find_identity_row
+
+        identity_row = find_identity_row(item)
+        if identity_row is None:
+            return False
+        reason = conflict.get("reason")
+        offered = set(conflict.get("suggested_actions") or [])
+        identity_actions = {ConflictAction.REUSE_TARGET.value, ConflictAction.IMPORT_AS_NEW.value}
+        if reason != ConflictReason.IDENTITY_CONFIG_CONFLICT and not (reason == ConflictReason.NO_PERMISSION_CONFLICT and offered & identity_actions):
+            return False
+
+        accessible = view_allowed and cls.can_access_existing_object(request, ObjectType.DATASOURCE, identity_row, current_team)
+        permission_actions = []
+        if accessible:
+            permission_actions.append(ConflictAction.REUSE_TARGET.value)
+        if create_allowed:
+            permission_actions.append(ConflictAction.IMPORT_AS_NEW.value)
+        if not accessible:
+            conflict["reason"] = ConflictReason.NO_PERMISSION_CONFLICT
+        conflict["suggested_actions"] = cls._intersect_precheck_actions(conflict, permission_actions)
+        if not conflict["suggested_actions"]:
+            permission_errors.append(
+                cls.build_permission_error(
+                    ObjectType.DATASOURCE,
+                    item,
+                    [permission_config["create"]],
+                    oa_message(
+                        "messages.import_item_permission_missing",
+                        "{object_type} '{name}' 缺少权限 {permission}",
+                        object_type=ObjectType.DATASOURCE.value,
+                        name=item.name,
+                        permission=permission_config["create"],
+                    ),
+                )
+            )
+        return True
+
+    @staticmethod
+    def _intersect_precheck_actions(conflict: dict[str, Any], permission_actions: list[str]) -> list[str]:
+        """权限过滤只能收窄预检动作，不能重新放宽安全或兼容约束。"""
+        precheck_actions = set(conflict.get("suggested_actions", []))
+        return [action for action in permission_actions if action in precheck_actions]
 
     @classmethod
     def validate_conflict_decisions(cls, conflicts: list[dict], conflict_decisions: dict[str, str]) -> list[dict]:
@@ -174,7 +334,12 @@ class ImportExportAuthorizationService:
                 errors.append(
                     {
                         "code": ImportExportErrorCode.IMPORT_PERMISSION_DENIED,
-                        "message": f"对象 '{conflict['object_key']}' 不允许执行冲突动作 {action}",
+                        "message": oa_message(
+                            "messages.conflict_action_denied",
+                            "对象 '{object_key}' 不允许执行冲突动作 {action}",
+                            object_key=conflict["object_key"],
+                            action=action,
+                        ),
                         "object_key": conflict["object_key"],
                         "object_type": conflict["object_type"],
                         "allowed_actions": allowed_actions,
@@ -212,7 +377,12 @@ class ImportExportAuthorizationService:
                     denied_permissions.append(
                         {
                             "code": ImportExportErrorCode.IMPORT_PERMISSION_DENIED,
-                            "message": f"对象 '{item.key}' 不允许执行冲突动作 {action}",
+                            "message": oa_message(
+                                "messages.conflict_action_denied",
+                                "对象 '{object_key}' 不允许执行冲突动作 {action}",
+                                object_key=item.key,
+                                action=action,
+                            ),
                             "object_key": item.key,
                             "object_type": object_type.value,
                             "allowed_actions": conflict.get("suggested_actions", []),
@@ -221,6 +391,8 @@ class ImportExportAuthorizationService:
                     continue
 
                 if existing and action == ConflictAction.SKIP.value:
+                    continue
+                if action == ConflictAction.REUSE_TARGET.value:
                     continue
 
                 required_permission = (
@@ -233,7 +405,13 @@ class ImportExportAuthorizationService:
                             object_type,
                             item,
                             [required_permission],
-                            f"{object_type.value} '{item.name}' 缺少权限 {required_permission}",
+                            oa_message(
+                                "messages.import_item_permission_missing",
+                                "{object_type} '{name}' 缺少权限 {permission}",
+                                object_type=object_type.value,
+                                name=item.name,
+                                permission=required_permission,
+                            ),
                         )
                     )
 
@@ -241,7 +419,7 @@ class ImportExportAuthorizationService:
             raise PermissionDenied(
                 {
                     "success": False,
-                    "message": "当前用户没有本次 YAML 导入所需的对象权限",
+                    "message": oa_message("messages.import_permission_denied", "当前用户没有本次 YAML 导入所需的对象权限"),
                     "errors": denied_permissions,
                 }
             )
@@ -255,6 +433,7 @@ class ImportExportAuthorizationService:
         yield ObjectType.ARCHITECTURE, getattr(doc, "architectures", [])
         yield ObjectType.SCREEN, getattr(doc, "screens", [])
         yield ObjectType.REPORT, getattr(doc, "reports", [])
+        yield ObjectType.NETWORK_TOPOLOGY, getattr(doc, "network_topologies", [])
 
     @classmethod
     def build_permission_error(cls, object_type: ObjectType, item, required_permissions: list[str], message: str) -> dict:
@@ -270,7 +449,7 @@ class ImportExportAuthorizationService:
     @classmethod
     def get_existing_object(cls, object_type: ObjectType, item):
         from apps.operation_analysis.models.datasource_models import DataSourceAPIModel, NameSpace
-        from apps.operation_analysis.models.models import Architecture, Dashboard, Report, Screen, Topology
+        from apps.operation_analysis.models.models import Architecture, Dashboard, NetworkTopology, Report, Screen, Topology
 
         if object_type == ObjectType.DASHBOARD:
             return Dashboard.objects.filter(name=item.name).first()
@@ -282,6 +461,8 @@ class ImportExportAuthorizationService:
             return Screen.objects.filter(name=item.name).first()
         if object_type == ObjectType.REPORT:
             return Report.objects.filter(name=item.name).first()
+        if object_type == ObjectType.NETWORK_TOPOLOGY:
+            return NetworkTopology.objects.filter(name=item.name).first()
         if object_type == ObjectType.DATASOURCE:
             return DataSourceAPIModel.objects.filter(name=item.name, rest_api=item.rest_api).first()
         if object_type == ObjectType.NAMESPACE:
@@ -292,7 +473,7 @@ class ImportExportAuthorizationService:
     def get_existing_objects_batch(cls, object_type: ObjectType, items) -> dict:
         """批量查询一组 items 对应的已存在对象，返回 {lookup_key: object} 字典，消除 N+1 查询。"""
         from apps.operation_analysis.models.datasource_models import DataSourceAPIModel, NameSpace
-        from apps.operation_analysis.models.models import Architecture, Dashboard, Report, Screen, Topology
+        from apps.operation_analysis.models.models import Architecture, Dashboard, NetworkTopology, Report, Screen, Topology
 
         if not items:
             return {}
@@ -311,6 +492,7 @@ class ImportExportAuthorizationService:
             ObjectType.ARCHITECTURE: Architecture,
             ObjectType.SCREEN: Screen,
             ObjectType.REPORT: Report,
+            ObjectType.NETWORK_TOPOLOGY: NetworkTopology,
             ObjectType.NAMESPACE: NameSpace,
         }
         model = model_map.get(object_type)
@@ -330,13 +512,14 @@ class ImportExportAuthorizationService:
         if getattr(request.user, "is_superuser", False):
             return True
 
-        if (
-            object_type in cls.ORG_SCOPED_OBJECT_TYPES
-            and current_team
-            and hasattr(existing, "groups")
-            and current_team not in (getattr(existing, "groups", None) or [])
-        ):
-            return False
+        if object_type in cls.ORG_SCOPED_OBJECT_TYPES and current_team and hasattr(existing, "groups"):
+            if object_type == ObjectType.DATASOURCE:
+                from apps.operation_analysis.common.datasource_visibility import can_access_datasource_in_org
+
+                if not can_access_datasource_in_org(existing, int(current_team)):
+                    return False
+            elif current_team not in (getattr(existing, "groups", None) or []):
+                return False
 
         export_config = cls.EXPORT_PERMISSION_MAP[object_type]
         permission_key = export_config.get("permission_key")
@@ -405,10 +588,19 @@ class ImportExportAuthorizationService:
         if model is not None:
             queryset = model.objects.filter(id__in=object_ids)
             if current_team is not None:
-                org_query = Q()
-                for group_id in group_ids or [current_team]:
-                    org_query |= Q(groups__contains=int(group_id))
-                queryset = queryset.filter(org_query)
+                required_fields = ["id", "groups"]
+                if object_type == ObjectType.DATASOURCE:
+                    required_fields.append("is_build_in")
+                target_group_ids = {int(group_id) for group_id in group_ids or [current_team]}
+                visible_ids = []
+                for instance in queryset.only(*required_fields):
+                    instance_group_ids = {int(group_id) for group_id in (getattr(instance, "groups", None) or [])}
+                    is_global_builtin = (
+                        object_type == ObjectType.DATASOURCE and bool(getattr(instance, "is_build_in", False)) and not instance_group_ids
+                    )
+                    if is_global_builtin or target_group_ids.intersection(instance_group_ids):
+                        visible_ids.append(instance.id)
+                return visible_ids
             return list(queryset.values_list("id", flat=True))
 
         if object_type == ObjectType.NAMESPACE:
@@ -423,6 +615,11 @@ class ImportExportAuthorizationService:
         if request.COOKIES.get("include_children", "0") != "1":
             return [current_team]
 
+        if effective_module_privilege(request.user, "ops-analysis") == "admin":
+            from apps.system_mgmt.utils.group_utils import GroupUtils
+
+            return GroupUtils.get_group_with_descendants(current_team)
+
         from apps.core.utils.viewset_utils import GenericViewSetFun
 
         child_ids = GenericViewSetFun.extract_child_group_ids(getattr(request.user, "group_tree", []), current_team)
@@ -431,7 +628,7 @@ class ImportExportAuthorizationService:
     @staticmethod
     def _get_org_scoped_model(object_type: ObjectType):
         from apps.operation_analysis.models.datasource_models import DataSourceAPIModel
-        from apps.operation_analysis.models.models import Architecture, Dashboard, Report, Screen, Topology
+        from apps.operation_analysis.models.models import Architecture, Dashboard, NetworkTopology, Report, Screen, Topology
 
         return {
             ObjectType.DASHBOARD: Dashboard,
@@ -439,6 +636,7 @@ class ImportExportAuthorizationService:
             ObjectType.ARCHITECTURE: Architecture,
             ObjectType.SCREEN: Screen,
             ObjectType.REPORT: Report,
+            ObjectType.NETWORK_TOPOLOGY: NetworkTopology,
             ObjectType.DATASOURCE: DataSourceAPIModel,
         }.get(object_type)
 

@@ -6,7 +6,16 @@ import React, {
   useImperativeHandle,
   useMemo
 } from 'react';
-import { Form, Select, message, Button, Popconfirm, Radio } from 'antd';
+import {
+  Form,
+  Select,
+  message,
+  Button,
+  Popconfirm,
+  Radio,
+  Tag,
+  Alert
+} from 'antd';
 import OperateModal from '@/components/operate-modal';
 import type { FormInstance } from 'antd';
 import { useTranslation } from '@/utils/i18n';
@@ -17,13 +26,51 @@ import useCloudId from '@/app/node-manager/hooks/useCloudRegionId';
 import { COLLECTOR_LABEL } from '@/app/node-manager/constants/collector';
 import { useCommon } from '@/app/node-manager/context/common';
 import { buildCollectorOperationListParams } from '@/app/node-manager/utils/nodeOperation';
-const { Option } = Select;
+import {
+  asCollectorPackageList,
+  buildCollectorPackageListParams,
+  describeCollectorInstallTarget,
+  selectCollectorPackageVersions,
+  type CollectorPackageVersionOption
+} from '@/app/node-manager/utils/collectorPackageSelection';
+import {
+  CONFIRM_OPERATION_TYPES,
+  EXECUTOR_TYPE_TAG,
+  asCollectorCatalogList,
+  collectorOperationRequest,
+  filterCollectorsForOperationType,
+  groupCollectorsForOperationSelect,
+  listCollectorUpdateHints,
+  mergeCatalogCollectorUpdateHints,
+  promotePendingCollectorOptions,
+  type CollectorOperationSelectGroup,
+  type CollectorUpdateHint
+} from '@/app/node-manager/utils/collectorConfig';
 
-interface Option {
-  value: string;
-  label: string;
-  children?: Option[];
-}
+const getOptionUpdateTag = (data: unknown) => {
+  if (!data || typeof data !== 'object' || !('updateTag' in data)) {
+    return undefined;
+  }
+  const updateTag = (data as { updateTag?: unknown }).updateTag;
+  return typeof updateTag === 'string' && updateTag ? updateTag : undefined;
+};
+
+const UpdateOptionLabel = ({
+  name,
+  updateTag
+}: {
+  name: string;
+  updateTag?: string;
+}) => (
+  <span className="inline-flex max-w-full items-center gap-1">
+    <span className="min-w-0 truncate">{name}</span>
+    {updateTag ? (
+      <Tag className="m-0" color="warning">
+        {updateTag}
+      </Tag>
+    ) : null}
+  </span>
+);
 
 const CollectorModal = forwardRef<ModalRef, ModalSuccess>(
   ({ onSuccess }, ref) => {
@@ -32,6 +79,7 @@ const CollectorModal = forwardRef<ModalRef, ModalSuccess>(
       getCollectorlist,
       getPackageList,
       installCollector,
+      uninstallCollector,
       batchOperationCollector,
       getConfiglist,
       applyConfig
@@ -40,7 +88,7 @@ const CollectorModal = forwardRef<ModalRef, ModalSuccess>(
     const nodeStateEnum = commonContext?.nodeStateEnum || {};
     const cloudId = useCloudId();
     const collectorFormRef = useRef<FormInstance>(null);
-    const popcConfirmArr = ['restartCollector'];
+    const popcConfirmArr = CONFIRM_OPERATION_TYPES;
     const [type, setType] = useState<string>('installCollector');
     const [nodeIds, setNodeIds] = useState<string[]>(['']);
     const [collectorVisible, setCollectorVisible] = useState<boolean>(false);
@@ -52,21 +100,82 @@ const CollectorModal = forwardRef<ModalRef, ModalSuccess>(
     const [configListLoading, setConfigListLoading] = useState<boolean>(false);
     const [confirmLoading, setConfirmLoading] = useState<boolean>(false);
     const [collector, setCollector] = useState<string | null>(null);
-    const [system, setSystem] = useState<string>('');
-    const [cpuArchitecture, setCpuArchitecture] = useState<string>('');
-    const [options, setOptions] = useState<Option[]>([]);
+    const [options, setOptions] = useState<CollectorOperationSelectGroup[]>([]);
+    const [packageVersionOptions, setPackageVersionOptions] = useState<
+      CollectorPackageVersionOption[]
+    >([]);
+    const [installTargetError, setInstallTargetError] = useState('');
+    const installTargetRef = useRef({
+      os: '',
+      cpuArchitecture: '',
+      operationType: 'installCollector'
+    });
     const [typeOptions, setTypeOptions] = useState<any[]>([]);
     const [selectedType, setSelectedType] = useState<string>('');
+    const [updateHints, setUpdateHints] = useState<CollectorUpdateHint[]>([]);
+    const [selectedNodes, setSelectedNodes] = useState<TableDataItem[]>([]);
+
+    const installTargetErrorMessage = (reason: string) => {
+      if (reason === 'mixed_operating_system') {
+        return t(
+          'node-manager.cloudregion.node.collectorOperationMixedOperatingSystem'
+        );
+      }
+      if (reason === 'mixed_cpu_architecture') {
+        return t(
+          'node-manager.cloudregion.node.collectorOperationMixedCpuArchitecture'
+        );
+      }
+      return t(
+        'node-manager.cloudregion.node.collectorOperationUnknownArchitecture'
+      );
+    };
 
     useImperativeHandle(ref, () => ({
-      showModal: ({ type, ids, selectedsystem, selectedArchitecture }) => {
+      showModal: ({
+        type,
+        ids,
+        selectedsystem,
+        selectedArchitecture,
+        updateHints: nextHints,
+        focusCollectorNames,
+        selectedNodes: nextNodes
+      }) => {
+        const nodes = (nextNodes as TableDataItem[]) || [];
+        const hints =
+          nextHints ||
+          listCollectorUpdateHints(nodes, focusCollectorNames || []);
+        const target = describeCollectorInstallTarget(nodes, {
+          os: selectedsystem,
+          cpuArchitecture: selectedArchitecture
+        });
+        const os = target.ok ? target.os : '';
+        const arch = target.ok ? target.cpuArchitecture : '';
+        installTargetRef.current = {
+          os,
+          cpuArchitecture: arch,
+          operationType: type
+        };
         setCollectorVisible(true);
         setType(type);
-        setSystem(selectedsystem as string);
-        const arch = (selectedArchitecture as string) || '';
-        setCpuArchitecture(arch);
+        if (target.ok === false) {
+          setInstallTargetError(installTargetErrorMessage(target.reason));
+        } else {
+          setInstallTargetError('');
+        }
         setNodeIds(ids || []);
-        initTypeOptions(selectedsystem || '', arch);
+        setSelectedNodes(nodes);
+        setUpdateHints(hints);
+        setPackageList([]);
+        setPackageVersionOptions([]);
+        if (target.ok) {
+          initTypeOptions(os, arch, type, hints, nodes);
+        } else {
+          setSelectedType('');
+          setTypeOptions([]);
+          setOptions([]);
+          setCollectorlist([]);
+        }
         type === 'startCollectorr' && getConfigData(); //先不调这个接口，因为配置文件已隐藏
       }
     }));
@@ -75,7 +184,21 @@ const CollectorModal = forwardRef<ModalRef, ModalSuccess>(
       return configList.filter((item) => item.collector_id === collector);
     }, [collector]);
 
-    const initTypeOptions = (selectedsystem: string, arch?: string) => {
+    const selectedCollectorOption = useMemo(
+      () =>
+        options
+          .flatMap((group) => group.options)
+          .find((option) => String(option.value) === String(collector || '')),
+      [collector, options]
+    );
+
+    const initTypeOptions = (
+      selectedsystem: string,
+      arch?: string,
+      operationType?: string,
+      hints?: CollectorUpdateHint[],
+      nodes?: TableDataItem[]
+    ) => {
       if (nodeStateEnum?.tag) {
         const tagData = nodeStateEnum.tag;
         const apps: any[] = [];
@@ -90,67 +213,108 @@ const CollectorModal = forwardRef<ModalRef, ModalSuccess>(
         const defaultType = apps.length > 0 ? apps[0].value : '';
         setSelectedType(defaultType);
         if (defaultType) {
-          getCollectors(selectedsystem, defaultType, arch);
+          getCollectors(
+            selectedsystem,
+            defaultType,
+            arch,
+            operationType,
+            hints,
+            nodes
+          );
         }
       }
+    };
+
+    const pendingSelectLabels = {
+      updatable: (version: string) =>
+        t('node-manager.cloudregion.node.collectorUpgradeable', '', {
+          version
+        }),
+      imported: t('node-manager.cloudregion.node.justImportedCollector')
     };
 
     const getCollectors = async (
       selectedsystem: string,
       typeTag?: string,
-      arch?: string
+      arch?: string,
+      operationType?: string,
+      hints?: CollectorUpdateHint[],
+      nodes?: TableDataItem[]
     ) => {
       setCollectorLoading(true);
+      const activeTarget = installTargetRef.current;
       const currentType = typeTag || selectedType;
-      const currentArch = arch !== undefined ? arch : cpuArchitecture;
+      const currentArch =
+        arch !== undefined ? arch : activeTarget.cpuArchitecture;
+      const operatingSystem = selectedsystem || activeTarget.os;
+      const currentHints = hints || updateHints;
+      const currentNodes = nodes || selectedNodes;
       try {
         const params = buildCollectorOperationListParams({
-          operatingSystem: selectedsystem,
+          operatingSystem,
           cpuArchitecture: currentArch,
           typeTag: currentType
         });
         const data = await getCollectorlist(params);
-        const natsexecutorId =
-          selectedsystem === 'linux'
-            ? 'natsexecutor_linux'
-            : 'natsexecutor_windows';
-        const options: any = [];
-        data?.forEach((item: any) => {
-          if (item.id === natsexecutorId) {
-            options.push({
-              label: 'Controller',
-              title: 'Controller',
-              options: [
-                {
-                  label: item.name,
-                  value: item.id
-                }
-              ]
+        const catalog = asCollectorCatalogList(data);
+        const visibleCollectors =
+          currentType === EXECUTOR_TYPE_TAG
+            ? filterCollectorsForOperationType(catalog, currentType)
+            : catalog;
+        const currentOperation = operationType || activeTarget.operationType;
+        const nextHints = mergeCatalogCollectorUpdateHints(
+          currentHints,
+          visibleCollectors,
+          currentNodes
+        );
+        setUpdateHints(nextHints);
+        const grouped = groupCollectorsForOperationSelect(
+          visibleCollectors,
+          getCollectorLabelKey,
+          currentOperation === 'installCollector'
+            ? {
+              requirePackage: true,
+              missingPackageHint: t(
+                'node-manager.cloudregion.node.missingCollectorPackage'
+              )
+            }
+            : undefined
+        );
+        const nextOptions =
+          currentOperation === 'installCollector'
+            ? promotePendingCollectorOptions(
+              grouped,
+              nextHints,
+              t('node-manager.cloudregion.node.pendingUpdateCollectors'),
+              pendingSelectLabels
+            )
+            : grouped;
+        setOptions(nextOptions);
+        setCollectorlist(visibleCollectors);
+        if (currentOperation === 'installCollector') {
+          const pendingGroup = nextOptions.find(
+            (group) =>
+              group.title ===
+              t('node-manager.cloudregion.node.pendingUpdateCollectors')
+          );
+          const nextCollector = pendingGroup?.options.find(
+            (option) => !option.disabled
+          )?.value;
+          if (nextCollector) {
+            collectorFormRef.current?.setFieldsValue({
+              collector: nextCollector
             });
-            return;
+            void handleCollectorChange(
+              String(nextCollector),
+              visibleCollectors,
+              {
+                os: operatingSystem,
+                cpuArchitecture: currentArch,
+                operationType: currentOperation
+              }
+            );
           }
-          const tag = getCollectorLabelKey(item.name);
-          const tagIndex = options.findIndex((item: any) => item.title === tag);
-          if (tagIndex >= 0) {
-            options[tagIndex].options.push({
-              label: item.name,
-              value: item.id
-            });
-          } else {
-            options.push({
-              label: tag,
-              title: tag,
-              options: [
-                {
-                  label: item.name,
-                  value: item.id
-                }
-              ]
-            });
-          }
-        });
-        setOptions(options);
-        setCollectorlist(data);
+        }
       } finally {
         setCollectorLoading(false);
       }
@@ -172,11 +336,19 @@ const CollectorModal = forwardRef<ModalRef, ModalSuccess>(
       setVersionLoading(false);
       setCollectorLoading(false);
       setCollector(null);
-      setCpuArchitecture('');
       setSelectedType('');
       setTypeOptions([]);
       setOptions([]);
       setCollectorlist([]);
+      setPackageVersionOptions([]);
+      setInstallTargetError('');
+      installTargetRef.current = {
+        os: '',
+        cpuArchitecture: '',
+        operationType: 'installCollector'
+      };
+      setUpdateHints([]);
+      setSelectedNodes([]);
       collectorFormRef.current?.resetFields();
     };
 
@@ -193,34 +365,52 @@ const CollectorModal = forwardRef<ModalRef, ModalSuccess>(
           {};
 
         switch (type) {
-          case 'startCollector':
+          case 'startProcess':
+            params = {
+              node_ids: nodeIds,
+              collector_id: collector,
+              operation: collectorOperationRequest('startProcess')
+            };
+            extraConfig = { collectorId: collector || undefined };
+            request = batchOperationCollector;
+            break;
+          case 'startComponent':
             params = {
               node_ids: nodeIds,
               collector_id: collector,
               configuration: values.configuration,
-              operation: 'start'
+              operation: collectorOperationRequest('startComponent')
             };
             extraConfig = { collectorId: collector || undefined };
             request = batchOperationCollector;
             startCollector(request, params, extraConfig);
             return;
-          case 'restartCollector':
+          case 'restartProcess':
             params = {
               node_ids: nodeIds,
               collector_id: collector,
-              operation: 'restart'
+              operation: collectorOperationRequest('restartProcess')
             };
             extraConfig = { collectorId: collector || undefined };
             request = batchOperationCollector;
             break;
-          case 'stopCollector':
+          case 'pauseProcess':
+          case 'stopComponent':
             params = {
               node_ids: nodeIds,
               collector_id: collector,
-              operation: 'stop'
+              operation: collectorOperationRequest(type)
             };
             extraConfig = { collectorId: collector || undefined };
             request = batchOperationCollector;
+            break;
+          case 'uninstallCollector':
+            params = {
+              node_ids: nodeIds,
+              collector_id: collector
+            };
+            extraConfig = { collectorId: collector || undefined };
+            request = uninstallCollector;
             break;
           case 'installCollector':
           default:
@@ -302,26 +492,48 @@ const CollectorModal = forwardRef<ModalRef, ModalSuccess>(
       }
     };
 
-    const handleCollectorChange = async (option: string) => {
+    const handleCollectorChange = async (
+      option: string,
+      collectors: TableDataItem[] = collectorlist,
+      target?: {
+        os: string;
+        cpuArchitecture: string;
+        operationType: string;
+      }
+    ) => {
       const id = option;
+      const activeTarget = target || installTargetRef.current;
       setCollector(id);
       setPackageList([]);
+      setPackageVersionOptions([]);
       collectorFormRef.current?.setFieldsValue({
         version: null,
         configuration: null
       });
-      const object = collectorlist.find(
+      const object = collectors.find(
         (item: TableDataItem) => item.id === id
       )?.name;
-      if (type === 'installCollector' && id) {
+      const packageParams = buildCollectorPackageListParams({
+        objectName: object,
+        os: activeTarget.os,
+        cpuArchitecture: activeTarget.cpuArchitecture
+      });
+      if (activeTarget.operationType === 'installCollector' && id && packageParams) {
         try {
           setVersionLoading(true);
-          const data = await getPackageList({
-            object,
-            os: system,
-            cpu_architecture: cpuArchitecture
-          });
-          setPackageList(data);
+          const data = await getPackageList(packageParams);
+          const selection = selectCollectorPackageVersions(
+            asCollectorPackageList(data),
+            packageParams.os,
+            packageParams.cpu_architecture
+          );
+          setPackageList(selection.packages as TableDataItem[]);
+          setPackageVersionOptions(selection.options);
+          if (selection.defaultPackageId !== undefined) {
+            collectorFormRef.current?.setFieldsValue({
+              version: selection.defaultPackageId
+            });
+          }
         } finally {
           setVersionLoading(false);
         }
@@ -340,7 +552,15 @@ const CollectorModal = forwardRef<ModalRef, ModalSuccess>(
         version: null,
         configuration: null
       });
-      getCollectors(system, value);
+      const target = installTargetRef.current;
+      getCollectors(
+        target.os,
+        value,
+        target.cpuArchitecture,
+        target.operationType,
+        updateHints,
+        selectedNodes
+      );
     };
 
     return (
@@ -370,6 +590,7 @@ const CollectorModal = forwardRef<ModalRef, ModalSuccess>(
               <Button
                 type="primary"
                 loading={confirmLoading}
+                disabled={!!installTargetError}
                 onClick={handleConfirm}
               >
                 {t('common.confirm')}
@@ -378,6 +599,9 @@ const CollectorModal = forwardRef<ModalRef, ModalSuccess>(
           </>
         }
       >
+        {installTargetError ? (
+          <Alert showIcon type="error" message={installTargetError} />
+        ) : (
         <Form
           ref={collectorFormRef}
           layout="vertical"
@@ -417,10 +641,28 @@ const CollectorModal = forwardRef<ModalRef, ModalSuccess>(
               allowClear
               loading={collectorLoading}
               options={options}
-              onChange={handleCollectorChange}
+              optionFilterProp="label"
+              optionRender={(option) => (
+                <UpdateOptionLabel
+                  name={String(option.data?.label ?? option.label ?? '')}
+                  updateTag={getOptionUpdateTag(option.data)}
+                />
+              )}
+              labelRender={(props) => (
+                <UpdateOptionLabel
+                  name={
+                    selectedCollectorOption?.label ||
+                    String(props.label ?? props.value ?? '')
+                  }
+                  updateTag={selectedCollectorOption?.updateTag}
+                />
+              )}
+              onChange={(value) =>
+                handleCollectorChange(value ? String(value) : '')
+              }
             ></Select>
           </Form.Item>
-          {type === 'startCollector' &&
+          {type === 'startComponent' &&
             collector &&
             !collector.includes('telegraf') && (
               <Form.Item
@@ -460,20 +702,19 @@ const CollectorModal = forwardRef<ModalRef, ModalSuccess>(
                 showSearch
                 allowClear
                 loading={versionLoading}
-                placeholder={t('common.selectMsg')}
-                options={packageList.map((item) => ({
-                  value: item.id,
-                  label: item.version
-                }))}
-                filterOption={(input, option) =>
-                  (option?.label || '')
-                    .toLowerCase()
-                    .includes(input.toLowerCase())
+                disabled={!packageList.length}
+                placeholder={
+                  collector && !versionLoading && !packageList.length
+                    ? t('node-manager.cloudregion.node.missingCollectorPackage')
+                    : t('common.selectMsg')
                 }
+                options={packageVersionOptions}
+                optionFilterProp="label"
               />
             </Form.Item>
           )}
         </Form>
+        )}
       </OperateModal>
     );
   }

@@ -18,6 +18,15 @@ K8S_JOB_ANNOTATIONS = "prometheus_kube_job_annotations"
 K8S_CRONJOB_ANNOTATIONS = "prometheus_kube_cronjob_annotations"
 K8S_REPLICASET_ANNOTATIONS = "prometheus_kube_replicaset_annotations"
 
+K8S_POD_LABELS = "prometheus_kube_pod_labels"
+K8S_NODE_LABELS = "prometheus_kube_node_labels"
+K8S_DEPLOYMENT_LABELS = "prometheus_kube_deployment_labels"
+K8S_DAEMONSET_LABELS = "prometheus_kube_daemonset_labels"
+K8S_STATEFULSET_LABELS = "prometheus_kube_statefulset_labels"
+K8S_JOB_LABELS = "prometheus_kube_job_labels"
+K8S_CRONJOB_LABELS = "prometheus_kube_cronjob_labels"
+K8S_REPLICASET_LABELS = "prometheus_kube_replicaset_labels"
+
 REPLICAS_METRICS = {K8S_STATEFULSET_REPLICAS, K8S_REPLICASET_REPLICAS, K8S_DEPLOYMENT_REPLICAS}
 # workload 注解
 ANNOTATIONS_METRICS = [
@@ -44,10 +53,30 @@ COLLECTION_METRICS = {
         # K8S_REPLICASET_REPLICAS,
         # K8S_STATEFULSET_REPLICAS
     ],
-    "node": [K8S_NODE_INFO, K8S_NODE_ROLE, K8S_NODE_STATUS_CAPACITY],
-    "pod": [K8S_POD_INFO, K8S_POD_CONTAINER_RESOURCE_LIMITS, K8S_POD_CONTAINER_RESOURCE_REQUESTS],
+    "node": [K8S_NODE_INFO, K8S_NODE_ROLE, K8S_NODE_STATUS_CAPACITY, K8S_NODE_LABELS],
+    "pod": [K8S_POD_INFO, K8S_POD_CONTAINER_RESOURCE_LIMITS, K8S_POD_CONTAINER_RESOURCE_REQUESTS, K8S_POD_LABELS],
 }
 COLLECTION_METRICS["workload"].extend(ANNOTATIONS_METRICS)
+COLLECTION_METRICS["workload"].extend(
+    [
+        K8S_DEPLOYMENT_LABELS,
+        K8S_DAEMONSET_LABELS,
+        K8S_STATEFULSET_LABELS,
+        K8S_JOB_LABELS,
+        K8S_CRONJOB_LABELS,
+        K8S_REPLICASET_LABELS,
+    ]
+)
+
+# kube-state-metrics *_labels 上的对象身份字段。Prometheus 标签 label_* 才是 Kubernetes Label。
+LABEL_OBJECT_KEY = {
+    K8S_DEPLOYMENT_LABELS: "deployment",
+    K8S_DAEMONSET_LABELS: "daemonset",
+    K8S_STATEFULSET_LABELS: "statefulset",
+    K8S_JOB_LABELS: "job_name",
+    K8S_CRONJOB_LABELS: "cronjob",
+    K8S_REPLICASET_LABELS: "replicaset",
+}
 
 WORKLOAD_TYPE_DICT = {
     "prometheus_kube_deployment_created": "deployment",
@@ -106,15 +135,30 @@ VMWARE_COLLECT_MAP = {
     "vmware_esxi_info_gauge": "vmware_esxi",
 }
 
+HYPERV_CLUSTER = ["hyperv_host_info_gauge", "hyperv_vm_info_gauge"]
+
+HYPERV_COLLECT_MAP = {
+    "hyperv_host_info_gauge": "hyperv_host",
+    "hyperv_vm_info_gauge": "hyperv_vm",
+    "hyperv_host_info": "hyperv_host",
+    "hyperv_vm_info": "hyperv_vm",
+}
+
 # "network_interfaces_info_gauge"
-NETWORK_COLLECT = ["network_system_info_gauge", "network_interfaces_info_gauge"]
+NETWORK_COLLECT = [
+    "network_system_info_gauge",
+    "network_interfaces_info_gauge",
+    "network_info_gauge",
+    "network_sn_info_gauge",
+]
+NETWORK_SN_METRICS = frozenset({"network_sn_info_gauge", "network_sn_info"})
 NETWORK_INTERFACES_RELATIONS = "network_topo_info_gauge"
 NETWORK_TOPOLOGY_FACTS = "network_topology_facts_info_gauge"
 
 PROTOCOL_METRIC_MAP = {
     "mysql": ["mysql_info_gauge"],
     "postgresql": ["postgresql_info_gauge"],
-    "oracle": ["oracle_info_gauge"],
+    "oracle": ["oracle_info_gauge", "oracle_instance_info_gauge", "oracle_pdb_info_gauge"],
     "mssql": ["mssql_info_gauge"],
 }
 
@@ -124,6 +168,7 @@ ALIYUN_COLLECT_CLUSTER = [
     "aliyun_bucket_info_gauge",
     "aliyun_mysql_info_gauge",
     "aliyun_pgsql_info_gauge",
+    "aliyun_polardb_info_gauge",
     "aliyun_redis_info_gauge",
     "aliyun_mongodb_info_gauge",
     "aliyun_kafka_info_gauge",
@@ -132,7 +177,15 @@ ALIYUN_COLLECT_CLUSTER = [
 
 HOST_COLLECT_METRIC = {
     "host": ["host_info_gauge", "host_proc_usage_info_gauge"],
-    "physcial_server": ["physcial_server_info_gauge", "disk_info_gauge", "memory_info_gauge", "nic_info_gauge", "gpu_info_gauge"],
+    "physcial_server": [
+        "physcial_server_info_gauge",
+        "disk_info_gauge",
+        "memory_info_gauge",
+        "nic_info_gauge",
+        "gpu_info_gauge",
+        "storage_controller_info_gauge",
+        "psu_info_gauge",
+    ],
 }
 
 DB_COLLECT_METRIC_MAP = {
@@ -188,6 +241,12 @@ QCLOUD_COLLECT_CLUSTER = [
     "qcloud_cmq_topic_info_gauge",
     "qcloud_clb_info_gauge",
     "qcloud_eip_info_gauge",
+    "qcloud_tke_cluster_info_gauge",
+    "qcloud_tke_node_info_gauge",
+    "qcloud_vpn_gateway_info_gauge",
+    "qcloud_customer_gateway_info_gauge",
+    "qcloud_vpn_connection_info_gauge",
+    "qcloud_nat_gateway_info_gauge",
     "qcloud_bucket_info_gauge",
     "qcloud_filesystem_info_gauge",
     "qcloud_domain_info_gauge",

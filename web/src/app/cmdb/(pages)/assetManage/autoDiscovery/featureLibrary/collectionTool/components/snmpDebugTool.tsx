@@ -8,6 +8,7 @@ import type {
   SnmpCredential,
   CollectToolPrefillResponse,
 } from '@/app/cmdb/types/collectTool';
+import { SNMP_INTEGRITY_OPTIONS, SNMP_PRIVACY_OPTIONS } from '@/app/cmdb/constants/professCollection';
 import { useCollectTool } from '../hooks/useCollectTool';
 import ResultPanel from './resultPanel';
 import OidModal from './oidModal';
@@ -138,11 +139,8 @@ const SnmpTool: React.FC<SnmpToolProps> = ({
 
   return (
     <div className="flex h-full min-h-0 gap-4">
-      {/* Left: Form，max-height 限制高度，内容溢出时表单区滚动，按钮固定底部 */}
-      <div
-        className="w-100 shrink-0 flex flex-col"
-        style={{ height: 'calc(100vh - 276px)' }}
-      >
+      {/* Left: Form，内容溢出时表单区滚动，按钮固定底部 */}
+      <div className="flex h-full min-h-0 w-100 shrink-0 flex-col">
         <div className="flex-1 overflow-y-auto min-h-0 pr-2">
           <Form
             form={form}
@@ -273,12 +271,7 @@ const SnmpTool: React.FC<SnmpToolProps> = ({
                     { required: true, message: t('CollectTool.required') },
                   ]}
                 >
-                  <Select
-                    options={[
-                      { value: 'sha', label: 'SHA' },
-                      { value: 'md5', label: 'MD5' },
-                    ]}
-                  />
+                  <Select options={[...SNMP_INTEGRITY_OPTIONS]} />
                 </Form.Item>
 
                 <Form.Item
@@ -305,12 +298,7 @@ const SnmpTool: React.FC<SnmpToolProps> = ({
                         { required: true, message: t('CollectTool.required') },
                       ]}
                     >
-                      <Select
-                        options={[
-                          { value: 'aes', label: 'AES' },
-                          { value: 'des', label: 'DES' },
-                        ]}
-                      />
+                      <Select options={[...SNMP_PRIVACY_OPTIONS]} />
                     </Form.Item>
 
                     <Form.Item

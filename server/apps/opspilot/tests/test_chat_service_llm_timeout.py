@@ -12,8 +12,12 @@
     revert 修复后，以下测试均应失败，从而证明测试覆盖了修复点。
 """
 
+import asyncio
 import os
 import re
+import threading
+import time
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -61,14 +65,14 @@ class TestChatServiceFutureTimeout:
 
     def test_future_result_has_timeout(self, chat_service_src):
         """
-        future.result() 必须携带 timeout 参数。
+        整轮 agent 执行必须有超时预算（worker_done.wait(timeout=...)）。
 
-        revert 修复（还原为 `future.result()`）后，此测试应失败。
+        revert 修复（去掉 timeout）后，此测试应失败。
         """
-        match = re.search(r"future\.result\s*\(([^)]*)\)", chat_service_src)
-        assert match, "chat_service.py 中未找到 future.result() 调用"
+        match = re.search(r"worker_done\.wait\s*\(([^)]*)\)", chat_service_src)
+        assert match, "chat_service.py 中未找到 worker_done.wait() 调用"
         args = match.group(1).strip()
-        assert "timeout" in args, f"future.result() 缺少 timeout 参数，当前参数为：({args})。" "没有 timeout 参数时，LLM 卡死会导致 worker 线程永久阻塞（Issue #3718）。"
+        assert "timeout" in args, f"worker_done.wait() 缺少 timeout 参数，当前参数为：({args})。" "没有 timeout 参数时，LLM 卡死会导致调用方永久阻塞（Issue #3718）。"
 
     def test_llm_invoke_timeout_env_var_referenced(self, chat_service_src):
         """
@@ -88,21 +92,83 @@ class TestChatServiceFutureTimeout:
             "chat_service.py 未专门处理 concurrent.futures.TimeoutError。" "未处理的 TimeoutError 会向上传播为 500 错误，缺少明确提示。"
         )
 
-    def test_timeout_error_handler_returns_error_type_field(self, chat_service_src):
-        """
-        TimeoutError 处理块应返回 error_type='TimeoutError'，便于前端区分超时与其他错误。
-        """
-        # Find the TimeoutError handler block
-        idx = chat_service_src.find("except concurrent.futures.TimeoutError")
-        assert idx != -1, "未找到 TimeoutError 处理块"
-        # Check the next 500 chars for the error_type field
-        handler_snippet = chat_service_src[idx : idx + 600]
-        assert '"TimeoutError"' in handler_snippet or "'TimeoutError'" in handler_snippet, "TimeoutError 处理块应设置 error_type='TimeoutError'"
-        assert "False" in handler_snippet, "TimeoutError 处理块应设置 success=False"
-
     def test_os_is_imported(self, chat_service_src):
         """os 模块必须被 import，用于 os.getenv('LLM_INVOKE_TIMEOUT', ...)"""
         assert "import os" in chat_service_src, "chat_service.py 缺少 import os，无法调用 os.getenv()"
+
+    def test_timeout_returns_without_waiting_for_running_worker(self, mocker, monkeypatch):
+        """整轮预算耗尽后应立即返回，不能等待仍在运行的 agent 线程。"""
+        from apps.opspilot.services.chat_service import ChatService
+
+        class BlockingGraph:
+            async def execute(self, _request):
+                # 略长于 AGENT_EXECUTE_TIMEOUT=1，确保触发超时；
+                # 不宜过长，避免后台 daemon 线程拖慢测试进程收尾。
+                time.sleep(1.2)
+                return SimpleNamespace(
+                    message="late response",
+                    total_tokens=0,
+                    prompt_tokens=0,
+                    completion_tokens=0,
+                    browser_steps=[],
+                )
+
+        mocker.patch(
+            "apps.opspilot.services.chat_service.LLMModel.objects.get",
+            return_value=MagicMock(id=1),
+        )
+        mocker.patch(
+            "apps.opspilot.services.chat_service.ChatService.format_chat_server_kwargs",
+            return_value=({}, {}, {}),
+        )
+        mocker.patch(
+            "apps.opspilot.services.chat_service.create_agent_instance",
+            return_value=(BlockingGraph(), MagicMock()),
+        )
+        mocker.patch(
+            "apps.opspilot.services.chat_service._is_eventlet_environment",
+            return_value=False,
+        )
+        monkeypatch.setenv("AGENT_EXECUTE_TIMEOUT", "1")
+
+        started_at = time.perf_counter()
+        result, _, _ = ChatService.invoke_chat({"llm_model": 1, "skill_type": "test"})
+        elapsed = time.perf_counter() - started_at
+
+        assert result["success"] is False
+        assert result["error_type"] == "TimeoutError"
+        assert elapsed < 1.5, f"超时返回仍等待了后台线程: {elapsed:.3f}s"
+
+    def test_workflow_deadline_cancels_pending_graph_step(self, mocker, monkeypatch):
+        from apps.opspilot.services.chat_service import ChatService
+
+        cancelled = threading.Event()
+
+        class WaitingGraph:
+            async def execute(self, _request):
+                try:
+                    await asyncio.sleep(10)
+                finally:
+                    cancelled.set()
+
+        mocker.patch.object(ChatService, "format_chat_server_kwargs", return_value=({}, {}, {}))
+        mocker.patch("apps.opspilot.services.chat_service.LLMModel.objects.get", return_value=MagicMock(id=1))
+        mocker.patch("apps.opspilot.services.chat_service.create_agent_instance", return_value=(WaitingGraph(), MagicMock()))
+        mocker.patch("apps.opspilot.services.chat_service._is_eventlet_environment", return_value=False)
+        monkeypatch.setenv("LLM_INVOKE_TIMEOUT", "30")
+
+        result, _, _ = ChatService.invoke_chat({"llm_model": 1, "skill_type": "test"}, execution_timeout_seconds=1)
+
+        assert result["success"] is False
+        assert result["error_type"] == "TimeoutError"
+        assert result["error"] == "agent execute timeout after 1s"
+        assert cancelled.wait(2)
+
+    def test_timeout_path_cleans_db_connections_in_worker(self, chat_service_src):
+        """worker finally 必须 close_old_connections；超时使用 daemon 线程避免阻塞退出。"""
+        assert "close_old_connections" in chat_service_src
+        assert "timed_out_holder" in chat_service_src
+        assert "daemon=True" in chat_service_src
 
 
 class TestLLMClientFactoryTimeout:

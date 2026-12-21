@@ -4,6 +4,7 @@ import type {
   LayoutChangeItem,
   DashboardWidgetLayoutItem,
 } from '../types/dashBoard';
+import { scaleDashboardGridHeight } from './dashboardGridRows';
 
 export interface DashboardGroupSection {
   group: DashboardGroupLayoutItem;
@@ -28,7 +29,7 @@ export interface DashboardTopLevelBlock {
   top: number;
 }
 
-const DASHBOARD_EMPTY_GROUP_DROP_ROWS = 4;
+const DASHBOARD_EMPTY_GROUP_DROP_ROWS = scaleDashboardGridHeight(4);
 
 export const isDashboardGroupItem = (
   item: DashboardLayoutItem,
@@ -45,18 +46,21 @@ export const buildDashboardSections = (items: DashboardLayoutItem[]): DashboardS
   const ordered = sortDashboardLayoutItems(items);
   const sections: DashboardSections = { ungrouped: [], groups: [] };
   const groupMap = new Map<string, DashboardGroupSection>();
-  let currentGroup: DashboardGroupSection | null = null;
+
+  // Register groups first so membership is keyed by groupId, not y-order.
+  // Dragged-in widgets may still carry an absolute y above the group header;
+  // they must not be ejected during normalize/rebuild.
+  ordered.forEach((item) => {
+    if (!isDashboardGroupItem(item)) {
+      return;
+    }
+    const section: DashboardGroupSection = { group: item, widgets: [] };
+    sections.groups.push(section);
+    groupMap.set(item.i, section);
+  });
 
   ordered.forEach((item) => {
     if (isDashboardGroupItem(item)) {
-      currentGroup = { group: item, widgets: [] };
-      sections.groups.push(currentGroup);
-      groupMap.set(item.i, currentGroup);
-      return;
-    }
-
-    if (item.groupId === null) {
-      sections.ungrouped.push(item);
       return;
     }
 
@@ -646,4 +650,112 @@ export const reorderDashboardGroupBlock = (
   });
 
   return rebuilt;
+};
+
+/**
+ * 画布把落在标题行里的组件画到标题下面，分组比组件底边更高。
+ * 手动拖进分组后，组件纵坐标已经在标题下沿，两种高度相同。
+ * AI 保留进组前的纵坐标时，只按组件底边排会让下一组表头压进卡片。
+ * 这里取两者中更高的那个。收起后再拖动留下的表头叠放也按这个高度撑开。
+ */
+const paintedGroupBottom = (
+  group: { y: number; h: number },
+  widgets: { y: number; h: number }[],
+) => {
+  const contentTop = group.y + group.h;
+  const relative = widgets.map((widget) => ({
+    y: Math.max(widget.y - contentTop, 0),
+    h: widget.h,
+  }));
+  const minRelativeY = relative.reduce(
+    (min, widget) => Math.min(min, widget.y),
+    Number.POSITIVE_INFINITY,
+  );
+  const placed = Number.isFinite(minRelativeY) && minRelativeY > 0
+    ? relative.map((widget) => ({ ...widget, y: widget.y - minRelativeY }))
+    : relative;
+  const childrenHeight = placed.reduce(
+    (max, widget) => Math.max(max, widget.y + widget.h),
+    0,
+  );
+  return contentTop + childrenHeight;
+};
+
+export const separateOverlappingDashboardBlocks = (
+  items: DashboardLayoutItem[],
+): DashboardLayoutItem[] => {
+  const normalized = normalizeDashboardLayoutGroupIds(items);
+  const sections = buildDashboardSections(normalized);
+
+  interface BlockAnchor {
+    y: number;
+    x: number;
+    id: string;
+    height: number;
+    memberIds: string[];
+  }
+
+  const anchors: BlockAnchor[] = sections.groups.map((section) => {
+    const top = section.group.y;
+    const flatBottom = Math.max(
+      section.group.y + section.group.h,
+      ...section.widgets.map((widget) => widget.y + widget.h),
+    );
+    const bottom = Math.max(flatBottom, paintedGroupBottom(section.group, section.widgets));
+
+    return {
+      y: top,
+      x: section.group.x,
+      id: section.group.i,
+      height: Math.max(bottom - top, section.group.h),
+      memberIds: [section.group.i, ...section.widgets.map((widget) => widget.i)],
+    };
+  });
+
+  const rows = new Map<number, DashboardWidgetLayoutItem[]>();
+  sections.ungrouped.forEach((widget) => {
+    const row = rows.get(widget.y) ?? [];
+    row.push(widget);
+    rows.set(widget.y, row);
+  });
+  rows.forEach((widgets, y) => {
+    anchors.push({
+      y,
+      x: Math.min(...widgets.map((widget) => widget.x)),
+      id: widgets[0]?.i ?? `row:${y}`,
+      height: Math.max(...widgets.map((widget) => widget.y + widget.h)) - y,
+      memberIds: widgets.map((widget) => widget.i),
+    });
+  });
+
+  anchors.sort(
+    (left, right) => left.y - right.y || left.x - right.x || left.id.localeCompare(right.id),
+  );
+
+  const deltaById = new Map<string, number>();
+  let cursor = 0;
+  let changed = false;
+
+  anchors.forEach((anchor) => {
+    const delta = anchor.y < cursor ? cursor - anchor.y : 0;
+    if (delta !== 0) {
+      changed = true;
+    }
+    anchor.memberIds.forEach((id) => {
+      deltaById.set(id, delta);
+    });
+    cursor = Math.max(cursor, anchor.y + delta + anchor.height);
+  });
+
+  if (!changed) {
+    return items;
+  }
+
+  return normalized.map((item) => {
+    const delta = deltaById.get(item.i) ?? 0;
+    if (delta === 0) {
+      return item;
+    }
+    return { ...item, y: item.y + delta };
+  });
 };

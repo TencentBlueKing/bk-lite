@@ -1,0 +1,141 @@
+{
+  "collector": "Telegraf",
+  "collect_type": "snmp_h3c",
+  "plugin": "Wireless H3C SNMP",
+  "plugin_desc": "SNMP monitoring template for H3C wireless device. It reports uptime, CPU utilization, memory utilization, and wireless clients/radio (enterprise PEN 25506).",
+  "support_collect_detect": true,
+  "status_query": "any({instance_type='wireless', collect_type='snmp_h3c'}) by (instance_id)",
+  "instance_fact_bindings": [{"fact":"asset.ip","value_type":"ip","resolver":"input","options":{"field":"ip"}}],
+  "instance_summary_columns": [{"fact":"asset.ip","title":"monitor.views.assetIp","order":10}],
+  "name": "Wireless",
+  "icon": "mm-wireless_无线设备",
+  "type": "Network Device",
+  "description": "",
+  "default_metric": "any({instance_type='wireless'}) by (instance_id)",
+  "instance_id_keys": [
+    "instance_id"
+  ],
+  "supplementary_indicators": [
+    "snmp_uptime",
+    "device_cpu_usage",
+    "device_memory_usage",
+    "wlan_ap_connect_count",
+    "wlan_station_connect_count"
+  ],
+  "metrics": [
+    {
+      "metric_group": "Base",
+      "name": "snmp_uptime",
+      "query": "sum(snmp_uptime{instance_type='wireless', collect_type='snmp_h3c', __$labels__}/100) by (instance_id)",
+      "display_name": "System Uptime",
+      "data_type": "Number",
+      "unit": "s",
+      "dimensions": [],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "This metric indicates the uptime of the wireless controller since the last restart, derived from sysUpTime. Monitoring uptime helps administrators understand device stability and identify unexpected reboots."
+    },
+    {
+      "metric_group": "CPU",
+      "name": "device_cpu_usage",
+      "query": "device_cpu_usage{instance_type='wireless', collect_type='snmp_h3c', __$labels__}",
+      "display_name": "CPU Utilization",
+      "data_type": "Number",
+      "unit": "percent",
+      "dimensions": [
+        {
+          "name": "index",
+          "description": "SNMP table row index"
+        }
+      ],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "This metric reports the CPU utilization of the H3C wireless AC control plane (HH3C-ENTITY-EXT-MIB hh3cEntityExtCpuUsage), as a 0-100 percentage per physical entity. Most entities return 0 and the CPU-bearing board carries the real value. Sustained high CPU usage can indicate heavy AP or station management load."
+    },
+    {
+      "metric_group": "Memory",
+      "name": "device_memory_usage",
+      "query": "device_memory_usage{instance_type='wireless', collect_type='snmp_h3c', __$labels__}",
+      "display_name": "Memory Utilization",
+      "data_type": "Number",
+      "unit": "percent",
+      "dimensions": [
+        {
+          "name": "index",
+          "description": "SNMP table row index"
+        }
+      ],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "This metric reports memory utilization of the H3C wireless AC (HH3C-ENTITY-EXT-MIB hh3cEntityExtMemUsage, a direct percent value) per physical entity. High memory pressure can affect AP join handling and station roaming."
+    },
+    {
+      "metric_group": "Wireless",
+      "name": "wlan_ap_connect_count",
+      "query": "wlan_ap_connect_count{instance_type='wireless', collect_type='snmp_h3c', __$labels__}",
+      "display_name": "Connected AP Count",
+      "data_type": "Number",
+      "unit": "counts",
+      "dimensions": [],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "Current number of APs connected to this H3C wireless AC (HH3C-DOT11-ACMT-MIB hh3cDot11APConnectCount). A sudden drop means APs went offline from the controller."
+    },
+    {
+      "metric_group": "Wireless",
+      "name": "wlan_station_connect_count",
+      "query": "wlan_station_connect_count{instance_type='wireless', collect_type='snmp_h3c', __$labels__}",
+      "display_name": "Connected STA Count",
+      "data_type": "Number",
+      "unit": "counts",
+      "dimensions": [],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "Current number of stations connected through this H3C wireless AC (HH3C-DOT11-ACMT-MIB hh3cDot11StationConnectCount). Sudden drops can indicate RF, authentication, or controller faults."
+    },
+    {
+      "metric_group": "Wireless",
+      "name": "wlan_max_ap_num_permitted",
+      "query": "wlan_max_ap_num_permitted{instance_type='wireless', collect_type='snmp_h3c', __$labels__}",
+      "display_name": "Max AP Number Permitted",
+      "data_type": "Number",
+      "unit": "counts",
+      "dimensions": [],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "Maximum AP number permitted on this H3C wireless AC (HH3C-DOT11-ACMT-MIB hh3cDot11MaxAPNumPermitted). This scalar is optional and may be absent on some software versions. Connected AP count approaching this value means the controller is near license or scale capacity."
+    },
+    {
+      "metric_group": "Wireless",
+      "name": "wlan_master_ap_count",
+      "query": "wlan_master_ap_count{instance_type='wireless', collect_type='snmp_h3c', __$labels__}",
+      "display_name": "Master AP Count",
+      "data_type": "Number",
+      "unit": "counts",
+      "dimensions": [],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "Number of master APs reported by this H3C wireless AC (HH3C-DOT11-ACMT-MIB hh3cDot11MasterAPCount). Use it with connected AP count to understand fit-AP role mix on the controller."
+    },
+    {
+      "metric_group": "Wireless",
+      "name": "wlan_total_ap_connected",
+      "query": "wlan_total_ap_connected{instance_type='wireless', collect_type='snmp_h3c', __$labels__}",
+      "display_name": "Total APs Connected",
+      "data_type": "Number",
+      "unit": "counts",
+      "dimensions": [],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "Total AP connected count reported by this H3C wireless AC (HH3C-DOT11-ACMT-MIB hh3cDot11TotalAPconnected). Compare with the current connected AP count to spot inventory or join-state drift."
+    }
+  ]
+}

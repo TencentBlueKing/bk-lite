@@ -2,9 +2,22 @@ from types import SimpleNamespace
 
 from rest_framework import serializers
 
-from apps.core.utils.serializers import AuthSerializer
-from apps.mlops.models.timeseries_predict import *
 from apps.core.logger import mlops_logger as logger
+from apps.core.utils.serializers import AuthSerializer
+from apps.mlops.models.timeseries_predict import (
+    TimeSeriesPredictDataset,
+    TimeSeriesPredictDatasetRelease,
+    TimeSeriesPredictServing,
+    TimeSeriesPredictTrainData,
+    TimeSeriesPredictTrainJob,
+)
+from apps.mlops.serializers.train_data_inline import (
+    BoundedInlineTrainDataListSerializer,
+    InlineTrainDataLimitExceeded,
+    consume_inline_records,
+    inline_csv_read_options,
+    open_inline_train_data,
+)
 from apps.mlops.utils.group_scope import (
     assert_dataset_version_scope,
     assert_parent_team_matches,
@@ -12,6 +25,8 @@ from apps.mlops.utils.group_scope import (
     get_current_team,
     validate_requested_teams,
 )
+from apps.mlops.utils.i18n import serializer_message
+from apps.mlops.utils.serving_port import ServingPortValidationMixin
 
 
 class TimeSeriesPredictDatasetSerializer(AuthSerializer):
@@ -45,7 +60,8 @@ class TimeSeriesPredictTrainJobSerializer(AuthSerializer):
             "config_url": {
                 "write_only": True,  # 前端不需要看到 MinIO 路径
                 "required": False,
-            }
+            },
+            "is_builtin": {"read_only": True},
         }
 
     def validate(self, attrs):
@@ -54,7 +70,7 @@ class TimeSeriesPredictTrainJobSerializer(AuthSerializer):
         """
         # 只在创建时验证（更新时不强制要求）
         if not self.instance and not attrs.get("dataset_version"):
-            raise serializers.ValidationError({"dataset_version": "创建训练任务时必须指定数据集版本"})
+            raise serializers.ValidationError({"dataset_version": serializer_message(self, "error.training_task_dataset_version_required")})
 
         attrs = super().validate(attrs)
         request = self.context["request"]
@@ -75,6 +91,7 @@ class TimeSeriesPredictTrainDataSerializer(AuthSerializer):
     class Meta:
         model = TimeSeriesPredictTrainData
         fields = "__all__"
+        list_serializer_class = BoundedInlineTrainDataListSerializer
 
     def __init__(self, *args, **kwargs):
         """
@@ -100,18 +117,20 @@ class TimeSeriesPredictTrainDataSerializer(AuthSerializer):
             required_columns = ["timestamp", "value"]
             missing = set(required_columns) - set(df.columns)
             if missing:
-                raise serializers.ValidationError(f"缺少必需列: {', '.join(missing)}")
+                raise serializers.ValidationError(
+                    serializer_message(self, "error.training_data_required_columns_missing", columns=", ".join(missing))
+                )
 
             # 检查数据类型
             if df["value"].isnull().any():
-                raise serializers.ValidationError("'value'列包含空值")
+                raise serializers.ValidationError(serializer_message(self, "error.training_data_column_contains_null", column="value"))
 
             # 重置文件指针到开头，以便后续保存时能读取完整内容
             value.seek(0)
 
             return value
         except pd.errors.ParserError as e:
-            raise serializers.ValidationError(f"无效的CSV格式: {str(e)}")
+            raise serializers.ValidationError(serializer_message(self, "error.training_data_csv_invalid", detail=str(e)))
 
     def validate_dataset(self, value):
         request = self.context["request"]
@@ -123,8 +142,9 @@ class TimeSeriesPredictTrainDataSerializer(AuthSerializer):
         自定义返回数据，根据 include_train_data 参数动态控制 train_data 字段
         当 include_train_data=true 时，后端直接读取 CSV 并解析为结构化数据返回
         """
-        from apps.core.logger import mlops_logger as logger
         import pandas as pd
+
+        from apps.core.logger import mlops_logger as logger
 
         representation = super().to_representation(instance)
 
@@ -132,7 +152,18 @@ class TimeSeriesPredictTrainDataSerializer(AuthSerializer):
         if self.include_train_data and instance.train_data:
             try:
                 # 读取 CSV 文件
-                df = pd.read_csv(instance.train_data.open("rb"))
+                train_data_stream = open_inline_train_data(instance.train_data, self)
+                csv_options, csv_cells = inline_csv_read_options(self, train_data_stream)
+                df = pd.read_csv(
+                    train_data_stream,
+                    **csv_options,
+                )
+                consume_inline_records(
+                    self,
+                    len(df),
+                    csv_columns=len(df.columns),
+                    csv_cells=csv_cells,
+                )
 
                 # 🔥 处理 timestamp 字段：转换为 Unix 时间戳（秒）
                 if "timestamp" in df.columns:
@@ -153,13 +184,15 @@ class TimeSeriesPredictTrainDataSerializer(AuthSerializer):
                 representation["train_data"] = data_list
                 logger.info(f"Successfully loaded train_data for instance {instance.id}: {len(data_list)} rows")
 
+            except InlineTrainDataLimitExceeded:
+                raise
             except Exception as e:
                 logger.error(
                     f"Failed to read train_data for instance {instance.id}: {e}",
                     exc_info=True,
                 )
                 representation["train_data"] = []
-                representation["error"] = f"读取训练数据失败: {str(e)}"
+                representation["error"] = serializer_message(self, "error.training_data_read_failed", detail=str(e))
         elif not self.include_train_data:
             representation.pop("train_data", None)
 
@@ -173,7 +206,7 @@ class TimeSeriesPredictTrainDataSerializer(AuthSerializer):
         return representation
 
 
-class TimeSeriesPredictServingSerializer(AuthSerializer):
+class TimeSeriesPredictServingSerializer(ServingPortValidationMixin, AuthSerializer):
     """时间序列预测服务序列化器"""
 
     permission_key = "serving.timeseries_predict_serving"
@@ -183,6 +216,11 @@ class TimeSeriesPredictServingSerializer(AuthSerializer):
     class Meta:
         model = TimeSeriesPredictServing
         fields = "__all__"
+        extra_kwargs = {
+            # 运行时状态和内部 generation 只能由持有运行时锁的服务端流程写入。
+            "container_info": {"read_only": True},
+            "is_builtin": {"read_only": True},
+        }
 
     def validate_train_job(self, value):
         request = self.context["request"]
@@ -191,12 +229,14 @@ class TimeSeriesPredictServingSerializer(AuthSerializer):
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
+        if getattr(self.instance, "is_builtin", False):
+            return attrs
 
         train_job = attrs.get("train_job", getattr(self.instance, "train_job", None))
         team = attrs.get("team", getattr(self.instance, "team", None))
         if train_job is not None and team is not None:
             field_name = "train_job" if "train_job" in attrs or "team" not in attrs else "team"
-            assert_parent_team_matches(SimpleNamespace(team=team), train_job, field_name)
+            assert_parent_team_matches(SimpleNamespace(team=team), train_job, field_name, request=self.context.get("request"))
 
         return attrs
 
@@ -246,7 +286,9 @@ class TimeSeriesPredictDatasetReleaseSerializer(AuthSerializer):
             allow_failed_retry = bool(train_file_id and val_file_id and test_file_id) and existing and existing.status == "failed"
 
             if existing and not allow_failed_retry:
-                raise serializers.ValidationError({"version": f"数据集 {dataset.name} 的版本 {version} 已存在"})
+                raise serializers.ValidationError(
+                    {"version": serializer_message(self, "error.dataset_release_version_exists", dataset_name=dataset.name, version=version)}
+                )
 
         return attrs
 
@@ -295,7 +337,9 @@ class TimeSeriesPredictDatasetReleaseSerializer(AuthSerializer):
                     release.save(update_fields=["status", "file_size", "metadata"])
                 else:
                     logger.info(f"数据集版本已存在 - Dataset: {dataset.id}, Version: {version}, Status: {existing.status}")
-                    raise serializers.ValidationError(f"数据集 {dataset.name} 的版本 {version} 已存在或正在处理中")
+                    raise serializers.ValidationError(
+                        serializer_message(self, "error.dataset_release_version_unavailable", dataset_name=dataset.name, version=version)
+                    )
             else:
                 # 创建 pending 状态的发布记录
                 validated_data["status"] = "pending"
@@ -322,7 +366,7 @@ class TimeSeriesPredictDatasetReleaseSerializer(AuthSerializer):
                 )
                 release.status = "failed"
                 release.save(update_fields=["status"])
-                raise serializers.ValidationError("投递异步任务失败")
+                raise serializers.ValidationError(serializer_message(self, "error.dataset_release_task_enqueue_failed"))
 
             logger.info(f"创建数据集发布任务 - Release ID: {release.id}, Dataset: {dataset.id}, Version: {version}")
 
@@ -330,9 +374,9 @@ class TimeSeriesPredictDatasetReleaseSerializer(AuthSerializer):
 
         except TimeSeriesPredictTrainData.DoesNotExist as e:
             logger.error(f"训练数据文件不存在 - {str(e)}")
-            raise serializers.ValidationError(f"训练数据文件不存在或不属于该数据集")
+            raise serializers.ValidationError(serializer_message(self, "error.dataset_release_training_data_not_found"))
         except serializers.ValidationError:
             raise
         except Exception as e:
             logger.error(f"创建数据集发布任务失败 - {str(e)}", exc_info=True)
-            raise serializers.ValidationError("创建发布任务失败")
+            raise serializers.ValidationError(serializer_message(self, "error.dataset_release_create_failed"))

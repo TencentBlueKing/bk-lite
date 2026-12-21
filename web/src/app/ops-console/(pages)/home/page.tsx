@@ -7,23 +7,28 @@ import Icon from '@/components/icon';
 import useApiClient from '@/utils/request';
 import { useTranslation } from '@/utils/i18n';
 import { useClientData } from '@/context/client';
-import { useTheme } from '@/context/theme';
+import { useThemeMode } from '@/theme';
 import { useLocale } from '@/context/locale';
 import { ClientData, AppConfigItem } from '@/types/index';
 import OperateModal from '@/components/operate-modal'
 import { useUserInfoContext } from '@/context/userInfo';
 import { usePortalBranding } from '@/hooks/usePortalBranding';
+import { resolveAppDescription, resolveAppDisplayName, resolveAppTag } from '@/utils/appDisplayName';
 import styles from './index.module.scss';
+import { useSearchParams } from 'next/navigation';
+import OpsHomepageDashboard from '@/app/ops-analysis/components/opsHomepageDashboard';
+import HomepageFallbackNotice from '@/app/ops-analysis/components/homepageFallbackNotice';
+import { hrefAfterOrgInit } from '@/app/ops-analysis/utils/homepageLanding';
 
 const ControlPage = () => {
   const { t } = useTranslation();
-  const { post } = useApiClient();
+  const { get, post } = useApiClient();
   const { clientData, appConfigList, loading, appConfigLoading, refreshAppConfig } = useClientData();
   const { loading: userLoading, isFirstLogin } = useUserInfoContext();
   const [isPopoverVisible, setIsPopoverVisible] = useState<boolean>(false);
   const [confirmLoading, setConfirmLoading] = useState<boolean>(false);
   const [form] = Form.useForm();
-  const { themeName } = useTheme();
+  const { mode } = useThemeMode();
   const { locale } = useLocale();
   const { portalName } = usePortalBranding();
   const [overlayBgClass, setOverlayBgClass] = useState<string>('bg-[url(/app/console_bg.jpg)]');
@@ -41,7 +46,7 @@ const ControlPage = () => {
 
   const isDemoEnv = process.env.NEXT_PUBLIC_IS_DEMO_ENV === 'true';
   const zhlocale = locale === 'zh-CN';
-  const consoleTitle = zhlocale ? `欢迎使用${portalName}控制台` : `Welcome to ${portalName} Console`;
+  const consoleTitle = t('opsConsole.console', undefined, { portalName });
   const consoleDescription = t('opsConsole.description').replace(/BlueKing Lite/g, portalName);
 
   const displayApps = (appConfigList.length > 0 ? appConfigList : clientData).filter(item => item.name !== 'ops-console');
@@ -80,8 +85,8 @@ const ControlPage = () => {
   }, []);
 
   useEffect(() => {
-    setOverlayBgClass(themeName === 'dark' ? 'bg-[url(/app/console_bg_dark.jpg)]' : 'bg-[url(/app/console_bg.jpg)]');
-  }, [themeName]);
+    setOverlayBgClass(mode === 'dark' ? 'bg-[url(/app/console_bg_dark.jpg)]' : 'bg-[url(/app/console_bg.jpg)]');
+  }, [mode]);
 
   const getRandomColor = () => {
     return colorOptions[Math.floor(Math.random() * colorOptions.length)];
@@ -126,6 +131,16 @@ const ControlPage = () => {
         group_name: values.group_name,
       });
       message.success(t('common.saveSuccess'));
+      try {
+        const landing = await get('/operation_analysis/api/homepage/landing/');
+        const nextHref = hrefAfterOrgInit(landing);
+        if (nextHref) {
+          window.location.href = nextHref;
+          return;
+        }
+      } catch {
+        // 组织已经创建成功。落地解析失败时仍刷新工作台。
+      }
       window.location.reload();
     } catch {
       message.error(t('common.saveFailed'));
@@ -328,13 +343,13 @@ const ControlPage = () => {
                 <div className="flex flex-col items-start mb-2">
                   <div className="flex items-center mb-2">
                     <Icon type={cardData.icon || cardData.name} className="text-6xl mb-2 mr-2" />
-                    <h2 className="text-xl font-bold mb-2">{cardData.display_name}</h2>
+                    <h2 className="text-xl font-bold mb-2">{resolveAppDisplayName(cardData, t)}</h2>
                   </div>
                   <div className="flex items-center flex-wrap">
                     {
                       cardData.tags?.map((tag: string) => (
                         <Tag key={tag} color={getRandomColor()} className="mb-1 mr-1 font-mini">
-                          {tag}
+                          {resolveAppTag(tag, t)}
                         </Tag>
                       ))
                     }
@@ -344,7 +359,7 @@ const ControlPage = () => {
                   className="text-[var(--color-text-3)] overflow-hidden text-ellipsis line-clamp-2 text-sm leading-5"
                   style={{ height: "2.5rem" }}
                 >
-                  {cardData.description}
+                  {resolveAppDescription(cardData, t)}
                 </p>
               </div>
             ))
@@ -418,7 +433,7 @@ const ControlPage = () => {
                   >
                     <HolderOutlined className="text-[var(--color-primary)] cursor-grab" />
                     <Icon type={app.icon || app.name} className="text-lg text-[var(--color-primary)]" />
-                    <span className="text-[var(--color-primary)]">{app.display_name}</span>
+                    <span className="text-[var(--color-primary)]">{resolveAppDisplayName(app, t)}</span>
                     {app.name !== "ops-console" && <CloseOutlined
                       className="text-[var(--color-primary)] hover:text-gray-400 cursor-pointer text-xs"
                       onClick={(e) => {
@@ -441,7 +456,7 @@ const ControlPage = () => {
                   className="flex items-center gap-2 px-3 py-1.5 rounded-md border border-[var(--color-border-1)] bg-[var(--color-bg-1)] hover:border-[var(--color-primary)] transition-colors"
                 >
                   <Icon type={app.icon || app.name} className="text-lg text-[var(--color-primary)]" />
-                  <span className="text-[var(--color-text-1)]">{app.display_name}</span>
+                  <span className="text-[var(--color-text-1)]">{resolveAppDisplayName(app, t)}</span>
                   <PlusOutlined
                     className="text-[var(--color-text-3)] hover:text-[var(--color-primary)] cursor-pointer"
                     onClick={() => handleAddApp(app)}
@@ -456,4 +471,18 @@ const ControlPage = () => {
   );
 };
 
-export default ControlPage;
+const OpsConsoleHomePage = () => {
+  const searchParams = useSearchParams();
+  const dashboardId = searchParams.get('dashboard_id')?.trim();
+  if (dashboardId) {
+    return <OpsHomepageDashboard dashboardId={dashboardId} />;
+  }
+  return (
+    <>
+      <HomepageFallbackNotice />
+      <ControlPage />
+    </>
+  );
+};
+
+export default OpsConsoleHomePage;

@@ -81,6 +81,18 @@ class TestMonitorPolicyValidators:
 
         assert "必须是标量" in str(exc.value)
 
+    def test_validate_query_condition_rejects_object_filter(self):
+        with pytest.raises(serializers.ValidationError) as exc:
+            self._s().validate_query_condition(
+                {
+                    "type": "metric",
+                    "metric_id": 1,
+                    "filter": {"name": "service", "method": "=", "value": "checkout"},
+                }
+            )
+
+        assert "必须是数组" in str(exc.value)
+
     def test_validate_source_requires_type_and_values(self):
         with pytest.raises(serializers.ValidationError):
             self._s().validate_source({"type": "instance"})
@@ -103,6 +115,16 @@ class TestMonitorPolicyValidators:
         # group_by 首位不是主键 → 自动纠正到首位
         out = s.validate_group_by(["device", "instance_id"])
         assert out[0] == "instance_id"
+
+    def test_validate_group_by_appends_missing_derivative_identity_keys(self):
+        obj = MonitorObject.objects.create(
+            name="Docker Container",
+            level="derivative",
+            instance_id_keys=["instance_id", "container_name"],
+        )
+        s = self._s(initial={"monitor_object": obj.id})
+        out = s.validate_group_by(["instance_id"])
+        assert out == ["instance_id", "container_name"]
 
     def test_validate_group_by_no_object_passthrough(self):
         s = self._s(initial={})
@@ -172,3 +194,21 @@ class TestMetricSerializer:
         )
         data = MetricSerializer(metric).data
         assert data["instance_id_keys"] == ["instance_id"]
+
+    def test_rejects_metric_group_from_another_object(self):
+        obj_a = MonitorObject.objects.create(name="MSObjA", level="base", instance_id_keys=["instance_id"])
+        obj_b = MonitorObject.objects.create(name="MSObjB", level="base", instance_id_keys=["instance_id"])
+        plugin_a = MonitorPlugin.objects.create(name="MSPluginA")
+        plugin_b = MonitorPlugin.objects.create(name="MSPluginB")
+        group_b = MetricGroup.objects.create(monitor_object=obj_b, monitor_plugin=plugin_b, name="g")
+        serializer = MetricSerializer(
+            data={
+                "monitor_object": obj_a.id,
+                "monitor_plugin": plugin_a.id,
+                "metric_group": group_b.id,
+                "name": "m",
+                "instance_id_keys": [],
+            }
+        )
+        assert not serializer.is_valid()
+        assert "metric_group" in serializer.errors

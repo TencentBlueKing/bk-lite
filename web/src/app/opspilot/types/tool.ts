@@ -5,6 +5,9 @@ export interface ToolVariable {
   description?: string;
   type?: string;
   isRequired?: boolean;
+  credential_source?: string;
+  credential_id?: string;
+  credential_name?: string;
 }
 
 /** MCP 工具定义 */
@@ -22,6 +25,9 @@ export interface ToolParams {
   enable_auth: boolean;
   auth_token: string;
   transport?: string;
+  credential_source?: string;
+  credential_id?: string;
+  credential_name?: string;
 }
 
 /** 工具创建/更新请求参数 */
@@ -29,6 +35,8 @@ export interface ToolPayload {
   name: string;
   description?: string;
   tags?: string[];
+  system_tags?: string[];
+  user_tags?: string[];
   team?: string[];
   url?: string;
   icon?: string;
@@ -48,6 +56,8 @@ export interface Tool {
   icon: string;
   team: string[];
   tags: string[];
+  system_tags?: string[];
+  user_tags?: string[];
   tagList: string[];
   is_build_in: boolean;
   params: ToolParams;
@@ -55,6 +65,8 @@ export interface Tool {
   permissions?: string[];
   enable_auth?: boolean;
   auth_token?: string;
+  created_at?: string;
+  updated_at?: string;
 }
 
 export interface FormValues {
@@ -64,12 +76,19 @@ export interface FormValues {
 }
 
 export interface SelectTool {
-  id: number;
+  id?: number;
   name: string;
   rawName?: string;
-  icon: string;
+  icon?: string;
   description?: string;
+  systemTags?: string[];
+  userTags?: string[];
   kwargs?: ToolVariable[];
+  credential_source?: string;
+  credential_id?: string;
+  credential_name?: string;
+  /** false 表示外部 MCP；缺省或 true 表示内置工具 */
+  isBuildIn?: boolean;
 }
 
 export interface TagOption {

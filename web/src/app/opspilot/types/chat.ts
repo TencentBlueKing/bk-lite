@@ -9,12 +9,35 @@ import {
   CustomChatMessage,
   SkillViewItem,
 } from '@/app/opspilot/types/global';
+import type { LlmContextUsage } from '@/app/opspilot/components/custom-chat-sse/llmContextUsage';
 
 export type { BrowserStepAction, BrowserStepProgressData };
 export type { BrowserTaskReceivedData };
 export type BrowserStepProgressValue = BrowserStepProgressData;
 export type BrowserTaskReceivedValue = BrowserTaskReceivedData;
 export type AgentStepProgressValue = AgentStepProgressData;
+
+export interface PlannedExecutionStepValue {
+  phase: 'start' | 'end' | string;
+  step_index: number;
+  total_steps: number;
+  objective: string;
+  tools?: string[];
+  tools_invoked?: string[];
+  status?: string;
+  outcome?: string;
+  error?: string;
+}
+
+/** DeepAgent 规划阶段状态（非思考内容，仅告诉用户「正在规划」） */
+export interface PlannedExecutionStatusValue {
+  phase: 'planning' | 'replanning' | 'planned' | 'idle' | string;
+  step_count?: number;
+  goal?: string;
+  replan_count?: number;
+  reason?: string;
+}
+
 export interface SkillViewValue {
   items: SkillViewItem[];
 }
@@ -38,6 +61,8 @@ export interface UserChoiceRequestValue {
   execution_id: string;
   node_id: string;
   choice_id: string;
+  purpose?: 'job_target' | 'job_confirmation';
+  job_targets?: string[];
   a2ui?: A2UIReportContract;
   title: string;
   description?: string;
@@ -61,6 +86,7 @@ export interface ConfigDiffReportValue {
   report_id: string;
   title: string;
   cluster_name: string;
+  skill_id?: number;
   a2ui?: A2UIReportContract;
   items: Array<{
     workload_name: string;
@@ -70,6 +96,7 @@ export interface ConfigDiffReportValue {
     summary: string;
     before_yaml: string;
     after_yaml: string;
+    skill_id?: number;
   }>;
 }
 
@@ -83,7 +110,7 @@ export interface ConfigAnalysisReportItemValue {
 
 export interface ConfigAnalysisReportScopeValue {
   cluster_name?: string;
-  namespace?: string | null;
+  namespace?: string | string[] | null;
   instance_name?: string | null;
   name?: string | null;
   target_name?: string | null;
@@ -188,11 +215,19 @@ export interface CustomChatSSEProps {
   } | null>;
   initialMessages?: CustomChatMessage[];
   mode?: 'chat' | 'display';
+  startAtTop?: boolean;
   guide?: string;
   useAGUIProtocol?: boolean;
   showHeader?: boolean;
   requirePermission?: boolean;
   removePendingBotMessageOnCancel?: boolean;
+  conversationHistoryEnabled?: boolean;
+  initialContextUsage?: LlmContextUsage | null;
+  onConversationCleared?: () => void;
+  distributeFilesEnabled?: boolean;
+  distributeSessionId?: string;
+  onDistributeReady?: (fileIds: number[]) => void;
+  userTextLimit?: number;
 }
 
 export type ActionRender = (
@@ -219,7 +254,7 @@ export interface SSEChunk {
 }
 
 export interface AGUIMessage {
-  type: 'RUN_STARTED' | 'THINKING' | 'TEXT_MESSAGE_START' | 'TEXT_MESSAGE_CONTENT' | 'TEXT_MESSAGE_END' | 'RUN_FINISHED' | 'TOOL_CALL_START' | 'TOOL_CALL_ARGS' | 'TOOL_CALL_END' | 'TOOL_CALL_RESULT' | 'ERROR' | 'RUN_ERROR' | 'CUSTOM';
+  type: 'RUN_STARTED' | 'THINKING_START' | 'THINKING' | 'THINKING_END' | 'THINKING_TEXT_MESSAGE_START' | 'THINKING_TEXT_MESSAGE_CONTENT' | 'THINKING_TEXT_MESSAGE_END' | 'TEXT_MESSAGE_CHUNK' | 'TEXT_MESSAGE_START' | 'TEXT_MESSAGE_CONTENT' | 'TEXT_MESSAGE_END' | 'RUN_FINISHED' | 'TOOL_CALL_START' | 'TOOL_CALL_ARGS' | 'TOOL_CALL_END' | 'TOOL_CALL_RESULT' | 'ERROR' | 'RUN_ERROR' | 'CUSTOM';
   timestamp: number;
   threadId?: string;
   runId?: string;
@@ -234,7 +269,7 @@ export interface AGUIMessage {
   message?: string;
   code?: string;
   name?: string;
-  value?: BrowserStepProgressValue | BrowserTaskReceivedValue | ApprovalRequestValue | UserChoiceRequestValue | AgentStepProgressValue | SubAgentProgressValue | SkillViewValue | ConfigAnalysisReportValue | Record<string, unknown>;
+  value?: BrowserStepProgressValue | BrowserTaskReceivedValue | ApprovalRequestValue | UserChoiceRequestValue | AgentStepProgressValue | SubAgentProgressValue | SkillViewValue | ConfigAnalysisReportValue | PlannedExecutionStepValue | Record<string, unknown>;
 }
 
 export interface GuideParseResult {

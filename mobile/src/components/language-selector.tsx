@@ -1,25 +1,27 @@
 'use client';
-import React, { useState } from 'react';
+
+import { useState } from 'react';
+import { ActionSheet, List, Toast, SpinLoading } from 'antd-mobile';
+import { CheckOutline } from 'antd-mobile-icons';
 import { useLocale } from '@/context/locale';
 import { useAuth } from '@/context/auth';
 import { useTranslation } from '@/utils/i18n';
-import { ActionSheet, List, Toast, SpinLoading } from 'antd-mobile';
-import { CheckOutline, GlobalOutline } from 'antd-mobile-icons';
 import { LanguageOption, LanguageSelectorProps } from '@/types/common';
 import { updateUserInfo as updateUserInfoApi } from '@/api/user';
+import styles from './language-selector.module.css';
 
-const languages: LanguageOption[] = [
+const languages = [
   {
     key: 'zh-Hans',
-    label: '简体中文',
+    labelKey: 'language.chinese',
     nativeLabel: '简体中文',
   },
   {
     key: 'en',
-    label: 'English',
+    labelKey: 'language.english',
     nativeLabel: 'English',
   },
-];
+] as const;
 
 export default function LanguageSelector({ onSelect }: LanguageSelectorProps) {
   const { t } = useTranslation();
@@ -28,8 +30,14 @@ export default function LanguageSelector({ onSelect }: LanguageSelectorProps) {
   const [visible, setVisible] = useState(false);
   const [updatingKey, setUpdatingKey] = useState<string | null>(null);
 
+  const localizedLanguages: LanguageOption[] = languages.map((language) => ({
+    key: language.key,
+    label: t(language.labelKey),
+    nativeLabel: language.nativeLabel,
+  }));
+
   const currentLanguage =
-    languages.find((lang) => lang.key === locale) || languages[0];
+    localizedLanguages.find((lang) => lang.key === locale) || localizedLanguages[0];
 
   const handleLanguageChange = async (language: LanguageOption) => {
     if (language.key === locale) return;
@@ -57,7 +65,7 @@ export default function LanguageSelector({ onSelect }: LanguageSelectorProps) {
       setVisible(false);
 
       Toast.show({
-        content: `${t('common.switchedToLanguage')}${language.label}`,
+        content: t('common.switchedToLanguage', undefined, { language: language.label }),
         icon: 'success',
         position: 'center',
       });
@@ -73,7 +81,7 @@ export default function LanguageSelector({ onSelect }: LanguageSelectorProps) {
     }
   };
 
-  const actions = languages.map((language) => ({
+  const actions = localizedLanguages.map((language) => ({
     key: language.key,
     text: (
       <div className="flex items-center justify-between w-full px-4 py-1">
@@ -99,23 +107,16 @@ export default function LanguageSelector({ onSelect }: LanguageSelectorProps) {
     <>
       <List.Item
         prefix={
-          <div className="flex items-center justify-center w-7 h-7 bg-[var(--color-primary-bg-active)] rounded-lg mr-2.5">
-            <GlobalOutline className="text-[var(--color-primary)] text-lg" />
-          </div>
+          <span
+            className={`${styles.menuIcon} iconfont icon-yuyan`}
+            aria-hidden="true"
+          />
         }
-        extra={
-          <div className="flex items-center">
-            <span className="text-[var(--color-text-3)] text-sm mr-2">
-              {currentLanguage.label}
-            </span>
-          </div>
-        }
+        extra={<span className={styles.currentLocale}>{currentLanguage.label}</span>}
         onClick={() => setVisible(true)}
         clickable
       >
-        <span className="text-[var(--color-text-1)] text-base font-medium">
-          {t('common.languageSettings')}
-        </span>
+        {t('common.languageSettings')}
       </List.Item>
 
       <ActionSheet

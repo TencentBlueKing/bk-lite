@@ -1,73 +1,112 @@
 'use client';
 
 import React, { useState, useEffect, useRef } from 'react';
-import { message, Select, Space, Button, Tag, Input, Checkbox, Progress } from 'antd';
-import { SearchOutlined, DownloadOutlined } from '@ant-design/icons';
+import { message, Select, Button, Tag, Input, Drawer, Descriptions } from 'antd';
+import { SearchOutlined, DownloadOutlined, ReloadOutlined } from '@ant-design/icons';
 import { useTranslation } from '@/utils/i18n';
 import { useLocalizedTime } from '@/hooks/useLocalizedTime';
+import { useUserInfoContext } from '@/context/userInfo';
 import CustomTable from '@/components/custom-table';
+import FilterToolbar from '@/components/filter-toolbar';
+import SystemManagerFillTable from '@/app/system-manager/components/system-manager-fill-table';
 import TimeSelector from '@/components/time-selector';
 import { useSecurityApi } from '@/app/system-manager/api/security';
-import OperateModal from '@/components/operate-modal';
 import type { ColumnsType } from 'antd/es/table';
 import type { TableRowSelection } from 'antd/es/table/interface';
 import dayjs from 'dayjs';
-import ExcelJS from 'exceljs';
+
+const EMPTY_FILTERS: {
+  status?: 'success' | 'failed';
+  username?: string;
+  source_ip?: string;
+} = {};
+
+interface UserLoginLog {
+  id: number;
+  username: string;
+  login_time?: string;
+  created_at?: string;
+  login_method?: string;
+  login_method_display?: string;
+  used_otp?: boolean;
+  os_info?: string;
+  browser_info?: string;
+  client_display?: string;
+  source_ip?: string;
+  status: string;
+  status_display?: string;
+  failure_reason?: string;
+}
 
 const UserLoginLogs: React.FC = () => {
   const { t } = useTranslation();
   const { convertToLocalizedTime } = useLocalizedTime();
-  const { getUserLoginLogs } = useSecurityApi();
+  const { selectedGroup } = useUserInfoContext();
+  const { getUserLoginLogs, exportUserLoginLogs } = useSecurityApi();
   const timeSelectorRef = useRef<any>(null);
   const [loading, setLoading] = useState(false);
-  const [logs, setLogs] = useState<any[]>([]);
-  const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
-  const [selectedRows, setSelectedRows] = useState<any[]>([]);
-  const [exportModalVisible, setExportModalVisible] = useState(false);
-  const [exportFormats, setExportFormats] = useState<string[]>(['excel']);
   const [exporting, setExporting] = useState(false);
-  const [exportProgress, setExportProgress] = useState(0);
+  const [logs, setLogs] = useState<UserLoginLog[]>([]);
+  const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
   const [pagination, setPagination] = useState({
     current: 1,
     pageSize: 10,
     total: 0
   });
-  const [filters, setFilters] = useState<{
-    status?: 'success' | 'failed';
-    username?: string;
-    source_ip?: string;
-  }>({});
+  const [filters, setFilters] = useState(EMPTY_FILTERS);
   const [timeRange, setTimeRange] = useState<number[]>(() => {
     const end = dayjs().valueOf();
     const start = dayjs().subtract(7, 'day').valueOf();
     return [start, end];
   });
+  const [detailVisible, setDetailVisible] = useState(false);
+  const [detailRecord, setDetailRecord] = useState<UserLoginLog | null>(null);
 
   useEffect(() => {
+    if (!selectedGroup?.id) {
+      return;
+    }
     fetchLogs();
-  }, []);
+  }, [selectedGroup?.id]);
 
-  const fetchLogs = async (page = 1, pageSize = 10) => {
+  const unrecorded = t('system.security.outcomeUnrecorded');
+
+  const formatRecorded = (value?: string) => value || unrecorded;
+
+  const buildLoginFilters = (
+    nextFilters = filters,
+    nextTimeRange = timeRange,
+  ) => {
+    const params: Record<string, string> = {};
+    if (nextFilters.status) {
+      params.status = nextFilters.status;
+    }
+    if (nextFilters.username) {
+      params.username = nextFilters.username;
+    }
+    if (nextFilters.source_ip) {
+      params.source_ip = nextFilters.source_ip;
+    }
+    if (nextTimeRange && nextTimeRange.length === 2) {
+      params.login_time_start = dayjs(nextTimeRange[0]).format('YYYY-MM-DD HH:mm:ss');
+      params.login_time_end = dayjs(nextTimeRange[1]).format('YYYY-MM-DD HH:mm:ss');
+    }
+    return params;
+  };
+
+  const fetchLogs = async (
+    page = 1,
+    pageSize = 10,
+    nextFilters = filters,
+    nextTimeRange = timeRange,
+  ) => {
     try {
       setLoading(true);
-      const params: any = {
+      const params: Record<string, string | number> = {
         page,
-        page_size: pageSize
+        page_size: pageSize,
+        ...buildLoginFilters(nextFilters, nextTimeRange),
       };
-
-      if (filters.status) {
-        params.status = filters.status;
-      }
-      if (filters.username) {
-        params.username__icontains = filters.username;
-      }
-      if (filters.source_ip) {
-        params.source_ip__icontains = filters.source_ip;
-      }
-      if (timeRange && timeRange.length === 2) {
-        params.login_time_start = dayjs(timeRange[0]).format('YYYY-MM-DD HH:mm:ss');
-        params.login_time_end = dayjs(timeRange[1]).format('YYYY-MM-DD HH:mm:ss');
-      }
 
       const response = await getUserLoginLogs(params);
       setLogs(response.items || []);
@@ -89,14 +128,12 @@ const UserLoginLogs: React.FC = () => {
   };
 
   const handleReset = () => {
-    setFilters({});
+    setFilters(EMPTY_FILTERS);
     setTimeRange([]);
     if (timeSelectorRef.current?.reset) {
       timeSelectorRef.current.reset();
     }
-    setTimeout(() => {
-      fetchLogs(1, pagination.pageSize);
-    }, 0);
+    fetchLogs(1, pagination.pageSize, EMPTY_FILTERS, []);
   };
 
   const handleTimeChange = (range: number[]) => {
@@ -107,266 +144,243 @@ const UserLoginLogs: React.FC = () => {
     fetchLogs(page, pageSize);
   };
 
-  const rowSelection: TableRowSelection<any> = {
+  const rowSelection: TableRowSelection<UserLoginLog> = {
     selectedRowKeys,
-    onChange: (keys: React.Key[], rows: any[]) => {
+    onChange: (keys: React.Key[]) => {
       setSelectedRowKeys(keys);
-      setSelectedRows(rows);
     }
   };
 
-  const handleExport = () => {
-    if (selectedRowKeys.length === 0) {
-      message.warning(t('system.security.pleaseSelectRows'));
-      return;
-    }
-    setExportModalVisible(true);
-  };
-
-  const handleExportConfirm = async () => {
-    if (exportFormats.length === 0) {
-      message.warning(t('system.security.selectFormat'));
-      return;
-    }
-
-    setExporting(true);
-    setExportProgress(0);
-
+  const handleExport = async () => {
     try {
-      const exportData = selectedRows.map((row) => ({
-        [t('system.user.table.username')]: row.username,
-        [t('system.security.loginTime')]: convertToLocalizedTime(row.login_time),
-        [t('system.security.loginLocation')]: row.location,
-        [t('system.security.operatingSystem')]: row.os_info,
-        [t('system.security.browser')]: row.browser_info,
-        [t('system.security.loginHost')]: row.source_ip,
-        [t('system.security.loginStatus')]: row.status_display
-      }));
-
-      setExportProgress(30);
-
-      if (exportFormats.includes('excel')) {
-        const workbook = new ExcelJS.Workbook();
-        const worksheet = workbook.addWorksheet('Login Logs');
-        const headers = Object.keys(exportData[0]);
-        worksheet.addRow(headers);
-        worksheet.getRow(1).font = { bold: true };
-        worksheet.getRow(1).fill = {
-          type: 'pattern',
-          pattern: 'solid',
-          fgColor: { argb: 'FFE0E0E0' },
-        };
-        exportData.forEach((row) => {
-          const values = headers.map((header) => row[header] || '');
-          worksheet.addRow(values);
-        });
-        headers.forEach((header, index) => {
-          worksheet.getColumn(index + 1).width = 20;
-        });
-        setExportProgress(60);
-        const buffer = await workbook.xlsx.writeBuffer();
-        const blob = new Blob([buffer], {
-          type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-        });
-        const link = document.createElement('a');
-        link.href = URL.createObjectURL(blob);
-        link.download = `login_logs_${dayjs().format('YYYYMMDD_HHmmss')}.xlsx`;
-        link.click();
-        URL.revokeObjectURL(link.href);
-      }
-
-      setExportProgress(80);
-
-      if (exportFormats.includes('csv')) {
-        const headers = Object.keys(exportData[0]);
-        const csvContent = [
-          headers.join(','),
-          ...exportData.map((row) =>
-            headers.map((header) => `"${row[header] || ''}"`).join(',')
-          )
-        ].join('\n');
-
-        const blob = new Blob(['\ufeff' + csvContent], { type: 'text/csv;charset=utf-8;' });
-        const link = document.createElement('a');
-        link.href = URL.createObjectURL(blob);
-        link.download = `login_logs_${dayjs().format('YYYYMMDD_HHmmss')}.csv`;
-        link.click();
-        URL.revokeObjectURL(link.href);
-      }
-
-      setExportProgress(100);
+      setExporting(true);
+      const payload =
+        selectedRowKeys.length > 0
+          ? { selected_ids: selectedRowKeys }
+          : buildLoginFilters();
+      const blob = await exportUserLoginLogs(payload);
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `login_logs_${dayjs().format('YYYYMMDD_HHmmss')}.xlsx`;
+      link.click();
+      window.URL.revokeObjectURL(url);
       message.success(t('common.exportSuccess'));
-      setExportModalVisible(false);
     } catch (error) {
       console.error('Export failed:', error);
       message.error(t('system.security.exportFailed'));
     } finally {
-      setTimeout(() => {
-        setExporting(false);
-        setExportProgress(0);
-      }, 500);
+      setExporting(false);
     }
   };
 
-  const handleExportCancel = () => {
-    setExportModalVisible(false);
-    setExportFormats(['excel']);
+  const openDetail = (record: UserLoginLog) => {
+    setDetailRecord(record);
+    setDetailVisible(true);
   };
 
-
-  const columns: ColumnsType<any> = [
-    {
-      title: t('system.user.table.username'),
-      dataIndex: 'username',
-      key: 'username'
-    },
+  const columns: ColumnsType<UserLoginLog> = [
     {
       title: t('system.security.loginTime'),
       dataIndex: 'login_time',
       key: 'login_time',
+      width: 170,
       render: (text: string) => convertToLocalizedTime(text)
     },
     {
-      title: t('system.security.loginLocation'),
-      dataIndex: 'location',
-      key: 'location'
+      title: t('system.security.loginAccount'),
+      dataIndex: 'username',
+      key: 'username',
+      width: 140,
     },
     {
-      title: t('system.security.operatingSystem'),
-      dataIndex: 'os_info',
-      key: 'os_info'
+      title: t('system.security.loginMethod'),
+      dataIndex: 'login_method_display',
+      key: 'login_method',
+      width: 130,
+      render: (text: string) => formatRecorded(text)
     },
     {
-      title: t('system.security.browser'),
-      dataIndex: 'browser_info',
-      key: 'browser_info'
+      title: t('system.security.client'),
+      dataIndex: 'client_display',
+      key: 'client',
+      width: 220,
+      ellipsis: true,
+      render: (text: string, record) =>
+        formatRecorded(
+          text || [record.os_info, record.browser_info].filter(Boolean).join(' ')
+        )
     },
     {
       title: t('system.security.loginHost'),
       dataIndex: 'source_ip',
-      key: 'source_ip'
+      key: 'source_ip',
+      width: 140,
     },
     {
       title: t('system.security.loginStatus'),
       dataIndex: 'status',
       key: 'status',
-      render: (status: string, record: any) => {
+      width: 110,
+      render: (status: string, record) => {
         return (
-          <Tag color={status === 'success' ? 'green' : 'red'}>
+          <Tag color={status === 'success' ? 'green' : 'red'} className="m-0">
             {record.status_display}
           </Tag>
         );
       }
+    },
+    {
+      title: t('common.detail'),
+      key: 'detail',
+      width: 80,
+      fixed: 'right' as const,
+      render: (_: unknown, record) => (
+        <Button type="link" size="small" onClick={() => openDetail(record)}>
+          {t('common.detail')}
+        </Button>
+      )
     }
   ];
 
   return (
     <div className="flex flex-col h-full w-full">
-      <div className="flex-none flex justify-end mb-3">
-        <Space wrap>
-          <Select
-              placeholder={t('system.security.loginStatus')}
-              className="w-[120px]"
-              allowClear
-              value={filters.status}
-              onChange={(value) => setFilters({ ...filters, status: value })}
-              options={[
-                { label: t('system.security.loginStatusSuccess'), value: 'success' },
-                { label: t('system.security.loginStatusFailed'), value: 'failed' }
-              ]}
-            />
-            <Input
-              placeholder={t('system.user.table.username')}
-              className="w-[200px]"
-              allowClear
-              value={filters.username}
-              onChange={(e) => setFilters({ ...filters, username: e.target.value })}
-            />
-            <Input
-              placeholder={t('system.security.sourceIpPlaceholder')}
-              className="w-[200px]"
-              allowClear
-              value={filters.source_ip}
-              onChange={(e) => setFilters({ ...filters, source_ip: e.target.value })}
-            />
-            <TimeSelector
-              ref={timeSelectorRef}
-              showTime
-              clearable
-              onlyTimeSelect
-              onChange={handleTimeChange}
-              defaultValue={{
-                selectValue: 7 * 24 * 60,
-                rangePickerVaule: null
-              }}
-            />
-            <Button type="primary" icon={<SearchOutlined />} onClick={handleSearch}>
-              {t('common.search')}
-            </Button>
-            <Button onClick={handleReset}>
-              {t('common.reset')}
-            </Button>
-            <Button
-              type="primary"
-              icon={<DownloadOutlined />}
-              onClick={handleExport}
-              disabled={selectedRowKeys.length === 0}
-            >
-            </Button>
-          </Space>
-      </div>
+      <FilterToolbar className="w-full" contentClassName="w-full">
+        <Select
+          placeholder={t('system.security.loginStatus')}
+          className="w-36"
+          allowClear
+          value={filters.status}
+          onChange={(value) => setFilters({ ...filters, status: value })}
+          options={[
+            { label: t('system.security.loginStatusSuccess'), value: 'success' },
+            { label: t('system.security.loginStatusFailed'), value: 'failed' }
+          ]}
+        />
+        <Input
+          placeholder={t('system.security.loginAccountPlaceholder')}
+          className="w-48"
+          allowClear
+          value={filters.username}
+          onChange={(e) => setFilters({ ...filters, username: e.target.value })}
+        />
+        <Input
+          placeholder={t('system.security.sourceIpPlaceholder')}
+          className="w-48"
+          allowClear
+          value={filters.source_ip}
+          onChange={(e) => setFilters({ ...filters, source_ip: e.target.value })}
+        />
+        <TimeSelector
+          ref={timeSelectorRef}
+          showTime
+          clearable
+          onlyTimeSelect
+          onChange={handleTimeChange}
+          defaultValue={{
+            selectValue: 7 * 24 * 60,
+            rangePickerVaule: null
+          }}
+        />
+        <div className="flex shrink-0 items-center gap-2">
+          <Button type="primary" icon={<SearchOutlined />} onClick={handleSearch}>
+            {t('common.search')}
+          </Button>
+          <Button icon={<ReloadOutlined />} onClick={handleReset}>
+            {t('common.reset')}
+          </Button>
+          <Button icon={<DownloadOutlined />} loading={exporting} onClick={handleExport}>
+            {t('common.export')}
+          </Button>
+        </div>
+      </FilterToolbar>
       
-      <div className="flex-1 min-h-0 relative">
+      <SystemManagerFillTable>
         <CustomTable
           columns={columns}
           dataSource={logs}
           loading={loading}
           rowKey="id"
           rowSelection={rowSelection}
-          scroll={{ x: '100%' }}
+          scroll={{ x: 1000 }}
           pagination={{
             current: pagination.current,
             pageSize: pagination.pageSize,
             total: pagination.total,
             showSizeChanger: true,
             showQuickJumper: true,
+            showTotal: (total) => `${t('common.total')} ${total} ${t('common.items')}`,
             onChange: handleTableChange,
             onShowSizeChange: handleTableChange
           }}
         />
-      </div>
+      </SystemManagerFillTable>
 
-      <OperateModal
-        title={t('system.security.exportTitle')}
-        open={exportModalVisible}
-        onOk={handleExportConfirm}
-        onCancel={handleExportCancel}
-        okText={t('common.export')}
-        cancelText={t('common.cancel')}
-        confirmLoading={exporting}
+      <Drawer
+        title={t('common.detail')}
+        width={560}
+        open={detailVisible}
+        onClose={() => {
+          setDetailVisible(false);
+          setDetailRecord(null);
+        }}
+        destroyOnHidden
       >
-        <Space direction="vertical" className="w-full" size="middle">
-          <div>
-            <div className="mb-2">{t('system.security.selectFormat')}:</div>
-            <Checkbox.Group
-              value={exportFormats}
-              onChange={(values) => setExportFormats(values as string[])}
-            >
-              <Space direction="vertical">
-                <Checkbox value="excel">Excel (.xlsx)</Checkbox>
-                <Checkbox value="csv">CSV (.csv)</Checkbox>
-              </Space>
-            </Checkbox.Group>
-          </div>
-        </Space>
-      </OperateModal>
+        {detailRecord && (
+          <div className="flex flex-col gap-4">
+            <div className="rounded-lg border border-[var(--color-border-2)] bg-[var(--color-bg)] p-3.5">
+              <div className="flex items-center gap-2 mb-2.5 font-medium text-[var(--color-text-1)] text-sm">
+                <span className="w-1 h-3.5 bg-[var(--color-primary)] rounded-full inline-block" />
+                {t('system.security.loginStatus')}
+              </div>
+              <Descriptions column={1} bordered size="small">
+                <Descriptions.Item label={t('system.security.loginStatus')}>
+                  <Tag color={detailRecord.status === 'success' ? 'green' : 'red'} className="m-0">
+                    {formatRecorded(detailRecord.status_display)}
+                  </Tag>
+                </Descriptions.Item>
+                {detailRecord.status === 'failed' && (
+                  <Descriptions.Item label={t('system.security.failureReason')}>
+                    <span className="text-red-500 font-medium">
+                      {formatRecorded(detailRecord.failure_reason)}
+                    </span>
+                  </Descriptions.Item>
+                )}
+              </Descriptions>
+            </div>
 
-      {exporting && (
-        <div className="fixed bottom-5 left-5 w-[300px] p-4 bg-[var(--color-bg)] border border-[var(--color-border)] rounded-lg shadow-md z-[1000]">
-          <div className="mb-2 text-xs">{t('system.security.exporting')}</div>
-          <Progress percent={exportProgress} status="active" />
-        </div>
-      )}
+            <div className="rounded-lg border border-[var(--color-border-2)] bg-[var(--color-bg)] p-3.5">
+              <div className="flex items-center gap-2 mb-2.5 font-medium text-[var(--color-text-1)] text-sm">
+                <span className="w-1 h-3.5 bg-[var(--color-primary)] rounded-full inline-block" />
+                {t('system.security.basicInfo')}
+              </div>
+              <Descriptions column={1} bordered size="small">
+                <Descriptions.Item label={t('system.security.loginTime')}>
+                  {detailRecord.login_time
+                    ? convertToLocalizedTime(detailRecord.login_time)
+                    : unrecorded}
+                </Descriptions.Item>
+                <Descriptions.Item label={t('system.security.loginAccount')}>
+                  {formatRecorded(detailRecord.username)}
+                </Descriptions.Item>
+                <Descriptions.Item label={t('system.security.loginMethod')}>
+                  {formatRecorded(detailRecord.login_method_display)}
+                </Descriptions.Item>
+                <Descriptions.Item label={t('system.security.loginHost')}>
+                  {formatRecorded(detailRecord.source_ip)}
+                </Descriptions.Item>
+                <Descriptions.Item label={t('system.security.client')}>
+                  {formatRecorded(
+                    detailRecord.client_display
+                    || [detailRecord.os_info, detailRecord.browser_info].filter(Boolean).join(' ')
+                  )}
+                </Descriptions.Item>
+              </Descriptions>
+            </div>
+          </div>
+        )}
+      </Drawer>
+
     </div>
   );
 };

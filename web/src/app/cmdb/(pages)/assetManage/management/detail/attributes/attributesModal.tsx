@@ -31,6 +31,7 @@ import {
   QuestionCircleOutlined,
 } from '@ant-design/icons';
 import { deepClone } from '@/app/cmdb/utils/common';
+import { decodeCollectedTag, encodeCollectedTag } from '@/utils/collectedTag';
 import { useSearchParams } from 'next/navigation';
 import {
   AttrFieldType,
@@ -45,9 +46,11 @@ import {
   PublicEnumLibraryItem,
 } from '@/app/cmdb/types/assetManage';
 import {
+  canSubmitEnumDefaultValue,
   getAttributeEnumOptionIds,
   normalizeDefaultValue,
-  sanitizeDefaultValue,
+  resolveEnumDefaultValue,
+  type PublicEnumLibraryLoadState,
 } from '@/app/cmdb/utils/enumDefaultValue';
 import {
   getFileFieldConstraintMeta,
@@ -59,9 +62,13 @@ import { useTranslation } from '@/utils/i18n';
 import { useModelApi } from '@/app/cmdb/api';
 const { Option } = Select;
 
+const LONG_TOOLTIP_OVERLAY_STYLE = {
+  maxWidth: 'min(520px, calc(100vw - 48px))',
+};
+
 const useAttributeEnterpriseExtension = loadAttributeEnterpriseExtension();
 
-const TAG_VALUE_REGEX = /^[^\s:\n\r]+$/;
+const tagHasNewline = (text: string): boolean => /[\n\r]/.test(text);
 
 interface AttrModalProps {
   onSuccess: (type?: unknown) => void;
@@ -122,6 +129,8 @@ const AttributesModal = forwardRef<AttrModalRef, AttrModalProps>(
     const [enumRuleType, setEnumRuleType] = useState<EnumRuleType>('custom');
     const [publicLibraryId, setPublicLibraryId] = useState<string>('');
     const [publicLibraries, setPublicLibraries] = useState<PublicEnumLibraryItem[]>([]);
+    const [publicLibraryLoadState, setPublicLibraryLoadState] =
+      useState<PublicEnumLibraryLoadState>('unloaded');
     const [enumSelectMode, setEnumSelectMode] = useState<'single' | 'multiple'>('single');
     const formRef = useRef<FormInstance>(null);
     const searchParams = useSearchParams();
@@ -147,16 +156,17 @@ const AttributesModal = forwardRef<AttrModalRef, AttrModalProps>(
     };
 
     const syncEnumDefaultValue = (candidate?: unknown) => {
-      const sanitized = sanitizeDefaultValue(
-        candidate ?? formRef.current?.getFieldValue('default_value'),
-        getCurrentEnumOptionIds(),
-        enumSelectMode,
-      );
+      const next = resolveEnumDefaultValue({
+        candidate: candidate ?? formRef.current?.getFieldValue('default_value'),
+        validOptionIds: getCurrentEnumOptionIds(),
+        selectMode: enumSelectMode,
+        enumRuleType,
+        publicLibraryLoadState,
+      });
       formRef.current?.setFieldsValue({
-        default_value: enumSelectMode === 'multiple' ? sanitized : sanitized[0] ?? undefined,
+        default_value: enumSelectMode === 'multiple' ? next : next[0] ?? undefined,
       });
     };
-
 
     useEffect(() => {
       if (modelVisible) {
@@ -180,7 +190,7 @@ const AttributesModal = forwardRef<AttrModalRef, AttrModalProps>(
     useEffect(() => {
       if (!modelVisible || attrInfo.attr_type !== 'enum') return;
       syncEnumDefaultValue();
-    }, [modelVisible, attrInfo.attr_type, enumRuleType, publicLibraryId, publicLibraries, enumList, enumSelectMode]);
+    }, [modelVisible, attrInfo.attr_type, enumRuleType, publicLibraryId, publicLibraries, enumList, enumSelectMode, publicLibraryLoadState]);
 
     useImperativeHandle(ref, () => ({
       showModal: ({ type, attrInfo, subTitle, title }) => {
@@ -188,10 +198,12 @@ const AttributesModal = forwardRef<AttrModalRef, AttrModalProps>(
         setSubTitle(subTitle);
         setType(type);
         setTitle(title);
+        setPublicLibraryLoadState('unloaded');
         getPublicEnumLibraries().then((res: any) => {
           setPublicLibraries(res || []);
+          setPublicLibraryLoadState('ready');
         }).catch(() => {
-          setPublicLibraries([]);
+          setPublicLibraryLoadState('failed');
         });
         if (type === 'add') {
           Object.assign(attrInfo, {
@@ -272,10 +284,12 @@ const AttributesModal = forwardRef<AttrModalRef, AttrModalProps>(
         setAttrInfo(attrInfo);
       },
       refreshPublicLibraries: () => {
+        setPublicLibraryLoadState('unloaded');
         getPublicEnumLibraries().then((res: any) => {
           setPublicLibraries(res || []);
+          setPublicLibraryLoadState('ready');
         }).catch(() => {
-          setPublicLibraries([]);
+          setPublicLibraryLoadState('failed');
         });
       },
     }));
@@ -326,7 +340,7 @@ const AttributesModal = forwardRef<AttrModalRef, AttrModalProps>(
           option = {
             mode: values.tag_mode || 'free',
             options: (Array.isArray(tagList) ? tagList : [])
-              .filter((item) => item.key && item.value)
+              .filter((item) => item.key)
               .map((item) => ({ key: item.key.trim(), value: item.value.trim() })),
           } as TagAttrOption;
           values.attr_id = 'tag';
@@ -358,11 +372,16 @@ const AttributesModal = forwardRef<AttrModalRef, AttrModalProps>(
         };
 
         if (values.attr_type === 'enum') {
-          const sanitizedDefaultValue = sanitizeDefaultValue(
-            values.default_value,
-            getCurrentEnumOptionIds(),
-            enumSelectMode,
-          );
+          if (!canSubmitEnumDefaultValue({ enumRuleType, publicLibraryLoadState })) {
+            return;
+          }
+          const sanitizedDefaultValue = resolveEnumDefaultValue({
+            candidate: values.default_value,
+            validOptionIds: getCurrentEnumOptionIds(),
+            selectMode: enumSelectMode,
+            enumRuleType,
+            publicLibraryLoadState,
+          });
           submitParams.enum_rule_type = enumRuleType;
           submitParams.enum_select_mode = enumSelectMode;
           submitParams.default_value = sanitizedDefaultValue;
@@ -442,10 +461,10 @@ const AttributesModal = forwardRef<AttrModalRef, AttrModalProps>(
     };
 
     const validateSingleTagItem = (key: string, value: string): string | null => {
-      if (!key || !value) {
+      if (!key) {
         return t('required');
       }
-      if (!TAG_VALUE_REGEX.test(value)) {
+      if (tagHasNewline(key) || tagHasNewline(value)) {
         return t('Model.tagValueFormatError');
       }
       return null;
@@ -461,13 +480,13 @@ const AttributesModal = forwardRef<AttrModalRef, AttrModalProps>(
         const item = list[i];
         const key = (item.key || '').trim();
         const value = (item.value || '').trim();
-        if (!key || !value) {
-          errors[i] = { key: !key, value: !value };
+        if (!key) {
+          errors[i] = { key: true };
           if (!firstErr) firstErr = t('required');
-        } else if (!TAG_VALUE_REGEX.test(value)) {
+        } else if (tagHasNewline(key) || tagHasNewline(value)) {
           if (!firstErr) firstErr = t('Model.tagValueFormatError');
         }
-        const pair = `${key}:${value}`;
+        const pair = encodeCollectedTag(key, value);
         if (seen.has(pair)) {
           if (!firstErr) firstErr = t('Model.tagDuplicateError');
         }
@@ -490,7 +509,8 @@ const AttributesModal = forwardRef<AttrModalRef, AttrModalProps>(
     const serializeTagList = (list: Array<{ key: string; value: string }>) => {
       return (Array.isArray(list) ? list : [])
         .filter((item) => item.key || item.value)
-        .map((item) => `${(item.key || '').trim()}:${(item.value || '').trim()}`)
+        .map((item) => encodeCollectedTag((item.key || '').trim(), (item.value || '').trim()))
+        .filter((item): item is string => Boolean(item))
         .join('\n');
     };
 
@@ -507,17 +527,16 @@ const AttributesModal = forwardRef<AttrModalRef, AttrModalProps>(
       const parsed: Array<{ key: string; value: string }> = [];
       const seen = new Set<string>();
       for (const line of lines) {
-        const splitIndex = line.indexOf(':');
-        if (splitIndex <= 0 || splitIndex === line.length - 1) {
+        const parsedItem = decodeCollectedTag(line);
+        if (!parsedItem) {
           throw new Error(t('Model.tagBatchFormatError'));
         }
-        const key = line.slice(0, splitIndex).trim();
-        const value = line.slice(splitIndex + 1).trim();
+        const { key, value } = parsedItem;
         const err = validateSingleTagItem(key, value);
         if (err) {
           throw new Error(err);
         }
-        const pair = `${key}:${value}`;
+        const pair = encodeCollectedTag(key, value);
         if (seen.has(pair)) {
           throw new Error(t('Model.tagDuplicateError'));
         }
@@ -607,6 +626,13 @@ const AttributesModal = forwardRef<AttrModalRef, AttrModalProps>(
       setTableColumnList(columnList);
     };
 
+    const onTableRowKeyChange = (index: number, checked: boolean) => {
+      setTableColumnList((columns) => columns.map((column, columnIndex) => ({
+        ...column,
+        is_row_key: checked && columnIndex === index,
+      })));
+    };
+
     const onTableDragEnd = (event: any) => {
       const { active, over } = event;
       if (!over) return;
@@ -662,10 +688,9 @@ const AttributesModal = forwardRef<AttrModalRef, AttrModalProps>(
           visible={modelVisible}
           onCancel={handleCancel}
           footer={
-            <div>
+            <div className="flex justify-end gap-2">
               <Button
                 type="primary"
-                className="mr-[10px]"
                 loading={confirmLoading}
                 onClick={handleSubmit}
               >
@@ -678,8 +703,7 @@ const AttributesModal = forwardRef<AttrModalRef, AttrModalProps>(
           <Form
             ref={formRef}
             name="basic"
-            labelCol={{ span: 4 }}
-            wrapperCol={{ span: 20 }}
+            layout="vertical"
             onValuesChange={(changedValues) => {
               if (changedValues.attr_type === 'tag') {
                 formRef.current?.setFieldsValue({
@@ -752,7 +776,7 @@ const AttributesModal = forwardRef<AttrModalRef, AttrModalProps>(
               <Select placeholder={t('common.selectMsg')}>
                 {props.groups.map((group) => (
                   <Option value={group.id} key={group.id}>
-                    {group.group_name}
+                    {group.display_name || group.group_name}
                   </Option>
                 ))}
               </Select>
@@ -788,8 +812,6 @@ const AttributesModal = forwardRef<AttrModalRef, AttrModalProps>(
               {({ getFieldValue }) =>
                 getFieldValue('attr_type') === 'enum' ? (
                   <Form.Item<AttrFieldType>
-                    label=" "
-                    colon={false}
                     name="option"
                     rules={[{ validator: validateEnumList }]}
                   >
@@ -837,7 +859,7 @@ const AttributesModal = forwardRef<AttrModalRef, AttrModalProps>(
                         </Radio.Group>
                       </div>
                       {enumRuleType === 'public_library' ? (
-                        <div className="pl-[72px]">
+                        <div>
                           <div className="flex items-center gap-2 mb-3">
                             <Select
                               value={publicLibraryId || undefined}
@@ -925,7 +947,7 @@ const AttributesModal = forwardRef<AttrModalRef, AttrModalProps>(
                             items={enumList.map((_, idx) => idx.toString())}
                             strategy={verticalListSortingStrategy}
                           >
-                            <ul className="pl-[72px]">
+                            <ul>
                               <li className="flex items-center mb-2 text-sm text-[var(--color-text-secondary)]">
                                 <span className="mr-[4px] w-[14px]"></span>
                                 <span className="mr-[10px] w-2/5">
@@ -976,11 +998,21 @@ const AttributesModal = forwardRef<AttrModalRef, AttrModalProps>(
                           </SortableContext>
                         </DndContext>
                       )}
-                      <div className="pl-[72px] mt-4">
+                      <div className="mt-4">
                         <Form.Item<AttrFieldType>
-                          label={t('Model.defaultValue')}
+                          label={(
+                            <span>
+                              {t('Model.defaultValue')}
+                              <Tooltip
+                                overlayStyle={LONG_TOOLTIP_OVERLAY_STYLE}
+                                title={t('Model.defaultValueHint')}
+                              >
+                                <QuestionCircleOutlined className="ml-1 text-[var(--color-text-tertiary)]" />
+                              </Tooltip>
+                            </span>
+                          )}
                           name="default_value"
-                          className="mb-2"
+                          className="mb-0"
                         >
                           <Select
                             mode={
@@ -1002,14 +1034,11 @@ const AttributesModal = forwardRef<AttrModalRef, AttrModalProps>(
                             ))}
                           </Select>
                         </Form.Item>
-                        <div className="text-xs text-[var(--color-text-tertiary)]">
-                          {t('Model.defaultValueHint')}
-                        </div>
                       </div>
                     </div>
                   </Form.Item>
                 ) : getFieldValue('attr_type') === 'time' ? (
-                  <Form.Item label=" " colon={false}>
+                  <Form.Item>
                     <div className="bg-[var(--color-fill-1)] p-4 rounded">
                       <div className="text-sm text-[var(--color-text-secondary)] mb-3">
                         {t('Model.validationRules')}
@@ -1027,7 +1056,7 @@ const AttributesModal = forwardRef<AttrModalRef, AttrModalProps>(
                     </div>
                   </Form.Item>
                 ) : getFieldValue('attr_type') === 'int' ? (
-                  <Form.Item label=" " colon={false}>
+                  <Form.Item>
                     <div className="bg-[var(--color-fill-1)] p-4 rounded">
                       <div className="text-sm text-[var(--color-text-secondary)] mb-3">
                         {t('Model.validationRules')}
@@ -1053,8 +1082,6 @@ const AttributesModal = forwardRef<AttrModalRef, AttrModalProps>(
                   </Form.Item>
                 ) : getFieldValue('attr_type') === 'table' ? (
                   <Form.Item<AttrFieldType>
-                    label=" "
-                    colon={false}
                     name="option"
                     rules={[{ validator: validateTableColumns }]}
                   >
@@ -1155,6 +1182,15 @@ const AttributesModal = forwardRef<AttrModalRef, AttrModalProps>(
                                   <Option value="str">{t('string')}</Option>
                                   <Option value="number">{t('number')}</Option>
                                 </Select>
+                                <Tooltip title={t('Model.rowIdentityHelp')}>
+                                  <Checkbox
+                                    className="mr-[10px] whitespace-nowrap"
+                                    checked={column.is_row_key === true}
+                                    onChange={(event) => onTableRowKeyChange(index, event.target.checked)}
+                                  >
+                                    {t('Model.rowIdentity')}
+                                  </Checkbox>
+                                </Tooltip>
                                 <PlusOutlined
                                   className="mr-[10px] cursor-pointer text-[var(--color-primary)]"
                                   onClick={addTableColumn}
@@ -1173,7 +1209,7 @@ const AttributesModal = forwardRef<AttrModalRef, AttrModalProps>(
                     </div>
                   </Form.Item>
                 ) : getFieldValue('attr_type') === 'str' ? (
-                  <Form.Item label=" " colon={false}>
+                  <Form.Item>
                     <div className="bg-[var(--color-fill-1)] p-4 rounded">
                       <div className="text-sm text-[var(--color-text-secondary)] mb-3">
                         {t('Model.validationRules')}
@@ -1247,8 +1283,6 @@ const AttributesModal = forwardRef<AttrModalRef, AttrModalProps>(
                   </Form.Item>
                 ) : getFieldValue('attr_type') === 'tag' ? (
                   <Form.Item<AttrFieldType>
-                    label=" "
-                    colon={false}
                     name="option"
                     rules={[{ validator: validateTagList }]}
                   >
@@ -1333,7 +1367,7 @@ const AttributesModal = forwardRef<AttrModalRef, AttrModalProps>(
                             placeholder={t('Model.tagBatchPlaceholder')}
                           />
                           {tagBatchError && (
-                            <div className="text-red-500 text-xs mt-1">
+                            <div className="text-[var(--color-fail)] text-xs mt-1">
                               {tagBatchError}
                             </div>
                           )}
@@ -1408,18 +1442,16 @@ const AttributesModal = forwardRef<AttrModalRef, AttrModalProps>(
                 ];
 
                 return (
-                  <Form.Item label=" " colon={false}>
+                  <Form.Item>
                     <div className="rounded border border-[var(--color-border-1)] bg-[var(--color-fill-1)] p-4">
                       <div className="mb-1 flex items-center gap-1 text-sm font-medium text-[var(--color-text-primary)]">
                         <span>{t('Model.systemConstraints')}</span>
                         <Tooltip
+                          overlayStyle={LONG_TOOLTIP_OVERLAY_STYLE}
                           title={t('Model.systemConstraintsDescription')}
                         >
                           <QuestionCircleOutlined className="text-[var(--color-text-tertiary)]" />
                         </Tooltip>
-                      </div>
-                      <div className="mb-3 text-xs text-[var(--color-text-secondary)]">
-                        {t('Model.systemConstraintsDescription')}
                       </div>
                       <div className="overflow-hidden rounded border border-[var(--color-border-1)] bg-[var(--color-bg-1)]">
                         {constraintItems.map((item, index) => (
@@ -1448,13 +1480,7 @@ const AttributesModal = forwardRef<AttrModalRef, AttrModalProps>(
                 const isFileType = isFileFieldType(attrType);
                 const unsupportedHint = isFileType || attrType === 'tag';
                 return (
-                  <Form.Item
-                    label=" "
-                    colon={false}
-                    className="mb-4"
-                    labelCol={{ span: 1 }}
-                    wrapperCol={{ span: 23 }}
-                  >
+                  <Form.Item className="mb-4">
                     <div className="rounded border border-[var(--color-border-1)] bg-[var(--color-bg-1)] px-4 py-3">
                       <div className="mb-3 text-sm font-medium text-[var(--color-text-primary)]">
                         {t('Model.fieldBehavior')}

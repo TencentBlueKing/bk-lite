@@ -1,13 +1,14 @@
 """用于日志聚类的 Spell 模型实现。"""
 
-from typing import Any, Dict, List, Optional, Tuple, Set
+from typing import Any, Dict, List, Optional, Set
 from collections import Counter, defaultdict
-from datetime import datetime
+import copy
 import time
 
 import mlflow
 from loguru import logger
 
+from ..evaluation_contract import require_unsupervised_evaluation
 from .base import BaseLogClusterModel, ModelRegistry
 
 
@@ -21,6 +22,8 @@ class SpellModel(BaseLogClusterModel):
     
     论文："Spell: Online Streaming Parsing of Large Unstructured System Logs"
     """
+
+    ARTIFACT_SCHEMA_VERSION = 2
 
     def __init__(self, **kwargs):
         """
@@ -153,23 +156,13 @@ class SpellModel(BaseLogClusterModel):
                 # 匹配现有聚类
                 stats['matched'] += 1
                 cluster = self.clusters[best_cluster_id]
-                cluster['log_ids'].append(log_idx)
-                
-                # 更新模板（多数投票）
-                cluster['logs'].append(tokens)
-                cluster['template'] = self._update_template(cluster['logs'])
+                self._append_to_cluster(cluster, log_id=log_idx, tokens=tokens)
                 
             else:
                 # 创建新聚类
                 stats['new_cluster'] += 1
                 cluster_id = len(self.clusters)
-                
-                new_cluster = {
-                    'id': cluster_id,
-                    'template': tokens[:],  # 初始模板就是当前日志
-                    'logs': [tokens],
-                    'log_ids': [log_idx],
-                }
+                new_cluster = self._new_cluster(cluster_id, log_idx, tokens)
                 
                 self.clusters.append(new_cluster)
                 
@@ -312,7 +305,7 @@ class SpellModel(BaseLogClusterModel):
         
         Args:
             logs: 日志消息列表
-            ground_truth: 真实聚类标签（可选，用于监督评估）
+            ground_truth: 历史兼容参数；当前正式契约不支持监督评估
             prefix: 指标名称前缀（如 "train", "test", "val"）
             verbose: 是否输出详细日志
         
@@ -322,15 +315,12 @@ class SpellModel(BaseLogClusterModel):
             - coverage_rate: 覆盖率（解析成功率）
             - template_diversity: 模板多样性（归一化熵）
             - template_quality_score: 模板质量得分（如果有模板）
-            - grouping_accuracy: 分组准确率（如果有 ground_truth）
-            - precision: 精确率（如果有 ground_truth）
-            - recall: 召回率（如果有 ground_truth）
-            - f1_score: F1分数（如果有 ground_truth）
         
         Raises:
             RuntimeError: 模型未训练
         """
         self._check_fitted()
+        require_unsupervised_evaluation(ground_truth)
 
         if verbose:
             eval_mode = prefix if prefix else "default"
@@ -373,37 +363,10 @@ class SpellModel(BaseLogClusterModel):
         if self.templates:
             metrics["template_quality_score"] = self._compute_template_quality()
 
-        # 2. 计算监督指标（如果提供真实标签）
-        if ground_truth is not None:
-            # 分组准确率（GA）
-            if len(predictions) != len(ground_truth):
-                raise ValueError("预测结果和真实标签长度必须相同")
-            
-            correct = sum(1 for p, g in zip(predictions, ground_truth) if p == g)
-            metrics["grouping_accuracy"] = correct / len(predictions) if predictions else 0.0
-
-            # 解析准确率（PA）
-            # PA 通常通过比较预测模板和真实模板来计算
-            # 这里为简化，使用与 GA 相同的值（可进一步优化）
-            metrics["parsing_accuracy"] = metrics["grouping_accuracy"]
-
-            # 精确率和召回率
-            precision, recall = self._compute_precision_recall(predictions, ground_truth)
-            metrics["precision"] = precision
-            metrics["recall"] = recall
-            
-            # F1 分数
-            if precision + recall > 0:
-                metrics["f1_score"] = 2 * (precision * recall) / (precision + recall)
-            else:
-                metrics["f1_score"] = 0.0
-
-        # 3. 存储内部数据（用于后续分析）
+        # 2. 存储内部数据（用于后续分析）
         metrics['_predictions'] = predictions
-        if ground_truth is not None:
-            metrics['_ground_truth'] = ground_truth
 
-        # 4. 应用前缀（如果提供）
+        # 3. 应用前缀（如果提供）
         if prefix:
             metrics = {f"{prefix}_{k}" if not k.startswith('_') else k: v 
                        for k, v in metrics.items()}
@@ -414,52 +377,6 @@ class SpellModel(BaseLogClusterModel):
             logger.info(f"评估结果: {key_metrics}")
 
         return metrics
-
-    def _compute_precision_recall(
-        self, predictions: List[int], ground_truth: List[int]
-    ) -> tuple[float, float]:
-        """计算聚类的精确率和召回率
-        
-        Args:
-            predictions: 预测的聚类 ID
-            ground_truth: 真实聚类 ID
-        
-        Returns:
-            (精确率, 召回率) 元组
-        """
-        from collections import defaultdict
-
-        # 构建聚类映射
-        pred_clusters = defaultdict(set)
-        true_clusters = defaultdict(set)
-
-        for i, (p, g) in enumerate(zip(predictions, ground_truth)):
-            pred_clusters[p].add(i)
-            true_clusters[g].add(i)
-
-        # 计算真正例（TP）
-        tp = 0
-        for cluster in pred_clusters.values():
-            # 计算同一预测聚类中的配对数
-            for i in cluster:
-                for j in cluster:
-                    if i < j and ground_truth[i] == ground_truth[j]:
-                        tp += 1
-
-        # 预测聚类中的总配对数
-        pred_pairs = sum(
-            len(cluster) * (len(cluster) - 1) // 2 for cluster in pred_clusters.values()
-        )
-
-        # 真实聚类中的总配对数
-        true_pairs = sum(
-            len(cluster) * (len(cluster) - 1) // 2 for cluster in true_clusters.values()
-        )
-
-        precision = tp / pred_pairs if pred_pairs > 0 else 0.0
-        recall = tp / true_pairs if true_pairs > 0 else 0.0
-
-        return precision, recall
 
     def _compute_template_quality(self) -> float:
         """计算平均模板质量得分
@@ -557,6 +474,7 @@ class SpellModel(BaseLogClusterModel):
         output_path.parent.mkdir(parents=True, exist_ok=True)
 
         model_data = {
+            "artifact_schema_version": self.ARTIFACT_SCHEMA_VERSION,
             "config": self.config,
             "templates": self.templates,
             "clusters": self.clusters,
@@ -571,6 +489,17 @@ class SpellModel(BaseLogClusterModel):
 
         joblib.dump(model_data, output_path)
         logger.info(f"Spell model saved to {output_path}")
+
+    def for_inference(self) -> "SpellModel":
+        """返回不含训练原文的浅拷贝，供 MLflow/pyfunc 制品序列化。
+
+        训练进程内的 ``self.raw_logs`` 与 LCS 缓存保持不变，explain 仍可用。
+        """
+        inference = copy.copy(self)
+        inference.raw_logs = []
+        if inference.lcs_cache is not None:
+            inference.lcs_cache = type(inference.lcs_cache)()
+        return inference
 
     def save_mlflow(self, artifact_path: str = "model") -> None:
         """将模型保存到 MLflow
@@ -618,7 +547,7 @@ class SpellModel(BaseLogClusterModel):
         from .spell_wrapper import SpellWrapper
         
         try:
-            wrapped_model = SpellWrapper(model=self, preprocessor=preprocessor)
+            wrapped_model = SpellWrapper(model=self.for_inference(), preprocessor=preprocessor)
             logger.info("✓ Wrapper 创建成功")
         except Exception as e:
             logger.error(f"✗ Wrapper 创建失败: {type(e).__name__}: {e}")
@@ -755,6 +684,10 @@ class SpellModel(BaseLogClusterModel):
         instance.diversity_threshold = model_data.get("diversity_threshold", 3)
         instance.min_cluster_size = model_data.get("min_cluster_size", 5)
         instance.is_trained = model_data["is_trained"]
+        instance.artifact_schema_version = model_data.get("artifact_schema_version", 1)
+
+        for cluster in instance.clusters:
+            instance._ensure_cluster_state(cluster)
         
         # 重建倒排索引
         instance.token_index = defaultdict(set)
@@ -858,7 +791,7 @@ class SpellModel(BaseLogClusterModel):
                 temp_model.fit(train_data, verbose=False, log_to_mlflow=False)
                 
                 # 验证集评估
-                val_metrics = temp_model.evaluate(val_data, ground_truth=None, verbose=False)
+                val_metrics = temp_model.evaluate(val_data, verbose=False)
                 
                 # 获取优化目标分数（越大越好，所以用负数作为 loss）
                 score = val_metrics.get(metric, val_metrics.get('template_quality_score', 0))
@@ -1172,6 +1105,20 @@ class SpellModel(BaseLogClusterModel):
             self.lcs_cache[key] = lcs
         
         return lcs
+
+    def _get_lcs_match_indices(self, sequence: List[str], lcs: List[str]) -> Set[int]:
+        """返回 LCS 在原序列中按回溯顺序匹配到的位置。"""
+        matched_indices: Set[int] = set()
+        lcs_position = len(lcs) - 1
+
+        for sequence_position in range(len(sequence) - 1, -1, -1):
+            if lcs_position < 0:
+                break
+            if sequence[sequence_position] == lcs[lcs_position]:
+                matched_indices.add(sequence_position)
+                lcs_position -= 1
+
+        return matched_indices
     
     def _get_position_weight(self, position: int, length: int) -> float:
         """获取位置权重
@@ -1219,14 +1166,14 @@ class SpellModel(BaseLogClusterModel):
             return len(lcs) / len(seq1)
         
         # 位置加权相似度
-        lcs_set = set(lcs)
+        matched_indices = self._get_lcs_match_indices(seq1, lcs)
         total_weight = 0.0
         max_weight = 0.0
-        
-        for i, token in enumerate(seq1):
+
+        for i in range(len(seq1)):
             weight = self._get_position_weight(i, len(seq1))
             max_weight += weight
-            if token in lcs_set:
+            if i in matched_indices:
                 total_weight += weight
         
         return total_weight / max_weight if max_weight > 0 else 0.0
@@ -1281,35 +1228,211 @@ class SpellModel(BaseLogClusterModel):
         
         if len(logs) == 1:
             return logs[0]
-        
-        # 计算 LCS 作为基础模板
-        template = logs[0]
-        for log in logs[1:]:
-            template = self._compute_lcs(template, log)
-        
-        # 多数投票：对每个位置，统计最常见的 token
-        max_len = max(len(log) for log in logs)
-        voted_template = []
-        
-        for pos in range(max_len):
-            token_counts = Counter()
-            for log in logs:
-                if pos < len(log):
-                    token_counts[log[pos]] += 1
-            
-            if token_counts:
-                # 检查多样性阈值
-                most_common_token, count = token_counts.most_common(1)[0]
-                diversity = len(token_counts)
-                
-                if diversity >= self.diversity_threshold:
-                    # Token 变化过多，标记为通配符
-                    voted_template.append('<*>')
-                else:
-                    # 使用多数票 token
-                    voted_template.append(most_common_token)
-        
-        return voted_template
+
+        return self._template_from_counts(self._position_counts_from_logs(logs))
+
+    def _position_counts_from_logs(self, logs: List[List[str]]) -> List[Optional[Dict[str, Any]]]:
+        """按位置汇总有界计数；到达多样性阈值后只保留饱和标记。
+
+        Args:
+            logs: 按到达顺序排列的日志 token 序列。
+
+        Returns:
+            每个位置的有界计数状态；已达到多样性阈值的位置为 ``None``。
+        """
+        position_counts: List[Optional[Dict[str, Any]]] = []
+        for tokens in logs:
+            while len(position_counts) < len(tokens):
+                position_counts.append({'counts': Counter(), 'order': {}, 'winner': None, 'winner_count': 0})
+            for position, token in enumerate(tokens):
+                position_state = position_counts[position]
+                if position_state is None:
+                    continue
+                token_counts = position_state['counts']
+                if token not in token_counts:
+                    position_state['order'][token] = len(position_state['order'])
+                token_counts[token] += 1
+                if position_state['winner'] is None:
+                    position_state['winner'] = token
+                winner = position_state['winner']
+                if token_counts[token] > position_state['winner_count'] or (
+                    token_counts[token] == position_state['winner_count']
+                    and position_state['order'][token] < position_state['order'][winner]
+                ):
+                    position_state['winner'] = token
+                    position_state['winner_count'] = token_counts[token]
+                if len(logs) > 1 and len(token_counts) >= self.diversity_threshold:
+                    position_counts[position] = None
+        return position_counts
+
+    def _template_from_counts(self, position_counts: List[Optional[Dict[str, Any]]]) -> List[str]:
+        """从位置计数生成与原多数投票规则一致的模板。
+
+        Args:
+            position_counts: 每个 token 位置的有界计数状态。
+
+        Returns:
+            保持原多数投票和通配符语义的模板 token。
+        """
+        template = []
+        for position_state in position_counts:
+            if position_state is None:
+                template.append('<*>')
+                continue
+            template.append(position_state['winner'])
+        return template
+
+    def _new_cluster(self, cluster_id: int, log_id: int, tokens: List[str]) -> Dict[str, Any]:
+        """创建只保存增量统计量的新聚类。
+
+        Args:
+            cluster_id: 新聚类编号。
+            log_id: 首条日志编号。
+            tokens: 首条日志的 token 序列。
+
+        Returns:
+            可增量更新且兼容旧读取器长度访问的聚类状态。
+        """
+        return {
+            'id': cluster_id,
+            'template': tokens[:],
+            'position_counts': self._position_counts_from_logs([tokens]),
+            'log_length_total': len(tokens),
+            'log_ids': [log_id],
+            # 旧版本读取器会访问该键；保留空兼容槽，但不再保存 token 历史。
+            'logs': [range(len(tokens))],
+        }
+
+    def _ensure_cluster_state(self, cluster: Dict[str, Any]) -> None:
+        """把旧模型的完整日志历史原地迁移为有界增量状态。
+
+        Args:
+            cluster: 当前或旧版本的聚类状态；方法会原地补齐增量字段。
+        """
+        if 'position_counts' in cluster and 'log_length_total' in cluster:
+            if not cluster.get('logs'):
+                cluster['logs'] = [range(0)] * len(cluster.get('log_ids', []))
+            return
+
+        legacy_logs = cluster.get('logs', [])
+        if legacy_logs:
+            cluster['position_counts'] = self._position_counts_from_logs(legacy_logs)
+            cluster['log_length_total'] = sum(len(tokens) for tokens in legacy_logs)
+            cluster['logs'] = [range(len(tokens)) for tokens in legacy_logs]
+            return
+
+        log_count = len(cluster.get('log_ids', []))
+        cluster['position_counts'] = [
+            None
+            if token == '<*>'
+            else {
+                'counts': Counter({token: log_count}),
+                'order': {token: 0},
+                'winner': token,
+                'winner_count': log_count,
+            }
+            for token in cluster.get('template', [])
+        ]
+        cluster['log_length_total'] = len(cluster.get('template', [])) * log_count
+        cluster['logs'] = [range(len(cluster.get('template', [])))] * log_count
+
+    def _append_to_cluster(self, cluster: Dict[str, Any], log_id: int, tokens: List[str]) -> None:
+        """用单条日志增量更新位置计数与模板。
+
+        Args:
+            cluster: 待更新的聚类状态。
+            log_id: 新日志编号。
+            tokens: 新日志的 token 序列。
+        """
+        self._ensure_cluster_state(cluster)
+        position_counts = cluster['position_counts']
+        while len(position_counts) < len(tokens):
+            position_counts.append({'counts': Counter(), 'order': {}, 'winner': None, 'winner_count': 0})
+            cluster['template'].append(tokens[len(position_counts) - 1])
+        if self.diversity_threshold <= 1:
+            # 旧实现对两条及以上日志逐位置投票；阈值为 1 时，只要该位置
+            # 在任意日志中出现就会饱和为通配符，包括较短新日志缺失的尾部。
+            for position in range(len(position_counts)):
+                position_counts[position] = None
+                cluster['template'][position] = '<*>'
+            cluster['log_length_total'] += len(tokens)
+            cluster['log_ids'].append(log_id)
+            cluster['logs'].append(range(len(tokens)))
+            return
+        for position, token in enumerate(tokens):
+            position_state = position_counts[position]
+            if position_state is None:
+                continue
+            token_counts = position_state['counts']
+            if token not in token_counts:
+                position_state['order'][token] = len(position_state['order'])
+            token_counts[token] += 1
+            if len(token_counts) >= self.diversity_threshold:
+                position_counts[position] = None
+                cluster['template'][position] = '<*>'
+            else:
+                if position_state['winner'] is None:
+                    position_state['winner'] = token
+                winner = position_state['winner']
+                if token_counts[token] > position_state['winner_count'] or (
+                    token_counts[token] == position_state['winner_count']
+                    and position_state['order'][token] < position_state['order'][winner]
+                ):
+                    position_state['winner'] = token
+                    position_state['winner_count'] = token_counts[token]
+                cluster['template'][position] = position_state['winner']
+        cluster['log_length_total'] += len(tokens)
+        cluster['log_ids'].append(log_id)
+        cluster['logs'].append(range(len(tokens)))
+
+    def _merge_cluster_state(self, target: Dict[str, Any], source: Dict[str, Any]) -> None:
+        """按原日志拼接顺序合并两个聚类的增量统计量。
+
+        Args:
+            target: 接收合并结果的聚类状态。
+            source: 追加到目标聚类后的来源状态。
+        """
+        self._ensure_cluster_state(target)
+        self._ensure_cluster_state(source)
+        target_counts = target['position_counts']
+        source_counts = source['position_counts']
+        while len(target_counts) < len(source_counts):
+            target_counts.append({'counts': Counter(), 'order': {}, 'winner': None, 'winner_count': 0})
+            target['template'].append(source['template'][len(target_counts) - 1])
+        if self.diversity_threshold <= 1:
+            for position in range(len(target_counts)):
+                target_counts[position] = None
+                target['template'][position] = '<*>'
+            target['log_length_total'] += source['log_length_total']
+            target['log_ids'].extend(source['log_ids'])
+            target['logs'].extend(source['logs'])
+            return
+        for position, source_state in enumerate(source_counts):
+            target_state = target_counts[position]
+            if target_state is None or source_state is None:
+                target_counts[position] = None
+                target['template'][position] = '<*>'
+                continue
+            target_token_counts = target_state['counts']
+            for token, count in source_state['counts'].items():
+                if token not in target_token_counts:
+                    target_state['order'][token] = len(target_state['order'])
+                target_token_counts[token] += count
+                winner = target_state['winner']
+                if target_token_counts[token] > target_state['winner_count'] or (
+                    target_token_counts[token] == target_state['winner_count']
+                    and target_state['order'][token] < target_state['order'][winner]
+                ):
+                    target_state['winner'] = token
+                    target_state['winner_count'] = target_token_counts[token]
+            if len(target_token_counts) >= self.diversity_threshold:
+                target_counts[position] = None
+                target['template'][position] = '<*>'
+            else:
+                target['template'][position] = target_state['winner']
+        target['log_length_total'] += source['log_length_total']
+        target['log_ids'].extend(source['log_ids'])
+        target['logs'].extend(source['logs'])
     
     def _merge_clusters(self):
         """合并相似的聚类
@@ -1346,18 +1469,13 @@ class SpellModel(BaseLogClusterModel):
             if merged_to >= 0:
                 # 合并到现有聚类
                 target = new_clusters[merged_to]
-                target['logs'].extend(cluster['logs'])
-                target['log_ids'].extend(cluster['log_ids'])
-                target['template'] = self._update_template(target['logs'])
+                self._merge_cluster_state(target, cluster)
                 merged[old_idx] = True
             else:
                 # 创建新聚类
-                new_cluster = {
-                    'id': len(new_clusters),
-                    'template': cluster['template'],
-                    'logs': cluster['logs'],
-                    'log_ids': cluster['log_ids'],
-                }
+                self._ensure_cluster_state(cluster)
+                new_cluster = cluster
+                new_cluster['id'] = len(new_clusters)
                 new_clusters.append(new_cluster)
         
         # 更新聚类列表
@@ -1434,20 +1552,20 @@ class SpellModel(BaseLogClusterModel):
         # 计算相似度和匹配详情
         similarity = self._lcs_similarity(tokens, template)
         lcs = self._compute_lcs(tokens, template)
-        lcs_set = set(lcs)
+        matched_indices = self._get_lcs_match_indices(tokens, lcs)
         
         # 分析匹配和不匹配的 token
         matched_tokens = []
         unmatched_tokens = []
         
-        for token in tokens:
-            if token in lcs_set:
+        for index, token in enumerate(tokens):
+            if index in matched_indices:
                 matched_tokens.append(token)
             else:
                 unmatched_tokens.append(token)
-        
+
         # 构建字段格式输出
-        match_details = self._format_match_details(tokens, template, lcs_set)
+        match_details = self._format_match_details(tokens, template, matched_indices)
         
         # 位置权重信息（如果启用）
         position_weights = None
@@ -1480,14 +1598,14 @@ class SpellModel(BaseLogClusterModel):
         self, 
         tokens: List[str], 
         template: List[str], 
-        lcs_set: Set[str]
+        matched_indices: Set[int]
     ) -> str:
         """格式化匹配详情为字段格式输出
         
         Args:
             tokens: 日志 token 列表
             template: 模板 token 列表
-            lcs_set: LCS token 集合
+            matched_indices: LCS 在日志序列中匹配到的位置
         
         Returns:
             格式化的匹配详情字符串
@@ -1499,8 +1617,8 @@ class SpellModel(BaseLogClusterModel):
         
         # 标记匹配状态
         match_markers = []
-        for token in tokens:
-            if token in lcs_set:
+        for index in range(len(tokens)):
+            if index in matched_indices:
                 match_markers.append('✓')
             else:
                 match_markers.append('✗')
@@ -1511,7 +1629,7 @@ class SpellModel(BaseLogClusterModel):
         if len(tokens) == len(template):
             lines.append("\nToken 对齐:")
             for i, (log_token, tpl_token) in enumerate(zip(tokens, template)):
-                marker = '✓' if log_token in lcs_set else '✗'
+                marker = '✓' if i in matched_indices else '✗'
                 if log_token == tpl_token:
                     lines.append(f"  [{i}] {marker} {log_token} == {tpl_token}")
                 elif tpl_token == '<*>':
@@ -1549,6 +1667,7 @@ class SpellModel(BaseLogClusterModel):
             raise ValueError(f"无效的聚类 ID: {cluster_id}")
         
         cluster = self.clusters[cluster_id]
+        self._ensure_cluster_state(cluster)
         template = cluster['template']
         log_ids = cluster['log_ids']
         
@@ -1566,9 +1685,8 @@ class SpellModel(BaseLogClusterModel):
         wildcard_count = sum(1 for token in template if token == '<*>')
         
         avg_log_length = 0.0
-        if cluster['logs']:
-            total_length = sum(len(log) for log in cluster['logs'])
-            avg_log_length = total_length / len(cluster['logs'])
+        if log_ids:
+            avg_log_length = cluster['log_length_total'] / len(log_ids)
         
         summary = {
             'cluster_id': cluster_id,

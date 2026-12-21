@@ -2,21 +2,27 @@ import React, { useEffect, useCallback, useMemo } from 'react';
 import {
   Form,
   Input,
-  Segmented,
+  Radio,
   Select,
   Tooltip,
   InputNumber,
   FormInstance
 } from 'antd';
 import { useTranslation } from '@/utils/i18n';
-import { SegmentedItem, IndexViewItem } from '@/app/monitor/types';
+import {
+  SegmentedItem,
+  IndexViewItem,
+  CascaderItem,
+  UnitListItem
+} from '@/app/monitor/types';
 import { StrategyFields } from '@/app/monitor/types/event';
 import {
   useScheduleList,
   useMethodList,
   useGroupMethodList
 } from '@/app/monitor/hooks/event';
-import { SCHEDULE_UNIT_MAP } from '@/app/monitor/constants/event';
+import { COMPARISON_METHOD, SCHEDULE_UNIT_MAP } from '@/app/monitor/constants/event';
+import { STRATEGY_HINT_TEXT_CLASS } from './alertDurationFields';
 import { useConditionList } from '@/app/monitor/hooks';
 import { useObjectConfigInfo } from '@/app/monitor/hooks/integration/common/getObjectConfig';
 import { debounce } from 'lodash';
@@ -25,8 +31,18 @@ import MetricExpressionEditor from './metricExpressionEditor';
 import { MetricExpressionRow } from './metricExpressionTypes';
 import {
   buildMetricExpressionQueryCondition,
+  ConditionCount,
+  ConditionSource,
   MetricExpressionMode
 } from './formulaExpressionUtils';
+import {
+  COUNT_IF_ALGORITHM,
+  NEW_ALGORITHMS,
+  PER_SERIES_ALGORITHMS,
+  formatAlgorithmDisplayLabel,
+  getAlgorithmShortName,
+  groupAlgorithmOptions
+} from './strategyDetailUtils';
 
 const { Option } = Select;
 const { TextArea } = Input;
@@ -44,14 +60,24 @@ interface MetricDefinitionFormProps {
   metricExpressionMode: MetricExpressionMode;
   resultName: string;
   expression: string;
+  resultUnit: string | null;
   labelsByRef: Record<string, string[]>;
-  onCollectTypeChange: (id: string) => void;
+  groupedUnitOptions: CascaderItem[];
+  unitList: UnitListItem[];
+  onCollectTypeChange: (id: string | number) => void;
   onMetricRowsChange: (rows: MetricExpressionRow[]) => void;
+  onConditionCountChange?: (count: ConditionCount) => void;
+  onSourceChange?: (source: ConditionSource) => void;
   onResultNameChange: (value: string) => void;
   onExpressionChange: (value: string) => void;
+  onResultUnitChange: (value: string) => void;
   onPeriodChange: (val: number | null) => void;
   onPeriodUnitChange: (val: string) => void;
   onAlgorithmChange: (val: string) => void;
+  isEnumMetric?: boolean;
+  disableRateAlgorithm?: boolean;
+  countPredicate?: { method: string; value: number | null };
+  onCountPredicateChange?: (val: { method: string; value: number | null }) => void;
   isTrap: (getFieldValue: any) => boolean;
 }
 
@@ -66,22 +92,54 @@ const MetricDefinitionForm: React.FC<MetricDefinitionFormProps> = ({
   metricExpressionMode,
   resultName,
   expression,
+  resultUnit,
   labelsByRef,
+  groupedUnitOptions,
+  unitList,
   onCollectTypeChange,
   onMetricRowsChange,
+  onConditionCountChange,
+  onSourceChange,
   onResultNameChange,
   onExpressionChange,
+  onResultUnitChange,
   onPeriodChange,
   onPeriodUnitChange,
   onAlgorithmChange,
+  isEnumMetric = false,
+  disableRateAlgorithm = false,
+  countPredicate,
+  onCountPredicateChange,
   isTrap
 }) => {
   const { t } = useTranslation();
   const METHOD_LIST = useMethodList();
+  const algorithmOptions = useMemo(() => {
+    return METHOD_LIST.filter((item) => {
+      const value = String(item.value);
+      if (isEnumMetric && NEW_ALGORITHMS.includes(value)) {
+        return false;
+      }
+      if (
+        metricExpressionMode === 'formula' &&
+        PER_SERIES_ALGORITHMS.includes(value)
+      ) {
+        return false;
+      }
+      return true;
+    }).map((item) => ({
+      ...item,
+      disabled: disableRateAlgorithm && String(item.value) === 'rate'
+    }));
+  }, [METHOD_LIST, isEnumMetric, metricExpressionMode, disableRateAlgorithm]);
+  const groupedAlgorithmOptions = useMemo(
+    () => groupAlgorithmOptions(algorithmOptions),
+    [algorithmOptions]
+  );
   const GROUP_METHOD_LIST = useGroupMethodList();
   const SCHEDULE_LIST = useScheduleList();
   const CONDITION_LIST = useConditionList();
-  const { getGroupIds } = useObjectConfigInfo();
+  const { getGroupIds } = useObjectConfigInfo(monitorName);
 
   // 固定维度作为每个指标行的基础选项，指标标签由编辑器按行补充。
   const groupByOptions = useMemo(() => {
@@ -89,7 +147,6 @@ const MetricDefinitionForm: React.FC<MetricDefinitionFormProps> = ({
   }, [monitorName, getGroupIds]);
 
   // 防抖处理汇聚周期值变化
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   const debouncedPeriodChange = useCallback(
     debounce((val: number | null) => {
       onPeriodChange(val);
@@ -143,9 +200,17 @@ const MetricDefinitionForm: React.FC<MetricDefinitionFormProps> = ({
           }
           rules={[{ required: true, message: t('common.required') }]}
         >
-          <Segmented
-            className="custom-tabs"
+          <Select
+            style={{ width: '100%' }}
+            placeholder={t('monitor.events.collectionTemplate')}
+            showSearch
+            allowClear={false}
             options={pluginList}
+            filterOption={(input, option) =>
+              String(option?.label || '')
+                .toLowerCase()
+                .includes(input.toLowerCase())
+            }
             onChange={onCollectTypeChange}
           />
         </Form.Item>
@@ -177,6 +242,40 @@ const MetricDefinitionForm: React.FC<MetricDefinitionFormProps> = ({
             </Form.Item>
           ) : (
             <>
+              <Form.Item
+                label={
+                  <span className="w-[100px]">
+                    {t('monitor.events.conditionCount', '条件')}
+                  </span>
+                }
+                className="mb-[16px]"
+              >
+                <Radio.Group
+                  size="small"
+                  optionType="button"
+                  value={metricExpressionMode === 'multi' ? 'multi' : 'single'}
+                  onChange={(event) =>
+                    onConditionCountChange?.(event.target.value as ConditionCount)
+                  }
+                  options={[
+                    {
+                      label: t('monitor.events.conditionCountSingle'),
+                      value: 'single'
+                    },
+                    {
+                      label: t('monitor.events.conditionCountMulti'),
+                      value: 'multi'
+                    }
+                  ]}
+                />
+                <p className={`mb-0 mt-1 ${STRATEGY_HINT_TEXT_CLASS}`}>
+                  {t(
+                    metricExpressionMode === 'multi'
+                      ? 'monitor.events.conditionCountMultiHint'
+                      : 'monitor.events.conditionCountSingleHint'
+                  )}
+                </p>
+              </Form.Item>
               {/* 指标 */}
               <Form.Item<StrategyFields>
                 name="metric"
@@ -185,19 +284,26 @@ const MetricDefinitionForm: React.FC<MetricDefinitionFormProps> = ({
                 className="mb-[16px]"
               >
                 <MetricExpressionEditor
+                  id="basic_metric"
                   rows={metricRows}
                   mode={metricExpressionMode}
                   resultName={resultName}
                   expression={expression}
+                  resultUnit={resultUnit}
                   labelsByRef={labelsByRef}
                   originMetricData={originMetricData}
                   groupByOptions={groupByOptions}
                   groupMethods={GROUP_METHOD_LIST}
                   conditionMethods={CONDITION_LIST}
+                  algorithmOptions={algorithmOptions}
                   metricsLoading={metricsLoading}
+                  groupedUnitOptions={groupedUnitOptions}
+                  unitList={unitList}
                   onRowsChange={onMetricRowsChange}
+                  onSourceChange={onSourceChange}
                   onResultNameChange={onResultNameChange}
                   onExpressionChange={onExpressionChange}
+                  onResultUnitChange={onResultUnitChange}
                 />
               </Form.Item>
             </>
@@ -245,7 +351,7 @@ const MetricDefinitionForm: React.FC<MetricDefinitionFormProps> = ({
             }
           />
         </Form.Item>
-        <div className="text-[var(--color-text-3)] mt-[10px]">
+        <div className={`mt-[10px] ${STRATEGY_HINT_TEXT_CLASS}`}>
           {t('monitor.events.convergenceCycleTip')}
         </div>
       </Form.Item>
@@ -258,7 +364,7 @@ const MetricDefinitionForm: React.FC<MetricDefinitionFormProps> = ({
         }
       >
         {({ getFieldValue }) =>
-          isTrap(getFieldValue) ? null : (
+          isTrap(getFieldValue) || metricExpressionMode === 'multi' ? null : (
             <Form.Item<StrategyFields>
               required
               label={
@@ -274,6 +380,16 @@ const MetricDefinitionForm: React.FC<MetricDefinitionFormProps> = ({
                   {
                     required: true,
                     message: t('common.required')
+                  },
+                  {
+                    validator: async (_, value) => {
+                      if (disableRateAlgorithm && value === 'rate') {
+                        return Promise.reject(
+                          new Error(t('monitor.events.rateAlreadyInQuery'))
+                        );
+                      }
+                      return Promise.resolve();
+                    }
                   }
                 ]}
               >
@@ -283,29 +399,133 @@ const MetricDefinitionForm: React.FC<MetricDefinitionFormProps> = ({
                   }}
                   placeholder={t('monitor.events.convergenceMethod')}
                   showSearch
+                  optionFilterProp="label"
+                  filterOption={(input, option) => {
+                    const query = input.trim().toLowerCase();
+                    if (!query) return true;
+                    const label = String(option?.label || '').toLowerCase();
+                    const value = String(option?.value || '').toLowerCase();
+                    const shortName = getAlgorithmShortName(
+                      String(option?.value || '')
+                    ).toLowerCase();
+                    return (
+                      label.includes(query) ||
+                      value.includes(query) ||
+                      shortName.includes(query)
+                    );
+                  }}
                   onChange={onAlgorithmChange}
                 >
-                  {METHOD_LIST.map((item) => (
-                    <Option value={item.value} key={item.value}>
-                      <Tooltip
-                        overlayInnerStyle={{
-                          whiteSpace: 'pre-line',
-                          color: 'var(--color-text-1)'
-                        }}
-                        placement="rightTop"
-                        arrow={false}
-                        color="var(--color-bg-1)"
-                        title={item.title}
-                      >
-                        <span className="w-full flex">{item.label}</span>
-                      </Tooltip>
-                    </Option>
+                  {groupedAlgorithmOptions.map((group) => (
+                    <Select.OptGroup
+                      key={group.key}
+                      label={
+                        group.key === 'change'
+                          ? t('monitor.events.algorithmGroupChange')
+                          : t('monitor.events.algorithmGroupWindow')
+                      }
+                    >
+                      {group.options.map((item) => {
+                        const shortName = getAlgorithmShortName(
+                          String(item.value)
+                        );
+                        const showShort =
+                          Boolean(shortName) &&
+                          shortName !==
+                            String(item.label).trim().toUpperCase();
+                        return (
+                        <Option
+                          value={item.value}
+                          key={item.value}
+                          disabled={item.disabled}
+                          label={formatAlgorithmDisplayLabel(
+                            String(item.label),
+                            String(item.value)
+                          )}
+                        >
+                          <Tooltip
+                            overlayInnerStyle={{ whiteSpace: 'pre-line' }}
+                            placement="right"
+                            title={
+                              item.disabled
+                                ? t('monitor.events.rateAlreadyInQuery')
+                                : item.title
+                            }
+                          >
+                            <span className="flex w-full min-w-0 items-center">
+                              <span className="shrink-0 text-[var(--color-text-1)]">
+                                {item.label}
+                              </span>
+                              {showShort ? (
+                                <span className="text-[var(--color-text-3)]">
+                                  （{shortName}）
+                                </span>
+                              ) : null}
+                            </span>
+                          </Tooltip>
+                        </Option>
+                        );
+                      })}
+                    </Select.OptGroup>
                   ))}
                 </Select>
               </Form.Item>
-              <div className="text-[var(--color-text-3)] mt-[10px]">
+              <div className={`mt-[10px] ${STRATEGY_HINT_TEXT_CLASS}`}>
                 {t('monitor.events.convergenceMethodTip')}
               </div>
+            </Form.Item>
+          )
+        }
+      </Form.Item>
+      <Form.Item
+        noStyle
+        shouldUpdate={(prevValues, currentValues) =>
+          prevValues.algorithm !== currentValues.algorithm ||
+          prevValues.collect_type !== currentValues.collect_type
+        }
+      >
+        {({ getFieldValue }) =>
+          isTrap(getFieldValue) ||
+          getFieldValue('algorithm') !== COUNT_IF_ALGORITHM ? null : (
+            <Form.Item
+              label={
+                <span className="w-[100px]">
+                  {t('monitor.events.countPredicate')}
+                </span>
+              }
+              required
+            >
+              <InputNumber
+                className="w-full"
+                addonBefore={
+                  <Select
+                    value={countPredicate?.method || '>'}
+                    popupMatchSelectWidth={false}
+                    style={{ width: 80 }}
+                    aria-label={t('monitor.events.method')}
+                    onChange={(method) =>
+                      onCountPredicateChange?.({
+                        method,
+                        value: countPredicate?.value ?? null
+                      })
+                    }
+                  >
+                    {COMPARISON_METHOD.map((item) => (
+                      <Option value={item.value} key={String(item.value)}>
+                        {item.label}
+                      </Option>
+                    ))}
+                  </Select>
+                }
+                value={countPredicate?.value}
+                placeholder={t('common.inputTip')}
+                onChange={(value) =>
+                  onCountPredicateChange?.({
+                    method: countPredicate?.method || '>',
+                    value: typeof value === 'number' ? value : null
+                  })
+                }
+              />
             </Form.Item>
           )
         }

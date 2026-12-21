@@ -1,14 +1,11 @@
 """CMDB InstanceManage 纯逻辑方法覆盖测试（不触图数据库）。
 
-对照 spec/prd/CMDB·视图/资产：拓扑节点权限裁剪、校验属性映射、权限过滤参数、导入结果消息。
+对照 specs/capabilities/legacy-prd-cmdb-视图.md：拓扑节点权限裁剪、校验属性映射、权限过滤参数、导入结果消息。
 """
 
 from types import SimpleNamespace
 
-import pytest
-
 from apps.cmdb.services.instance import InstanceManage as IM
-
 
 # --------------------------------------------------------------------------
 # _collect_topology_node_ids / _prune_topology_node
@@ -106,6 +103,16 @@ def test_build_check_attr_map():
     assert m["is_only"] == {"name": "名称"}
     assert m["is_required"] == {"name": "名称"}
     assert "desc" in m["editable"]
+
+
+def test_build_check_attr_map_excludes_system_link_unique_flags():
+    attrs = [
+        {"attr_id": "inst_name", "attr_name": "实例名", "is_only": True},
+        {"attr_id": "node_id", "attr_name": "节点ID", "is_only": True},
+        {"attr_id": "monitor_id", "attr_name": "监控实例ID", "is_only": True, "is_system_link": True},
+    ]
+    m = IM._build_check_attr_map(attrs)
+    assert m["is_only"] == {"inst_name": "实例名"}
 
 
 def test_build_check_attr_map_no_update():

@@ -3,15 +3,33 @@
   "plugin": "Access ARRIS Cadant SNMP",
   "templates": [
     {
+      "metric_name": "device_cpu_usage",
+      "name": "Card CPU usage high",
+      "alert_name": "Card CPU usage high，当前 ${value}",
+      "algorithm": "Threshold",
+      "threshold": 85,
+      "level": "warning"
+    },
+    {
+      "metric_name": "device_memory_usage",
+      "name": "Card heap memory usage high",
+      "alert_name": "Card heap memory usage high，当前 ${value}",
+      "algorithm": "Threshold",
+      "threshold": 85,
+      "level": "warning"
+    },
+    {
       "metric_name": "device_temperature_celsius",
-      "alert_name": "Fan ambient temperature high",
+      "name": "Fan ambient temperature high",
+      "alert_name": "Fan ambient temperature high，当前 ${value}",
       "algorithm": "Threshold",
       "threshold": 70,
       "level": "warning"
     },
     {
       "metric_name": "device_disk_usage",
-      "alert_name": "Disk volume usage high",
+      "name": "Disk volume usage high",
+      "alert_name": "Disk volume usage high，当前 ${value}",
       "algorithm": "Threshold",
       "threshold": 85,
       "level": "warning"

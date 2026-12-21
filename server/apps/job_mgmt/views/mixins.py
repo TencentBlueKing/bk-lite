@@ -10,14 +10,16 @@ from rest_framework import serializers, status
 from rest_framework.response import Response
 
 from apps.core.utils.team_utils import get_current_team
+from apps.job_mgmt.utils.i18n import job_message
 from apps.system_mgmt.utils.operation_log_utils import log_operation
 
 
 class TeamResolveMixin:
     """从请求解析用户归属团队（API-Secret 或会话 cookie）。
 
-    供开放接口（``OpenFileUploadView`` / ``OpenFileDeleteView``，APIView + API-Secret 鉴权）
-    复用：按团队归属上传文件、校验删除权限。
+    供开放接口（``OpenFileUploadView`` / ``OpenFileDeleteView`` /
+    ``OpenScriptExecuteView`` / ``OpenJobStatusView`` / ``OpenJobDetailView``，
+    APIView + API-Secret 鉴权）复用：按团队归属上传文件、校验删除权限、执行作业与查询状态。
 
     解析优先级：
 
@@ -64,7 +66,7 @@ class TeamResolveMixin:
             # 校验用户是否有权限访问该 team
             if not getattr(request.user, "is_superuser", False):
                 if current_team not in user_group_ids:
-                    return None, "无权访问该团队数据"
+                    return None, job_message(request, "error.team_access_denied", "You do not have access to this team data")
 
             return current_team, None
 
@@ -80,7 +82,7 @@ class BatchDeleteMixin:
     .. code-block:: python
 
         class TargetViewSet(BatchDeleteMixin, AuthViewSet):
-            batch_delete_serializer_class = TargetBatchDeleteSerializer
+            batch_delete_serializer_class = SelectionSerializer
             batch_delete_log_label = "目标"
 
             @action(detail=False, methods=["post"])
@@ -119,7 +121,9 @@ class BatchDeleteMixin:
         instances = self.get_batch_delete_queryset(ids)
         self.pre_batch_delete(instances)
 
-        deleted_count, _ = instances.delete()
+        # QuerySet.delete() 的首项包含级联删除行数；API 契约只返回用户所选主对象数。
+        deleted_count = instances.count()
+        instances.delete()
         response = Response({"deleted_count": deleted_count}, status=status.HTTP_200_OK)
         if response.status_code == status.HTTP_200_OK and self.batch_delete_log_label:
             log_operation(request, "delete", "job", f"批量删除{self.batch_delete_log_label}: (共{deleted_count}个)")

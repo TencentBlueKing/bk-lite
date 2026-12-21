@@ -1,0 +1,49 @@
+{
+  "type": "object",
+  "properties": {
+    "targets": {
+      "type": "array", "title": "目标主机", "description": "可从左侧拖入兼容字段，或从节点管理和作业平台选择主机；两个来源不能混选",
+      "items": {"type": "string", "pattern": "^(node:[^:]+|manual:[0-9]+)$"},
+      "minItems": 1, "maxItems": 100, "uniqueItems": true
+    },
+    "script_type": {
+      "type": "string", "title": "脚本类型",       "enum": ["shell", "bat", "python", "powershell"],
+      "x-enum-labels": {"shell": "Shell", "bat": "Bat", "python": "Python", "powershell": "PowerShell"},
+      "default": "shell", "x-binding": "literal-only"
+    },
+    "script_content": {"type": "string", "title": "脚本内容", "maxLength": 100000, "x-widget": "textarea", "x-binding": "literal-only"},
+    "execution_params": {"type": "string", "title": "执行参数", "maxLength": 4000, "x-binding": "literal-only"},
+    "execution_param_bindings": {
+      "type": "array", "title": "执行参数", "maxItems": 50,
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "kind": {"const": "literal"},
+              "value": {"type": ["string", "number", "boolean", "array", "object"]},
+              "name": {"type": "string", "minLength": 1, "maxLength": 128},
+              "is_modified": {"type": "boolean"}
+            },
+            "required": ["kind", "value"], "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {"const": "reference"},
+              "expression": {"type": "string", "pattern": "^\\$\\{[\\w-]+(?:\\.[\\w-]+)+\\}$"},
+              "name": {"type": "string", "minLength": 1, "maxLength": 128},
+              "is_modified": {"type": "boolean"}
+            },
+            "required": ["kind", "expression"], "additionalProperties": false
+          }
+        ]
+      }
+    },
+    "script_id": {"type": "integer", "title": "脚本模板", "minimum": 1, "x-binding": "literal-only"},
+    "playbook_id": {"type": "integer", "title": "Playbook 模板", "minimum": 1, "x-binding": "literal-only"},
+    "timeout_seconds": {"type": "integer", "title": "超时（秒）", "minimum": 30, "maximum": 3600, "default": 600, "x-binding": "literal-only"}
+  },
+  "required": ["targets"],
+  "additionalProperties": false
+}

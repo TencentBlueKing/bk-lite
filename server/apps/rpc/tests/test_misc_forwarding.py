@@ -5,7 +5,6 @@ operation_analysis / alerts / stargazer 客户端的方法名 + 参数转发契�
 统一把 self.client 替换为记录器，断言转发的方法名与入参，不触达真实 NATS。
 """
 import pydantic.root_model  # noqa
-
 import pytest
 
 pytestmark = pytest.mark.unit
@@ -31,6 +30,7 @@ def _last(rec):
 
 # --------------------------- CMDB ---------------------------
 
+
 @pytest.fixture
 def cmdb(monkeypatch):
     monkeypatch.setenv("IS_LOCAL_RPC", "0")
@@ -54,52 +54,128 @@ def test_cmdb_get_module_list(cmdb):
 
 def test_cmdb_search_instances(cmdb):
     cmdb.search_instances(ip="1.1.1.1")
-    assert _last(cmdb.client) == ("run", "search_instances", (), {"ip": "1.1.1.1"})
+    assert _last(cmdb.client) == ("run", "search_instances", (), {"params": {"ip": "1.1.1.1"}})
 
 
 def test_cmdb_search_instances_batch(cmdb):
     cmdb.search_instances_batch(items=[1, 2])
-    assert _last(cmdb.client) == ("run", "search_instances_batch", (), {"items": [1, 2]})
+    assert _last(cmdb.client) == ("run", "search_instances_batch", (), {"params": {"items": [1, 2]}})
+
+
+def test_cmdb_search_instances_batch_preserves_prebuilt_params_envelope(cmdb):
+    params = {"protocol_version": "2", "model_id": "host", "inst_uuids": ["u1"], "organization_ids": [1]}
+    cmdb.search_instances_batch(params=params)
+    assert _last(cmdb.client) == ("run", "search_instances_batch", (), {"params": params})
 
 
 def test_cmdb_list_instances(cmdb):
     cmdb.list_instances(model_id="host", page=1)
-    assert _last(cmdb.client) == ("run", "list_instances", (), {"model_id": "host", "page": 1})
+    assert _last(cmdb.client) == ("run", "list_instances", (), {"params": {"model_id": "host", "page": 1}})
 
 
 def test_cmdb_search_model_attrs(cmdb):
     cmdb.search_model_attrs(model_id="host")
-    assert _last(cmdb.client) == ("run", "search_model_attrs", (), {"model_id": "host"})
+    assert _last(cmdb.client) == ("run", "search_model_attrs", (), {"params": {"model_id": "host"}})
 
 
 def test_cmdb_search_models(cmdb):
     cmdb.search_models(classification_id="biz")
-    assert _last(cmdb.client) == ("run", "search_models", (), {"classification_id": "biz"})
+    assert _last(cmdb.client) == ("run", "search_models", (), {"params": {"classification_id": "biz"}})
+
+
+def test_cmdb_search_models_for_llm(cmdb):
+    cmdb.search_models_for_llm(classification_id="biz")
+    assert _last(cmdb.client) == ("run", "search_models_for_llm", (), {"params": {"classification_id": "biz"}})
+
+
+def test_cmdb_list_instances_for_llm(cmdb):
+    cmdb.list_instances_for_llm(model_id="host", page=1)
+    assert _last(cmdb.client) == ("run", "list_instances_for_llm", (), {"params": {"model_id": "host", "page": 1}})
 
 
 def test_cmdb_search_classifications(cmdb):
     cmdb.search_classifications(include_hidden=False)
-    assert _last(cmdb.client) == ("run", "search_classifications", (), {"include_hidden": False})
+    assert _last(cmdb.client) == ("run", "search_classifications", (), {"params": {"include_hidden": False}})
 
 
 def test_cmdb_search_model_associations(cmdb):
     cmdb.search_model_associations(model_id="host")
-    assert _last(cmdb.client) == ("run", "search_model_associations", (), {"model_id": "host"})
+    assert _last(cmdb.client) == ("run", "search_model_associations", (), {"params": {"model_id": "host"}})
 
 
 def test_cmdb_search_instance_associations(cmdb):
     cmdb.search_instance_associations(model_id="host", inst_id=1)
-    assert _last(cmdb.client) == ("run", "search_instance_associations", (), {"model_id": "host", "inst_id": 1})
+    assert _last(cmdb.client) == ("run", "search_instance_associations", (), {"params": {"model_id": "host", "inst_id": 1}})
 
 
 def test_cmdb_create_instance_association(cmdb):
     cmdb.create_instance_association(src_inst_id=1, dst_inst_id=2)
-    assert _last(cmdb.client) == ("run", "create_instance_association", (), {"src_inst_id": 1, "dst_inst_id": 2})
+    assert _last(cmdb.client) == (
+        "run",
+        "create_instance_association",
+        (),
+        {"params": {"src_inst_id": 1, "dst_inst_id": 2}},
+    )
+
+
+def test_cmdb_create_instance_association_for_llm(cmdb):
+    cmdb.create_instance_association_for_llm(src_inst_uuid="s1", dst_inst_uuid="d1", model_asst_id="a1")
+    assert _last(cmdb.client) == (
+        "run",
+        "create_instance_association_for_llm",
+        (),
+        {"params": {"src_inst_uuid": "s1", "dst_inst_uuid": "d1", "model_asst_id": "a1"}},
+    )
 
 
 def test_cmdb_delete_instance_association(cmdb):
     cmdb.delete_instance_association(asso_id=9)
-    assert _last(cmdb.client) == ("run", "delete_instance_association", (), {"asso_id": 9})
+    assert _last(cmdb.client) == ("run", "delete_instance_association", (), {"params": {"asso_id": 9}})
+
+
+def test_cmdb_delete_instance_association_for_llm(cmdb):
+    cmdb.delete_instance_association_for_llm(src_inst_uuid="s1", dst_inst_uuid="d1", model_asst_id="a1")
+    assert _last(cmdb.client) == (
+        "run",
+        "delete_instance_association_for_llm",
+        (),
+        {"params": {"src_inst_uuid": "s1", "dst_inst_uuid": "d1", "model_asst_id": "a1"}},
+    )
+
+
+def test_cmdb_create_instance(cmdb):
+    cmdb.create_instance(model_id="host", instance_info={"inst_name": "box"})
+    assert _last(cmdb.client) == (
+        "run",
+        "create_instance",
+        (),
+        {"params": {"model_id": "host", "instance_info": {"inst_name": "box"}}},
+    )
+
+
+def test_cmdb_create_instance_for_llm(cmdb):
+    cmdb.create_instance_for_llm(model_id="host", instance_info={"inst_name": "box"})
+    assert _last(cmdb.client) == (
+        "run",
+        "create_instance_for_llm",
+        (),
+        {"params": {"model_id": "host", "instance_info": {"inst_name": "box"}}},
+    )
+
+
+def test_cmdb_update_instance_for_llm(cmdb):
+    cmdb.update_instance_for_llm(inst_uuid="u1", update_attr={"k": "v"})
+    assert _last(cmdb.client) == (
+        "run",
+        "update_instance_for_llm",
+        (),
+        {"params": {"inst_uuid": "u1", "update_attr": {"k": "v"}}},
+    )
+
+
+def test_cmdb_delete_instance_for_llm(cmdb):
+    cmdb.delete_instance_for_llm(inst_uuid="u1")
+    assert _last(cmdb.client) == ("run", "delete_instance_for_llm", (), {"params": {"inst_uuid": "u1"}})
 
 
 def test_cmdb_sync_display_fields(cmdb):
@@ -110,6 +186,98 @@ def test_cmdb_sync_display_fields(cmdb):
 def test_cmdb_model_inst_count(cmdb):
     cmdb.model_inst_count(model_id="host")
     assert _last(cmdb.client) == ("run", "model_inst_count", (), {"model_id": "host"})
+
+
+def test_cmdb_license_instance_count(cmdb):
+    cmdb.license_instance_count()
+    assert _last(cmdb.client) == ("run", "license_cmdb_instance_count", (), {})
+
+
+def test_cmdb_get_monitor_ids_by_inst_uuids(cmdb):
+    payload = {"inst_uuids": ["aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"], "user_info": {"team": 1}}
+    cmdb.get_monitor_ids_by_inst_uuids(**payload)
+    assert _last(cmdb.client) == ("run", "get_monitor_ids_by_inst_uuids", (), payload)
+
+
+def test_cmdb_list_monitored_hosts(cmdb):
+    cmdb.list_monitored_hosts(user_info={"team": 1})
+    assert _last(cmdb.client) == ("run", "list_monitored_hosts", (), {"user_info": {"team": 1}})
+
+
+def test_cmdb_list_application_systems(cmdb):
+    cmdb.list_application_systems(user_info={"team": 1})
+    assert _last(cmdb.client) == ("run", "list_application_systems", (), {"user_info": {"team": 1}})
+
+
+def test_cmdb_list_host_uuids_for_systems(cmdb):
+    payload = {"system_uuids": ["s1"], "user_info": {"team": 1}}
+    cmdb.list_host_uuids_for_systems(**payload)
+    assert _last(cmdb.client) == ("run", "list_host_uuids_for_systems", (), payload)
+
+
+def test_cmdb_list_monitored_hosts_for_systems(cmdb):
+    payload = {"system_uuids": ["s1"], "user_info": {"team": 1}}
+    cmdb.list_monitored_hosts_for_systems(**payload)
+    assert _last(cmdb.client) == ("run", "list_monitored_hosts_for_systems", (), payload)
+
+
+def test_cmdb_network_topology_among_uuids(cmdb):
+    payload = {"inst_uuids": ["aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"], "user_info": {"team": 1}}
+    cmdb.network_topology_among_uuids(**payload)
+    assert _last(cmdb.client) == ("run", "network_topology_among_uuids", (), payload)
+
+
+def test_cmdb_incident_impact_topology(cmdb):
+    payload = {"inst_uuids": ["aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"], "user_info": {"team": 1, "user": "alice"}}
+    cmdb.incident_impact_topology(**payload)
+    assert _last(cmdb.client) == ("run", "incident_impact_topology", (), payload)
+
+
+def test_cmdb_network_topology_by_uuid(cmdb):
+    payload = {
+        "inst_uuid": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        "depth": 1,
+        "user_info": {"team": 1},
+    }
+    cmdb.network_topology_by_uuid(**payload)
+    assert _last(cmdb.client) == ("run", "network_topology_by_uuid", (), payload)
+
+
+def test_cmdb_topo_search_lite_by_uuid(cmdb):
+    payload = {"inst_uuid": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "user_info": {"team": 1}}
+    cmdb.topo_search_lite_by_uuid(**payload)
+    assert _last(cmdb.client) == ("run", "topo_search_lite_by_uuid", (), payload)
+
+
+def test_cmdb_ingest_from_source_wraps_flat_kwargs_as_params(cmdb):
+    """NATS handler 是 ingest_from_source(params)；RPC 必须整包，不能摊成顶层 kwargs。"""
+    cmdb.ingest_from_source(
+        source_module="node_mgmt",
+        source_id="n1",
+        event_type="upsert",
+        allowed_org_ids=[1],
+        operator="admin",
+    )
+    assert _last(cmdb.client) == (
+        "run",
+        "ingest_from_source",
+        (),
+        {
+            "params": {
+                "source_module": "node_mgmt",
+                "source_id": "n1",
+                "event_type": "upsert",
+                "allowed_org_ids": [1],
+                "operator": "admin",
+            }
+        },
+    )
+
+
+def test_cmdb_create_manual_config_files(cmdb):
+    params = {"protocol_version": "2", "allowed_org_ids": [1], "items": [{"instance_uuid": "u1"}]}
+    cmdb.create_manual_config_files(params=params)
+    assert _last(cmdb.client) == ("run", "create_manual_config_files", (), {"params": params})
 
 
 def test_cmdb_local_client_appclient_path(monkeypatch):
@@ -140,6 +308,7 @@ def test_cmdb_env_forces_local(monkeypatch):
 
 
 # --------------------------- Log ---------------------------
+
 
 @pytest.fixture
 def log(monkeypatch):
@@ -212,6 +381,29 @@ def test_log_ana_search_custom_limit(log_ana):
     )
 
 
+def test_log_ana_list_log_groups(log_ana):
+    log_ana.list_log_groups(user_info={"team": 1})
+    assert _last(log_ana.client) == ("run", "list_log_groups", (), {"user_info": {"team": 1}})
+
+
+def test_log_ana_search_structured(log_ana):
+    log_ana.search_structured({"keyword": "err"}, user_info={"team": 1})
+    assert _last(log_ana.client) == (
+        "run",
+        "log_search_structured",
+        (),
+        {"query_data": {"keyword": "err"}, "user_info": {"team": 1}},
+    )
+
+
+def test_log_ana_local_client_appclient_path(monkeypatch):
+    monkeypatch.setenv("IS_LOCAL_RPC", "1")
+    from apps.rpc.log import LogOperationAnaRpc
+
+    rpc = LogOperationAnaRpc()
+    assert rpc.client.path == "apps.log.nats.log"
+
+
 def test_log_ana_hits_defaults(log_ana):
     log_ana.hits("q", "1h", "host")
     assert _last(log_ana.client) == (
@@ -243,7 +435,18 @@ def test_log_ana_query_alert_segments(log_ana):
     )
 
 
+def test_log_ana_count_successful_logins_by_host(log_ana):
+    log_ana.count_successful_logins_by_host(hosts=[], time_range="7d")
+    assert _last(log_ana.client) == (
+        "run",
+        "count_successful_logins_by_host",
+        (),
+        {"hosts": [], "time_range": "7d"},
+    )
+
+
 # --------------------------- MLOps ---------------------------
+
 
 @pytest.fixture
 def mlops(monkeypatch):
@@ -274,6 +477,7 @@ def test_mlops_local_client_appclient_path(monkeypatch):
 
 
 # --------------------------- OpsPilot ---------------------------
+
 
 @pytest.fixture
 def opspilot(monkeypatch):
@@ -309,6 +513,7 @@ def test_opspilot_local_client_appclient_path(monkeypatch):
 
 
 # --------------------------- JobMgmt ---------------------------
+
 
 @pytest.fixture
 def job(monkeypatch):
@@ -349,6 +554,7 @@ def test_job_env_forces_local(monkeypatch):
 
 # --------------------------- ConsoleMgmt ---------------------------
 
+
 @pytest.fixture
 def console(monkeypatch):
     monkeypatch.setenv("IS_LOCAL_RPC", "0")
@@ -381,6 +587,7 @@ def test_console_remote_client_is_rpcclient():
 
 # --------------------------- OperationAnalysisRPC ---------------------------
 
+
 @pytest.fixture
 def op_ana():
     from apps.rpc.operation_analysis import OperationAnalysisRPC
@@ -391,8 +598,16 @@ def op_ana():
 
 
 def test_op_ana_get_module_data(op_ana):
-    op_ana.get_module_data(module="x")
-    assert _last(op_ana.client) == ("run", "get_operation_analysis_module_data", (), {"module": "x"})
+    from apps.operation_analysis.nats.auth import verify_module_data_request
+
+    params = {"module": "directory", "child_module": "dashboard", "page": 1, "page_size": 100, "group_id": 7}
+
+    op_ana.get_module_data(**params, _internal_auth="caller-controlled")
+
+    call_type, method_name, args, kwargs = _last(op_ana.client)
+    token = kwargs.pop("_internal_auth")
+    assert (call_type, method_name, args, kwargs) == ("run", "get_operation_analysis_module_data_v2", (), params)
+    verify_module_data_request(token, **params)
 
 
 def test_op_ana_get_module_list(op_ana):
@@ -410,6 +625,7 @@ def test_op_ana_construct_uses_rpcclient():
 
 # --------------------------- AlertOperationAnaRpc ---------------------------
 
+
 @pytest.fixture
 def alert_ana():
     from apps.rpc.alerts import AlertOperationAnaRpc
@@ -424,12 +640,53 @@ def test_alert_get_trend_data_kwargs(alert_ana):
     assert _last(alert_ana.client) == ("run", "get_alert_trend_data", (), {"group_by": "level", "filters": {"a": 1}})
 
 
+def test_alert_get_open_close_trend_kwargs(alert_ana):
+    alert_ana.get_alert_open_close_trend(time=["2026-01-01T00:00:00Z", "2026-01-08T00:00:00Z"])
+    assert _last(alert_ana.client) == (
+        "run",
+        "get_alert_open_close_trend",
+        (),
+        {"time": ["2026-01-01T00:00:00Z", "2026-01-08T00:00:00Z"]},
+    )
+
+
 def test_alert_get_trend_data_positional(alert_ana):
     alert_ana.get_alert_trend_data("level", {"a": 1})
     assert _last(alert_ana.client) == ("run", "get_alert_trend_data", ("level", {"a": 1}), {})
 
 
-def test_alert_ana_uses_operation_analysis_rpc():
+def test_alert_ana_list_alerts(alert_ana):
+    alert_ana.list_alerts({"status": "unassigned"}, user_info={"team": 1})
+    assert _last(alert_ana.client) == (
+        "run",
+        "list_alerts",
+        (),
+        {"query_data": {"status": "unassigned"}, "user_info": {"team": 1}},
+    )
+
+
+def test_alert_ana_get_alert_detail(alert_ana):
+    alert_ana.get_alert_detail("ALERT-1", user_info={"team": 1})
+    assert _last(alert_ana.client) == (
+        "run",
+        "get_alert_detail",
+        (),
+        {"alert_id": "ALERT-1", "user_info": {"team": 1}},
+    )
+
+
+def test_alert_ana_list_alert_events(alert_ana):
+    alert_ana.list_alert_events("ALERT-1", {"page": 1}, user_info={"team": 1})
+    assert _last(alert_ana.client) == (
+        "run",
+        "list_alert_events",
+        (),
+        {"alert_id": "ALERT-1", "query_data": {"page": 1}, "user_info": {"team": 1}},
+    )
+
+
+def test_alert_ana_uses_operation_analysis_rpc(monkeypatch):
+    monkeypatch.setenv("IS_LOCAL_RPC", "0")
     from apps.rpc.alerts import AlertOperationAnaRpc
     from apps.rpc.base import OperationAnalysisRpc
 
@@ -437,7 +694,16 @@ def test_alert_ana_uses_operation_analysis_rpc():
     assert isinstance(obj.client, OperationAnalysisRpc)
 
 
+def test_alert_ana_local_client_appclient_path(monkeypatch):
+    monkeypatch.setenv("IS_LOCAL_RPC", "1")
+    from apps.rpc.alerts import AlertOperationAnaRpc
+
+    obj = AlertOperationAnaRpc()
+    assert obj.client.path == "apps.alerts.nats.nats"
+
+
 # --------------------------- Stargazer ---------------------------
+
 
 @pytest.fixture
 def stargazer():
@@ -488,6 +754,29 @@ def test_stargazer_health_check_custom_timeout(stargazer):
         "health_check",
         ({"execute_timeout": 20},),
         {"_timeout": 20},
+    )
+
+
+def test_stargazer_round_metadata_query_forwards_payload_and_timeout(stargazer):
+    payload = {
+        "schema_version": 1,
+        "collection_task_id": "321",
+        "instance_id": "cmdb_321",
+        "lookups": [
+            {
+                "collection_target": "10.0.0.8",
+                "publish_timestamp_ms": 1780000000123,
+            }
+        ],
+    }
+
+    stargazer.get_collection_round_metadata(payload, timeout=3)
+
+    assert _last(stargazer.client) == (
+        "request",
+        "get_collection_round_metadata",
+        (),
+        {"_timeout": 3, **payload},
     )
 
 

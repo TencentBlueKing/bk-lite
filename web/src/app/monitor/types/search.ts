@@ -1,5 +1,9 @@
 import React from 'react';
 import { MetricItem, ObjectItem, ChartData } from './index';
+import type {
+  SearchChartView,
+  SearchTableKind
+} from '@/app/monitor/(pages)/search/searchChartPresentation';
 
 export interface InstanceItem {
   instance_id: string;
@@ -28,11 +32,34 @@ export interface SearchParams {
   end?: number;
   start?: number;
   step?: number;
-  query: string;
+  interval_seconds?: number;
+  query?: string;
+  capability_id?: string;
+  capability_params?: Record<string, unknown>;
+  scope?: {
+    type: 'host_process';
+    host_monitor_object_id: React.Key;
+    host_instance_id: React.Key;
+    process_names?: string[];
+  };
+  monitor_object_id?: React.Key;
+  metric_id?: React.Key;
+  instance_ids?: string[];
+  filters?: Array<{
+    label: string;
+    operator: string;
+    value: string;
+  }>;
+  aggregation?: string;
   source_unit?: string;
   auto_convert_unit?: boolean;
   detect_gaps?: boolean;
   collection_interval?: number;
+  card_budget?: boolean;
+  keyword?: string;
+  ip?: string;
+  page?: number;
+  page_size?: number;
 }
 
 export interface QueryGroup {
@@ -41,11 +68,13 @@ export interface QueryGroup {
   object: React.Key;
   plugin: React.Key | null;
   instanceIds: string[];
-  metric: React.Key | null;
+  metric: React.Key | React.Key[] | null;
   legacyMetricName?: string | null;
   aggregation: string;
   conditions: ConditionItem[];
   collapsed: boolean;
+  viewMode?: SearchChartView;
+  tableKind?: SearchTableKind | null;
 }
 
 export interface SearchPayload {
@@ -61,6 +90,13 @@ export interface QueryPanelRef {
   getSearchPayload: () => SearchPayload | null;
   canSearch: () => boolean;
   getActiveGroup: () => QueryGroup;
+  updateGroupPresentation: (
+    groupId: string,
+    presentation: {
+      viewMode: SearchChartView;
+      tableKind: SearchTableKind | null;
+    }
+  ) => void;
 }
 
 export interface QueryPanelProps {
@@ -68,6 +104,7 @@ export interface QueryPanelProps {
 }
 
 export interface ChartItem {
+  cardId?: string;
   groupId: string;
   groupName: string;
   metric: MetricItem | null;
@@ -91,10 +128,12 @@ export interface QueryGroupData {
   object: React.Key;
   plugin?: React.Key | null;
   instance_ids: string[];
-  metric: React.Key | null;
+  metric: React.Key | React.Key[] | null;
   legacy_metric_name?: string | null;
   aggregation: string;
   conditions: ConditionItemData[];
+  view_mode?: SearchChartView | 'table';
+  table_kind?: SearchTableKind | null;
 }
 
 export interface SaveConditionParams {

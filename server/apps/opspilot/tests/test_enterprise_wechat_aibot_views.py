@@ -52,16 +52,24 @@ def test_build_flow_input_uses_chatid_as_session_id():
         "node_id": "node-1",
         "channel": "enterprise_wechat_aibot",
         "is_third_party": True,
+        "locale": "zh-Hans",
         "entry_type": "enterprise_wechat_aibot",
         "session_id": "chat-1",
         "response_url": "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=abc",
+        "wiki_material_actor": {
+            "mode": "external",
+            "username": "",
+            "domain": "",
+            "sender_id": "user-1",
+        },
     }
 
 
 def test_agent_resolves_enterprise_wechat_aibot_as_third_party_trigger():
+    """企业微信 AIBot 触发器:production 实际返回 'interactive'(已从 third_party 改为 interactive 触发器类型)。"""
     result = AgentNode._resolve_trigger_type({"entry_type": "enterprise_wechat_aibot"})
 
-    assert result == "third_party"
+    assert result == "interactive"
 
 
 def test_enterprise_wechat_aibot_get_delegates_to_handler(request_factory):
@@ -260,9 +268,16 @@ def test_handle_aibot_message_dispatches_text_message(request_factory):
             "node_id": "node-1",
             "channel": "enterprise_wechat_aibot",
             "is_third_party": True,
+            "locale": "zh-Hans",
             "entry_type": "enterprise_wechat_aibot",
             "session_id": "chat-1",
             "response_url": "https://example.com/response",
+            "wiki_material_actor": {
+                "mode": "external",
+                "username": "",
+                "domain": "",
+                "sender_id": "user-1",
+            },
         },
         sender_id="user-1",
         config={

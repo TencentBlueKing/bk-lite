@@ -1,31 +1,27 @@
 "use client";
-import React, { useMemo } from 'react';
-import { Button, Input, Form, Spin, Popconfirm } from 'antd';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Button, Popconfirm } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
 import { useTranslation } from '@/utils/i18n';
 import { useSearchParams } from 'next/navigation';
 import CustomTable from '@/components/custom-table';
-import GroupTreeSelect from '@/components/group-tree-select';
-import OperateModal from '@/components/operate-modal';
-import DynamicForm from '@/components/dynamic-form';
+import SystemManagerFillTable from '@/app/system-manager/components/system-manager-fill-table';
 import PermissionWrapper from "@/components/permission";
-import PermissionRule from '@/app/system-manager/components/application/permissionRule';
+import SearchActionBar from '@/components/search-action-bar';
+import UserRuleFormModal from '@/app/system-manager/components/user/userRuleFormModal';
 import type { DataItem } from '@/app/system-manager/types/permission';
 import {
   useDataList,
+  useDataModal,
   useModuleConfig,
-  useDataModal
 } from '@/app/system-manager/hooks/useDataManagement';
-
-const { Search } = Input;
+import { describeRuleRange, moduleDisplayNames } from '@/app/system-manager/utils/ruleRange';
 
 const DataManagement: React.FC = () => {
   const { t } = useTranslation();
   const searchParams = useSearchParams();
   const id = searchParams ? searchParams.get('id') : null;
   const clientId = searchParams ? searchParams.get('clientId') : null;
-
-  const [dataForm] = Form.useForm();
 
   const {
     dataList,
@@ -40,28 +36,54 @@ const DataManagement: React.FC = () => {
   } = useDataList({ clientId });
 
   const {
-    supportedModules,
-    moduleConfigs,
-    fetchAppModules
-  } = useModuleConfig({ clientId });
-
-  const {
     dataModalOpen,
+    selectedData,
     isEditing,
     modalLoading,
-    currentGroupId,
+    defaultGroupId,
     showDataModal,
     handleDataModalSubmit,
     handleModalCancel,
-    handleGroupChange
   } = useDataModal({
     clientId,
-    supportedModules,
-    moduleConfigs,
-    fetchAppModules,
     fetchDataList,
-    dataForm
   });
+  const { moduleConfigs, moduleConfigLoading, fetchAppModules } = useModuleConfig({ clientId });
+  const [copyDraft, setCopyDraft] = useState<DataItem | null>(null);
+  const formRule = isEditing ? selectedData : copyDraft;
+
+  useEffect(() => {
+    void fetchAppModules();
+  }, [fetchAppModules]);
+
+  const rangeLabels = useMemo(() => moduleDisplayNames(moduleConfigs), [moduleConfigs]);
+  const tableRows = useMemo(
+    () => moduleConfigLoading ? [] : dataList.map((item) => ({
+      ...item,
+      rangeText: describeRuleRange(item.rules, t, rangeLabels),
+    })),
+    [dataList, moduleConfigLoading, rangeLabels, t],
+  );
+
+  const openCreate = useCallback(() => {
+    setCopyDraft(null);
+    showDataModal();
+  }, [showDataModal]);
+
+  const openEdit = useCallback((record: DataItem) => {
+    setCopyDraft(null);
+    showDataModal(record);
+  }, [showDataModal]);
+
+  const openCopy = useCallback((record: DataItem) => {
+    setCopyDraft({ ...record, name: '', description: '' });
+    showDataModal();
+  }, [showDataModal]);
+
+  const closeForm = useCallback(() => {
+    setCopyDraft(null);
+    handleModalCancel();
+  }, [handleModalCancel]);
 
   const columns = useMemo(() => [
     {
@@ -73,6 +95,12 @@ const DataManagement: React.FC = () => {
       title: t('system.data.description'),
       dataIndex: 'description',
       key: 'description',
+    },
+    {
+      title: t('system.user.form.ruleRange'),
+      dataIndex: 'rangeText',
+      key: 'rangeText',
+      ellipsis: true,
     },
     {
       title: t('system.data.group'),
@@ -88,9 +116,17 @@ const DataManagement: React.FC = () => {
           <PermissionWrapper requiredPermissions={['Edit']}>
             <Button
               type="link"
-              onClick={() => showDataModal(record)}
+              onClick={() => openEdit(record)}
             >
               {t('common.edit')}
+            </Button>
+          </PermissionWrapper>
+          <PermissionWrapper requiredPermissions={['Add']}>
+            <Button
+              type="link"
+              onClick={() => openCopy(record)}
+            >
+              {t('common.copy')}
             </Button>
           </PermissionWrapper>
           <PermissionWrapper requiredPermissions={['Delete']}>
@@ -108,105 +144,56 @@ const DataManagement: React.FC = () => {
         </div>
       ),
     },
-  ], [t, showDataModal, handleDelete, id]);
-
-  const formFields = useMemo(() => [
-    {
-      name: 'name',
-      type: 'input',
-      label: t('common.name'),
-      placeholder: `${t('common.inputMsg')}${t('common.name')}`,
-      rules: [{ required: true, message: `${t('common.inputMsg')}${t('common.name')}` }],
-    },
-    {
-      name: 'description',
-      type: 'textarea',
-      label: t('system.data.description'),
-      placeholder: `${t('common.inputMsg')}${t('system.data.description')}`,
-      rows: 4,
-    },
-    {
-      name: 'groupId',
-      type: 'custom',
-      label: t('system.data.group'),
-      rules: [{ required: true, message: `${t('common.inputMsg')}${t('system.data.group')}` }],
-      component: (
-        <GroupTreeSelect
-          multiple={false}
-          placeholder={`${t('common.inputMsg')}${t('system.data.group')}`}
-          onChange={handleGroupChange}
-        />
-      )
-    },
-    {
-      name: 'permissionRule',
-      type: 'custom',
-      label: t('system.permission.dataPermissionRule'),
-      component: (
-        <PermissionRule
-          key={`permission-rule-${currentGroupId}`}
-          modules={supportedModules}
-          formGroupId={currentGroupId}
-          onChange={(newVal: Record<string, unknown>) => {
-            dataForm.setFieldsValue({ permissionRule: newVal });
-          }}
-        />
-      ),
-    },
-  ], [t, handleGroupChange, currentGroupId, supportedModules, dataForm]);
+  ], [t, openEdit, openCopy, handleDelete, id]);
 
   return (
-    <div className="w-full bg-[var(--color-bg)] rounded-md h-full p-4">
-      <div className="flex justify-end mb-4">
-        <Search
-          allowClear
-          enterButton
-          className='w-60 mr-[8px]'
-          onSearch={handleSearch}
-          placeholder={`${t('common.search')}`}
-        />
-        <PermissionWrapper requiredPermissions={['Add']}>
-          <Button
-            type="primary"
-            onClick={() => showDataModal()}
-            icon={<PlusOutlined />}
-          >
-            {t('common.add')}
-          </Button>
-        </PermissionWrapper>
-      </div>
-      <Spin spinning={loading}>
+    <div className="flex h-full min-h-0 w-full flex-col rounded-md bg-[var(--color-bg)] p-4">
+      <SearchActionBar
+        searchProps={{
+          placeholder: `${t('common.search')}`,
+          onSearch: handleSearch,
+        }}
+        actions={(
+          <PermissionWrapper requiredPermissions={['Add']}>
+            <Button
+              type="primary"
+              onClick={openCreate}
+              icon={<PlusOutlined />}
+            >
+              {t('common.new')}
+            </Button>
+          </PermissionWrapper>
+        )}
+      />
+      <SystemManagerFillTable>
         <CustomTable
-          scroll={{ y: 'calc(100vh - 365px)' }}
+          loading={loading || moduleConfigLoading}
           columns={columns}
-          dataSource={dataList}
+          dataSource={tableRows}
           rowKey={(record) => record.id}
           pagination={{
             current: currentPage,
             pageSize: pageSize,
             total: total,
+            showSizeChanger: true,
             onChange: handleTableChange,
           }}
         />
-      </Spin>
-      <OperateModal
-        width={800}
-        title={isEditing ? t('common.edit') : t('common.add')}
-        okText={t('common.confirm')}
-        cancelText={t('common.cancel')}
-        okButtonProps={{ loading: modalLoading }}
-        cancelButtonProps={{ disabled: modalLoading }}
+      </SystemManagerFillTable>
+      <UserRuleFormModal
         open={dataModalOpen}
-        onOk={handleDataModalSubmit}
-        onCancel={handleModalCancel}
-      >
-        <DynamicForm
-          key={`form-${currentGroupId}-${dataModalOpen ? 'open' : 'closed'}`}
-          form={dataForm}
-          fields={formFields}
-          initialValues={{ permissionRule: dataForm.getFieldValue('permissionRule') }}
-        />
-      </OperateModal>
+        mode={isEditing ? 'edit' : 'create'}
+        app={clientId || ''}
+        appLocked
+        orgLocked={false}
+        orgId={formRule?.group_id || defaultGroupId}
+        orgName={formRule?.group_name || ''}
+        defaultGroupId={formRule?.group_id || defaultGroupId}
+        rule={formRule}
+        confirmLoading={modalLoading}
+        onCancel={closeForm}
+        onCreate={handleDataModalSubmit}
+      />
     </div>
   );
 };

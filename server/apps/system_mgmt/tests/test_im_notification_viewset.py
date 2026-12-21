@@ -1,3 +1,4 @@
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -6,8 +7,12 @@ from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework.response import Response
 
-from apps.system_mgmt.models import IMNotificationChannel, IMNotificationSyncRun, IMNotificationUserMapping, IntegrationInstance, User
-from apps.system_mgmt.serializers.im_notification_channel_serializer import IMNotificationChannelSerializer, IMNotificationSyncRunSerializer
+from apps.system_mgmt.models import IMNotificationChannel, IMNotificationSyncRun, IMNotificationUserMapping, IntegrationInstance, OperationLog, User
+from apps.system_mgmt.serializers.im_notification_channel_serializer import (
+    IMNotificationChannelSerializer,
+    IMNotificationSyncRunSerializer,
+    IMNotificationUserMappingSerializer,
+)
 from apps.system_mgmt.viewset.im_notification_channel_viewset import IMNotificationChannelViewSet
 
 
@@ -48,7 +53,7 @@ def test_channel_rejects_external_match_field_not_declared_by_manifest(ready_im_
             "platform_match_field": "email",
             "external_match_field": "name",
             "external_receive_field": "user_id",
-            "team": [],
+            "team": [1],
         }
     )
 
@@ -67,7 +72,7 @@ def test_channel_rejects_unknown_status(ready_im_instance):
             "platform_match_field": "email",
             "external_match_field": "email",
             "external_receive_field": "user_id",
-            "team": [],
+            "team": [1],
         }
     )
 
@@ -102,7 +107,7 @@ def test_channel_update_marks_needs_resync_when_critical_config_changes(channel,
             "platform_match_field": "username",
             "external_match_field": "email",
             "external_receive_field": "user_id",
-            "team": [],
+            "team": [1],
         },
     )
 
@@ -125,7 +130,7 @@ def test_channel_create_syncs_periodic_task_when_schedule_enabled(ready_im_insta
                 "external_match_field": "email",
                 "external_receive_field": "user_id",
                 "schedule_config": {"enabled": True, "sync_time": "02:00"},
-                "team": [],
+                "team": [1],
             },
         )
         assert serializer.is_valid(), serializer.errors
@@ -148,7 +153,7 @@ def test_channel_rejects_invalid_schedule_sync_time(ready_im_instance):
             "external_match_field": "email",
             "external_receive_field": "user_id",
             "schedule_config": {"enabled": True, "sync_time": "25:00"},
-            "team": [],
+            "team": [1],
         },
     )
 
@@ -170,7 +175,7 @@ def test_channel_update_syncs_periodic_task_when_schedule_enabled(channel, ready
                 "external_match_field": "email",
                 "external_receive_field": "user_id",
                 "schedule_config": {"enabled": True, "sync_time": "02:00"},
-                "team": [],
+                "team": [1],
             },
         )
         assert serializer.is_valid(), serializer.errors
@@ -253,8 +258,12 @@ def test_records_returns_channel_runs_only(api_client, authenticated_user, chann
         team=[],
     )
 
-    newer = IMNotificationSyncRun.objects.create(channel=channel, status="running", summary="newer", started_at=timezone.now(), locked_config_snapshot={})
-    IMNotificationSyncRun.objects.create(channel=other_channel, status="failed", summary="other", started_at=timezone.now(), locked_config_snapshot={})
+    newer = IMNotificationSyncRun.objects.create(
+        channel=channel, status="running", summary="newer", started_at=timezone.now(), locked_config_snapshot={}
+    )
+    IMNotificationSyncRun.objects.create(
+        channel=other_channel, status="failed", summary="other", started_at=timezone.now(), locked_config_snapshot={}
+    )
 
     response = api_client.get(f"/api/v1/system_mgmt/im_notification_channel/{channel.id}/records/", {"page": 1, "page_size": 10})
 
@@ -303,9 +312,7 @@ def test_list_prefetches_only_latest_sync_run_per_channel(api_client, authentica
     assert response.status_code == 200
     run_table = IMNotificationSyncRun._meta.db_table
     run_selects = [
-        query["sql"]
-        for query in context.captured_queries
-        if query["sql"].lstrip().upper().startswith("SELECT") and run_table in query["sql"]
+        query["sql"] for query in context.captured_queries if query["sql"].lstrip().upper().startswith("SELECT") and run_table in query["sql"]
     ]
     assert len(run_selects) == 1
     assert {item["latest_sync_summary"] for item in response.data["items"]} == {"latest"}
@@ -393,6 +400,136 @@ def test_retrieve_rejects_channel_outside_user_team(api_client, authenticated_us
 
 
 @pytest.mark.django_db
+def test_viewset_delegates_channel_access_to_common_service(authenticated_user, channel):
+    request = MagicMock(user=authenticated_user)
+    viewset = IMNotificationChannelViewSet()
+
+    with patch(
+        "apps.system_mgmt.viewset.im_notification_channel_viewset.filter_accessible_im_channels",
+        return_value=IMNotificationChannel.objects.none(),
+    ) as filter_channels, patch(
+        "apps.system_mgmt.viewset.im_notification_channel_viewset.can_access_im_channel",
+        return_value=False,
+    ) as can_access:
+        assert list(viewset._filter_by_accessible_teams(IMNotificationChannel.objects.all(), authenticated_user)) == []
+        is_valid, error_response = viewset._validate_channel_permission(request, channel)
+
+    filter_channels.assert_called_once()
+    can_access.assert_called_once_with(authenticated_user, channel)
+    assert is_valid is False
+    assert error_response.status_code == 403
+
+
+def _im_channel_payload(ready_im_instance, **overrides):
+    payload = {
+        "name": "scoped-channel",
+        "integration_instance": ready_im_instance.id,
+        "enabled": True,
+        "platform_match_field": "email",
+        "external_match_field": "email",
+        "external_receive_field": "user_id",
+        "team": [1],
+    }
+    payload.update(overrides)
+    return payload
+
+
+@pytest.mark.django_db
+def test_create_rejects_empty_team(api_client, authenticated_user, ready_im_instance):
+    authenticated_user.is_superuser = True
+    authenticated_user.save(update_fields=["is_superuser"])
+    authenticated_user.permission = {"system-manager": {"channel_list-Add"}}
+
+    response = api_client.post(
+        "/api/v1/system_mgmt/im_notification_channel/",
+        _im_channel_payload(ready_im_instance, name="empty-team-channel", team=[]),
+    )
+
+    assert response.status_code == 400
+    assert not IMNotificationChannel.objects.filter(name="empty-team-channel").exists()
+
+
+@pytest.mark.django_db
+def test_create_rejects_missing_team(api_client, authenticated_user, ready_im_instance):
+    authenticated_user.is_superuser = True
+    authenticated_user.save(update_fields=["is_superuser"])
+    authenticated_user.permission = {"system-manager": {"channel_list-Add"}}
+
+    payload = _im_channel_payload(ready_im_instance, name="missing-team-channel")
+    payload.pop("team")
+    response = api_client.post("/api/v1/system_mgmt/im_notification_channel/", payload)
+
+    assert response.status_code == 400
+    assert not IMNotificationChannel.objects.filter(name="missing-team-channel").exists()
+
+
+@pytest.mark.django_db
+def test_create_accepts_team_in_user_scope(api_client, authenticated_user, ready_im_instance):
+    authenticated_user.group_list = [{"id": 1, "name": "Team A"}]
+    authenticated_user.save(update_fields=["group_list"])
+    authenticated_user.permission = {"system-manager": {"channel_list-Add"}}
+
+    response = api_client.post(
+        "/api/v1/system_mgmt/im_notification_channel/",
+        _im_channel_payload(ready_im_instance),
+    )
+
+    assert response.status_code == 201
+    assert IMNotificationChannel.objects.get(name="scoped-channel").team == [1]
+
+
+@pytest.mark.django_db
+def test_create_writes_operation_log_as_system_manager(api_client, authenticated_user, ready_im_instance):
+    authenticated_user.group_list = [{"id": 1, "name": "Team A"}]
+    authenticated_user.save(update_fields=["group_list"])
+    authenticated_user.permission = {"system-manager": {"channel_list-Add"}}
+
+    response = api_client.post(
+        "/api/v1/system_mgmt/im_notification_channel/",
+        _im_channel_payload(ready_im_instance, name="audit-im-channel"),
+    )
+
+    assert response.status_code == 201
+    log = OperationLog.objects.get(target_name="audit-im-channel")
+    assert log.app == "system-manager"
+    assert log.action_type == "create"
+    assert log.target_type == "im_notification_channel"
+
+
+@pytest.mark.django_db
+def test_im_channel_saves_tags_from_the_shared_catalog(api_client, authenticated_user, ready_im_instance):
+    from django.core.management import call_command
+
+    call_command("init_notification_tags")
+    authenticated_user.group_list = [{"id": 1, "name": "Team A"}]
+    authenticated_user.save(update_fields=["group_list"])
+    authenticated_user.permission = {"system-manager": {"channel_list-Add", "channel_list-View", "channel_list-Edit"}}
+
+    created = api_client.post(
+        "/api/v1/system_mgmt/im_notification_channel/",
+        _im_channel_payload(ready_im_instance, name="tagged-im", tag=["用途:测试环境"]),
+    )
+    assert created.status_code == 201, created.data
+    assert created.data["tag"] == ["用途:测试环境"]
+
+    read = api_client.get(f"/api/v1/system_mgmt/im_notification_channel/{created.data['id']}/")
+    assert read.status_code == 200
+    assert read.data["tag"] == ["用途:测试环境"]
+
+    catalog = api_client.get("/api/v1/system_mgmt/channel/tag_catalog/")
+    assert catalog.status_code == 200
+    assert {"key": "system", "value": "itsm"} in catalog.data["results"]
+    assert {"key": "用途", "value": "测试环境"} in catalog.data["results"]
+
+    updated = api_client.put(
+        f"/api/v1/system_mgmt/im_notification_channel/{created.data['id']}/",
+        {"tag": ["用途:ITSM"]},
+    )
+    assert updated.status_code == 200, updated.data
+    assert updated.data["tag"] == ["用途:ITSM"]
+
+
+@pytest.mark.django_db
 def test_create_rejects_team_outside_user_scope(api_client, authenticated_user, ready_im_instance):
     authenticated_user.group_list = [{"id": 1, "name": "Team A"}]
     authenticated_user.save(update_fields=["group_list"])
@@ -400,22 +537,17 @@ def test_create_rejects_team_outside_user_scope(api_client, authenticated_user, 
 
     response = api_client.post(
         "/api/v1/system_mgmt/im_notification_channel/",
-        {
-            "name": "scoped-channel",
-            "integration_instance": ready_im_instance.id,
-            "enabled": True,
-            "platform_match_field": "email",
-            "external_match_field": "email",
-            "external_receive_field": "user_id",
-            "team": [99],
-        },
+        _im_channel_payload(ready_im_instance, team=[99]),
     )
 
     assert response.status_code == 403
+    assert not IMNotificationChannel.objects.filter(name="scoped-channel").exists()
 
 
 @pytest.mark.django_db
 def test_update_rejects_team_outside_user_scope(api_client, authenticated_user, channel, ready_im_instance):
+    channel.team = [1]
+    channel.save(update_fields=["team"])
     authenticated_user.group_list = [{"id": 1, "name": "Team A"}]
     authenticated_user.save(update_fields=["group_list"])
     authenticated_user.permission = {"system-manager": {"channel_list-Edit"}}
@@ -434,6 +566,136 @@ def test_update_rejects_team_outside_user_scope(api_client, authenticated_user, 
     )
 
     assert response.status_code == 403
+    channel.refresh_from_db()
+    assert channel.team == [1]
+
+
+@pytest.mark.django_db
+def test_update_allows_superuser_to_fill_empty_team(api_client, authenticated_user, channel, ready_im_instance):
+    authenticated_user.is_superuser = True
+    authenticated_user.save(update_fields=["is_superuser"])
+    authenticated_user.permission = {"system-manager": {"channel_list-Edit"}}
+
+    response = api_client.put(
+        f"/api/v1/system_mgmt/im_notification_channel/{channel.id}/",
+        _im_channel_payload(
+            ready_im_instance,
+            name=channel.name,
+            team=[3],
+        ),
+    )
+
+    assert response.status_code == 200
+    channel.refresh_from_db()
+    assert channel.team == [3]
+
+
+@pytest.mark.django_db
+def test_channel_serializer_rejects_empty_or_invalid_team(ready_im_instance):
+    payload = {
+        "name": "team-required-channel",
+        "integration_instance": ready_im_instance.id,
+        "enabled": True,
+        "platform_match_field": "email",
+        "external_match_field": "email",
+        "external_receive_field": "user_id",
+    }
+    for team in ([], [0], ["abc"], {"id": 1}):
+        serializer = IMNotificationChannelSerializer(data={**payload, "team": team})
+        assert serializer.is_valid() is False
+        assert "team" in serializer.errors
+
+
+@pytest.mark.django_db
+def test_create_rejects_zero_or_invalid_team(api_client, authenticated_user, ready_im_instance):
+    authenticated_user.is_superuser = True
+    authenticated_user.save(update_fields=["is_superuser"])
+    authenticated_user.permission = {"system-manager": {"channel_list-Add"}}
+
+    for team in ([0], "abc", {"id": 1}):
+        response = api_client.post(
+            "/api/v1/system_mgmt/im_notification_channel/",
+            _im_channel_payload(ready_im_instance, name=f"invalid-team-{team}", team=team),
+        )
+        assert response.status_code == 400
+        assert not IMNotificationChannel.objects.filter(name=f"invalid-team-{team}").exists()
+
+
+@pytest.mark.django_db
+def test_update_rejects_empty_team_when_team_is_sent(api_client, authenticated_user, channel, ready_im_instance):
+    authenticated_user.is_superuser = True
+    authenticated_user.save(update_fields=["is_superuser"])
+    authenticated_user.permission = {"system-manager": {"channel_list-Edit"}}
+
+    response = api_client.put(
+        f"/api/v1/system_mgmt/im_notification_channel/{channel.id}/",
+        _im_channel_payload(ready_im_instance, name=channel.name, team=[]),
+    )
+
+    assert response.status_code == 400
+    channel.refresh_from_db()
+    assert channel.team == []
+
+
+@pytest.mark.django_db
+def test_update_toggle_enabled_without_team_keeps_existing_team(api_client, authenticated_user, channel):
+    channel.team = [1]
+    channel.save(update_fields=["team"])
+    authenticated_user.is_superuser = True
+    authenticated_user.save(update_fields=["is_superuser"])
+    authenticated_user.permission = {"system-manager": {"channel_list-Edit"}}
+
+    response = api_client.put(
+        f"/api/v1/system_mgmt/im_notification_channel/{channel.id}/",
+        {"enabled": False, "status": "disabled"},
+    )
+
+    assert response.status_code == 200
+    channel.refresh_from_db()
+    assert channel.enabled is False
+    assert channel.status == "disabled"
+    assert channel.team == [1]
+
+
+@pytest.mark.django_db
+def test_list_hides_empty_team_from_regular_user_and_shows_to_superuser(api_client, authenticated_user, ready_im_instance):
+    empty_channel = IMNotificationChannel.objects.create(
+        name="empty-team-list-channel",
+        integration_instance=ready_im_instance,
+        enabled=True,
+        status="pending_sync",
+        platform_match_field="email",
+        external_match_field="email",
+        external_receive_field="user_id",
+        team=[],
+    )
+    IMNotificationChannel.objects.create(
+        name="scoped-list-channel",
+        integration_instance=ready_im_instance,
+        enabled=True,
+        status="pending_sync",
+        platform_match_field="email",
+        external_match_field="email",
+        external_receive_field="user_id",
+        team=[1],
+    )
+    authenticated_user.group_list = [{"id": 1, "name": "Team A"}]
+    authenticated_user.save(update_fields=["group_list"])
+    authenticated_user.permission = {"system-manager": {"channel_list-View"}}
+
+    response = api_client.get("/api/v1/system_mgmt/im_notification_channel/", {"page": 1, "page_size": 10})
+    assert response.status_code == 200
+    names = {item["name"] for item in response.data["items"]}
+    assert "scoped-list-channel" in names
+    assert empty_channel.name not in names
+
+    authenticated_user.is_superuser = True
+    authenticated_user.save(update_fields=["is_superuser"])
+    response = api_client.get("/api/v1/system_mgmt/im_notification_channel/", {"page": 1, "page_size": 10})
+    assert response.status_code == 200
+    names = {item["name"] for item in response.data["items"]}
+    assert empty_channel.name in names
+    assert "scoped-list-channel" in names
 
 
 @pytest.mark.django_db
@@ -514,6 +776,13 @@ def test_mappings_returns_channel_user_mappings(api_client, authenticated_user, 
     assert response.status_code == 200
     assert response.data["count"] == 1
     assert response.data["items"][0]["username"] == "mapped-user"
+    assert response.data["items"][0]["display_name"] == "Mapped User"
+
+
+def test_im_notification_mapping_serializer_returns_platform_user_display_name():
+    mapping = SimpleNamespace(user_id=1, user=SimpleNamespace(display_name="Mapped User"))
+
+    assert IMNotificationUserMappingSerializer().get_display_name(mapping) == "Mapped User"
 
 
 @pytest.mark.django_db
@@ -522,7 +791,9 @@ def test_test_send_uses_default_receiver_when_receivers_missing(api_client, auth
     authenticated_user.permission = {"system-manager": {"channel_list-Edit"}}
     authenticated_user.save(update_fields=["is_superuser"])
 
-    with patch("apps.system_mgmt.viewset.im_notification_channel_viewset.send_im_notification", return_value={"result": True, "message": "ok"}) as mock_send:
+    with patch(
+        "apps.system_mgmt.viewset.im_notification_channel_viewset.send_im_notification", return_value={"result": True, "message": "ok"}
+    ) as mock_send:
         response = api_client.post(
             f"/api/v1/system_mgmt/im_notification_channel/{channel.id}/test_send/",
             {"title": "Ping", "content": "Body"},

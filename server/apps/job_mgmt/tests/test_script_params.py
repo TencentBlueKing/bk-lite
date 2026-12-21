@@ -1,6 +1,7 @@
 """脚本参数服务 / 执行端参数注入单元测试"""
 
 import shlex
+import subprocess
 
 import pytest
 from rest_framework import serializers
@@ -8,6 +9,7 @@ from rest_framework import serializers
 from apps.job_mgmt.constants import ScriptType
 from apps.job_mgmt.services.script_execution_runner import ScriptExecutionRunner
 from apps.job_mgmt.services.script_params_service import ScriptParamsService
+from apps.job_mgmt.services.shell_utils import build_heredoc_command
 
 
 class FakeScript:
@@ -18,8 +20,7 @@ class FakeScript:
 
 
 def _merge(params_str, script_type, content="echo hi"):
-    # merge_script_with_params 不使用 self，传 None 即可，避免实例化触发 DB 查询
-    return ScriptExecutionRunner.merge_script_with_params(None, content, params_str, script_type)
+    return ScriptExecutionRunner.prepare_script_with_params(content, params_str, script_type)[0]
 
 
 @pytest.mark.unit
@@ -46,6 +47,17 @@ class TestMergeScriptWithParams:
         assert merged.endswith("echo $2")
         assert shlex.split(merged.split("\n", 1)[0][len("set -- ") :]) == ["a", "", "c"]
 
+    def test_shell_keeps_multiline_arguments_through_the_ssh_wrapper(self):
+        values = ["first line\n__SCRIPT__\nlast line\n", "", "before\r\nafter"]
+        args = ScriptParamsService.params_to_string([{"value": value} for value in values])
+        merged = _merge(args, ScriptType.SHELL, 'printf "%s\\0" "$@"')
+        normalized = ScriptExecutionRunner.normalize_script_line_endings(merged, ScriptType.SHELL)
+        wrapped = build_heredoc_command("sh", normalized)
+
+        result = subprocess.run(["sh", "-c", wrapped], capture_output=True, timeout=5, check=True)
+
+        assert result.stdout == ("\0".join(values) + "\0").encode()
+
     def test_python_injects_sys_argv(self):
         merged = _merge("a '' c", ScriptType.PYTHON, "import sys; print(sys.argv)")
         assert '_sys.argv = ["script", "a", "", "c"]' in merged
@@ -54,11 +66,6 @@ class TestMergeScriptWithParams:
     def test_powershell_injects_args(self):
         merged = _merge("a '' c", ScriptType.POWERSHELL, "Write-Output $args")
         assert "$args = @('a', '', 'c')" in merged
-
-    def test_bat_ignores_params(self):
-        """bat 当前不支持参数注入，原样返回脚本内容"""
-        merged = _merge("a b", ScriptType.BAT, "echo %1")
-        assert merged == "echo %1"
 
     def test_no_params_returns_content(self):
         assert _merge("", ScriptType.SHELL, "echo hi") == "echo hi"

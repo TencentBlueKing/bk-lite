@@ -5,26 +5,38 @@ import {
   Modal,
   Table,
   Input,
+  InputNumber,
   Switch,
   Empty,
-  Tag,
-  Select,
   Button,
+  Select,
+  Space,
+  Tag,
   Tooltip,
-  Radio,
+  message,
 } from 'antd';
 import {
   HolderOutlined,
-  SettingOutlined,
+  ProfileOutlined,
 } from '@ant-design/icons';
-import FilterOptionsModal from './filterOptionsModal';
-import GroupTreeSelect from '@/components/group-tree-select';
-import dayjs from 'dayjs';
-import TimeSelector from '@/components/time-selector';
 import {
-  isOptionInputMode,
+  ParamInputConfigEditor,
+  describeQueryIssue,
+} from '@/app/ops-analysis/components/paramInputConfigEditor';
+import { ParamInputControl } from '@/app/ops-analysis/components/paramInputControl';
+import GroupTreeSelect from '@/components/group-tree-select';
+import { normalizeInputConfig, isOrganizationControl, toSingleOrganizationValue } from '@/app/ops-analysis/utils/paramInputConfigUtils';
+import { retainFilterValueInOptions } from '@/app/ops-analysis/utils/optionBackedFilterValue';
+import {
+  coerceValueForMultiple,
+  isMultipleSelectInputConfig,
+} from '@/app/ops-analysis/utils/stringParamMultipleMigrate';
+import TimeSelector from '@/components/time-selector';
+import DateRangeSelector from '@/app/ops-analysis/components/dateRangeSelector';
+import {
   normalizeUnifiedFilterInputMode,
   sanitizeUnifiedFilterDefinition,
+  type UnifiedFilterInputMode,
 } from '@/app/ops-analysis/utils/widgetDataTransform';
 import {
   DndContext,
@@ -45,14 +57,35 @@ import {
 import { CSS } from '@dnd-kit/utilities';
 import { useTranslation } from '@/utils/i18n';
 import useUnsavedConfirm from '@/hooks/useUnsavedConfirm';
+import { getUnifiedFilterTimeSelectorDefaultValue, timeRangeValueFromSelector } from '@/app/ops-analysis/utils/filterValue';
+import { hasInvalidDateRangeDefinitions } from '@/app/ops-analysis/utils/unifiedFilterState';
 import type {
   UnifiedFilterDefinition,
   FilterValue,
-  TimeRangeValue,
   LayoutItem,
-  FilterOption,
 } from '@/app/ops-analysis/types/dashBoard';
-import type { ParamItem, DatasourceItem } from '@/app/ops-analysis/types/dataSource';
+import type { DateRangeValue } from '@/app/ops-analysis/types/dateRange';
+import type {
+  DatasourceItem,
+  InputControlConfig,
+} from '@/app/ops-analysis/types/dataSource';
+import {
+  collectUnifiedFilterQueryIssues,
+  dynamicQueryParamsOf,
+} from '@/app/ops-analysis/utils/optionsQueryParamRefs';
+import { optionsSourceSummary } from '@/app/ops-analysis/utils/optionsSourceIdentity';
+import {
+  findReusableFilterDefinition,
+  scanDataSourceFilterParams,
+} from '@/app/ops-analysis/utils/scanUnifiedFilterParams';
+import {
+  includeRoom3DCanvasFilter,
+  layoutDeclaresRoom3D,
+} from '@/app/ops-analysis/utils/room3DScreenFilter';
+import {
+  includeApplicationTopologyCanvasFilter,
+  layoutDeclaresApplicationTopology,
+} from '@/app/ops-analysis/utils/applicationTopologyCanvasFilter';
 
 interface UnifiedFilterConfigModalProps {
   open: boolean;
@@ -61,19 +94,29 @@ interface UnifiedFilterConfigModalProps {
   definitions: UnifiedFilterDefinition[];
   layoutItems: LayoutItem[];
   dataSources: DatasourceItem[];
+  canRepairOptionSource?: boolean;
 }
 
 interface SortableRowProps extends React.HTMLAttributes<HTMLTableRowElement> {
   'data-row-key': string;
 }
 
-interface ScannedParam {
-  key: string;
-  type: 'string' | 'timeRange';
-  componentCount: number;
-  sampleAlias: string;
-  sampleDefaultValue: FilterValue;
-}
+const PARAM_TYPE_LABEL_KEYS = new Set([
+  'string',
+  'number',
+  'boolean',
+  'date',
+  'timeRange',
+  'dateRange',
+]);
+
+const fillCell = () => ({ className: 'max-w-0 overflow-hidden' });
+
+const coerceDefaultValueForInputConfig = (
+  defaultValue: FilterValue | undefined,
+  inputConfig: InputControlConfig,
+): FilterValue | null =>
+  coerceValueForMultiple(defaultValue, isMultipleSelectInputConfig(inputConfig));
 
 const SortableRow: React.FC<SortableRowProps> = (props) => {
   const {
@@ -89,7 +132,7 @@ const SortableRow: React.FC<SortableRowProps> = (props) => {
     ...props.style,
     transform: CSS.Transform.toString(transform),
     transition,
-    ...(isDragging ? { zIndex: 9999, position: 'relative' as const, background: '#fafafa' } : {}),
+    ...(isDragging ? { zIndex: 9999, position: 'relative' as const, background: 'var(--color-fill-1)' } : {}),
   };
 
   const contextValue = useMemo(
@@ -106,13 +149,13 @@ const SortableRow: React.FC<SortableRowProps> = (props) => {
 
 const DragHandle: React.FC = () => {
   const context = React.useContext(DragHandleContext);
-  if (!context) return <HolderOutlined style={{ color: '#999' }} />;
+  if (!context) return <HolderOutlined style={{ color: 'var(--color-text-3)' }} />;
   
   return (
     <HolderOutlined
       {...context.attributes}
       {...context.listeners}
-      style={{ cursor: 'grab', color: '#999' }}
+      style={{ cursor: 'grab', color: 'var(--color-text-3)' }}
     />
   );
 };
@@ -122,57 +165,15 @@ const DragHandleContext = React.createContext<{
   listeners: Record<string, any> | undefined;
 } | null>(null);
 
-const toSingleOrganizationValue = (value: FilterValue): number | undefined => {
-  if (typeof value !== 'string' && typeof value !== 'number') return undefined;
-  const normalized = Number(value);
-  return Number.isNaN(normalized) ? undefined : normalized;
-};
-
 const toFilterValue = (value: number | number[] | undefined): FilterValue => {
   if (Array.isArray(value)) return value[0] ?? null;
   return value ?? null;
 };
 
-const scanFilterParams = (
-  layoutItems: LayoutItem[],
-  dataSources: DatasourceItem[],
-): ScannedParam[] => {
-  const paramMap = new Map<string, ScannedParam>();
-
-  const usedDataSourceIds = new Set<number>();
-  layoutItems.forEach((item) => {
-    const dsId = item.valueConfig?.dataSource;
-    if (dsId) {
-      usedDataSourceIds.add(typeof dsId === 'string' ? parseInt(dsId, 10) : dsId);
-    }
-  });
-
-  dataSources.forEach((ds) => {
-    if (!usedDataSourceIds.has(ds.id)) return;
-
-    const params = Array.isArray(ds.params) ? ds.params : [];
-    params.forEach((param: ParamItem) => {
-      if (param.filterType !== 'filter') return;
-      if (param.type !== 'string' && param.type !== 'timeRange') return;
-
-      const compositeKey = `${param.name}__${param.type}`;
-      const existing = paramMap.get(compositeKey);
-
-      if (existing) {
-        existing.componentCount += 1;
-      } else {
-        paramMap.set(compositeKey, {
-          key: param.name,
-          type: param.type as 'string' | 'timeRange',
-          componentCount: 1,
-          sampleAlias: param.alias_name || param.name,
-          sampleDefaultValue: (param.value as FilterValue) ?? null,
-        });
-      }
-    });
-  });
-
-  return Array.from(paramMap.values());
+const toNumberFilterValue = (value: number | string | null): FilterValue => {
+  if (value === null || value === undefined || value === '') return null;
+  const numeric = typeof value === 'number' ? value : Number(value);
+  return Number.isFinite(numeric) ? numeric : null;
 };
 
 const UnifiedFilterConfigModal: React.FC<UnifiedFilterConfigModalProps> = ({
@@ -182,21 +183,15 @@ const UnifiedFilterConfigModal: React.FC<UnifiedFilterConfigModalProps> = ({
   definitions: initialDefinitions,
   layoutItems,
   dataSources,
+  canRepairOptionSource = false,
 }) => {
   const { t } = useTranslation();
   const guardClose = useUnsavedConfirm();
   const [definitions, setDefinitions] = useState<UnifiedFilterDefinition[]>([]);
-  const [optionsModalOpen, setOptionsModalOpen] = useState(false);
+  const [inputConfigModalOpen, setInputConfigModalOpen] = useState(false);
   const [editingFilterId, setEditingFilterId] = useState<string | null>(null);
   const hasInitializedRef = useRef(false);
   const initialSnapshotRef = useRef<string>('');
-
-  const filterTypeOptions = [
-    { label: t('dashboard.string'), value: 'input' },
-    { label: t('dashboard.inputModeSelect'), value: 'select' },
-    { label: t('dashboard.inputModeRadio'), value: 'radio' },
-    { label: t('dashboard.inputModeOrganization'), value: 'organization' },
-  ];
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
@@ -206,9 +201,51 @@ const UnifiedFilterConfigModal: React.FC<UnifiedFilterConfigModalProps> = ({
   );
 
   const scannedParams = useMemo(
-    () => scanFilterParams(layoutItems, dataSources),
-    [layoutItems, dataSources],
+    () => scanDataSourceFilterParams(layoutItems, dataSources, initialDefinitions),
+    [initialDefinitions, layoutItems, dataSources],
   );
+
+  const getFilterInputConfig = (
+    definition?: UnifiedFilterDefinition,
+  ): InputControlConfig | undefined => {
+    if (!definition) return undefined;
+    const normalized = normalizeInputConfig(definition);
+    const inputMode = normalizeUnifiedFilterInputMode(definition.inputMode);
+    if (normalized) {
+      if (normalized.control === 'organization') {
+        return normalized;
+      }
+      if (inputMode === 'select' || inputMode === 'radio') {
+        if (normalized.control === 'input') {
+          return {
+            control: inputMode,
+            optionsSource: {
+              type: 'static',
+              staticItems: [],
+            },
+          };
+        }
+        if (normalized.control === 'select' || normalized.control === 'radio') {
+          if (normalized.control === inputMode) {
+            return normalized;
+          }
+          return { ...normalized, control: inputMode };
+        }
+        return normalized;
+      }
+      return normalized;
+    }
+    if (inputMode === 'select' || inputMode === 'radio') {
+      return {
+        control: inputMode,
+        optionsSource: {
+          type: 'static',
+          staticItems: [],
+        },
+      };
+    }
+    return { control: 'input' };
+  };
 
   useEffect(() => {
     if (!open) {
@@ -219,33 +256,45 @@ const UnifiedFilterConfigModal: React.FC<UnifiedFilterConfigModalProps> = ({
     if (hasInitializedRef.current) return;
     hasInitializedRef.current = true;
 
-    const existingMap = new Map(
-      initialDefinitions.map((d) => [`${d.key}__${d.type}`, d]),
-    );
-
     const merged = scannedParams.map((param, index) => {
-      const compositeKey = `${param.key}__${param.type}`;
-      const existing = existingMap.get(compositeKey);
-
-      if (existing) {
-        return existing;
-      }
+      const existing = findReusableFilterDefinition(initialDefinitions, param);
+      if (existing) return existing;
 
       return {
-        id: compositeKey,
+        id: param.id,
         key: param.key,
-        name: param.sampleAlias,
+        name: param.suggestedName,
         type: param.type,
         defaultValue: param.sampleDefaultValue,
         order: initialDefinitions.length + index,
         enabled: true,
+        inputConfig: param.sampleInputConfig,
+        inputMode:
+          param.sampleInputConfig?.control === 'select' || param.sampleInputConfig?.control === 'radio'
+            ? param.sampleInputConfig.control
+            : undefined,
       };
     });
 
     merged.sort((a, b) => a.order - b.order);
-    setDefinitions(merged);
-    initialSnapshotRef.current = JSON.stringify(merged);
-  }, [open, initialDefinitions, scannedParams]);
+    const withRoomFilter = includeRoom3DCanvasFilter(
+      merged,
+      layoutDeclaresRoom3D(layoutItems),
+      initialDefinitions,
+      t('dashboard.room3DFilterName'),
+    );
+    const withSystemFilter = includeApplicationTopologyCanvasFilter(
+      withRoomFilter,
+      layoutDeclaresApplicationTopology(layoutItems),
+      initialDefinitions,
+      {
+        system: t('dashboard.applicationTopologyFilterName'),
+        depth: t('dashboard.applicationTopologyDepth'),
+      },
+    );
+    setDefinitions(withSystemFilter);
+    initialSnapshotRef.current = JSON.stringify(withSystemFilter);
+  }, [open, initialDefinitions, layoutItems, scannedParams, t]);
 
   const handleCancel = () =>
     guardClose(
@@ -263,23 +312,6 @@ const UnifiedFilterConfigModal: React.FC<UnifiedFilterConfigModalProps> = ({
     );
   };
 
-  const handleInputModeChange = (
-    id: string,
-    inputMode: UnifiedFilterDefinition['inputMode'],
-  ) => {
-    setDefinitions(
-      definitions.map((definition) => {
-        if (definition.id !== id) return definition;
-        return sanitizeUnifiedFilterDefinition({
-          ...definition,
-          inputMode,
-          defaultValue: null,
-          options: isOptionInputMode(inputMode) ? definition.options : undefined,
-        });
-      }),
-    );
-  };
-
   const handleDragEnd = (event: DragEndEvent) => {
     const { active, over } = event;
     if (!over || active.id === over.id) return;
@@ -294,64 +326,171 @@ const UnifiedFilterConfigModal: React.FC<UnifiedFilterConfigModalProps> = ({
   };
 
   const handleConfirm = () => {
+    if (hasInvalidDateRangeDefinitions(definitions)) return;
+    const queryIssues = collectUnifiedFilterQueryIssues(definitions);
+    if (queryIssues.length > 0) {
+      const labels = new Map<string, string>();
+      const namesByKey = new Map<string, Set<string>>();
+      definitions.forEach((item) => {
+        const name = item.name?.trim();
+        if (!name) return;
+        labels.set(item.id, name);
+        if (!item.key) return;
+        const names = namesByKey.get(item.key) ?? new Set<string>();
+        names.add(name);
+        namesByKey.set(item.key, names);
+      });
+      namesByKey.forEach((names, key) => {
+        if (names.size === 1) labels.set(key, [...names][0]);
+      });
+      message.error(queryIssues.map((issue) => describeQueryIssue(t, issue, labels)).join('；'));
+      return;
+    }
     onConfirm(definitions.map(sanitizeUnifiedFilterDefinition));
     onCancel();
   };
 
-  const handleOpenOptionsModal = (filterId: string) => {
+  const handleOpenInputConfigModal = (filterId: string) => {
     setEditingFilterId(filterId);
-    setOptionsModalOpen(true);
+    setInputConfigModalOpen(true);
   };
 
-  const handleOptionsConfirm = (options: FilterOption[]) => {
-    if (editingFilterId) {
-      const optionValues = options.map((item) => item.value);
-      setDefinitions(
-        definitions.map((d) =>
-          d.id === editingFilterId
-            ? sanitizeUnifiedFilterDefinition({
-              ...d,
-              options,
-              defaultValue:
-                 typeof d.defaultValue === 'string' && !optionValues.includes(d.defaultValue)
-                   ? null
-                   : d.defaultValue,
-            })
-            : d
-        )
-      );
+  const handleControlTypeChange = (
+    filterId: string,
+    nextMode: UnifiedFilterInputMode,
+  ) => {
+    setDefinitions(
+      definitions.map((definition) => {
+        if (definition.id !== filterId) return definition;
+
+        if (nextMode === 'input') {
+          const inputConfig: InputControlConfig = { control: 'input' };
+          return sanitizeUnifiedFilterDefinition({
+            ...definition,
+            inputMode: 'input',
+            inputConfig,
+            defaultValue: coerceDefaultValueForInputConfig(
+              definition.defaultValue,
+              inputConfig,
+            ),
+          });
+        }
+
+        if (nextMode === 'organization') {
+          return sanitizeUnifiedFilterDefinition({
+            ...definition,
+            inputConfig: { control: 'organization' },
+            defaultValue: coerceDefaultValueForInputConfig(
+              definition.defaultValue,
+              { control: 'organization' },
+            ),
+          });
+        }
+
+        const currentConfig = getFilterInputConfig(definition);
+        const inputConfig: InputControlConfig =
+          currentConfig && (currentConfig.control === 'select' || currentConfig.control === 'radio')
+            ? {
+              ...currentConfig,
+              control: nextMode,
+              ...(nextMode === 'radio'
+                ? { multiple: undefined, picker: undefined }
+                : {}),
+            }
+            : {
+              control: nextMode,
+              optionsSource: {
+                type: 'static',
+                staticItems: [],
+              },
+            };
+
+        return sanitizeUnifiedFilterDefinition({
+          ...definition,
+          inputMode: nextMode,
+          inputConfig,
+          defaultValue: coerceDefaultValueForInputConfig(
+            definition.defaultValue,
+            inputConfig,
+          ),
+        });
+      }),
+    );
+  };
+
+  const getStringControlMode = (
+    definition: UnifiedFilterDefinition,
+  ): UnifiedFilterInputMode => {
+    if (isOrganizationControl(definition)) return 'organization';
+    const inputMode = normalizeUnifiedFilterInputMode(definition.inputMode);
+    const inputConfig = getFilterInputConfig(definition);
+    if (inputConfig?.control === 'select' || inputConfig?.control === 'radio') {
+      return inputConfig.control;
     }
-    setEditingFilterId(null);
-    setOptionsModalOpen(false);
+    if (inputMode === 'organization') return 'organization';
+    return 'input';
   };
 
-  const getEditingFilterOptions = (): FilterOption[] => {
-    if (!editingFilterId) return [];
-    const filter = definitions.find((d) => d.id === editingFilterId);
-    return filter?.options || [];
+  const handleInputConfigConfirm = (inputConfig: InputControlConfig) => {
+    if (!editingFilterId) return;
+    setDefinitions(
+      definitions.map((definition) =>
+        definition.id === editingFilterId
+          ? sanitizeUnifiedFilterDefinition({
+            ...definition,
+            inputConfig,
+            inputMode:
+              inputConfig.control === 'select' || inputConfig.control === 'radio'
+                ? inputConfig.control
+                : undefined,
+            options: undefined,
+            defaultValue: coerceDefaultValueForInputConfig(
+              definition.defaultValue,
+              inputConfig,
+            ),
+          })
+          : definition,
+      ),
+    );
+    setEditingFilterId(null);
+    setInputConfigModalOpen(false);
+  };
+
+  const getEditingFilterInputConfig = (): InputControlConfig | undefined => {
+    if (!editingFilterId) return undefined;
+    return getFilterInputConfig(definitions.find((d) => d.id === editingFilterId));
   };
 
   const columns = [
     {
       title: '',
       dataIndex: 'drag',
-      width: 30,
+      width: 20,
       render: () => <DragHandle />,
     },
     {
       title: t('dashboard.filterKey'),
       dataIndex: 'key',
-      width: 120,
-      render: (value: string) => (
-        <span className="font-mono text-xs">{value}</span>
+      width: 150,
+      render: (value: string, record: UnifiedFilterDefinition) => (
+        <div className="flex min-w-0 flex-col items-start gap-1.5">
+          <span className="max-w-full truncate font-mono text-xs text-(--color-text-1)">{value}</span>
+          <Tag className="m-0 !inline-flex h-[18px] items-center px-1.5 !py-0 !text-[11px] !leading-none">
+            {PARAM_TYPE_LABEL_KEYS.has(record.type)
+              ? t(`dataSource.paramTypes.${record.type}`)
+              : record.type}
+          </Tag>
+        </div>
       ),
     },
     {
       title: t('dashboard.filterName'),
       dataIndex: 'name',
-      width: 180,
+      width: 150,
+      onCell: fillCell,
       render: (value: string, record: UnifiedFilterDefinition) => (
         <Input
+          className="w-full"
           value={value}
           onChange={(e) => handleFieldChange(record.id, 'name', e.target.value)}
           placeholder={t('common.inputTip')}
@@ -359,132 +498,199 @@ const UnifiedFilterConfigModal: React.FC<UnifiedFilterConfigModalProps> = ({
       ),
     },
     {
-      title: t('dashboard.filterType'),
-      dataIndex: 'type',
-      width: 160,
+      title: t('paramInput.controlType'),
+      dataIndex: 'inputMode',
+      width: 150,
+      onCell: fillCell,
       render: (_: unknown, record: UnifiedFilterDefinition) => {
-        if (record.type === 'timeRange') {
-          return (
-            <Tag color="blue" style={{ marginRight: 0 }}>
-              {t('dashboard.timeRange')}
-            </Tag>
+        const renderControlCombo = (
+          select: React.ReactNode,
+          onConfigure?: () => void,
+        ) => (
+          onConfigure ? (
+            <Space.Compact block className="w-full min-w-0">
+              {select}
+              <Tooltip title={t('dashboard.configOptions')}>
+                <Button
+                  icon={<ProfileOutlined />}
+                  aria-label={t('dashboard.configOptions')}
+                  className="!h-8"
+                  onClick={onConfigure}
+                />
+              </Tooltip>
+            </Space.Compact>
+          ) : (
+            select
+          )
+        );
+
+        if (record.type === 'timeRange' || record.type === 'dateRange' || record.type === 'number') {
+          return renderControlCombo(
+            <Select
+              disabled
+              value={record.type}
+              options={[
+                {
+                  value: record.type,
+                  label:
+                    record.type === 'timeRange'
+                      ? t('dashboard.timeRange')
+                      : record.type === 'dateRange'
+                        ? t('dashboard.dateRange')
+                        : t('dataSource.paramTypes.number'),
+                },
+              ]}
+              className="w-full"
+            />,
           );
         }
 
-        const currentMode = normalizeUnifiedFilterInputMode(record.inputMode);
+        const currentMode = getStringControlMode(record);
+        const controlTypeOptions = [
+          { value: 'input', label: t('paramInput.control.input') },
+          { value: 'select', label: t('paramInput.control.select') },
+          { value: 'radio', label: t('paramInput.control.radio') },
+          { value: 'organization', label: t('paramInput.control.organization') },
+        ];
+        const canConfigure = currentMode === 'select' || currentMode === 'radio';
 
-        return (
-          <div className="flex items-center gap-2">
-            <Select
-              size="small"
-              value={currentMode}
-              options={filterTypeOptions}
-              style={{ width: 120 }}
-              onChange={(val) => handleInputModeChange(
+        return renderControlCombo(
+          <Select
+            value={currentMode}
+            options={controlTypeOptions}
+            onChange={(value) =>
+              handleControlTypeChange(
                 record.id,
-                val as UnifiedFilterDefinition['inputMode'],
-              )}
-            />
-          </div>
+                value as UnifiedFilterInputMode,
+              )
+            }
+            className="w-full"
+          />,
+          canConfigure ? () => handleOpenInputConfigModal(record.id) : undefined,
         );
       },
     },
     {
       title: t('dashboard.defaultValue'),
       dataIndex: 'defaultValue',
-      width: 260,
+      width: 300,
       render: (value: FilterValue, record: UnifiedFilterDefinition) => {
         if (record.type === 'timeRange') {
-          const getDefaultValue = (): { selectValue: number; rangePickerVaule: [dayjs.Dayjs, dayjs.Dayjs] | null } => {
-            if (value === null || value === undefined) {
-              return { selectValue: 15, rangePickerVaule: null };
-            }
-            if (typeof value === 'number') {
-              return { selectValue: value, rangePickerVaule: null };
-            }
-            const timeValue = value as TimeRangeValue;
-            if (!timeValue.start || !timeValue.end) {
-              return { selectValue: 15, rangePickerVaule: null };
-            }
-            const selectVal = timeValue.selectValue ?? 0;
-            if (selectVal > 0) {
-              return { selectValue: selectVal, rangePickerVaule: null };
-            }
-            return {
-              selectValue: 0,
-              rangePickerVaule: [dayjs(timeValue.start), dayjs(timeValue.end)],
-            };
-          };
-
           return (
             <TimeSelector
               key={`${record.id}-${JSON.stringify(value)}`}
               onlyTimeSelect
-              defaultValue={getDefaultValue()}
+              clearable
+              className="w-full"
+              defaultValue={getUnifiedFilterTimeSelectorDefaultValue(value)}
               onChange={(range, originValue) => {
-                if (range.length === 2) {
-                  handleFieldChange(record.id, 'defaultValue', {
-                    start: dayjs(range[0]).toISOString(),
-                    end: dayjs(range[1]).toISOString(),
-                    selectValue: originValue ?? 0,
-                  } as TimeRangeValue);
-                } else {
-                  handleFieldChange(record.id, 'defaultValue', null);
-                }
+                handleFieldChange(
+                  record.id,
+                  'defaultValue',
+                  timeRangeValueFromSelector(range, originValue),
+                );
               }}
             />
           );
         }
 
-        const currentMode = normalizeUnifiedFilterInputMode(record.inputMode);
-
-        if (currentMode === 'select') {
+        if (record.type === 'dateRange') {
           return (
-            <div className="flex items-center gap-2">
-              <Select
-                value={(typeof value === 'string' || typeof value === 'number') ? value : undefined}
-                onChange={(nextValue) => handleFieldChange(record.id, 'defaultValue', nextValue ?? null)}
-                placeholder={record.options?.length ? t('common.selectTip') : t('dashboard.configOptionsFirst')}
-                allowClear
-                disabled={!record.options?.length}
-                options={record.options}
-                className="flex-1"
-              />
-              <Tooltip title={t('dashboard.configOptions')}>
-                <Button
-                  type="text"
-                  size="small"
-                  icon={<SettingOutlined />}
-                  className="shrink-0 text-[var(--color-text-2)] hover:text-[var(--color-primary)]"
-                  onClick={() => handleOpenOptionsModal(record.id)}
-                />
-              </Tooltip>
-            </div>
+            <DateRangeSelector
+              className="w-full"
+              value={value as DateRangeValue | null | undefined}
+              onChange={(nextValue) =>
+                handleFieldChange(record.id, 'defaultValue', nextValue)
+              }
+            />
           );
         }
 
-        if (currentMode === 'radio') {
+        if (record.type === 'number') {
           return (
-            <div className="flex items-center gap-2">
-              <Radio.Group
-                value={(typeof value === 'string' || typeof value === 'number') ? value : undefined}
-                onChange={(e) => handleFieldChange(record.id, 'defaultValue', e.target.value ?? null)}
-                disabled={!record.options?.length}
-                options={record.options}
-                optionType="button"
-                buttonStyle="outline"
-                className="flex-1"
-              />
-              <Tooltip title={t('dashboard.configOptions')}>
-                <Button
-                  type="text"
-                  size="small"
-                  icon={<SettingOutlined />}
-                  className="shrink-0 text-[var(--color-text-2)] hover:text-[var(--color-primary)]"
-                  onClick={() => handleOpenOptionsModal(record.id)}
-                />
-              </Tooltip>
-            </div>
+            <InputNumber
+              value={typeof value === 'number' ? value : null}
+              onChange={(nextValue) =>
+                handleFieldChange(
+                  record.id,
+                  'defaultValue',
+                  toNumberFilterValue(nextValue),
+                )
+              }
+              placeholder={t('common.inputTip')}
+              className="w-full"
+            />
+          );
+        }
+
+        const currentMode = getStringControlMode(record);
+
+        if (currentMode !== 'organization') {
+          const inputConfig = getFilterInputConfig(record);
+          const isMultiple = isMultipleSelectInputConfig(inputConfig);
+          const controlValue = Array.isArray(value)
+            ? value
+            : typeof value === 'string' || typeof value === 'number'
+              ? value
+              : undefined;
+          const fallbackInput = (
+            <Input
+              value={
+                Array.isArray(value)
+                  ? value.map(String).join(', ')
+                  : typeof value === 'string' || typeof value === 'number'
+                    ? String(value)
+                    : ''
+              }
+              onChange={(e) =>
+                handleFieldChange(
+                  record.id,
+                  'defaultValue',
+                  e.target.value || null,
+                )
+              }
+              placeholder={t('common.inputTip')}
+              allowClear
+            />
+          );
+
+          return (
+            <ParamInputControl
+              valuePicker
+              inputConfig={inputConfig}
+              fallback={fallbackInput}
+              value={controlValue}
+              canRepairOptionSource={canRepairOptionSource}
+              onOptionsFailed={() => undefined}
+              onOptionsResolved={(options) => {
+                const next = retainFilterValueInOptions(value ?? null, options);
+                const unchanged = Array.isArray(next) && Array.isArray(value)
+                  ? next.length === value.length && next.every((item, index) => item === value[index])
+                  : (next ?? null) === (value ?? null);
+                if (!unchanged) {
+                  handleFieldChange(record.id, 'defaultValue', next);
+                }
+              }}
+              onChange={(nextValue) => {
+                if (isMultiple) {
+                  if (Array.isArray(nextValue)) {
+                    handleFieldChange(record.id, 'defaultValue', nextValue);
+                    return;
+                  }
+                  if (
+                    typeof nextValue === 'string' ||
+                    typeof nextValue === 'number'
+                  ) {
+                    handleFieldChange(record.id, 'defaultValue', [nextValue]);
+                    return;
+                  }
+                  handleFieldChange(record.id, 'defaultValue', null);
+                  return;
+                }
+                handleFieldChange(record.id, 'defaultValue', nextValue ?? null);
+              }}
+              placeholder={record.name}
+            />
           );
         }
 
@@ -492,7 +698,13 @@ const UnifiedFilterConfigModal: React.FC<UnifiedFilterConfigModalProps> = ({
           return (
             <GroupTreeSelect
               value={toSingleOrganizationValue(value)}
-              onChange={(nextValue) => handleFieldChange(record.id, 'defaultValue', toFilterValue(nextValue))}
+              onChange={(nextValue) =>
+                handleFieldChange(
+                  record.id,
+                  'defaultValue',
+                  toFilterValue(nextValue),
+                )
+              }
               multiple={false}
               mode="ownership"
               allowClear
@@ -503,7 +715,11 @@ const UnifiedFilterConfigModal: React.FC<UnifiedFilterConfigModalProps> = ({
 
         return (
           <Input
-            value={(typeof value === 'string' || typeof value === 'number') ? String(value) : ''}
+            value={
+              typeof value === 'string' || typeof value === 'number'
+                ? String(value)
+                : ''
+            }
             onChange={(e) =>
               handleFieldChange(
                 record.id,
@@ -535,7 +751,16 @@ const UnifiedFilterConfigModal: React.FC<UnifiedFilterConfigModalProps> = ({
 
   return (
     <Modal
-      title={t('dashboard.unifiedFilterConfig')}
+      title={(
+        <div className="pr-6">
+          <span className="block text-base font-semibold leading-6 text-[var(--color-text-1)]">
+            {t('dashboard.unifiedFilterConfig')}
+          </span>
+          <span className="mt-2 block text-xs font-normal leading-5 text-[var(--color-text-3)]">
+            {t('dashboard.unifiedFilterIntro')}
+          </span>
+        </div>
+      )}
       open={open}
       onCancel={handleCancel}
       onOk={handleConfirm}
@@ -545,6 +770,7 @@ const UnifiedFilterConfigModal: React.FC<UnifiedFilterConfigModalProps> = ({
       maskClosable={false}
       centered
       destroyOnHidden
+      styles={{ body: { paddingTop: 20, minHeight: 168 } }}
     >
       <DndContext
         sensors={sensors}
@@ -561,6 +787,7 @@ const UnifiedFilterConfigModal: React.FC<UnifiedFilterConfigModalProps> = ({
             dataSource={definitions}
             pagination={false}
             size="small"
+            tableLayout="fixed"
             components={{
               body: {
                 row: SortableRow,
@@ -577,14 +804,37 @@ const UnifiedFilterConfigModal: React.FC<UnifiedFilterConfigModalProps> = ({
           />
         </SortableContext>
       </DndContext>
-      <FilterOptionsModal
-        open={optionsModalOpen}
-        options={getEditingFilterOptions()}
+      <ParamInputConfigEditor
+        key={editingFilterId ?? 'closed'}
+        open={inputConfigModalOpen}
+        value={getEditingFilterInputConfig()}
+        editingParamName={definitions.find((item) => item.id === editingFilterId)?.key}
+        editingNodeId={editingFilterId ?? undefined}
+        optionsQueryContext={{
+          scope: 'globalFilter',
+          self: {
+            id: editingFilterId ?? undefined,
+            key: definitions.find((item) => item.id === editingFilterId)?.key || '',
+            label: definitions.find((item) => item.id === editingFilterId)?.name,
+          },
+          globalFilters: definitions
+            .filter((item) => item.id !== editingFilterId)
+            .map((item) => ({
+              id: item.id,
+              key: item.key,
+              label: item.name,
+              type: item.type,
+              enabled: item.enabled,
+              sourceHint: optionsSourceSummary(item.inputConfig),
+              queryParams: dynamicQueryParamsOf(item.inputConfig),
+              inputConfig: item.inputConfig,
+            })),
+        }}
+        onConfirm={handleInputConfigConfirm}
         onCancel={() => {
-          setOptionsModalOpen(false);
+          setInputConfigModalOpen(false);
           setEditingFilterId(null);
         }}
-        onConfirm={handleOptionsConfirm}
       />
     </Modal>
   );

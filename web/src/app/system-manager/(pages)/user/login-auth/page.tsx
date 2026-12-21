@@ -11,15 +11,21 @@ import {
   Select,
   Space,
   Switch,
+  Tag,
+  Tooltip,
 } from 'antd';
 import CustomTable from '@/components/custom-table';
+import SystemManagerFillTable from '@/app/system-manager/components/system-manager-fill-table';
 import Icon from '@/components/icon';
 import { DeleteOutlined, EditOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons';
 import OperateModal from '@/components/operate-modal';
 import PermissionWrapper from '@/components/permission';
-import PageLayout from '@/components/page-layout';
 import TopSection from '@/components/top-section';
+import SystemManagerWorkbenchShell, {
+  SystemManagerWorkbenchPanel,
+} from '@/app/system-manager/components/system-manager-workbench-shell';
 import IconFontSelector from '@/app/system-manager/components/user/IconFontSelector';
+import GroupTreeSelect from '@/components/group-tree-select';
 import { useIntegrationCenterApi } from '@/app/system-manager/api/integration-center';
 import {
   useLoginAuthApi,
@@ -33,10 +39,14 @@ import { formatIntegrationInstanceDisplayName } from '@/app/system-manager/utils
 import { ColumnItem } from '@/types';
 import {
   buildLoginAuthBindingPayload,
-  resolveLoginAuthDefaultIcon,
+  getLoginAuthUnavailableEditingInstance,
   resolveLoginAuthDefaultExternalField,
+  getLoginAuthInstanceNotFoundContent,
   resolveLoginAuthProviderKey,
   resolveLoginAuthTemplate,
+  allowsEmptyLoginAuthDefaultGroup,
+  isBuiltinLoginAuthBinding,
+  isLoginAuthDefaultGroupLocked,
   shouldShowLoginAuthUnmatchedUserAction,
 } from '@/app/system-manager/utils/loginAuthFormUtils';
 
@@ -61,25 +71,15 @@ const LoginAuthPage: React.FC = () => {
   const [editingBinding, setEditingBinding] = useState<LoginAuthBinding | null>(null);
   const [selectedIcon, setSelectedIcon] = useState<string>('');
   const [availableInstances, setAvailableInstances] = useState<AvailableInstance[]>([]);
+  const [availableInstancesLoading, setAvailableInstancesLoading] = useState(false);
   const [providers, setProviders] = useState<ProviderManifest[]>([]);
-  const [unmatchedAction, setUnmatchedAction] = useState<string>('deny');
   const watchedIntegrationInstance = Form.useWatch('integration_instance', form);
+  const watchedUnmatchedUserAction = Form.useWatch('unmatched_user_action', form);
   const [pagination, setPagination] = useState({
     current: 1,
     total: 0,
     pageSize: 10,
   });
-  const builtinProviderKey = 'bk_lite_builtin';
-  const attachProviderKeys = (
-    items: LoginAuthBinding[],
-    instances: AvailableInstance[] = availableInstances
-  ) => items.map((item) => ({
-    ...item,
-    provider_key:
-      item.provider_key ||
-      instances.find((instance) => instance.id === item.integration_instance)?.provider_key,
-  }));
-
   const fetchBindings = async (page = pagination.current, pageSize = pagination.pageSize) => {
     try {
       setLoading(true);
@@ -93,7 +93,7 @@ const LoginAuthPage: React.FC = () => {
         pageSize,
         total: count,
       }));
-      setBindings(attachProviderKeys(items));
+      setBindings(items);
     } catch {
       message.error(t('common.fetchFailed'));
     } finally {
@@ -102,13 +102,15 @@ const LoginAuthPage: React.FC = () => {
   };
 
   const fetchAvailableInstances = async () => {
+    setAvailableInstancesLoading(true);
     try {
       const data = await getAvailableInstances();
       const nextInstances = data || [];
       setAvailableInstances(nextInstances);
-      setBindings((prev) => attachProviderKeys(prev, nextInstances));
     } catch {
       setAvailableInstances([]);
+    } finally {
+      setAvailableInstancesLoading(false);
     }
   };
 
@@ -118,22 +120,37 @@ const LoginAuthPage: React.FC = () => {
     void getProviders().then(setProviders).catch(() => setProviders([]));
   }, []);
 
-  const getBindingProviderKey = (binding: LoginAuthBinding) => {
-    if (binding.provider_key) return binding.provider_key;
-    return availableInstances.find((item) => item.id === binding.integration_instance)?.provider_key || '';
-  };
-
-  const isBuiltinBinding = (binding: LoginAuthBinding) => {
-    const key = getBindingProviderKey(binding);
-    if (!key) return true;
-    return getBindingProviderKey(binding) === builtinProviderKey;
-  }
+  const isBuiltinBinding = (binding: LoginAuthBinding) => isBuiltinLoginAuthBinding(binding.provider_key);
   const editingBuiltinBinding = editingBinding ? isBuiltinBinding(editingBinding) : false;
   const currentProviderKey = useMemo(
     () => resolveLoginAuthProviderKey(watchedIntegrationInstance, availableInstances, editingBinding),
     [availableInstances, editingBinding, watchedIntegrationInstance],
   );
   const showUnmatchedUserAction = shouldShowLoginAuthUnmatchedUserAction(currentProviderKey);
+  const defaultGroupLocked = isLoginAuthDefaultGroupLocked(currentProviderKey);
+  const requireDefaultGroup = showUnmatchedUserAction
+    && watchedUnmatchedUserAction === 'create'
+    && !allowsEmptyLoginAuthDefaultGroup(currentProviderKey)
+    && !defaultGroupLocked;
+  const unavailableEditingInstance = useMemo(
+    () => getLoginAuthUnavailableEditingInstance(availableInstances, editingBinding),
+    [availableInstances, editingBinding],
+  );
+  const integrationInstanceOptions = useMemo(() => {
+    const availableOptions = availableInstances.map((instance) => ({
+      value: instance.id,
+      label: formatIntegrationInstanceDisplayName(instance),
+    }));
+    if (!unavailableEditingInstance) {
+      return availableOptions;
+    }
+
+    return [{
+      value: unavailableEditingInstance.id,
+      label: `${formatIntegrationInstanceDisplayName(unavailableEditingInstance)} (${t('system.user.loginAuthPage.currentInstanceUnavailable')})`,
+      disabled: true,
+    }, ...availableOptions];
+  }, [availableInstances, t, unavailableEditingInstance]);
   const resolvedTemplate = useMemo(
     () => resolveLoginAuthTemplate(watchedIntegrationInstance, availableInstances, providers),
     [availableInstances, providers, watchedIntegrationInstance],
@@ -192,7 +209,6 @@ const LoginAuthPage: React.FC = () => {
   const handleAdd = () => {
     setEditingBinding(null);
     setSelectedIcon('');
-    setUnmatchedAction('deny');
     form.resetFields();
     form.setFieldsValue({
       icon: '',
@@ -205,7 +221,6 @@ const LoginAuthPage: React.FC = () => {
   const handleEdit = (record: LoginAuthBinding) => {
     setEditingBinding(record);
     setSelectedIcon(record.icon || '');
-    setUnmatchedAction(record.unmatched_user_action);
     form.setFieldsValue({
       name: record.name,
       integration_instance: record.integration_instance,
@@ -214,7 +229,9 @@ const LoginAuthPage: React.FC = () => {
       external_field: record.external_field,
       platform_field: record.platform_field,
       unmatched_user_action: record.unmatched_user_action,
-      default_group_name: record.default_group_name,
+      default_group_id: isLoginAuthDefaultGroupLocked(record.provider_key)
+        ? null
+        : (record.default_group_id ?? null),
     });
     fetchAvailableInstances();
     setModalVisible(true);
@@ -262,7 +279,10 @@ const LoginAuthPage: React.FC = () => {
         );
         message.success(t('common.saveSuccess'));
       } else {
-        const payload: LoginAuthBindingPayload = buildLoginAuthBindingPayload(values, currentProviderKey);
+        const payload: LoginAuthBindingPayload = buildLoginAuthBindingPayload(
+          values,
+          currentProviderKey,
+        );
         await createLoginAuthBinding(payload);
         message.success(t('common.addSuccess'));
         await fetchBindings();
@@ -289,30 +309,25 @@ const LoginAuthPage: React.FC = () => {
   const handleIntegrationInstanceChange = (instanceId: number) => {
     const providerKey = availableInstances.find((item) => item.id === instanceId)?.provider_key || '';
     const template = resolveLoginAuthTemplate(instanceId, availableInstances, providers);
-    const nextIcon = resolveLoginAuthDefaultIcon(providerKey);
+    const nextIcon = providerKey;
     const nextExternalField = resolveLoginAuthDefaultExternalField(template);
+    // 微信新建绑定默认创建用户。其它登录认证默认拒绝。
+    const nextUnmatchedAction = providerKey === 'wechat' ? 'create' : 'deny';
     setSelectedIcon(nextIcon);
-    form.setFieldValue('icon', nextIcon);
-    form.setFieldValue('external_field', nextExternalField);
-
-    // 微信登录认证默认开启"未匹配时创建用户",首次登录创建组织弹窗
-    // (init_user_set) 所需的 OpsPilotGuest 组由后端 fallback 兜底,
-    // 前端不再自动填充,UI 也不展示默认组名输入框。
-    if (providerKey === 'wechat') {
-      setUnmatchedAction('create');
-      form.setFieldValue('unmatched_user_action', 'create');
-      form.setFieldValue('default_group_name', '');
-    } else {
-      setUnmatchedAction('deny');
-      form.setFieldValue('unmatched_user_action', 'deny');
-      form.setFieldValue('default_group_name', '');
-    }
+    // Select onChange 同步写其它 Form 字段会触发 antd「circular references」警告
+    queueMicrotask(() => {
+      form.setFieldValue('icon', nextIcon);
+      form.setFieldValue('external_field', nextExternalField);
+      form.setFieldValue('unmatched_user_action', nextUnmatchedAction);
+      if (nextUnmatchedAction !== 'create' || isLoginAuthDefaultGroupLocked(providerKey)) {
+        form.setFieldValue('default_group_id', null);
+      }
+    });
   };
 
   const handleUnmatchedActionChange = (value: string) => {
-    setUnmatchedAction(value);
     if (value !== 'create') {
-      form.setFieldValue('default_group_name', '');
+      form.setFieldValue('default_group_id', null);
     }
   };
 
@@ -323,17 +338,13 @@ const LoginAuthPage: React.FC = () => {
       dataIndex: 'name',
       render: (_, record) => {
         return (
-          <div className='flex content-center'>
-            <div className='w-[26px] mr-2 flex justify-center items-center'>
-              {
-                record.icon
-                  ? <Icon type={record.icon} className="w-[26px]! h-[26px]!" />
-                  : ''
-              }
+          <div className="flex min-w-0 items-center gap-3">
+            <div className="grid h-8 w-8 shrink-0 place-items-center rounded-md bg-[var(--color-fill-1)] text-[var(--color-primary)]">
+              {record.icon ? <Icon type={record.icon} className="text-lg" /> : null}
             </div>
-            <div>
-              <p className='font-semibold'>{record.name}</p>
-              <span className='text-xs text-[var(--color-text-3)]'>{t(`system.user.loginAuthPage.currentOrder`)}：{record.order}</span>
+            <div className="min-w-0">
+              <p className="text-[var(--color-text-1)]">{record.name}</p>
+              <span className="text-xs text-[var(--color-text-3)]">{t(`system.user.loginAuthPage.currentOrder`)}：{record.order}</span>
             </div>
           </div>
         )
@@ -344,10 +355,22 @@ const LoginAuthPage: React.FC = () => {
       title: t('system.user.loginAuthPage.integratedSystems'),
       dataIndex: 'integration_instance_name',
       render: (_, record) => {
-        if(record.provider_key && record.provider_key !== "bk_lite_builtin")
-          return (<>{record.integration_instance_name} / {t(`system.integrationCenter.provider.${record.provider_key}`)}</>)
-        return (<>{record.integration_instance_name}</>)
-      }
+        const dependencyStatus = record.dependency_status;
+        return (
+          <div className="flex items-center gap-2">
+            <span>
+              {record.provider_key && record.provider_key !== 'bk_lite_builtin'
+                ? `${record.integration_instance_name} / ${record.provider_name || record.provider_key}`
+                : record.integration_instance_name}
+            </span>
+            {dependencyStatus?.available === false ? (
+              <Tooltip title={t(`system.user.loginAuthPage.dependencyReason.${dependencyStatus.reason}`)}>
+                <Tag color="warning">{t('system.user.loginAuthPage.dependencyPaused')}</Tag>
+              </Tooltip>
+            ) : null}
+          </div>
+        );
+      },
     },
     {
       key: 'description',
@@ -418,28 +441,26 @@ const LoginAuthPage: React.FC = () => {
 
   return (
     <>
-      <PageLayout
-        height="calc(100vh - 260px)"
-        topSection={
+      <SystemManagerWorkbenchShell
+        header={(
           <TopSection
             title={t('system.user.loginAuth')}
             content={t('system.user.loginAuthPage.pageDesc')}
           />
-        }
-        rightSection={
-          <div className="flex h-full flex-col  bg-[var(--color-bg-1)] p-1">
-            <div className="mb-2 flex flex-wrap items-start justify-end border-[var(--color-border-1)] pb-4">
-              <div className="flex flex-wrap items-center gap-2">
-                <PermissionWrapper requiredPermissions={['Add']}>
-                  <Button type="primary" icon={<PlusOutlined />} onClick={handleAdd}>
-                    {t('common.add')}
-                  </Button>
-                </PermissionWrapper>
-                <Button type='text' icon={<ReloadOutlined />} onClick={handleRefresh} loading={refreshing} />
-              </div>
+        )}
+        right={(
+          <SystemManagerWorkbenchPanel bodyClassName="flex min-h-0 flex-col p-4">
+            <div className="mb-4 flex flex-wrap items-center justify-end gap-2">
+              <Button icon={<ReloadOutlined />} onClick={handleRefresh} loading={refreshing}>
+                {t('common.refresh')}
+              </Button>
+              <PermissionWrapper requiredPermissions={['Add']}>
+                <Button type="primary" icon={<PlusOutlined />} onClick={handleAdd}>
+                  {t('common.new')}
+                </Button>
+              </PermissionWrapper>
             </div>
-
-            <div className="min-h-0 flex-1 bg-[var(--color-bg)] p-1">
+            <SystemManagerFillTable>
               <CustomTable
                 rowKey="id"
                 loading={loading || sorting}
@@ -455,9 +476,9 @@ const LoginAuthPage: React.FC = () => {
                   onChange: handleTableChange,
                 }}
               />
-            </div>
-          </div>
-        }
+            </SystemManagerFillTable>
+          </SystemManagerWorkbenchPanel>
+        )}
       />
 
       <OperateModal
@@ -495,10 +516,14 @@ const LoginAuthPage: React.FC = () => {
               >
                 <Select
                   placeholder={t('system.user.loginAuthPage.integrationInstancePlaceholder')}
-                  options={availableInstances.map((i) => ({
-                    value: i.id,
-                    label: formatIntegrationInstanceDisplayName(i, t),
-                  }))}
+                  loading={availableInstancesLoading}
+                  notFoundContent={getLoginAuthInstanceNotFoundContent({
+                    loading: availableInstancesLoading,
+                    hasAvailableInstances: availableInstances.length > 0,
+                    loadingText: t('common.loading'),
+                    emptyText: t('system.user.loginAuthPage.noAvailableIntegrationInstances'),
+                  })}
+                  options={integrationInstanceOptions}
                   onChange={handleIntegrationInstanceChange}
                 />
               </Form.Item>
@@ -594,15 +619,21 @@ const LoginAuthPage: React.FC = () => {
                       onChange={handleUnmatchedActionChange}
                     />
                   </Form.Item>
-                  {unmatchedAction === 'create' && currentProviderKey !== 'wechat' && (
+                  {watchedUnmatchedUserAction === 'create' ? (
                     <Form.Item
-                      name="default_group_name"
-                      label={t('system.user.loginAuthPage.defaultGroupName')}
-                      rules={[{ required: true, whitespace: true }]}
+                      name="default_group_id"
+                      label={t('system.user.loginAuthPage.defaultGroup')}
+                      rules={requireDefaultGroup ? [{ required: true, message: t('system.user.loginAuthPage.defaultGroupPlaceholder') }] : []}
+                      extra={defaultGroupLocked ? t('system.user.loginAuthPage.wechatDefaultGroupLocked') : undefined}
                     >
-                      <Input placeholder={t('system.user.loginAuthPage.defaultGroupNamePlaceholder')} />
+                      <GroupTreeSelect
+                        multiple={false}
+                        allowClear={!defaultGroupLocked}
+                        disabled={defaultGroupLocked}
+                        placeholder={t('system.user.loginAuthPage.defaultGroupPlaceholder')}
+                      />
                     </Form.Item>
-                  )}
+                  ) : null}
                 </>
               ) : null}
             </div>

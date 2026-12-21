@@ -1,8 +1,12 @@
-import React, { useEffect } from 'react';
-import { Spin, Empty } from 'antd';
+import React, { useEffect, useMemo, useRef } from 'react';
+import { useWidgetDataLink } from '@/app/ops-analysis/components/interactionTitleIcon';
+import { topNLinkPoints } from '@/app/ops-analysis/utils/interactionPoints';
+import { Spin } from 'antd';
+import WidgetState from '@/app/ops-analysis/components/widget-state';
 import {
   getOpsChartColorsByMode,
   getOpsChartThemeByMode,
+  isScreenChartThemeMode,
   resolveOpsChartThemeName,
 } from '@/app/ops-analysis/utils/chartTheme';
 import {
@@ -13,11 +17,22 @@ import type {
   DatasourceItem,
   ResponseFieldDefinition,
 } from '@/app/ops-analysis/types/dataSource';
-import { getValueByPath } from '@/app/ops-analysis/utils/objectPath';
 import {
   getScreenWidgetScale,
   scaleScreenMetric,
 } from './shared/screenMetrics';
+import { isTopNContentReady, resolveTopNContentState } from '@/app/ops-analysis/utils/topNContentState';
+import { formatVisibleChartValue } from '@/app/ops-analysis/utils/chartValueFormat';
+import {
+  presentRanking,
+  readChartDisplay,
+} from '@/app/ops-analysis/utils/chartDisplay';
+import { rowScrollRead, startRowAutoScroll } from '@/app/ops-analysis/utils/rowAutoScroll';
+import {
+  buildTopNItems,
+  resolveConfiguredTopNBarPercent,
+} from '@/app/ops-analysis/utils/topNData';
+import { resolveChartBinding } from '@/app/ops-analysis/utils/chartFieldContract';
 
 interface TopNProps {
   rawData: any;
@@ -26,45 +41,47 @@ interface TopNProps {
   dataSource?: DatasourceItem;
   screenRenderContext?: ScreenRenderContext;
   onReady?: (ready: boolean) => void;
+  errorMessage?: string;
 }
 
-interface TopNItem {
-  name: string;
-  value: number;
+export interface TopNHeaderParts {
+  full: string;
+  title: string;
+  key: string;
 }
 
-const unwrapTopNData = (data: any): any[] => {
-  if (Array.isArray(data)) {
-    return data;
+export const resolveTopNHeaderParts = (
+  fieldKey?: string,
+  fieldSchema?: ResponseFieldDefinition[],
+  options?: { preferTitleOnly?: boolean },
+): TopNHeaderParts => {
+  const key = String(fieldKey || '').trim();
+  if (!key) return { full: '', title: '', key: '' };
+
+  const field = (fieldSchema || []).find((item) => item.key === key);
+  const title = String(field?.title || '').trim();
+
+  if (!title) {
+    // 大屏主题只显示中文 title；字段不在 schema 里时不能把列头留空。
+    return { full: key, title: '', key };
   }
 
-  if (data && typeof data === 'object') {
-    if (Array.isArray(data.items)) {
-      return data.items;
-    }
-    if (Array.isArray(data.data)) {
-      return data.data;
-    }
+  if (options?.preferTitleOnly) {
+    return { full: title, title, key: '' };
   }
 
-  return [];
+  return { full: `${title}（${key}）`, title, key };
 };
+
+const mergeResultFieldTitles = (
+  schema: ResponseFieldDefinition[] | undefined,
+): ResponseFieldDefinition[] => schema || [];
 
 export const resolveTopNHeaderLabel = (
   fieldKey?: string,
   fieldSchema?: ResponseFieldDefinition[],
   options?: { preferTitleOnly?: boolean },
-) => {
-  const key = String(fieldKey || '').trim();
-  if (!key) return '';
-
-  const field = (fieldSchema || []).find((item) => item.key === key);
-  const title = String(field?.title || '').trim();
-
-  if (!title) return options?.preferTitleOnly ? '' : key;
-
-  return options?.preferTitleOnly ? title : `${key}（${title}）`;
-};
+) => resolveTopNHeaderParts(fieldKey, fieldSchema, options).full;
 
 const TopN: React.FC<TopNProps> = ({
   rawData,
@@ -73,221 +90,230 @@ const TopN: React.FC<TopNProps> = ({
   dataSource,
   screenRenderContext,
   onReady,
+  errorMessage,
 }) => {
   const themeName = resolveOpsChartThemeName();
   const isDark = themeName === 'dark';
-  const usesScreenChartTheme =
-    config?.chartThemeMode === 'screen-dark' ||
-    config?.chartThemeMode === 'screen-light';
+  const usesScreenChartTheme = isScreenChartThemeMode(config?.chartThemeMode);
   const chartTheme = getOpsChartThemeByMode(config?.chartThemeMode);
   const barColors = getOpsChartColorsByMode(config?.chartThemeMode, themeName);
   const widgetScale = getScreenWidgetScale(screenRenderContext);
-  const labelField = config?.topNLabelField;
-  const valueField = config?.topNValueField;
-  const labelHeader = resolveTopNHeaderLabel(
+  const binding = resolveChartBinding(rawData, {
+    dimensionField: config?.topNLabelField,
+    valueField: config?.topNValueField,
+  });
+  const labelField = config?.topNLabelField?.trim() || binding.dimensionField;
+  const valueField = config?.topNValueField?.trim() || binding.measureField;
+  const headerFields = mergeResultFieldTitles(dataSource?.field_schema);
+  // 表头：中文 title 在前、字段 id 在括号；整段同色同重，不再分两套样式。
+  const labelHeaderParts = resolveTopNHeaderParts(
     labelField,
-    dataSource?.field_schema,
+    headerFields,
     { preferTitleOnly: usesScreenChartTheme },
   );
-  const valueHeader = resolveTopNHeaderLabel(
+  const valueHeaderParts = resolveTopNHeaderParts(
     valueField,
-    dataSource?.field_schema,
+    headerFields,
     { preferTitleOnly: usesScreenChartTheme },
   );
-
-  const transformData = (data: any): TopNItem[] => {
-    const rows = unwrapTopNData(data);
-    if (rows.length === 0) return [];
-
-    // [[name, value], ...] format
-    if (Array.isArray(rows[0])) {
-      return rows
-        .map((item: any[]) => {
-          const rawName = getValueByPath(item, labelField);
-          const rawValue = getValueByPath(item, valueField);
-
-          const name =
-            rawName === undefined || rawName === null
-              ? ''
-              : String(rawName).trim();
-          const value = Number(rawValue);
-          if (!name || Number.isNaN(value)) {
-            return null;
-          }
-
-          return {
-            name,
-            value,
-          };
-        })
-        .filter((item: TopNItem | null): item is TopNItem => item !== null);
-    }
-
-    // [{name, value}] format
-    if (typeof rows[0] === 'object') {
-      return rows
-        .map((item: any) => {
-          const rawName = getValueByPath(item, labelField);
-          const rawValue = getValueByPath(item, valueField);
-
-          const name =
-            rawName === undefined || rawName === null
-              ? ''
-              : String(rawName).trim();
-          const value = Number(rawValue);
-          if (!name || Number.isNaN(value)) {
-            return null;
-          }
-
-          return {
-            name,
-            value,
-          };
-        })
-        .filter((item: TopNItem | null): item is TopNItem => item !== null);
-    }
-
-    return [];
-  };
-
-  const items = transformData(rawData);
-  const maxValue =
-    items.length > 0 ? Math.max(...items.map((i) => i.value)) : 0;
+  const labelHeader = labelHeaderParts.full;
+  const valueHeader = valueHeaderParts.full;
+  // 名称按最长内容占宽，数值只留够显示的位置，剩余给进度条；进度条保留最小宽度，避免被长名称挤没。
+  const columnGap = scaleScreenMetric(8, screenRenderContext);
+  const cellPadding = scaleScreenMetric(8, screenRenderContext);
+  const minBarWidth = scaleScreenMetric(56, screenRenderContext);
+  const gridTemplateColumns = `minmax(0, max-content) minmax(${minBarWidth}px, 1fr) max-content`;
+  const frameRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const items = presentRanking(
+    buildTopNItems(rawData, labelField, valueField, {
+      scalarFields: config?.topNScalarFields,
+    }),
+    readChartDisplay(config),
+  );
+  const { active: dataLinkActive, openPoint } = useWidgetDataLink(config);
+  const points = useMemo(
+    () => topNLinkPoints(items, valueField),
+    [items, valueField],
+  );
   const isDataReady = items.length > 0;
+  const contentState = resolveTopNContentState({
+    loading,
+    errorMessage,
+    hasRows: isDataReady,
+  });
 
   useEffect(() => {
-    if (!loading && onReady) {
-      onReady(isDataReady);
-    }
-  }, [isDataReady, loading, onReady]);
+    onReady?.(isTopNContentReady(contentState));
+  }, [contentState, onReady]);
 
-  if (loading) {
-    return (
+  useEffect(() => {
+    const viewport = listRef.current;
+    if (!viewport) return undefined;
+    return startRowAutoScroll(
+      viewport,
+      () => rowScrollRead(config, screenRenderContext?.enabled === true),
+      '[data-auto-scroll-row]',
+      frameRef.current ?? viewport,
+    );
+  }, [config, items, screenRenderContext?.enabled]);
+
+  let content: React.ReactNode;
+  if (contentState === 'loading') {
+    content = (
       <div className="h-full flex items-center justify-center">
         <Spin size="small" />
       </div>
     );
-  }
+  } else if (contentState === 'error') {
+    content = <WidgetState kind="error" description={errorMessage} />;
+  } else if (contentState === 'empty') {
+    content = <WidgetState />;
+  } else {
+    content = (
+      <div
+        ref={frameRef}
+        className="flex h-full min-h-0 flex-col overflow-hidden"
+        style={{
+          paddingBottom: scaleScreenMetric(4, screenRenderContext),
+          paddingLeft: scaleScreenMetric(12, screenRenderContext),
+          paddingRight: scaleScreenMetric(12, screenRenderContext),
+          paddingTop: scaleScreenMetric(8, screenRenderContext),
+        }}
+      >
+        {(labelHeader || valueHeader) && (
+          <div
+            className="grid shrink-0 items-center rounded-md"
+            style={{
+              gridTemplateColumns,
+              columnGap,
+              fontSize: 12 * widgetScale,
+              paddingBottom: scaleScreenMetric(6, screenRenderContext),
+              paddingTop: scaleScreenMetric(2, screenRenderContext),
+            }}
+          >
+            <span
+              className="min-w-0 truncate whitespace-nowrap"
+              style={{
+                paddingLeft: cellPadding,
+                paddingRight: cellPadding,
+                color: usesScreenChartTheme
+                  ? chartTheme.axisLabelColor
+                  : isDark ? 'rgba(255,255,255,0.72)' : '#5b6b85',
+                fontWeight: 500,
+              }}
+              title={labelHeader}
+            >
+              {labelHeader}
+            </span>
+            <span aria-hidden="true" />
+            <span
+              className="whitespace-nowrap text-right"
+              style={{
+                paddingLeft: cellPadding,
+                paddingRight: cellPadding,
+                color: usesScreenChartTheme
+                  ? chartTheme.axisLabelColor
+                  : isDark ? 'rgba(255,255,255,0.72)' : '#5b6b85',
+                fontWeight: 500,
+              }}
+              title={valueHeader}
+            >
+              {valueHeader}
+            </span>
+          </div>
+        )}
+        <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto">
+          <div
+            className="grid items-center"
+            style={{
+              gridTemplateColumns,
+              columnGap,
+              rowGap: scaleScreenMetric(2, screenRenderContext),
+            }}
+          >
+            {items.map((item, index) => {
+              const percent = resolveConfiguredTopNBarPercent(item.value, items, config);
 
-  if (!isDataReady) {
-    return (
-      <div className="h-full flex items-center justify-center">
-        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} />
+              return (
+                <React.Fragment key={`${item.name}-${index}`}>
+                  <span
+                    data-auto-scroll-row
+                    className={`flex h-7 min-w-0 items-center truncate whitespace-nowrap rounded-l-md text-[13px] ${dataLinkActive ? 'cursor-pointer' : ''}`}
+                    onClick={dataLinkActive ? () => openPoint(points[index]) : undefined}
+                    style={{
+                      color: usesScreenChartTheme
+                        ? chartTheme.axisLabelColor
+                        : isDark ? 'rgba(255,255,255,0.82)' : '#26364f',
+                      fontSize: 13 * widgetScale,
+                      height: scaleScreenMetric(28, screenRenderContext),
+                      minWidth: 0,
+                      paddingLeft: cellPadding,
+                      paddingRight: cellPadding,
+                    }}
+                    title={item.name}
+                  >
+                    {item.name}
+                  </span>
+                  <div
+                    className={`flex min-w-0 items-center ${dataLinkActive ? 'cursor-pointer' : ''}`}
+                    style={{
+                      height: scaleScreenMetric(28, screenRenderContext),
+                    }}
+                    onClick={dataLinkActive ? () => openPoint(points[index]) : undefined}
+                  >
+                    <div
+                      className="h-2.5 min-w-0 w-full overflow-hidden rounded-full"
+                      style={{
+                        backgroundColor: usesScreenChartTheme
+                          ? chartTheme.panelSubtleBg
+                          : isDark ? 'rgba(255,255,255,0.09)' : '#e8eef8',
+                        height: scaleScreenMetric(10, screenRenderContext),
+                      }}
+                    >
+                      <div
+                        className="h-full rounded-full transition-all duration-300"
+                        style={{
+                          width: `${percent}%`,
+                          background: usesScreenChartTheme && barColors.length > 0
+                            ? `linear-gradient(90deg, ${barColors[index % barColors.length]} 0%, ${barColors[(index + 1) % barColors.length]} 100%)`
+                            : isDark
+                              ? 'linear-gradient(90deg, #5b8cff 0%, #2f6bff 100%)'
+                              : 'linear-gradient(90deg, #4f7df3 0%, #235ee8 100%)',
+                          boxShadow: usesScreenChartTheme
+                            ? `0 0 ${scaleScreenMetric(chartTheme.topNBarShadowBlur, screenRenderContext)}px ${chartTheme.topNBarShadowColor}`
+                            : 'none',
+                        }}
+                      />
+                    </div>
+                  </div>
+                  <span
+                    className={`flex items-center justify-end whitespace-nowrap text-right text-[13px] font-semibold tabular-nums ${dataLinkActive ? 'cursor-pointer' : ''}`}
+                    onClick={dataLinkActive ? () => openPoint(points[index]) : undefined}
+                    style={{
+                      color: usesScreenChartTheme
+                        ? chartTheme.pieValueColor
+                        : isDark ? 'rgba(255,255,255,0.88)' : '#1f2d44',
+                      fontSize: 13 * widgetScale,
+                      height: scaleScreenMetric(28, screenRenderContext),
+                      paddingLeft: cellPadding,
+                      paddingRight: cellPadding,
+                    }}
+                  >
+                    {formatVisibleChartValue(item.value, config)}
+                  </span>
+                </React.Fragment>
+              );
+            })}
+          </div>
+        </div>
       </div>
     );
   }
 
   return (
-    <div
-      className="h-full overflow-y-auto"
-      style={{
-        paddingBottom: scaleScreenMetric(4, screenRenderContext),
-        paddingLeft: scaleScreenMetric(12, screenRenderContext),
-        paddingRight: scaleScreenMetric(12, screenRenderContext),
-        paddingTop: scaleScreenMetric(8, screenRenderContext),
-      }}
-    >
-      {(labelHeader || valueHeader) && (
-        <div
-          className="grid items-center rounded-md font-medium"
-          style={{
-            gridTemplateColumns: 'minmax(112px, 28%) minmax(0, 1fr) minmax(48px, auto)',
-            columnGap: scaleScreenMetric(12, screenRenderContext),
-            color: usesScreenChartTheme
-              ? chartTheme.singleValueMetaColor
-              : isDark ? 'rgba(255,255,255,0.66)' : '#5f6f89',
-            fontSize: 12 * widgetScale,
-            marginBottom: scaleScreenMetric(6, screenRenderContext),
-            paddingBottom: scaleScreenMetric(6, screenRenderContext),
-            paddingTop: scaleScreenMetric(6, screenRenderContext),
-          }}
-        >
-          <span className="truncate" title={labelHeader}>
-            {labelHeader}
-          </span>
-          <span />
-          <span className="text-right truncate" title={valueHeader}>
-            {valueHeader}
-          </span>
-        </div>
-      )}
-      <div
-        className="grid items-center"
-        style={{
-          gridTemplateColumns: 'minmax(112px, 28%) minmax(0, 1fr) minmax(48px, auto)',
-          columnGap: scaleScreenMetric(12, screenRenderContext),
-          rowGap: scaleScreenMetric(2, screenRenderContext),
-        }}
-      >
-        {items.map((item, index) => {
-          const percent = maxValue > 0 ? (item.value / maxValue) * 100 : 0;
-
-          return (
-            <React.Fragment key={`${item.name}-${index}`}>
-              <span
-                className="flex h-7 items-center truncate rounded-l-md px-2 text-[13px]"
-                style={{
-                  color: usesScreenChartTheme
-                    ? chartTheme.axisLabelColor
-                    : isDark ? 'rgba(255,255,255,0.82)' : '#26364f',
-                  fontSize: 13 * widgetScale,
-                  height: scaleScreenMetric(28, screenRenderContext),
-                  minWidth: 0,
-                  paddingLeft: scaleScreenMetric(8, screenRenderContext),
-                  paddingRight: scaleScreenMetric(8, screenRenderContext),
-                }}
-                title={item.name}
-              >
-                {item.name}
-              </span>
-              <div
-                className="flex min-w-0 items-center"
-                style={{ height: scaleScreenMetric(28, screenRenderContext) }}
-              >
-                <div
-                  className="h-2.5 w-full overflow-hidden rounded-full"
-                  style={{
-                    backgroundColor: usesScreenChartTheme
-                      ? chartTheme.panelSubtleBg
-                      : isDark ? 'rgba(255,255,255,0.09)' : '#e8eef8',
-                    height: scaleScreenMetric(10, screenRenderContext),
-                  }}
-                >
-                  <div
-                    className="h-full rounded-full transition-all duration-300"
-                    style={{
-                      width: `${Math.max(percent, item.value > 0 ? 2 : 0)}%`,
-                      background: usesScreenChartTheme && barColors.length > 0
-                        ? `linear-gradient(90deg, ${barColors[index % barColors.length]} 0%, ${barColors[(index + 1) % barColors.length]} 100%)`
-                        : isDark
-                          ? 'linear-gradient(90deg, #5b8cff 0%, #2f6bff 100%)'
-                          : 'linear-gradient(90deg, #4f7df3 0%, #235ee8 100%)',
-                      boxShadow: usesScreenChartTheme
-                        ? `0 0 ${scaleScreenMetric(chartTheme.topNBarShadowBlur, screenRenderContext)}px ${chartTheme.topNBarShadowColor}`
-                        : 'none',
-                    }}
-                  />
-                </div>
-              </div>
-              <span
-                className="flex h-7 items-center justify-end rounded-r-md px-2 text-[13px] font-semibold tabular-nums"
-                style={{
-                  color: usesScreenChartTheme
-                    ? chartTheme.pieValueColor
-                    : isDark ? 'rgba(255,255,255,0.88)' : '#1f2d44',
-                  fontSize: 13 * widgetScale,
-                  height: scaleScreenMetric(28, screenRenderContext),
-                  minWidth: scaleScreenMetric(48, screenRenderContext),
-                  paddingLeft: scaleScreenMetric(8, screenRenderContext),
-                  paddingRight: scaleScreenMetric(8, screenRenderContext),
-                }}
-              >
-                {item.value.toLocaleString()}
-              </span>
-            </React.Fragment>
-          );
-        })}
-      </div>
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="min-h-0 flex-1">{content}</div>
     </div>
   );
 };

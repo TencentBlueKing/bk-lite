@@ -1,11 +1,12 @@
-import { useCallback } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import { Message, SessionManager } from '@webchat/core';
+import { planMessageRegeneration } from '../messageContentActions';
 
 interface UseMessageHandlersProps {
   messages: Message[];
   setMessages: React.Dispatch<React.SetStateAction<Message[]>>;
   sessionManagerRef: React.MutableRefObject<SessionManager | null>;
-  handleSendMessage: (content: string) => Promise<void>;
+  handleSendMessage: (content: string, extra?: { replayMessage: Message }) => Promise<boolean>;
 }
 
 export const useMessageHandlers = ({
@@ -14,58 +15,26 @@ export const useMessageHandlers = ({
   sessionManagerRef,
   handleSendMessage,
 }: UseMessageHandlersProps) => {
+  const messagesRef = useRef(messages);
+  useEffect(() => {
+    messagesRef.current = messages;
+  }, [messages]);
+
   // Handle message regeneration
   const handleRegenerate = useCallback(
     (messageId: string) => {
-      const messageIndex = messages.findIndex((msg) => msg.id === messageId);
-      if (messageIndex === -1) return;
-
-      const currentMessage = messages[messageIndex];
-      let userMessageIndex = -1;
-
-      // If current message is a bot message, find the user message before it
-      if (currentMessage.sender === 'bot') {
-        userMessageIndex = messageIndex - 1;
-        while (userMessageIndex >= 0 && messages[userMessageIndex].sender !== 'user') {
-          userMessageIndex--;
-        }
-      }
-      // If current message is a user message, it's the one we want to regenerate
-      else {
-        userMessageIndex = messageIndex;
-      }
-
-      if (userMessageIndex >= 0) {
-        const userMessage = messages[userMessageIndex];
-        // Keep all messages before the user message, remove the user message and everything after
-        setMessages((prev) => prev.slice(0, userMessageIndex));
-
-        // Update session storage
-        if (sessionManagerRef.current) {
-          const newMessages = messages.slice(0, userMessageIndex);
-          const session = sessionManagerRef.current.getSession();
-          if (session) {
-            session.messages = newMessages;
-            sessionManagerRef.current.clearSession();
-            sessionManagerRef.current.initSession();
-            newMessages.forEach((msg) => sessionManagerRef.current?.addMessage(msg));
-          }
-        }
-
-        // Resend the user message
-        const contentToSend = typeof userMessage.content === 'string' 
-          ? userMessage.content 
-          : (userMessage.content.find((item: any) => item.type === 'text')?.text || '');
-        setTimeout(() => handleSendMessage(contentToSend), 100);
+      const currentMessages = messagesRef.current;
+      const plan = planMessageRegeneration(currentMessages, messageId);
+      if (plan) {
+        void handleSendMessage(plan.contentToSend, { replayMessage: plan.messageToSend });
       }
     },
-    [messages, handleSendMessage, setMessages, sessionManagerRef]
+    [handleSendMessage]
   );
 
   // Handle message copy
   const handleCopy = useCallback(() => {
-    // Optional: show a toast notification
-    console.log('Message copied to clipboard');
+    // Clipboard write is handled by MessageActions; hook kept for API symmetry.
   }, []);
 
   // Handle message deletion

@@ -57,6 +57,9 @@ class CloudAkSkNodeParamsMixin:
             "accessKey": "${" + _ak + "}",
             "accessSecret": "${" + _sk + "}",
         }
+        for field in ("port", "scheme", "verify_tls"):
+            if field in self.credential:
+                credential_data[field] = self.credential[field]
         region = self._region_id()
         if region:
             credential_data["region"] = region
@@ -67,17 +70,24 @@ class CloudAkSkNodeParamsMixin:
         return credential_data
 
     def env_config(self, *args, **kwargs):
+        # 兼容平台 API 表单（username/password）与云 AK/SK 表单；采集器同样接受两套键名
         return {
-            f"PASSWORD_access_key_{self._instance_id}": self.credential.get("accessKey", ""),
-            f"PASSWORD_access_secret_{self._instance_id}": self.credential.get("accessSecret", ""),
+            f"PASSWORD_access_key_{self._instance_id}": (
+                self.credential.get("username") or self.credential.get("accessKey") or self.credential.get("access_key") or ""
+            ),
+            f"PASSWORD_access_secret_{self._instance_id}": (
+                self.credential.get("password") or self.credential.get("accessSecret") or self.credential.get("access_secret") or ""
+            ),
         }
 
     @classmethod
     def build_region_credential(cls, raw_credential):
-        raw_credential = raw_credential or {}
-        access_key = raw_credential.pop("access_key", None)
-        access_secret = raw_credential.pop("access_secret", None)
-        return {
-            "accessKey": access_key or raw_credential.get("accessKey", ""),
-            "accessSecret": access_secret or raw_credential.get("accessSecret", ""),
+        raw_credential = cls.primary_credential(raw_credential)
+        credential = {
+            "accessKey": raw_credential.get("access_key") or raw_credential.get("accessKey", ""),
+            "accessSecret": raw_credential.get("access_secret") or raw_credential.get("accessSecret", ""),
         }
+        project_id = raw_credential.get("project_id", "")
+        if project_id:
+            credential["project_id"] = project_id
+        return credential

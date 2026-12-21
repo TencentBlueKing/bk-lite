@@ -2,14 +2,161 @@
   "collector": "Telegraf",
   "collect_type": "snmp_airspan",
   "plugin": "Wireless Airspan SNMP",
-  "plugin_desc": "Airspan wireless access SNMP baseline collection for devices under Airspan PEN 1803. The shared SNMP floor supplies MIB-II uptime and IF-MIB 64-bit HC interface traffic. No stable public private device-health leaf OIDs are collected in this pass.",
+  "plugin_desc": "SNMP monitoring template for Airspan wireless device. It reports uptime, temperature, interface traffic, and voltage (enterprise PEN 989).",
+  "support_collect_detect": true,
   "status_query": "any({instance_type='wireless', collect_type='snmp_airspan'}) by (instance_id)",
+  "instance_fact_bindings": [{"fact":"asset.ip","value_type":"ip","resolver":"input","options":{"field":"ip"}}],
+  "instance_summary_columns": [{"fact":"asset.ip","title":"monitor.views.assetIp","order":10}],
   "name": "Wireless",
   "icon": "mm-wireless_无线设备",
   "type": "Network Device",
   "description": "",
   "default_metric": "any({instance_type='wireless'}) by (instance_id)",
-  "instance_id_keys": ["instance_id"],
-  "supplementary_indicators": [],
-  "metrics": []
+  "instance_id_keys": [
+    "instance_id"
+  ],
+  "supplementary_indicators": [
+    "snmp_uptime",
+    "device_temperature_celsius",
+    "device_voltage_volts"
+  ],
+  "metrics": [
+    {
+      "metric_group": "Temperature",
+      "name": "device_temperature_celsius",
+      "query": "device_temperature_celsius{instance_type='wireless', collect_type='snmp_airspan', __$labels__}",
+      "display_name": "Sensor Temperature",
+      "data_type": "Number",
+      "unit": "celsius",
+      "dimensions": [
+        {
+          "name": "index",
+          "description": "Temperature sensor index"
+        },
+        {
+          "name": "sensor",
+          "description": "Temperature sensor name"
+        }
+      ],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "Per-sensor temperature from the PEN 989 sensor temperature monitor table. The Integer32 value is already in degrees Celsius, so the query does not scale it. Empty temperature tables yield no rows. Persistently high values may indicate cooling problems, high ambient temperature, or hardware thermal stress."
+    },
+    {
+      "metric_group": "Hardware Status",
+      "name": "device_temperature_status",
+      "query": "device_temperature_status{instance_type='wireless', collect_type='snmp_airspan', __$labels__}",
+      "display_name": "Temperature Sensor Status",
+      "data_type": "Enum",
+      "unit": "[{\"name\":\"normal\",\"id\":0,\"color\":\"#1ac44a\"},{\"name\":\"tooHigh\",\"id\":1,\"color\":\"#ff4d4f\"},{\"name\":\"tooLow\",\"id\":2,\"color\":\"#faad14\"}]",
+      "dimensions": [
+        {
+          "name": "index",
+          "description": "Temperature sensor index"
+        },
+        {
+          "name": "sensor",
+          "description": "Temperature sensor name"
+        }
+      ],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "Optional per-sensor temperature status from the same PEN 989 temperature monitor index. Values are normal(0), tooHigh(1) and tooLow(2). Empty temperature tables yield no rows."
+    },
+    {
+      "metric_group": "Hardware Status",
+      "name": "device_voltage_volts",
+      "query": "device_voltage_volts{instance_type='wireless', collect_type='snmp_airspan', __$labels__} / 1000",
+      "display_name": "DC Voltage",
+      "data_type": "Number",
+      "unit": "volts",
+      "dimensions": [
+        {
+          "name": "index",
+          "description": "Voltage sensor index"
+        },
+        {
+          "name": "sensor",
+          "description": "Voltage sensor name"
+        }
+      ],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "Optional per-sensor DC voltage from the PEN 989 DC voltage monitor table. The Integer32 value is millivolts and is scaled by /1000 in the query to volts. Empty voltage tables yield no rows. Values far from the expected DC rail may indicate power or hardware risk."
+    },
+    {
+      "metric_group": "Hardware Status",
+      "name": "device_voltage_status",
+      "query": "device_voltage_status{instance_type='wireless', collect_type='snmp_airspan', __$labels__}",
+      "display_name": "DC Voltage Sensor Status",
+      "data_type": "Enum",
+      "unit": "[{\"name\":\"nominal\",\"id\":0,\"color\":\"#1ac44a\"},{\"name\":\"tooHigh\",\"id\":1,\"color\":\"#ff4d4f\"},{\"name\":\"tooLow\",\"id\":2,\"color\":\"#faad14\"},{\"name\":\"outOfRange\",\"id\":3,\"color\":\"#ff4d4f\"}]",
+      "dimensions": [
+        {
+          "name": "index",
+          "description": "Voltage sensor index"
+        },
+        {
+          "name": "sensor",
+          "description": "Voltage sensor name"
+        }
+      ],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "Optional per-sensor DC voltage status from the same PEN 989 voltage monitor index. Values are nominal(0), tooHigh(1), tooLow(2) and outOfRange(3). Empty voltage tables yield no rows."
+    },
+    {
+      "metric_group": "Traffic",
+      "name": "interface_ifHCInOctets",
+      "query": "rate(interface_ifHCInOctets{instance_type='wireless', collect_type='snmp_airspan', __$labels__}[5m])",
+      "display_name": "Interface Incoming Traffic Rate (HC)",
+      "data_type": "Number",
+      "unit": "byteps",
+      "dimensions": [
+        {
+          "name": "ifDescr",
+          "description": "ifDescr"
+        }
+      ],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "This metric indicates the average rate of bytes received over the past 5 minutes, based on the 64-bit ifHCInOctets counter which does not wrap on high-speed interfaces."
+    },
+    {
+      "metric_group": "Traffic",
+      "name": "interface_ifHCOutOctets",
+      "query": "rate(interface_ifHCOutOctets{instance_type='wireless', collect_type='snmp_airspan', __$labels__}[5m])",
+      "display_name": "Interface Outgoing Traffic Rate (HC)",
+      "data_type": "Number",
+      "unit": "byteps",
+      "dimensions": [
+        {
+          "name": "ifDescr",
+          "description": "ifDescr"
+        }
+      ],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "This metric indicates the average rate of bytes sent over the past 5 minutes, based on the 64-bit ifHCOutOctets counter which does not wrap on high-speed interfaces."
+    },
+    {
+      "metric_group": "Base",
+      "name": "snmp_uptime",
+      "query": "sum(snmp_uptime{instance_type='wireless', collect_type='snmp_airspan', __$labels__}/100) by (instance_id)",
+      "display_name": "System Uptime",
+      "data_type": "Number",
+      "unit": "s",
+      "dimensions": [],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "This metric indicates the uptime of the device since the last restart. By monitoring the uptime, network administrators can understand the stability and reliability of the device and identify potential reboot or failure issues."
+    }
+  ]
 }

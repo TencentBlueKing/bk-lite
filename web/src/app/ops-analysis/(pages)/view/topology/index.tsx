@@ -1,6 +1,7 @@
 import React, {
   useRef,
   useEffect,
+  useLayoutEffect,
   forwardRef,
   useImperativeHandle,
   useState,
@@ -11,7 +12,12 @@ import { useIntl } from 'react-intl';
 import styles from './index.module.scss';
 import { useTranslation } from '@/utils/i18n';
 import { useOpsAnalysis } from '@/app/ops-analysis/context/common';
+import { useShareOrganizationSeed } from '@/app/ops-analysis/context/shareOrganization';
 import { setLocaleData } from './utils/localeStore';
+import {
+  resetInteractionRuntime,
+  setInteractionRuntime,
+} from '@/app/ops-analysis/context/interactionRuntime';
 import { Select } from 'antd';
 import { useTopologyState } from './hooks/useTopologyState';
 import { useGraphOperations } from './hooks/useGraphOperations';
@@ -22,15 +28,27 @@ import { useTopologyLifecycle } from './hooks/useTopologyLifecycle';
 import { useNodeConfigFlow } from './hooks/useNodeConfigFlow';
 import { useDataSourceManager } from '@/app/ops-analysis/hooks/useDataSource';
 import { useUnifiedFilter } from '@/app/ops-analysis/hooks/useUnifiedFilter';
+import { useCanvasShareAction } from '@/app/ops-analysis/hooks/useCanvasShareAction';
+import { useDirectoryApi } from '@/app/ops-analysis/api';
+import { readPlaybackInitialDetail, usePlaybackInitialDetail } from '@/app/ops-analysis/context/playbackInitialDetail';
+import useBtnPermissions from '@/hooks/usePermissions';
+import { useCanvasPeriodicRefresh } from '@/app/ops-analysis/hooks/useCanvasPeriodicRefresh';
+import { canvasPeriodicRefreshEnabled } from '@/app/ops-analysis/utils/canvasPlaybackRefresh';
+import { canPersistCanvasRefreshInterval, normalizeCanvasRefreshInterval } from '@/app/ops-analysis/utils/canvasRefreshInterval';
 import {
   TopologyProps,
   TopologyRef,
+  TopologyViewSets,
 } from '@/app/ops-analysis/types/topology';
 import type { FilterValue } from '@/app/ops-analysis/types/dashBoard';
 import TopologyToolbar from './components/toolbar';
 import TopologyCanvasShell from './components/canvasShell';
+import SingleValueFetchErrorTooltip from './components/singleValueFetchErrorTooltip';
+import type { SingleValueFetchErrorTooltipState } from './components/singleValueFetchErrorTooltip';
 import ViewWorkspace from '../components/viewWorkspace';
 import ContextMenu from './components/contextMenu';
+import { setTopologyCsvExportHoverEnabled } from './utils/topologyCsvExportHover';
+import { resolveTopologyCsvExportHoverEnabled, resolveWidgetCsvExportEntry } from '@/app/ops-analysis/utils/widgetCsvMenu';
 import EdgeConfigPanel from './components/edgeConfPanel';
 import NodeSidebar from './components/nodeSidebar';
 import ShapeNodePanel from './components/shapeNodePanel';
@@ -50,12 +68,23 @@ import {
   AppViewFullscreenExit,
   useAppViewFullscreen,
 } from '@/app/ops-analysis/components/appFullscreen';
+import { useCanvasDraft } from '@/app/ops-analysis/hooks/useCanvasDraft';
+import {
+  restoreDraftRefreshInterval,
+  toCanvasDraftResourceId,
+  type CanvasDraftPayload,
+} from '@/app/ops-analysis/api/canvasDraft';
+import { syncAndFillOrganizationFilterValues } from '@/app/ops-analysis/utils/unifiedFilterState';
+import { bindCanvasDraftControls } from '@/app/ops-analysis/components/canvasDraftControls';
 
 const Topology = forwardRef<TopologyRef, TopologyProps>(
-  ({ selectedTopology }, ref) => {
+  ({ selectedTopology, shareMode = false, playbackMode = false }, ref) => {
     const themeName = resolveOpsChartThemeName();
     const chartTheme = getOpsChartTheme(themeName);
     const isDarkTheme = themeName === 'dark';
+    const { shareLoading, openShare } = useCanvasShareAction('topology');
+    const { updateItem } = useDirectoryApi();
+    const { hasPermission } = useBtnPermissions();
     const containerRef = useRef<HTMLDivElement>(null);
     const canvasContainerRef = useRef<HTMLDivElement>(null);
     const canvasHostRef = useRef<HTMLDivElement>(null);
@@ -74,7 +103,10 @@ const Topology = forwardRef<TopologyRef, TopologyProps>(
     const [appliedFilterValues, setAppliedFilterValues] = useState<
       Record<string, FilterValue>
     >({});
+    const [savedRefreshInterval, setSavedRefreshInterval] = useState(0);
     const [nodeChangeKey, setNodeChangeKey] = useState(0);
+    const [singleValueFetchErrorTooltip, setSingleValueFetchErrorTooltip] =
+      useState<SingleValueFetchErrorTooltipState | null>(null);
     const rebuildFiltersRef = useRef<(() => void) | null>(null);
     const { isFullscreen, enterFullscreen, exitFullscreen } =
       useAppViewFullscreen();
@@ -91,6 +123,7 @@ const Topology = forwardRef<TopologyRef, TopologyProps>(
     const state = useTopologyState();
     const dataSourceManager = useDataSourceManager();
     const { loadCanvasNamespaces } = useOpsAnalysis();
+    const shareOrganizationSeed = useShareOrganizationSeed();
 
     const {
       definitions,
@@ -103,6 +136,19 @@ const Topology = forwardRef<TopologyRef, TopologyProps>(
     useEffect(() => {
       setLocaleData(intl.locale, intl.messages as Record<string, string>);
     }, [intl.locale, intl.messages]);
+
+    const interactionOwnerRef = useRef(
+      `topology-${Math.random().toString(36).slice(2)}`,
+    );
+    useEffect(() => {
+      const owner = interactionOwnerRef.current;
+      setInteractionRuntime({
+        surface: shareMode ? 'share' : state.isEditMode ? 'edit' : 'view',
+        definitions,
+        values: appliedFilterValues,
+      }, owner);
+      return () => resetInteractionRuntime(owner);
+    }, [appliedFilterValues, definitions, shareMode, state.isEditMode]);
 
     const handleNodeRemovedCallback = useCallback(() => {
       rebuildFiltersRef.current?.();
@@ -119,6 +165,8 @@ const Topology = forwardRef<TopologyRef, TopologyProps>(
       handleAddChartNode,
       handleSaveTopology,
       handleLoadTopology,
+      loadTopologyData,
+      serializeTopologyData,
       resizeCanvas,
       loading,
       toggleEditMode,
@@ -131,6 +179,8 @@ const Topology = forwardRef<TopologyRef, TopologyProps>(
       clearOperationHistory,
       refreshAllSingleValueNodes,
       refreshAllChartNodes,
+      abortInflightChartRequests,
+      abortInflightSingleValueRequests,
       loadChartNodeData,
       updateSingleNodeData,
     } = useGraphOperations(
@@ -139,10 +189,74 @@ const Topology = forwardRef<TopologyRef, TopologyProps>(
       minimapContainerRef,
       handleNodeRemovedCallback,
       isFullscreen,
+      setSingleValueFetchErrorTooltip,
     );
+
+    const playbackDetail = usePlaybackInitialDetail();
+    const paintedTopologyGraphRef = useRef<unknown>(null);
+    useLayoutEffect(() => {
+      if (!playbackMode || !selectedTopology?.data_id || !state.graphInstance) {
+        return;
+      }
+      const seeded = readPlaybackInitialDetail<{ view_sets?: TopologyViewSets }>(
+        playbackDetail,
+        'topology',
+        selectedTopology.data_id,
+      );
+      if (!seeded?.view_sets) {
+        return;
+      }
+      if (paintedTopologyGraphRef.current === state.graphInstance) {
+        return;
+      }
+      paintedTopologyGraphRef.current = state.graphInstance;
+      loadTopologyData(seeded.view_sets);
+    }, [
+      loadTopologyData,
+      playbackDetail,
+      playbackMode,
+      selectedTopology?.data_id,
+      state.graphInstance,
+    ]);
 
     const { handleEdgeConfigConfirm, closeEdgeConfig, handleMenuClick } =
       useContextMenuAndModal(containerRef, state);
+
+    useEffect(() => {
+      setTopologyCsvExportHoverEnabled(!playbackMode && resolveTopologyCsvExportHoverEnabled({
+        editMode: state.isEditMode,
+        shareMode,
+        fullscreen: isFullscreen,
+      }));
+      return () => setTopologyCsvExportHoverEnabled(false);
+    }, [isFullscreen, playbackMode, shareMode, state.isEditMode]);
+
+    const handleContextMenuClick = useCallback((event: { key: string }) => {
+      if (event.key !== 'exportCsv') {
+        handleMenuClick(event);
+        return;
+      }
+      state.setContextMenuVisible(false);
+      const cell = state.graphInstance?.getCellById(state.contextMenuNodeId);
+      const data = cell?.isNode() ? cell.getData() : undefined;
+      if (typeof data?.onExportCsv === 'function') {
+        void data.onExportCsv(state.contextMenuNodeId, data.name || '');
+      }
+    }, [handleMenuClick, state]);
+
+    const showContextMenuExport = (() => {
+      if (!state.contextMenuVisible || state.contextMenuTargetType !== 'node') return false;
+      const cell = state.graphInstance?.getCellById(state.contextMenuNodeId);
+      const data = cell?.isNode() ? cell.getData() : undefined;
+      return resolveWidgetCsvExportEntry({
+        surface: 'topology',
+        chartType: data?.type === 'chart' ? data.valueConfig?.chartType : undefined,
+        editMode: state.isEditMode,
+        shareMode,
+        fullscreen: isFullscreen,
+        rawData: data?.rawData,
+      }) === 'menu';
+    })();
     const { namespaceOptions, syncTopologyCanvasResources } =
       useTopologyResources({
         graphInstance: state.graphInstance,
@@ -177,7 +291,6 @@ const Topology = forwardRef<TopologyRef, TopologyProps>(
       clearRefreshTimer,
       handleFilterConfigConfirm,
       handleFilterSearch,
-      handleFrequencyChange,
       handleRefresh,
       rebuildFiltersFromNodes,
       refreshTopologyNodes,
@@ -203,7 +316,34 @@ const Topology = forwardRef<TopologyRef, TopologyProps>(
       refreshAllSingleValueNodes,
       refreshAllChartNodes,
       updateDefinitions,
+      organizationId: shareOrganizationSeed,
     });
+
+    const canPersistRefreshInterval = canPersistCanvasRefreshInterval({
+      shareMode,
+      isBuiltIn: Boolean(selectedTopology?.is_build_in),
+      hasEditPermission: hasPermission(['EditChart']),
+    });
+
+    const { effectiveRefreshInterval, handleFrequencyChange } =
+      useCanvasPeriodicRefresh({
+        canvasId: selectedTopology?.data_id,
+        savedInterval: savedRefreshInterval,
+        canPersist: canPersistRefreshInterval,
+        enabled: canvasPeriodicRefreshEnabled(!state.isEditMode, playbackMode),
+        patchRefreshInterval: async (interval) => {
+          if (!selectedTopology?.data_id) {
+            return;
+          }
+          await updateItem('topology', selectedTopology.data_id, {
+            refresh_interval: interval,
+          });
+        },
+        onPeriodicRefresh: (cause) => {
+          refreshTopologyNodes(cause);
+        },
+        onSavedIntervalChange: setSavedRefreshInterval,
+      });
 
     // 监听画布容器大小变化，自动调整画布大小
     const handleCanvasResize = useCallback(() => {
@@ -297,10 +437,86 @@ const Topology = forwardRef<TopologyRef, TopologyProps>(
       updateSingleNodeData,
     });
 
-    const handleSave = () => {
-      if (selectedTopology) {
-        handleSaveTopology(selectedTopology, definitions);
-      }
+    const topologyDraftResourceId = toCanvasDraftResourceId(
+      selectedTopology?.data_id,
+    );
+    const getTopologyDraftPayload = useCallback(
+      (): CanvasDraftPayload => {
+        const topologyData = serializeTopologyData();
+        return {
+          name: selectedTopology?.name,
+          desc: selectedTopology?.desc,
+          view_sets: {
+            nodes: topologyData.nodes,
+            edges: topologyData.edges,
+            filters: definitions,
+          },
+          refresh_interval: savedRefreshInterval,
+        };
+      },
+      [
+        definitions,
+        savedRefreshInterval,
+        selectedTopology?.desc,
+        selectedTopology?.name,
+        serializeTopologyData,
+      ],
+    );
+    const applyTopologyDraftPayload = useCallback(
+      (payload: CanvasDraftPayload) => {
+        const viewSets = (payload.view_sets || {}) as TopologyViewSets;
+        const loadedDefinitions = Array.isArray(viewSets.filters)
+          ? viewSets.filters
+          : [];
+        const nextValues = syncAndFillOrganizationFilterValues(
+          loadedDefinitions,
+          {},
+          shareOrganizationSeed,
+        );
+
+        restoreDraftRefreshInterval(payload, setSavedRefreshInterval);
+        loadTopologyData(viewSets);
+        setDefinitions(loadedDefinitions);
+        setFilterValues(nextValues);
+        setAppliedFilterValues(nextValues);
+        void syncTopologyCanvasResources().then((canvasDataSources) => {
+          if (canvasDataSources == null) return;
+          refreshTopologyNodes(
+            'reload',
+            nextValues,
+            loadedDefinitions,
+            appliedNamespaceId,
+          );
+        });
+      },
+      [
+        appliedNamespaceId,
+        loadTopologyData,
+        refreshTopologyNodes,
+        setAppliedFilterValues,
+        setDefinitions,
+        setFilterValues,
+        setSavedRefreshInterval,
+        shareOrganizationSeed,
+        syncTopologyCanvasResources,
+      ],
+    );
+    const topologyDraft = useCanvasDraft({
+      resourceType: 'topology',
+      resourceId: topologyDraftResourceId,
+      enabled: Boolean(
+        state.isEditMode &&
+          !shareMode &&
+          topologyDraftResourceId &&
+          !selectedTopology?.is_build_in,
+      ),
+      getPayload: getTopologyDraftPayload,
+      applyPayload: applyTopologyDraftPayload,
+    });
+
+    const handleSave = async () => {
+      if (!selectedTopology) return;
+      await handleSaveTopology(selectedTopology, definitions);
     };
 
     useEffect(() => {
@@ -308,7 +524,7 @@ const Topology = forwardRef<TopologyRef, TopologyProps>(
     }, [rebuildFiltersFromNodes]);
 
     const hasUnsavedChanges = () => {
-      return state.isEditMode;
+      return state.isEditMode && canUndo;
     };
 
     useImperativeHandle(ref, () => ({
@@ -333,12 +549,24 @@ const Topology = forwardRef<TopologyRef, TopologyProps>(
       loadCanvasNamespaces,
       refreshAllSingleValueNodes,
       refreshAllChartNodes,
+      abortInflightDataRequests: () => {
+        abortInflightChartRequests();
+        abortInflightSingleValueRequests();
+      },
       refreshTopologyNodes,
       scheduleTopologyInitialization,
       startInitialization,
       syncTopologyCanvasResources,
       toggleEditMode,
+      onLoadedRefreshInterval: (interval) => {
+        setSavedRefreshInterval(normalizeCanvasRefreshInterval(interval));
+      },
+      organizationId: shareOrganizationSeed,
     });
+
+    const onCancelEdit = () => {
+      handleCancelEdit();
+    };
 
     const handleSelectMode = () => {
       state.setIsSelectMode(!state.isSelectMode);
@@ -349,6 +577,9 @@ const Topology = forwardRef<TopologyRef, TopologyProps>(
 
     // 键盘快捷键监听
     useEffect(() => {
+      if (playbackMode) {
+        return undefined;
+      }
       const handleKeyDown = (e: KeyboardEvent) => {
         if (e.ctrlKey || e.metaKey) {
           if (e.key === 'z' && !e.shiftKey) {
@@ -365,7 +596,7 @@ const Topology = forwardRef<TopologyRef, TopologyProps>(
       return () => {
         document.removeEventListener('keydown', handleKeyDown);
       };
-    }, [undo, redo]);
+    }, [playbackMode, undo, redo]);
 
     const NodePanel =
       nodeType === 'single-value' ? SingleValueNodePanel : ShapeNodePanel;
@@ -381,9 +612,19 @@ const Topology = forwardRef<TopologyRef, TopologyProps>(
     const topologyToolbar = (
       <TopologyToolbar
         selectedTopology={selectedTopology}
+        shareMode={shareMode}
+        shareLoading={shareLoading}
+        onOpenShare={
+          !shareMode && selectedTopology?.data_id
+            ? () => {
+              void openShare(selectedTopology.data_id);
+            }
+            : undefined
+        }
         onEdit={handleEnterEditMode}
         onSave={handleSave}
-        onCancel={handleCancelEdit}
+        onCancel={onCancelEdit}
+        editExtra={bindCanvasDraftControls(topologyDraft)}
         onFilterConfig={() => setFilterConfigModalVisible(true)}
         onZoomIn={zoomIn}
         onZoomOut={zoomOut}
@@ -400,6 +641,7 @@ const Topology = forwardRef<TopologyRef, TopologyProps>(
         onFullscreenToggle={handleFullscreenToggle}
         onRefresh={handleRefresh}
         onFrequencyChange={handleFrequencyChange}
+        frequenceValue={effectiveRefreshInterval}
       />
     );
 
@@ -411,6 +653,8 @@ const Topology = forwardRef<TopologyRef, TopologyProps>(
           onChange={setFilterValues}
           onSearch={handleFilterSearch}
           onReset={handleFilterSearch}
+          onApplyInitial={setAppliedFilterValues}
+          canEditCanvas={hasPermission(['EditChart'])}
           prefixContent={namespaceSelectorElement}
           popupZIndex={isFullscreen ? 1200 : undefined}
         />
@@ -420,6 +664,7 @@ const Topology = forwardRef<TopologyRef, TopologyProps>(
       <div
         className={`flex h-full min-h-0 overflow-hidden p-0 ${state.collapsed ? 'gap-0' : 'gap-2'}`}
       >
+        {!playbackMode && (
         <div className={isFullscreen ? 'hidden' : 'min-h-0 shrink-0'}>
           <NodeSidebar
             collapsed={state.collapsed}
@@ -430,6 +675,7 @@ const Topology = forwardRef<TopologyRef, TopologyProps>(
             onShowChartSelector={handleShowChartSelector}
           />
         </div>
+        )}
 
         <TopologyCanvasShell
           canvasContainerRef={canvasContainerRef}
@@ -443,6 +689,7 @@ const Topology = forwardRef<TopologyRef, TopologyProps>(
           t={t}
           setMinimapVisible={setMinimapVisible}
         />
+        <SingleValueFetchErrorTooltip tooltip={singleValueFetchErrorTooltip} />
       </div>
     );
 
@@ -453,16 +700,18 @@ const Topology = forwardRef<TopologyRef, TopologyProps>(
             ? 'fixed inset-0 h-screen w-screen overflow-hidden'
             : 'h-full flex-1 overflow-hidden'
         }`}
+        data-topology-mode={state.isEditMode ? 'edit' : 'view'}
         style={topologyContainerStyle}
       >
         <AppViewFullscreenExit visible={isFullscreen} onExit={exitFullscreen} />
         <ViewWorkspace
           selectedItem={selectedTopology}
-          titleFallback="拓扑图"
-          emptyDescription="请选择一个拓扑图"
-          toolbar={isFullscreen ? undefined : topologyToolbar}
+          titleFallback={t('topology.canvasTitle')}
+          emptyDescription={t('topology.emptySelect')}
+          toolbar={isFullscreen || playbackMode ? undefined : topologyToolbar}
           filterBar={topologyFilterBar}
-          headerVisible={!isFullscreen}
+          filterBarVisible={!playbackMode}
+          headerVisible={!isFullscreen && !playbackMode}
         >
           {topologyCanvasContent}
         </ViewWorkspace>
@@ -471,8 +720,9 @@ const Topology = forwardRef<TopologyRef, TopologyProps>(
           visible={state.contextMenuVisible}
           position={state.contextMenuPosition}
           targetType={state.contextMenuTargetType}
-          onMenuClick={handleMenuClick}
+          onMenuClick={handleContextMenuClick}
           isEditMode={state.isEditMode}
+          showExport={showContextMenuExport}
         />
 
         <EdgeConfigPanel
@@ -488,8 +738,11 @@ const Topology = forwardRef<TopologyRef, TopologyProps>(
           title={nodeTitle}
           nodeType={nodeType}
           readonly={nodeReadonly}
+          canRepairOptionSource={hasPermission(['EditChart'])}
           builtinNamespaceId={namespaceDraftId}
           editingNodeData={addNodeVisible ? null : state.editingNodeData}
+          filterDefinitions={definitions}
+          globalFilterValues={appliedFilterValues}
           onClose={handleNodeEditClose}
           onConfirm={handleNodeConfirm}
           onCancel={handleNodeEditClose}
@@ -509,8 +762,11 @@ const Topology = forwardRef<TopologyRef, TopologyProps>(
           builtinNamespaceId={namespaceDraftId}
           dataSourceManager={dataSourceManager}
           filterDefinitions={definitions}
-          unifiedFilterValues={filterValues}
+          unifiedFilterValues={appliedFilterValues}
+          canRepairOptionSource={hasPermission(['EditChart'])}
           showChartThemeMode={true}
+          filterTemplateTokens={false}
+          showSingleValueStyle={false}
         />
 
         <UnifiedFilterConfigModal
@@ -520,6 +776,7 @@ const Topology = forwardRef<TopologyRef, TopologyProps>(
           onCancel={() => setFilterConfigModalVisible(false)}
           layoutItems={convertNodesToLayoutItems(state.graphInstance)}
           dataSources={dataSourceManager.dataSources}
+          canRepairOptionSource={hasPermission(['EditChart'])}
         />
       </div>
     );

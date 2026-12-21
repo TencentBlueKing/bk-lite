@@ -11,14 +11,13 @@ import {
   useFilteredChartPanels,
   useFilteredDetailPanels,
   useFilteredRingPanels,
-  useFilteredSummaryCards
-} from '../common/dashboard-components';
+  useFilteredSummaryCards, DashboardSectionLabel } from '../common/dashboard-components';
 import { HorizontalBarPanel, RingChartPanel, TrendChartPanel } from '../../shared/widgets';
 import { ZOOKEEPER_DASHBOARD_CONFIG } from './config';
 import styles from './index.module.scss';
 
-const SUMMARY_TITLES = ['存活连接数', 'Outstanding 请求', '平均延迟', 'Fsync 风险', 'FD 使用率'];
-const CHART_TITLES = ['包收发速率趋势', '请求延迟趋势', '连接数趋势', 'Outstanding 请求趋势', '数据对象趋势'];
+const SUMMARY_TITLES = ['存活连接数', '未完成请求', '平均延迟', 'Fsync 风险', 'FD 使用率'];
+const CHART_TITLES = ['包收发速率趋势', '请求延迟趋势', '连接数趋势', '未完成请求趋势', '数据对象趋势'];
 const RING_TITLES = ['文件描述符分布'];
 const BAR_TITLES = ['Fsync 超阈快照'];
 const DETAIL_TITLES = ['Zookeeper 详情'];
@@ -42,11 +41,11 @@ export default function ZookeeperDashboardPage() {
       styles={styles}
       dashboardContent={
         <>
-          <div className={styles.sectionLabel}>健康概览</div>
-          <KpiSection dashboard={dashboard} summaryCards={summaryCards} styles={styles} />
+          <DashboardSectionLabel styles={styles}>健康概览</DashboardSectionLabel>
+          <KpiSection dashboard={dashboard} summaryCards={summaryCards} kpiCols={6} styles={styles} />
 
           {/* Row 1: packet rate (span6) + latency (span6) = 12 */}
-          <div className={styles.sectionLabel}>性能趋势</div>
+          <DashboardSectionLabel styles={styles}>性能趋势</DashboardSectionLabel>
           <FlexiblePanelSection styles={styles}>
             {[packetChart, latencyChart].map((chart) => chart ? (
               <TrendChartPanel
@@ -68,7 +67,7 @@ export default function ZookeeperDashboardPage() {
           </FlexiblePanelSection>
 
           {/* Row 2: connection trend (span4) + outstanding trend (span4) + data-object trend (span4) = 12 */}
-          <div className={styles.sectionLabel}>负载趋势</div>
+          <DashboardSectionLabel styles={styles}>负载趋势</DashboardSectionLabel>
           <FlexiblePanelSection styles={styles}>
             {[connectionChart, outstandingChart, objectChart].map((chart) => chart ? (
               <TrendChartPanel
@@ -90,7 +89,7 @@ export default function ZookeeperDashboardPage() {
           </FlexiblePanelSection>
 
           {/* Row 3: FD ring (span4) + Fsync bar (span4) + detail (span4) = 12 */}
-          <div className={styles.sectionLabel}>分布与详情</div>
+          <DashboardSectionLabel styles={styles}>分布与详情</DashboardSectionLabel>
           <FlexiblePanelSection styles={styles}>
             {fdRing ? (
               <RingChartPanel

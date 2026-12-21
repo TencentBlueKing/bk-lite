@@ -1,7 +1,7 @@
 /** 「数据库压力排行」TopN 数据库数量;单一常量同时驱动 topk 查询与展示。 */
 export const MSSQL_TOP_N = 8;
 
-type GuideItem = { label: string; detail: string };
+interface GuideItem { label: string; detail: string }
 
 export interface MssqlTopDbQuery {
   /** 用作 React key 与 state 键 */
@@ -22,24 +22,24 @@ export const MSSQL_TOP_DB_QUERIES: MssqlTopDbQuery[] = [
     key: 'read_latency',
     title: '读延迟 Top',
     unit: 'ms',
-    color: '#2f6bff',
-    query: `topk(${MSSQL_TOP_N}, sum by (database_name) (sqlserver_database_io_read_latency_ms{__$labels__}))`,
+    color: '#2563EB',
+    query: `topk(${MSSQL_TOP_N}, sum by (database_name) (rate(sqlserver_database_io_read_latency_ms{__$labels__}[__$window__])) / (sum by (database_name) (rate(sqlserver_database_io_reads{__$labels__}[__$window__])) > 0))`,
     guide: [{ label: '读延迟排行', detail: '各数据库文件读操作平均延迟,定位读取最慢的库。' }]
   },
   {
     key: 'write_latency',
     title: '写延迟 Top',
     unit: 'ms',
-    color: '#ff8a1f',
-    query: `topk(${MSSQL_TOP_N}, sum by (database_name) (sqlserver_database_io_write_latency_ms{__$labels__}))`,
+    color: '#F97316',
+    query: `topk(${MSSQL_TOP_N}, sum by (database_name) (rate(sqlserver_database_io_write_latency_ms{__$labels__}[__$window__])) / (sum by (database_name) (rate(sqlserver_database_io_writes{__$labels__}[__$window__])) > 0))`,
     guide: [{ label: '写延迟排行', detail: '各数据库文件写操作平均延迟,定位写入最慢的库。' }]
   },
   {
     key: 'io_rate',
     title: 'I/O 速率 Top',
     unit: 'cps',
-    color: '#27c274',
-    query: `topk(${MSSQL_TOP_N}, sum by (database_name) (rate(sqlserver_database_io_reads{__$labels__}[5m]) + rate(sqlserver_database_io_writes{__$labels__}[5m])))`,
+    color: '#10B981',
+    query: `topk(${MSSQL_TOP_N}, sum by (database_name) (rate(sqlserver_database_io_reads{__$labels__}[__$window__]) + rate(sqlserver_database_io_writes{__$labels__}[__$window__])))`,
     guide: [{ label: 'I/O 速率排行', detail: '各数据库读写操作合计速率,定位 I/O 负载最重的库。' }]
   }
 ];

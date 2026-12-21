@@ -2,8 +2,11 @@
   "collector": "Telegraf",
   "collect_type": "snmp_huawei_ar",
   "plugin": "Router Huawei AR SNMP",
-  "plugin_desc": "Huawei AR-specific SNMP collection template for Huawei AR-series routers (VRP). In addition to standard IF-MIB interface metrics and 64-bit HC traffic counters, it collects HUAWEI-ENTITY-EXTENT-MIB private OIDs for device health (CPU and memory utilization, both reported as percentages). Sourced from the official HUAWEI-ENTITY-EXTENT-MIB. Supported brands/models — Huawei AR-series enterprise routers (AR1200/AR2200/AR3200, etc.).",
+  "plugin_desc": "SNMP monitoring template for Huawei AR router. It reports uptime, CPU utilization, memory utilization, temperature, fan, power supply status, optical modules, interface traffic, voltage, and power (enterprise PEN 2011).",
+  "support_collect_detect": true,
   "status_query": "any({instance_type='router', collect_type='snmp_huawei_ar'}) by (instance_id)",
+  "instance_fact_bindings": [{"fact":"asset.ip","value_type":"ip","resolver":"input","options":{"field":"ip"}}],
+  "instance_summary_columns": [{"fact":"asset.ip","title":"monitor.views.assetIp","order":10}],
   "name": "Router",
   "icon": "mm-router_路由器",
   "type": "Network Device",
@@ -16,6 +19,11 @@
     "snmp_uptime",
     "device_cpu_usage",
     "device_memory_usage",
+    "device_voltage_volts",
+    "device_fan_speed",
+    "device_optical_rx_power",
+    "device_optical_tx_power",
+    "device_energy_current_power_mw",
     "device_total_incoming_traffic",
     "device_total_outgoing_traffic"
   ],
@@ -23,7 +31,7 @@
     {
       "metric_group": "Base",
       "name": "snmp_uptime",
-      "query": "sum(snmp_uptime{instance_type='router', __$labels__}/100) by (instance_id)",
+      "query": "sum(snmp_uptime{instance_type='router', collect_type='snmp_huawei_ar', __$labels__}/100) by (instance_id)",
       "display_name": "System Uptime",
       "data_type": "Number",
       "unit": "s",
@@ -36,11 +44,16 @@
     {
       "metric_group": "Router",
       "name": "device_cpu_usage",
-      "query": "avg(device_cpu_usage{instance_type='router', __$labels__}) by (instance_id)",
+      "query": "device_cpu_usage{instance_type='router', collect_type='snmp_huawei_ar', __$labels__}",
       "display_name": "CPU Usage",
       "data_type": "Number",
       "unit": "percent",
-      "dimensions": [],
+      "dimensions": [
+        {
+          "name": "index",
+          "description": "SNMP table row index"
+        }
+      ],
       "instance_id_keys": [
         "instance_id"
       ],
@@ -49,11 +62,16 @@
     {
       "metric_group": "Router",
       "name": "device_memory_usage",
-      "query": "avg(device_memory_usage{instance_type='router', __$labels__}) by (instance_id)",
+      "query": "device_memory_usage{instance_type='router', collect_type='snmp_huawei_ar', __$labels__}",
       "display_name": "Memory Usage",
       "data_type": "Number",
       "unit": "percent",
-      "dimensions": [],
+      "dimensions": [
+        {
+          "name": "index",
+          "description": "SNMP table row index"
+        }
+      ],
       "instance_id_keys": [
         "instance_id"
       ],
@@ -62,11 +80,16 @@
     {
       "metric_group": "Temperature",
       "name": "device_temperature_celsius",
-      "query": "max(device_temperature_celsius{instance_type='router', __$labels__}) by (instance_id)",
+      "query": "device_temperature_celsius{instance_type='router', collect_type='snmp_huawei_ar', __$labels__}",
       "display_name": "Temperature",
       "data_type": "Number",
       "unit": "celsius",
-      "dimensions": [],
+      "dimensions": [
+        {
+          "name": "index",
+          "description": "SNMP table row index"
+        }
+      ],
       "instance_id_keys": [
         "instance_id"
       ],
@@ -74,12 +97,53 @@
     },
     {
       "metric_group": "Hardware Status",
+      "name": "device_voltage_volts",
+      "query": "device_voltage_volts{instance_type='router', collect_type='snmp_huawei_ar', __$labels__} / 1000",
+      "display_name": "Input Voltage",
+      "data_type": "Number",
+      "unit": "volts",
+      "dimensions": [
+        {
+          "name": "descr",
+          "description": "Entity description"
+        }
+      ],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "Per-entity input voltage of the Huawei AR router (HUAWEI-ENTITY-EXTENT-MIB hwEntityVoltage). The device reports millivolts; the query divides by 1000 to display volts. Dimension descr is entPhysicalName, sharing hwEntityStateTable with CPU/memory/temperature. Distinct from optical-module voltage device_optical_voltage (hwEntityOpticalVoltage). Values outside the rated range may indicate unstable power and hardware risk."
+    },
+    {
+      "metric_group": "Hardware Status",
+      "name": "device_entity_board_power",
+      "query": "device_entity_board_power{instance_type='router', collect_type='snmp_huawei_ar', __$labels__}",
+      "display_name": "Board Power",
+      "data_type": "Number",
+      "unit": "watts",
+      "dimensions": [
+        {
+          "name": "descr",
+          "description": "Entity description"
+        }
+      ],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "Board power consumption of each Huawei AR entity (HUAWEI-ENTITY-EXTENT-MIB hwEntityBoardPower), in watts. Dimension descr is entPhysicalName. Some AR SKUs omit this leaf and the table stays empty. Unexpected rise can indicate a failing board, abnormal traffic load, or a cooling problem that increases power draw."
+    },
+    {
+      "metric_group": "Hardware Status",
       "name": "device_fan_state",
-      "query": "max(device_fan_state{instance_type='router', __$labels__}) by (instance_id)",
+      "query": "device_fan_state{instance_type='router', collect_type='snmp_huawei_ar', __$labels__}",
       "display_name": "Fan State",
       "data_type": "Enum",
       "unit": "[{\"name\":\"正常\",\"id\":1,\"color\":\"#1ac44a\"},{\"name\":\"异常\",\"id\":2,\"color\":\"#ff4d4f\"}]",
-      "dimensions": [],
+      "dimensions": [
+        {
+          "name": "index",
+          "description": "SNMP table row index"
+        }
+      ],
       "instance_id_keys": [
         "instance_id"
       ],
@@ -87,21 +151,235 @@
     },
     {
       "metric_group": "Hardware Status",
+      "name": "device_fan_speed",
+      "query": "device_fan_speed{instance_type='router', collect_type='snmp_huawei_ar', __$labels__}",
+      "display_name": "Fan Speed",
+      "data_type": "Number",
+      "unit": "percent",
+      "dimensions": [
+        {
+          "name": "index",
+          "description": "SNMP table row index"
+        }
+      ],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "Fan speed of each Huawei AR cooling fan (HUAWEI-ENTITY-EXTENT-MIB hwEntityFanSpeed), reported as a percentage of full speed. Shares the hwFanStatusTable index with device_fan_state. Persistently high speed can indicate thermal compensation; a drop toward 0% with a healthy state may still mean a stalled rotor."
+    },
+    {
+      "metric_group": "Hardware Status",
+      "name": "device_optical_rx_power",
+      "query": "10 * log10(device_optical_rx_power{instance_type='router', collect_type='snmp_huawei_ar', __$labels__} / 1000) and (device_optical_rx_power{instance_type='router', collect_type='snmp_huawei_ar', __$labels__} > 0) and (device_optical_rx_power{instance_type='router', collect_type='snmp_huawei_ar', __$labels__} != 2147483647)",
+      "display_name": "SFP RX Power",
+      "data_type": "Number",
+      "unit": "counts",
+      "dimensions": [
+        {
+          "name": "descr",
+          "description": "Optical module description"
+        }
+      ],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "Per-module SFP/optical receive power in dBm (HUAWEI-ENTITY-EXTENT-MIB hwEntityOpticalRxPower). AR routers report µW on the wire (MIB text often says dBm). Telegraf stores raw µW and this query converts with 10*log10(µW/1000), dropping <=0 and the 2147483647 invalid sentinel. Dimension descr is entPhysicalName. A dropping RX level is an early sign of fiber attenuation, dirty optics, or a failing peer transmitter."
+    },
+    {
+      "metric_group": "Hardware Status",
+      "name": "device_optical_tx_power",
+      "query": "10 * log10(device_optical_tx_power{instance_type='router', collect_type='snmp_huawei_ar', __$labels__} / 1000) and (device_optical_tx_power{instance_type='router', collect_type='snmp_huawei_ar', __$labels__} > 0) and (device_optical_tx_power{instance_type='router', collect_type='snmp_huawei_ar', __$labels__} != 2147483647)",
+      "display_name": "SFP TX Power",
+      "data_type": "Number",
+      "unit": "counts",
+      "dimensions": [
+        {
+          "name": "descr",
+          "description": "Optical module description"
+        }
+      ],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "Per-module SFP/optical transmit power in dBm (HUAWEI-ENTITY-EXTENT-MIB hwEntityOpticalTxPower). AR routers report µW on the wire (MIB text often says dBm). Telegraf stores raw µW and this query converts with 10*log10(µW/1000), dropping <=0 and the 2147483647 invalid sentinel. Dimension descr is entPhysicalName. An abnormally low TX level indicates a failing laser/optic rather than fiber attenuation alone."
+    },
+    {
+      "metric_group": "Hardware Status",
+      "name": "device_optical_temperature",
+      "query": "device_optical_temperature{instance_type='router', collect_type='snmp_huawei_ar', __$labels__} and (device_optical_temperature{instance_type='router', collect_type='snmp_huawei_ar', __$labels__} != 2147483647)",
+      "display_name": "Optical Module Temperature",
+      "data_type": "Number",
+      "unit": "celsius",
+      "dimensions": [
+        {
+          "name": "descr",
+          "description": "Optical module description"
+        }
+      ],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "Temperature of each Huawei AR optical module (HUAWEI-ENTITY-EXTENT-MIB hwEntityOpticalTemperature), in degrees Celsius. The query drops the 2147483647 invalid sentinel. Dimension descr is entPhysicalName. High module temperature accelerates laser aging and can precede optical power failure."
+    },
+    {
+      "metric_group": "Hardware Status",
+      "name": "device_optical_bias",
+      "query": "device_optical_bias{instance_type='router', collect_type='snmp_huawei_ar', __$labels__} and (device_optical_bias{instance_type='router', collect_type='snmp_huawei_ar', __$labels__} != 2147483647)",
+      "display_name": "Optical Module Bias",
+      "data_type": "Number",
+      "unit": "counts",
+      "dimensions": [
+        {
+          "name": "descr",
+          "description": "Optical module description"
+        }
+      ],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "Laser bias current of each Huawei AR optical module (HUAWEI-ENTITY-EXTENT-MIB hwEntityOpticalBiasCurrent), in microamperes (µA) as reported on the wire. The query drops the 2147483647 invalid sentinel. Dimension descr is entPhysicalName. Drift away from the normal range is an early sign of a failing transmitter."
+    },
+    {
+      "metric_group": "Hardware Status",
+      "name": "device_optical_voltage",
+      "query": "device_optical_voltage{instance_type='router', collect_type='snmp_huawei_ar', __$labels__} / 1000 and (device_optical_voltage{instance_type='router', collect_type='snmp_huawei_ar', __$labels__} != 2147483647)",
+      "display_name": "Optical Module Voltage",
+      "data_type": "Number",
+      "unit": "volts",
+      "dimensions": [
+        {
+          "name": "descr",
+          "description": "Optical module description"
+        }
+      ],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "Supply voltage of each Huawei AR optical module (HUAWEI-ENTITY-EXTENT-MIB hwEntityOpticalVoltage). The device reports millivolts; the query divides by 1000 to display volts and drops the 2147483647 invalid sentinel. Dimension descr is entPhysicalName. Distinct from per-entity device_voltage_volts (hwEntityVoltage). Out-of-range voltage can cause unstable optics."
+    },
+    {
+      "metric_group": "Hardware Status",
       "name": "device_psu_state",
-      "query": "max(device_psu_state{instance_type='router', __$labels__}) by (instance_id)",
+      "query": "device_psu_state{instance_type='router', collect_type='snmp_huawei_ar', __$labels__}",
       "display_name": "PSU State",
       "data_type": "Enum",
       "unit": "[{\"name\":\"正常\",\"id\":1,\"color\":\"#1ac44a\"},{\"name\":\"异常\",\"id\":2,\"color\":\"#ff4d4f\"}]",
-      "dimensions": [],
+      "dimensions": [
+        {
+          "name": "index",
+          "description": "SNMP table row index"
+        }
+      ],
       "instance_id_keys": [
         "instance_id"
       ],
       "description": "This metric reports the power-supply state of the Huawei AR router, normalized via telegraf processors.enum so that 1 = healthy and 2 = fault. Aggregated as the maximum across supplies so any failed PSU surfaces."
     },
     {
+      "metric_group": "Hardware Status",
+      "name": "device_energy_current_power_mw",
+      "query": "device_energy_current_power_mw{instance_type='router', collect_type='snmp_huawei_ar', __$labels__}",
+      "display_name": "Chassis Current Energy (mW)",
+      "data_type": "Number",
+      "unit": "counts",
+      "dimensions": [],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "Instantaneous chassis energy of the Huawei AR router (hwCurrentPower), in milliwatts (mW). Divide by 1000 to display watts."
+    },
+    {
+      "metric_group": "Hardware Status",
+      "name": "device_energy_average_power_mw",
+      "query": "device_energy_average_power_mw{instance_type='router', collect_type='snmp_huawei_ar', __$labels__}",
+      "display_name": "Chassis Average Energy (mW)",
+      "data_type": "Number",
+      "unit": "counts",
+      "dimensions": [],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "Period-average chassis energy of the Huawei AR router (hwAveragePower), in milliwatts (mW). Divide by 1000 to display watts."
+    },
+    {
+      "metric_group": "Hardware Status",
+      "name": "device_energy_rated_power_mw",
+      "query": "device_energy_rated_power_mw{instance_type='router', collect_type='snmp_huawei_ar', __$labels__}",
+      "display_name": "Chassis Rated Energy (mW)",
+      "data_type": "Number",
+      "unit": "counts",
+      "dimensions": [],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "Rated chassis energy of the Huawei AR router (hwRatedPower), in milliwatts (mW). Divide by 1000 to display watts."
+    },
+    {
+      "metric_group": "Hardware Status",
+      "name": "device_board_current_power_mw",
+      "query": "device_board_current_power_mw{instance_type='router', collect_type='snmp_huawei_ar', hwBoardName!='', __$labels__} >= 0",
+      "display_name": "Board Current Energy (mW)",
+      "data_type": "Number",
+      "unit": "counts",
+      "dimensions": [
+        {
+          "name": "hwBoardName",
+          "description": "Board name"
+        }
+      ],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "Instantaneous energy of each Huawei AR board (hwBoardCurrentPower), in milliwatts (mW). Divide by 1000 to display watts. Dimension hwBoardName is the board name. Rows with empty board name or invalid sentinel -1 are dropped. Distinct from device_entity_board_power (hwEntityBoardPower, watts)."
+    },
+    {
+      "metric_group": "Hardware Status",
+      "name": "device_board_rated_power_mw",
+      "query": "device_board_rated_power_mw{instance_type='router', collect_type='snmp_huawei_ar', hwBoardName!='', __$labels__} >= 0",
+      "display_name": "Board Rated Energy (mW)",
+      "data_type": "Number",
+      "unit": "counts",
+      "dimensions": [
+        {
+          "name": "hwBoardName",
+          "description": "Board name"
+        }
+      ],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "Rated energy of each Huawei AR board (hwBoardRatedPower), in milliwatts (mW). Divide by 1000 to display watts. Dimension hwBoardName is the board name. Rows with empty board name or invalid sentinel -1 are dropped. Distinct from device_entity_board_power (hwEntityBoardPower, watts)."
+    },
+    {
+      "metric_group": "Hardware Status",
+      "name": "device_power_used",
+      "query": "device_power_used{instance_type='router', collect_type='snmp_huawei_ar', __$labels__}",
+      "display_name": "Chassis Used Power",
+      "data_type": "Number",
+      "unit": "watts",
+      "dimensions": [],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "Chassis-level used power of the Huawei AR router (hwDevicePowerInfoUsedPower), in watts. Rising used power against a stable total budget indicates growing load or a hardware inefficiency. Distinct from device_energy_*_mw milliwatt energy gauges."
+    },
+    {
+      "metric_group": "Hardware Status",
+      "name": "device_power_total",
+      "query": "device_power_total{instance_type='router', collect_type='snmp_huawei_ar', __$labels__}",
+      "display_name": "Chassis Total Power",
+      "data_type": "Number",
+      "unit": "watts",
+      "dimensions": [],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "Chassis-level total power capacity of the Huawei AR router (hwDevicePowerInfoTotalPower), in watts. Used as the denominator when judging how close the chassis is to its power budget. Distinct from device_energy_*_mw milliwatt energy gauges."
+    },
+    {
       "metric_group": "Status",
       "name": "interface_ifAdminStatus",
-      "query": "interface_ifAdminStatus{instance_type='router', __$labels__}",
+      "query": "interface_ifAdminStatus{instance_type='router', collect_type='snmp_huawei_ar', __$labels__}",
       "display_name": "Interface Admin Status",
       "data_type": "Enum",
       "unit": "[{\"name\":\"up\",\"id\":1,\"color\":\"#1ac44a\"},{\"name\":\"down\",\"id\":2,\"color\":\"#ff4d4f\"},{\"name\":\"testing\",\"id\":3,\"color\":\"#faad14\"}]",
@@ -119,7 +397,7 @@
     {
       "metric_group": "Status",
       "name": "interface_ifOperStatus",
-      "query": "interface_ifOperStatus{instance_type='router', __$labels__}",
+      "query": "interface_ifOperStatus{instance_type='router', collect_type='snmp_huawei_ar', __$labels__}",
       "display_name": "Interface Oper Status",
       "data_type": "Enum",
       "unit": "[{\"name\":\"up\",\"id\":1,\"color\":\"#1ac44a\"},{\"name\":\"down\",\"id\":2,\"color\":\"#ff4d4f\"},{\"name\":\"testing\",\"id\":3,\"color\":\"#faad14\"}]",
@@ -137,7 +415,7 @@
     {
       "metric_group": "Bandwidth",
       "name": "interface_ifSpeed",
-      "query": "interface_ifSpeed{instance_type='router', __$labels__}",
+      "query": "interface_ifSpeed{instance_type='router', collect_type='snmp_huawei_ar', __$labels__}",
       "display_name": "Interface Bandwidth",
       "data_type": "Number",
       "unit": "bitps",
@@ -155,7 +433,7 @@
     {
       "metric_group": "Packet Error",
       "name": "interface_ifInErrors",
-      "query": "rate(interface_ifInErrors{instance_type='router', __$labels__}[5m])",
+      "query": "rate(interface_ifInErrors{instance_type='router', collect_type='snmp_huawei_ar', __$labels__}[5m])",
       "display_name": "Incoming Errors Rate",
       "data_type": "Number",
       "unit": "cps",
@@ -173,7 +451,7 @@
     {
       "metric_group": "Packet Error",
       "name": "interface_ifOutErrors",
-      "query": "rate(interface_ifOutErrors{instance_type='router', __$labels__}[5m])",
+      "query": "rate(interface_ifOutErrors{instance_type='router', collect_type='snmp_huawei_ar', __$labels__}[5m])",
       "display_name": "Outgoing Errors Rate",
       "data_type": "Number",
       "unit": "cps",
@@ -191,7 +469,7 @@
     {
       "metric_group": "Packet Loss",
       "name": "interface_ifInDiscards",
-      "query": "rate(interface_ifInDiscards{instance_type='router', __$labels__}[5m])",
+      "query": "rate(interface_ifInDiscards{instance_type='router', collect_type='snmp_huawei_ar', __$labels__}[5m])",
       "display_name": "Incoming Discards Rate",
       "data_type": "Number",
       "unit": "cps",
@@ -209,7 +487,7 @@
     {
       "metric_group": "Packet Loss",
       "name": "interface_ifOutDiscards",
-      "query": "rate(interface_ifOutDiscards{instance_type='router', __$labels__}[5m])",
+      "query": "rate(interface_ifOutDiscards{instance_type='router', collect_type='snmp_huawei_ar', __$labels__}[5m])",
       "display_name": "Outgoing Discards Rate",
       "data_type": "Number",
       "unit": "cps",
@@ -227,7 +505,7 @@
     {
       "metric_group": "Packet",
       "name": "interface_ifInUcastPkts",
-      "query": "rate(interface_ifInUcastPkts{instance_type='router', __$labels__}[5m])",
+      "query": "rate(interface_ifInUcastPkts{instance_type='router', collect_type='snmp_huawei_ar', __$labels__}[5m])",
       "display_name": "Incoming Unicast Packets Rate",
       "data_type": "Number",
       "unit": "cps",
@@ -245,7 +523,7 @@
     {
       "metric_group": "Packet",
       "name": "interface_ifOutUcastPkts",
-      "query": "rate(interface_ifOutUcastPkts{instance_type='router', __$labels__}[5m])",
+      "query": "rate(interface_ifOutUcastPkts{instance_type='router', collect_type='snmp_huawei_ar', __$labels__}[5m])",
       "display_name": "Outgoing Unicast Packets Rate",
       "data_type": "Number",
       "unit": "cps",
@@ -263,7 +541,7 @@
     {
       "metric_group": "Traffic",
       "name": "interface_ifInOctets",
-      "query": "rate(interface_ifInOctets{instance_type='router', __$labels__}[5m])",
+      "query": "rate(interface_ifInOctets{instance_type='router', collect_type='snmp_huawei_ar', __$labels__}[5m])",
       "display_name": "Interface Incoming Traffic Rate",
       "data_type": "Number",
       "unit": "byteps",
@@ -281,7 +559,7 @@
     {
       "metric_group": "Traffic",
       "name": "interface_ifOutOctets",
-      "query": "rate(interface_ifOutOctets{instance_type='router', __$labels__}[5m])",
+      "query": "rate(interface_ifOutOctets{instance_type='router', collect_type='snmp_huawei_ar', __$labels__}[5m])",
       "display_name": "Interface Outgoing Traffic Rate",
       "data_type": "Number",
       "unit": "byteps",
@@ -299,7 +577,7 @@
     {
       "metric_group": "Traffic",
       "name": "interface_ifHCInOctets",
-      "query": "rate(interface_ifHCInOctets{instance_type='router', __$labels__}[5m])",
+      "query": "rate(interface_ifHCInOctets{instance_type='router', collect_type='snmp_huawei_ar', __$labels__}[5m])",
       "display_name": "Interface Incoming Traffic Rate (HC)",
       "data_type": "Number",
       "unit": "byteps",
@@ -317,7 +595,7 @@
     {
       "metric_group": "Traffic",
       "name": "interface_ifHCOutOctets",
-      "query": "rate(interface_ifHCOutOctets{instance_type='router', __$labels__}[5m])",
+      "query": "rate(interface_ifHCOutOctets{instance_type='router', collect_type='snmp_huawei_ar', __$labels__}[5m])",
       "display_name": "Interface Outgoing Traffic Rate (HC)",
       "data_type": "Number",
       "unit": "byteps",
@@ -335,7 +613,7 @@
     {
       "metric_group": "Traffic",
       "name": "device_total_incoming_traffic",
-      "query": "sum(rate(interface_ifInOctets{instance_type='router', __$labels__}[5m])) by (instance_id)",
+      "query": "sum(rate(interface_ifHCInOctets{instance_type='router', collect_type='snmp_huawei_ar', __$labels__}[5m])) by (instance_id)",
       "display_name": "Device Total Incoming Traffic Rate",
       "data_type": "Number",
       "unit": "byteps",
@@ -348,7 +626,7 @@
     {
       "metric_group": "Traffic",
       "name": "device_total_outgoing_traffic",
-      "query": "sum(rate(interface_ifOutOctets{instance_type='router', __$labels__}[5m])) by (instance_id)",
+      "query": "sum(rate(interface_ifHCOutOctets{instance_type='router', collect_type='snmp_huawei_ar', __$labels__}[5m])) by (instance_id)",
       "display_name": "Device Total Outgoing Traffic Rate",
       "data_type": "Number",
       "unit": "byteps",

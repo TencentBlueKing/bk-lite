@@ -1,18 +1,13 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
-import { Form, Input, Select } from 'antd';
-import type { StaticImageData } from 'next/image';
-import { Image } from 'antd';
+import React, { useEffect } from 'react';
+import { Form, Input } from 'antd';
 import { useTranslation } from '@/utils/i18n';
 import { useUserInfoContext } from '@/context/userInfo';
 import GroupTreeSelect from '@/components/group-tree-select';
-import LatsAgent from '@/app/opspilot/img/lats_agent.png';
-import PlanAgent from '@/app/opspilot/img/plan_agent.png';
-import RagAgent from '@/app/opspilot/img/rag_agent.png';
-import ReActAgent from '@/app/opspilot/img/reAct_agent.png';
 
-const { Option } = Select;
+// 当前只有单一智能体类型，新建技能统一使用 skill_type = 1
+const DEFAULT_SKILL_TYPE = 1;
 
 interface SkillFormProps {
   form: any;
@@ -23,69 +18,42 @@ interface SkillFormProps {
 const SkillForm: React.FC<SkillFormProps> = ({ form, initialValues, visible }) => {
   const { t } = useTranslation();
   const { selectedGroup } = useUserInfoContext();
-  const [selectedType, setSelectedType] = useState<number>(2);
-
-  const typeOptions = [
-    { key: 2, title: t('skill.form.qaType'), desc: t('skill.form.qaTypeDesc'), scene: t('skill.form.qaTypeScene'), img: RagAgent },
-    { key: 1, title: t('skill.form.toolsType'), desc: t('skill.form.toolsTypeDesc'), scene: t('skill.form.toolsTypeScene'), img: ReActAgent },
-    { key: 3, title: t('skill.form.planType'), desc: t('skill.form.planTypeDesc'), scene: t('skill.form.planTypeScene'), img: PlanAgent },
-    { key: 4, title: t('skill.form.complexType'), desc: t('skill.form.complexTypeDesc'), scene: t('skill.form.complexTypeScene'), img: LatsAgent }
-  ];
+  // 管理组织当前值（用于锁定同步进使用组织）
+  const manageTeam: number[] = Form.useWatch('team', form) || [];
 
   useEffect(() => {
     if (!visible) return;
     if (initialValues) {
-      form.setFieldsValue(initialValues);
-      if (initialValues.skill_type !== undefined) setSelectedType(initialValues.skill_type);
+      form.resetFields();
+      form.setFieldsValue({
+        ...initialValues,
+        skill_type: initialValues.skill_type ?? DEFAULT_SKILL_TYPE,
+        usage_team: (Array.isArray(initialValues.usage_team) && initialValues.usage_team.length > 0)
+          ? initialValues.usage_team
+          : (initialValues.team ?? []),
+      });
     } else {
       form.resetFields();
-      form.setFieldsValue({ skill_type: typeOptions[0].key });
-      setSelectedType(typeOptions[0].key);
+      form.setFieldsValue({ skill_type: DEFAULT_SKILL_TYPE });
     }
   }, [initialValues, visible]);
 
-  const handleTypeSelection = (typeKey: number) => {
-    setSelectedType(typeKey);
-    form.setFieldsValue({ skill_type: typeKey });
-  };
-
-  const renderSelectedTypeDetails = () => {
-    const details = typeOptions.find((type) => type.key === selectedType);
-    if (!details) return null;
-    return (
-      <div className="flex items-center my-2 border p-2 rounded-md">
-        <div className="flex-1 text-sm">
-          <h3 className="font-semibold">{t('skill.form.explanation')}</h3>
-          <p className="text-[var(--color-text-2)] mb-4">{details.desc}</p>
-          <h3 className="font-semibold">{t('skill.form.scene')}</h3>
-          <p className="text-[var(--color-text-2)] whitespace-pre-line">{details.scene && `${details.scene}`}</p>
-        </div>
-        <div className="ml-4 w-[340px] flex items-center justify-center">
-          <Image
-            src={(details.img as StaticImageData)?.src}
-            alt="example"
-            className="rounded-md max-w-full max-h-full object-contain"
-          />
-        </div>
-      </div>
-    );
-  };
+  // 管理组织自动并入使用组织（team ⊆ usage_team），并在使用组织里锁定不可删除
+  useEffect(() => {
+    if (!visible) return;
+    const current = (form.getFieldValue('usage_team') || []).map(Number).filter((n: number) => !Number.isNaN(n));
+    const manage = (manageTeam || []).map(Number).filter((n: number) => !Number.isNaN(n));
+    const merged = Array.from(new Set([...manage, ...current]));
+    if (JSON.stringify(merged) !== JSON.stringify(current)) {
+      form.setFieldsValue({ usage_team: merged });
+    }
+  }, [JSON.stringify(manageTeam), visible]);
 
   return (
     <Form form={form} layout="vertical" name="skill_form">
-      <Form.Item
-        name="skill_type"
-        label={t('skill.form.type')}
-        initialValue={typeOptions[0].key}
-        rules={[{ required: true, message: `${t('common.selectMsg')}${t('skill.form.type')}!` }]}
-      >
-        <Select placeholder={`${t('common.selectMsg')}${t('skill.form.type')}`} onChange={handleTypeSelection}>
-          {typeOptions.map((type) => (
-            <Option key={type.key} value={type.key}>{type.title}</Option>
-          ))}
-        </Select>
+      <Form.Item name="skill_type" initialValue={DEFAULT_SKILL_TYPE} hidden>
+        <Input type="hidden" />
       </Form.Item>
-      {renderSelectedTypeDetails()}
       <Form.Item
         name="name"
         label={t('skill.form.name')}
@@ -95,11 +63,23 @@ const SkillForm: React.FC<SkillFormProps> = ({ form, initialValues, visible }) =
       </Form.Item>
       <Form.Item
         name="team"
-        label={t('skill.form.group')}
-        rules={[{ required: true, message: `${t('common.selectMsg')}${t('skill.form.group')}` }]}
+        label={t('skill.form.manageGroup')}
+        rules={[{ required: true, message: `${t('common.selectMsg')}${t('skill.form.manageGroup')}` }]}
         initialValue={selectedGroup ? [selectedGroup?.id] : []}
       >
-        <GroupTreeSelect placeholder={`${t('common.selectMsg')}${t('skill.form.group')}`} />
+        <GroupTreeSelect placeholder={`${t('common.selectMsg')}${t('skill.form.manageGroup')}`} />
+      </Form.Item>
+      <Form.Item
+        name="usage_team"
+        label={t('skill.form.usageGroup')}
+        tooltip={t('skill.form.usageGroupTip')}
+        rules={[{ required: true, message: `${t('common.selectMsg')}${t('skill.form.usageGroup')}` }]}
+        initialValue={selectedGroup ? [selectedGroup?.id] : []}
+      >
+        <GroupTreeSelect
+          placeholder={`${t('common.selectMsg')}${t('skill.form.usageGroup')}`}
+          lockedValues={manageTeam}
+        />
       </Form.Item>
       <Form.Item
         name="introduction"

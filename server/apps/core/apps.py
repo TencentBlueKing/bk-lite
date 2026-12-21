@@ -1,8 +1,5 @@
-import logging
-
+from apps.core.logger import configure_loguru
 from django.apps import AppConfig
-
-logger = logging.getLogger(__name__)
 
 
 class CoreConfig(AppConfig):
@@ -12,4 +9,5 @@ class CoreConfig(AppConfig):
     def ready(self):
         from apps.core.db_patches import apply_patches
 
+        configure_loguru()
         apply_patches()

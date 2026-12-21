@@ -1,16 +1,15 @@
 """CMDB Django 模型方法覆盖测试。
 
-对照 spec/prd/CMDB·资产/自动发现：采集任务凭据加解密、类型标志、字段分组/枚举库/订阅规则模型。
+对照 specs/capabilities/legacy-prd-cmdb-资产.md/自动发现：采集任务凭据加解密、类型标志、字段分组/枚举库/订阅规则模型。
 """
 
 import pytest
 
-from apps.cmdb.models.collect_model import CollectModels
+from apps.cmdb.models.collect_model import CollectModels, OidMapping
 from apps.cmdb.models.field_group import FieldGroup
 from apps.cmdb.models.public_enum_library import PublicEnumLibrary
 from apps.cmdb.models.subscription_rule import SubscriptionRule
 from apps.cmdb.models.user_personal_config import UserPersonalConfig
-
 
 # --------------------------------------------------------------------------
 # CollectModels 密码加解密（不依赖 DB）
@@ -68,7 +67,9 @@ def test_collect_model_type_flags():
 
 def test_collect_model_info_property():
     m = CollectModels(
-        task_type="host", driver_type="x", params={},
+        task_type="host",
+        driver_type="x",
+        params={},
         format_data={"add": [1, 2], "update": [3], "delete": [], "association": [4], "__raw_data__": [5, 6, 7]},
     )
     info = m.info
@@ -77,6 +78,37 @@ def test_collect_model_info_property():
     assert info["delete"]["count"] == 0
     assert info["relation"]["count"] == 1
     assert info["raw_data"]["count"] == 3
+    assert info["unresolved"] == {"data": [], "count": 0}
+
+
+@pytest.mark.django_db
+def test_collect_model_info_counts_unresolved_devices_and_shows_library_mapping():
+    OidMapping.objects.create(oid="1.3.6.1.4.1.9", model="C9300", brand="Cisco", device_type="switch", built_in=False)
+    task = CollectModels(
+        task_type="snmp",
+        driver_type="protocol",
+        model_id="network",
+        params={},
+        format_data={
+            "add": [1],
+            "unresolved": [
+                {
+                    "soid": "1.3.6.1.4.1.9",
+                    "devices": [{"ip_addr": "10.0.0.1"}, {"ip_addr": "10.0.0.2"}],
+                },
+                {"soid": "1.3.6.1.4.1.99999", "devices": [{"ip_addr": "10.9.9.9"}]},
+            ],
+        },
+    )
+    info = task.info
+    assert info["add"]["count"] == 1
+    assert info["unresolved"]["count"] == 3
+    mapped = {group["soid"]: group for group in info["unresolved"]["data"]}
+    assert mapped["1.3.6.1.4.1.9"]["mapped"] is True
+    assert mapped["1.3.6.1.4.1.9"]["brand"] == "Cisco"
+    assert mapped["1.3.6.1.4.1.9"]["model"] == "C9300"
+    assert mapped["1.3.6.1.4.1.99999"]["mapped"] is False
+    assert mapped["1.3.6.1.4.1.99999"]["brand"] == ""
 
 
 def test_collect_model_topology_contract_properties():
@@ -109,7 +141,7 @@ def test_collect_model_topology_contract_defaults_preserve_legacy_payloads():
     )
 
     assert m.is_network_topo is True
-    assert m.topology_protocols == ["lldp", "cdp", "fdb", "arp"]
+    assert m.topology_protocols == ["lldp", "huawei_ndp", "cdp", "fdb", "arp"]
     assert m.topology_fallback_strategy == "prefer_neighbors_then_fdb_then_arp"
     assert m.min_confidence == 0.0
 
@@ -132,6 +164,16 @@ def test_collect_model_topology_contract_preserves_explicit_empty_protocol_subse
     assert m.topology_protocols == []
     assert m.topology_fallback_strategy == "strict_neighbors_only"
     assert m.min_confidence == 0.3
+
+
+def test_collect_serializer_accepts_huawei_ndp_protocol():
+    from apps.cmdb.serializers.collect_serializer import CollectModelSerializer
+
+    params = {"topology_protocols": ["huawei_ndp"]}
+
+    normalized = CollectModelSerializer._validate_topology_params(params)
+
+    assert normalized["topology_protocols"] == ["huawei_ndp"]
 
 
 # --------------------------------------------------------------------------
@@ -170,11 +212,16 @@ def test_collect_model_save_encrypts_credential(monkeypatch):
     # mock 凭据字段列表，避免依赖图数据库
     monkeypatch.setattr(
         "apps.cmdb.models.collect_model.get_collect_model_passwords",
-        lambda collect_model_id, driver_type: ["password"],
+        lambda collect_model_id, driver_type, task_type: ["password"],
     )
     m = CollectModels.objects.create(
-        name="t", task_type="host", driver_type="job", model_id="host",
-        cycle_value_type="cron", params={}, format_data={},
+        name="t",
+        task_type="host",
+        driver_type="job",
+        model_id="host",
+        cycle_value_type="cron",
+        params={},
+        format_data={},
         credential={"username": "admin", "password": "secret"},
     )
     m.refresh_from_db()

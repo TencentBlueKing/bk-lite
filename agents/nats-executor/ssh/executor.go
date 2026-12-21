@@ -3,7 +3,9 @@ package ssh
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -70,6 +72,7 @@ type sshSession interface {
 	Close() error
 	SetStdout(w io.Writer)
 	SetStderr(w io.Writer)
+	SetStdin(r io.Reader)
 }
 
 type realSSHClient struct{ client *ssh.Client }
@@ -139,6 +142,7 @@ func (s realSSHSession) Signal(sig ssh.Signal) error { return s.session.Signal(s
 func (s realSSHSession) Close() error                { return s.session.Close() }
 func (s realSSHSession) SetStdout(w io.Writer)       { s.session.Stdout = w }
 func (s realSSHSession) SetStderr(w io.Writer)       { s.session.Stderr = w }
+func (s realSSHSession) SetStdin(r io.Reader)        { s.session.Stdin = r }
 
 func newStreamLogWriter(publisher eventPublisher, topic, executionID, stream string) *streamLogWriter {
 	return &streamLogWriter{publisher: publisher, topic: topic, executionID: executionID, stream: stream}
@@ -257,6 +261,21 @@ func handleSSHExecuteMessage(data []byte, instanceId string, natsConn *nats.Conn
 	return responseContent, true
 }
 
+const (
+	remoteTargetExistsMarker = "__BKLITE_TARGET_EXISTS__"
+	remoteTargetAbsentMarker = "__BKLITE_TARGET_ABSENT__"
+)
+
+// remoteTargetCheckCommand 按 scp 的落点规则判断远程是否已有同名文件：
+// target_path 是目录时看目录里的 file_name，否则看 target_path 本身。
+func remoteTargetCheckCommand(targetPath, fileName string) string {
+	script := fmt.Sprintf(
+		`if [ -d "$1" ]; then p="$1/$2"; else p="$1"; fi; if [ -e "$p" ] || [ -L "$p" ]; then echo %s; else echo %s; fi`,
+		remoteTargetExistsMarker, remoteTargetAbsentMarker,
+	)
+	return fmt.Sprintf("sh -c %s sh %s %s", shellQuote(script), shellQuote(targetPath), shellQuote(fileName))
+}
+
 func handleDownloadToRemoteMessage(data []byte, instanceId string, nc sshConn) ([]byte, bool) {
 	incoming, ok := decodeIncomingMessage(data)
 	if !ok {
@@ -281,6 +300,56 @@ func handleDownloadToRemoteMessage(data []byte, instanceId string, nc sshConn) (
 			}
 			return responseContent, true
 		}
+	}
+
+	if utils.KeepExisting(downloadRequest.Overwrite) {
+		// scp 没有不覆盖的选项，传输前先在目标机上确认；确认不了就不传。
+		// 这一步仍使用原始私钥和口令：后面的解密只服务于 scp -i。
+		checkResp := executeSSHCommand(ExecuteRequest{
+			Command:        remoteTargetCheckCommand(downloadRequest.TargetPath, downloadRequest.FileName),
+			ExecuteTimeout: remainingBudgetSeconds(deadline),
+			Host:           downloadRequest.Host,
+			Port:           downloadRequest.Port,
+			User:           downloadRequest.User,
+			Password:       downloadRequest.Password,
+			PrivateKey:     downloadRequest.PrivateKey,
+			Passphrase:     downloadRequest.Passphrase,
+		}, instanceId)
+		if !checkResp.Success {
+			responseContent, err := json.Marshal(checkResp)
+			if err != nil {
+				return utils.NewErrorExecuteResponse(instanceId, utils.ErrorCodeExecutionFailure, fmt.Sprintf("Failed to marshal response: %v", err)), true
+			}
+			return responseContent, true
+		}
+		exists := strings.Contains(checkResp.Output, remoteTargetExistsMarker)
+		absent := strings.Contains(checkResp.Output, remoteTargetAbsentMarker)
+		if exists == absent {
+			return utils.NewErrorExecuteResponse(instanceId, utils.ErrorCodeExecutionFailure, "Failed to determine whether the remote file already exists; nothing was transferred"), true
+		}
+		if exists {
+			responseContent, err := json.Marshal(local.ExecuteResponse{
+				Success:    true,
+				Output:     fmt.Sprintf("File already exists, successfully skipped: %s/%s", downloadRequest.TargetPath, downloadRequest.FileName),
+				InstanceId: instanceId,
+			})
+			if err != nil {
+				return utils.NewErrorExecuteResponse(instanceId, utils.ErrorCodeExecutionFailure, fmt.Sprintf("Failed to marshal response: %v", err)), true
+			}
+			return responseContent, true
+		}
+	}
+
+	if downloadRequest.PrivateKey != "" && downloadRequest.Passphrase != "" {
+		key, err := ssh.ParseRawPrivateKeyWithPassphrase([]byte(downloadRequest.PrivateKey), []byte(downloadRequest.Passphrase))
+		if err != nil {
+			return utils.NewErrorExecuteResponse(instanceId, utils.ErrorCodeInvalidRequest, "SSH private key or passphrase is invalid or unsupported"), true
+		}
+		identity, err := ssh.MarshalPrivateKey(key, "")
+		if err != nil {
+			return utils.NewErrorExecuteResponse(instanceId, utils.ErrorCodeInvalidRequest, "SSH private key or passphrase is invalid or unsupported"), true
+		}
+		downloadRequest.PrivateKey = string(pem.EncodeToMemory(identity))
 	}
 
 	stagingBasePath := downloadRequest.LocalPath
@@ -824,6 +893,68 @@ func isLikelyTimeoutError(err error) bool {
 	return strings.Contains(lower, "timeout") || strings.Contains(lower, "deadline exceeded")
 }
 
+func passwordAuthMethods(password string) []ssh.AuthMethod {
+	passwordAnswered := false
+	return []ssh.AuthMethod{
+		ssh.Password(password),
+		ssh.KeyboardInteractive(func(_ string, _ string, questions []string, echos []bool) ([]string, error) {
+			if len(questions) == 0 {
+				return nil, nil
+			}
+			if passwordAnswered || len(questions) != 1 || len(echos) != 1 || echos[0] {
+				return nil, errors.New("unable to authenticate: unsupported keyboard-interactive challenge; expected one hidden password prompt")
+			}
+			passwordAnswered = true
+			return []string{password}, nil
+		}),
+	}
+}
+
+func remoteCommandWithServiceEnv(script string, env map[string]string) (string, io.Reader) {
+	if len(env) == 0 {
+		return script, nil
+	}
+	var body bytes.Buffer
+	count := 0
+	for key, value := range env {
+		if value == "" || !safeServiceEnvKey(key) {
+			continue
+		}
+		count++
+		fmt.Fprintf(&body, "%s\n%s\n", key, base64.StdEncoding.EncodeToString([]byte(value)))
+	}
+	if count == 0 {
+		return script, nil
+	}
+	var payload bytes.Buffer
+	fmt.Fprintf(&payload, "%d\n", count)
+	payload.Write(body.Bytes())
+	payload.WriteString("---SCRIPT---\n")
+	payload.WriteString(script)
+	if !strings.HasSuffix(script, "\n") {
+		payload.WriteByte('\n')
+	}
+	command := `sh -c 'read __n; __i=0; while [ "$__i" -lt "$__n" ]; do read __k; read __b; __v=$(printf "%s" "$__b" | base64 -d); export "$__k=$__v"; __i=$((__i+1)); done; read __marker; exec sh'`
+	return command, &payload
+}
+
+func safeServiceEnvKey(key string) bool {
+	if key == "" {
+		return false
+	}
+	for index, char := range key {
+		switch {
+		case char == '_' || (char >= 'A' && char <= 'Z') || (char >= 'a' && char <= 'z'):
+			continue
+		case index > 0 && char >= '0' && char <= '9':
+			continue
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 func Execute(req ExecuteRequest, instanceId string) ExecuteResponse {
 	return executeWithConn(req, instanceId, nil)
 }
@@ -866,7 +997,7 @@ func executeWithConn(req ExecuteRequest, instanceId string, nc *nats.Conn) Execu
 	}
 
 	if req.Password != "" {
-		authMethods = append(authMethods, ssh.Password(req.Password))
+		authMethods = append(authMethods, passwordAuthMethods(req.Password)...)
 		logger.Debugf("[SSH Execute] Instance: %s, Password authentication enabled", instanceId)
 	}
 
@@ -950,7 +1081,7 @@ func executeWithConn(req ExecuteRequest, instanceId string, nc *nats.Conn) Execu
 			}
 
 			if req.Password != "" {
-				legacyAuthMethods = append(legacyAuthMethods, ssh.Password(req.Password))
+				legacyAuthMethods = append(legacyAuthMethods, passwordAuthMethods(req.Password)...)
 			}
 
 			legacyConfig := &ssh.ClientConfig{
@@ -1023,6 +1154,11 @@ func executeWithConn(req ExecuteRequest, instanceId string, nc *nats.Conn) Execu
 	}
 	session.SetStdout(stdoutWriter)
 	session.SetStderr(stderrWriter)
+	command := req.Command
+	if wrapped, stdin := remoteCommandWithServiceEnv(req.Command, req.Env); stdin != nil {
+		session.SetStdin(stdin)
+		command = wrapped
+	}
 
 	ctx, cancel := context.WithDeadline(context.Background(), deadline)
 	defer cancel()
@@ -1032,7 +1168,7 @@ func executeWithConn(req ExecuteRequest, instanceId string, nc *nats.Conn) Execu
 
 	errChan := make(chan error, 1)
 	go func() {
-		errChan <- session.Run(req.Command)
+		errChan <- session.Run(command)
 	}()
 
 	select {

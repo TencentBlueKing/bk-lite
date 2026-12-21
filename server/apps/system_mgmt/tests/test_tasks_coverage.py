@@ -9,7 +9,8 @@ from unittest.mock import MagicMock, patch
 import pytest
 from django.utils import timezone as django_timezone
 
-from apps.system_mgmt.models import Channel, ErrorLog, Group, LoginModule, SystemSettings, User
+from apps.core.utils.permission_cache import clear_user_permission_cache, get_user_permission_version
+from apps.system_mgmt.models import Channel, ErrorLog, Group, LoginModule, Role, SystemSettings, User
 from apps.system_mgmt.models.channel import ChannelChoices
 from apps.system_mgmt import tasks
 
@@ -64,6 +65,26 @@ def test_sync_by_login_module_disabled():
     lm = LoginModule.objects.create(name="ldap1", source_type="ldap", enabled=False, other_config={})
     result = tasks.sync_user_and_group_by_login_module(lm.id)
     assert result == {"result": False, "message": "Login module not found or not enabled."}
+
+
+def test_sync_by_login_module_returns_rpc_failure_without_syncing():
+    lm = LoginModule.objects.create(
+        name="ldap-failed",
+        source_type="ldap",
+        enabled=True,
+        other_config={"namespace": "ns1"},
+    )
+    rpc_result = {"result": False, "message": "upstream unavailable"}
+    fake_client = MagicMock()
+    fake_client.request.return_value = rpc_result
+
+    with patch("apps.system_mgmt.tasks.RpcClient", return_value=fake_client), patch(
+        "apps.system_mgmt.tasks.sync_user_and_groups"
+    ) as sync_user_and_groups:
+        result = tasks.sync_user_and_group_by_login_module(lm.id)
+
+    assert result == rpc_result
+    sync_user_and_groups.assert_not_called()
 
 
 def test_sync_by_login_module_calls_rpc_and_syncs():
@@ -165,11 +186,90 @@ def test_sync_groups_deletes_stale_external_groups():
     lm = _make_login_module(root_group="ROOT", domain="d.com")
     parent, _ = Group.objects.get_or_create(name="ROOT", parent_id=0, defaults={"description": "x"})
     stale = Group.objects.create(name="Stale", parent_id=parent.id, external_id="goneext", description="d")
+    affected_user = User.objects.create(
+        username="stale-group-user",
+        display_name="Stale group user",
+        email="stale-group@example.com",
+        password="",
+        domain="d.com",
+        group_list=[stale.id],
+    )
+    initial_version = get_user_permission_version(affected_user.username, affected_user.domain)
     # 新的 group_list 不含 goneext -> 应被删除
     group_list = [{"id": "keep", "parent_id": None, "name": "Keep"}]
     tasks._sync_groups(group_list, parent, None)
     assert not Group.objects.filter(id=stale.id).exists()
     assert Group.objects.filter(name="Keep", parent_id=parent.id).exists()
+    assert get_user_permission_version(affected_user.username, affected_user.domain) > initial_version
+
+
+def test_sync_groups_deleting_parent_advances_descendant_user_version():
+    parent = Group.objects.create(name="ROOT-descendant", parent_id=0, description="x")
+    stale_parent = Group.objects.create(
+        name="Stale parent",
+        parent_id=parent.id,
+        external_id="gone-parent",
+        description="d",
+    )
+    child = Group.objects.create(
+        name="Stale child",
+        parent_id=stale_parent.id,
+        external_id="gone-child",
+        description="d",
+    )
+    inherited_role = Role.objects.create(name="inherited-stale-role", app="")
+    stale_parent.roles.add(inherited_role)
+    descendant_user = User.objects.create(
+        username="descendant-group-user",
+        display_name="Descendant group user",
+        email="descendant-group@example.com",
+        password="",
+        domain="d.com",
+        group_list=[child.id],
+    )
+    initial_version = get_user_permission_version(descendant_user.username, descendant_user.domain)
+
+    tasks._sync_groups(
+        [{"id": "keep", "parent_id": None, "name": "Keep"}],
+        parent,
+        None,
+    )
+
+    assert not Group.objects.filter(id=stale_parent.id).exists()
+    assert get_user_permission_version(descendant_user.username, descendant_user.domain) > initial_version
+
+
+def test_sync_groups_delete_rolls_back_when_version_advance_fails():
+    parent = Group.objects.create(name="ROOT-rollback", parent_id=0, description="x")
+    stale = Group.objects.create(
+        name="Stale rollback",
+        parent_id=parent.id,
+        external_id="gone-rollback",
+        description="d",
+    )
+    User.objects.create(
+        username="stale-rollback-user",
+        display_name="Stale rollback user",
+        email="stale-rollback@example.com",
+        password="",
+        domain="d.com",
+        group_list=[stale.id],
+    )
+
+    with (
+        patch(
+            "apps.core.utils.permission_cache._advance_user_permission_versions",
+            side_effect=RuntimeError("version update failed"),
+        ),
+        pytest.raises(RuntimeError, match="version update failed"),
+    ):
+        tasks._sync_groups(
+            [{"id": "keep", "parent_id": None, "name": "Keep"}],
+            parent,
+            None,
+        )
+
+    assert Group.objects.filter(id=stale.id).exists()
 
 
 def test_sync_groups_recurses_into_children():
@@ -238,6 +338,30 @@ def test_sync_users_creates_and_updates():
     m_clear.assert_called_once()
 
 
+def test_sync_users_recreate_advances_existing_tombstone():
+    old_user = User.objects.create(
+        username="recreated",
+        display_name="Old",
+        email="old@example.com",
+        domain="dd.com",
+        group_list=[],
+        role_list=[],
+        password="",
+    )
+    clear_user_permission_cache(old_user.username, old_user.domain)
+    old_user.delete()
+    tombstone_version = get_user_permission_version("recreated", "dd.com")
+
+    tasks._sync_users(
+        [{"username": "recreated", "display_name": "New", "departments": []}],
+        {},
+        "dd.com",
+        [9],
+    )
+
+    assert get_user_permission_version("recreated", "dd.com") > tombstone_version
+
+
 # ---------------------------------------------------------------------------
 # check_password_expiry_and_notify
 # ---------------------------------------------------------------------------
@@ -262,12 +386,12 @@ def test_password_expiry_notifies_soon_and_already_expired():
     # 即将过期：last_modified 175 天前 -> 剩余 ~5 天
     User.objects.create(
         username="soon", display_name="Soon", email="soon@x.com", domain="d.com",
-        disabled=False, password_last_modified=now - datetime.timedelta(days=175),
+        locale="en", disabled=False, password_last_modified=now - datetime.timedelta(days=175),
     )
     # 已过期：last_modified 200 天前 -> 剩余 < 0
     User.objects.create(
         username="expired", display_name="Exp", email="exp@x.com", domain="d.com",
-        disabled=False, password_last_modified=now - datetime.timedelta(days=200),
+        locale="en", disabled=False, password_last_modified=now - datetime.timedelta(days=200),
     )
     # 还很久：last_modified 10 天前 -> 跳过
     User.objects.create(
@@ -282,10 +406,15 @@ def test_password_expiry_notifies_soon_and_already_expired():
     assert result["result"] is True
     assert result["notified"] == 2
     assert result["failed"] == 0
-    # 验证邮件主题区分即将过期 / 已过期
-    subjects = {c.kwargs.get("subject", c.args[3] if len(c.args) > 3 else None) for c in m_send.call_args_list}
-    assert "密码即将过期提醒" in subjects
-    assert "密码已过期提醒" in subjects
+    sent = {call.args[2][0]: (call.args[3], call.args[1]) for call in m_send.call_args_list}
+    soon_subject, soon_body = sent["soon@x.com"]
+    assert soon_subject == "Your password will expire soon"
+    assert soon_body.startswith("<p>Hello Soon,</p><p>Your password will expire in <b>")
+    assert soon_body.endswith("</b> day(s). Please change it soon.</p>")
+    assert sent["exp@x.com"] == (
+        "Your password has expired",
+        "<p>Hello Exp,</p><p>Your password has expired. Please change it now.</p>",
+    )
 
 
 def test_password_expiry_send_failure_counts_skipped():

@@ -1,6 +1,10 @@
 from types import SimpleNamespace
 
-from apps.cmdb.node_configs.network_config_file import NetworkConfigFileNodeParams
+import pytest
+
+from apps.cmdb.node_configs.network_config_file import NetworkConfigFileNodeParams, default_port_for_transport, resolve_transport_protocol
+
+INSTANCE_UUID = "123e4567-e89b-42d3-a456-426614174000"
 
 
 def _task():
@@ -17,6 +21,7 @@ def _task():
         instances=[
             {
                 "_id": "101",
+                "inst_uuid": INSTANCE_UUID,
                 "model_id": "switch",
                 "inst_name": "10.0.0.1-switch",
                 "ip_addr": "10.0.0.1",
@@ -33,6 +38,65 @@ def _task():
             "port": 2222,
         },
     )
+
+
+@pytest.mark.parametrize(
+    ("credential", "expected"),
+    [
+        ({}, "ssh"),
+        ({"transport_protocol": "ssh"}, "ssh"),
+        ({"transport_protocol": "telnet"}, "telnet"),
+        ({"transport_protocol": "TELNET"}, "telnet"),
+        ({"protocol": "telnet"}, "telnet"),
+        ({"transport_protocol": "ftp"}, "ssh"),
+        ({"transport_protocol": ""}, "ssh"),
+        ({"protocol": "2"}, "ssh"),
+        (None, "ssh"),
+    ],
+)
+def test_resolve_transport_protocol_falls_back_to_ssh(credential, expected):
+    assert resolve_transport_protocol(credential) == expected
+    assert default_port_for_transport(expected) == (23 if expected == "telnet" else 22)
+
+
+def test_set_credential_defaults_ssh_transport_and_port():
+    params = NetworkConfigFileNodeParams(_task())
+
+    headers = params.custom_headers()
+
+    assert headers["cmdbtransport_protocol"] == "ssh"
+    assert headers["cmdbport"] == "2222"
+
+
+def test_set_credential_uses_telnet_default_port():
+    task = _task()
+    task.decrypt_credentials = {
+        "username": "admin",
+        "password": "secret",
+        "transport_protocol": "telnet",
+    }
+    params = NetworkConfigFileNodeParams(task)
+
+    headers = params.custom_headers()
+
+    assert headers["cmdbtransport_protocol"] == "telnet"
+    assert headers["cmdbport"] == "23"
+
+
+def test_set_credential_keeps_explicit_telnet_port():
+    task = _task()
+    task.decrypt_credentials = {
+        "username": "admin",
+        "password": "secret",
+        "transport_protocol": "telnet",
+        "port": 2323,
+    }
+    params = NetworkConfigFileNodeParams(task)
+
+    headers = params.custom_headers()
+
+    assert headers["cmdbtransport_protocol"] == "telnet"
+    assert headers["cmdbport"] == "2323"
 
 
 def test_need_enable_is_derived_from_credential_enable_password():
@@ -70,11 +134,15 @@ def test_custom_headers_include_network_config_callback_and_device_type():
     assert headers["cmdbplugin_name"] == "network_config_file_info"
     assert headers["cmdbmodel_id"] == "network_config_file"
     assert headers["cmdbtarget_model_id"] == "switch"
-    assert headers["cmdbtarget_instance_id"] == "101"
+    assert headers["cmdbtarget_instance_uuid"] == INSTANCE_UUID
+    assert headers["cmdbprotocol_version"] == "2"
+    assert "cmdbtarget_instance_id" not in headers
     assert headers["cmdbdevice_type"] == "cisco_ios"
     assert headers["cmdbcallback_subject"] == "receive_config_file_result"
     assert headers["cmdbconfig_name"] == "running-config"
-    assert headers["cmdbcommands"] == "show running-config\nshow version"
+    assert "\n" not in headers["cmdbcommands"]
+    assert "\r" not in headers["cmdbcommands"]
+    assert headers["cmdbcommands"].startswith("b64:")
 
 
 def test_env_config_contains_password_and_enable_password_without_plain_headers():
@@ -91,9 +159,61 @@ def test_env_config_contains_password_and_enable_password_without_plain_headers(
     assert any(value == "enable-secret" for value in env.values())
 
 
+def test_push_params_builds_one_telegraf_child_config_per_target():
+    task = _task()
+    task.cycle_value_type = "cycle"
+    task.cycle_value = "5"
+    task.instances = [
+        task.instances[0],
+        {
+            "_id": "102",
+            "inst_uuid": "223e4567-e89b-42d3-a456-426614174000",
+            "model_id": "router",
+            "inst_name": "10.0.0.2-router",
+            "ip_addr": "10.0.0.2",
+            "brand": "Huawei",
+            "device_type": "huawei",
+        },
+    ]
+
+    configs = NetworkConfigFileNodeParams(task).push_params()
+
+    assert [item["id"] for item in configs] == [
+        "cmdb_42_123e4567e89b42d3a456426614174000",
+        "cmdb_42_223e4567e89b42d3a456426614174000",
+    ]
+    assert '"cmdbhosts" = "10.0.0.1"' in configs[0]["content"]
+    assert '"cmdbtarget_instance_uuid" = "123e4567-e89b-42d3-a456-426614174000"' in configs[0]["content"]
+    assert '"cmdbhosts" = "10.0.0.2"' in configs[1]["content"]
+    assert '"cmdbtarget_instance_uuid" = "223e4567-e89b-42d3-a456-426614174000"' in configs[1]["content"]
+    assert all('namedrop = ["collection_request_accepted"]' in item["content"] for item in configs)
+    assert all('"cmdbcommands" = "b64:' in item["content"] for item in configs)
+    assert all("show running-config\\n" not in item["content"] for item in configs)
+
+
+def test_delete_params_cleans_legacy_and_per_target_child_configs():
+    task = _task()
+    task.instances.append(
+        {
+            "_id": "102",
+            "inst_uuid": "223e4567-e89b-42d3-a456-426614174000",
+            "model_id": "router",
+            "ip_addr": "10.0.0.2",
+            "brand": "Huawei",
+        }
+    )
+
+    assert NetworkConfigFileNodeParams(task).delete_params() == [
+        "cmdb_42",
+        "cmdb_42_123e4567e89b42d3a456426614174000",
+        "cmdb_42_223e4567e89b42d3a456426614174000",
+    ]
+
+
 # ---------------------------------------------------------------------------
 # P2-2.2 — get_hosts 不再对每个 instance 重复 resolve_brand
 # ---------------------------------------------------------------------------
+
 
 class TestGetHostsSkipsBrandResolution:
     """P2-2.2: get_hosts 之前对每个 instance 跑 normalize(其中 resolve_device_type
@@ -102,14 +222,32 @@ class TestGetHostsSkipsBrandResolution:
 
     def test_get_hosts_skips_brand_resolution_for_each_instance(self, monkeypatch):
         """N 个 instance 时,resolve_brand 应只在 set_credential 调 1 次。"""
-        from apps.cmdb.services import network_config_file_policy
         from apps.cmdb.node_configs import network_config_file as nc_module
+        from apps.cmdb.services import network_config_file_policy
 
         task = _task()
         task.instances = [
-            {"_id": "1", "model_id": "switch", "brand": "Cisco", "ip_addr": "10.0.0.1"},
-            {"_id": "2", "model_id": "switch", "brand": "Cisco", "ip_addr": "10.0.0.2"},
-            {"_id": "3", "model_id": "switch", "brand": "Cisco", "ip_addr": "10.0.0.3"},
+            {
+                "_id": "1",
+                "inst_uuid": INSTANCE_UUID,
+                "model_id": "switch",
+                "brand": "Cisco",
+                "ip_addr": "10.0.0.1",
+            },
+            {
+                "_id": "2",
+                "inst_uuid": "223e4567-e89b-42d3-a456-426614174000",
+                "model_id": "switch",
+                "brand": "Cisco",
+                "ip_addr": "10.0.0.2",
+            },
+            {
+                "_id": "3",
+                "inst_uuid": "323e4567-e89b-42d3-a456-426614174000",
+                "model_id": "switch",
+                "brand": "Cisco",
+                "ip_addr": "10.0.0.3",
+            },
         ]
 
         resolve_call_count = [0]
@@ -128,6 +266,4 @@ class TestGetHostsSkipsBrandResolution:
         _ = params.env_config()
 
         # 3 个 instance:get_hosts 不应触发 resolve_brand,set_credential 只调一次
-        assert resolve_call_count[0] <= 1, (
-            f"resolve_brand 应只在 set_credential 触发 1 次,实际 {resolve_call_count[0]} 次"
-        )
+        assert resolve_call_count[0] <= 1, f"resolve_brand 应只在 set_credential 触发 1 次,实际 {resolve_call_count[0]} 次"

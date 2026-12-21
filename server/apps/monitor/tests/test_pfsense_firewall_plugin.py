@@ -25,6 +25,9 @@ from pathlib import Path
 import pytest
 import yaml
 
+from apps.core.utils.loader import LanguageLoader
+from apps.monitor.tests.snmp_contract_helpers import same_metric_field
+
 SERVER_ROOT = Path(__file__).resolve().parents[3]
 PLUGINS = SERVER_ROOT / "apps" / "monitor" / "support-files" / "plugins" / "Telegraf"
 PF_DIR = PLUGINS / "snmp" / "firewall_pfsense"
@@ -87,7 +90,7 @@ def toml_text():
 @pytest.fixture(scope="module")
 def languages():
     return {
-        lang: yaml.safe_load((LANGUAGE_DIR / f"{lang}.yaml").read_text(encoding="utf-8"))
+        lang: LanguageLoader("monitor", lang).translations
         for lang in ("zh-Hans", "en")
     }
 
@@ -157,7 +160,7 @@ def test_shared_metrics_byte_identical_to_baseline(metrics, base_metrics):
         if b is None:
             continue
         for field in ("metric_group", "unit", "query"):
-            if m[field] != b[field]:
+            if not same_metric_field(field, m[field], b[field]):
                 drift.append(f'{m["name"]}.{field}')
     assert drift == [], f"shared-metric drift vs firewall baseline: {drift}"
 
@@ -348,5 +351,7 @@ def test_pf_states_in_shared_dashboard_session_chain():
 # --------------------------------------------------------------------------- #
 @pytest.mark.unit
 def test_passwords_use_template_vars_not_plaintext(toml_text):
-    for field in ("auth_password", "priv_password"):
-        assert f'{field} = "{{{{ {field} }}}}"' in toml_text, f"{field} must be templated"
+    assert 'auth_password = "${AUTH_PASSWORD__{{ config_id }}}"' in toml_text
+    assert 'priv_password = "${PRIV_PASSWORD__{{ config_id }}}"' in toml_text
+    assert '{{ auth_password }}' not in toml_text
+    assert '{{ priv_password }}' not in toml_text

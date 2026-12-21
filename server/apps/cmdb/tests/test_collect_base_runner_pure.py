@@ -9,11 +9,14 @@
 
 不触 DB：通过 task= 注入 fake task，绕过 CollectModels.objects.get。
 """
-import pydantic.root_model  # noqa: F401
-
+import time
 from types import SimpleNamespace
 
+import pydantic.root_model  # noqa: F401
+
 from apps.cmdb.collection.collect_tasks.base import BaseCollect
+from apps.cmdb.collection.metrics_cannula import MetricsCannula
+from apps.cmdb.collection.plugins.community.db.mongodb import MongoDBCollectionPlugin
 from apps.cmdb.constants.constants import DataCleanupStrategy
 
 
@@ -46,6 +49,20 @@ def test_format_params_ip_range_mode_uses_team():
     assert c.filter_collect_task is False  # is_host=True → not is_host = False
 
 
+def test_physical_server_ssh_filters_existing_instances_by_collect_task():
+    """物理服务器三种采集方式都遵循“首任务占有”规则。"""
+    t = _task(
+        model_id="physcial_server",
+        instances=[],
+        team=[7],
+        is_host=True,
+    )
+
+    c = BaseCollect(instance_id=None, task=t)
+
+    assert c.filter_collect_task is True
+
+
 def test_format_params_ip_range_falls_back_to_params_org():
     t = _task(instances=[], team=None, params={"organization": 9}, is_host=False)
     c = BaseCollect(instance_id=None, task=t)
@@ -69,6 +86,17 @@ def test_format_params_dict_instances_falls_back_to_task_mode():
     assert c.filter_collect_task is True
 
 
+def test_format_params_network_switch_instance_uses_task_model_id():
+    t = _task(
+        model_id="network",
+        is_host=False,
+        instances=[{"_id": "s1", "model_id": "switch", "inst_name": "10.0.0.1-switch", "organization": 3}],
+    )
+    c = BaseCollect(instance_id=None, task=t)
+    assert c.model_id == "network"
+    assert c.inst_name == "10.0.0.1-switch"
+
+
 def test_format_params_instance_mode():
     t = _task(
         instances=[{"_id": "h1", "model_id": "host", "inst_name": "10.0.0.1", "organization": 3}],
@@ -88,6 +116,34 @@ def test_format_params_instance_mode_org_from_team_when_missing():
     )
     c = BaseCollect(instance_id=None, task=t)
     assert c.organization == [5]
+
+
+def test_format_params_instance_mode_missing_graph_id():
+    t = _task(
+        instances=[{"model_id": "host", "inst_name": "10.0.0.1", "inst_uuid": "123e4567-e89b-42d3-a456-426614174000"}],
+        is_host=True,
+    )
+    c = BaseCollect(instance_id=None, task=t)
+    assert c.model_id == "host"
+    assert c.inst_name == "10.0.0.1"
+    assert c.inst_id is None
+
+
+def test_format_params_multi_instance_does_not_collapse_to_first_identity():
+    t = _task(
+        instances=[
+            {"_id": "h1", "model_id": "host", "inst_name": "10.0.0.1", "organization": 3},
+            {"_id": "h2", "model_id": "host", "inst_name": "10.0.0.2", "organization": 3},
+        ],
+        team=[7],
+        is_host=True,
+    )
+    c = BaseCollect(instance_id=None, task=t)
+    assert c.model_id == "host"
+    assert c.inst_name is None
+    assert c.inst_id is None
+    assert c.organization == [7]
+    assert c.filter_collect_task is False
 
 
 # --------------------------------------------------------------------------
@@ -118,6 +174,21 @@ def test_build_plugin_kwargs_non_k8s_empty():
     assert c.plugin_kwargs == {}
 
 
+def test_build_plugin_kwargs_propagates_completed_round_contract():
+    t = _task(is_k8s=False, instances=[{"_id": "h1", "model_id": "host", "inst_name": "x"}])
+    t._sync_round_ts = 100
+    t._sync_round_completed_at = 160.25
+    t._sync_snapshot_complete = True
+
+    c = BaseCollect(instance_id=None, task=t)
+
+    assert c.plugin_kwargs == {
+        "round_ts": 100,
+        "round_completed_at": 160.25,
+        "snapshot_complete": True,
+    }
+
+
 # --------------------------------------------------------------------------
 # task_id / get_collect_plugin / run
 # --------------------------------------------------------------------------
@@ -129,6 +200,7 @@ def test_task_id_returns_task_id():
 
 def test_run_raises_when_no_plugin():
     import pytest
+
     t = _task(instances=[{"_id": "h", "model_id": "host", "inst_name": "x"}])
     c = BaseCollect(instance_id=None, task=t)
     with pytest.raises(NotImplementedError):
@@ -144,6 +216,7 @@ def test_run_drives_metrics_cannula(monkeypatch):
         def __init__(self, **kw):
             self.kwargs = kw
             self.collect_data = {"raw": 1}
+            self.collect_plugin_instance = None
 
         def collect_controller(self):
             return {
@@ -185,6 +258,7 @@ def test_run_merges_custom_task_format_data(monkeypatch):
                     "all": 1,
                 }
             }
+            self.collect_plugin_instance = None
 
         def collect_controller(self):
             return {"__raw_data__": [], "all": 0, "ip": {"add": {"success": []}}}
@@ -216,7 +290,7 @@ def test_format_collect_data_success_and_failed_buckets(monkeypatch):
                 "success": [{"inst_info": {"_id": 1, "inst_name": "ok"}, "assos_result": {}}],
                 "failed": [{"instance_info": {"inst_name": "bad"}, "error": "boom"}],
             },
-        }
+        },
     }
     out = c.format_collect_data(result)
     assert len(out["add"]) == 2
@@ -285,3 +359,86 @@ def test_format_assos_result_flattens_status():
     out = BaseCollect.format_assos_result({"success": [{"x": 1}], "failed": [{"y": 2}]})
     statuses = sorted(i["_status"] for i in out)
     assert statuses == ["failed", "success"]
+
+
+# --------------------------------------------------------------------------
+# MetricsCannula 已持有任务时，格式化数据库结果不再逐条回查
+# --------------------------------------------------------------------------
+def _mongodb_rows(count):
+    collected_at = int(time.time())
+    rows = []
+    for index in range(count):
+        rows.append(
+            {
+                "metric": {
+                    "__name__": "mongodb_info_gauge",
+                    "ip_addr": f"10.1.2.{index + 1}",
+                    "port": 27017 + index,
+                    "version": "7.0.14",
+                },
+                "value": [collected_at, "1"],
+            }
+        )
+    return rows
+
+
+def _format_mongodb_rows(monkeypatch, count, *, task, plugin_kwargs=None):
+    calls = {"count": 0}
+
+    def _get(*_args, **kwargs):
+        calls["count"] += 1
+        return SimpleNamespace(id=kwargs.get("id"), model_id="mongodb")
+
+    monkeypatch.setattr("apps.cmdb.collection.collect_plugin.base.CollectModels.objects.get", _get)
+    monkeypatch.setattr(MongoDBCollectionPlugin, "query_data", lambda self: {"result": _mongodb_rows(count)})
+    cannula = MetricsCannula(
+        inst_id=None,
+        organization=[1],
+        inst_name="mongodb-task",
+        task_id=6627,
+        collect_plugin=MongoDBCollectionPlugin,
+        plugin_kwargs=plugin_kwargs,
+        task=task,
+    )
+    return cannula.collection_metrics["mongodb"], calls["count"], cannula
+
+
+def _assert_mongodb_rows(formatted, count):
+    assert len(formatted) == count
+    for index, row in enumerate(formatted):
+        ip_addr = f"10.1.2.{index + 1}"
+        port = 27017 + index
+        assert row["inst_name"] == f"{ip_addr}-mongodb-{port}"
+        assert row["version"] == "7.0.14"
+
+
+def test_missing_task_still_loads_collect_model_while_formatting(monkeypatch):
+    formatted, gets, _cannula = _format_mongodb_rows(monkeypatch, 10, task=None)
+    _assert_mongodb_rows(formatted, 10)
+    assert gets > 0
+
+
+def test_explicit_collect_inst_is_not_replaced_by_held_task(monkeypatch):
+    explicit = SimpleNamespace(id=99, model_id="mongodb")
+    task = SimpleNamespace(id=6627, model_id="mysql")
+    plugin_kwargs = {"collect_inst": explicit}
+    formatted, gets, cannula = _format_mongodb_rows(
+        monkeypatch,
+        10,
+        task=task,
+        plugin_kwargs=plugin_kwargs,
+    )
+    assert cannula.collect_plugin_instance.get_collect_inst() is explicit
+    _assert_mongodb_rows(formatted, 10)
+    assert gets == 0
+    assert plugin_kwargs["collect_inst"] is explicit
+
+
+def test_held_task_formats_mongodb_rows_without_reloading_task(monkeypatch):
+    task = SimpleNamespace(id=6627, model_id="mongodb")
+    observed = {}
+    for count in (10, 100):
+        formatted, gets, _cannula = _format_mongodb_rows(monkeypatch, count, task=task)
+        _assert_mongodb_rows(formatted, count)
+        observed[count] = gets
+    assert observed == {10: 0, 100: 0}

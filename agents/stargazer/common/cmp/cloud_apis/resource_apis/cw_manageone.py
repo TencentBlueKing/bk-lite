@@ -1,14 +1,16 @@
 # -*- coding: UTF-8 -*-
 import datetime
-import logging
 import os
 import time
 import typing
 
 import requests
-
 from common.cmp.cloud_apis.base import PrivateCloudManage
 from common.cmp.cloud_apis.cloud_object.base import VM, BusinessRegion, DataStore, HostMachine
+from common.platform_connection import platform_connection
+from core.logger import logger
+
+MANAGEONE_REQUEST_TIMEOUT = (10, 60)
 
 # from common.cmp.cloud_apis.constant import CloudResourceType, CloudType, SnapshotStatus, VMStatusType, VolumeStatus,
 # VPCStatus
@@ -24,8 +26,6 @@ from common.cmp.cloud_apis.cloud_object.base import VM, BusinessRegion, DataStor
 # from common.cmp.models import AccountConfig
 # from common.cmp.cloud_apis.constant import CloudResourceType, CloudType
 # from common.cmp.cloud_apis.resource_apis.utils import fail
-
-logger = logging.getLogger("root")
 
 
 def character_conversion_timestamp(time_str):
@@ -61,22 +61,25 @@ def split_list(_list, count=100):
 
 
 def handle_request(method, url, **kwargs):
+    kwargs["timeout"] = MANAGEONE_REQUEST_TIMEOUT
     try:
         resp = requests.request(method, url, **kwargs)
     except Exception:
-        logger.exception(f"请求失败,url:{url},method:{method},kwargs:{kwargs}")
+        logger.exception("请求失败,url:%s,method:%s", url, method)
         return {"result": False, "message": f"请求失败,url:{url},method:{method},kwargs:{kwargs}", "data": {}}
     if resp.status_code > 300:
-        logger.exception(
-            f"请求失败,url:{url},method:{method},kwargs:{kwargs},status_code:{resp.status_code}"
-            f"message:{resp.content.decode('utf-8')}"
+        logger.error(
+            "请求失败,url:%s,method:%s,status_code:%s",
+            url,
+            method,
+            resp.status_code,
         )
         return {
             "result": False,
             "message": f"请求错误,status_code:{resp.status_code},message:{resp.content.decode('utf-8')}",
             "data": {},
         }
-    logger.debug(f"请求成功,url:{url},method:{method},kwargs:{kwargs}")
+    logger.debug("请求成功,url:%s,method:%s", url, method)
     return {"result": True, "data": resp.json()}
 
 
@@ -91,8 +94,9 @@ class CwManageOne(object):
         self.kwargs = kwargs
         for k, v in kwargs.items():
             setattr(self, k, v)
-        self.host = f"oc.{self.region}.{host}"  # 运维面前缀
-        self.basic_url = f"{self.scheme}://{self.host}"
+        # 既支持完整运维面地址，也保留根域名 + 区域的旧配置。
+        self.host = host if "://" in host or host.startswith("oc.") else f"oc.{self.region}.{host}"
+        self.basic_url, self.verify_tls = platform_connection({"host": self.host, "scheme": scheme, **kwargs})
         self._handle_request = handle_request
         if self.api_version in ["8.2.0"]:
             self.cw_headers = {
@@ -112,11 +116,16 @@ class CwManageOne(object):
         data = {"grantType": "password", "userName": self.account, "value": self.password}
 
         url = get_resource_uri("oc_get_token", self.basic_url)
-        resp = self._handle_request("PUT", url, headers=self.cw_headers, json=data, verify=False)
+        resp = self._handle_request("PUT", url, headers=self.cw_headers, json=data, verify=self.verify_tls)
         if not resp["result"]:
-            return ""
+            raise RuntimeError("ManageOne authentication failed")
         auth_token = resp["data"].get("accessSession", "")
-        logger.debug(f"获取运维面token成功,auth_token:{auth_token}")
+        if not auth_token:
+            raise RuntimeError("ManageOne authentication token missing")
+        logger.debug(
+            "获取运维面token成功,token_present:%s",
+            bool(auth_token),
+        )
         return auth_token
 
     def __call__(self, *args, **kwargs):
@@ -133,6 +142,7 @@ class CwManageOne(object):
             "host": self.host,
             "account": self.account,
             "basic_url": self.basic_url,
+            "verify_tls": self.verify_tls,
         }
         return ManageOne(auth_token=self.auth_token, name=item, **params)
 
@@ -258,6 +268,7 @@ class ManageOne(PrivateCloudManage):
         self.name = name
         self.cw_headers = kwargs.get("cw_headers", "")
         self.basic_url = kwargs.get("basic_url", "")
+        self.verify_tls = kwargs.get("verify_tls", True)
         self._handle_request = handle_request
 
     def __call__(self, *args, **kwargs):
@@ -416,7 +427,7 @@ class ManageOne(PrivateCloudManage):
                 }
             )
         url = get_resource_uri("get_analysis", self.basic_url, stat_type=stat_type)
-        resp = self._handle_request("POST", url, headers=self.cw_headers, params=params, json=data, verify=False)
+        resp = self._handle_request("POST", url, headers=self.cw_headers, params=params, json=data, verify=self.verify_tls)
         if not resp["result"]:
             return {"result": False, "message": resp["message"]}
         stat_data: list = resp["data"]["datas"]
@@ -424,10 +435,8 @@ class ManageOne(PrivateCloudManage):
 
     def list_resource(self, classname, append_metric=False, format=True):
         params = {"pageSize": 1, "pageNo": 1}
-        url = get_resource_uri(
-            "list_resource", self.basic_url, res_type=self.get_res_type(classname), class_name=classname
-        )
-        resp = self._handle_request("GET", url, headers=self.cw_headers, params=params, verify=False)
+        url = get_resource_uri("list_resource", self.basic_url, res_type=self.get_res_type(classname), class_name=classname)
+        resp = self._handle_request("GET", url, headers=self.cw_headers, params=params, verify=self.verify_tls)
         if not resp["result"]:
             return {"result": False, "message": resp["message"]}
 
@@ -448,7 +457,7 @@ class ManageOne(PrivateCloudManage):
                     metric_data.setdefault(i, {}).update(v)
         for i in range(count):
             params = {"pageSize": 1000, "pageNo": i + 1}
-            resp = self._handle_request("GET", url, headers=self.cw_headers, params=params, verify=False)
+            resp = self._handle_request("GET", url, headers=self.cw_headers, params=params, verify=self.verify_tls)
             if not resp["result"]:
                 all_result = False
                 all_message = resp["message"]
@@ -531,18 +540,14 @@ class ManageOne(PrivateCloudManage):
             i.update(floating_ip_id=ip_id_map.get(i["floating_ip"], None))
             i.update(elb_id=pool_member_vm_map.get(i["resource_id"], None))
 
-        print(
-            {
-                "result": "True",
-                "data": {
-                    "mo_cloud": mo_cloud["data"],
-                    "mo_host": mo_host["data"],
-                    "mo_ds": mo_ds["data"],
-                    "mo_server": mo_server["data"],
-                    "mo_ip": mo_ip["data"],
-                    "mo_elb": mo_elb["data"],
-                },
-            }
+        logger.debug(
+            "event=manageone_inventory_collected clouds=%s hosts=%s datastores=%s servers=%s floating_ips=%s elbs=%s",
+            len(mo_cloud["data"]),
+            len(mo_host["data"]),
+            len(mo_ds["data"]),
+            len(mo_server["data"]),
+            len(mo_ip["data"]),
+            len(mo_elb["data"]),
         )
         return {
             "result": "True",
@@ -601,7 +606,7 @@ class ManageOne(PrivateCloudManage):
                     }
 
                     url = get_resource_uri("get_monitor", self.basic_url)
-                    resp = self._handle_request("POST", url, headers=self.cw_headers, json=data, verify=False)
+                    resp = self._handle_request("POST", url, headers=self.cw_headers, json=data, verify=self.verify_tls)
                     if not resp["result"]:
                         continue
 
@@ -621,9 +626,7 @@ class ManageOne(PrivateCloudManage):
                             if value is None:
                                 continue
                             value = round(float(value), 2)
-                            res.setdefault(obj, {}).setdefault(indicator_id_name_map.get(indicator_id, ""), []).append(
-                                (int(timestamp), value)
-                            )
+                            res.setdefault(obj, {}).setdefault(indicator_id_name_map.get(indicator_id, ""), []).append((int(timestamp), value))
             ex_metrics = self.EX_METRICS.get(classname, [])
             resource_params = {"format": False}
             if classname == self.SYS_BusinessRegion:
@@ -640,9 +643,7 @@ class ManageOne(PrivateCloudManage):
                         value = self.get_ex_metrics(classname, metric, resource)
                         res.setdefault(resource_id, {}).setdefault(metric, []).append((int(timestamp), value))
                     except Exception:
-                        logger.exception(
-                            f"get_ex_metrics error classname:{classname},metric:{metric},resource:{resource}"
-                        )
+                        logger.exception(f"get_ex_metrics error classname:{classname},metric:{metric},resource:{resource}")
                         continue
             return {"result": True, "data": res}
         except Exception:

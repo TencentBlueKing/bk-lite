@@ -13,6 +13,11 @@ export interface ViewPluginOption {
   value: string;
 }
 
+export interface ViewColumnPreference {
+  field_keys: string[];
+  fixed_field_keys?: string[];
+}
+
 export interface ViewModalProps {
   monitorObject: React.Key;
   monitorName: string;
@@ -20,6 +25,11 @@ export interface ViewModalProps {
   form?: ChartProps;
   metrics?: MetricItem[];
   objects?: ObjectItem[];
+  preferredMetricKey?: string;
+  preferredProcessName?: string;
+  readOnly?: boolean;
+  // 嵌入宿主时按容器实测高度铺满，替代主场的 100vh 偏移量。
+  fillContainer?: boolean;
 }
 
 export interface ViewListProps {
@@ -50,8 +60,15 @@ export interface ViewDetailProps {
   monitorObjectId: React.Key;
   instanceId: string;
   monitorObjectName: string;
+  /** 对象展示名（如「云数据库 Redis」）；缺省时回退 monitorObjectName。 */
+  monitorObjectDisplayName?: string;
   idValues: string[];
   instanceName: string;
+  /**
+   * 查询标签键覆盖。例如主机全量指标下钻进程时，只用 instance_id
+   * 过滤，避免把 process_name 拼进 __$labels__。
+   */
+  queryInstanceIdKeys?: string[];
   externalTimeValues?: TimeValuesProps;
   externalTimeDefaultValue?: TimeSelectorDefaultValue;
   externalFrequence?: number;
@@ -59,6 +76,8 @@ export interface ViewDetailProps {
   collectionInterval?: number;
   hideTimeSelector?: boolean;
   onExternalXRangeChange?: (range: [Dayjs, Dayjs]) => void;
+  /** 与 Flow 专业盘 routeKey 对齐，进入全量指标时预选对应插件页签。 */
+  preferredCollectType?: 'snmp' | 'netflow' | 'sflow' | null;
 }
 
 export interface ViewInstanceSearchProps {
@@ -66,6 +85,8 @@ export interface ViewInstanceSearchProps {
   instance_id: string;
   metric_id: React.Key;
   auto_convert: boolean;
+  limit?: number;
+  mode?: 'top' | 'bottom' | 'limited' | string;
 }
 
 export interface TooltipMetricDataItem {

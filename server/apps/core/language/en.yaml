@@ -13,6 +13,7 @@ error:
   insufficient_permissions: Insufficient permissions
   token_validation_failed: Token validation failed
   please_provide_token: Please provide Token
+  password_changed_relogin: Your password was changed. Please sign in again with the new password.
   auth_failed: Authentication failed
   user_does_not_exist: User Does Not Exist
   not_authorized: Not Authorized
@@ -22,6 +23,28 @@ error:
   user_id_empty: user_id cannot be empty
   username_empty: Username cannot be empty
   otp_empty: Username or OTP code cannot be empty
+  api_token_update_not_supported: API tokens cannot be fully replaced
+  invalid_current_team: Invalid current_team cookie
+  no_permission_access_team: No permission to access this team
+  code_empty: code is required
+
+# Built-in application display names
+app_name:
+  monitor: Monitor Center
+  log: Log Center
+  cmdb: CMDB
+  alarm: Alert Center
+  job: Job Management
+  ops-analysis: Ops Analysis
+  ops-console: Console
+  system-manager: System Management
+  node: Node Management
+  opspilot: OpsPilot
+  mlops: MLOps
+  patch: Patch Management
+  apm: APM
+  playground: Playground
+  workflow: Workflow
 
 # App descriptions (for built-in apps)
 app:
@@ -37,6 +60,8 @@ app:
   node: Used to centrally manage nodes under various cloud regions and install various probes on each node to collect monitoring data, configuration information, logs and other information
   ops-console: Unified operations console for managing and monitoring all operational activities
   job: Quickly create and execute jobs, unified management of script execution, file distribution and scheduled tasks
+  patch: Centrally manage system patches with scanning, installation, and patch library maintenance to continuously reduce security risks.
+  workflow: Design visual workflows, automate execution, manage human approvals, and track cross-system operations in one place.
 
 # Tag translations (for built-in app tags)
 tag:
@@ -88,3 +113,12 @@ tag:
   script_management: Script Management
   file_distribution: File Distribution
   scheduled_task: Scheduled Task
+  # patch
+  patch_scan: Patch Scanning
+  patch_install: Patch Installation
+  patch_library: Patch Library
+  # workflow
+  workflow_design: Workflow Design
+  workflow_execution: Workflow Execution
+  automation: Automation
+  approval: Human Approval

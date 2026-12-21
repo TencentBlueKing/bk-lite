@@ -1,16 +1,11 @@
-"""Contract tests for the 6WIND VSR router SNMP plugin.
-
-6WIND VSR routers currently have a verified baseline profile: standard MIB-II
-uptime plus IF-MIB interface metrics, including 64-bit ifHC counters. No stable
-vendor-specific scalar device-health gauges are confirmed, so metrics.json is a
-zero-delta child. CPU, memory, temperature, fan and power are N/A and must not
-be modelled here.
-"""
+"""6WIND VSR SNMP 插件清单及公共 IF-MIB 模板契约。"""
 import json
 from pathlib import Path
 
 import pytest
-import yaml
+
+from apps.core.utils.loader import LanguageLoader
+from apps.monitor.utils.snmp_interface_template import get_common_ifmib_table_block
 
 SERVER_ROOT = Path(__file__).resolve().parents[3]
 PLUGINS = SERVER_ROOT / "apps" / "monitor" / "support-files" / "plugins" / "Telegraf"
@@ -26,15 +21,6 @@ PLUGIN_NAME = "Router 6WIND VSR SNMP"
 OBJECT_NAME = "Router"
 PRIVATE_PEN_ROOT = "1.3.6.1.4.1.7336"
 
-HEALTH_METRICS = (
-    "device_cpu_usage",
-    "device_memory_used",
-    "device_memory_free",
-    "device_memory_usage",
-    "device_temperature_celsius",
-    "device_fan_state",
-    "device_psu_state",
-)
 BASE_METRICS = {
     "snmp_uptime",
     "interface_ifAdminStatus",
@@ -81,10 +67,7 @@ def toml_text():
 
 @pytest.fixture(scope="module")
 def languages():
-    return {
-        lang: yaml.safe_load((LANGUAGE_DIR / f"{lang}.yaml").read_text(encoding="utf-8"))
-        for lang in ("zh-Hans", "en")
-    }
+    return {lang: LanguageLoader("monitor", lang).translations for lang in ("zh-Hans", "en")}
 
 
 @pytest.mark.unit
@@ -125,22 +108,28 @@ def test_ui_is_pure_snmp_form(ui):
 
 
 @pytest.mark.unit
-def test_metrics_json_is_zero_delta_child(metrics):
-    assert metrics["metrics"] == []
-    assert metrics["supplementary_indicators"] == []
+def test_metrics_json_embeds_deployed_snmp_floor(metrics):
+    names = {metric["name"] for metric in metrics["metrics"]}
+    expected = {"snmp_uptime", "interface_ifHCInOctets", "interface_ifHCOutOctets"}
+    assert expected <= names
+    assert set(metrics.get("supplementary_indicators", [])) == {
+        "snmp_uptime",
+        "device_cpu_usage",
+        "device_memory_usage",
+    }
 
 
 @pytest.mark.unit
-def test_metrics_json_does_not_redeclare_snmp_floor(metrics):
-    names = {m["name"] for m in metrics["metrics"]}
-    leaked = sorted(names & BASE_METRICS)
-    assert leaked == [], f"SNMP floor metrics must stay in generic snmp/router only: {leaked}"
+def test_metrics_json_keeps_snmp_floor_in_brand_template(metrics):
+    names = {metric["name"] for metric in metrics["metrics"]}
+    expected = {"snmp_uptime", "interface_ifHCInOctets", "interface_ifHCOutOctets"}
+    assert expected <= names
 
 
 @pytest.mark.unit
-def test_no_private_health_metrics_modelled(metrics):
+def test_no_unverified_health_metrics_modelled(metrics):
     names = {m["name"] for m in metrics["metrics"]}
-    present = [h for h in HEALTH_METRICS if h in names]
+    present = [h for h in ("device_temperature_celsius", "device_fan_state", "device_psu_state") if h in names]
     assert present == [], f"6WIND baseline plugin must not model private health metrics: {present}"
 
 
@@ -156,15 +145,17 @@ def test_no_private_pen_oid_used(toml_text):
 
 @pytest.mark.unit
 def test_toml_collects_64bit_ifhc_counters(toml_text):
-    assert "1.3.6.1.2.1.31.1.1.1.6" in toml_text
-    assert "1.3.6.1.2.1.31.1.1.1.10" in toml_text
-    assert "ifHCInOctets" in toml_text and "ifHCOutOctets" in toml_text
+    assert "@bk_include_ifmib_table" in toml_text
+    common_table = get_common_ifmib_table_block()
+    assert "1.3.6.1.2.1.31.1.1.1.6" in common_table
+    assert "1.3.6.1.2.1.31.1.1.1.10" in common_table
+    assert "ifHCInOctets" in common_table and "ifHCOutOctets" in common_table
 
 
 @pytest.mark.unit
 def test_toml_collects_iftable_and_uptime(toml_text):
     assert "1.3.6.1.2.1.1.3.0" in toml_text
-    assert "1.3.6.1.2.1.2.2" in toml_text
+    assert "1.3.6.1.2.1.2.2" in get_common_ifmib_table_block()
 
 
 @pytest.mark.unit
@@ -202,10 +193,7 @@ def test_en_desc_has_no_halfwidth_colon_space(languages):
 
 @pytest.mark.unit
 def test_frontend_collecttype_wired_to_router_object():
-    router_tsx = (
-        WEB_ROOT / "src" / "app" / "monitor" / "hooks" / "integration"
-        / "objects" / "networkDevice" / "router.tsx"
-    )
+    router_tsx = WEB_ROOT / "src" / "app" / "monitor" / "hooks" / "integration" / "objects" / "networkDevice" / "router.tsx"
     text = router_tsx.read_text(encoding="utf-8")
     assert f"'{PLUGIN_NAME}': '{COLLECT_TYPE}'" in text
 
@@ -218,10 +206,7 @@ def test_brand_match_present_in_common():
 
 @pytest.mark.unit
 def test_shared_dashboard_no_brand_special_case():
-    config_ts = (
-        WEB_ROOT / "src" / "app" / "monitor" / "dashboards"
-        / "objects" / "router" / "config.ts"
-    )
+    config_ts = WEB_ROOT / "src" / "app" / "monitor" / "dashboards" / "objects" / "router" / "config.ts"
     assert BRAND not in config_ts.read_text(encoding="utf-8").lower()
 
 

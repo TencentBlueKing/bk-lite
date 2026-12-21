@@ -28,7 +28,7 @@ export interface IntegrationLogInstance {
   key?: string;
   node_ids?: string | string[] | null;
   instance_name?: string | null;
-  group_ids?: string[];
+  group_ids?: Array<string | number>;
   url?: string | null;
   urls?: string | string[] | null;
   ip?: string | null;
@@ -64,8 +64,24 @@ export interface GroupInfo {
 }
 
 export interface GroupRule {
-  mode: string;
-  conditions: FilterItem[];
+  mode?: string | null;
+  conditions?: FilterItem[];
+}
+
+export interface PolicyCompare {
+  kind?: string;
+  to?: string;
+  offset?: number;
+}
+
+export interface PolicyConditionParams {
+  quantile?: number;
+  filter?: string;
+}
+
+export interface PolicyThreshold {
+  level: string;
+  value: string;
 }
 
 export interface FilterItem {
@@ -73,4 +89,8 @@ export interface FilterItem {
   field: string | null;
   op: string | null;
   value: string;
+  compare?: PolicyCompare;
+  params?: PolicyConditionParams;
+  thresholds?: PolicyThreshold[];
+  role?: 'regular' | 'guard';
 }

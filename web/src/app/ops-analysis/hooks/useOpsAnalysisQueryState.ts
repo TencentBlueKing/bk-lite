@@ -3,7 +3,10 @@ import type {
   FilterValue,
   UnifiedFilterDefinition,
 } from '@/app/ops-analysis/types/dashBoard';
-import { syncFilterValuesWithDefinitions } from '@/app/ops-analysis/utils/unifiedFilterState';
+import {
+  buildFilterConfigConfirmSnapshot,
+  syncAndFillOrganizationFilterValues,
+} from '@/app/ops-analysis/utils/unifiedFilterState';
 
 interface QuerySnapshot {
   definitions: UnifiedFilterDefinition[];
@@ -11,6 +14,7 @@ interface QuerySnapshot {
   appliedFilterValues: Record<string, FilterValue>;
   namespaceDraftId?: number;
   appliedNamespaceId?: number;
+  organizationId?: string | number | null;
 }
 
 export const useOpsAnalysisQueryState = () => {
@@ -31,16 +35,21 @@ export const useOpsAnalysisQueryState = () => {
   >();
   const [filterSearchVersion, setFilterSearchVersion] = useState(0);
   const [namespaceSearchVersion, setNamespaceSearchVersion] = useState(0);
+  const [organizationId, setOrganizationId] = useState<
+    string | number | null | undefined
+  >();
 
   const resetQueryState = useCallback((snapshot?: Partial<QuerySnapshot>) => {
     const nextDefinitions = snapshot?.definitions ?? [];
-    const nextValues = syncFilterValuesWithDefinitions(
+    const nextValues = syncAndFillOrganizationFilterValues(
       nextDefinitions,
       snapshot?.filterValues ?? {},
+      snapshot?.organizationId,
     );
-    const nextAppliedValues = syncFilterValuesWithDefinitions(
+    const nextAppliedValues = syncAndFillOrganizationFilterValues(
       nextDefinitions,
       snapshot?.appliedFilterValues ?? nextValues,
+      snapshot?.organizationId,
     );
 
     setDefinitionsState(nextDefinitions);
@@ -48,22 +57,27 @@ export const useOpsAnalysisQueryState = () => {
     setAppliedFilterValuesState(nextAppliedValues);
     setNamespaceDraftId(snapshot?.namespaceDraftId);
     setAppliedNamespaceId(snapshot?.appliedNamespaceId);
+    setOrganizationId(snapshot?.organizationId);
     setFilterSearchVersion(0);
     setNamespaceSearchVersion(0);
   }, []);
 
-  const setDefinitions = useCallback(
+  const applyFilterConfigConfirm = useCallback(
     (nextDefinitions: UnifiedFilterDefinition[]) => {
-      setDefinitionsState(nextDefinitions);
-      setFilterValuesState((current) =>
-        syncFilterValuesWithDefinitions(nextDefinitions, current),
+      const snapshot = buildFilterConfigConfirmSnapshot(
+        nextDefinitions,
+        filterValues,
+        appliedFilterValues,
+        definitions,
       );
-      setAppliedFilterValuesState((current) =>
-        syncFilterValuesWithDefinitions(nextDefinitions, current),
-      );
+      setDefinitionsState(snapshot.definitions);
+      setFilterValuesState(snapshot.filterValues);
+      setAppliedFilterValuesState(snapshot.appliedFilterValues);
     },
-    [],
+    [appliedFilterValues, definitions, filterValues],
   );
+
+  const setDefinitions = applyFilterConfigConfirm;
 
   const setFilterValues = useCallback(
     (values: Record<string, FilterValue>) => {
@@ -81,12 +95,16 @@ export const useOpsAnalysisQueryState = () => {
 
   const applyFilters = useCallback(
     (values: Record<string, FilterValue>) => {
-      const nextValues = syncFilterValuesWithDefinitions(definitions, values);
+      const nextValues = syncAndFillOrganizationFilterValues(
+        definitions,
+        values,
+        organizationId,
+      );
       setFilterValuesState(nextValues);
       setAppliedFilterValuesState(nextValues);
       setFilterSearchVersion((current) => current + 1);
     },
-    [definitions],
+    [definitions, organizationId],
   );
 
   const applyNamespace = useCallback((namespaceId: number | undefined) => {
@@ -95,17 +113,39 @@ export const useOpsAnalysisQueryState = () => {
     setNamespaceSearchVersion((current) => current + 1);
   }, []);
 
+  const applyOrganizationChange = useCallback((
+    nextOrganizationId: string | number | null | undefined,
+    nextValues: Record<string, FilterValue>,
+    nextAppliedValues: Record<string, FilterValue>,
+    requery: boolean,
+  ) => {
+    setOrganizationId(nextOrganizationId);
+    if (!requery) {
+      return;
+    }
+    setFilterValuesState({ ...nextValues });
+    setAppliedFilterValuesState({ ...nextAppliedValues });
+    setFilterSearchVersion((current) => current + 1);
+  }, []);
+
   const applyQuery = useCallback(
     (values: Record<string, FilterValue>, namespaceId: number | undefined) => {
-      const nextValues = syncFilterValuesWithDefinitions(definitions, values);
+      const nextValues = syncAndFillOrganizationFilterValues(
+        definitions,
+        values,
+        organizationId,
+      );
+      const namespaceChanged = appliedNamespaceId !== namespaceId;
       setFilterValuesState(nextValues);
       setAppliedFilterValuesState(nextValues);
       setNamespaceDraftId(namespaceId);
       setAppliedNamespaceId(namespaceId);
       setFilterSearchVersion((current) => current + 1);
-      setNamespaceSearchVersion((current) => current + 1);
+      if (namespaceChanged) {
+        setNamespaceSearchVersion((current) => current + 1);
+      }
     },
-    [definitions],
+    [appliedNamespaceId, definitions, organizationId],
   );
 
   return {
@@ -117,11 +157,13 @@ export const useOpsAnalysisQueryState = () => {
     filterSearchVersion,
     namespaceSearchVersion,
     setDefinitions,
+    applyFilterConfigConfirm,
     setFilterValues,
     setAppliedFilterValues,
     setNamespaceDraftId,
     setAppliedNamespaceId,
     resetQueryState,
+    applyOrganizationChange,
     applyFilters,
     applyNamespace,
     applyQuery,

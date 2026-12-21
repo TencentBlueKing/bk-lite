@@ -1,6 +1,7 @@
 'use client';
 import React, { useEffect, useState, useRef } from 'react';
-import { Input, Button, message, Switch, Popconfirm, Modal } from 'antd';
+import { Button, message, Switch, Popconfirm, Modal } from 'antd';
+import SearchActionBar from '@/components/search-action-bar';
 import useApiClient from '@/utils/request';
 import useLogEventApi from '@/app/log/api/event';
 import { useAlgorithmList } from '@/app/log/hooks/event';
@@ -10,23 +11,25 @@ import {
   ColumnItem,
   Pagination,
   TableDataItem,
-  ListItem
+  ListItem,
+  UserItem
 } from '@/app/log/types';
 import CustomTable from '@/components/custom-table';
-import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
-import { getRandomColor } from '@/app/log/utils/common';
+import UserAvatar from '@/components/user-avatar';
 import { useLocalizedTime } from '@/hooks/useLocalizedTime';
 import {
   BarChartOutlined,
   FileSearchOutlined,
   PlusOutlined
 } from '@ant-design/icons';
-import { useRouter } from 'next/navigation';
+import { useScreenAwareRouter } from '@/console-layout';
 import Permission from '@/components/permission';
 import {
   buildStrategyDetailUrl,
   LogPolicyType
 } from './policyRouteUtils';
+import { useCommon } from '@/app/log/context/common';
+import { userAvatarIdentity } from '@/utils/userDisplay';
 
 const Strategy: React.FC = () => {
   const { t } = useTranslation();
@@ -34,7 +37,9 @@ const Strategy: React.FC = () => {
   const { getPolicy, patchPolicy, deletePolicy } = useLogEventApi();
   const ALGORITHM_LIST = useAlgorithmList();
   const { convertToLocalizedTime } = useLocalizedTime();
-  const router = useRouter();
+  const commonContext = useCommon();
+  const userList: UserItem[] = commonContext?.userList || [];
+  const router = useScreenAwareRouter();
   const tableAbortControllerRef = useRef<AbortController | null>(null);
   const tableRequestIdRef = useRef<number>(0);
   const [pagination, setPagination] = useState<Pagination>({
@@ -71,26 +76,12 @@ const Strategy: React.FC = () => {
       title: t('common.creator'),
       dataIndex: 'created_by',
       key: 'created_by',
-      render: (_, { created_by }) => {
-        return created_by ? (
-          <div className="column-user" title={created_by}>
-            <span
-              className="user-avatar"
-              style={{ background: getRandomColor() }}
-            >
-              {created_by.slice(0, 1).toLocaleUpperCase()}
-            </span>
-            <span className="user-name">
-              <EllipsisWithTooltip
-                className="w-full overflow-hidden text-ellipsis whitespace-nowrap"
-                text={created_by}
-              />
-            </span>
-          </div>
+      render: (_, { created_by }) =>
+        created_by ? (
+          <UserAvatar {...userAvatarIdentity(created_by, userList)} />
         ) : (
           <>--</>
-        );
-      }
+        )
     },
     {
       title: t('common.createTime'),
@@ -276,29 +267,30 @@ const Strategy: React.FC = () => {
   return (
     <div className={assetStyle.assetNoTree}>
       <div className={assetStyle.table}>
-        <div className={assetStyle.search}>
-          <div>
-            <Input
-              className="w-[320px]"
-              placeholder={t('common.searchPlaceHolder')}
-              allowClear
-              onPressEnter={enterText}
-              onClear={clearText}
-              onChange={(e) => setSearchText(e.target.value)}
-            ></Input>
-          </div>
-          <Permission requiredPermissions={['Add']}>
-            <Button
-              type="primary"
-              icon={<PlusOutlined />}
-              onClick={openPolicyTypeModal}
-            >
-              {t('common.add')}
-            </Button>
-          </Permission>
-        </div>
+        <SearchActionBar
+          searchProps={{
+            allowClear: true,
+            placeholder: t('common.searchPlaceHolder'),
+            value: searchText,
+            onChange: (e) => setSearchText(e.target.value),
+            onPressEnter: enterText,
+            onSearch: enterText,
+            onClear: clearText,
+          }}
+          actions={(
+            <Permission requiredPermissions={['Add']}>
+              <Button
+                type="primary"
+                icon={<PlusOutlined />}
+                onClick={openPolicyTypeModal}
+              >
+                {t('common.new')}
+              </Button>
+            </Permission>
+          )}
+        />
         <CustomTable
-          scroll={{ y: 'calc(100vh - 336px)', x: 'calc(100vw - 500px)' }}
+          scroll={{ y: 'calc(100vh - 317px)', x: 'max-content' }}
           columns={columns}
           dataSource={tableData}
           pagination={pagination}

@@ -1,13 +1,60 @@
-import dayjs from 'dayjs';
 import type {
   FilterValue,
+  TimeRangeValue,
   FilterBindings,
   UnifiedFilterDefinition,
 } from '@/app/ops-analysis/types/dashBoard';
-import type { ParamItem } from '@/app/ops-analysis/types/dataSource';
+import type { InputOption, ParamItem } from '@/app/ops-analysis/types/dataSource';
+import { isTransportCanceled } from '@/utils/requestCancellation';
+import { isPromqlRowList, promqlRequestValue } from '@/app/ops-analysis/utils/promqlRows';
+import { supportsComponentSwitch } from '@/app/ops-analysis/utils/componentParamSwitch';
 import { formatOpsRequestTime } from '@/app/ops-analysis/utils/dateTime';
+import { buildTableQueryParams } from '@/app/ops-analysis/utils/tablePagination';
+import {
+  ensurePrometheusQueryRequired,
+  isBindableDataSourceParamType,
+  type BindableDataSourceParamType,
+} from '@/app/ops-analysis/utils/dataSourceParamContract';
+import {
+  coerceRequestValueForMultiple,
+  isMultipleSelectInputConfig,
+  migrateFilterBindings,
+  migrateParamItemsFromStringList,
+} from '@/app/ops-analysis/utils/stringParamMultipleMigrate';
+import {
+  DateRangeResolutionContext,
+  getDateRangeTimezone,
+  resolveDateRange,
+} from '@/app/ops-analysis/utils/dateRange';
+import {
+  isOrganizationControl,
+  ORGANIZATION_PARAM_RUNTIME_KEY,
+} from '@/app/ops-analysis/utils/paramInputConfigUtils';
+import {
+  rewriteBareQueryRefsToDefinitionIds,
+  rewriteDefinitionQueryRefs,
+} from '@/app/ops-analysis/utils/optionsQueryParamRefs';
+import {
+  assignFilterDefinitionIds,
+  filterMergeKey,
+  groupFilterParams,
+  findReusableFilterDefinition,
+  matchFilterDefinitionForParam,
+  type FilterParamScanInput,
+} from '@/app/ops-analysis/utils/scanUnifiedFilterParams';
+import {
+  collectVariableIds,
+  DataVariableBlocked,
+  isDataVariableRef,
+  resolveParamRecord,
+  type ColumnBlockReason,
+  type ColumnResult,
+  type DataVariable,
+} from '@/app/ops-analysis/utils/dataVariable';
 
-export type BindableParamType = 'string' | 'timeRange';
+import { linkedFilter, missingRequiredParams } from './requiredParams';
+
+export type BindableParamType = BindableDataSourceParamType;
 export type UnifiedFilterInputMode = 'input' | 'select' | 'radio' | 'organization';
 
 const UNIFIED_FILTER_INPUT_MODES: UnifiedFilterInputMode[] = [
@@ -31,36 +78,99 @@ export const isOptionInputMode = (inputMode?: string): boolean =>
 export const sanitizeUnifiedFilterDefinition = <T extends UnifiedFilterDefinition>(
   definition: T,
 ): T => {
-  if (definition.type === 'timeRange') {
+  if (
+    definition.type === 'timeRange'
+    || definition.type === 'dateRange'
+    || definition.type === 'number'
+  ) {
     const next = { ...definition };
     delete next.inputMode;
     delete next.options;
+    delete next.inputConfig;
     return next;
+  }
+
+  if (isOrganizationControl(definition)) {
+    const next = { ...definition };
+    delete next.inputMode;
+    delete next.options;
+    return {
+      ...next,
+      inputConfig: { control: 'organization' },
+    };
   }
 
   const inputMode = normalizeUnifiedFilterInputMode(definition.inputMode);
   if (!isOptionInputMode(inputMode)) {
     const next = { ...definition };
     delete next.options;
-    return {
-      ...next,
-      inputMode,
-    };
+    return { ...next, inputMode };
   }
 
-  const options = Array.isArray(definition.options) ? definition.options : [];
-  const optionValues = options.map((item) => item.value);
-  const defaultValue = typeof definition.defaultValue === 'string' &&
-    optionValues.includes(definition.defaultValue)
-    ? definition.defaultValue
-    : null;
+  let staticOptions: InputOption[] | undefined;
+  if (
+    definition.inputConfig?.control === 'select' ||
+    definition.inputConfig?.control === 'radio'
+  ) {
+    if (definition.inputConfig.optionsSource.type === 'static') {
+      staticOptions = definition.inputConfig.optionsSource.staticItems;
+    }
+  } else if (Array.isArray(definition.options)) {
+    staticOptions = definition.options;
+  }
+
+  const multiple =
+    definition.type === 'string'
+    && isMultipleSelectInputConfig(definition.inputConfig);
+
+  const defaultValue = sanitizeFilterDefaultValue(
+    definition.defaultValue,
+    staticOptions,
+    multiple,
+  );
 
   return {
     ...definition,
     inputMode,
-    options,
+    options: Array.isArray(definition.options) ? definition.options : undefined,
     defaultValue,
   };
+};
+
+const isScalarFilterValue = (value: unknown): value is string | number =>
+  typeof value === 'string' || typeof value === 'number';
+
+const sanitizeFilterDefaultValue = (
+  defaultValue: FilterValue | undefined,
+  staticOptions?: InputOption[],
+  multiple = false,
+): FilterValue | undefined => {
+  if (multiple) {
+    const asList = Array.isArray(defaultValue)
+      ? defaultValue.filter(isScalarFilterValue)
+      : isScalarFilterValue(defaultValue)
+        ? [defaultValue]
+        : defaultValue == null
+          ? defaultValue
+          : null;
+    if (!Array.isArray(asList)) {
+      return asList;
+    }
+    if (!staticOptions) {
+      return asList;
+    }
+    const allowed = asList.filter((item) =>
+      staticOptions.some((option) => option.value === item),
+    );
+    return allowed.length === asList.length ? asList : allowed.length ? allowed : null;
+  }
+
+  if (!staticOptions) {
+    return defaultValue;
+  }
+  return staticOptions.some((item) => item.value === defaultValue)
+    ? defaultValue
+    : null;
 };
 
 export const getFilterDefinitionId = (
@@ -70,27 +180,220 @@ export const getFilterDefinitionId = (
 
 export const getBindableFilterParams = (
   params?: ParamItem[],
-): Array<ParamItem & { type: BindableParamType }> =>
-  (Array.isArray(params) ? params : []).filter(
+): Array<ParamItem & { type: BindableParamType }> => {
+  const { params: migratedParams } = migrateParamItemsFromStringList(params);
+  return migratedParams.filter(
     (param): param is ParamItem & { type: BindableParamType } =>
       param.filterType === 'filter' &&
-      (param.type === 'string' || param.type === 'timeRange'),
+      isBindableDataSourceParamType(param.type),
   );
+};
+
+/** 缺省绑定视为跟随；只有显式 false 表示该组件不跟随这个画布筛选。 */
+export const widgetFollowsCanvasFilter = (
+  filterBindings: FilterBindings | null | undefined,
+  filterId: string,
+): boolean => filterBindings?.[filterId] !== false;
+
+export type DiscoveredFilterParam = Omit<ParamItem, 'value'> & {
+  value: ParamItem['value'] | TimeRangeValue;
+  type: BindableParamType;
+  suggestedName?: string;
+  sourceHint?: string;
+  dataSourceIds?: number[];
+};
+
+const sourceParamKey = (dataSourceId: number, name: string, type: string) =>
+  `${dataSourceId}::${name}::${type}`;
+
+/**
+ * 筛选项芯片只在仍有组件跟随时出现。
+ * 同画布同名同类型并成一行。同一数据源仍用目录 params 锁定身份，避免快照漂移变成先到的那份配置。
+ * 已有定义的 inputConfig 在分配 id 时优先于这次扫描。
+ */
+export const discoverFollowedFilterParams = (
+  widgets: Array<{
+    params?: ParamItem[];
+    filterBindings?: FilterBindings | null;
+    confirmed?: boolean;
+    sourceLabel?: string;
+    dataSourceId?: number;
+    catalogParams?: ParamItem[];
+  }>,
+  previousDefinitions: Array<Pick<
+    UnifiedFilterDefinition,
+    'id' | 'key' | 'type' | 'inputConfig' | 'inputMode'
+  >> = [],
+): Map<string, DiscoveredFilterParam> => {
+  const canonical = new Map<string, ParamItem['inputConfig']>();
+  const catalogLocked = new Set<string>();
+  widgets.forEach((widget) => {
+    if (widget.dataSourceId == null || !Number.isFinite(widget.dataSourceId)) return;
+    const catalog = getBindableFilterParams(widget.catalogParams);
+    getBindableFilterParams(widget.params).forEach((param) => {
+      const key = sourceParamKey(widget.dataSourceId as number, param.name, param.type);
+      const fromCatalog = catalog.find((item) => item.name === param.name && item.type === param.type);
+      if (widget.catalogParams && fromCatalog) {
+        canonical.set(key, fromCatalog.inputConfig);
+        catalogLocked.add(key);
+        return;
+      }
+      if (!catalogLocked.has(key) && !canonical.has(key)) {
+        canonical.set(key, param.inputConfig);
+      }
+    });
+  });
+
+  const occurrences: Array<{
+    param: ParamItem & { type: BindableParamType };
+    identityConfig?: ParamItem['inputConfig'];
+    filterBindings?: FilterBindings | null;
+    confirmed?: boolean;
+    sourceLabel?: string;
+    dataSourceId?: number;
+  }> = [];
+  widgets.forEach((widget) => {
+    const hasSource = widget.dataSourceId != null && Number.isFinite(widget.dataSourceId);
+    getBindableFilterParams(widget.params).forEach((param) => {
+      const key = hasSource
+        ? sourceParamKey(widget.dataSourceId as number, param.name, param.type)
+        : undefined;
+      occurrences.push({
+        param,
+        identityConfig: key && canonical.has(key) ? canonical.get(key) : param.inputConfig,
+        filterBindings: widget.filterBindings,
+        confirmed: widget.confirmed,
+        sourceLabel: widget.sourceLabel,
+        dataSourceId: hasSource ? widget.dataSourceId : undefined,
+      });
+    });
+  });
+  const sourcesByMergeKey = new Map<string, number[]>();
+  const inputs: FilterParamScanInput[] = occurrences.map((item) => {
+    const mergeKey = filterMergeKey({
+      name: item.param.name,
+      type: item.param.type,
+      inputConfig: item.identityConfig,
+      inputMode: item.param.inputMode,
+    });
+    if (item.dataSourceId != null) {
+      const list = sourcesByMergeKey.get(mergeKey) ?? [];
+      if (!list.includes(item.dataSourceId)) list.push(item.dataSourceId);
+      sourcesByMergeKey.set(mergeKey, list);
+    }
+    return {
+      name: item.param.name,
+      type: item.param.type,
+      alias: item.param.alias_name || item.param.name,
+      defaultValue: (item.param.value as FilterValue) ?? null,
+      inputConfig: item.identityConfig,
+      inputMode: item.param.inputMode,
+      dataSourceLabel: item.sourceLabel,
+    };
+  });
+  const assigned = assignFilterDefinitionIds(groupFilterParams(inputs), previousDefinitions);
+  // 只在创建时选择初值来源。同一优先级保留布局中首个跟随者。
+  const followed = new Map<string, (typeof occurrences)[number]>();
+  const priority = (item: (typeof occurrences)[number], id: string) => {
+    if (item.confirmed) return 3;
+    if (item.param.filterInputCustomized) return 2;
+    return item.filterBindings?.[id] === true ? 1 : 0;
+  };
+  occurrences.forEach((item, index) => {
+    const key = filterMergeKey(inputs[index]);
+    const target = assigned.find((candidate) => candidate.mergeKey === key);
+    if (!target || !widgetFollowsCanvasFilter(item.filterBindings, target.id)) return;
+    const current = followed.get(target.id);
+    if (!current || priority(item, target.id) > priority(current, target.id)) {
+      followed.set(target.id, item);
+    }
+  });
+
+  const discovered = new Map<string, DiscoveredFilterParam>();
+  assigned.forEach((group) => {
+    const selected = followed.get(group.id);
+    if (!selected) return;
+    const { param: sample } = selected;
+    const existing = findReusableFilterDefinition(previousDefinitions, group);
+    discovered.set(group.id, {
+      ...sample,
+      value: sample.type === 'timeRange' && Array.isArray(sample.value) && sample.value.length === 2
+        ? {
+          start: formatOpsRequestTime(sample.value[0]),
+          end: formatOpsRequestTime(sample.value[1]),
+          selectValue: 0,
+        }
+        : sample.value,
+      inputConfig: existing
+        ? existing.inputConfig
+        : selected.confirmed || sample.filterInputCustomized ? sample.inputConfig : selected.identityConfig,
+      suggestedName: group.suggestedName,
+      sourceHint: group.sourceHint,
+      dataSourceIds: sourcesByMergeKey.get(group.mergeKey),
+    });
+  });
+  return discovered;
+};
+
+/** 布局同步产出的筛定义：摘要 id 先收成 name__type，再把能唯一对应的裸名写成 definition.id。 */
+export const bindDiscoveredQueryRefs = <T extends UnifiedFilterDefinition>(
+  definitions: T[],
+  discovered: Map<string, { dataSourceIds?: number[] }>,
+): T[] => {
+  const origins = new Map<string, number[]>();
+  discovered.forEach((param, id) => {
+    if (param.dataSourceIds?.length) origins.set(id, param.dataSourceIds);
+  });
+  const liveIds = new Set(definitions.map((definition) => definition.id));
+  return rewriteBareQueryRefsToDefinitionIds(
+    rewriteDefinitionQueryRefs(definitions, liveIds),
+    origins,
+  );
+};
+
+/**
+ * 发现先于同步时，无人跟随的筛选项会从定义里消失。
+ * 同步若据此剪掉显式 false，下一轮缺省又会被当成跟随，芯片会回来。
+ * 组件仍声明该参数时，把显式关闭的绑定补回去。
+ */
+export const preserveUnfollowedFilterBindings = (
+  existingBindings: FilterBindings | null | undefined,
+  params: ParamItem[] | undefined,
+  nextBindings: FilterBindings | undefined,
+): FilterBindings | undefined => {
+  const migratedExisting = existingBindings
+    ? migrateFilterBindings(existingBindings)
+    : undefined;
+  const prefixes = getBindableFilterParams(params).map((param) =>
+    `${param.name}__${param.type}`,
+  );
+  const preserved: FilterBindings = { ...(nextBindings || {}) };
+  Object.entries(migratedExisting || {}).forEach(([filterId, enabled]) => {
+    const matchesParam = prefixes.some((prefix) =>
+      filterId === prefix || filterId.startsWith(`${prefix}__`));
+    if (enabled === false && matchesParam && !(filterId in preserved)) {
+      preserved[filterId] = false;
+    }
+  });
+  return Object.keys(preserved).length ? preserved : undefined;
+};
 
 export const buildDefaultFilterBindings = (
   params: ParamItem[] | undefined,
   definitions: UnifiedFilterDefinition[],
   existingBindings?: FilterBindings,
 ): FilterBindings | undefined => {
+  const migratedExisting = existingBindings
+    ? migrateFilterBindings(existingBindings)
+    : undefined;
   const bindableParams = getBindableFilterParams(params);
   if (!bindableParams.length || !definitions.length) {
-    return existingBindings;
+    return migratedExisting ?? existingBindings;
   }
 
   const autoBindings = definitions.reduce<FilterBindings>((acc, definition) => {
-    const matched = bindableParams.some(
-      (param) => param.name === definition.key && param.type === definition.type,
-    );
+    const matched = bindableParams.some((param) =>
+      matchFilterDefinitionForParam(definitions, param)?.id === definition.id);
     if (matched) {
       acc[definition.id] = true;
     }
@@ -98,51 +401,56 @@ export const buildDefaultFilterBindings = (
   }, {});
 
   if (!Object.keys(autoBindings).length) {
-    return existingBindings;
+    return migratedExisting ?? existingBindings;
   }
+
+  const retainedBindings = Object.entries(migratedExisting || {}).reduce<FilterBindings>(
+    (bindings, [filterId, enabled]) => {
+      if (filterId in autoBindings) bindings[filterId] = enabled;
+      return bindings;
+    },
+    {},
+  );
 
   return {
     ...autoBindings,
-    ...(existingBindings || {}),
+    ...retainedBindings,
   };
 };
 
-export const formatTimeRange = (timeParams: any): string[] => {
-  let startTime, endTime;
-
-  if (timeParams && typeof timeParams === 'number') {
-    // 数值类型：表示分钟数
-    endTime = dayjs().valueOf();
-    startTime = dayjs().subtract(timeParams, 'minute').valueOf();
-  } else if (timeParams && Array.isArray(timeParams) && timeParams.length === 2) {
-    // 数组类型：[startTime, endTime]
-    startTime = timeParams[0];
-    endTime = timeParams[1];
-  } else if (timeParams && timeParams.start && timeParams.end) {
-    // 对象类型：{ start, end, selectValue? }
-    if (timeParams.selectValue && timeParams.selectValue > 0) {
-      // 有快捷选项时，基于当前时间重新计算相对时间
-      endTime = dayjs().valueOf();
-      startTime = dayjs().subtract(timeParams.selectValue, 'minute').valueOf();
-    } else {
-      startTime = timeParams.start;
-      endTime = timeParams.end;
-    }
-  } else {
-    // 默认时间范围：最近7天
-    endTime = dayjs().valueOf();
-    startTime = dayjs().subtract(7, 'day').valueOf();
+/**
+ * 已有 bindings：仅 remap legacy `__stringList` → `__string`，保留显式 enabled/disabled。
+ * 无 bindings：才按定义生成默认绑定。
+ */
+export const resolveEffectiveFilterBindings = (
+  params: ParamItem[] | undefined,
+  definitions: UnifiedFilterDefinition[],
+  existingBindings?: FilterBindings | null,
+): FilterBindings | undefined => {
+  if (existingBindings && Object.keys(existingBindings).length > 0) {
+    return migrateFilterBindings(existingBindings);
   }
-
-  const startTimeStr = formatOpsRequestTime(startTime);
-  const endTimeStr = formatOpsRequestTime(endTime);
-
-  return [startTimeStr, endTimeStr];
+  return buildDefaultFilterBindings(params, definitions, undefined);
 };
 
-const formatTimeRangeForSignature = (timeParams: any): unknown => {
-  if (timeParams && typeof timeParams === 'number') {
-    return { mode: 'relative', value: timeParams };
+const getRelativeTimeRangeMinutes = (timeParams: unknown): number | null => {
+  if (typeof timeParams === 'number' && Number.isFinite(timeParams) && timeParams > 0) {
+    return timeParams;
+  }
+  if (!timeParams || typeof timeParams !== 'object' || Array.isArray(timeParams)) {
+    return null;
+  }
+  const selectValue = (timeParams as { selectValue?: unknown }).selectValue;
+  if (typeof selectValue === 'number' && Number.isFinite(selectValue) && selectValue > 0) {
+    return selectValue;
+  }
+  return null;
+};
+
+export const formatTimeRange = (timeParams: any): unknown => {
+  const relativeMinutes = getRelativeTimeRangeMinutes(timeParams);
+  if (relativeMinutes !== null) {
+    return { selectValue: relativeMinutes };
   }
 
   if (timeParams && Array.isArray(timeParams) && timeParams.length === 2) {
@@ -153,18 +461,64 @@ const formatTimeRangeForSignature = (timeParams: any): unknown => {
   }
 
   if (timeParams && timeParams.start && timeParams.end) {
-    if (timeParams.selectValue && timeParams.selectValue > 0) {
-      return { mode: 'relative', value: timeParams.selectValue };
-    }
-
     return {
       start: formatOpsRequestTime(timeParams.start),
       end: formatOpsRequestTime(timeParams.end),
     };
   }
 
-  return { mode: 'relative', value: 10080 };
+  return timeParams;
 };
+
+const formatTimeRangeForSignature = (timeParams: any): unknown => {
+  const relativeMinutes = getRelativeTimeRangeMinutes(timeParams);
+  if (relativeMinutes !== null) {
+    return { mode: 'relative', value: relativeMinutes };
+  }
+
+  if (timeParams && Array.isArray(timeParams) && timeParams.length === 2) {
+    return [
+      formatOpsRequestTime(timeParams[0]),
+      formatOpsRequestTime(timeParams[1]),
+    ];
+  }
+
+  if (timeParams && timeParams.start && timeParams.end) {
+    return {
+      start: formatOpsRequestTime(timeParams.start),
+      end: formatOpsRequestTime(timeParams.end),
+    };
+  }
+
+  return timeParams;
+};
+
+export const OMIT_DATA_SOURCE_PARAM = Symbol('omit-data-source-param');
+
+const createDateRangeResolutionContext = (): DateRangeResolutionContext => ({
+  referenceNow: Date.now(),
+  timezone: getDateRangeTimezone(),
+});
+
+export const formatDataSourceParamValue = (
+  type: string,
+  value: unknown,
+  resolutionContext: DateRangeResolutionContext,
+  timeRangeFormatter: (timeParams: any) => unknown = formatTimeRange,
+): unknown | typeof OMIT_DATA_SOURCE_PARAM => {
+  if (value === null || value === undefined || value === '') {
+    return OMIT_DATA_SOURCE_PARAM;
+  }
+  if (Array.isArray(value) && value.length === 0) {
+    return OMIT_DATA_SOURCE_PARAM;
+  }
+  if (type === 'dateRange') {
+    return resolveDateRange(value, resolutionContext) ?? OMIT_DATA_SOURCE_PARAM;
+  }
+  return type === 'timeRange' ? timeRangeFormatter(value) : value;
+};
+
+type WidgetMessage = (id: string, defaultMessage?: string) => string;
 
 export const fetchWidgetData = async ({
   config,
@@ -175,6 +529,8 @@ export const fetchWidgetData = async ({
   filterBindings,
   filterDefinitions,
   throwError = false,
+  chartType,
+  t,
 }: {
   config: any;
   dataSource?: any;
@@ -183,7 +539,9 @@ export const fetchWidgetData = async ({
   unifiedFilterValues?: Record<string, FilterValue>;
   filterBindings?: FilterBindings;
   filterDefinitions?: UnifiedFilterDefinition[];
-    throwError?: boolean;
+  throwError?: boolean;
+  chartType?: string;
+  t?: WidgetMessage;
 }) => {
   if (!config?.dataSource) {
     return null;
@@ -197,11 +555,18 @@ export const fetchWidgetData = async ({
       unifiedFilterValues,
       filterBindings,
       filterDefinitions,
+      chartType: chartType || config?.chartType,
+      t,
     });
+    if (!finalRequestParams) return null;
 
-    const rawData = await getSourceDataByApiId(config.dataSource, finalRequestParams);
-    return rawData;
+    const result = await getSourceDataByApiId(config.dataSource, finalRequestParams);
+    return result.data;
   } catch (err: any) {
+    if (isTransportCanceled(err)) {
+      if (throwError) throw err;
+      return null;
+    }
     console.error('获取数据失败:', err);
     if (throwError) {
       throw err;
@@ -210,209 +575,486 @@ export const fetchWidgetData = async ({
   }
 };
 
-export const buildWidgetRequestParams = ({
+export const buildWidgetExtraParams = ({
+  namespaceId,
+  isTableLikeChart,
+  tableQueryParams,
+  runtimeParams,
+  dataSourceParams,
+}: {
+  namespaceId?: number;
+  isTableLikeChart: boolean;
+  tableQueryParams: Record<string, unknown>;
+  runtimeParams: Record<string, unknown>;
+  dataSourceParams?: ParamItem[];
+}) => ({
+  ...(namespaceId !== undefined ? { namespace_id: namespaceId } : {}),
+  ...(isTableLikeChart
+    ? buildTableQueryParams({ dataSourceParams, queryParams: tableQueryParams })
+    : {}),
+  ...runtimeParams,
+});
+
+export interface WidgetRequestHistory {
+  signature: string | null;
+  filterSearchVersion: number;
+  namespaceSearchVersion: number;
+  reloadVersion: string;
+  tableQueryKey: string;
+  hasRequested: boolean;
+}
+
+export interface WidgetRequestSnapshot {
+  requestEnabled: boolean;
+  requestSignature: string | null;
+  hasRequestParams: boolean;
+  hasRequestKey: boolean;
+  filterSearchVersion: number;
+  namespaceSearchVersion: number;
+  reloadVersion: string;
+  tableQueryKey: string;
+  hasEnabledFilterBindings: boolean;
+  widgetUsesNamespace: boolean;
+  isTableLikeChart: boolean;
+}
+
+export const createWidgetRequestHistory = (
+  current: WidgetRequestSnapshot,
+): WidgetRequestHistory => ({
+  signature: null,
+  filterSearchVersion: current.filterSearchVersion,
+  namespaceSearchVersion: current.namespaceSearchVersion,
+  reloadVersion: current.reloadVersion,
+  tableQueryKey: current.tableQueryKey,
+  hasRequested: false,
+});
+
+export const decideWidgetRequest = ({
+  history,
+  current,
+}: {
+  history: WidgetRequestHistory;
+  current: WidgetRequestSnapshot;
+}): { shouldFetch: boolean; nextHistory: WidgetRequestHistory } => {
+  const requestAvailable =
+    current.requestEnabled &&
+    Boolean(current.requestSignature) &&
+    current.hasRequestParams &&
+    current.hasRequestKey;
+
+  if (!requestAvailable) {
+    return {
+      shouldFetch: false,
+      nextHistory: {
+        signature: current.requestSignature,
+        filterSearchVersion: current.filterSearchVersion,
+        namespaceSearchVersion: current.namespaceSearchVersion,
+        reloadVersion: current.reloadVersion,
+        tableQueryKey: current.tableQueryKey,
+        hasRequested: false,
+      },
+    };
+  }
+
+  const shouldFetchForFilterSearch =
+    history.filterSearchVersion !== current.filterSearchVersion &&
+    current.hasEnabledFilterBindings;
+  const shouldFetchForNamespaceSearch =
+    history.namespaceSearchVersion !== current.namespaceSearchVersion &&
+    current.widgetUsesNamespace;
+  const shouldFetchForTableQuery =
+    current.isTableLikeChart &&
+    history.tableQueryKey !== current.tableQueryKey;
+  const shouldFetch =
+    !history.hasRequested ||
+      history.signature !== current.requestSignature ||
+      history.reloadVersion !== current.reloadVersion ||
+      shouldFetchForFilterSearch ||
+      shouldFetchForNamespaceSearch ||
+      shouldFetchForTableQuery;
+
+  return {
+    shouldFetch,
+    nextHistory: {
+      signature: current.requestSignature,
+      filterSearchVersion: current.filterSearchVersion,
+      namespaceSearchVersion: current.namespaceSearchVersion,
+      reloadVersion: current.reloadVersion,
+      tableQueryKey: current.tableQueryKey,
+      hasRequested: history.hasRequested || shouldFetch,
+    },
+  };
+};
+
+export const shouldShowInitialWidgetLoading = ({
+  loading,
+  hasRawPayload,
+  hasSettledRequest,
+}: {
+  loading: boolean;
+  isTableLikeChart: boolean;
+  hasRawPayload: boolean;
+  hasSettledRequest: boolean;
+}): boolean =>
+  loading && !hasRawPayload && !hasSettledRequest;
+
+export const hasActiveWidgetRuntimeParams = (
+  chartType: string | undefined,
+  runtimeParams: Record<string, unknown>,
+): boolean => supportsComponentSwitch(chartType) && Object.keys(runtimeParams).length > 0;
+
+const widgetSourceParams = (
+  config: { dataSourceParams?: ParamItem[] } | null | undefined,
+  dataSource: { params?: ParamItem[] } | null | undefined,
+): ParamItem[] => {
+  const rawParams = Array.isArray(config?.dataSourceParams) && config.dataSourceParams.length > 0
+    ? config.dataSourceParams
+    : dataSource?.params;
+  return Array.isArray(rawParams) ? rawParams : [];
+};
+
+interface WidgetRequestInput {
+  config: { dataSource?: number | string; dataSourceParams?: ParamItem[]; filterBindings?: FilterBindings; chartType?: string } | null | undefined;
+  dataSource?: { params?: ParamItem[]; source_type?: string } | null;
+  extraParams?: Record<string, unknown>;
+  unifiedFilterValues?: Record<string, FilterValue>;
+  filterBindings?: FilterBindings;
+  filterDefinitions?: UnifiedFilterDefinition[];
+  resolutionContext?: DateRangeResolutionContext;
+  chartType?: string;
+  dataVariableColumns?: Record<string, ColumnResult>;
+  t?: WidgetMessage;
+}
+
+interface WidgetRequestResult {
+  params: Record<string, unknown> | null;
+  missing: ParamItem[];
+  reason?: ColumnBlockReason;
+}
+
+export const resolveWidgetRequest = ({
   config,
   dataSource,
   extraParams,
   unifiedFilterValues,
-  filterBindings,
+  filterBindings = config?.filterBindings,
   filterDefinitions,
-}: {
-  config: any;
-  dataSource?: any;
-  extraParams?: Record<string, any>;
-  unifiedFilterValues?: Record<string, FilterValue>;
-  filterBindings?: FilterBindings;
-  filterDefinitions?: UnifiedFilterDefinition[];
-}) => {
-  const rawParams =
-    Array.isArray(config?.dataSourceParams) && config.dataSourceParams.length > 0
-      ? config.dataSourceParams
-      : dataSource?.params;
-  const sourceParams = Array.isArray(rawParams) ? rawParams : [];
-
-  const userParams: Record<string, unknown> = {};
-  sourceParams.forEach((param: any) => {
-    userParams[param.name] = param.value;
-  });
-
-  const requestParams = processDataSourceParams({
+  resolutionContext,
+  chartType,
+  dataVariableColumns,
+  t,
+}: WidgetRequestInput, signature = false): WidgetRequestResult => {
+  const sourceParams = widgetSourceParams(config, dataSource);
+  const catalog = dataSource?.params?.length ? dataSource.params : sourceParams;
+  const userParams: Record<string, unknown> = Object.fromEntries(
+    sourceParams.map((param) => [param.name, param.value]),
+  );
+  Object.assign(userParams, extraParams);
+  const pending = !dataVariableColumns && collectVariableIds(userParams).length > 0;
+  const resolved = dataVariableColumns ? resolveParamRecord(userParams, dataVariableColumns) : undefined;
+  if (resolved?.blocked) return { params: null, missing: [], reason: resolved.reason };
+  const preserveArrayNames = new Set(
+    Object.keys(userParams).filter((name) => isDataVariableRef(userParams[name])),
+  );
+  const params = processDataSourceParams({
     sourceParams,
-    userParams,
+    definitionParams: catalog,
+    userParams: resolved && 'params' in resolved ? resolved.params : userParams,
     unifiedFilterValues,
     filterBindings,
     filterDefinitions,
+    resolutionContext,
+    timeRangeFormatter: signature ? formatTimeRangeForSignature : formatTimeRange,
+    chartType: chartType || config?.chartType,
+    preserveArrayNames,
+    t,
   });
-
-  return {
-    ...requestParams,
-    ...(extraParams || {}),
-  };
+  const required = dataSource?.source_type === 'prometheus' ? ensurePrometheusQueryRequired(catalog) : catalog;
+  const missing = missingRequiredParams(required, params)
+    .filter((param) => !pending || !preserveArrayNames.has(param.name));
+  if (missing.length) return { params: null, missing, reason: 'empty' };
+  return { params: pending ? null : params, missing };
 };
 
-export const buildWidgetRequestSignatureParams = ({
-  config,
+export const widgetDataVariableBlockReason = (input: WidgetRequestInput): ColumnBlockReason | null =>
+  input.dataVariableColumns ? resolveWidgetRequest(input).reason ?? null : null;
+
+export const buildWidgetRequestParams = (input: WidgetRequestInput) => resolveWidgetRequest(input).params;
+
+export const buildWidgetRequestSignatureParams = (input: WidgetRequestInput) =>
+  resolveWidgetRequest(input, true).params;
+
+/** 数据变量请求走和组件同一条参数整形：筛选联动覆盖对应参数，取值列保持数组。 */
+export const buildDataVariableRequestParams = ({
+  variable,
+  resolvedParams,
   dataSource,
-  extraParams,
-  unifiedFilterValues,
-  filterBindings,
+  filterValues,
   filterDefinitions,
 }: {
-  config: any;
-  dataSource?: any;
-  extraParams?: Record<string, any>;
-  unifiedFilterValues?: Record<string, FilterValue>;
-  filterBindings?: FilterBindings;
+  variable: DataVariable;
+  resolvedParams: Record<string, unknown>;
+  dataSource?: { params?: ParamItem[] } | null;
+  filterValues?: Record<string, FilterValue>;
   filterDefinitions?: UnifiedFilterDefinition[];
-}) => {
-  const rawParams =
-    Array.isArray(config?.dataSourceParams) && config.dataSourceParams.length > 0
-      ? config.dataSourceParams
-      : dataSource?.params;
-  const sourceParams = Array.isArray(rawParams) ? rawParams : [];
-
-  const userParams: Record<string, unknown> = {};
-  sourceParams.forEach((param: any) => {
-    userParams[param.name] = param.value;
-  });
-
-  const requestParams = processDataSourceParams({
+}): Record<string, unknown> => {
+  const catalog = Array.isArray(dataSource?.params) ? dataSource.params : [];
+  if (catalog.length === 0) return resolvedParams;
+  const sourceParams = catalog.map((param) => ({
+    ...param,
+    value: Object.prototype.hasOwnProperty.call(variable.params, param.name)
+      ? variable.params[param.name]
+      : param.value,
+    ...(variable.paramInputs?.[param.name]
+      ? { inputConfig: variable.paramInputs[param.name] }
+      : {}),
+  }));
+  const preserveArrayNames = new Set(
+    Object.entries(variable.params)
+      .filter(([, value]) => isDataVariableRef(value))
+      .map(([name]) => name),
+  );
+  const shaped = processDataSourceParams({
     sourceParams,
-    userParams,
-    unifiedFilterValues,
-    filterBindings,
+    definitionParams: catalog,
+    userParams: resolvedParams,
+    unifiedFilterValues: filterValues,
+    filterBindings: variable.filterBindings,
     filterDefinitions,
-    timeRangeFormatter: formatTimeRangeForSignature,
+    preserveArrayNames,
   });
-
-  return {
-    ...requestParams,
-    ...(extraParams || {}),
-  };
+  if (missingRequiredParams(catalog, shaped).length) {
+    throw new DataVariableBlocked('empty');
+  }
+  return shaped;
 };
+
+export const dataVariableFilterSources = (
+  variables: DataVariable[],
+  dataSources: Array<{ id: number; name?: string; rest_api?: string; params?: ParamItem[] }>,
+) => variables.flatMap((variable) => {
+  const dataSource = dataSources.find((source) => source.id === variable.dataSourceId);
+  if (!dataSource) return [];
+  return [{
+    params: dataSource.params,
+    filterBindings: variable.filterBindings,
+    sourceLabel: dataSource.name || dataSource.rest_api,
+    dataSourceId: variable.dataSourceId,
+    catalogParams: dataSource.params,
+  }];
+});
 
 export const processDataSourceParams = ({
   sourceParams,
+  definitionParams,
   userParams = {},
   unifiedFilterValues,
   filterBindings,
   filterDefinitions,
+  resolutionContext = createDateRangeResolutionContext(),
   timeRangeFormatter = formatTimeRange,
+  preserveArrayNames,
+  t: translate,
 }: {
   sourceParams: any;
+  definitionParams?: ParamItem[];
   userParams?: Record<string, any>;
   unifiedFilterValues?: Record<string, FilterValue>;
   filterBindings?: FilterBindings;
   filterDefinitions?: UnifiedFilterDefinition[];
-    timeRangeFormatter?: (timeParams: any) => unknown;
+  resolutionContext?: DateRangeResolutionContext;
+  timeRangeFormatter?: (timeParams: any) => unknown;
+  chartType?: string;
+  preserveArrayNames?: Set<string>;
+  t?: WidgetMessage;
 }) => {
+  const t: WidgetMessage =
+    translate ?? ((id, defaultMessage) => defaultMessage ?? id);
 
   if (!sourceParams || !Array.isArray(sourceParams)) {
-    return userParams;
+    return Object.fromEntries(
+      Object.entries(userParams).filter(
+        ([, value]) => value !== null && value !== undefined && value !== '',
+      ),
+    );
   }
 
   const processedParams: Record<string, unknown> = { ...userParams };
-
-  // 构建统一筛选定义映射：filterId -> definition
-  const definitionsMap = new Map(
-    (filterDefinitions || []).map((d) => [d.id, d]),
+  delete processedParams[ORGANIZATION_PARAM_RUNTIME_KEY];
+  const migratedSourceParams = migrateParamItemsFromStringList(sourceParams).params;
+  const definitionByName = new Map(
+    migrateParamItemsFromStringList(definitionParams).params.map((param) => [param.name, param]),
   );
-
-  // 构建参数名到绑定的统一筛选ID的映射
-  // 返回值：
-  // - hasBinding: 组件是否绑定了统一筛选
-  // - bindingDisabled: 绑定的统一筛选是否被禁用
-  // - value: 统一筛选的当前值
-  const getUnifiedFilterValue = (
-    paramName: string,
-    paramType: string,
-  ): { hasBinding: boolean; bindingDisabled: boolean; value: FilterValue | undefined } => {
-    if (!filterBindings || !unifiedFilterValues) {
-      return { hasBinding: false, bindingDisabled: false, value: undefined };
+  const setProcessedParam = (name: string, type: string, value: unknown) => {
+    const formatted = formatDataSourceParamValue(
+      type,
+      value,
+      resolutionContext,
+      timeRangeFormatter,
+    );
+    if (formatted === OMIT_DATA_SOURCE_PARAM) {
+      delete processedParams[name];
+    } else {
+      processedParams[name] = formatted;
     }
-
-    // 查找绑定到该参数的统一筛选
-    for (const [filterId, isEnabled] of Object.entries(filterBindings)) {
-      const def = definitionsMap.get(filterId);
-      // 严格匹配 key 和 type
-      if (def && def.key === paramName && def.type === paramType) {
-        // 组件配置的 filterBindings 开关关闭：不传该参数
-        if (!isEnabled) {
-          return { hasBinding: true, bindingDisabled: true, value: undefined };
-        }
-        // 头部筛选配置的 enabled 开关关闭：不传该参数
-        if (!def.enabled) {
-          return { hasBinding: true, bindingDisabled: true, value: undefined };
-        }
-        const value = unifiedFilterValues[filterId];
-        return { hasBinding: true, bindingDisabled: false, value };
-      }
-    }
-    return { hasBinding: false, bindingDisabled: false, value: undefined };
   };
 
-  sourceParams.forEach((param: any) => {
+  const resolveConsumerMultiple = (
+    param: ParamItem,
+    boundDefinition?: UnifiedFilterDefinition,
+  ): boolean => {
+    if (boundDefinition) {
+      return isMultipleSelectInputConfig(boundDefinition.inputConfig);
+    }
+    return isMultipleSelectInputConfig(param.inputConfig);
+  };
+
+  const setShapedParam = (
+    name: string,
+    type: string,
+    value: unknown,
+    multiple: boolean,
+  ) => {
+    // 仅字符串侧按 multiple 规范形状；timeRange/dateRange 等保持原协议
+    if (name === 'query' && isPromqlRowList(value)) {
+      const promqlValue = promqlRequestValue(value);
+      if (promqlValue === undefined) {
+        delete processedParams[name];
+        return;
+      }
+      setProcessedParam(name, type, promqlValue);
+      return;
+    }
+    if (type === 'string' && !(preserveArrayNames?.has(name) && Array.isArray(value))) {
+      const shaped = coerceRequestValueForMultiple(value, multiple);
+      if (shaped === null) {
+        delete processedParams[name];
+        return;
+      }
+      setProcessedParam(name, type, shaped);
+      return;
+    }
+    if (
+      value === null ||
+      value === undefined ||
+      value === '' ||
+      (Array.isArray(value) && value.length === 0)
+    ) {
+      delete processedParams[name];
+      return;
+    }
+    setProcessedParam(name, type, value);
+  };
+
+  const organizationNames: string[] = [];
+  const seenOrgNames = new Set<string>();
+  const hitsOrganizationSemantic = (
+    param: ParamItem,
+    boundDefinition?: UnifiedFilterDefinition,
+  ): boolean => {
+    if (boundDefinition && isOrganizationControl(boundDefinition)) return true;
+    if (isOrganizationControl(param)) return true;
+    return isOrganizationControl(definitionByName.get(param.name));
+  };
+  const noteOrganizationParam = (name: string, isOrg: boolean) => {
+    if (!name || !isOrg || seenOrgNames.has(name)) return;
+    seenOrgNames.add(name);
+    organizationNames.push(name);
+  };
+
+  migratedSourceParams.forEach((param: any) => {
     const { name, filterType, value: defaultValue, type } = param;
 
     // 优先级：fixed > 统一筛选 > params > 默认值
     switch (filterType) {
       case 'fixed':
-        // 固定参数：直接使用配置值
-        processedParams[name] = (type === 'timeRange')
-          ? timeRangeFormatter(defaultValue)
-          : defaultValue;
+        // 固定参数：直接使用配置值（形状仍按参数自身 multiple）
+        noteOrganizationParam(name, hitsOrganizationSemantic(param));
+        setShapedParam(
+          name,
+          type,
+          defaultValue,
+          resolveConsumerMultiple(param),
+        );
         break;
 
       case 'filter': {
-        // 筛选参数：检查统一筛选绑定
-        const { hasBinding, bindingDisabled, value: unifiedValue } = getUnifiedFilterValue(name, type);
-        
-        if (hasBinding) {
-          if (bindingDisabled) {
-            // 绑定的统一筛选被禁用：不传该参数
-            delete processedParams[name];
-          } else if (unifiedValue !== null && unifiedValue !== undefined && unifiedValue !== '') {
-            // 有绑定且有值：使用统一筛选值
-            processedParams[name] = (type === 'timeRange')
-              ? timeRangeFormatter(unifiedValue)
-              : unifiedValue;
-          } else {
-            // 有绑定但无值：不传该参数
-            delete processedParams[name];
-          }
-        } else {
-          // 无绑定：使用默认值
-          if (defaultValue !== null && defaultValue !== undefined && defaultValue !== '') {
-            processedParams[name] = (type === 'timeRange')
-              ? timeRangeFormatter(defaultValue)
-              : defaultValue;
-          }
-        }
+        const definition = linkedFilter(param, filterDefinitions ?? [], filterBindings);
+        noteOrganizationParam(name, hitsOrganizationSemantic(param, definition));
+        const local = Object.prototype.hasOwnProperty.call(processedParams, name)
+          ? processedParams[name] : defaultValue;
+        setShapedParam(
+          name,
+          type,
+          definition ? unifiedFilterValues?.[definition.id] : local,
+          resolveConsumerMultiple(param, definition),
+        );
         break;
       }
 
       case 'params':
-        // 私有参数：使用用户传入的参数值
-        if (processedParams[name] !== undefined) {
-          processedParams[name] = (type === 'timeRange')
-            ? timeRangeFormatter(processedParams[name])
-            : processedParams[name];
-        } else if (defaultValue !== undefined) {
-          processedParams[name] = (type === 'timeRange')
-            ? timeRangeFormatter(defaultValue)
-            : defaultValue;
+        noteOrganizationParam(name, hitsOrganizationSemantic(param));
+        // 私有参数：使用用户传入的参数值，按组件参数/覆盖的 multiple
+        if (Object.prototype.hasOwnProperty.call(processedParams, name)) {
+          setShapedParam(
+            name,
+            type,
+            processedParams[name],
+            resolveConsumerMultiple(param),
+          );
+        } else {
+          setShapedParam(
+            name,
+            type,
+            defaultValue,
+            resolveConsumerMultiple(param),
+          );
         }
         break;
 
       default:
-        // 默认：使用配置的默认值
+        // 没标 filterType。普通参数仍用配置值；数据变量用已经解析好的取值列。
+        noteOrganizationParam(name, hitsOrganizationSemantic(param));
+        if (isDataVariableRef(defaultValue)) {
+          if (Object.prototype.hasOwnProperty.call(processedParams, name)) {
+            setShapedParam(
+              name,
+              type,
+              processedParams[name],
+              resolveConsumerMultiple(param),
+            );
+          } else {
+            delete processedParams[name];
+          }
+          break;
+        }
         if (defaultValue !== undefined) {
-          processedParams[name] = (type === 'timeRange')
-            ? timeRangeFormatter(defaultValue)
-            : defaultValue;
+          setShapedParam(
+            name,
+            type,
+            defaultValue,
+            resolveConsumerMultiple(param),
+          );
         }
     }
   });
 
-  return processedParams;
+  if (organizationNames.length > 1) {
+    throw new Error(
+      t('dashboard.multipleOrgParams', '同一请求不能声明多个组织控件参数'),
+    );
+  }
+  if (organizationNames.length === 1) {
+    processedParams[ORGANIZATION_PARAM_RUNTIME_KEY] = organizationNames[0];
+  }
+
+  return Object.fromEntries(
+    Object.entries(processedParams).filter(
+      ([, value]) =>
+        value !== null &&
+        value !== undefined &&
+        value !== '' &&
+        !(Array.isArray(value) && value.length === 0),
+    ),
+  );
 };

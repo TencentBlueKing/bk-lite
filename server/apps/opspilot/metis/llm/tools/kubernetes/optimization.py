@@ -1,17 +1,19 @@
 """Kubernetes配置优化建议工具"""
 import json
 from datetime import datetime, timezone
-from typing import Dict, List
+
+from kubernetes import client
 from kubernetes.client import ApiException
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
-from kubernetes import client
-from loguru import logger
-from apps.opspilot.metis.llm.tools.kubernetes.utils import prepare_context, parse_resource_quantity
+
+from apps.core.logger import opspilot_logger as logger
+from apps.opspilot.metis.llm.tools.kubernetes.instance_scope import prepare_point_instance
+from apps.opspilot.metis.llm.tools.kubernetes.utils import coerce_int, parse_resource_quantity, prepare_context
 
 
 @tool()
-def check_scaling_capacity(namespace, replicas, resource_requirements=None, config: RunnableConfig = None):
+def check_scaling_capacity(namespace, replicas: int, resource_requirements=None, instance_name=None, config: RunnableConfig = None):
     """
     扩容前的容量校验，避免资源不足导致Pending
 
@@ -35,6 +37,7 @@ def check_scaling_capacity(namespace, replicas, resource_requirements=None, conf
             格式: {"cpu": "100m", "memory": "128Mi"}
             - 如果提供：精确计算CPU和内存是否满足
             - 如果不提供：只检查Pod数量容量，强烈建议补充
+        instance_name (str, optional): 多实例时必须指定集群
         config (RunnableConfig): 工具配置（自动传递）
 
     Returns:
@@ -64,6 +67,13 @@ def check_scaling_capacity(namespace, replicas, resource_requirements=None, conf
     - 不考虑节点亲和性、污点等高级调度策略
     - 实际调度结果可能因调度器策略而异
     """
+    config, err = prepare_point_instance(config, instance_name)
+    if err:
+        return err
+    try:
+        replicas = coerce_int(replicas, lo=0, hi=10000)
+    except ValueError:
+        return json.dumps({"error": "replicas 必须是整数", "namespace": namespace})
     prepare_context(config)
 
     try:
@@ -83,7 +93,7 @@ def check_scaling_capacity(namespace, replicas, resource_requirements=None, conf
 
             # 检查节点是否Ready
             is_ready = False
-            for condition in (node.status.conditions or []):
+            for condition in node.status.conditions or []:
                 if condition.type == "Ready" and condition.status == "True":
                     is_ready = True
                     break
@@ -93,9 +103,9 @@ def check_scaling_capacity(namespace, replicas, resource_requirements=None, conf
 
             node_name = node.metadata.name
             allocatable = node.status.allocatable or {}
-            allocatable_cpu = parse_resource_quantity(allocatable.get('cpu', '0'))
-            allocatable_memory = parse_resource_quantity(allocatable.get('memory', '0'))
-            allocatable_pods = int(allocatable.get('pods', '110'))
+            allocatable_cpu = parse_resource_quantity(allocatable.get("cpu", "0"))
+            allocatable_memory = parse_resource_quantity(allocatable.get("memory", "0"))
+            allocatable_pods = int(allocatable.get("pods", "110"))
 
             # 计算已使用的资源
             used_cpu = 0
@@ -108,8 +118,8 @@ def check_scaling_capacity(namespace, replicas, resource_requirements=None, conf
                     if pod.spec.containers:
                         for container in pod.spec.containers:
                             if container.resources and container.resources.requests:
-                                cpu_request = container.resources.requests.get('cpu', '0')
-                                memory_request = container.resources.requests.get('memory', '0')
+                                cpu_request = container.resources.requests.get("cpu", "0")
+                                memory_request = container.resources.requests.get("memory", "0")
                                 used_cpu += parse_resource_quantity(cpu_request)
                                 used_memory += parse_resource_quantity(memory_request)
 
@@ -118,32 +128,26 @@ def check_scaling_capacity(namespace, replicas, resource_requirements=None, conf
             available_memory = allocatable_memory - used_memory
             available_pods = allocatable_pods - used_pods
 
-            node_capacity.append({
-                "node_name": node_name,
-                "allocatable": {
-                    "cpu": allocatable_cpu,
-                    "memory": allocatable_memory,
-                    "pods": allocatable_pods
-                },
-                "available": {
-                    "cpu": available_cpu,
-                    "memory": available_memory,
-                    "pods": available_pods
-                },
-                "utilization": {
-                    "cpu_percent": round((used_cpu / allocatable_cpu * 100) if allocatable_cpu > 0 else 0, 2),
-                    "memory_percent": round((used_memory / allocatable_memory * 100) if allocatable_memory > 0 else 0, 2),
-                    "pods_percent": round((used_pods / allocatable_pods * 100) if allocatable_pods > 0 else 0, 2)
+            node_capacity.append(
+                {
+                    "node_name": node_name,
+                    "allocatable": {"cpu": allocatable_cpu, "memory": allocatable_memory, "pods": allocatable_pods},
+                    "available": {"cpu": available_cpu, "memory": available_memory, "pods": available_pods},
+                    "utilization": {
+                        "cpu_percent": round((used_cpu / allocatable_cpu * 100) if allocatable_cpu > 0 else 0, 2),
+                        "memory_percent": round((used_memory / allocatable_memory * 100) if allocatable_memory > 0 else 0, 2),
+                        "pods_percent": round((used_pods / allocatable_pods * 100) if allocatable_pods > 0 else 0, 2),
+                    },
                 }
-            })
+            )
 
         # 如果提供了资源需求，计算是否可以满足
         can_scale = True
         recommendations = []
 
         if resource_requirements:
-            required_cpu = parse_resource_quantity(resource_requirements.get('cpu', '0'))
-            required_memory = parse_resource_quantity(resource_requirements.get('memory', '0'))
+            required_cpu = parse_resource_quantity(resource_requirements.get("cpu", "0"))
+            required_memory = parse_resource_quantity(resource_requirements.get("memory", "0"))
 
             total_required_cpu = required_cpu * replicas
             total_required_memory = required_memory * replicas
@@ -189,7 +193,7 @@ def check_scaling_capacity(namespace, replicas, resource_requirements=None, conf
             "node_capacity": node_capacity,
             "total_nodes": len(node_capacity),
             "recommendations": recommendations,
-            "check_time": datetime.now(timezone.utc).isoformat()
+            "check_time": datetime.now(timezone.utc).isoformat(),
         }
 
         logger.info(f"容量检查完成: can_scale={can_scale}")
@@ -197,14 +201,11 @@ def check_scaling_capacity(namespace, replicas, resource_requirements=None, conf
 
     except Exception as e:
         logger.error(f"检查扩容容量失败: {str(e)}")
-        return json.dumps({
-            "error": f"检查扩容容量失败: {str(e)}",
-            "namespace": namespace
-        })
+        return json.dumps({"error": f"检查扩容容量失败: {str(e)}", "namespace": namespace})
 
 
 @tool()
-def check_pod_distribution(deployment_name, namespace, config: RunnableConfig = None):
+def check_pod_distribution(deployment_name, namespace, config: RunnableConfig = None, instance_name=None):
     """
     检查Pod分布情况，评估高可用性和单点故障风险
 
@@ -256,6 +257,10 @@ def check_pod_distribution(deployment_name, namespace, config: RunnableConfig = 
     - 单副本应用无需关注分布问题
     - StatefulSet的Pod分布受Volume Zone影响
     """
+    config, instance_error = prepare_point_instance(config, instance_name)
+    if instance_error:
+        return instance_error
+
     prepare_context(config)
 
     try:
@@ -276,9 +281,7 @@ def check_pod_distribution(deployment_name, namespace, config: RunnableConfig = 
                 resource_type = "StatefulSet"
                 selector = statefulset.spec.selector.match_labels
             except ApiException:
-                return json.dumps({
-                    "error": f"未找到Deployment或StatefulSet: {namespace}/{deployment_name}"
-                })
+                return json.dumps({"error": f"未找到Deployment或StatefulSet: {namespace}/{deployment_name}"})
 
         # 获取匹配的Pod
         label_selector = ",".join([f"{k}={v}" for k, v in selector.items()])
@@ -298,10 +301,7 @@ def check_pod_distribution(deployment_name, namespace, config: RunnableConfig = 
             if node_name not in node_distribution:
                 node_distribution[node_name] = []
 
-            node_distribution[node_name].append({
-                "pod_name": pod.metadata.name,
-                "status": pod.status.phase
-            })
+            node_distribution[node_name].append({"pod_name": pod.metadata.name, "status": pod.status.phase})
 
         # 分析分布均匀性
         issues = []
@@ -310,15 +310,9 @@ def check_pod_distribution(deployment_name, namespace, config: RunnableConfig = 
         node_count = len([n for n in node_distribution.keys() if n != "未调度"])
 
         if node_count == 0:
-            issues.append({
-                "severity": "critical",
-                "message": "所有Pod都未被调度"
-            })
+            issues.append({"severity": "critical", "message": "所有Pod都未被调度"})
         elif node_count == 1 and total_pods > 1:
-            issues.append({
-                "severity": "high",
-                "message": f"所有{total_pods}个Pod都运行在同一个节点上，存在单点故障风险"
-            })
+            issues.append({"severity": "high", "message": f"所有{total_pods}个Pod都运行在同一个节点上，存在单点故障风险"})
             recommendations.append("配置Pod反亲和性（podAntiAffinity）将Pod分散到不同节点")
         else:
             # 计算分布均匀性
@@ -328,10 +322,7 @@ def check_pod_distribution(deployment_name, namespace, config: RunnableConfig = 
                 min_pods = min(pods_per_node)
 
                 if max_pods - min_pods > 2:
-                    issues.append({
-                        "severity": "medium",
-                        "message": f"Pod分布不均匀：最多{max_pods}个/节点，最少{min_pods}个/节点"
-                    })
+                    issues.append({"severity": "medium", "message": f"Pod分布不均匀：最多{max_pods}个/节点，最少{min_pods}个/节点"})
                     recommendations.append("考虑使用topologySpreadConstraints实现更均匀的分布")
 
         # 检查可用区分布
@@ -349,10 +340,7 @@ def check_pod_distribution(deployment_name, namespace, config: RunnableConfig = 
                         break
 
         if len(zone_distribution) == 1 and total_pods > 1:
-            issues.append({
-                "severity": "medium",
-                "message": "所有Pod都在同一个可用区，缺乏区域容灾能力"
-            })
+            issues.append({"severity": "medium", "message": "所有Pod都在同一个可用区，缺乏区域容灾能力"})
             recommendations.append("配置跨可用区的Pod拓扑分布约束")
 
         result = {
@@ -361,16 +349,11 @@ def check_pod_distribution(deployment_name, namespace, config: RunnableConfig = 
             "namespace": namespace,
             "total_pods": total_pods,
             "running_pods": running_pods,
-            "node_distribution": {
-                node: {
-                    "pod_count": len(pods_list),
-                    "pods": pods_list
-                } for node, pods_list in node_distribution.items()
-            },
+            "node_distribution": {node: {"pod_count": len(pods_list), "pods": pods_list} for node, pods_list in node_distribution.items()},
             "zone_distribution": zone_distribution,
             "issues": issues,
             "recommendations": recommendations,
-            "distribution_score": "good" if len(issues) == 0 else "needs_improvement"
+            "distribution_score": "good" if len(issues) == 0 else "needs_improvement",
         }
 
         logger.info(f"Pod分布检查完成: {total_pods}个Pod分布在{node_count}个节点")
@@ -378,15 +361,88 @@ def check_pod_distribution(deployment_name, namespace, config: RunnableConfig = 
 
     except Exception as e:
         logger.error(f"检查Pod分布失败: {str(e)}")
-        return json.dumps({
-            "error": f"检查Pod分布失败: {str(e)}",
-            "deployment_name": deployment_name,
-            "namespace": namespace
-        })
+        return json.dumps({"error": f"检查Pod分布失败: {str(e)}", "deployment_name": deployment_name, "namespace": namespace})
+
+
+_PROBE_TYPE_ALIASES = {
+    "po": "pod",
+    "pod": "pod",
+    "deploy": "deployment",
+    "deployment": "deployment",
+    "rs": "replicaset",
+    "replicaset": "replicaset",
+    "sts": "statefulset",
+    "statefulset": "statefulset",
+}
+_PROBE_KIND_LABELS = {"pod": "Pod", "deployment": "Deployment", "replicaset": "ReplicaSet", "statefulset": "StatefulSet"}
+_PROBE_NOT_FOUND_TEMPLATE = "event=k8s_probe_validate_not_found kind=%s namespace=%s name=%s"
+_PROBE_FALLBACK_TEMPLATE = "event=k8s_probe_validate_not_found kind=%s namespace=%s name=%s fallback=%s"
+_PROBE_FAILED_TEMPLATE = "event=k8s_probe_validate_failed failed_stage=%s error_type=%s kind=%s namespace=%s name=%s status=%s"
+
+
+def _resolve_probe_target(deployment_name, namespace, resource_type, resource_name):
+    if not namespace:
+        return None, None, {"error": "需要指定namespace"}
+    kind = (resource_type or "").strip().lower()
+    if kind:
+        kind = _PROBE_TYPE_ALIASES.get(kind)
+        if not kind:
+            return (
+                None,
+                None,
+                {
+                    "error": f"暂不支持资源类型: {resource_type}",
+                    "supported_types": ["pod", "deployment", "replicaset", "statefulset"],
+                },
+            )
+        name = resource_name or deployment_name
+    else:
+        kind = "deployment"
+        name = deployment_name or resource_name
+    if not name:
+        return None, None, {"error": "需要指定 resource_name 或 deployment_name"}
+    return kind, name, None
+
+
+def _read_probe_containers(kind, name, namespace):
+    if kind == "pod":
+        pod = client.CoreV1Api().read_namespaced_pod(name, namespace)
+        return list(pod.spec.containers or [])
+    apps_v1 = client.AppsV1Api()
+    if kind == "statefulset":
+        workload = apps_v1.read_namespaced_stateful_set(name, namespace)
+    elif kind == "replicaset":
+        workload = apps_v1.read_namespaced_replica_set(name, namespace)
+    else:
+        workload = apps_v1.read_namespaced_deployment(name, namespace)
+    return list(workload.spec.template.spec.containers or [])
+
+
+def _read_probe_containers_with_fallback(kind, name, namespace):
+    """Deployment 404 时再读同名 ReplicaSet（告警对象常是带哈希的 RS 名）。"""
+    try:
+        return kind, _read_probe_containers(kind, name, namespace)
+    except ApiException as exc:
+        if exc.status != 404 or kind != "deployment":
+            raise
+        logger.debug(_PROBE_FALLBACK_TEMPLATE, kind, namespace, name, "replicaset")
+        try:
+            return "replicaset", _read_probe_containers("replicaset", name, namespace)
+        except ApiException as fallback_exc:
+            if fallback_exc.status == 404:
+                raise exc
+            raise fallback_exc
 
 
 @tool()
-def validate_probe_configuration(deployment_name, namespace, config: RunnableConfig = None):
+def validate_probe_configuration(
+    deployment_name=None,
+    namespace=None,
+    resource_type=None,
+    resource_name=None,
+    instance_name=None,
+    config: RunnableConfig = None,
+):
     """
     验证健康检查探针配置，确保服务可靠性
 
@@ -410,16 +466,17 @@ def validate_probe_configuration(deployment_name, namespace, config: RunnableCon
     - Startup: 检测容器是否启动完成，用于慢启动应用
 
     Args:
-        deployment_name (str): Deployment名称（必填）
+        deployment_name (str, optional): Deployment 名称；未传 resource_type 时按 Deployment 读取
         namespace (str): 命名空间（必填）
+        resource_type (str, optional): pod / deployment / replicaset / statefulset（及 po/rs/sts 别名）
+        resource_name (str, optional): 资源名称；与 resource_type 一起使用，可替代 deployment_name
         config (RunnableConfig): 工具配置（自动传递）
 
     Returns:
         JSON格式，包含：
         - containers_analysis[]: 每个容器的探针分析
-          - liveness_probe: 存活探针配置（type、delay、timeout等）
-          - readiness_probe: 就绪探针配置
-          - startup_probe: 启动探针配置
+          - liveness_probe / readiness_probe / startup_probe:
+            configured、type、delay/timeout/threshold，以及 http_get.path/port/scheme、tcp_socket.port、exec_command、grpc
           - issues[]: 发现的配置问题
           - recommendations[]: 改进建议
         - probe_score: 探针配置评分（如"4/6"表示3个容器中2个配置完整）
@@ -442,40 +499,36 @@ def validate_probe_configuration(deployment_name, namespace, config: RunnableCon
     - initialDelaySeconds应大于应用启动时间
     - 对于慢启动应用（如Java），建议配置Startup探针
     """
+    config, instance_error = prepare_point_instance(config, instance_name)
+    if instance_error:
+        return instance_error
     prepare_context(config)
+    kind, name, target_error = _resolve_probe_target(deployment_name, namespace, resource_type, resource_name)
+    if target_error:
+        return json.dumps(target_error, ensure_ascii=False)
 
     try:
-        apps_v1 = client.AppsV1Api()
-        logger.info(f"验证探针配置: {namespace}/{deployment_name}")
-
-        # 获取Deployment
-        deployment = apps_v1.read_namespaced_deployment(deployment_name, namespace)
+        logger.debug("event=k8s_probe_validate_start kind=%s namespace=%s name=%s", kind, namespace, name)
 
         containers_analysis = []
         issues = []
         recommendations = []
 
-        for container in (deployment.spec.template.spec.containers or []):
+        kind, containers = _read_probe_containers_with_fallback(kind, name, namespace)
+        for container in containers:
             container_analysis = {
                 "container_name": container.name,
                 "liveness_probe": None,
                 "readiness_probe": None,
                 "startup_probe": None,
                 "issues": [],
-                "recommendations": []
+                "recommendations": [],
             }
 
             # 分析Liveness Probe
             if container.liveness_probe:
                 liveness = container.liveness_probe
-                container_analysis["liveness_probe"] = {
-                    "configured": True,
-                    "type": _get_probe_type(liveness),
-                    "initial_delay_seconds": liveness.initial_delay_seconds or 0,
-                    "period_seconds": liveness.period_seconds or 10,
-                    "timeout_seconds": liveness.timeout_seconds or 1,
-                    "failure_threshold": liveness.failure_threshold or 3
-                }
+                container_analysis["liveness_probe"] = _serialize_probe(liveness)
 
                 # 检查配置合理性
                 if liveness.initial_delay_seconds == 0:
@@ -492,30 +545,15 @@ def validate_probe_configuration(deployment_name, namespace, config: RunnableCon
 
             # 分析Readiness Probe
             if container.readiness_probe:
-                readiness = container.readiness_probe
-                container_analysis["readiness_probe"] = {
-                    "configured": True,
-                    "type": _get_probe_type(readiness),
-                    "initial_delay_seconds": readiness.initial_delay_seconds or 0,
-                    "period_seconds": readiness.period_seconds or 10,
-                    "timeout_seconds": readiness.timeout_seconds or 1,
-                    "failure_threshold": readiness.failure_threshold or 3
-                }
+                container_analysis["readiness_probe"] = _serialize_probe(container.readiness_probe)
             else:
                 container_analysis["readiness_probe"] = {"configured": False}
                 container_analysis["issues"].append("未配置Readiness探针")
                 container_analysis["recommendations"].append("配置Readiness探针确保只有就绪的Pod接收流量")
 
             # 分析Startup Probe (K8S 1.16+)
-            if hasattr(container, 'startup_probe') and container.startup_probe:
-                startup = container.startup_probe
-                container_analysis["startup_probe"] = {
-                    "configured": True,
-                    "type": _get_probe_type(startup),
-                    "initial_delay_seconds": startup.initial_delay_seconds or 0,
-                    "period_seconds": startup.period_seconds or 10,
-                    "failure_threshold": startup.failure_threshold or 3
-                }
+            if hasattr(container, "startup_probe") and container.startup_probe:
+                container_analysis["startup_probe"] = _serialize_probe(container.startup_probe)
             else:
                 container_analysis["startup_probe"] = {"configured": False}
 
@@ -538,7 +576,9 @@ def validate_probe_configuration(deployment_name, namespace, config: RunnableCon
                 probe_score += 1
 
         result = {
-            "deployment_name": deployment_name,
+            "deployment_name": name if kind == "deployment" else deployment_name,
+            "resource_type": kind,
+            "resource_name": name,
             "namespace": namespace,
             "total_containers": len(containers_analysis),
             "containers_analysis": containers_analysis,
@@ -546,21 +586,34 @@ def validate_probe_configuration(deployment_name, namespace, config: RunnableCon
             "probe_coverage_percent": round((probe_score / total_score * 100) if total_score > 0 else 0, 2),
             "issues": issues,
             "recommendations": recommendations,
-            "overall_status": "good" if len(issues) == 0 else "needs_improvement"
+            "overall_status": "good" if len(issues) == 0 else "needs_improvement",
         }
 
-        logger.info(f"探针配置验证完成: {probe_score}/{total_score}")
+        logger.debug(
+            "event=k8s_probe_validate_done kind=%s namespace=%s name=%s probe_score=%s total_score=%s",
+            kind,
+            namespace,
+            name,
+            probe_score,
+            total_score,
+        )
         return json.dumps(result, ensure_ascii=False, indent=2)
 
     except ApiException as e:
-        logger.error(f"验证探针配置失败: {str(e)}")
         if e.status == 404:
-            return json.dumps({
-                "error": f"Deployment不存在: {namespace}/{deployment_name}"
-            })
-        return json.dumps({
-            "error": f"验证探针配置失败: {str(e)}"
-        })
+            logger.debug(_PROBE_NOT_FOUND_TEMPLATE, kind, namespace, name)
+            kind_label = _PROBE_KIND_LABELS.get(kind, kind)
+            return json.dumps({"error": f"{kind_label}不存在: {namespace}/{name}", "status_code": 404}, ensure_ascii=False)
+        logger.error(
+            _PROBE_FAILED_TEMPLATE,
+            "read_probe_containers",
+            type(e).__name__,
+            kind,
+            namespace,
+            name,
+            e.status,
+        )
+        return json.dumps({"error": f"验证探针配置失败: HTTP {e.status}", "status_code": e.status})
 
 
 def _get_probe_type(probe):
@@ -577,8 +630,82 @@ def _get_probe_type(probe):
         return "unknown"
 
 
+def _probe_action_field(action, *names):
+    if action is None:
+        return None
+    for name in names:
+        if hasattr(action, name):
+            return getattr(action, name)
+    return None
+
+
+def _json_safe_probe_value(value):
+    """探针 port/command 可能是 IntOrString 或 mock，转成 json.dumps 可接受的类型。"""
+    if value is None or isinstance(value, (str, int, bool)):
+        return value
+    if isinstance(value, float):
+        return value if value == value and value not in (float("inf"), float("-inf")) else str(value)
+    if isinstance(value, (list, tuple)):
+        return [_json_safe_probe_value(item) for item in value]
+    int_val = getattr(value, "int_val", None)
+    if int_val is None:
+        int_val = getattr(value, "int", None)
+    str_val = getattr(value, "str_val", None)
+    if str_val is None:
+        str_val = getattr(value, "str", None)
+    if isinstance(int_val, int) and not isinstance(int_val, bool):
+        return int_val
+    if isinstance(str_val, str) and str_val:
+        return str_val
+    try:
+        json.dumps(value)
+        return value
+    except (TypeError, ValueError, OverflowError):
+        return str(value)
+
+
+def _serialize_probe(probe) -> dict:
+    """序列化探针；http_get 等可能是不完整 mock，一律 getattr。"""
+    payload = {
+        "configured": True,
+        "type": _get_probe_type(probe),
+        "initial_delay_seconds": getattr(probe, "initial_delay_seconds", None) or 0,
+        "period_seconds": getattr(probe, "period_seconds", None) or 10,
+        "timeout_seconds": getattr(probe, "timeout_seconds", None) or 1,
+        "failure_threshold": getattr(probe, "failure_threshold", None) or 3,
+        "http_get": None,
+        "tcp_socket": None,
+        "exec_command": None,
+        "grpc": None,
+    }
+    http_get = getattr(probe, "http_get", None)
+    if http_get:
+        payload["http_get"] = {
+            "path": _probe_action_field(http_get, "path"),
+            "port": _json_safe_probe_value(_probe_action_field(http_get, "port")),
+            "scheme": _probe_action_field(http_get, "scheme"),
+            "host": _probe_action_field(http_get, "host"),
+        }
+    tcp_socket = getattr(probe, "tcp_socket", None)
+    if tcp_socket:
+        payload["tcp_socket"] = {
+            "port": _json_safe_probe_value(_probe_action_field(tcp_socket, "port")),
+            "host": _probe_action_field(tcp_socket, "host"),
+        }
+    exec_action = getattr(probe, "_exec", None)
+    if exec_action:
+        payload["exec_command"] = _json_safe_probe_value(_probe_action_field(exec_action, "command"))
+    grpc = getattr(probe, "grpc", None)
+    if grpc:
+        payload["grpc"] = {
+            "port": _json_safe_probe_value(_probe_action_field(grpc, "port")),
+            "service": _probe_action_field(grpc, "service"),
+        }
+    return payload
+
+
 @tool()
-def compare_deployment_revisions(deployment_name, namespace, revision1, revision2, config: RunnableConfig = None):
+def compare_deployment_revisions(deployment_name, namespace, revision1: int, revision2: int, instance_name=None, config: RunnableConfig = None):
     """
     对比Deployment版本差异，理解变更内容
 
@@ -602,6 +729,7 @@ def compare_deployment_revisions(deployment_name, namespace, revision1, revision
         revision1 (int): 第一个版本号（必填）
         revision2 (int): 第二个版本号（必填）
             提示：使用 get_deployment_revision_history 查看可用版本
+        instance_name (str, optional): 多实例时必须指定集群
         config (RunnableConfig): 工具配置（自动传递）
 
     Returns:
@@ -635,6 +763,14 @@ def compare_deployment_revisions(deployment_name, namespace, revision1, revision
     步骤4: 建议回滚到rev2
     ```
     """
+    config, err = prepare_point_instance(config, instance_name)
+    if err:
+        return err
+    try:
+        revision1 = coerce_int(revision1, lo=1, hi=10_000_000)
+        revision2 = coerce_int(revision2, lo=1, hi=10_000_000)
+    except ValueError:
+        return json.dumps({"error": "revision1/revision2 必须是整数", "deployment_name": deployment_name, "namespace": namespace})
     prepare_context(config)
 
     try:
@@ -671,12 +807,7 @@ def compare_deployment_revisions(deployment_name, namespace, revision1, revision
         images2 = [c.image for c in (rs2.spec.template.spec.containers or [])]
 
         if images1 != images2:
-            differences.append({
-                "field": "container_images",
-                "revision1_value": images1,
-                "revision2_value": images2,
-                "change_type": "modified"
-            })
+            differences.append({"field": "container_images", "revision1_value": images1, "revision2_value": images2, "change_type": "modified"})
 
         # 对比环境变量
         for i, container1 in enumerate(rs1.spec.template.spec.containers or []):
@@ -687,22 +818,21 @@ def compare_deployment_revisions(deployment_name, namespace, revision1, revision
                 env2 = {e.name: e.value for e in (container2.env or []) if e.value}
 
                 if env1 != env2:
-                    differences.append({
-                        "field": f"container[{i}].env",
-                        "container_name": container1.name,
-                        "added_vars": list(set(env2.keys()) - set(env1.keys())),
-                        "removed_vars": list(set(env1.keys()) - set(env2.keys())),
-                        "modified_vars": [k for k in env1.keys() if k in env2 and env1[k] != env2[k]]
-                    })
+                    differences.append(
+                        {
+                            "field": f"container[{i}].env",
+                            "container_name": container1.name,
+                            "added_vars": list(set(env2.keys()) - set(env1.keys())),
+                            "removed_vars": list(set(env1.keys()) - set(env2.keys())),
+                            "modified_vars": [k for k in env1.keys() if k in env2 and env1[k] != env2[k]],
+                        }
+                    )
 
         # 对比副本数
         if rs1.spec.replicas != rs2.spec.replicas:
-            differences.append({
-                "field": "replicas",
-                "revision1_value": rs1.spec.replicas,
-                "revision2_value": rs2.spec.replicas,
-                "change_type": "modified"
-            })
+            differences.append(
+                {"field": "replicas", "revision1_value": rs1.spec.replicas, "revision2_value": rs2.spec.replicas, "change_type": "modified"}
+            )
 
         result = {
             "deployment_name": deployment_name,
@@ -711,17 +841,17 @@ def compare_deployment_revisions(deployment_name, namespace, revision1, revision
                 "revision1": {
                     "revision": revision1,
                     "replica_set_name": rs1.metadata.name,
-                    "creation_time": rs1.metadata.creation_timestamp.isoformat() if rs1.metadata.creation_timestamp else None
+                    "creation_time": rs1.metadata.creation_timestamp.isoformat() if rs1.metadata.creation_timestamp else None,
                 },
                 "revision2": {
                     "revision": revision2,
                     "replica_set_name": rs2.metadata.name,
-                    "creation_time": rs2.metadata.creation_timestamp.isoformat() if rs2.metadata.creation_timestamp else None
-                }
+                    "creation_time": rs2.metadata.creation_timestamp.isoformat() if rs2.metadata.creation_timestamp else None,
+                },
             },
             "differences_count": len(differences),
             "differences": differences,
-            "has_changes": len(differences) > 0
+            "has_changes": len(differences) > 0,
         }
 
         logger.info(f"版本对比完成: {len(differences)}个差异")
@@ -729,8 +859,4 @@ def compare_deployment_revisions(deployment_name, namespace, revision1, revision
 
     except Exception as e:
         logger.error(f"对比Deployment版本失败: {str(e)}")
-        return json.dumps({
-            "error": f"对比Deployment版本失败: {str(e)}",
-            "deployment_name": deployment_name,
-            "namespace": namespace
-        })
+        return json.dumps({"error": f"对比Deployment版本失败: {str(e)}", "deployment_name": deployment_name, "namespace": namespace})

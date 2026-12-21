@@ -16,6 +16,7 @@ from apps.core.logger import opspilot_logger as logger
 from apps.opspilot.enum import WorkFlowExecuteType
 from apps.opspilot.models import BotWorkFlow
 from apps.opspilot.utils.execution_interrupt import is_interrupt_requested, is_interrupt_requested_async
+from nats_client.utils import database_sync_to_async
 
 from .core.base_executor import BaseNodeExecutor  # noqa: F401  (保留以兼容历史 from .engine import ...)
 from .core.enums import NodeStatus
@@ -26,7 +27,7 @@ from .execution_repository import ExecutionRepository
 from .flow_graph import FlowGraphMixin
 from .node_registry import node_registry  # noqa: F401  (保留以兼容历史 from .engine import node_registry)
 from .node_runner import NodeRunnerMixin
-from .sse_responder import SSEResponderMixin
+from .sse_responder import SSEResponderMixin, parse_sse_chunk_for_accumulation
 
 
 class ChatFlowEngine(FlowGraphMixin, NodeRunnerMixin, SSEResponderMixin):
@@ -73,9 +74,11 @@ class ChatFlowEngine(FlowGraphMixin, NodeRunnerMixin, SSEResponderMixin):
         # 与写入 execution_contexts，需串行化以避免计数错乱或字典写入竞争。
         self._state_lock = threading.RLock()
 
-        # 解析流程图
-        self.nodes = self._parse_nodes(instance.flow_json)
-        self.edges = self._parse_edges(instance.flow_json)
+        # 先校验并生成仅供本次执行使用的安全结构视图。历史数据保持原样，
+        # 但缺字段/错类型不能在 validate_flow() 之前触发原始 Python 异常。
+        self._flow_structure_errors, execution_flow_json = self._normalize_flow_structure(instance.flow_json)
+        self.nodes = self._parse_nodes(execution_flow_json)
+        self.edges = self._parse_edges(execution_flow_json)
 
         # 构建节点ID到节点的映射字典（用于 O(1) 查找）
         self._node_map: Dict[str, Dict[str, Any]] = {node.get("id"): node for node in self.nodes if node.get("id")}
@@ -101,6 +104,7 @@ class ChatFlowEngine(FlowGraphMixin, NodeRunnerMixin, SSEResponderMixin):
             input_data: 输入数据
         """
         self.variable_manager.set_variable("flow_id", str(self.instance.id))
+        self.variable_manager.flow_name = self.instance.bot.name
         self.variable_manager.set_variable("execution_id", self.execution_id)
         self.variable_manager.set_variable("last_message", input_data.get("last_message", ""))
         self.variable_manager.set_variable("flow_input", input_data)
@@ -246,7 +250,7 @@ class ChatFlowEngine(FlowGraphMixin, NodeRunnerMixin, SSEResponderMixin):
         注意：使用 thread_sensitive=False 避免在 LangGraph 异步节点中触发
         "You cannot submit onto CurrentThreadExecutor from its own thread" 错误。
         """
-        await sync_to_async(self._record_node_execution_result, thread_sensitive=False)(node_id, context)
+        await database_sync_to_async(self._record_node_execution_result, thread_sensitive=False)(node_id, context)
 
     async def _record_execution_result_async(self, input_data: Dict[str, Any], result: Any, success: bool, start_node_type: str = None) -> None:
         """异步记录工作流执行结果（用于 async 上下文）
@@ -254,7 +258,7 @@ class ChatFlowEngine(FlowGraphMixin, NodeRunnerMixin, SSEResponderMixin):
         注意：使用 thread_sensitive=False 避免在 LangGraph 异步节点中触发
         "You cannot submit onto CurrentThreadExecutor from its own thread" 错误。
         """
-        await sync_to_async(self._record_execution_result, thread_sensitive=False)(input_data, result, success, start_node_type)
+        await database_sync_to_async(self._record_execution_result, thread_sensitive=False)(input_data, result, success, start_node_type)
 
     def _get_start_node(self) -> Optional[Dict[str, Any]]:
         """获取起始节点
@@ -290,14 +294,15 @@ class ChatFlowEngine(FlowGraphMixin, NodeRunnerMixin, SSEResponderMixin):
         entry_type = input_data.get("entry_type", "openai")
         logger.info(f"[SSE-Engine] 开始执行 - flow_id: {self.instance.id}, user_id: {user_id}, entry_type: {entry_type}, 节点数: {len(self.nodes)}")
 
+        validation_errors = self.validate_flow()
+        if validation_errors:
+            error_message = f"流程验证失败: {'; '.join(validation_errors)}"
+            return None, None, user_id, entry_type, session_id, "", False, False, self._create_error_response(error_message)
+
         self._initialize_variables(input_data)
 
         node_id = input_data.get("node_id", "")
         self._record_conversation_history(user_id, input_message, "user", entry_type, node_id, session_id)
-
-        validation_errors = self.validate_flow()
-        if validation_errors:
-            return None, None, user_id, entry_type, session_id, node_id, False, False, self._create_error_response("流程验证失败")
 
         start_node = self._get_start_node()
         start_node_type = start_node.get("type", "") if start_node else None
@@ -344,6 +349,11 @@ class ChatFlowEngine(FlowGraphMixin, NodeRunnerMixin, SSEResponderMixin):
         if start_node:
             mapped_input_data = self.set_start_node_variable(input_data, start_node)
 
+        pending_target = self._pending_question_agent(input_data)
+        if pending_target is not None:
+            logger.info("[SSE-Engine] 续接提问节点: %s", pending_target.get("id"))
+            return pending_target, mapped_input_data, None
+
         final_input_data = self._execute_prerequisite_nodes(nodes_to_execute_before, mapped_input_data)
 
         if target_agent_node:
@@ -372,6 +382,19 @@ class ChatFlowEngine(FlowGraphMixin, NodeRunnerMixin, SSEResponderMixin):
             start_node_type,
         )
         return None, final_input_data, self._create_error_response("未找到可执行的agents节点（意图路由失败）")
+
+    def _pending_question_agent(self, input_data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        """标记里的 node_id 仍在当前流程时，跳过意图分类直达该节点。"""
+        pending = input_data.get("pending_question") if isinstance(input_data, dict) else None
+        if not isinstance(pending, dict):
+            return None
+        node_id = str(pending.get("node_id") or "").strip()
+        if not node_id or node_id == "skill_test":
+            return None
+        node = self._get_node_by_id(node_id)
+        if not isinstance(node, dict) or node.get("type") != "agents":
+            return None
+        return node
 
     def _resolve_sse_execute_method(
         self,
@@ -476,14 +499,10 @@ class ChatFlowEngine(FlowGraphMixin, NodeRunnerMixin, SSEResponderMixin):
                             start_node.get("type", "") if start_node else None,
                         )
                         return
-                    # 累积内容用于记录对话历史
-                    if chunk.startswith("data: "):
-                        try:
-                            data_str = chunk[6:].strip()
-                            data_json = json.loads(data_str)
-                            accumulated_content.append(data_json)
-                        except (json.JSONDecodeError, ValueError):
-                            pass
+                    # 累积内容用于记录对话历史（仅解析对最终消息/浏览器步骤有用的事件）
+                    parsed_chunk = parse_sse_chunk_for_accumulation(chunk)
+                    if parsed_chunk is not None:
+                        accumulated_content.append(parsed_chunk)
 
                     yield chunk
 
@@ -980,7 +999,9 @@ class ChatFlowEngine(FlowGraphMixin, NodeRunnerMixin, SSEResponderMixin):
         Returns:
             错误列表，空列表表示无错误
         """
-        errors = []
+        errors = list(self._flow_structure_errors)
+        if errors:
+            return errors
 
         # 检查是否有节点
         if not self.nodes:
@@ -1185,7 +1206,9 @@ class ChatFlowEngine(FlowGraphMixin, NodeRunnerMixin, SSEResponderMixin):
         self, user_id: str, message: Any, role: str, entry_type: str, node_id: str = "", session_id: str = ""
     ):
         """记录对话历史（异步版本，用于 async 上下文）"""
-        await sync_to_async(self._record_conversation_history, thread_sensitive=False)(user_id, message, role, entry_type, node_id, session_id)
+        await database_sync_to_async(self._record_conversation_history, thread_sensitive=False)(
+            user_id, message, role, entry_type, node_id, session_id
+        )
 
 
 # 向后兼容别名

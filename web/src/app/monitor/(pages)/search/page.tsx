@@ -1,19 +1,18 @@
 'use client';
-import React, { useEffect, useState, useRef, useCallback } from 'react';
-import { Tooltip, Card, Empty, Segmented } from 'antd';
+import './register-search-pilot';
+import React, { useEffect, useState, useRef } from 'react';
+import { Segmented } from 'antd';
+import CompactEmptyState from '@/components/compact-empty-state';
 import {
   AppstoreOutlined,
-  BarsOutlined,
-  QuestionCircleFilled
+  BarsOutlined
 } from '@ant-design/icons';
 import useApiClient from '@/utils/request';
 import TimeSelector from '@/components/time-selector';
-import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
 import { useTranslation } from '@/utils/i18n';
-import LineChart from '@/app/monitor/components/charts/lineChart';
 import { TimeSelectorDefaultValue, TimeValuesProps } from '@/app/monitor/types';
 import { Dayjs } from 'dayjs';
-import { useUnitTransform } from '@/app/monitor/hooks/useUnitTransform';
+import { useSearchParams } from 'next/navigation';
 import {
   SearchPayload,
   QueryPanelRef,
@@ -25,33 +24,72 @@ import {
 import { attachGapIntervals } from '@/app/monitor/utils/gapIntervals';
 import dayjs from 'dayjs';
 import QueryPanel from './queryPanel';
+import SearchResultCard from './searchResultCard';
+import { publishSearchSnapshot } from './search.pilot';
+import {
+  applySearchPresentationToAll,
+  emptySearchChartPresentation,
+  seedSearchChartPresentation,
+  type SearchChartPresentation
+} from './searchChartPresentation';
 import {
   buildSearchQueryParams,
+  expandSearchCards,
   getMetricsMapKey,
   resolveMetricSelection
 } from './searchQueryLogic';
+import { parseSearchTimeQueryParams } from '@/app/monitor/utils/searchTimeQuery';
+
+const SEARCH_LAYOUT_STORAGE_KEY = 'bk-lite.monitor.search.layoutMode';
+const SEARCH_DEFAULT_REFRESH_MS = 60_000;
+
+const readStoredLayoutMode = (): 'single' | 'double' | null => {
+  if (typeof window === 'undefined') return null;
+  const stored = window.localStorage.getItem(SEARCH_LAYOUT_STORAGE_KEY);
+  return stored === 'single' || stored === 'double' ? stored : null;
+};
 
 const SearchView: React.FC = () => {
-  const { get } = useApiClient();
+  const { post } = useApiClient();
   const { t } = useTranslation();
-  const { findUnitNameById } = useUnitTransform();
+  const searchParams = useSearchParams();
+  const parsedSearchTime = parseSearchTimeQueryParams(searchParams);
   const queryPanelRef = useRef<QueryPanelRef>(null);
   const [layoutMode, setLayoutMode] = useState<'single' | 'double'>('single');
-  const [timeValues, setTimeValues] = useState<TimeValuesProps>({
-    timeRange: [],
-    originValue: 15
-  });
+  const [timeValues, setTimeValues] = useState<TimeValuesProps>(
+    parsedSearchTime.timeValues
+  );
   const [timeDefaultValue, setTimeDefaultValue] =
-    useState<TimeSelectorDefaultValue>({
-      selectValue: 15,
-      rangePickerVaule: null
-    });
+    useState<TimeSelectorDefaultValue>(() => ({
+      selectValue: parsedSearchTime.selectValue,
+      rangePickerVaule:
+        parsedSearchTime.rangeStart != null && parsedSearchTime.rangeEnd != null
+          ? [dayjs(parsedSearchTime.rangeStart), dayjs(parsedSearchTime.rangeEnd)]
+          : null
+    }));
   const [chartItems, setChartItems] = useState<ChartItem[]>([]);
-  const [frequence, setFrequence] = useState<number>(0);
+  const [presentationByGroupId, setPresentationByGroupId] = useState<
+    Record<string, SearchChartPresentation>
+  >({});
+  const [frequence, setFrequence] = useState<number>(SEARCH_DEFAULT_REFRESH_MS);
   const timerRef = useRef<NodeJS.Timeout | null>(null);
   const searchAbortControllerRef = useRef<AbortController | null>(null);
   const searchRequestIdRef = useRef<number>(0);
   const lastSearchPayloadRef = useRef<SearchPayload | null>(null);
+
+  useEffect(() => {
+    const payload = queryPanelRef.current?.getSearchPayload() || lastSearchPayloadRef.current;
+    publishSearchSnapshot({
+      payload,
+      charts: chartItems,
+    });
+    return () => publishSearchSnapshot(null);
+  }, [chartItems, timeValues]);
+
+  useEffect(() => {
+    const stored = readStoredLayoutMode();
+    if (stored) setLayoutMode(stored);
+  }, []);
 
   const clearTimer = () => {
     if (timerRef.current) clearInterval(timerRef.current);
@@ -95,59 +133,88 @@ const SearchView: React.FC = () => {
     payload: SearchPayload
   ) => {
     const validGroups = payload.queryGroups.filter(
-      (g) => g.metric && g.instanceIds.length > 0
+      (g) => g.instanceIds.length > 0
     );
-    if (!validGroups?.length) return;
+    const cards = expandSearchCards(validGroups);
+    if (!cards.length) return;
+    setPresentationByGroupId((prev) =>
+      seedSearchChartPresentation(
+        prev,
+        cards.map((card) => ({
+          id: card.cardId,
+          viewMode: card.group.viewMode,
+          tableKind: card.group.tableKind
+        }))
+      )
+    );
     searchAbortControllerRef.current?.abort();
     const abortController = new AbortController();
     searchAbortControllerRef.current = abortController;
     const currentRequestId = ++searchRequestIdRef.current;
-    const initialChartItems: ChartItem[] = validGroups.map((group) => {
-      const dataKey = getMetricsMapKey(group.object, group.plugin);
+    const initialChartItems: ChartItem[] = cards.map((card) => {
+      const dataKey = getMetricsMapKey(card.group.object, card.group.plugin);
       const metrics = payload.metricsMap[dataKey] || [];
-      const metricItem = resolveMetricSelection(metrics, group.metric);
-      const objectItem = payload.objectsMap[String(group.object)];
+      const metricItem = resolveMetricSelection(metrics, card.metricId);
+      const objectItem = payload.objectsMap[String(card.group.object)];
       return {
-        groupId: group.id,
-        groupName: group.name,
+        cardId: card.cardId,
+        groupId: card.group.id,
+        groupName: card.group.name,
         metric: metricItem,
         data: [],
         unit: '',
         loading: true,
         duration: 0,
         objectName: objectItem?.display_name || '',
-        aggregation: group.aggregation || 'AVG'
+        aggregation: card.group.aggregation || 'AVG'
       };
     });
     if (type !== 'timer') {
       setChartItems(initialChartItems);
     }
-    const requests = validGroups.map(async (group, index) => {
+    const requests = cards.map(async (card) => {
       const startTime = Date.now();
+      const patchCard = (updates: Partial<ChartItem>) => {
+        setChartItems((prev) =>
+          prev.map((item) =>
+            item.cardId === card.cardId ? { ...item, ...updates } : item
+          )
+        );
+      };
       try {
-        const dataKey = getMetricsMapKey(group.object, group.plugin);
+        const dataKey = getMetricsMapKey(card.group.object, card.group.plugin);
         const metrics = payload.metricsMap[dataKey] || [];
         const instances = payload.instancesMap[dataKey] || [];
         const params = buildSearchQueryParams({
-          group,
+          group: card.group,
           metrics,
           instances,
-          timeRange: _timeRange
+          timeRange: _timeRange,
+          metricId: card.metricId
         });
-        const responseData = await get(
-          '/monitor/api/metrics_instance/query_range/',
+        // 实例列表尚未对齐时 selectedInstances 可能为空；勿发受控查询以免触发 instance_ids 校验刷屏。
+        if (!Array.isArray(params.instance_ids) || params.instance_ids.length === 0) {
+          if (currentRequestId !== searchRequestIdRef.current) return;
+          patchCard({ data: [], loading: false, duration: Date.now() - startTime });
+          return;
+        }
+        const responseData = await post(
+          '/monitor/api/metrics_instance/query_by_metric_range/',
+          params,
           {
-            params,
-            signal: abortController.signal
+            signal: abortController.signal,
+            // 自动刷新沿用上一次查询。失败时拦截器已经在手动搜索时提示过，
+            // 定时重试不再每分钟弹一次。
+            suppressErrorNotification: type === 'timer'
           }
         );
         if (currentRequestId !== searchRequestIdRef.current) return;
         const data = responseData.data?.result || [];
         const displayUnit = responseData.data?.unit || '';
+        const targetMetric = resolveMetricSelection(metrics, card.metricId);
         const list = instances
-          .filter((item) => group.instanceIds.includes(item.instance_id))
+          .filter((item) => card.group.instanceIds.includes(item.instance_id))
           .map((item) => {
-            const targetMetric = resolveMetricSelection(metrics, group.metric);
             return {
               instance_id_values: item.instance_id_values,
               instance_name: item.instance_name,
@@ -162,25 +229,15 @@ const SearchView: React.FC = () => {
           renderChart(data, list),
           responseData.data?.gaps || []
         );
-        const duration = Date.now() - startTime;
-        setChartItems((prev) =>
-          prev.map((item, i) => {
-            if (i === index) {
-              item.data = chartData;
-              item.unit = displayUnit;
-              item.loading = false;
-              item.duration = duration;
-            }
-            return item;
-          })
-        );
+        patchCard({
+          data: chartData,
+          unit: displayUnit,
+          loading: false,
+          duration: Date.now() - startTime
+        });
       } catch {
-        const duration = Date.now() - startTime;
-        setChartItems((prev) =>
-          prev.map((item, i) =>
-            i === index ? { ...item, loading: false, duration } : item
-          )
-        );
+        if (currentRequestId !== searchRequestIdRef.current) return;
+        patchCard({ loading: false, duration: Date.now() - startTime });
       }
     });
     await Promise.all(requests);
@@ -212,35 +269,57 @@ const SearchView: React.FC = () => {
     handleSearch('refresh', timeRange);
   };
 
-  const getUnit = useCallback(
-    (unit: string) => {
-      const unitName = findUnitNameById(unit);
-      return unitName ? `（${unitName}）` : '';
-    },
-    [findUnitNameById]
-  );
+  const updatePresentation = (
+    cardId: string,
+    groupId: string,
+    next: SearchChartPresentation
+  ) => {
+    setPresentationByGroupId((prev) => ({ ...prev, [cardId]: next }));
+    queryPanelRef.current?.updateGroupPresentation(groupId, {
+      viewMode: next.view,
+      tableKind: next.tableKind
+    });
+  };
+
+  const applyPresentationToAll = (source: SearchChartPresentation) => {
+    const cardIds = chartItems.map((item) => item.cardId || item.groupId);
+    setPresentationByGroupId((prev) =>
+      applySearchPresentationToAll(prev, cardIds, source)
+    );
+    [...new Set(chartItems.map((item) => item.groupId))].forEach((groupId) => {
+      queryPanelRef.current?.updateGroupPresentation(groupId, {
+        viewMode: source.view,
+        tableKind: source.tableKind
+      });
+    });
+  };
 
   return (
     <div
-      className="flex h-full"
+      className="flex h-full min-h-0 min-w-0 w-full"
       style={{ backgroundColor: 'var(--color-bg-1)' }}
     >
       {/* 左侧查询面板 */}
       <QueryPanel ref={queryPanelRef} onSearch={handleSearchFromPanel} />
       {/* 右侧内容区 */}
-      <div className="flex-1 flex flex-col overflow-hidden">
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
         {/* 顶部工具栏 */}
         <div className="flex items-center justify-end p-5 pb-0">
           <div className="flex items-center gap-4">
             <TimeSelector
               defaultValue={timeDefaultValue}
+              frequenceValue={frequence}
               onChange={onTimeChange}
               onFrequenceChange={onFrequenceChange}
               onRefresh={onRefresh}
             />
             <Segmented
               value={layoutMode}
-              onChange={(value) => setLayoutMode(value as 'single' | 'double')}
+              onChange={(value) => {
+                const next = value as 'single' | 'double';
+                setLayoutMode(next);
+                window.localStorage.setItem(SEARCH_LAYOUT_STORAGE_KEY, next);
+              }}
               options={[
                 {
                   value: 'single',
@@ -265,62 +344,35 @@ const SearchView: React.FC = () => {
               }`}
             >
               {chartItems.map((item) => (
-                <Card
-                  key={item.groupId}
-                  size="small"
-                  style={{ boxShadow: '0 2px 8px rgba(0,0,0,0.08)' }}
-                  title={
-                    <div className="flex items-center">
-                      <EllipsisWithTooltip
-                        text={`${item.aggregation}(${item.objectName}-${item.metric?.display_name || '--'})`}
-                        className="font-medium truncate max-w-[calc(100%-150px)]"
-                      />
-                      <span className="font-medium flex-shrink-0">
-                        <span className="text-[var(--color-text-3)] text-[12px]">
-                          {getUnit(item.unit)}
-                        </span>
-                        {item.metric?.display_description && (
-                          <Tooltip title={item.metric.display_description}>
-                            <QuestionCircleFilled
-                              className={`cursor-help text-xs align-super ${getUnit(item.unit) ? 'ml-[-6px]' : ''} text-[var(--color-text-3)]`}
-                            />
-                          </Tooltip>
-                        )}
-                      </span>
-                      {!item.loading && item.duration > 0 && (
-                        <span className="text-xs text-[var(--color-text-3)] font-normal flex-shrink-0 whitespace-nowrap ml-[10px]">
-                          {t('monitor.search.duration')} {item.duration}
-                          {t('monitor.search.ms')}
-                        </span>
-                      )}
-                    </div>
+                <SearchResultCard
+                  key={item.cardId || item.groupId}
+                  item={item}
+                  layoutMode={layoutMode}
+                  presentation={
+                    presentationByGroupId[item.cardId || item.groupId] ||
+                    emptySearchChartPresentation()
                   }
-                  loading={item.loading}
-                  styles={{
-                    body: { padding: '12px' }
-                  }}
-                >
-                  <div
-                    className={
-                      layoutMode === 'double' ? 'h-[220px]' : 'h-[280px]'
-                    }
-                  >
-                    <LineChart
-                      metric={item.metric || undefined}
-                      data={item.data}
-                      unit={item.unit}
-                      showDimensionTable={layoutMode === 'single'}
-                      key={layoutMode}
-                      syncId="monitor-search-charts"
-                      onXRangeChange={onXRangeChange}
-                    />
-                  </div>
-                </Card>
+                  showApplyAll={chartItems.length > 1}
+                  onPresentationChange={(next) =>
+                    updatePresentation(
+                      item.cardId || item.groupId,
+                      item.groupId,
+                      next
+                    )
+                  }
+                  onApplyAll={() =>
+                    applyPresentationToAll(
+                      presentationByGroupId[item.cardId || item.groupId] ||
+                        emptySearchChartPresentation()
+                    )
+                  }
+                  onXRangeChange={onXRangeChange}
+                />
               ))}
             </div>
           ) : (
             <div className="flex items-center justify-center h-full">
-              <Empty description={t('monitor.search.noData')} />
+              <CompactEmptyState description={t('monitor.search.noData')} />
             </div>
           )}
         </div>

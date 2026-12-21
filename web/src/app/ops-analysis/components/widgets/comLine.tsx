@@ -1,24 +1,65 @@
-import React, { useEffect, useRef, useCallback, useState } from 'react';
+import React, { useEffect, useRef, useCallback, useMemo, useState } from 'react';
 import ReactEcharts from 'echarts-for-react';
-import { Spin, Empty } from 'antd';
+import { Spin } from 'antd';
 import { randomColorForLegend } from '@/app/ops-analysis/utils/randomColorForChart';
+import { applyBarLineGuides, withoutReferenceGuideSeries } from '@/app/ops-analysis/utils/barLineGuides';
 import { ChartDataTransformer } from '@/app/ops-analysis/utils/chartDataTransform';
+import { CHART_DISPLAY_I18N, readChartDisplay } from '@/app/ops-analysis/utils/chartDisplay';
+import { buildLineBarSeries, lineBarSeriesTooltipLabel } from '@/app/ops-analysis/utils/lineBarSeries';
+import {
+  dashOverlayValueSplits,
+  hasOverlaySeries,
+  lineBarPointFormat,
+  lineBarTooltipMarkerRadius,
+  OVERLAY_CATEGORY_LABEL_INTERVAL,
+  overlayLegendMark,
+  overlaySeriesStack,
+  overlayValueFormat,
+  planLineBarYAxis,
+  presentConfiguredLineBar,
+  restyleOverlayComboSeries,
+} from '@/app/ops-analysis/utils/lineBarOverlay';
+import { useOverlayPlotWidth } from './shared/useOverlayPlotWidth';
+import {
+  resolveDataLinkTooltipTheme,
+  shouldShowDataLinkHint,
+  wrapDataLinkTooltipFormatter,
+} from '@/app/ops-analysis/utils/interactionLinkHint';
+import {
+  bindTrendGridClick,
+  resolveTrendGridClick,
+  trendColumnCanOpen,
+  trendPointsFromTooltip,
+  type TrendGridChart,
+} from '@/app/ops-analysis/utils/trendLink';
+import { createDelayedClickScheduler } from '@/app/ops-analysis/utils/interactionBehavior';
+import { useWidgetDataLink } from '@/app/ops-analysis/components/interactionTitleIcon';
 import { useTranslation } from '@/utils/i18n';
 import {
   getOpsChartColorsByMode,
   getOpsChartThemeByMode,
+  isScreenChartThemeMode,
   resolveOpsChartThemeName,
 } from '@/app/ops-analysis/utils/chartTheme';
 import ChartLegend from '@/app/ops-analysis/components/chartLegend';
+import WidgetState from '@/app/ops-analysis/components/widget-state';
+import type { DatasourceItem } from '@/app/ops-analysis/types/dataSource';
 import type {
   ScreenRenderContext,
   ValueConfig,
 } from '@/app/ops-analysis/types/dashBoard';
+import { toLineBarFieldMapping } from '@/app/ops-analysis/utils/lineBarFieldMapping';
 import {
   getScreenWidgetScale,
   scaleScreenMetric,
   scaleScreenMetricFloat,
 } from './shared/screenMetrics';
+import { AXIS_TOOLTIP_FONT_PX, AXIS_TOOLTIP_HEADER_GAP_PX, AXIS_TOOLTIP_MARKER_PX, AXIS_TOOLTIP_PADDING_Y_PX, AXIS_TOOLTIP_ROW_GAP_PX, ECHARTS_AXIS_TOOLTIP_BODY_ATTR, ECHARTS_AXIS_TOOLTIP_HEADER_ATTR, ECHARTS_AXIS_TOOLTIP_SERIES_ATTR, axisTooltipComfortForScale, axisTooltipLinkHintHeight, axisTooltipSeriesColorStyle, bindAxisTooltipSeriesFocus, placeEChartsAxisTooltip, useChartTooltipWheelScrollRef } from '@/components/echarts-tooltip-card';
+import {
+  formatLineBarAxisTick,
+  formatVisibleChartValue,
+  getLineBarYAxisName,
+} from '@/app/ops-analysis/utils/chartValueFormat';
 
 interface EChartsInstance {
   dispatchAction: (payload: Record<string, any>) => void;
@@ -29,69 +70,50 @@ interface TrendLineProps {
   loading?: boolean;
   onReady?: (ready: boolean) => void;
   config?: ValueConfig;
+  dataSource?: DatasourceItem;
   screenRenderContext?: ScreenRenderContext;
 }
 
-const LINE_SMOOTHNESS = 0.36;
-
-const withAlpha = (color: string, alpha: number) => {
-  const normalized = color.trim();
-
-  if (normalized.startsWith('rgba(')) {
-    const parts = normalized
-      .slice(5, -1)
-      .split(',')
-      .map((part) => part.trim());
-    return `rgba(${parts[0]}, ${parts[1]}, ${parts[2]}, ${alpha})`;
-  }
-
-  if (normalized.startsWith('rgb(')) {
-    const parts = normalized
-      .slice(4, -1)
-      .split(',')
-      .map((part) => part.trim());
-    return `rgba(${parts[0]}, ${parts[1]}, ${parts[2]}, ${alpha})`;
-  }
-
-  return color;
-};
-
-const getSeriesAreaColor = (color: string) => {
-  const top = 0.12;
-  return {
-    type: 'linear' as const,
-    x: 0,
-    y: 0,
-    x2: 0,
-    y2: 1,
-    colorStops: [
-      { offset: 0, color: withAlpha(color, top) },
-      { offset: 0.52, color: withAlpha(color, top * 0.4) },
-      { offset: 1, color: withAlpha(color, 0) },
-    ],
-  };
-};
+// 全部显示时 selected 是 {}。不整段替换 legend，合并会留下之前的 false。
+const LINE_BAR_REPLACE_MERGE = ['series', 'xAxis', 'yAxis', 'legend'];
 
 const TrendLine: React.FC<TrendLineProps> = ({
   rawData,
   loading = false,
   onReady,
   config,
+  dataSource,
   screenRenderContext,
 }) => {
   const { t } = useTranslation();
   const chartRef = useRef<any>(null);
+  const bindTooltipPane = useChartTooltipWheelScrollRef();
+  const { plotWidth, rememberPane } = useOverlayPlotWidth(chartRef, getScreenWidgetScale(screenRenderContext));
+  const chartPaneRef = useCallback((node: HTMLDivElement | null) => {
+    rememberPane(node);
+    bindTooltipPane(node);
+  }, [bindTooltipPane, rememberPane]);
   const themeName = resolveOpsChartThemeName();
-  const usesScreenChartTheme =
-    config?.chartThemeMode === 'screen-dark' ||
-    config?.chartThemeMode === 'screen-light';
-  const chartTheme = getOpsChartThemeByMode(config?.chartThemeMode);
-  const chartColors = usesScreenChartTheme
-    ? getOpsChartColorsByMode(config?.chartThemeMode, themeName)
-    : randomColorForLegend(themeName);
+  const usesScreenChartTheme = isScreenChartThemeMode(config?.chartThemeMode);
+  const chartTheme = useMemo(
+    () => getOpsChartThemeByMode(config?.chartThemeMode),
+    [config?.chartThemeMode, themeName],
+  );
+  const chartColors = useMemo(
+    () => (
+      usesScreenChartTheme
+        ? getOpsChartColorsByMode(config?.chartThemeMode, themeName)
+        : randomColorForLegend(themeName)
+    ),
+    [config?.chartThemeMode, themeName, usesScreenChartTheme],
+  );
   const widgetScale = getScreenWidgetScale(screenRenderContext);
+  const yAxisName = getLineBarYAxisName(config);
   const [legendSelected, setLegendSelected] = useState<Record<string, boolean>>({});
   const [zoomRange, setZoomRange] = useState<{ start: number; end: number }>({ start: 0, end: 100 });
+  const { openPoint, link, surface, chartTooltipHint } = useWidgetDataLink(config);
+  const linkTooltipTheme = resolveDataLinkTooltipTheme(config?.chartThemeMode, themeName);
+  const clickSchedulerRef = useRef(createDelayedClickScheduler());
 
   const isZoomed = zoomRange.start !== 0 || zoomRange.end !== 100;
 
@@ -99,12 +121,44 @@ const TrendLine: React.FC<TrendLineProps> = ({
     setLegendSelected(selected);
   }, []);
 
-  const transformData = (rawData: any) => {
-    return ChartDataTransformer.transformToLineBarData(rawData);
-  };
-
-  const chartData = transformData(rawData);
+  const fieldMapping = useMemo(
+    () => toLineBarFieldMapping(config, dataSource?.field_schema),
+    [config, dataSource?.field_schema],
+  );
+  const chartData = useMemo(
+    () => presentConfiguredLineBar(
+      ChartDataTransformer.transformToLineBarData(rawData, fieldMapping),
+      config,
+      {
+        rawData,
+        mapping: fieldMapping,
+        otherName: t(CHART_DISPLAY_I18N.other),
+        chartType: 'line',
+      },
+    ),
+    [config, fieldMapping, rawData, t],
+  );
   const isDataReady = chartData.categories.length > 0;
+  const openTrendRef = useRef<(offsetX: number, offsetY: number) => void>(() => {});
+  const unbindTrendClickRef = useRef<(() => void) | null>(null);
+  const unbindSeriesFocusRef = useRef<(() => void) | null>(null);
+  openTrendRef.current = (offsetX, offsetY) => {
+    const chart = chartRef.current?.getEchartsInstance?.() as TrendGridChart | undefined;
+    if (!chart) return;
+    const series = chartData.series
+      ? chartData.series
+      : [{ name: t('topology.treeValueTitle'), points: chartData.points }];
+    openPoint(resolveTrendGridClick({
+      chart,
+      offsetX,
+      offsetY,
+      categoryCount: chartData.categories.length,
+      template: link?.url,
+      axisFields: [config?.dimensionField],
+      series,
+      legendSelected,
+    }));
+  };
 
   useEffect(() => {
     if (!loading) {
@@ -142,7 +196,14 @@ const TrendLine: React.FC<TrendLineProps> = ({
     scheduleActivateDataZoomSelect();
   }, [legendSelected, rawData, zoomRange, isDataReady, scheduleActivateDataZoomSelect]);
 
+  useEffect(() => () => {
+    clickSchedulerRef.current.dispose();
+    unbindTrendClickRef.current?.();
+    unbindSeriesFocusRef.current?.();
+  }, []);
+
   const handleDataZoom = useCallback(() => {
+    clickSchedulerRef.current.cancel();
     const instance = chartRef.current?.getEchartsInstance();
     if (!instance) return;
     const opt = instance.getOption?.();
@@ -162,210 +223,190 @@ const TrendLine: React.FC<TrendLineProps> = ({
   }, []);
 
   const handleDblClick = useCallback(() => {
+    clickSchedulerRef.current.cancel();
     if (isZoomed) {
       setZoomRange({ start: 0, end: 100 });
     }
   }, [isZoomed]);
 
-  const handleChartReady = useCallback(() => {
+  const handleChartReady = useCallback((chart: TrendGridChart) => {
+    unbindTrendClickRef.current?.();
+    unbindTrendClickRef.current = null;
+    unbindSeriesFocusRef.current?.();
+    unbindSeriesFocusRef.current = null;
+    if (chart?.getZr) {
+      unbindTrendClickRef.current = bindTrendGridClick(chart, (offsetX, offsetY) => {
+        clickSchedulerRef.current.schedule(() => openTrendRef.current(offsetX, offsetY));
+      });
+    }
+    unbindSeriesFocusRef.current = bindAxisTooltipSeriesFocus(chart);
     if (!isDataReady) return;
     scheduleActivateDataZoomSelect();
   }, [isDataReady, scheduleActivateDataZoomSelect]);
 
-  const option: any = {
-    color: chartColors,
-    animation: false,
-    calculable: true,
-    title: { show: false },
-    legend: {
-      show: false,
-      selected: legendSelected,
-    },
-    toolbox: {
-      show: true,
-      feature: {
-        dataZoom: {
-          show: true,
-          yAxisIndex: 'none',
-          title: { zoom: '', back: '' },
-          icon: { zoom: 'none', back: 'none' },
-          brushStyle: {
-            borderWidth: scaleScreenMetric(2, screenRenderContext),
-            color: chartTheme.zoomBrushColor,
-            borderColor: chartTheme.zoomBrushBorderColor,
+  const option = useMemo(() => {
+    const tooltipSeries: Array<{ name?: string; displayName?: string }> = [];
+    const built: any = {
+      color: chartColors,
+      animation: false,
+      calculable: true,
+      title: { show: false },
+      legend: {
+        show: false,
+        selected: legendSelected,
+      },
+      toolbox: {
+        show: true,
+        feature: {
+          dataZoom: {
+            show: true,
+            yAxisIndex: 'none',
+            title: { zoom: '', back: '' },
+            icon: { zoom: 'none', back: 'none' },
+            brushStyle: {
+              borderWidth: scaleScreenMetric(2, screenRenderContext),
+              color: chartTheme.zoomBrushColor,
+              borderColor: chartTheme.zoomBrushBorderColor,
+            },
+          },
+        },
+        itemSize: 0,
+        top: -9999,
+      },
+      dataZoom: [
+        {
+          type: 'inside',
+          xAxisIndex: 0,
+          start: zoomRange.start,
+          end: zoomRange.end,
+          zoomOnMouseWheel: false,
+          moveOnMouseMove: false,
+          moveOnMouseWheel: false,
+        },
+      ],
+      tooltip: {
+        trigger: 'axis',
+        axisPointer: {
+          type: 'line',
+          lineStyle: {
+            color: chartTheme.axisPointerColor,
+            type: 'dashed',
+            width: scaleScreenMetricFloat(1, screenRenderContext),
+          },
+        },
+        enterable: true,
+        confine: true,
+        hideDelay: 300,
+        transitionDuration: 0,
+        position: function (point: number[], _params: any, el: HTMLElement, _rect: any, size: any) {
+          return placeEChartsAxisTooltip(point, size, el, {
+            x: scaleScreenMetric(40, screenRenderContext),
+            y: scaleScreenMetric(10, screenRenderContext),
+            ...axisTooltipComfortForScale(
+              (value) => scaleScreenMetric(value, screenRenderContext),
+              shouldShowDataLinkHint(surface, link)
+                ? axisTooltipLinkHintHeight(scaleScreenMetric(AXIS_TOOLTIP_FONT_PX, screenRenderContext))
+                : 0,
+            ),
+          });
+        },
+        backgroundColor: chartTheme.tooltipBackgroundColor,
+        borderWidth: 1,
+        borderColor: chartTheme.tooltipBorderColor,
+        extraCssText: `box-shadow: ${chartTheme.tooltipShadow};`,
+        textStyle: {
+          fontSize: scaleScreenMetric(AXIS_TOOLTIP_FONT_PX, screenRenderContext),
+          color: chartTheme.tooltipTextColor,
+        },
+        formatter: wrapDataLinkTooltipFormatter(function (params: any) {
+          if (!params || params.length === 0) return '';
+          const tooltipPaddingY = scaleScreenMetric(AXIS_TOOLTIP_PADDING_Y_PX, screenRenderContext);
+          const tooltipPaddingX = scaleScreenMetric(8, screenRenderContext);
+          const tooltipGap = scaleScreenMetric(AXIS_TOOLTIP_HEADER_GAP_PX, screenRenderContext);
+          const markerSize = scaleScreenMetric(AXIS_TOOLTIP_MARKER_PX, screenRenderContext);
+          const markerGap = scaleScreenMetric(6, screenRenderContext);
+          let content = `<div ${ECHARTS_AXIS_TOOLTIP_HEADER_ATTR} style="padding: ${tooltipPaddingY}px ${tooltipPaddingX}px 0; font-weight: bold;">${params[0].axisValueLabel}</div>`;
+          content += `<div ${ECHARTS_AXIS_TOOLTIP_BODY_ATTR} style="padding: ${tooltipGap}px ${tooltipPaddingX}px ${tooltipPaddingY}px;">`;
+
+          params.forEach((param: any) => {
+            content += `
+              <div ${ECHARTS_AXIS_TOOLTIP_SERIES_ATTR}="${Number.isInteger(param.seriesIndex) ? param.seriesIndex : ''}" style="${axisTooltipSeriesColorStyle(param.color)}display: flex; align-items: center; margin-bottom: ${scaleScreenMetric(AXIS_TOOLTIP_ROW_GAP_PX, screenRenderContext)}px;">
+                <span style="display: inline-block; width: ${markerSize}px; height: ${markerSize}px; background-color: ${param.color}; border-radius: ${hasOverlaySeries(chartData) ? lineBarTooltipMarkerRadius(param.seriesType, scaleScreenMetric(2, screenRenderContext)) : '50%'}; margin-right: ${markerGap}px;"></span>
+                <span>${lineBarSeriesTooltipLabel(tooltipSeries, param.seriesIndex, param.seriesName)}: ${formatVisibleChartValue(param.value, hasOverlaySeries(chartData) ? lineBarPointFormat(config, chartData?.series?.[param.seriesIndex]) : config)}</span>
+              </div>`;
+          });
+
+          content += '</div>';
+          return content;
+        }, {
+          surface,
+          link,
+          footerText: chartTooltipHint,
+          theme: linkTooltipTheme,
+          includeFooter: (params: unknown) => trendColumnCanOpen(
+            link?.url,
+            [config?.dimensionField],
+            trendPointsFromTooltip(params),
+          ),
+        }),
+      },
+      grid: {
+        top: scaleScreenMetric(yAxisName ? 28 : 18, screenRenderContext),
+        left: scaleScreenMetric(16, screenRenderContext),
+        right: scaleScreenMetric(16, screenRenderContext),
+        bottom: scaleScreenMetric(8, screenRenderContext),
+        containLabel: true,
+      },
+      xAxis: {
+        type: 'category',
+        data: chartData?.categories || [],
+        nameRotate: -90,
+        axisLabel: {
+          margin: scaleScreenMetric(15, screenRenderContext),
+          textStyle: {
+            color: chartTheme.axisLabelColor,
+            fontSize: scaleScreenMetric(11, screenRenderContext),
+          },
+          rotate: 0,
+          interval: hasOverlaySeries(chartData)
+            ? OVERLAY_CATEGORY_LABEL_INTERVAL
+            : 'auto',
+          formatter: function (value: string) {
+            return value;
+          },
+        },
+        axisLine: {
+          lineStyle: {
+            color: chartTheme.axisLineColor,
+          },
+        },
+        axisTick: {
+          show: false,
+        },
+        splitLine: {
+          show: false,
+          lineStyle: {
+            color: chartTheme.splitLineColor,
           },
         },
       },
-      itemSize: 0,
-      top: -9999,
-    },
-    dataZoom: [
-      {
-        type: 'inside',
-        xAxisIndex: 0,
-        start: zoomRange.start,
-        end: zoomRange.end,
-        zoomOnMouseWheel: false,
-        moveOnMouseMove: false,
-        moveOnMouseWheel: false,
-      },
-    ],
-    tooltip: {
-      trigger: 'axis',
-      axisPointer: {
-        type: 'line',
-        lineStyle: {
-          color: chartTheme.axisPointerColor,
-          type: 'dashed',
-          width: scaleScreenMetricFloat(1, screenRenderContext),
-        },
-      },
-      enterable: false,
-      confine: true,
-      position: function (point: number[], _params: any, _dom: any, _rect: any, size: any) {
-        const tooltipWidth = size.contentSize[0];
-        const chartWidth = size.viewSize[0];
-        // 默认放右上方，离鼠标远一些
-        let x = point[0] + scaleScreenMetric(40, screenRenderContext);
-        const y = scaleScreenMetric(10, screenRenderContext);
-        // 如果右边放不下，放左边
-        if (x + tooltipWidth > chartWidth) {
-          x = point[0] - tooltipWidth - scaleScreenMetric(40, screenRenderContext);
-        }
-        return [x, y];
-      },
-      backgroundColor: chartTheme.tooltipBackgroundColor,
-      borderWidth: 1,
-      borderColor: chartTheme.tooltipBorderColor,
-      extraCssText: `box-shadow: ${chartTheme.tooltipShadow};`,
-      textStyle: {
-        fontSize: scaleScreenMetric(12, screenRenderContext),
-        color: chartTheme.tooltipTextColor,
-      },
-      formatter: function (params: any) {
-        if (!params || params.length === 0) return '';
-        const tooltipPaddingY = scaleScreenMetric(4, screenRenderContext);
-        const tooltipPaddingX = scaleScreenMetric(8, screenRenderContext);
-        const tooltipGap = scaleScreenMetric(4, screenRenderContext);
-        const markerSize = scaleScreenMetric(10, screenRenderContext);
-        const markerGap = scaleScreenMetric(6, screenRenderContext);
-        let content = `<div style="padding: ${tooltipPaddingY}px ${tooltipPaddingX}px;">
-          <div style="margin-bottom: ${tooltipGap}px; font-weight: bold;">${params[0].axisValueLabel}</div>`;
-
-        params.forEach((param: any) => {
-          content += `
-            <div style="display: flex; align-items: center; margin-bottom: ${scaleScreenMetric(2, screenRenderContext)}px;">
-              <span style="display: inline-block; width: ${markerSize}px; height: ${markerSize}px; background-color: ${param.color}; border-radius: 50%; margin-right: ${markerGap}px;"></span>
-              <span>${param.seriesName}: ${param.value}</span>
-            </div>`;
-        });
-
-        content += '</div>';
-        return content;
-      },
-    },
-    grid: {
-      top: scaleScreenMetric(18, screenRenderContext),
-      left: scaleScreenMetric(16, screenRenderContext),
-      right: scaleScreenMetric(16, screenRenderContext),
-      bottom: scaleScreenMetric(8, screenRenderContext),
-      containLabel: true,
-    },
-    xAxis: {
-      type: 'category',
-      data: chartData?.categories || [],
-      nameRotate: -90,
-      axisLabel: {
-        margin: scaleScreenMetric(15, screenRenderContext),
-        textStyle: {
-          color: chartTheme.axisLabelColor,
-          fontSize: scaleScreenMetric(11, screenRenderContext),
-        },
-        rotate: 0,
-        interval: 'auto',
-        formatter: function (value: string) {
-          return value;
-        },
-      },
-      axisLine: {
-        lineStyle: {
-          color: chartTheme.axisLineColor,
-        },
-      },
-      axisTick: {
-        show: false,
-      },
-      splitLine: {
-        show: false,
-        lineStyle: {
-          color: chartTheme.splitLineColor,
-        },
-      },
-    },
-    yAxis: {
-      type: 'value',
-      minInterval: 1,
-      axisTick: {
-        show: false,
-      },
-      axisLine: {
-        show: false,
-      },
-      axisLabel: {
-        formatter: function (value: number) {
-          if (value >= 1000) {
-            return (value / 1000).toFixed(1) + 'k';
-          }
-          return value.toString();
-        },
-        textStyle: {
-          color: chartTheme.axisLabelColor,
-          fontSize: scaleScreenMetric(11, screenRenderContext),
-        },
-      },
-      splitLine: {
-        show: true,
-        lineStyle: {
-          color: chartTheme.splitLineColor,
-          type: 'dashed',
-        },
-      },
-    },
-  };
-
-  // 根据数据类型设置 series
-  // 自动双Y轴：当多系列最大值差距超过5倍时启用
-  const DUAL_AXIS_THRESHOLD = 5;
-  let useDualAxis = false;
-  let largeSeriesIndices: number[] = [];
-
-  if (chartData && chartData.series && chartData.series.length >= 2) {
-    const seriesMaxValues = chartData.series.map((item: any) => {
-      const nums = (item.data || []).filter((v: any) => typeof v === 'number' && v > 0);
-      return nums.length > 0 ? Math.max(...nums) : 0;
-    });
-    const maxVal = Math.max(...seriesMaxValues);
-    const minVal = Math.min(...seriesMaxValues.filter((v: number) => v > 0));
-    if (minVal > 0 && maxVal / minVal >= DUAL_AXIS_THRESHOLD) {
-      useDualAxis = true;
-      // 把最大值最大的那些系列放左轴，其余放右轴
-      const threshold = maxVal / DUAL_AXIS_THRESHOLD;
-      largeSeriesIndices = seriesMaxValues
-        .map((v: number, i: number) => (v >= threshold ? i : -1))
-        .filter((i: number) => i >= 0);
-    }
-  }
-
-  if (useDualAxis) {
-    // 双Y轴配置
-    option.yAxis = [
-      {
+      yAxis: {
         type: 'value',
+        name: yAxisName,
+        nameGap: 6,
+        nameTextStyle: {
+          color: chartTheme.axisLabelColor,
+          fontSize: scaleScreenMetric(11, screenRenderContext),
+        },
         minInterval: 1,
-        axisTick: { show: false },
-        axisLine: { show: false },
+        axisTick: {
+          show: false,
+        },
+        axisLine: {
+          show: false,
+        },
         axisLabel: {
-          formatter: (value: number) => value >= 1000 ? (value / 1000).toFixed(1) + 'k' : value.toString(),
+          formatter: (value: number) => formatLineBarAxisTick(value, config),
           textStyle: {
             color: chartTheme.axisLabelColor,
             fontSize: scaleScreenMetric(11, screenRenderContext),
@@ -373,147 +414,165 @@ const TrendLine: React.FC<TrendLineProps> = ({
         },
         splitLine: {
           show: true,
-          lineStyle: { color: chartTheme.splitLineColor, type: 'dashed' },
+          lineStyle: {
+            color: chartTheme.splitLineColor,
+            type: 'dashed',
+          },
         },
       },
-      {
-        type: 'value',
-        minInterval: 1,
-        axisTick: { show: false },
-        axisLine: { show: false },
-        axisLabel: {
-          formatter: (value: number) => value >= 1000 ? (value / 1000).toFixed(1) + 'k' : value.toString(),
-          textStyle: {
+    };
+
+    const axisPlan = chartData?.series
+      ? planLineBarYAxis({
+        chartType: 'line',
+        series: chartData.series,
+        rightAxis: config?.overlayRightAxis === true,
+      })
+      : { mode: 'single' as const, yAxisIndex: [] as number[] };
+    const useDualAxis = axisPlan.mode !== 'single';
+    const rightFormat = axisPlan.mode === 'overlay' ? overlayValueFormat(config) : config;
+    const rightAxisName = axisPlan.mode === 'overlay'
+      ? getLineBarYAxisName(rightFormat)
+      : yAxisName;
+
+    if (useDualAxis) {
+      // 双Y轴配置
+      built.yAxis = [
+        {
+          type: 'value',
+          minInterval: 1,
+          axisTick: { show: false },
+          axisLine: { show: false },
+          name: yAxisName,
+          nameGap: 6,
+          nameTextStyle: {
             color: chartTheme.axisLabelColor,
             fontSize: scaleScreenMetric(11, screenRenderContext),
           },
-        },
-        splitLine: { show: false },
-      },
-    ];
-    option.grid.right = scaleScreenMetric(40, screenRenderContext);
-  }
-
-  if (chartData && chartData.series) {
-    option.series = chartData.series.map((item: any, index: number) => ({
-      name: item.name,
-      type: 'line',
-      data: item.data,
-      smooth: LINE_SMOOTHNESS,
-      smoothMonotone: 'x',
-      symbol: 'none',
-      yAxisIndex: useDualAxis
-        ? largeSeriesIndices.includes(index)
-          ? 0
-          : 1
-        : 0,
-      lineStyle: {
-        width: scaleScreenMetricFloat(chartTheme.lineWidth, screenRenderContext),
-        opacity: chartTheme.lineOpacity,
-        shadowBlur: usesScreenChartTheme
-          ? scaleScreenMetric(chartTheme.lineShadowBlur, screenRenderContext)
-          : 0,
-        shadowColor: usesScreenChartTheme
-          ? chartTheme.lineShadowColor
-          : 'transparent',
-      },
-      itemStyle: {
-        borderColor: chartTheme.panelBg,
-        borderWidth: scaleScreenMetricFloat(1, screenRenderContext),
-      },
-      areaStyle: {
-        color: getSeriesAreaColor(chartColors[index % chartColors.length]),
-      },
-      emphasis: {
-        focus: 'series',
-        lineStyle: {
-          width: scaleScreenMetricFloat(
-            chartTheme.lineWidth + 0.8,
-            screenRenderContext,
-          ),
-          shadowBlur: usesScreenChartTheme
-            ? scaleScreenMetric(chartTheme.lineShadowBlur + 4, screenRenderContext)
-            : 0,
-          shadowColor: usesScreenChartTheme
-            ? chartTheme.lineShadowColor
-            : 'transparent',
-        },
-      },
-    }));
-  } else {
-    option.series = [
-      {
-        name: t('topology.treeValueTitle'),
-        type: 'line',
-        data: chartData && chartData.values ? chartData.values : [],
-        smooth: LINE_SMOOTHNESS,
-        smoothMonotone: 'x',
-        symbol: 'none',
-        lineStyle: {
-          width: scaleScreenMetricFloat(chartTheme.lineWidth, screenRenderContext),
-          opacity: chartTheme.lineOpacity,
-          shadowBlur: usesScreenChartTheme
-            ? scaleScreenMetric(chartTheme.lineShadowBlur, screenRenderContext)
-            : 0,
-          shadowColor: usesScreenChartTheme
-            ? chartTheme.lineShadowColor
-            : 'transparent',
-        },
-        itemStyle: {
-          borderColor: chartTheme.panelBg,
-          borderWidth: scaleScreenMetricFloat(1, screenRenderContext),
-        },
-        areaStyle: {
-          color: getSeriesAreaColor(chartColors[0]),
-        },
-        emphasis: {
-          focus: 'series',
-          lineStyle: {
-            width: scaleScreenMetricFloat(
-              chartTheme.lineWidth + 0.8,
-              screenRenderContext,
-            ),
-            shadowBlur: usesScreenChartTheme
-              ? scaleScreenMetric(chartTheme.lineShadowBlur + 4, screenRenderContext)
-              : 0,
-            shadowColor: usesScreenChartTheme
-              ? chartTheme.lineShadowColor
-              : 'transparent',
+          axisLabel: {
+            formatter: (value: number) => formatLineBarAxisTick(value, config),
+            textStyle: {
+              color: chartTheme.axisLabelColor,
+              fontSize: scaleScreenMetric(11, screenRenderContext),
+            },
+          },
+          splitLine: {
+            show: true,
+            lineStyle: { color: chartTheme.splitLineColor, type: 'dashed' },
           },
         },
-      },
-    ];
-  }
+        {
+          type: 'value',
+          name: rightAxisName,
+          nameGap: 6,
+          nameTextStyle: {
+            color: chartTheme.axisLabelColor,
+            fontSize: scaleScreenMetric(11, screenRenderContext),
+          },
+          minInterval: 1,
+          axisTick: { show: false },
+          axisLine: { show: false },
+          axisLabel: {
+            formatter: (value: number) => formatLineBarAxisTick(value, rightFormat),
+            textStyle: {
+              color: chartTheme.axisLabelColor,
+              fontSize: scaleScreenMetric(11, screenRenderContext),
+            },
+          },
+          splitLine: { show: false },
+        },
+      ];
+      built.grid.right = scaleScreenMetric(40, screenRenderContext);
+    }
 
-  // 阈值线（对齐 Grafana）：按 config.thresholdColors 在 Y 轴画水平虚线，
-  // 跳过基线 0 以免杂乱。只挂在第一条系列上，避免重复绘制。
-  const thresholdLines = (config?.thresholdColors || [])
-    .map((th) => ({ value: Number(th.value), color: th.color }))
-    .filter((th) => !Number.isNaN(th.value) && th.value !== 0);
-  if (thresholdLines.length > 0 && option.series.length > 0) {
-    option.series[0].markLine = {
-      symbol: 'none',
-      silent: true,
-      data: thresholdLines.map((th) => ({
-        yAxis: th.value,
-        lineStyle: {
-          color: th.color,
-          type: 'dashed',
-          width: scaleScreenMetricFloat(1.5, screenRenderContext),
-        },
-        label: {
-          show: true,
-          position: 'insideEndTop',
-          formatter: String(th.value),
-          color: th.color,
-          fontSize: scaleScreenMetric(10, screenRenderContext),
-        },
-      })),
+    const lineStyle = {
+      scale: (px: number) => scaleScreenMetric(px, screenRenderContext),
+      scaleFloat: (px: number) => scaleScreenMetricFloat(px, screenRenderContext),
+      usesScreenChartTheme,
+      lineWidth: chartTheme.lineWidth,
+      lineOpacity: chartTheme.lineOpacity,
+      lineShadowBlur: chartTheme.lineShadowBlur,
+      lineShadowColor: chartTheme.lineShadowColor,
+      panelBg: chartTheme.panelBg,
+      barShadowBlur: chartTheme.barShadowBlur,
+      barShadowColor: chartTheme.barShadowColor,
     };
-  }
+    built.series = buildLineBarSeries({
+      data: chartData?.series
+        ? chartData
+        : { ...chartData, values: chartData?.values ?? [] },
+      role: 'line',
+      overlayRole: 'bar',
+      palette: chartColors,
+      singleSeriesName: t('topology.treeValueTitle'),
+      style: lineStyle,
+    });
+    if (chartData?.series) {
+      built.series.forEach((series: { yAxisIndex?: number }, index: number) => {
+        series.yAxisIndex = axisPlan.yAxisIndex[index] ?? 0;
+      });
+    }
+    if (hasOverlaySeries(chartData)) {
+      restyleOverlayComboSeries(built.series, {
+        plotWidth,
+        categoryCount: chartData?.categories.length ?? 0,
+        screenScale: widgetScale,
+        palette: chartColors,
+      });
+    }
 
-  const legendData = option.series.map((item: { name?: string }) => ({
+    const display = readChartDisplay(config);
+    const overlay = hasOverlaySeries(chartData);
+    applyBarLineGuides({
+      series: built.series,
+      yAxis: Array.isArray(built.yAxis) ? built.yAxis[0] : built.yAxis,
+      ...(Array.isArray(built.yAxis) ? { yAxes: built.yAxis } : {}),
+    }, {
+      chart: 'line',
+      display,
+      data: chartData,
+      ...(overlay ? { seriesStack: overlaySeriesStack(built.series, display.stackBars === true) } : {}),
+      thresholdColors: config?.thresholdColors,
+      scale: (px) => scaleScreenMetric(px, screenRenderContext),
+      scaleFloat: (px) => scaleScreenMetricFloat(px, screenRenderContext),
+    });
+    if (hasOverlaySeries(chartData)) {
+      dashOverlayValueSplits(built.yAxis);
+    }
+
+    tooltipSeries.splice(0, tooltipSeries.length, ...built.series);
+    return built;
+  }, [
+    chartColors,
+    chartData,
+    chartTheme,
+    chartTooltipHint,
+    config,
+    legendSelected,
+    link?.kind,
+    link?.name,
+    link?.openMode,
+    link?.url,
+    linkTooltipTheme,
+    screenRenderContext,
+    surface,
+    t,
+    usesScreenChartTheme,
+    plotWidth,
+    widgetScale,
+    yAxisName,
+    zoomRange,
+  ]);
+
+  const legendData = withoutReferenceGuideSeries(option.series).map((item: {
+    id?: string;
+    name?: string;
+    displayName?: string;
+    type?: string;
+  }) => ({
     name: item.name || t('topology.treeValueTitle'),
+    ...(item.displayName ? { label: item.displayName } : {}),
+    ...(hasOverlaySeries(chartData) ? { mark: overlayLegendMark(item.type) } : {}),
   }));
 
   if (loading) {
@@ -525,27 +584,29 @@ const TrendLine: React.FC<TrendLineProps> = ({
   }
 
   if (!isDataReady || !chartData || chartData.categories.length === 0) {
-    return (
-      <div className="h-full flex flex-col items-center justify-center">
-        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} />
-      </div>
-    );
+    return <WidgetState />;
   }
 
   return (
     <div
-      className="h-full flex"
+      className="flex h-full min-h-0 pt-2"
       style={{ gap: scaleScreenMetric(8, screenRenderContext) }}
     >
       {/* 图表区域 */}
-      <div className="flex-1 min-w-0 relative">
+      <div ref={chartPaneRef} className="flex-1 min-w-0 relative">
         {isZoomed && (
           <button
             onClick={handleResetZoom}
-            className="absolute top-0 right-1 z-10 px-1.5 py-0.5 text-[10px] leading-tight rounded shadow-sm transition-colors cursor-pointer"
+            className="absolute z-10 cursor-pointer shadow-sm transition-colors"
             style={{
+              top: 0,
+              right: scaleScreenMetric(4, screenRenderContext),
+              padding: `${scaleScreenMetric(2, screenRenderContext)}px ${scaleScreenMetric(6, screenRenderContext)}px`,
+              fontSize: scaleScreenMetric(12, screenRenderContext),
+              lineHeight: 1.25,
+              borderRadius: scaleScreenMetric(4, screenRenderContext),
               backgroundColor: 'var(--color-bg-2)',
-              border: '1px solid var(--color-border-1)',
+              border: `${scaleScreenMetricFloat(1, screenRenderContext)}px solid var(--color-border-1)`,
               color: 'var(--color-text-2)',
             }}
             onMouseEnter={(event) => {
@@ -565,10 +626,14 @@ const TrendLine: React.FC<TrendLineProps> = ({
         <ReactEcharts
           ref={chartRef}
           option={option}
-          notMerge={true}
+          notMerge={false}
+          replaceMerge={LINE_BAR_REPLACE_MERGE}
           style={{ height: '100%', width: '100%' }}
           onChartReady={handleChartReady}
-          onEvents={{ datazoom: handleDataZoom, dblclick: handleDblClick }}
+          onEvents={{
+            datazoom: handleDataZoom,
+            dblclick: handleDblClick,
+          }}
         />
       </div>
 

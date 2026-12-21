@@ -14,41 +14,84 @@ class TestApplyIpDiscoveryVmRows:
     def test_按任务所选子网回写_空子网也会触发离线(self, monkeypatch):
         from apps.cmdb.services import ipam_discovery
 
-        task = SimpleNamespace(params={"subnet_ids": [1, 2]}, instances={})
+        subnet_uuid_1 = "63e4a531-b6bb-43cc-9eae-8eb8a09f795e"
+        subnet_uuid_2 = "8fe27a46-1fc0-41df-8db4-8d817e164291"
+        task = SimpleNamespace(params={"subnet_uuids": [subnet_uuid_1, subnet_uuid_2]}, instances={})
         calls = []
 
-        def fake_apply(subnet_id, alive):
-            calls.append((str(subnet_id), alive))
+        def fake_apply(subnet_id, alive, snapshot_complete=True):
+            calls.append((str(subnet_id), alive, snapshot_complete))
             return {
                 "created": len(alive),
                 "updated": 0,
-                "offline": 1 if not alive else 0,
+                "offline": 1 if not alive and snapshot_complete is True else 0,
                 "failed": 0,
                 "format_data": {"add": [], "update": [], "delete": [], "association": [], "all": len(alive)},
             }
 
         monkeypatch.setattr(ipam_discovery, "apply_discovery_result", fake_apply)
 
-        result = ipam_discovery.apply_ip_discovery_vm_rows(
-            task,
-            [
-                {
-                    "collect_status": "success",
-                    "subnet_id": "1",
-                    "ip_addr": "10.0.1.10",
-                    "mac": "AA:BB:CC:DD:EE:FF",
-                }
-            ],
-        )
+        rows = [
+            {
+                "collect_status": "success",
+                "subnet_uuid": subnet_uuid_1,
+                "ip_addr": "10.0.1.10",
+                "mac": "AA:BB:CC:DD:EE:FF",
+            }
+        ]
+        result = ipam_discovery.apply_ip_discovery_vm_rows(task, rows)
 
         assert calls == [
-            ("1", [{"ip": "10.0.1.10", "mac": "AA:BB:CC:DD:EE:FF"}]),
-            ("2", []),
+            (subnet_uuid_1, [{"ip": "10.0.1.10", "mac": "AA:BB:CC:DD:EE:FF"}], False),
+            (subnet_uuid_2, [], False),
         ]
         assert result["created"] == 1
-        assert result["offline"] == 1
+        assert result["offline"] == 0
         assert result["failed"] == 0
         assert set(result["format_data"].keys()) == {"add", "update", "delete", "association", "all"}
+
+        calls.clear()
+        complete = ipam_discovery.apply_ip_discovery_vm_rows(task, rows, snapshot_complete=True)
+        assert calls == [
+            (subnet_uuid_1, [{"ip": "10.0.1.10", "mac": "AA:BB:CC:DD:EE:FF"}], True),
+            (subnet_uuid_2, [], True),
+        ]
+        assert complete["created"] == 1
+        assert complete["offline"] == 1
+
+    def test_探活未执行或调用失败时不把地址标离线(self, monkeypatch):
+        from apps.cmdb.services import ipam_discovery
+
+        subnet_uuid = "63e4a531-b6bb-43cc-9eae-8eb8a09f795e"
+        task = SimpleNamespace(params={"subnet_uuids": [subnet_uuid]}, instances={})
+        calls = []
+
+        def fake_apply(subnet_id, alive, snapshot_complete=True):
+            calls.append(snapshot_complete)
+            return {"created": 0, "updated": 0, "offline": 0, "failed": 0, "format_data": empty_format_data()}
+
+        monkeypatch.setattr(ipam_discovery, "apply_discovery_result", fake_apply)
+
+        ipam_discovery.apply_ip_discovery_vm_rows(
+            task,
+            [],
+            snapshot_complete=True,
+            scan_summary={"outcome": "probe_error", "scan_method": "icmp"},
+        )
+        ipam_discovery.apply_ip_discovery_vm_rows(
+            task,
+            [],
+            snapshot_complete=True,
+            scan_summary={"outcome": "no_targets", "scan_method": "tcp"},
+        )
+        ipam_discovery.apply_ip_discovery_vm_rows(
+            task,
+            [],
+            snapshot_complete=True,
+            scan_summary={"outcome": "no_reply", "scan_method": "icmp"},
+        )
+
+        assert calls == [False, False, True]
 
     def test_忽略失败行和缺少关键字段的行(self, monkeypatch):
         from apps.cmdb.services import ipam_discovery
@@ -58,7 +101,8 @@ class TestApplyIpDiscoveryVmRows:
         monkeypatch.setattr(
             ipam_discovery,
             "apply_discovery_result",
-            lambda subnet_id, alive: calls.append((subnet_id, alive)) or {
+            lambda subnet_id, alive: calls.append((subnet_id, alive))
+            or {
                 "created": 0,
                 "updated": 0,
                 "offline": 0,
@@ -82,15 +126,131 @@ class TestApplyIpDiscoveryVmRows:
         assert result["format_data"]["all"] == 0
 
 
+SUBNET_UUID = "63e4a531-b6bb-43cc-9eae-8eb8a09f795e"
+LEDGER_IPS = [
+    {"_id": 11, "ip_addr": "10.0.1.10", "auto_collect": True, "subnet_id": "1", "ip_status": ["online"]},
+    {"_id": 12, "ip_addr": "10.0.1.20", "auto_collect": True, "subnet_id": "1", "ip_status": ["online"]},
+    {"_id": 13, "ip_addr": "10.0.1.30", "auto_collect": False, "subnet_id": "1", "ip_status": ["online"]},
+]
+
+
+def _selected_subnet_task():
+    return SimpleNamespace(params={"subnet_uuids": [SUBNET_UUID]}, instances={})
+
+
+def _patch_subnet_ledger(monkeypatch, ipam_discovery, ips):
+    monkeypatch.setattr(
+        ipam_discovery,
+        "_load_subnets_by_ids",
+        lambda ids: [{"_id": 1, "organization": [7], "inst_uuid": SUBNET_UUID}],
+    )
+    monkeypatch.setattr(ipam_discovery, "_load_subnet_ips", lambda sid: list(ips))
+    writes = []
+    offlines = []
+
+    def fake_system(model_id, instance_info, existing_id=None, organization=None):
+        writes.append(
+            {
+                "model_id": model_id,
+                "existing_id": existing_id,
+                "info": instance_info,
+                "organization": organization,
+            }
+        )
+        return {"_id": existing_id or 501}
+
+    monkeypatch.setattr(ipam_discovery, "_system_create_or_update", staticmethod(fake_system))
+    monkeypatch.setattr(ipam_discovery, "_ensure_subnet_ip_association", lambda subnet_id, ip_id: None)
+    monkeypatch.setattr(ipam_discovery, "_mark_offline", lambda ip_id: offlines.append(ip_id))
+    monkeypatch.setattr(ipam_discovery, "_writeback_subnet_utilization", lambda sids: None)
+    return writes, offlines
+
+
+def _call_vm_rows(ipam_discovery, rows, snapshot_complete):
+    kwargs = {}
+    if snapshot_complete is not None:
+        kwargs["snapshot_complete"] = snapshot_complete
+    return ipam_discovery.apply_ip_discovery_vm_rows(_selected_subnet_task(), rows, **kwargs)
+
+
+class TestIncompleteSnapshotKeepsMissingAddresses:
+    """没有完整轮次时，缺失的自动发现地址保持原状态。"""
+
+    @pytest.mark.parametrize("snapshot_complete", [False, None])
+    def test_空结果不把未出现的自动发现地址标离线(self, monkeypatch, snapshot_complete):
+        from apps.cmdb.services import ipam_discovery
+
+        writes, offlines = _patch_subnet_ledger(monkeypatch, ipam_discovery, LEDGER_IPS)
+
+        result = _call_vm_rows(ipam_discovery, [], snapshot_complete)
+
+        assert offlines == []
+        assert writes == []
+        assert result["offline"] == 0
+        assert result["created"] == 0
+        assert result["updated"] == 0
+        assert result["failed"] == 0
+
+    def test_完整空结果仍把未出现的自动发现地址标离线(self, monkeypatch):
+        from apps.cmdb.services import ipam_discovery
+
+        writes, offlines = _patch_subnet_ledger(monkeypatch, ipam_discovery, LEDGER_IPS)
+
+        result = _call_vm_rows(ipam_discovery, [], True)
+
+        assert offlines == [11, 12]
+        assert 13 not in offlines
+        assert writes == []
+        assert result["offline"] == 2
+        assert result["failed"] == 0
+
+    @pytest.mark.parametrize("snapshot_complete", [False, None])
+    def test_不完整时写入已见地址并保留未见自动发现与手工地址(self, monkeypatch, snapshot_complete):
+        from apps.cmdb.services import ipam_discovery
+
+        writes, offlines = _patch_subnet_ledger(monkeypatch, ipam_discovery, LEDGER_IPS)
+        rows = [
+            {
+                "collect_status": "success",
+                "subnet_uuid": SUBNET_UUID,
+                "ip_addr": "10.0.1.10",
+                "mac": "AA:BB:CC:DD:EE:FF",
+            },
+            {"collect_status": "failed", "subnet_uuid": SUBNET_UUID, "ip_addr": "10.0.1.20", "mac": ""},
+            {
+                "collect_status": "success",
+                "subnet_uuid": SUBNET_UUID,
+                "ip_addr": "10.0.1.30",
+                "mac": "11:22:33:44:55:66",
+            },
+            {"collect_status": "failed", "subnet_uuid": SUBNET_UUID, "ip_addr": "10.0.1.99", "mac": ""},
+        ]
+
+        result = _call_vm_rows(ipam_discovery, rows, snapshot_complete)
+
+        assert [item["info"]["ip_addr"] for item in writes] == ["10.0.1.10"]
+        assert writes[0]["info"]["ip_status"] == ["online"]
+        assert writes[0]["existing_id"] == 11
+        assert offlines == []
+        assert result["offline"] == 0
+        assert result["updated"] == 1
+        assert result["created"] == 0
+        assert result["failed"] == 0
+
+
 class TestApplyDiscoveryResult:
     def test_在线入账_未探到的自动发现置离线_手工不动(self, monkeypatch):
         from apps.cmdb.services import ipam_discovery
 
-        monkeypatch.setattr(ipam_discovery, "_load_subnet_ips", lambda sid: [
-            {"_id": 11, "ip_addr": "10.0.1.10", "auto_collect": True, "subnet_id": "1"},
-            {"_id": 12, "ip_addr": "10.0.1.20", "auto_collect": True, "subnet_id": "1"},
-            {"_id": 13, "ip_addr": "10.0.1.30", "auto_collect": False, "subnet_id": "1"},
-        ])
+        monkeypatch.setattr(
+            ipam_discovery,
+            "_load_subnet_ips",
+            lambda sid: [
+                {"_id": 11, "ip_addr": "10.0.1.10", "auto_collect": True, "subnet_id": "1"},
+                {"_id": 12, "ip_addr": "10.0.1.20", "auto_collect": True, "subnet_id": "1"},
+                {"_id": 13, "ip_addr": "10.0.1.30", "auto_collect": False, "subnet_id": "1"},
+            ],
+        )
         monkeypatch.setattr(ipam_discovery, "_load_subnets_by_ids", lambda ids: [{"_id": 1, "organization": [7]}])
         ups, offs = [], []
         monkeypatch.setattr(ipam_discovery, "_upsert_alive_ip", lambda **kw: ups.append(kw))
@@ -113,9 +273,13 @@ class TestApplyDiscoveryResult:
         """非自动创建的记录(auto_collect 缺失/None)在探到同地址时也不能被覆盖。"""
         from apps.cmdb.services import ipam_discovery
 
-        monkeypatch.setattr(ipam_discovery, "_load_subnet_ips", lambda sid: [
-            {"_id": 21, "ip_addr": "10.0.1.50", "subnet_id": "1"},
-        ])
+        monkeypatch.setattr(
+            ipam_discovery,
+            "_load_subnet_ips",
+            lambda sid: [
+                {"_id": 21, "ip_addr": "10.0.1.50", "subnet_id": "1"},
+            ],
+        )
         monkeypatch.setattr(ipam_discovery, "_load_subnets_by_ids", lambda ids: [{"_id": 1, "organization": [7]}])
         ups, offs = [], []
         monkeypatch.setattr(ipam_discovery, "_upsert_alive_ip", lambda **kw: ups.append(kw))
@@ -123,7 +287,8 @@ class TestApplyDiscoveryResult:
         monkeypatch.setattr(ipam_discovery, "_writeback_subnet_utilization", lambda sids: None)
 
         result = ipam_discovery.apply_discovery_result(
-            subnet_id=1, alive=[{"ip": "10.0.1.50", "mac": ""}],
+            subnet_id=1,
+            alive=[{"ip": "10.0.1.50", "mac": ""}],
         )
 
         assert ups == []
@@ -139,7 +304,8 @@ class TestApplyDiscoveryResultOrganization:
         from apps.cmdb.services import ipam_discovery
 
         monkeypatch.setattr(
-            ipam_discovery, "_load_subnets_by_ids",
+            ipam_discovery,
+            "_load_subnets_by_ids",
             lambda ids: [{"_id": 1, "organization": [7], "subnet_address": "10.0.1.0", "subnet_mask": "24"}],
         )
         monkeypatch.setattr(ipam_discovery, "_load_subnet_ips", lambda sid: [])
@@ -240,7 +406,8 @@ class TestApplyDiscoveryResultSubnetMissing:
         from apps.cmdb.services import ipam_discovery
 
         monkeypatch.setattr(
-            ipam_discovery, "_load_subnets_by_ids",
+            ipam_discovery,
+            "_load_subnets_by_ids",
             lambda ids: [{"_id": 1, "organization": []}],
         )
         ups_calls = []
@@ -257,9 +424,9 @@ class TestApplyDiscoveryResultSubnetMissing:
 
 
 class TestLoadSubnetsByIdsRobustness:
-    """VM 指标的 subnet_id 可能非数字,单条脏数据不能击穿整批。"""
+    """VM 指标的 subnet_uuid 可能非法,单条脏数据不能击穿整批。"""
 
-    def test_load_subnets_by_ids_skips_non_numeric_values(self, monkeypatch):
+    def test_load_subnets_by_ids_skips_invalid_uuids(self, monkeypatch):
         from apps.cmdb.services import ipam_discovery
 
         captured_filters: list = []
@@ -279,18 +446,17 @@ class TestLoadSubnetsByIdsRobustness:
 
         monkeypatch.setattr(ipam_discovery, "GraphClient", lambda *a, **k: _FakeAg())
 
-        rows = ipam_discovery._load_subnets_by_ids([1, "abc", None, "", 2])
+        subnet_uuid = "63e4a531-b6bb-43cc-9eae-8eb8a09f795e"
+        rows = ipam_discovery._load_subnets_by_ids([subnet_uuid, "abc", None, ""])
 
         assert len(rows) == 1
         assert captured_filters
         id_filter = next(
-            (f for f in captured_filters[0] if isinstance(f, dict) and f.get("field") == "id"),
+            (f for f in captured_filters[0] if isinstance(f, dict) and f.get("field") == "inst_uuid"),
             None,
         )
         assert id_filter is not None
-        ids_value = id_filter["value"]
-        assert all(isinstance(i, int) and not isinstance(i, bool) for i in ids_value)
-        assert set(ids_value) == {1, 2}
+        assert id_filter["value"] == [subnet_uuid]
 
     def test_load_subnets_by_ids_returns_empty_when_all_invalid(self):
         from apps.cmdb.services import ipam_discovery
@@ -335,10 +501,14 @@ class TestApplyDiscoveryResultPartialFailure:
         from apps.cmdb.services import ipam_discovery
 
         monkeypatch.setattr(ipam_discovery, "_load_subnets_by_ids", lambda ids: [{"_id": 1, "organization": [7]}])
-        monkeypatch.setattr(ipam_discovery, "_load_subnet_ips", lambda sid: [
-            {"_id": 11, "ip_addr": "10.0.1.10", "auto_collect": True, "subnet_id": "1"},
-            {"_id": 12, "ip_addr": "10.0.1.20", "auto_collect": True, "subnet_id": "1"},
-        ])
+        monkeypatch.setattr(
+            ipam_discovery,
+            "_load_subnet_ips",
+            lambda sid: [
+                {"_id": 11, "ip_addr": "10.0.1.10", "auto_collect": True, "subnet_id": "1"},
+                {"_id": 12, "ip_addr": "10.0.1.20", "auto_collect": True, "subnet_id": "1"},
+            ],
+        )
         monkeypatch.setattr(ipam_discovery, "_upsert_alive_ip", lambda **kw: None)
         monkeypatch.setattr(ipam_discovery, "_writeback_subnet_utilization", lambda sids: None)
 
@@ -390,7 +560,8 @@ class TestApplyIpDiscoveryVmRowsSubnetScoping:
         monkeypatch.setattr(
             ipam_discovery,
             "apply_discovery_result",
-            lambda subnet_id, alive: apply_calls.append((subnet_id, alive)) or {
+            lambda subnet_id, alive: apply_calls.append((subnet_id, alive))
+            or {
                 "created": 0,
                 "updated": 0,
                 "offline": 0,
@@ -432,27 +603,26 @@ class TestApplyIpDiscoveryVmRowsSubnetScoping:
     def test_selected_subnet_scopes_processing_to_task_choice(self, monkeypatch):
         from apps.cmdb.services import ipam_discovery
 
-        task = SimpleNamespace(params={"subnet_ids": [1, 3]}, instances={})
+        subnet_uuid = "63e4a531-b6bb-43cc-9eae-8eb8a09f795e"
+        task = SimpleNamespace(params={"subnet_uuids": [subnet_uuid]}, instances={})
         apply_calls = []
         monkeypatch.setattr(
             ipam_discovery,
             "apply_discovery_result",
-            lambda subnet_id, alive: apply_calls.append((str(subnet_id), [a["ip"] for a in alive]))
+            lambda subnet_id, alive, snapshot_complete=True: apply_calls.append((str(subnet_id), [a["ip"] for a in alive]))
             or {"created": len(alive), "updated": 0, "offline": 0, "failed": 0, "format_data": empty_format_data()},
         )
 
         ipam_discovery.apply_ip_discovery_vm_rows(
             task,
             [
-                {"subnet_id": "1", "ip_addr": "10.0.1.10", "collect_status": "success"},
-                {"subnet_id": "2", "ip_addr": "10.0.2.20", "collect_status": "success"},
-                {"subnet_id": "3", "ip_addr": "10.0.3.30", "collect_status": "success"},
-                {"subnet_id": "5", "ip_addr": "10.0.5.50", "collect_status": "success"},
+                {"subnet_uuid": subnet_uuid, "ip_addr": "10.0.1.10", "collect_status": "success"},
+                {"subnet_uuid": "8fe27a46-1fc0-41df-8db4-8d817e164291", "ip_addr": "10.0.2.20", "collect_status": "success"},
             ],
         )
 
         processed = {sid for sid, _ in apply_calls}
-        assert processed == {"1", "3"}
+        assert processed == {subnet_uuid}
 
 
 class TestSystemWriteHelper:
@@ -481,7 +651,11 @@ class TestSystemWriteHelper:
         )
 
         ipam_discovery._upsert_alive_ip(
-            existing_id=None, subnet_id=1, ip_addr="10.0.1.5", mac="AA:BB", organization=[7],
+            existing_id=None,
+            subnet_id=1,
+            ip_addr="10.0.1.5",
+            mac="AA:BB",
+            organization=[7],
         )
 
         assert len(captured) == 1
@@ -514,10 +688,15 @@ class TestSubnetAssociation:
 
         monkeypatch.setattr(InstanceManage, "instance_create", staticmethod(lambda *a, **k: {"_id": 901}))
         assoc_calls = []
-        monkeypatch.setattr(ipam_discovery, "_ensure_subnet_ip_association", lambda subnet_id, ip_id: assoc_calls.append((subnet_id, ip_id)) or {
-            "success": [{"model_asst_id": "subnet_group_ip", "src_inst_id": subnet_id, "dst_inst_id": ip_id}],
-            "failed": [],
-        })
+        monkeypatch.setattr(
+            ipam_discovery,
+            "_ensure_subnet_ip_association",
+            lambda subnet_id, ip_id: assoc_calls.append((subnet_id, ip_id))
+            or {
+                "success": [{"model_asst_id": "subnet_group_ip", "src_inst_id": subnet_id, "dst_inst_id": ip_id}],
+                "failed": [],
+            },
+        )
 
         out = ipam_discovery._upsert_alive_ip(
             existing_id=None,
@@ -552,3 +731,35 @@ class TestSubnetAssociation:
         rows = ipam_discovery._load_subnet_ips(1)
 
         assert {row["_id"] for row in rows} == {1, 2}
+
+
+class TestIpDiscoveryPluginForwardsSnapshot:
+    @pytest.mark.parametrize("snapshot_complete", [False, True])
+    def test_format_metrics_forwards_snapshot_complete(self, monkeypatch, snapshot_complete):
+        from apps.cmdb.collection.plugins.community.ipam.ip import IPAMDiscoveryCollectionPlugin
+
+        task = SimpleNamespace(id=7001, model_id="ip", instances={}, params={})
+        observed = {}
+
+        def fake_apply(collect_task, rows, snapshot_complete=None, scan_summary=None):
+            observed["task"] = collect_task
+            observed["rows"] = rows
+            observed["snapshot_complete"] = snapshot_complete
+            observed["scan_summary"] = scan_summary
+            return {"format_data": empty_format_data()}
+
+        monkeypatch.setattr(IPAMDiscoveryCollectionPlugin, "get_collect_inst", lambda self: task)
+        monkeypatch.setattr("apps.cmdb.services.ipam_discovery.apply_ip_discovery_vm_rows", fake_apply)
+        runner = IPAMDiscoveryCollectionPlugin(
+            inst_name="ip",
+            inst_id=None,
+            task_id=7001,
+            snapshot_complete=snapshot_complete,
+        )
+        runner.collection_metrics_dict = {"ip_info": [{"ip_addr": "10.0.1.10", "collect_status": "success"}]}
+        runner.format_metrics()
+
+        assert observed["task"] is task
+        assert observed["snapshot_complete"] is snapshot_complete
+        assert observed["scan_summary"] is None
+        assert observed["rows"] == [{"ip_addr": "10.0.1.10", "collect_status": "success"}]

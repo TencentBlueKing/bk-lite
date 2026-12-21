@@ -1,7 +1,7 @@
 'use client';
-import React, { useRef, useState } from 'react';
-import { Descriptions } from 'antd';
-import { TableDataItem, Organization, UserItem } from '@/app/monitor/types';
+import React, { useRef } from 'react';
+import { Button, Descriptions, Tabs, Tag, Tooltip } from 'antd';
+import { TableDataItem, Organization } from '@/app/monitor/types';
 import { useTranslation } from '@/utils/i18n';
 import informationStyle from './index.module.scss';
 import { useLocalizedTime } from '@/hooks/useLocalizedTime';
@@ -10,33 +10,55 @@ import { ObjectItem } from '@/app/monitor/types';
 import { showGroupName } from '@/app/monitor/utils/common';
 import { useUnitTransform } from '@/app/monitor/hooks/useUnitTransform';
 import { useCommon } from '@/app/monitor/context/common';
-import { Popconfirm, message, Button } from 'antd';
-import useMonitorApi from '@/app/monitor/api';
 import { useLevelList } from '@/app/monitor/hooks';
 import { OBJECT_DEFAULT_ICON, LEVEL_MAP } from '@/app/monitor/constants';
 import Permission from '@/components/permission';
+import { formatUserDisplayName } from '@/utils/userDisplay';
+import { getPolicySecondaryContext } from '@/app/monitor/utils/policyDisplayName';
+import { buildMonitorStrategyDetailUrl } from '@/app/monitor/utils/policyRouteUtils';
+import { buildAlertDimensionDisplayItems } from './alertDimensionUtils';
+import {
+  alertConditionTabLabel,
+  buildAlertPolicyNameUrl,
+  formatAlertChartHeading,
+  formatAlertDetailOverlayValue
+} from './alertDetailUtils';
+import AlertHandlerActions from './alertHandlerActions';
+import { formatAlertHandlers } from './alertHandlerUtils';
+import type { AlertConditionChart, AlertSnapshotOverlay } from './alertDetailUtils';
 
 interface InformationProps extends TableDataItem {
   eventData?: TableDataItem[];
+  chartUnit?: string | null;
+  chartXAxisDomain?: [number, number] | null;
+  chartOverlay?: AlertSnapshotOverlay;
+  conditionCharts?: AlertConditionChart[];
 }
 
 const Information: React.FC<InformationProps> = ({
   formData,
   chartData,
-  objects,
+  objects: objectsProp,
   userList,
   onClose,
-  trapData
+  trapData,
+  chartUnit,
+  chartXAxisDomain,
+  chartOverlay,
+  conditionCharts = []
 }) => {
   const { t } = useTranslation();
   const { convertToLocalizedTime } = useLocalizedTime();
   const { findUnitNameById } = useUnitTransform();
   const LEVEL_LIST = useLevelList();
-  const { patchMonitorAlert } = useMonitorApi();
   const commonContext = useCommon();
   const authList = useRef(commonContext?.authOrganizations || []);
   const organizationList: Organization[] = authList.current;
-  const [confirmLoading, setConfirmLoading] = useState(false);
+  const objects = objectsProp ?? [];
+  const dimensionItems = buildAlertDimensionDisplayItems(
+    formData.metric?.dimensions,
+    formData.dimensions
+  );
 
   const checkDetail = (row: TableDataItem) => {
     const monitorItem = objects.find(
@@ -56,30 +78,33 @@ const Information: React.FC<InformationProps> = ({
     window.open(url, '_blank', 'noopener,noreferrer');
   };
 
-  const handleCloseConfirm = async (row: TableDataItem) => {
-    setConfirmLoading(true);
-    try {
-      await patchMonitorAlert(row.id as string, {
-        status: 'closed'
-      });
-      message.success(t('monitor.events.successfullyClosed'));
-      onClose();
-    } finally {
-      setConfirmLoading(false);
-    }
-  };
-
-  const getUsers = (id: string) => {
-    const user = userList.find((item: UserItem) => item.id === id);
-    return user?.display_name || '--';
+  const openPolicyEdit = (row: TableDataItem) => {
+    const monitorItem = objects.find(
+      (item: ObjectItem) => item.id === row.policy?.monitor_object
+    );
+    if (!row.policy?.id || !row.policy?.monitor_object) return;
+    const url = buildMonitorStrategyDetailUrl('edit', {
+      monitorObjId: row.policy.monitor_object,
+      monitorName: monitorItem?.name || monitorItem?.display_name || '',
+      id: row.policy.id,
+      name: row.policy.name || ''
+    });
+    window.open(url, '_blank', 'noopener,noreferrer');
   };
 
   const showNotifiers = (row: TableDataItem) => {
-    const users = row.policy?.notice_users;
-    if (!Array.isArray(users)) return users;
+    // 列表接口会补 notice_users_display；无展示名时再回退到本地 userList 映射
+    if (
+      Array.isArray(row.notice_users_display) &&
+      row.notice_users_display.length
+    ) {
+      return row.notice_users_display.join(',') || '--';
+    }
+    const users = row.notice_users || row.policy?.notice_users;
+    if (!Array.isArray(users) || !users.length) return '--';
     return (
-      (row.policy?.notice_users || [])
-        .map((item: string) => getUsers(item))
+      users
+        .map((item: string | number) => formatUserDisplayName(item, userList))
         .join(',') || '--'
     );
   };
@@ -114,8 +139,31 @@ const Information: React.FC<InformationProps> = ({
             ? convertToLocalizedTime(formData.start_event_time)
             : '--'}
         </Descriptions.Item>
-        <Descriptions.Item label={t('monitor.events.information')} span={3}>
-          {formData.content || '--'}
+        <Descriptions.Item label={t('monitor.events.alertName')} span={3}>
+          <div className="min-w-0 break-all whitespace-pre-wrap">
+            {formData.content || '--'}
+          </div>
+        </Descriptions.Item>
+        <Descriptions.Item label={t('monitor.events.dimension')} span={3}>
+          {dimensionItems.length ? (
+            <div className="flex min-w-0 flex-col gap-1">
+              {dimensionItems.map((item) => (
+                <div
+                  key={item.key}
+                  className="flex min-w-0 items-start gap-2"
+                >
+                  <span className="max-w-[40%] shrink-0 break-words text-[var(--color-text-3)]">
+                    {item.label}:
+                  </span>
+                  <span className="min-w-0 break-all whitespace-pre-wrap">
+                    {item.value}
+                  </span>
+                </div>
+              ))}
+            </div>
+          ) : (
+            '--'
+          )}
         </Descriptions.Item>
         <Descriptions.Item label={t('monitor.events.assetType')}>
           {objects.find(
@@ -143,7 +191,67 @@ const Information: React.FC<InformationProps> = ({
           )}
         </Descriptions.Item>
         <Descriptions.Item label={t('monitor.events.strategyName')}>
-          {formData.policy?.name || '--'}
+          {(() => {
+            const monitorObj = objects.find(
+              (item: ObjectItem) => item.id === formData.policy?.monitor_object
+            );
+            const secondary = getPolicySecondaryContext({
+              ...formData.policy,
+              monitor_object_display_name: monitorObj?.display_name || monitorObj?.name
+            });
+            const policyGroup = formData.policy?.policy_group;
+            const policyName = formData.policy?.name || '--';
+            const policyNameUrl = buildAlertPolicyNameUrl({
+              policy: formData.policy,
+              monitorName: monitorObj?.name || monitorObj?.display_name || ''
+            });
+            return (
+              <div className="flex justify-between items-start gap-2">
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {policyNameUrl ? (
+                      <a
+                        href={policyNameUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="break-all text-[var(--color-primary)]"
+                      >
+                        {policyName}
+                      </a>
+                    ) : (
+                      <span>{policyName}</span>
+                    )}
+                    {policyGroup?.name ? <Tag className="mr-0">组策略</Tag> : null}
+                  </div>
+                  {secondary ? (
+                    <div className="mt-0.5 text-[12px] leading-4 text-[var(--color-text-3)]">
+                      {secondary}
+                    </div>
+                  ) : null}
+                </div>
+                {formData.policy?.id ? (
+                  <Permission
+                    requiredPermissions={['Edit']}
+                    permissionPath="/monitor/event/strategy"
+                    instPermissions={formData.policy_permission ?? []}
+                  >
+                    <Tooltip title={policyGroup?.name ? '在策略组中修改' : undefined}>
+                      <span className="inline-flex">
+                        <Button
+                          type="link"
+                          className="shrink-0 ml-2 p-0 h-auto"
+                          disabled={Boolean(policyGroup?.name)}
+                          onClick={() => openPolicyEdit(formData)}
+                        >
+                          {t('common.edit')}
+                        </Button>
+                      </span>
+                    </Tooltip>
+                  </Permission>
+                ) : null}
+              </div>
+            );
+          })()}
         </Descriptions.Item>
         {formData.status === 'closed' && (
           <Descriptions.Item label={t('monitor.events.alertEndTime')}>
@@ -152,38 +260,40 @@ const Information: React.FC<InformationProps> = ({
               : '--'}
           </Descriptions.Item>
         )}
-        <Descriptions.Item label={t('monitor.events.notify')}>
+        <Descriptions.Item label={t('monitor.events.noticeSetting')}>
           {t(
             `monitor.events.${
               formData.policy?.notice ? 'notified' : 'unnotified'
             }`
           )}
         </Descriptions.Item>
-        <Descriptions.Item label={t('common.operator')}>
-          {formData.operator || '--'}
+        <Descriptions.Item label={t('monitor.events.noticeResult')}>
+          {Array.isArray(formData.notice_result?.channels) && formData.notice_result.channels.length
+            ? formData.notice_result.channels.map((channel: { channel_id?: number; name?: string; status?: string; next_step?: string; message?: string }) => (
+              <div key={String(channel.channel_id || channel.name)} className="text-[var(--color-text-1)]">
+                {channel.name || '--'} ·{' '}
+                {channel.status ? t(`monitor.events.noticeChannelStatus.${channel.status}`) : '--'}
+                {channel.next_step ? ` · ${channel.next_step}` : ''}
+                {channel.message ? ` · ${channel.message}` : ''}
+              </div>
+            ))
+            : '--'}
+        </Descriptions.Item>
+        <Descriptions.Item label={t('monitor.events.handler')}>
+          {formatAlertHandlers(formData.handlers, formData.handlers_display, userList)}
         </Descriptions.Item>
         <Descriptions.Item label={t('monitor.events.notifier')}>
           {showNotifiers(formData)}
         </Descriptions.Item>
       </Descriptions>
       <div className="mt-4">
-        <Permission
+        <AlertHandlerActions
+          record={formData}
+          closeText={t('common.close')}
           requiredPermissions={['Operate', 'Detail']}
-          instPermissions={formData.permission}
-        >
-          <Popconfirm
-            title={t('monitor.events.closeTitle')}
-            description={t('monitor.events.closeContent')}
-            okText={t('common.confirm')}
-            cancelText={t('common.cancel')}
-            okButtonProps={{ loading: confirmLoading }}
-            onConfirm={() => handleCloseConfirm(formData)}
-          >
-            <Button type="link" disabled={formData.status !== 'new'}>
-              {t('monitor.events.closeAlert')}
-            </Button>
-          </Popconfirm>
-        </Permission>
+          size="middle"
+          onSuccess={onClose}
+        />
       </div>
       <div className="mt-4">
         {formData.policy?.query_condition?.type === 'pmq' ? (
@@ -213,9 +323,65 @@ const Information: React.FC<InformationProps> = ({
             <h3 className="font-[600] text-[16px] mb-[15px]">
               {t('monitor.views.indexView')}
             </h3>
-            <div className="text-[12px]">{`${
-              formData.metric?.display_name
-            }（${findUnitNameById(formData.metric?.unit)}）`}</div>
+            {conditionCharts.length ? null : (
+            <div className="text-[12px]">
+              {formatAlertChartHeading(
+                formData.metric?.display_name,
+                findUnitNameById(chartUnit || '')
+              )}
+            </div>
+            )}
+            {conditionCharts.length ? null : chartOverlay &&
+              (chartOverlay.currentValue != null ||
+                chartOverlay.baselineValue != null ||
+                chartOverlay.comparedValue != null) && (
+              <div className="text-[12px] text-[var(--color-text-3)] mt-[4px]">
+                {t('monitor.events.dryRunCurrentValue')}
+                {': '}
+                {formatAlertDetailOverlayValue(chartOverlay.currentValue)}
+                {chartOverlay.baselineValue != null
+                  ? ` · ${t('monitor.events.dryRunBaselineValue')}: ${formatAlertDetailOverlayValue(chartOverlay.baselineValue)}`
+                  : ''}
+                {chartOverlay.comparedValue != null
+                  ? ` · ${t('monitor.events.dryRunComparedValue')}: ${formatAlertDetailOverlayValue(chartOverlay.comparedValue)}`
+                  : ''}
+              </div>
+            )}
+            {conditionCharts.length ? (
+              <Tabs
+                items={conditionCharts.map((card) => ({
+                  key: card.ref,
+                  label: alertConditionTabLabel(
+                    card.ref,
+                    card.label === card.ref ? '' : card.label
+                  ),
+                  children: (
+                    <div>
+                      <div className="text-[12px]">
+                        {formatAlertChartHeading(
+                          card.label,
+                          findUnitNameById(card.unit || '')
+                        )}
+                      </div>
+                      <div className="h-[250px]">
+                        <LineChart
+                          allowSelect={false}
+                          data={card.data}
+                          threshold={card.threshold.map((item) => ({
+                            ...item,
+                            level: item.level === 'gate'
+                              ? t('monitor.events.multiRoleGate')
+                              : item.level,
+                          }))}
+                          unit={card.unit || ''}
+                          metric={formData.metric}
+                        />
+                      </div>
+                    </div>
+                  ),
+                }))}
+              />
+            ) : (
             <div className="h-[250px]">
               <LineChart
                 allowSelect={false}
@@ -225,10 +391,19 @@ const Information: React.FC<InformationProps> = ({
                     ? []
                     : formData.policy?.threshold
                 }
-                unit={formData.metric?.unit}
+                unit={chartUnit || ''}
                 metric={formData.metric}
+                xAxisDomain={
+                  formData.alert_type === 'no_data'
+                    ? chartXAxisDomain || undefined
+                    : undefined
+                }
+                gapFit={
+                  formData.alert_type === 'no_data' ? 'plot' : 'samples'
+                }
               />
             </div>
+            )}
           </div>
         )}
       </div>

@@ -16,7 +16,7 @@ import { ModalRef, Option, Pagination, TableData, DatasetType } from "@/app/mlop
 import { ColumnItem } from "@/types";
 import { TrainJob } from "@/app/mlops/types/task";
 import { ALGORITHM_TYPE_I18N_KEYS } from "@/app/mlops/constants";
-import { useUserInfoContext } from '@/context/userInfo';
+import { useModuleGroupNameDirectory } from '@/hooks/useOperableGroupTree';
 import { formatGroupNames } from '@/app/mlops/utils/common';
 
 const { Search } = Input;
@@ -47,7 +47,7 @@ const ServingPage = () => {
   const { t } = useTranslation();
   const params = useParams();
   const algorithmType = params.algorithmType as DatasetType;
-  const { flatGroups } = useUserInfoContext();
+  const groupNameDirectory = useModuleGroupNameDirectory();
   const modalRef = useRef<ModalRef>(null);
   const { convertToLocalizedTime } = useLocalizedTime();
   const { getTrainJobList } = useMlopsTaskApi();
@@ -95,7 +95,10 @@ const ServingPage = () => {
       key: 'container_info',
       width: 80,
       render: (_, record) => {
-        const { status, state, detail } = record.container_info;
+        if (record.is_builtin) {
+          return <span>--</span>;
+        }
+        const { status, state, detail } = record.container_info || {};
         const isSuccess = status === 'success';
         const _status = isSuccess ? state : status;
         const text = isSuccess ? state : 'error';
@@ -157,7 +160,7 @@ const ServingPage = () => {
       key: 'team',
       width: 180,
       render: (_, record: TableData) => {
-        const organizationText = formatGroupNames(record.team, flatGroups);
+        const organizationText = formatGroupNames(record.team, groupNameDirectory);
         return (
           <EllipsisWithTooltip
             className="w-full overflow-hidden text-ellipsis whitespace-nowrap"
@@ -167,18 +170,24 @@ const ServingPage = () => {
       }
     },
     {
-      title: t(`common.action`),
+      title: t(`common.actions`),
       dataIndex: 'action',
       key: 'action',
-      width: 180,
+      width: 240,
       fixed: 'right',
       render: (_, record: TableData) => {
-        const { state } = record.container_info;
+        const { state } = record.container_info || {};
         return (
           <>
             <PermissionWrapper requiredPermissions={['View']}>
               <Button type="link" className="mr-2" onClick={() => handleOpenGuide(record)}>{t(`serving-guide.usageExample`)}</Button>
             </PermissionWrapper>
+            {record.is_builtin ? (
+              <PermissionWrapper requiredPermissions={['Edit']}>
+                <Button type="link" className="mr-2" onClick={() => handleEdit(record)}>{t(`model-release.configuration`)}</Button>
+              </PermissionWrapper>
+            ) : (
+            <>
             <PermissionWrapper requiredPermissions={['Edit']}>
               <Button type="link" className="mr-2" onClick={() => handleEdit(record)}>{t(`model-release.configuration`)}</Button>
             </PermissionWrapper>
@@ -201,6 +210,8 @@ const ServingPage = () => {
                 <Button type="link" danger disabled={state === 'running'}>{t(`common.delete`)}</Button>
               </Popconfirm>
             </PermissionWrapper>
+            </>
+            )}
           </>
         )
       }
@@ -345,7 +356,7 @@ const ServingPage = () => {
       <div className="flex-1 relative">
         <div className="absolute w-full">
           <CustomTable
-            scroll={{ x: '100%', y: 'calc(100vh - 420px)' }}
+            scroll={{ x: '100%', y: 'calc(100vh - 401px)' }}
             columns={columns}
             dataSource={tableData}
             loading={loading}

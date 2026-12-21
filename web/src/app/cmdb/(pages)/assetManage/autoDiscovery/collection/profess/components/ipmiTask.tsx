@@ -2,11 +2,11 @@
 
 import React, { useEffect, useRef } from 'react';
 import BaseTaskForm, { BaseTaskRef } from './baseTask';
-import { useLocale } from '@/context/locale';
 import { useTranslation } from '@/utils/i18n';
+import { useCollectionFormLayout } from '../hooks/useCollectionFormLayout';
 import { useTaskForm } from '../hooks/useTaskForm';
 import { getCleanupFormValues } from '../hooks/useTaskForm';
-import { TreeNode, ModelItem } from '@/app/cmdb/types/autoDiscovery';
+import { TreeNode, ModelItem, CollectTask } from '@/app/cmdb/types/autoDiscovery';
 import {
   HOST_FORM_INITIAL_VALUES,
   PASSWORD_PLACEHOLDER,
@@ -20,6 +20,7 @@ import {
 import { Form, Spin } from 'antd';
 import useAssetManageStore from '@/app/cmdb/store/useAssetManage';
 import CredentialPoolEditor from './credentialPoolEditor';
+import { resolveCredentialHelp } from './credentialHelp';
 
 interface IPMITaskFormProps {
   onClose: () => void;
@@ -42,8 +43,8 @@ const IPMITask: React.FC<IPMITaskFormProps> = ({
   editId,
 }) => {
   const { t } = useTranslation();
-  const baseRef = useRef<BaseTaskRef>(null as any);
-  const localeContext = useLocale();
+  const collectionFormLayout = useCollectionFormLayout();
+  const baseRef = useRef<BaseTaskRef>(null!);
   const { copyTaskData } = useAssetManageStore();
   const { model_id: modelId } = modelItem;
 
@@ -87,6 +88,10 @@ const IPMITask: React.FC<IPMITaskFormProps> = ({
       return {
         ...baseData,
         ...instanceData,
+        params: {
+          ...(baseData.params || {}),
+          collection_protocol: 'ipmi',
+        },
         // 注意：这里仍然写回现有 physcial_server 模型，但凭据语义已经变成 IPMI/BMC 登录信息。
         credential: buildCredentialPool(values.credentialPool, (item) => ({
           username: trimFormString(item.username),
@@ -98,7 +103,7 @@ const IPMITask: React.FC<IPMITaskFormProps> = ({
     },
   });
 
-  const buildFormValues = (values: any, isCopy: boolean, ipRange?: string[]) => ({
+  const buildFormValues = (values: CollectTask, isCopy: boolean, ipRange?: string[]) => ({
     ipRange,
     ...getCleanupFormValues(values),
     ...values,
@@ -147,9 +152,8 @@ const IPMITask: React.FC<IPMITaskFormProps> = ({
   return (
     <Spin spinning={loading}>
       <Form
+        {...collectionFormLayout}
         form={form}
-        layout="horizontal"
-        labelCol={{ span: localeContext.locale === 'en' ? 6 : 5 }}
         onFinish={onFinish}
         initialValues={IPMI_FORM_INITIAL_VALUES}
       >
@@ -161,13 +165,18 @@ const IPMITask: React.FC<IPMITaskFormProps> = ({
           submitLoading={submitLoading}
           instPlaceholder={`${t('Collection.chooseAsset')}`}
           timeoutProps={{
-            min: 0,
-            defaultValue: 10,
+            min: 1,
             addonAfter: t('Collection.k8sTask.second'),
           }}
         >
           <Form.Item name="credentialPool">
-            <CredentialPoolEditor credentialShape="ipmi" editMode={Boolean(editId)} />
+            <CredentialPoolEditor
+              vaultCategory={modelItem.credential_category}
+              vaultTypeKeys={modelItem.credential_type_keys}
+              credentialShape="ipmi"
+              credentialHelp={resolveCredentialHelp(modelItem, t)}
+              editMode={Boolean(editId)}
+            />
           </Form.Item>
         </BaseTaskForm>
       </Form>

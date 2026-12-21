@@ -2,8 +2,11 @@
   "collector": "Telegraf",
   "collect_type": "snmp_apresia",
   "plugin": "Switch APRESIA SNMP",
-  "plugin_desc": "APRESIA managed switch-specific SNMP collection for the APRESIA NP series (AEOS-NP platform, e.g. ApresiaNP3000/NP4000/NP7000, IANA PEN 278). In addition to standard IF-MIB interface metrics, it collects APRESIA-NP-HW private OIDs for device health — control-plane CPU utilization (npCpuUtilizationValue, the master device CPU usage as a 0-100 percentage), chassis temperature in degrees Celsius (npTemperatureCurrent, read directly with no scaling), per-fan status (npFanStatus) and per-power-supply status (npPowerStatus). The CPU utilization table carries three fixed rows for the same master CPU averaged over the past 5 seconds, 1 minute and 5 minutes; since telegraf inputs.snmp cannot filter rows, the metric is aggregated with max() per device to surface a representative reading. Fan and power-supply raw codes are normalized via telegraf processors.enum to 1=healthy / 2=fault (power-supply empty(3) means a slot is unpopulated and is treated as healthy), and the worst component is taken per device. The APRESIA-NP-HW private tree only exposes memory through npMemoryUtilizationFailureStatusCode, which is an OCTET STRING valid only when bound to a trap and not a pollable gauge, so memory utilization is not collected (N/A). Supported brands/models — APRESIA NP series (ApresiaNP2000/NP2100/NP2500/NP3000/NP4000/NP5000/NP7000) running the AEOS-NP firmware.",
+  "plugin_desc": "SNMP monitoring template for APRESIA switch. It reports uptime, CPU utilization, memory utilization, temperature, fan, power supply status, and interface traffic (enterprise PEN 278).",
+  "support_collect_detect": true,
   "status_query": "any({instance_type='switch', collect_type='snmp_apresia'}) by (instance_id)",
+  "instance_fact_bindings": [{"fact":"asset.ip","value_type":"ip","resolver":"input","options":{"field":"ip"}}],
+  "instance_summary_columns": [{"fact":"asset.ip","title":"monitor.views.assetIp","order":10}],
   "name": "Switch",
   "icon": "mm-switch_交换机",
   "type": "Network Device",
@@ -13,7 +16,9 @@
     "instance_id"
   ],
   "supplementary_indicators": [
+    "snmp_uptime",
     "device_cpu_usage",
+    "device_memory_usage",
     "device_temperature_celsius",
     "device_psu_state"
   ],
@@ -21,24 +26,86 @@
     {
       "metric_group": "CPU",
       "name": "device_cpu_usage",
-      "query": "max(device_cpu_usage{instance_type='switch', __$labels__}) by (instance_id)",
+      "query": "device_cpu_usage{instance_type='switch', collect_type='snmp_apresia', __$labels__}",
       "display_name": "CPU Utilization",
       "data_type": "Number",
       "unit": "percent",
-      "dimensions": [],
+      "dimensions": [
+        {
+          "name": "index",
+          "description": "SNMP table row index"
+        }
+      ],
       "instance_id_keys": [
         "instance_id"
       ],
       "description": "This metric reports the CPU utilization of the APRESIA device control plane (APRESIA-NP-HW npCpuUtilizationValue, the master device CPU), expressed as a percentage from 0 to 100. The npCpuUtilizationTable carries three fixed rows for the same master CPU averaged over the past 5 seconds, 1 minute and 5 minutes; because telegraf inputs.snmp cannot select a single row, the metric is aggregated with max() per device to surface a representative reading. Sustained high CPU usage can indicate control-plane overload, routing instability, or attack traffic, and may lead to slow management response or packet processing delays."
     },
     {
+      "metric_group": "Memory",
+      "name": "device_memory_usage",
+      "query": "max(device_memory_usage{instance_type='switch', collect_type='snmp_apresia', __$labels__}) by (instance_id)",
+      "display_name": "Memory Utilization",
+      "data_type": "Number",
+      "unit": "percent",
+      "dimensions": [],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "This metric reports the DRAM utilization of the APRESIA switch (APRESIA-NP-HW npDramMemoryTable, available since AEOS-NP2100 1.13.01), computed per box as used/total*100 and shown as the highest box. The device refreshes the values about once a minute. High memory usage may indicate memory leaks or oversized tables."
+    },
+    {
+      "metric_group": "Memory",
+      "name": "device_memory_total",
+      "query": "sum(device_memory_total{instance_type='switch', collect_type='snmp_apresia', __$labels__}) by (instance_id)",
+      "display_name": "Memory Total",
+      "data_type": "Number",
+      "unit": "bytes",
+      "dimensions": [],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "This metric reports the total DRAM capacity of the APRESIA switch in bytes (npDramMemoryTotalSize, reported in KB per box and scaled to bytes), summed across boxes."
+    },
+    {
+      "metric_group": "Memory",
+      "name": "device_memory_used",
+      "query": "sum(device_memory_used{instance_type='switch', collect_type='snmp_apresia', __$labels__}) by (instance_id)",
+      "display_name": "Memory Used",
+      "data_type": "Number",
+      "unit": "bytes",
+      "dimensions": [],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "This metric reports the DRAM in use on the APRESIA switch in bytes (npDramMemoryUsedSize, reported in KB per box and scaled to bytes), summed across boxes."
+    },
+    {
+      "metric_group": "Memory",
+      "name": "device_memory_free",
+      "query": "sum(device_memory_free{instance_type='switch', collect_type='snmp_apresia', __$labels__}) by (instance_id)",
+      "display_name": "Memory Free",
+      "data_type": "Number",
+      "unit": "bytes",
+      "dimensions": [],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "This metric reports the free DRAM of the APRESIA switch in bytes (npDramMemoryFreeSize, reported in KB per box and scaled to bytes), summed across boxes."
+    },
+    {
       "metric_group": "Temperature",
       "name": "device_temperature_celsius",
-      "query": "max(device_temperature_celsius{instance_type='switch', __$labels__}) by (instance_id)",
+      "query": "device_temperature_celsius{instance_type='switch', collect_type='snmp_apresia', __$labels__}",
       "display_name": "Temperature",
       "data_type": "Number",
       "unit": "celsius",
-      "dimensions": [],
+      "dimensions": [
+        {
+          "name": "index",
+          "description": "SNMP table row index"
+        }
+      ],
       "instance_id_keys": [
         "instance_id"
       ],
@@ -47,33 +114,43 @@
     {
       "metric_group": "Hardware Status",
       "name": "device_fan_state",
-      "query": "max(device_fan_state{instance_type='switch', __$labels__}) by (instance_id)",
+      "query": "device_fan_state{instance_type='switch', collect_type='snmp_apresia', __$labels__}",
       "display_name": "Fan State",
       "data_type": "Enum",
       "unit": "[{\"name\":\"正常\",\"id\":1,\"color\":\"#1ac44a\"},{\"name\":\"异常\",\"id\":2,\"color\":\"#ff4d4f\"}]",
-      "dimensions": [],
+      "dimensions": [
+        {
+          "name": "fanIndex",
+          "description": "Fan index"
+        }
+      ],
       "instance_id_keys": [
         "instance_id"
       ],
-      "description": "This metric reports the fan health of the APRESIA device, derived from the per-fan status table (APRESIA-NP-HW npFanStatus, one row per fan). The raw codes (normal(1), abnormal(2)) are normalized via telegraf processors.enum so that 1 = healthy and 2 = fault, and the worst fan is taken per device. A value greater than 1 indicates a failed fan that risks thermal damage and warrants investigation."
+      "description": "This metric reports the fan health of the APRESIA device. The raw codes (normal(1), abnormal(2)) are normalized via telegraf processors.enum so that 1 = healthy and 2 = fault, and the worst fan is taken per device. A value greater than 1 indicates a failed fan that risks thermal damage and warrants investigation."
     },
     {
       "metric_group": "Hardware Status",
       "name": "device_psu_state",
-      "query": "max(device_psu_state{instance_type='switch', __$labels__}) by (instance_id)",
+      "query": "device_psu_state{instance_type='switch', collect_type='snmp_apresia', __$labels__}",
       "display_name": "Power Supply State",
       "data_type": "Enum",
       "unit": "[{\"name\":\"正常\",\"id\":1,\"color\":\"#1ac44a\"},{\"name\":\"异常\",\"id\":2,\"color\":\"#ff4d4f\"}]",
-      "dimensions": [],
+      "dimensions": [
+        {
+          "name": "psuIndex",
+          "description": "Power supply index"
+        }
+      ],
       "instance_id_keys": [
         "instance_id"
       ],
-      "description": "This metric reports the power-supply health of the APRESIA device, derived from the per-power-supply status table (APRESIA-NP-HW npPowerStatus, one row per power supply). The raw codes (inOperation(1)=OK, failed(2)=fault, empty(3)=slot unpopulated) are normalized via telegraf processors.enum so that 1 = healthy and 2 = fault, with empty(3) treated as healthy because an unpopulated slot is not a fault, and the worst supply is taken per device. A value greater than 1 indicates a failed power supply that warrants investigation."
+      "description": "This metric reports the power-supply health of the APRESIA device. The raw codes (inOperation(1)=OK, failed(2)=fault, empty(3)=slot unpopulated) are normalized via telegraf processors.enum so that 1 = healthy and 2 = fault, with empty(3) treated as healthy because an unpopulated slot is not a fault, and the worst supply is taken per device. A value greater than 1 indicates a failed power supply that warrants investigation."
     },
     {
       "metric_group": "Traffic",
       "name": "interface_ifHCInOctets",
-      "query": "rate(interface_ifHCInOctets{instance_type='switch', __$labels__}[5m])",
+      "query": "rate(interface_ifHCInOctets{instance_type='switch', collect_type='snmp_apresia', __$labels__}[5m])",
       "display_name": "Interface Incoming Traffic Rate",
       "data_type": "Number",
       "unit": "byteps",
@@ -91,7 +168,7 @@
     {
       "metric_group": "Traffic",
       "name": "interface_ifHCOutOctets",
-      "query": "rate(interface_ifHCOutOctets{instance_type='switch', __$labels__}[5m])",
+      "query": "rate(interface_ifHCOutOctets{instance_type='switch', collect_type='snmp_apresia', __$labels__}[5m])",
       "display_name": "Interface Outgoing Traffic Rate",
       "data_type": "Number",
       "unit": "byteps",
@@ -105,6 +182,19 @@
         "instance_id"
       ],
       "description": "This metric calculates the average rate of bytes sent over the past 5 minutes, measured in bytes per second, from the 64-bit IF-MIB ifHCOutOctets counter (ifXTable). The 64-bit counter avoids the rapid wrap of the 32-bit ifOutOctets on high-speed switch ports, keeping the rate accurate."
+    },
+    {
+      "metric_group": "Base",
+      "name": "snmp_uptime",
+      "query": "sum(snmp_uptime{instance_type='switch', collect_type='snmp_apresia', __$labels__}/100) by (instance_id)",
+      "display_name": "System Uptime",
+      "data_type": "Number",
+      "unit": "s",
+      "dimensions": [],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "This metric indicates the uptime of the device since the last restart. By monitoring the uptime, network administrators can understand the stability and reliability of the device and identify potential reboot or failure issues."
     }
   ]
 }

@@ -17,6 +17,7 @@ export interface ListItem {
   display_name?: string;
   id?: string | number;
   value?: string | number;
+  color?: string;
 }
 
 export interface ModalConfig {
@@ -57,6 +58,8 @@ export interface TreeItem {
   // 不传则按纯文本渲染(向后兼容既有调用方)。
   icon?: string;
   count?: number;
+  source?: string;
+  deep_link?: string;
   children: TreeItem[];
 }
 
@@ -145,6 +148,7 @@ export interface GapInterval {
   start: number;
   end: number;
   duration?: number;
+  align?: 'exact';
   series?: Array<{
     metric?: Record<string, string>;
     missing_points?: number;
@@ -153,7 +157,7 @@ export interface GapInterval {
 
 export interface SegmentedItem {
   label: string;
-  value: string;
+  value: string | number;
 }
 
 export interface Pagination {
@@ -190,6 +194,8 @@ export interface HexagonData {
   name: string;
   description: React.ReactNode | string;
   fill: string;
+  aiName?: string;
+  aiValue?: string;
 }
 
 export interface TimeValuesProps {
@@ -203,7 +209,22 @@ export interface InstanceParam {
   add_metrics?: boolean;
   monitor_plugin_id?: React.Key;
   name?: string;
+  /** 精确匹配存储键；用于回填已选实例展示名 */
+  instance_id?: string;
+  /**
+   * 批量精确匹配存储键（JSON 数组字符串由 API 层序列化）。
+   * 用于已选资产回填，避免逐实例并发打满后端连接。
+   */
+  instance_id_in?: string[];
   vm_params?: any;
+  /** 视图列表服务端排序列（time / column_key / plugin::metric） */
+  ordering?: string;
+  /** asc | desc */
+  order?: 'asc' | 'desc';
+  /** 超级用户未归属目录，替换当前组织列表 */
+  unassigned?: boolean;
+  /** 脚本接入下拉：排除只有脚本配置的存量独立实例 */
+  script_attach_candidates?: boolean | 1;
 }
 
 export interface GroupInfo {
@@ -218,22 +239,42 @@ export interface ObjectItem {
   template_id?: string;
   template_type?: string;
   is_custom?: boolean;
+  is_built_in?: boolean;
+  is_pre?: boolean;
+  is_visible?: boolean;
+  parent?: number | null;
+  level?: 'base' | 'derivative';
   type: string;
   plugin_name?: string;
   plugin_id?: number;
+  parent_monitor_object?: number | string | null;
+  parent_monitor_object_name?: string;
+  parent_monitor_object_display_name?: string;
+  parent_monitor_object_icon?: string;
+  parent_object_display_name?: string;
   display_description?: string;
   description: string;
   display_name?: string;
   collector?: string;
   collect_type?: string;
+  pack_version?: string;
+  stale_instance_count?: number;
   display_type?: string;
   icon?: string;
   instance_count?: number;
   display_fields?: {
+    column_key?: string;
     name: string;
     type?: 'metric' | 'field';
+    role?: 'resource_ip' | 'namespace';
     sort_order: number;
+    variable_id?: string;
     metrics: { plugin: string; metric: string; field?: string }[];
+  }[];
+  instance_summary_columns?: {
+    fact: string;
+    title: string;
+    order?: number;
   }[];
   options?: ObjectItem[];
   label?: string;
@@ -271,17 +312,30 @@ export interface MetricItem {
   metric_group: number;
   metric_object: number;
   name: string;
+  monitor_plugin_name?: string;
   type: string;
   display_name?: string;
   display_description?: string;
   instance_id_keys?: string[];
   dimensions: Dimension[];
   query?: string;
+  view_query?: string;
+  view_config?: {
+    mode?: 'top' | 'bottom' | 'limited';
+    limit?: number;
+    os?: string[];
+  };
   unit?: string;
   displayType?: string;
   description?: string;
+  is_ifmib?: boolean;
   viewData?: ChartData[] | InterfaceTableItem[];
   displayUnit?: string;
+  seriesBudget?: {
+    truncated: boolean;
+    limit: number;
+    applied?: boolean;
+  };
   style?: {
     width: string;
     height: string;

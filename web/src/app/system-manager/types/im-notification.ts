@@ -14,29 +14,40 @@ export interface IMNotificationChannel {
   name: string;
   integration_instance: number;
   integration_instance_name: string;
+  provider_key?: string;
+  dependency_status: DependencyStatus;
   enabled: boolean;
   description: string;
   status: ChannelStatus;
-  platform_match_field: PlatformMatchField;
-  external_match_field: string;
-  external_receive_field: string;
+  account_association: number | null;
+  account_association_name?: string;
+  provider_name?: string;
+  platform_match_field?: PlatformMatchField;
+  external_match_field?: string;
+  external_receive_field?: string;
   display_status: DisplayStatus;
-  display_sync_status: SyncRunStatus;
-  display_sync_summary: string;
-  latest_sync_status: SyncRunStatus | '';
-  latest_sync_started_at: string | null;
-  latest_sync_finished_at: string | null;
-  latest_sync_summary: string;
-  latest_sync_total_external_user_count: number | null;
-  latest_sync_matched_count: number | null;
-  latest_sync_unmatched_count: number | null;
-  latest_sync_conflict_count: number | null;
-  schedule_config: ScheduleConfig;
-  team: unknown[];
+  display_sync_status?: SyncRunStatus;
+  display_sync_summary?: string;
+  latest_sync_status?: SyncRunStatus | '';
+  latest_sync_started_at?: string | null;
+  latest_sync_finished_at?: string | null;
+  latest_sync_summary?: string;
+  latest_sync_total_external_user_count?: number | null;
+  latest_sync_matched_count?: number | null;
+  latest_sync_unmatched_count?: number | null;
+  latest_sync_conflict_count?: number | null;
+  schedule_config?: ScheduleConfig;
+  team: number[];
+  tag?: string[];
   created_by?: string;
   updated_by?: string;
   created_at?: string;
   updated_at?: string;
+}
+
+export interface DependencyStatus {
+  available: boolean;
+  reason: '' | 'instance_disabled' | 'instance_not_ready' | 'capability_disabled' | 'capability_not_ready';
 }
 
 export interface IMNotificationUserMapping {
@@ -44,6 +55,7 @@ export interface IMNotificationUserMapping {
   channel: number;
   user: number;
   username: string;
+  display_name: string;
   external_identity_key: string;
   external_identity_value: string;
   external_receive_key: string;
@@ -85,6 +97,15 @@ export type IMNotificationChannelPayload = Omit<
   IMNotificationChannel,
   | 'id'
   | 'integration_instance_name'
+  | 'provider_key'
+  | 'dependency_status'
+  | 'status'
+  | 'account_association'
+  | 'account_association_name'
+  | 'platform_match_field'
+  | 'external_match_field'
+  | 'external_receive_field'
+  | 'schedule_config'
   | 'display_status'
   | 'display_sync_status'
   | 'display_sync_summary'
@@ -103,5 +124,6 @@ export type IMNotificationChannelPayload = Omit<
 > & {
   enabled?: boolean;
   status?: ChannelStatus;
-  team?: unknown[];
+  account_association?: number | null;
+  team?: number[];
 };

@@ -1,0 +1,37 @@
+Process:
+  desc: 通过 Telegraf procstat 采集主机上指定进程的 CPU、内存、线程、RSS、打开文件数，并可对关联端口做 TCP 存活探测；指标 instance_id 与主机一致，便于在主机仪表盘查看进程视图。
+  name: 进程（Telegraf）
+monitor_object:
+  Process: 进程
+monitor_object_type:
+  OS: 操作系统
+monitor_object_metric:
+  Process:
+    process_cpu_usage:
+      name: 同名进程 CPU 占用合计
+      desc: 同名进程的 CPU 占用合计；按主机逻辑核累计，多核场景下可稳定超过 100%；同名多实例会叠加。用于定位主机上的热点进程，不宜当作「整机 0–100% 使用率」解读。
+    process_mem_usage:
+      name: 同名进程内存占比合计
+      desc: 同名进程占用主机内存的占比合计；多实例叠加后可能超过 100%。用于评估进程族内存消耗，不宜当作单一进程或整机上限内的归一使用率。
+    process_memory_rss:
+      name: 内存 RSS
+      desc: 匹配进程的常驻内存（RSS，按 process_name 聚合），用于评估绝对内存占用。
+    process_num_threads:
+      name: 线程数
+      desc: 匹配进程的线程数（按 process_name 聚合），用于发现线程泄漏或异常膨胀。
+    process_num_fds:
+      name: 打开文件数
+      desc: 匹配进程打开的文件描述符数量（按 process_name 聚合），用于发现 FD 泄漏；采集可能需要较高权限。
+    process_alive:
+      name: 进程存活
+      desc: 是否存在匹配进程的上报数据；存活表示有数据，失活表示无匹配进程上报。
+    process_matched_count:
+      name: 匹配进程数
+      desc: 当前匹配规则命中的进程个数。没有命中时为 0。查找失败单独显示。没有上报时没有读数。
+    process_port_alive:
+      name: 端口存活
+      desc: 配置端口的存活状态；存活=全部可达，失活=全部不可达，部分失活=部分可达；无序列表示未配置端口或无上报。
+monitor_object_metric_group:
+  Process:
+    Resource: 资源
+    Status: 状态

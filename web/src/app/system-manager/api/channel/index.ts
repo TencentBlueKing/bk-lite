@@ -1,9 +1,51 @@
 import useApiClient from '@/utils/request';
+
+export interface NotificationChannelPackField {
+  key: string;
+  label: string;
+  field_type: string;
+  required: boolean;
+  secret: boolean;
+  default?: unknown;
+  placeholder?: string;
+  help_text?: string;
+  options?: Array<{ value: string; label: string }>;
+}
+
+export interface NotificationChannelPack {
+  key: string;
+  name: string;
+  description: string;
+  delivery: 'template' | 'body';
+  parameter_mode: 'ordered' | 'named' | null;
+  instance_template: NotificationChannelPackField[];
+}
+
 export const useChannelApi = () => {
   const { get, post, put, del } = useApiClient();
 
   async function getChannelData(params: any) {
     return await get('/system_mgmt/channel/', { params });
+  }
+
+  async function getNotificationTagCatalog() {
+    const pageSize = 500;
+    const rows: Array<{ key: string; value: string }> = [];
+    let page = 1;
+    let count = 0;
+    do {
+      const data = await get('/system_mgmt/channel/tag_catalog/', {
+        params: { page, page_size: pageSize },
+      });
+      const results = Array.isArray(data?.results) ? data.results : [];
+      count = Number(data?.count || 0);
+      rows.push(...results);
+      if (results.length === 0 || rows.length >= count) {
+        break;
+      }
+      page += 1;
+    } while (page <= 1000);
+    return rows;
   }
 
   async function getChannelDetail(id: string) {
@@ -30,13 +72,27 @@ export const useChannelApi = () => {
     return await post('/system_mgmt/channel/test_send/', params);
   }
 
+  async function getGroupAccountAssociationOptions(channelType: string) {
+    return await get('/system_mgmt/channel/account_association_options/', {
+      params: { channel_type: channelType },
+    });
+  }
+
+  async function getNotificationChannelPacks(): Promise<NotificationChannelPack[]> {
+    const rows = await get<NotificationChannelPack[]>('/system_mgmt/channel/notification_channel_packs/');
+    return Array.isArray(rows) ? rows : [];
+  }
+
   return {
     getChannelData,
+    getNotificationTagCatalog,
     getChannelDetail,
     addChannel,
     updateChannel,
     deleteChannel,
     getChannelTemp,
     testChannel,
+    getGroupAccountAssociationOptions,
+    getNotificationChannelPacks,
   }
 }

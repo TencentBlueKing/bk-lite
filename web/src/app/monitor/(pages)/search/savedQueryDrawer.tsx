@@ -6,13 +6,13 @@ import React, {
   useImperativeHandle,
   useEffect
 } from 'react';
-import { Button, Popconfirm, message, Input } from 'antd';
-import { SearchOutlined } from '@ant-design/icons';
+import { Button, Popconfirm, message } from 'antd';
 import { useTranslation } from '@/utils/i18n';
 import useApiClient from '@/utils/request';
 import { useLocalizedTime } from '@/hooks/useLocalizedTime';
 import useSearchApi from '@/app/monitor/api/search';
-import CustomDrawer from '@/app/monitor/components/operate-drawer';
+import CustomDrawer from '@/components/operate-drawer';
+import SearchActionBar from '@/components/search-action-bar';
 import {
   QueryGroup,
   QueryGroupData,
@@ -21,27 +21,35 @@ import {
   SavedQueryDrawerProps
 } from '@/app/monitor/types/search';
 import CustomTable from '@/components/custom-table';
+import {
+  generateSearchId,
+  normalizeMonitorEntityId,
+  readSavedMetricSelection
+} from './searchQueryLogic';
+import { readSavedChartPresentation } from './searchChartPresentation';
 
-const transformToFrontendFormat = (groups: QueryGroupData[]): QueryGroup[] => {
-  return groups.map((group) => ({
-    id: crypto.randomUUID(),
-    name: group.name,
-    object: group.object,
-    plugin: group.plugin ?? null,
-    instanceIds: group.instance_ids,
-    metric:
-      group.metric && /^\d+$/.test(String(group.metric))
-        ? Number(group.metric)
-        : null,
-    legacyMetricName:
-      group.legacy_metric_name ||
-      (group.metric && !/^\d+$/.test(String(group.metric))
-        ? String(group.metric)
-        : null),
-    aggregation: group.aggregation,
-    conditions: group.conditions,
-    collapsed: false
-  }));
+export const transformToFrontendFormat = (groups: QueryGroupData[]): QueryGroup[] => {
+  return groups.map((group) => {
+    const presentation = readSavedChartPresentation(group);
+    const savedMetric = readSavedMetricSelection(
+      group.metric,
+      group.legacy_metric_name
+    );
+    return {
+      id: generateSearchId(),
+      name: group.name,
+      object: normalizeMonitorEntityId(group.object) ?? '',
+      plugin: normalizeMonitorEntityId(group.plugin),
+      instanceIds: group.instance_ids,
+      metric: savedMetric.metric,
+      legacyMetricName: savedMetric.legacyMetricName,
+      aggregation: group.aggregation,
+      conditions: group.conditions,
+      collapsed: false,
+      viewMode: presentation.view,
+      tableKind: presentation.tableKind
+    };
+  });
 };
 
 const SavedQueryDrawer = forwardRef<SavedQueryDrawerRef, SavedQueryDrawerProps>(
@@ -202,14 +210,15 @@ const SavedQueryDrawer = forwardRef<SavedQueryDrawerRef, SavedQueryDrawerProps>(
         }
         onClose={handleClose}
       >
-        <Input.Search
-          className="mb-4 w-[300px]"
-          allowClear
-          enterButton={<SearchOutlined />}
-          placeholder={t('monitor.search.searchByName')}
-          value={searchText}
-          onChange={(e) => setSearchText(e.target.value)}
-          onSearch={handleSearch}
+        <SearchActionBar
+          searchClassName="!w-[300px]"
+          searchProps={{
+            allowClear: true,
+            placeholder: t('monitor.search.searchByName'),
+            value: searchText,
+            onChange: (e) => setSearchText(e.target.value),
+            onSearch: handleSearch,
+          }}
         />
         <CustomTable
           columns={columns}
@@ -218,7 +227,7 @@ const SavedQueryDrawer = forwardRef<SavedQueryDrawerRef, SavedQueryDrawerProps>(
           loading={tableLoading}
           rowKey="id"
           onChange={handleTableChange}
-          scroll={{ y: 'calc(100vh - 316px)' }}
+          scroll={{ y: 'calc(100vh - 297px)' }}
         />
       </CustomDrawer>
     );

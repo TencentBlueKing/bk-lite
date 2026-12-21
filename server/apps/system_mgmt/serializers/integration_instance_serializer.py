@@ -1,11 +1,14 @@
 from copy import deepcopy
 
+from django.db import transaction
 from rest_framework import serializers
 
 from apps.core.services.login_auth_request_service import get_login_auth_callback_uri
 from apps.core.utils.serializers import UsernameSerializer
 from apps.system_mgmt.models import IntegrationInstance, IntegrationInstanceStatusChoices
 from apps.system_mgmt.providers import get_provider_registry
+from apps.system_mgmt.providers.pack_i18n import request_locale, resolve_provider_copy
+from apps.system_mgmt.services import im_notification_service
 from apps.system_mgmt.services.capability_contract_service import validate_integration_capability_state
 
 
@@ -20,15 +23,18 @@ class IntegrationInstanceSerializer(UsernameSerializer):
         model = IntegrationInstance
         fields = "__all__"
 
+    def _request_locale(self):
+        return request_locale(self.context.get("request"))
+
     def get_provider(self, obj):
         manifest = get_provider_registry().get(obj.provider_key)
         if manifest is None:
             return {"key": obj.provider_key, "name": obj.provider_key}
-        return {"key": manifest.key, "name": manifest.name}
+        name, _ = resolve_provider_copy(manifest, self._request_locale())
+        return {"key": manifest.key, "name": name}
 
     def get_display_name(self, obj):
-        manifest = get_provider_registry().get(obj.provider_key)
-        provider_name = manifest.name if manifest else obj.provider_key
+        provider_name = self.get_provider(obj)["name"]
         return f"{obj.name}({provider_name})"
 
     def get_login_auth_callback_url(self, obj):
@@ -45,8 +51,21 @@ class IntegrationInstanceSerializer(UsernameSerializer):
     def validate(self, attrs):
         provider_key = attrs.get("provider_key") or getattr(self.instance, "provider_key", "")
         manifest = get_provider_registry().get(provider_key)
+        if manifest is not None and manifest.get_capability("notification_channel") is not None:
+            raise serializers.ValidationError({"provider_key": "Notification channel packs cannot be integration instances"})
         if manifest is None:
-            raise serializers.ValidationError({"provider_key": "Unknown provider"})
+            if self.instance is None:
+                raise serializers.ValidationError({"provider_key": "Unknown provider"})
+            is_draft = attrs.pop("is_draft", False)
+            config_scope = attrs.pop("config_scope", "")
+            attrs["_is_draft"] = is_draft
+            attrs["_config_scope"] = config_scope
+            if "provider_key" in attrs and attrs["provider_key"] != self.instance.provider_key:
+                raise serializers.ValidationError({"provider_key": "provider_key cannot be changed after creation"})
+            incoming_config = attrs.get("config")
+            if incoming_config is not None and not isinstance(incoming_config, dict):
+                raise serializers.ValidationError({"config": "Config must be an object"})
+            return attrs
         is_draft = attrs.pop("is_draft", False)
         config_scope = attrs.pop("config_scope", "")
         attrs["_is_draft"] = is_draft
@@ -98,9 +117,7 @@ class IntegrationInstanceSerializer(UsernameSerializer):
 
         config = self._encode_config(manifest, validated_data.get("config") or {}, {})
         validated_data["config"] = config
-        validated_data["capability_enabled"] = {
-            capability.key: True for capability in manifest.capabilities
-        }
+        validated_data["capability_enabled"] = {capability.key: True for capability in manifest.capabilities}
         validated_data["capability_status"] = {
             capability.key: IntegrationInstanceStatusChoices.PENDING_VERIFICATION for capability in manifest.capabilities
         }
@@ -112,7 +129,16 @@ class IntegrationInstanceSerializer(UsernameSerializer):
         validated_data.pop("_config_scope", None)
         manifest = get_provider_registry().get(instance.provider_key)
         if manifest is None:
-            raise serializers.ValidationError({"provider_key": "Unknown provider"})
+            incoming_config = validated_data.get("config")
+            if incoming_config is None:
+                validated_data["config"] = instance.config
+                return super().update(instance, validated_data)
+            config = deepcopy(instance.config or {})
+            for key, value in incoming_config.items():
+                if value not in (None, ""):
+                    config[key] = value
+            validated_data["config"] = config
+            return super().update(instance, validated_data)
 
         incoming_config = validated_data.get("config")
         if incoming_config is None:
@@ -143,11 +169,30 @@ class IntegrationInstanceSerializer(UsernameSerializer):
                 capability_status[capability_key] = IntegrationInstanceStatusChoices.PENDING_VERIFICATION
             validated_data["capability_status"] = capability_status
             validated_data["status"] = IntegrationInstanceStatusChoices.PENDING_VERIFICATION
-        return super().update(instance, validated_data)
+        with transaction.atomic():
+            updated = super().update(instance, validated_data)
+            identity_fields = im_notification_service.IDENTITY_FIELDS_BY_PROVIDER.get(updated.provider_key, ())
+            if any(old_runtime_config.get(field_name) != updated.get_runtime_config().get(field_name) for field_name in identity_fields):
+                im_notification_service.invalidate_account_associations_for_identity_change(updated)
+        return updated
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
         data["config"] = instance.get_masked_config()
+        manifest = get_provider_registry().get(instance.provider_key)
+        if manifest is None:
+            return data
+
+        capability_status = dict(data.get("capability_status") or {})
+        capability_enabled = dict(data.get("capability_enabled") or {})
+        for capability in manifest.capabilities:
+            capability_status.setdefault(
+                capability.key,
+                IntegrationInstanceStatusChoices.PENDING_VERIFICATION,
+            )
+            capability_enabled.setdefault(capability.key, True)
+        data["capability_status"] = capability_status
+        data["capability_enabled"] = capability_enabled
         return data
 
     @staticmethod

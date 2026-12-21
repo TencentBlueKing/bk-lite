@@ -3,19 +3,24 @@ import { ChartData } from '@/app/monitor/types';
 
 export type ProfessionalDashboardComponent = ComponentType;
 
-export interface ProfessionalDashboardRegistryItem {
+/** 轻量元数据：供权限/URL/侧栏使用，不绑定组件，避免拖入仪表盘图。 */
+export interface ProfessionalDashboardMetaItem {
   key: string;
   aliases?: string[];
   groupKey: string;
   objectName: string;
   objectDisplayName?: string;
   inheritedPermissionPath?: string;
+}
+
+export interface ProfessionalDashboardRegistryItem extends ProfessionalDashboardMetaItem {
   component: ProfessionalDashboardComponent;
 }
 
 export type MetricUnit =
   | 'none'
   | 'percent'
+  | 'percentunit'
   | 'counts'
   | 'thousand'
   | 'million'
@@ -49,6 +54,7 @@ export type MetricUnit =
   | 'gibyteps'
   | 'tibyteps'
   | 'pibyteps'
+  | 'Bps'
   | 'ns'
   | 'µs'
   | 'us'
@@ -58,6 +64,8 @@ export type MetricUnit =
   | 'h'
   | 'd'
   | 'cps'
+  | 'pps'
+  | 'tpm'
   | 'hertz'
   | 'kilohertz'
   | 'megahertz'

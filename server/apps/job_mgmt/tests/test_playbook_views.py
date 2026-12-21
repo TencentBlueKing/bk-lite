@@ -5,12 +5,14 @@ create / upgrade 的归档解析逻辑在 serializers/playbook 的专项测试�
 
 import io
 import zipfile
+from datetime import datetime
 from unittest.mock import patch
 
 import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.utils import timezone
 
-from apps.job_mgmt.models import Playbook
+from apps.job_mgmt.models import Playbook, PlaybookRevision
 from apps.job_mgmt.views import playbook as playbook_views
 
 pytestmark = [pytest.mark.unit, pytest.mark.django_db]
@@ -34,8 +36,22 @@ def _zip(files: dict, name="pb.zip") -> SimpleUploadedFile:
 
 
 def _patch_storage_save():
-    storage = Playbook._meta.get_field("file").storage
-    return patch.object(storage, "save", return_value="playbooks/pb.zip")
+    from contextlib import contextmanager
+
+    from django.core.files.storage import InMemoryStorage
+
+    from apps.job_mgmt.models import PlaybookRevision
+
+    @contextmanager
+    def _storage():
+        storage = InMemoryStorage()
+        with (
+            patch.object(Playbook._meta.get_field("file"), "storage", storage),
+            patch.object(PlaybookRevision._meta.get_field("file"), "storage", storage),
+        ):
+            yield storage
+
+    return _storage()
 
 
 class TestPlaybookSimpleActions:
@@ -52,10 +68,65 @@ class TestPlaybookSimpleActions:
         assert resp.data["deleted_count"] == 2
         assert not Playbook.objects.filter(id__in=[p1.id, p2.id]).exists()
 
+    def test_view_only_user_cannot_update_or_delete_playbook(self, api_client, authenticated_user):
+        """只授予 Playbook 库 View 时，单条编辑和删除必须被拒绝。"""
+        playbook = _make(name="view-only")
+        authenticated_user.is_superuser = False
+        authenticated_user.permission = {"job": {"playbook_library-View"}}
+        authenticated_user.group_list = [{"id": 1, "name": "Default"}]
+        api_client.cookies["current_team"] = "1"
+        rules = {"team": [1], "instance": []}
+
+        with patch("apps.core.utils.viewset_utils.get_permission_rules", return_value=rules):
+            update_resp = api_client.patch(
+                f"{URL}{playbook.id}/",
+                {"name": "hacked", "description": "changed", "team": [1]},
+                format="json",
+            )
+            delete_resp = api_client.delete(f"{URL}{playbook.id}/")
+            batch_resp = api_client.post(f"{URL}batch_delete/", {"ids": [playbook.id]}, format="json")
+
+        assert update_resp.status_code == 403
+        assert delete_resp.status_code == 403
+        assert batch_resp.status_code == 403
+        playbook.refresh_from_db()
+        assert playbook.name == "view-only"
+
+    def test_edit_and_delete_permissions_allow_single_update_and_delete(self, api_client, authenticated_user):
+        playbook = _make(name="editable")
+        authenticated_user.is_superuser = False
+        authenticated_user.permission = {"job": {"playbook_library-View", "playbook_library-Edit", "playbook_library-Delete"}}
+        authenticated_user.group_list = [{"id": 1, "name": "Default"}]
+        api_client.cookies["current_team"] = "1"
+        rules = {"team": [1], "instance": []}
+
+        with patch("apps.core.utils.viewset_utils.get_permission_rules", return_value=rules):
+            update_resp = api_client.patch(
+                f"{URL}{playbook.id}/",
+                {"name": "renamed", "description": "kept", "team": [1]},
+                format="json",
+            )
+
+        assert update_resp.status_code == 200
+        playbook.refresh_from_db()
+        assert playbook.name == "renamed"
+
+        with patch("apps.core.utils.viewset_utils.get_permission_rules", return_value=rules):
+            delete_resp = api_client.delete(f"{URL}{playbook.id}/")
+
+        assert delete_resp.status_code in (200, 204)
+        assert not Playbook.objects.filter(id=playbook.id).exists()
+
     def test_download_template_returns_zip(self, su_client):
         resp = su_client.get(f"{URL}download_template/")
         assert resp.status_code == 200
         assert resp["Content-Type"] == "application/zip"
+        with zipfile.ZipFile(io.BytesIO(b"".join(resp.streaming_content))) as zf:
+            readme = zf.read("playbook-template/README.md").decode("utf-8")
+            vars_yml = zf.read("playbook-template/roles/example/vars/main.yml").decode("utf-8")
+        assert "参数说明（供平台展示）" in readme
+        assert "同一行行尾" in readme
+        assert "# 发送给目标的问候语" in vars_yml
 
     def test_download_without_file_returns_404(self, su_client):
         pb = _make()
@@ -66,6 +137,41 @@ class TestPlaybookSimpleActions:
         pb = _make()
         resp = su_client.get(f"{URL}{pb.id}/preview_file/")
         assert resp.status_code == 400
+
+    def test_retrieve_missing_revision_does_not_show_current_files(self, su_client):
+        pb = _make(file_list=[{"name": "playbook.yml", "type": "file"}], readme="current-readme", params=[{"name": "env"}])
+        PlaybookRevision.objects.create(playbook=pb, label="v-old", name="pb", content_hash="abc")
+        resp = su_client.get(f"{URL}{pb.id}/?revision=v-old")
+        assert resp.status_code == 200
+        assert resp.data["revision_missing"] is True
+        assert resp.data["file_list"] == []
+        assert resp.data["readme"] == ""
+        assert resp.data["params"] == []
+
+    def test_retrieve_later_snapshot_with_same_label_stays_empty(self, su_client):
+        pb = _make(file_list=[{"name": "current.yml", "type": "file"}], readme="current-readme")
+        revision = PlaybookRevision.objects.create(
+            playbook=pb,
+            label="v2026.12.17",
+            name="pb",
+            content_hash="abc",
+            readme="later",
+            file_list=[{"name": "later.yml", "type": "file"}],
+            created_at=datetime(2026, 12, 17, 8, tzinfo=timezone.utc),
+        )
+        revision.file.name = "playbooks/later.zip"
+        revision.save(update_fields=["file"])
+        resp = su_client.get(f"{URL}{pb.id}/?revision=v2026.12.17&as_of=2026-12-17T01:00:00Z")
+        assert resp.status_code == 200
+        assert resp.data["revision_missing"] is True
+        assert resp.data["file_list"] == []
+        preview = su_client.get(f"{URL}{pb.id}/preview_file/?file_path=later.yml&revision=v2026.12.17&as_of=2026-12-17T01:00:00Z")
+        assert preview.status_code == 404
+
+    def test_preview_missing_revision_returns_404(self, su_client):
+        pb = _make()
+        resp = su_client.get(f"{URL}{pb.id}/preview_file/?file_path=playbook.yml&revision=v-old")
+        assert resp.status_code == 404
 
     def test_preview_file_without_file_returns_404(self, su_client):
         pb = _make()

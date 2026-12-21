@@ -20,7 +20,6 @@
 """
 
 import json
-import logging
 import threading
 import time
 
@@ -28,7 +27,7 @@ from django.db import IntegrityError
 from django.db.models import Q, QuerySet
 from django.db.models.fields.json import JSONField
 
-logger = logging.getLogger(__name__)
+from apps.core.logger import logger
 
 # 标记早期补丁是否已应用，避免重复
 _early_patches_applied = False
@@ -95,6 +94,7 @@ def apply_early_patches():
     1. _patch_cursor_execute_with_lock: 串行化 cursor.execute，解决 ASGI 并发死锁
     2. _patch_database_cache_set: 禁用 DatabaseCache 写入
     3. _patch_cursor_wrapper_suppress_cache_error: 抑制缓存错误日志
+    4. _patch_select_for_update_with_limit: 仅 migrate / batch_init 进程去掉 LIMIT + FOR UPDATE
     """
     global _early_patches_applied
     if _early_patches_applied:
@@ -109,6 +109,14 @@ def apply_early_patches():
 
     # 3. 抑制缓存错误日志
     _patch_cursor_wrapper_suppress_cache_error()
+
+    # 4. 常驻进程按主键重写带 LIMIT 的 select_for_update。编译器去掉 FOR UPDATE 只在
+    #    migrate / batch_init，避免 .first() 把行锁静默拿掉。
+    _patch_select_for_update_with_limit()
+    _patch_select_for_update_window()
+
+    # 5. 显式主键写入时 SET IDENTITY_INSERT 的表名要用后端 quote_name（大写）。
+    _patch_dameng_identity_insert()
 
     logger.info("DamengDB early patches applied (cursor lock, DatabaseCache, CursorWrapper)")
 
@@ -145,8 +153,12 @@ def _patch_cursor_execute_with_lock():
 
     base_execute = BaseCursorWrapper.execute
 
-    # 保存原始的 replace_sql_params 静态方法
-    replace_sql_params = CursorWrapper.replace_sql_params
+    # 保存原始的 replace_sql_params 静态方法。
+    # 该方法仅存在于部分 cw_cornerstone 版本，缺失时降级：-70005 不再走参数内联重试，
+    # 直接抛出原异常，避免 settings 加载期因 AttributeError 中断启动。
+    replace_sql_params = getattr(CursorWrapper, "replace_sql_params", None)
+    if replace_sql_params is None:
+        logger.warning("[DAMENG_LOCK] CursorWrapper.replace_sql_params not available, -70005 inline-param retry disabled")
 
     def locked_execute(self, sql, params=None):
         """
@@ -167,34 +179,54 @@ def _patch_cursor_execute_with_lock():
         # 这解决了达梦驱动使用 GBK 编码时的 UnicodeEncodeError 问题
         sanitized_params = _sanitize_unicode_for_gbk(params) if params else params
 
-        logger.debug(f"[DAMENG_LOCK] Thread={current_thread.name}({current_thread.ident}) WAITING for lock, sql={sql_preview}")
+        logger.debug(
+            "[DAMENG_LOCK] Thread=%s(%s) WAITING for lock, sql=%s",
+            current_thread.name,
+            current_thread.ident,
+            sql_preview,
+        )
 
         try:
             lock_acquired = _dameng_global_lock.acquire(blocking=True, timeout=60.0)
 
             if not lock_acquired:
-                logger.error(f"[DAMENG_LOCK] Thread={current_thread.name}({current_thread.ident}) TIMEOUT after 60s, sql={sql_preview}")
+                logger.error(
+                    "[DAMENG_LOCK] Thread=%s(%s) TIMEOUT after 60s, sql=%s",
+                    current_thread.name,
+                    current_thread.ident,
+                    sql_preview,
+                )
                 raise TimeoutError("Failed to acquire database lock within 60 seconds")
 
             wait_time = time.time() - start_time
             logger.debug(
-                f"[DAMENG_LOCK] Thread={current_thread.name}({current_thread.ident}) ACQUIRED lock after {wait_time:.3f}s, sql={sql_preview}"
+                "[DAMENG_LOCK] Thread=%s(%s) ACQUIRED lock after %.3fs, sql=%s",
+                current_thread.name,
+                current_thread.ident,
+                wait_time,
+                sql_preview,
             )
             if wait_time > _LOCK_WAIT_WARNING_THRESHOLD:
-                logger.warning(f"[DAMENG_LOCK] Lock wait time {wait_time:.2f}s exceeded threshold")
+                logger.warning("[DAMENG_LOCK] Lock wait time %.2fs exceeded threshold", wait_time)
 
             try:
                 exec_start = time.time()
                 result = base_execute(self, sql, sanitized_params)
                 exec_time = time.time() - exec_start
-                logger.debug(f"[DAMENG_LOCK] Thread={current_thread.name}({current_thread.ident}) EXECUTED in {exec_time:.3f}s, sql={sql_preview}")
+                logger.debug(
+                    "[DAMENG_LOCK] Thread=%s(%s) EXECUTED in %.3fs, sql=%s",
+                    current_thread.name,
+                    current_thread.ident,
+                    exec_time,
+                    sql_preview,
+                )
                 return result
 
             except dmPython.DatabaseError as e:
                 error_code = getattr(e.args[0], "code", None) if e.args else None
 
                 # 处理 -70005 错误（text 字段过长问题，保留原逻辑）
-                if sanitized_params and error_code == -70005:
+                if sanitized_params and error_code == -70005 and replace_sql_params is not None:
                     new_sql = replace_sql_params(sql)
                     whole_sql = new_sql % tuple(sanitized_params)
                     try:
@@ -214,10 +246,42 @@ def _patch_cursor_execute_with_lock():
         finally:
             if lock_acquired:
                 _dameng_global_lock.release()
-                logger.debug(f"[DAMENG_LOCK] Thread={current_thread.name}({current_thread.ident}) RELEASED lock, sql={sql_preview}")
+                logger.debug(
+                    "[DAMENG_LOCK] Thread=%s(%s) RELEASED lock, sql=%s",
+                    current_thread.name,
+                    current_thread.ident,
+                    sql_preview,
+                )
 
     CursorWrapper.execute = locked_execute
     logger.info("[DAMENG_LOCK] cursor.execute patched with global lock for ASGI concurrency safety")
+
+
+def _patch_select_for_update_with_limit():
+    """Install the LIMIT + FOR UPDATE workaround for migrate and batch_init only."""
+    from apps.core.utils.queryset_lock import install_select_for_update_limit_compat_for_schema_init
+
+    if install_select_for_update_limit_compat_for_schema_init():
+        logger.info("SQLCompiler.as_sql patched to skip FOR UPDATE when combined with LIMIT during schema init")
+
+
+def _patch_select_for_update_window():
+    """Page select_for_update() by primary key on every Dameng process."""
+    from apps.core.utils.queryset_lock import install_select_for_update_window_compat
+
+    install_select_for_update_window_compat()
+
+
+def _patch_dameng_identity_insert():
+    """Use the backend quoted table name for SET IDENTITY_INSERT.
+
+    The frozen insert compiler hardcodes the lowercase ``meta.db_table``. Dameng
+    folds no case for object names, so the statement fails with -2104 and the
+    whole INSERT is lost.
+    """
+    from apps.core.utils.queryset_lock import install_dameng_identity_insert_compat
+
+    install_dameng_identity_insert_compat()
 
 
 def patch():
@@ -237,6 +301,9 @@ def patch():
     _patch_jsonfield_for_bulk_update()
     _patch_bulk_create_ignore_conflicts()
     _patch_jsonfield_contains_lookup()
+    from migrate_patch.patches.compat_ops import install_idempotent_schema_editor
+
+    install_idempotent_schema_editor()
     logger.info("DamengDB ORM patches applied (JSONField, bulk_create, JSON contains)")
 
 
@@ -475,9 +542,7 @@ def _filter_bulk_create_conflicts(queryset, objs):
     if not conflict_field_sets:
         return objs
 
-    existing_keys = {
-        field_names: _get_existing_conflict_keys(queryset, objs, field_names) for field_names in conflict_field_sets
-    }
+    existing_keys = {field_names: _get_existing_conflict_keys(queryset, objs, field_names) for field_names in conflict_field_sets}
     seen_keys = {field_names: set() for field_names in conflict_field_sets}
     filtered = []
 

@@ -1,197 +1,159 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import useMonitorApi from '@/app/monitor/api';
+import { DashboardShell } from '../common/dashboard-components';
 import { useSimpleDashboardData } from '../common/simple-dashboard-core';
-import {
-  DashboardShell,
-  FlexiblePanelSection,
-  KpiSection,
-  useFilteredBarPanels,
-  useFilteredChartPanels,
-  useFilteredRingPanels
-} from '../common/dashboard-components';
-import {
-  HorizontalBarPanel,
-  RingChartPanel,
-  TrendChartPanel
-} from '../../shared/widgets';
 import { HOST_DASHBOARD_CONFIG } from './config';
+import { HOST_CATEGORY_TAB_METRIC_NAMES } from './layered/performance-scope';
+import type { HostCategoryTab } from './layered/tab-level';
+import {
+  HOST_DISK_ENTITY_QUERIES,
+  HOST_DISK_OVERVIEW_ENTITY_QUERIES,
+  HOST_GPU_ENTITY_QUERIES,
+  HOST_NET_ENTITY_QUERIES,
+  HOST_NET_OVERVIEW_ENTITY_QUERIES,
+  HOST_PROCESS_ENTITY_QUERIES,
+  HOST_PROCESS_OVERVIEW_ENTITY_QUERIES
+} from './queries';
+import { useHostEntityMetrics } from './use-entity-metrics';
+import { resolveHostProcessMetricsTarget } from './host-process-metrics-tab';
+import HostCategoryLayout from './category-layout';
+import HostLegacyLayout from './legacy-layout';
+import {
+  HOST_DETAIL_LAYOUT_OPTIONS,
+  isHostDetailLayout,
+  readHostDetailLayout,
+  writeHostDetailLayout
+} from './detail-layout';
 import styles from './index.module.scss';
 
-const TOP_CHART_TITLES = ['资源使用趋势', '系统负载趋势'];
-const LOWER_CHART_TITLES = ['网络吞吐趋势', '磁盘吞吐趋势', '进程状态趋势'];
-const RING_TITLES = ['CPU 时间分布', '内存占用分布', '进程状态分布'];
-const BAR_TITLES = ['主机压力信号'];
-
 export default function HostDashboardPage() {
-  const dashboard = useSimpleDashboardData(HOST_DASHBOARD_CONFIG);
-  const topCharts = useFilteredChartPanels(dashboard.chartPanels, TOP_CHART_TITLES);
-  const lowerCharts = useFilteredChartPanels(dashboard.chartPanels, LOWER_CHART_TITLES);
-  const rings = useFilteredRingPanels(dashboard.ringPanels, RING_TITLES);
-  const bars = useFilteredBarPanels(dashboard.barPanels, BAR_TITLES);
-  const [pressureBar] = bars;
+  const router = useRouter();
+  const monitorApi = useMonitorApi();
+  const apiRef = useRef(monitorApi);
+  apiRef.current = monitorApi;
+  const searchParams = useSearchParams();
+  const [processReady, setProcessReady] = useState(false);
+  const [categoryTab, setCategoryTab] = useState('overview');
+  const layout = readHostDetailLayout(new URLSearchParams(searchParams.toString()));
+  const categoryMetricNames = HOST_CATEGORY_TAB_METRIC_NAMES[categoryTab as HostCategoryTab]
+    ?? HOST_CATEGORY_TAB_METRIC_NAMES.overview;
+  const dashboard = useSimpleDashboardData(
+    HOST_DASHBOARD_CONFIG,
+    layout === 'category'
+      ? { metricNames: categoryMetricNames, reuseLoadedSeries: true }
+      : undefined
+  );
+  const instanceIdKeys = useMemo(
+    () => (searchParams.get('instance_id_keys') || 'instance_id').split(',').filter(Boolean),
+    [searchParams]
+  );
 
-  const [resourceChart, loadChart] = topCharts;
-  const [networkChart, diskChart, processChart] = lowerCharts;
-  const [cpuRing, memoryRing, processRing] = rings;
+  const {
+    idValues,
+    timeValues,
+    isDashboardMode,
+    currentInstanceInterval,
+    monitorObjectId,
+    instanceId
+  } = dashboard;
+
+  const entityOnCategory = layout === 'category';
+  const categoryDisk = entityOnCategory && (categoryTab === 'overview' || categoryTab === 'disk');
+  const categoryNet = entityOnCategory && (categoryTab === 'overview' || categoryTab === 'net');
+  const categoryProcess = entityOnCategory && processReady && (categoryTab === 'overview' || categoryTab === 'process');
+  const categorySystem = entityOnCategory && categoryTab === 'system';
+  const diskQueries = categoryTab === 'disk' ? HOST_DISK_ENTITY_QUERIES : HOST_DISK_OVERVIEW_ENTITY_QUERIES;
+  const netQueries = categoryTab === 'net' ? HOST_NET_ENTITY_QUERIES : HOST_NET_OVERVIEW_ENTITY_QUERIES;
+  const processQueries = processReady && categoryTab === 'process'
+    ? HOST_PROCESS_ENTITY_QUERIES
+    : HOST_PROCESS_OVERVIEW_ENTITY_QUERIES;
+  const entityArgs = {
+    idValues,
+    instanceIdKeys,
+    timeValues,
+    monitorObjectId,
+    instanceId,
+    minStepSeconds: currentInstanceInterval,
+    isDashboardMode,
+    reloadKey: dashboard.loadTick
+  };
+  const diskState = useHostEntityMetrics({
+    ...entityArgs,
+    enabled: categoryDisk,
+    queries: diskQueries
+  });
+  const netState = useHostEntityMetrics({
+    ...entityArgs,
+    enabled: categoryNet,
+    queries: netQueries
+  });
+  const processState = useHostEntityMetrics({
+    ...entityArgs,
+    enabled: categoryProcess,
+    queries: processReady ? processQueries : []
+  });
+  const gpuState = useHostEntityMetrics({
+    ...entityArgs,
+    enabled: categorySystem,
+    queries: HOST_GPU_ENTITY_QUERIES
+  });
+  useEffect(() => {
+    let active = true;
+    resolveHostProcessMetricsTarget({
+      getMonitorObject: (params) => apiRef.current.getMonitorObject(params),
+      getMonitorPlugin: (params) => apiRef.current.getMonitorPlugin(params)
+    }).then((target) => {
+      if (active) setProcessReady(Boolean(target));
+    });
+    return () => {
+      active = false;
+    };
+  }, [monitorObjectId]);
+
+  const onLayoutChange = (mode: string) => {
+    if (!isHostDetailLayout(mode) || mode === layout) return;
+    const params = writeHostDetailLayout(new URLSearchParams(searchParams.toString()), mode);
+    router.replace(`?${params.toString()}`, { scroll: false });
+  };
+
+  useEffect(() => {
+    if (layout === 'category' && categoryTab === 'process' && !processReady) {
+      setCategoryTab('overview');
+    }
+  }, [layout, categoryTab, processReady]);
+
+  const layoutProps = {
+    styles,
+    dashboard,
+    instanceIdKeys,
+    diskState,
+    netState,
+    processReady,
+    processState,
+    gpuState,
+    layout,
+    onLayoutChange,
+    categoryTab,
+    onCategoryTabChange: setCategoryTab
+  };
 
   return (
     <DashboardShell
       dashboard={dashboard}
       styles={styles}
-      dashboardContent={
-        <>
-          <div className={styles.sectionLabel}>健康概览</div>
-          <KpiSection dashboard={dashboard} summaryCards={dashboard.summaryCards} kpiCols={6} styles={styles} />
-
-          <div className={styles.sectionLabel}>性能与分布</div>
-          <FlexiblePanelSection styles={styles}>
-            {resourceChart ? (
-              <TrendChartPanel
-                key={resourceChart.chart.title}
-                title={resourceChart.chart.title}
-                subtitle={resourceChart.chart.subtitle}
-                guide={resourceChart.chart.guide}
-                legends={resourceChart.legends}
-                data={resourceChart.data}
-                metric={resourceChart.metric}
-                unit={resourceChart.unit}
-                loading={dashboard.loading}
-                seriesStyles={resourceChart.seriesStyles}
-                onXRangeChange={dashboard.onXRangeChange}
-                className={`${styles.span6} ${styles.compactTrend}`}
-                styles={styles}
-              />
-            ) : null}
-            {loadChart ? (
-              <TrendChartPanel
-                key={loadChart.chart.title}
-                title={loadChart.chart.title}
-                subtitle={loadChart.chart.subtitle}
-                guide={loadChart.chart.guide}
-                legends={loadChart.legends}
-                data={loadChart.data}
-                metric={loadChart.metric}
-                unit={loadChart.unit}
-                loading={dashboard.loading}
-                seriesStyles={loadChart.seriesStyles}
-                onXRangeChange={dashboard.onXRangeChange}
-                className={`${styles.span6} ${styles.compactTrend}`}
-                styles={styles}
-              />
-            ) : null}
-            {cpuRing ? (
-              <RingChartPanel
-                key={cpuRing.panel.title}
-                title={cpuRing.panel.title}
-                subtitle={cpuRing.panel.subtitle}
-                guide={cpuRing.panel.guide}
-                data={cpuRing.data}
-                centerValue={cpuRing.centerValue}
-                centerCaption={cpuRing.panel.centerCaption}
-                isEmpty={cpuRing.isEmpty}
-                className={styles.span4}
-                styles={styles}
-              />
-            ) : null}
-            {memoryRing ? (
-              <RingChartPanel
-                key={memoryRing.panel.title}
-                title={memoryRing.panel.title}
-                subtitle={memoryRing.panel.subtitle}
-                guide={memoryRing.panel.guide}
-                data={memoryRing.data}
-                centerValue={memoryRing.centerValue}
-                centerCaption={memoryRing.panel.centerCaption}
-                isEmpty={memoryRing.isEmpty}
-                className={styles.span4}
-                styles={styles}
-              />
-            ) : null}
-            {processRing ? (
-              <RingChartPanel
-                key={processRing.panel.title}
-                title={processRing.panel.title}
-                subtitle={processRing.panel.subtitle}
-                guide={processRing.panel.guide}
-                data={processRing.data}
-                centerValue={processRing.centerValue}
-                centerCaption={processRing.panel.centerCaption}
-                isEmpty={processRing.isEmpty}
-                className={styles.span4}
-                styles={styles}
-              />
-            ) : null}
-          </FlexiblePanelSection>
-
-          <div className={styles.sectionLabel}>吞吐与进程</div>
-          <FlexiblePanelSection styles={styles}>
-            {/* 主机压力信号条 span6 + 网络吞吐 span6 = 12 —— 信号条不再独占整行 */}
-            {pressureBar ? (
-              <HorizontalBarPanel
-                key={pressureBar.panel.title}
-                title={pressureBar.panel.title}
-                subtitle={pressureBar.panel.subtitle}
-                guide={pressureBar.panel.guide}
-                items={pressureBar.items}
-                className={styles.span6}
-                styles={styles}
-              />
-            ) : null}
-            {networkChart ? (
-              <TrendChartPanel
-                key={networkChart.chart.title}
-                title={networkChart.chart.title}
-                subtitle={networkChart.chart.subtitle}
-                guide={networkChart.chart.guide}
-                legends={networkChart.legends}
-                data={networkChart.data}
-                metric={networkChart.metric}
-                unit={networkChart.unit}
-                loading={dashboard.loading}
-                seriesStyles={networkChart.seriesStyles}
-                onXRangeChange={dashboard.onXRangeChange}
-                className={`${styles.span6} ${styles.compactTrend}`}
-                styles={styles}
-              />
-            ) : null}
-            {diskChart ? (
-              <TrendChartPanel
-                key={diskChart.chart.title}
-                title={diskChart.chart.title}
-                subtitle={diskChart.chart.subtitle}
-                guide={diskChart.chart.guide}
-                legends={diskChart.legends}
-                data={diskChart.data}
-                metric={diskChart.metric}
-                unit={diskChart.unit}
-                loading={dashboard.loading}
-                seriesStyles={diskChart.seriesStyles}
-                onXRangeChange={dashboard.onXRangeChange}
-                className={`${styles.span6} ${styles.compactTrend}`}
-                styles={styles}
-              />
-            ) : null}
-            {processChart ? (
-              <TrendChartPanel
-                key={processChart.chart.title}
-                title={processChart.chart.title}
-                subtitle={processChart.chart.subtitle}
-                guide={processChart.chart.guide}
-                legends={processChart.legends}
-                data={processChart.data}
-                metric={processChart.metric}
-                unit={processChart.unit}
-                loading={dashboard.loading}
-                seriesStyles={processChart.seriesStyles}
-                onXRangeChange={dashboard.onXRangeChange}
-                className={`${styles.span6} ${styles.compactTrend}`}
-                styles={styles}
-              />
-            ) : null}
-          </FlexiblePanelSection>
-        </>
-      }
+      preserveLayouts
+      unifiedChrome
+      viewSwitcher={{
+        mode: layout,
+        onChange: onLayoutChange,
+        control: 'pill',
+        options: HOST_DETAIL_LAYOUT_OPTIONS
+      }}
+      dashboardContent={<HostLegacyLayout {...layoutProps} />}
+      categoryContent={<HostCategoryLayout {...layoutProps} />}
     />
   );
 }

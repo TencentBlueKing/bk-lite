@@ -1,26 +1,46 @@
-from django.http import StreamingHttpResponse
-import time
 import asyncio
-from datetime import datetime, timedelta, timezone
-from decimal import Decimal, ROUND_HALF_UP
+import time
+from decimal import ROUND_HALF_UP, Decimal
 from typing import AsyncIterator
 
-from apps.log.constants.victoriametrics import VictoriaLogsConstants
-from apps.log.utils.query_log import VictoriaMetricsAPI
-from apps.log.utils.log_group import LogGroupQueryBuilder
-from apps.core.logger import log_logger as logger
+from django.http import StreamingHttpResponse
 
-DEFAULT_TIME_WINDOW_MINUTES = 15
+from apps.core.logger import log_logger as logger
+from apps.core.utils.web_utils import WebUtils
+from apps.log.constants.victoriametrics import VictoriaLogsConstants
+from apps.log.services.log_event_contract import (
+    SPECIAL_LOGSQL_FIELDS,
+    normalize_user_logsql_query,
+    quote_logsql_field,
+    to_logical_event,
+    to_logical_json_line,
+    to_public_logical_field,
+    to_storage_field,
+    to_storage_query,
+)
+from apps.log.utils.locale_text import log_text
+from apps.log.utils.log_group import LogGroupQueryBuilder
+from apps.log.utils.query_log import TAIL_IDLE, LogScanTimeout, LogTimeRangeRejected, VictoriaMetricsAPI
+
+
+def respond_log_scan(request, load):
+    try:
+        return WebUtils.response_success(load())
+    except LogScanTimeout:
+        return _scan_error_response(request, "error.scan_timeout", 504)
+    except LogTimeRangeRejected:
+        return _scan_error_response(request, "error.time_range_rejected", 400)
+
+
+def _scan_error_response(request, key: str, status_code: int):
+    locale = getattr(getattr(request, "user", None), "locale", None)
+    return WebUtils.response_error(error_message=log_text(locale, key), status_code=status_code)
 
 
 class SearchService:
     @staticmethod
     def _apply_default_time_window(start_time: str, end_time: str) -> tuple[str, str]:
-        if not start_time and not end_time:
-            now = datetime.now(timezone.utc)
-            end_time = now.strftime("%Y-%m-%dT%H:%M:%S.000Z")
-            start_time = (now - timedelta(minutes=DEFAULT_TIME_WINDOW_MINUTES)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
-        return start_time, end_time
+        return VictoriaLogsConstants.normalize_query_time_window(start_time, end_time)
 
     @staticmethod
     def _compact_query(query, limit=300):
@@ -50,6 +70,15 @@ class SearchService:
         return f"({base_query}) AND {extra_filter}"
 
     @staticmethod
+    def _build_storage_query(query, log_groups=None, resolved_groups=None):
+        logical_query, group_info = LogGroupQueryBuilder.build_query_with_groups(
+            normalize_user_logsql_query(query),
+            log_groups,
+            resolved_groups=resolved_groups,
+        )
+        return to_storage_query(logical_query), group_info
+
+    @staticmethod
     def _normalize_count(value):
         if value in [None, ""]:
             return 0
@@ -70,8 +99,12 @@ class SearchService:
     def field_values(start_time, end_time, field, limit=100, query="*", log_groups=None, resolved_groups=None):
         """获取字段值列表"""
         start_time, end_time = SearchService._apply_default_time_window(start_time, end_time)
-        value_filter_query = SearchService._append_filter(query, f"{field}:*")
-        final_query, group_info = LogGroupQueryBuilder.build_query_with_groups(value_filter_query, log_groups, resolved_groups=resolved_groups)
+        storage_field = to_storage_field(field)
+        exists_filter = None
+        if storage_field not in SPECIAL_LOGSQL_FIELDS and field not in SPECIAL_LOGSQL_FIELDS:
+            exists_filter = f"{quote_logsql_field(field)}:*"
+        value_filter_query = SearchService._append_filter(query, exists_filter) if exists_filter else query
+        final_query, group_info = SearchService._build_storage_query(value_filter_query, log_groups, resolved_groups)
         SearchService._log_query_context(
             "field_values",
             query,
@@ -86,7 +119,7 @@ class SearchService:
         vm_api = VictoriaMetricsAPI()
 
         # Perform the field values query
-        response = vm_api.field_values(start_time, end_time, field, limit, query=final_query)
+        response = vm_api.field_values(start_time, end_time, storage_field, limit, query=final_query)
 
         return response
 
@@ -99,7 +132,7 @@ class SearchService:
     def all_field_names(query, start_time, end_time, log_groups=None, resolved_groups=None):
         """根据当前搜索条件获取字段名列表"""
         start_time, end_time = SearchService._apply_default_time_window(start_time, end_time)
-        final_query, group_info = LogGroupQueryBuilder.build_query_with_groups(query, log_groups, resolved_groups=resolved_groups)
+        final_query, group_info = SearchService._build_storage_query(query, log_groups, resolved_groups)
         SearchService._log_query_context(
             "all_field_names",
             query,
@@ -117,8 +150,11 @@ class SearchService:
             if not isinstance(item, dict):
                 continue
             value = item.get("value")
-            if isinstance(value, str) and value:
-                field_names.append(value)
+            if not isinstance(value, str) or not value:
+                continue
+            logical_field = to_public_logical_field(value)
+            if logical_field:
+                field_names.append(logical_field)
 
         return sorted(set(field_names))
 
@@ -136,7 +172,7 @@ class SearchService:
         """
         start_time, end_time = SearchService._apply_default_time_window(start_time, end_time)
         # 处理日志分组规则
-        final_query, group_info = LogGroupQueryBuilder.build_query_with_groups(query, log_groups, resolved_groups=resolved_groups)
+        final_query, group_info = SearchService._build_storage_query(query, log_groups, resolved_groups)
         SearchService._log_query_context(
             "search_logs",
             query,
@@ -152,6 +188,9 @@ class SearchService:
         # Perform the query
         response = vm_api.query(final_query, start_time, end_time, limit)
 
+        if isinstance(response, list):
+            response = [to_logical_event(item) for item in response]
+
         # 添加分组信息到响应中（用于调试）
         if isinstance(response, dict) and group_info:
             return {**response, "_log_group_info": group_info}
@@ -163,7 +202,7 @@ class SearchService:
         """搜索命中统计，支持日志分组过滤"""
         start_time, end_time = SearchService._apply_default_time_window(start_time, end_time)
         # 处理日志分组规则
-        final_query, group_info = LogGroupQueryBuilder.build_query_with_groups(query, log_groups, resolved_groups=resolved_groups)
+        final_query, group_info = SearchService._build_storage_query(query, log_groups, resolved_groups)
         SearchService._log_query_context(
             "search_hits",
             query,
@@ -179,7 +218,7 @@ class SearchService:
         vm_api = VictoriaMetricsAPI()
 
         # Perform the hits query
-        response = vm_api.hits(final_query, start_time, end_time, field, fields_limit, step)
+        response = vm_api.hits(final_query, start_time, end_time, to_storage_field(field), fields_limit, step)
 
         # 添加分组信息到响应中（用于调试）
         if isinstance(response, dict) and group_info:
@@ -191,8 +230,9 @@ class SearchService:
     def top_stats(query, start_time, end_time, attr, top_num=5, log_groups=None, resolved_groups=None):
         """按字段返回 TopN 统计结果，支持日志分组过滤。"""
         start_time, end_time = SearchService._apply_default_time_window(start_time, end_time)
+        storage_attr = to_storage_field(attr)
         value_filter_query = SearchService._append_filter(query, f"{attr}:*")
-        final_filter_query, group_info = LogGroupQueryBuilder.build_query_with_groups(value_filter_query, log_groups, resolved_groups=resolved_groups)
+        final_filter_query, group_info = SearchService._build_storage_query(value_filter_query, log_groups, resolved_groups)
         SearchService._log_query_context(
             "top_stats",
             query,
@@ -211,7 +251,7 @@ class SearchService:
         if total_response:
             total = SearchService._normalize_count(total_response[0].get("total_count"))
 
-        top_query = f"{final_filter_query} | stats by ({attr}) count() as entry_count | sort by (entry_count) desc | limit {top_num}"
+        top_query = f"{final_filter_query} | stats by ({storage_attr}) count() as entry_count | sort by (entry_count) desc | limit {top_num}"
         top_response = vm_api.query(top_query, start_time, end_time, top_num)
 
         items = []
@@ -219,7 +259,7 @@ class SearchService:
             count = SearchService._normalize_count(row.get("entry_count"))
             items.append(
                 {
-                    "value": row.get(attr, ""),
+                    "value": row.get(storage_attr, ""),
                     "count": count,
                     "ratio": SearchService._build_ratio(count, total),
                 }
@@ -239,7 +279,7 @@ class SearchService:
     def tail(query, log_groups=None, resolved_groups=None):
         """实时日志流，支持日志分组过滤 - ASGI兼容版本"""
         # 处理日志分组规则
-        final_query, group_info = LogGroupQueryBuilder.build_query_with_groups(query, log_groups, resolved_groups=resolved_groups)
+        final_query, group_info = SearchService._build_storage_query(query, log_groups, resolved_groups)
         SearchService._log_query_context(
             "tail",
             query,
@@ -271,6 +311,31 @@ class SearchService:
                 # 使用异步版本的tail方法
                 async for line in api.tail_async(final_query):
                     current_time = time.time()
+
+                    if line is TAIL_IDLE:
+                        if current_time - connection_start_time > max_connection_time:
+                            logger.info(
+                                "SSE连接达到最大时间限制",
+                                extra={
+                                    "duration": current_time - connection_start_time,
+                                    "data_sent": data_count,
+                                },
+                            )
+                            break
+                        try:
+                            yield ": heartbeat\n\n"
+                            last_activity_time = current_time
+                        except Exception as e:
+                            logger.info(
+                                "检测到客户端断开(心跳)",
+                                extra={
+                                    "duration": current_time - connection_start_time,
+                                    "data_sent": data_count,
+                                    "error": str(e),
+                                },
+                            )
+                            break
+                        continue
 
                     # 检查连接时间限制
                     if current_time - connection_start_time > max_connection_time:
@@ -320,10 +385,11 @@ class SearchService:
 
                     # 发送实际数据
                     try:
-                        yield f"data: {line}\n\n"
+                        yield f"data: {to_logical_json_line(line)}\n\n"
                         data_count += 1
                         last_activity_time = current_time
-                        await asyncio.sleep(0)
+                        # 读线程的 sleep 只放开 GIL。队列里已有数据时，事件循环仍要按批让出。
+                        await asyncio.sleep(0.01 if data_count % 10 == 0 else 0)
                     except Exception as e:
                         logger.info(
                             "检测到客户端断开(数据)",
@@ -354,6 +420,8 @@ class SearchService:
                 )
 
         response = StreamingHttpResponse(async_event_stream(), content_type="text/event-stream")
+        # 离开终端时由 ASGI 关掉这个生成器，finally 才会停掉 VictoriaLogs。
+        response.stop_on_client_disconnect = True
         # ASGI兼容的响应头设置
         response["Cache-Control"] = "no-cache, no-store, must-revalidate"
         response["Pragma"] = "no-cache"

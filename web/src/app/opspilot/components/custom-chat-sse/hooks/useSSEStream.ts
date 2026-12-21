@@ -7,6 +7,7 @@ import { CustomChatMessage } from '@/app/opspilot/types/global';
 import { AGUIMessage, SSEChunk } from '@/app/opspilot/types/chat';
 import { AGUIMessageHandler } from '../aguiMessageHandler';
 import { ToolCallInfo } from '../toolCallRenderer';
+import type { LlmContextUsage } from '../llmContextUsage';
 
 interface UseSSEStreamProps {
   token: string | null;
@@ -15,6 +16,7 @@ interface UseSSEStreamProps {
   setLoading: (loading: boolean) => void;
   t: (key: string) => string;
   onCancelCleanup?: () => void;
+  onContextUsage?: (usage: LlmContextUsage) => void;
 }
 
 interface InterruptRequestConfig {
@@ -54,17 +56,25 @@ export const useSSEStream = ({
   setLoading,
   t,
   onCancelCleanup,
+  onContextUsage,
 }: UseSSEStreamProps) => {
   const abortControllerRef = useRef<AbortController | null>(null);
   const toolCallsRef = useRef<Map<string, ToolCallInfo>>(new Map());
   const latestExecutionIdRef = useRef<string>('');
   const interruptRequestRef = useRef<InterruptRequestConfig | null>(null);
   const isStreamActiveRef = useRef(false);
+  const tokenRef = useRef(token);
+  const onCancelCleanupRef = useRef(onCancelCleanup);
+  const onContextUsageRef = useRef(onContextUsage);
+  tokenRef.current = token;
+  onCancelCleanupRef.current = onCancelCleanup;
+  onContextUsageRef.current = onContextUsage;
 
   const stopSSEConnection = useCallback(() => {
     const currentExecutionId = latestExecutionIdRef.current;
     const currentInterruptRequest = interruptRequestRef.current;
-    const shouldInterrupt = isStreamActiveRef.current && currentInterruptRequest?.enabled && currentExecutionId;
+    const wasActive = isStreamActiveRef.current || Boolean(abortControllerRef.current);
+    const shouldInterrupt = wasActive && currentInterruptRequest?.enabled && currentExecutionId;
 
     if (abortControllerRef.current) {
       abortControllerRef.current.abort();
@@ -72,14 +82,18 @@ export const useSSEStream = ({
     }
     isStreamActiveRef.current = false;
     setLoading(false);
-    onCancelCleanup?.();
+    // 仅在真实中断活跃流时清理；effect 依赖抖动不得清空已流出内容
+    if (wasActive) {
+      onCancelCleanupRef.current?.();
+    }
 
-    if (shouldInterrupt && token) {
+    const authToken = tokenRef.current;
+    if (shouldInterrupt && authToken) {
       void fetch(currentInterruptRequest.url, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
+          Authorization: `Bearer ${authToken}`,
         },
         credentials: 'include',
         body: JSON.stringify({
@@ -90,18 +104,23 @@ export const useSSEStream = ({
         console.warn('Failed to interrupt execution:', error);
       });
     }
-  }, [onCancelCleanup, setLoading, token]);
+  }, [setLoading]);
 
   const handleSSEStream = useCallback(
-    async (url: string, payload: any, botMessage: CustomChatMessage, interruptRequest?: InterruptRequestConfig) => {
+    async (url: string, payload: any, botMessage: CustomChatMessage, interruptRequest?: InterruptRequestConfig, onAccepted?: () => void) => {
       const abortController = new AbortController();
       abortControllerRef.current = abortController;
       interruptRequestRef.current = interruptRequest || null;
       latestExecutionIdRef.current = '';
       isStreamActiveRef.current = true;
+      let handler: AGUIMessageHandler | null = null;
+      let streamCloseReason = t('chat.connectionError');
+      let streamTerminal: 'open' | 'complete' | 'abort' | 'error' = 'open';
+      let accumulatedContent = '';
 
       try {
         const headers: Record<string, string> = {
+          Accept: 'text/event-stream',
           'Content-Type': 'application/json',
         };
 
@@ -131,19 +150,18 @@ export const useSSEStream = ({
           throw new Error('Failed to get response reader');
         }
 
+        onAccepted?.();
         const decoder = new TextDecoder();
         let buffer = '';
         
         // 创建一个持久的 Handler 实例，避免 accumulatedContent 被重置
-        const handler = new AGUIMessageHandler(
+        handler = new AGUIMessageHandler(
           botMessage,
           updateMessages,
-          toolCallsRef.current
+          toolCallsRef.current,
+          (usage) => onContextUsageRef.current?.(usage)
         );
         
-        // OpenAI SSE 格式的累积内容
-        let accumulatedContent = '';
-
         while (true) {
           const { done, value } = await reader.read();
 
@@ -165,6 +183,7 @@ export const useSSEStream = ({
               const dataStr = trimmedLine.slice(6).trim();
 
               if (dataStr === '[DONE]') {
+                streamTerminal = 'complete';
                 isStreamActiveRef.current = false;
                 setLoading(false);
                 return;
@@ -184,6 +203,7 @@ export const useSSEStream = ({
                   const shouldStop = handler.handle(aguiData);
 
                   if (shouldStop) {
+                    streamTerminal = 'complete';
                     toolCallsRef.current.clear();
                     isStreamActiveRef.current = false;
                     setLoading(false);
@@ -197,6 +217,7 @@ export const useSSEStream = ({
                     const choice = sseData.choices[0];
 
                     if (choice.finish_reason === 'stop') {
+                      streamTerminal = 'complete';
                       setLoading(false);
                       return;
                     }
@@ -227,19 +248,36 @@ export const useSSEStream = ({
         }
       } catch (error: any) {
         if (error.name === 'AbortError') {
+          streamTerminal = 'abort';
           return;
         }
 
+        if (!handler && onAccepted) throw error;
         console.error('SSE stream error:', error);
-
-        updateMessages(prevMessages =>
-          prevMessages.map(msgItem =>
-            msgItem.id === botMessage.id
-              ? { ...msgItem, content: `${t('chat.connectionError')}: ${error.message}` }
-              : msgItem
-          )
-        );
+        streamTerminal = 'error';
+        streamCloseReason = `${t('chat.connectionError')}: ${error.message}`;
+        if (!handler) {
+          updateMessages(prevMessages =>
+            prevMessages.map(msgItem =>
+              msgItem.id === botMessage.id
+                ? { ...msgItem, content: streamCloseReason, isStreamingTools: false }
+                : msgItem
+            )
+          );
+        }
       } finally {
+        if (handler) {
+          if (!useAGUIProtocol && accumulatedContent) {
+            handler.seedPlainText(accumulatedContent);
+          }
+          if (streamTerminal === 'complete') {
+            handler.completeStream();
+          } else if (streamTerminal === 'abort') {
+            handler.abortStream();
+          } else {
+            handler.handleStreamClosed(streamCloseReason);
+          }
+        }
         isStreamActiveRef.current = false;
         setLoading(false);
         abortControllerRef.current = null;

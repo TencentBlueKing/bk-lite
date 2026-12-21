@@ -12,6 +12,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+from apps.core.utils.loader import LanguageLoader
+
 SERVER_ROOT = Path(__file__).resolve().parents[3]
 PLUGINS = SERVER_ROOT / "apps" / "monitor" / "support-files" / "plugins" / "Telegraf"
 BRAND_DIR = PLUGINS / "snmp" / "access_zhone"
@@ -44,11 +46,27 @@ BASE_METRICS = {
     "device_total_incoming_traffic",
     "device_total_outgoing_traffic",
 }
-HEALTH_METRICS = {
+SNMP_FLOOR = {
+    "snmp_uptime",
+    "interface_ifHCInOctets",
+    "interface_ifHCOutOctets",
+}
+COLLECTED_HEALTH_METRICS = {
     "device_cpu_usage",
-    "device_memory_used",
+    "device_memory_total",
     "device_memory_free",
     "device_memory_usage",
+}
+# Derived usage is computed from total/free; each collected health metric still
+# maps to an explicit cardRuntimeTable OID in the child toml.
+HEALTH_METRIC_OIDS = {
+    "device_cpu_usage": "1.3.6.1.4.1.5504.3.3.3.1.5",
+    "device_memory_total": "1.3.6.1.4.1.5504.3.3.3.1.3",
+    "device_memory_free": "1.3.6.1.4.1.5504.3.3.3.1.2",
+    "device_memory_usage": "1.3.6.1.4.1.5504.3.3.3.1.3",
+}
+UNSUPPORTED_HEALTH_METRICS = {
+    "device_memory_used",
     "device_temperature_celsius",
     "device_fan_state",
     "device_psu_state",
@@ -86,7 +104,7 @@ def toml_text():
 @pytest.fixture(scope="module")
 def languages():
     return {
-        lang: yaml.safe_load((LANGUAGE_DIR / f"{lang}.yaml").read_text(encoding="utf-8"))
+        lang: LanguageLoader("monitor", lang).translations
         for lang in ("zh-Hans", "en")
     }
 
@@ -129,27 +147,33 @@ def test_ui_is_pure_snmp_form(ui):
 
 
 @pytest.mark.unit
-def test_metrics_json_declares_zero_vendor_delta_child(metrics):
+def test_metrics_json_embeds_deployed_snmp_floor(metrics):
     names = {metric["name"] for metric in metrics["metrics"]}
-    assert names == set()
-    assert names & BASE_METRICS == set()
-    assert names & HEALTH_METRICS == set()
-    assert metrics["supplementary_indicators"] == []
+    assert SNMP_FLOOR <= names
+    assert names - SNMP_FLOOR == COLLECTED_HEALTH_METRICS
+    supplementary = set(metrics.get("supplementary_indicators", []))
+    assert supplementary <= names
+    assert {"snmp_uptime", "device_cpu_usage", "device_memory_usage"} <= supplementary
 
 
 @pytest.mark.unit
 def test_policy_is_empty_and_subset_of_metrics(metrics, policy):
     known = {metric["name"] for metric in metrics["metrics"]}
+    policy_metrics = {template["metric_name"] for template in policy["templates"]}
     bad = [template["metric_name"] for template in policy["templates"] if template["metric_name"] not in known]
     assert bad == []
-    assert policy["templates"] == []
+    assert policy_metrics <= known
+    assert policy_metrics == {"device_cpu_usage", "device_memory_usage"}
 
 
 @pytest.mark.unit
-def test_no_private_health_metrics_or_pen_oid_are_collected(toml_text):
-    assert PEN_ROOT not in toml_text
-    for name in HEALTH_METRICS:
-        assert name.replace("device_", "") not in toml_text
+def test_no_private_health_metrics_or_pen_oid_are_collected(metrics, toml_text):
+    names = {metric["name"] for metric in metrics["metrics"]}
+    assert COLLECTED_HEALTH_METRICS <= names
+    for name, oid in HEALTH_METRIC_OIDS.items():
+        assert oid in toml_text, f"{name} must keep explicit OID {oid}"
+    leaked = sorted(names & UNSUPPORTED_HEALTH_METRICS)
+    assert leaked == []
     assert "[[processors.enum]]" not in toml_text
 
 

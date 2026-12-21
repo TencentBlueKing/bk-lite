@@ -1,50 +1,110 @@
 'use client';
 
 import React, { useState, useRef, useEffect, useCallback } from 'react';
-import { Spin, Select, Segmented } from 'antd';
+import { Pagination, Spin, Select, Segmented } from 'antd';
 import TimeSelector from '@/components/time-selector';
 import Collapse from '@/components/collapse';
 import useApiClient from '@/utils/request';
 import useMonitorApi from '@/app/monitor/api';
+import useMonitorUserHabitApi from '@/app/monitor/api/userHabit';
 import {
   TableDataItem,
   TimeSelectorDefaultValue,
   TimeValuesProps,
-  GroupInfo,
   MetricItem,
   IndexViewItem,
+  GapInterval,
+  ChartDataItem,
 } from '@/app/monitor/types';
 import { ViewModalProps } from '@/app/monitor/types/view';
 import { SearchParams } from '@/app/monitor/types/search';
 import { useTranslation } from '@/utils/i18n';
-import {
-  mergeViewQueryKeyValues,
-  renderChart,
-  getRecentTimeRange,
-} from '@/app/monitor/utils/common';
+import { renderChart } from '@/app/monitor/utils/common';
 import { calculateQueryStep } from '@/app/monitor/utils/queryStep';
 import { attachGapIntervals, buildGapDetectionParams } from '@/app/monitor/utils/gapIntervals';
 import dayjs, { Dayjs } from 'dayjs';
 import { INIT_VIEW_MODAL_FORM } from '@/app/monitor/constants/view';
 import LazyMetricItem from '@/app/monitor/components/metric-views/lazyMetricItem';
+import {
+  favoriteMonitorObjectId,
+  metricFavoriteKey,
+  metricNamesByIds,
+} from '@/app/monitor/components/metric-views/metricFavorites';
+import { useCatalogGate, useFavoriteDirectory } from '@/app/monitor/components/metric-views/useFavoriteDirectory';
+import {
+  applyFilteredPayloads,
+  countDirectoryMetrics,
+  countDirectoryOutcomes,
+  directoryEmptyKind,
+  selectDirectoryGroups,
+} from '@/app/monitor/components/metric-views/directoryQuery';
+import { DirectoryFilterChecks } from '@/app/monitor/components/metric-views/directoryFilterChecks';
+import { DirectoryRoundNotice } from '@/app/monitor/components/metric-views/directoryStatus';
+import {
+  toFilteredQueryResult,
+  withFilteredMetricSlot,
+} from '@/app/monitor/components/metric-views/filteredMetricQuery';
+import {
+  useFavoriteKeyRoundSync,
+  useFilteredMetricRound,
+} from '@/app/monitor/components/metric-views/useFilteredMetricRound';
+import { buildFilteredRoundKey } from '@/app/monitor/components/metric-views/filteredPageRound';
+import {
+  metricHasViewData,
+  shouldRecordCancelledMetric,
+  shouldShowMetricQueryFailure,
+} from '@/app/monitor/components/metric-views/metricQueryState';
+import { createMetricQueryWindow } from '@/app/monitor/components/metric-views/queryWindow';
+import {
+  filterMetricGroupsByIds,
+  selectionClearNeedsFullCatalog,
+  useMetricSelectOptions,
+} from '@/app/monitor/components/metricSelectOptions';
+import { buildSearchTimeQueryParams } from '@/app/monitor/utils/searchTimeQuery';
+import {
+  HOST_PROCESS_METRICS_TAB,
+  isHostMonitorObject,
+  isHostProcessMetricsTab,
+  resolveHostProcessMetricsTarget,
+  resolveProcessNameFromInstance,
+  withHostProcessMetricsTab
+} from '@/app/monitor/dashboards/objects/host/host-process-metrics-tab';
+import { shouldSkipPeriodicRefresh } from '@/app/monitor/utils/metricRequestSlot';
+import {
+  MAX_CONCURRENT_REQUESTS,
+  releaseMetricRequestSlot,
+  runMetricRangeQuery,
+  waitForAvailableMetricSlot,
+} from './metricRequestSlot';
+
+function ignoreDirectoryMetric(_metric: MetricItem) {}
 
 const MonitorView: React.FC<ViewModalProps> = ({
   monitorObject,
   monitorName,
   plugins,
   form = INIT_VIEW_MODAL_FORM,
+  preferredMetricKey,
+  preferredProcessName,
 }) => {
   const { isLoading } = useApiClient();
-  const { get } = useApiClient();
-  const { getMetricsGroup, getMonitorMetrics } = useMonitorApi();
+  const { post } = useApiClient();
+  const { getMetricsGroup, getMonitorMetrics, getMonitorObject, getMonitorPlugin, getInstanceList } =
+    useMonitorApi();
+  const { getUserHabit, saveUserHabit } = useMonitorUserHabitApi();
   const { t } = useTranslation();
   const timerRef = useRef<NodeJS.Timeout | null>(null);
+  const metricSearchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [loading, setLoading] = useState<boolean>(false);
-  const [metricId, setMetricId] = useState<number | null>();
+  const [metricIds, setMetricIds] = useState<number[]>([]);
   const [timeValues, setTimeValues] = useState<TimeValuesProps>({
     timeRange: [],
     originValue: 15,
   });
+  const [activeQueryWindow, setActiveQueryWindow] = useState(() =>
+    createMetricQueryWindow({ timeRange: [], originValue: 15 })
+  );
+  const activeQueryWindowRef = useRef(activeQueryWindow);
   const [timeDefaultValue, setTimeDefaultValue] =
     useState<TimeSelectorDefaultValue>({
       selectValue: 15,
@@ -53,7 +113,20 @@ const MonitorView: React.FC<ViewModalProps> = ({
   const [frequence, setFrequence] = useState<number>(0);
   const [metricData, setMetricData] = useState<IndexViewItem[]>([]);
   const [originMetricData, setOriginMetricData] = useState<IndexViewItem[]>([]);
+  const [metricPage, setMetricPage] = useState(1);
+  const [metricCount, setMetricCount] = useState(0);
+  const [metricKeyword, setMetricKeyword] = useState('');
   const [activeTab, setActiveTab] = useState<string>('');
+  const [tabOptions, setTabOptions] = useState(plugins);
+  const [processObjectId, setProcessObjectId] = useState('');
+  const [processPluginId, setProcessPluginId] = useState('');
+  const [processFilterNames, setProcessFilterNames] = useState<string[]>([]);
+  const [processFilterOptions, setProcessFilterOptions] = useState<
+    { label: string; value: string }[]
+  >([]);
+  const [processFilterLoading, setProcessFilterLoading] = useState(false);
+  const preferredProcessNameRef = useRef(preferredProcessName);
+  preferredProcessNameRef.current = preferredProcessName;
   const [expandedIds, setExpandedIds] = useState<Set<number>>(new Set());
   const [loadedMetricIds, setLoadedMetricIds] = useState<Set<number>>(
     new Set()
@@ -68,39 +141,90 @@ const MonitorView: React.FC<ViewModalProps> = ({
   const [cancelledMetricIds, setCancelledMetricIds] = useState<Set<number>>(
     new Set()
   );
+  const [failedMetricIds, setFailedMetricIds] = useState<Set<number>>(
+    new Set()
+  );
+  const [hideEmpty, setHideEmpty] = useState(false);
   // 跟踪当前可视区域内的指标
   const [visibleMetricIds, setVisibleMetricIds] = useState<Set<number>>(
     new Set()
   );
 
-  // 请求并发控制
-  const MAX_CONCURRENT_REQUESTS = 12;
+  // 请求并发控制：与指标详情页一致，排队而非取消最早请求。
   const activeRequestsRef = useRef<Map<number, AbortController>>(new Map());
-  const requestQueueRef = useRef<number[]>([]);
+  const refreshInFlightRef = useRef(false);
+  const metricCatalogAbortRef = useRef<AbortController | null>(null);
+  const requestGenerationRef = useRef(0);
+  const hideEmptyRef = useRef(false);
+  const invalidateFilteredRef = useRef<() => void>(() => undefined);
+  const refreshFilteredSilentlyRef = useRef<() => boolean>(() => false);
+  const filteredPageLoadingRef = useRef(false);
+  const filteredPaintedRef = useRef(false);
+  hideEmptyRef.current = hideEmpty;
+  const visibleMetricIdsRef = useRef<Set<number>>(new Set());
+  const metricDataRef = useRef<IndexViewItem[]>([]);
 
-  const cancelRequest = (metricId: number) => {
-    const abortController = activeRequestsRef.current.get(metricId);
-    if (abortController) {
-      abortController.abort();
-      activeRequestsRef.current.delete(metricId);
-    }
-    requestQueueRef.current = requestQueueRef.current.filter(
-      (id) => id !== metricId
-    );
+  visibleMetricIdsRef.current = visibleMetricIds;
+  metricDataRef.current = metricData;
 
-    setCancelledMetricIds((prev) => new Set(prev).add(metricId));
+  const isProcessMetricsView = isHostProcessMetricsTab(activeTab);
+  const favoritePluginId = isProcessMetricsView ? processPluginId : activeTab;
+  const favoriteObjectId = favoriteMonitorObjectId({
+    hostMonitorObjectId: String(monitorObject || ''),
+    processMonitorObjectId: processObjectId,
+    processTab: isProcessMetricsView,
+  });
+  const viewInstanceId = String(form?.instance_id || '');
+  const catalogIdentity = `${favoriteObjectId}:${favoritePluginId}:${viewInstanceId}`;
+  const { catalogPending, settleCatalog } = useCatalogGate(catalogIdentity);
+  const catalogBusy = Boolean(viewInstanceId) && (catalogPending || loading);
+  const {
+    favoriteKeys,
+    favoriteKeySet,
+    favoritesOn,
+    favoritesLoadFailed,
+    queriesReady,
+    effectiveFavoriteCount,
+    handleFavoritesSwitch,
+    handleToggleStar,
+    releaseFavoritesIfSelectionLeaves,
+  } = useFavoriteDirectory({
+    favoriteObjectId,
+    pluginId: favoritePluginId,
+    groups: originMetricData,
+    catalogBusy,
+    instanceId: viewInstanceId,
+    getUserHabit,
+    saveUserHabit,
+  });
+  const metricSelect = useMetricSelectOptions(originMetricData, {
+    pluginId: favoritePluginId,
+    keys: favoriteKeys,
+  });
+  const favoriteQueriesReadyRef = useRef(false);
+  favoriteQueriesReadyRef.current = queriesReady;
+  const hostLogicalId = String(form?.instance_id_values?.[0] || '').trim();
+  const instanceOperatingSystem = String(
+    (form as { operating_system?: string })?.operating_system || ''
+  )
+    .trim()
+    .toLowerCase();
 
-    setLoadingMetricIds((prev) => {
-      const newSet = new Set(prev);
-      newSet.delete(metricId);
-      return newSet;
-    });
+  const isMetricVisibleForInstanceOs = (metric: MetricItem) => {
+    const allowed = metric.view_config?.os;
+    if (!Array.isArray(allowed) || allowed.length === 0) return true;
+    if (!instanceOperatingSystem) return true;
+    return allowed.includes(instanceOperatingSystem);
+  };
 
-    setLoadedMetricIds((prev) => {
-      const newSet = new Set(prev);
-      newSet.delete(metricId);
-      return newSet;
-    });
+  useEffect(() => {
+    setHideEmpty(false);
+  }, [form?.instance_id, monitorObject]);
+
+  const snapshotActiveQueryWindow = () => {
+    const nextQueryWindow = createMetricQueryWindow(timeValues);
+    activeQueryWindowRef.current = nextQueryWindow;
+    setActiveQueryWindow(nextQueryWindow);
   };
 
   const cancelAllRequests = () => {
@@ -110,7 +234,7 @@ const MonitorView: React.FC<ViewModalProps> = ({
       abortController.abort();
     });
     activeRequestsRef.current.clear();
-    requestQueueRef.current = [];
+    requestGenerationRef.current += 1;
 
     setCancelledMetricIds((prev) => {
       const newSet = new Set(prev);
@@ -121,39 +245,69 @@ const MonitorView: React.FC<ViewModalProps> = ({
     setLoadingMetricIds(new Set());
   };
 
-  const manageRequestQueue = (newMetricId: number) => {
-    if (activeRequestsRef.current.size >= MAX_CONCURRENT_REQUESTS) {
-      const oldestMetricId = requestQueueRef.current.shift();
-      if (oldestMetricId !== undefined) {
-        cancelRequest(oldestMetricId);
-        setLoadingMetricIds((prev) => {
-          const newSet = new Set(prev);
-          newSet.delete(oldestMetricId);
-          return newSet;
-        });
-      }
-    }
-
-    requestQueueRef.current.push(newMetricId);
-  };
-
   useEffect(() => {
     if (isLoading) {
       return;
     }
-    if (form?.instance_id_values.length) {
-      const _activeTab = plugins[0]?.value || '';
+    if (!form?.instance_id_values.length) {
+      return;
+    }
+
+    let active = true;
+    const bootstrap = async () => {
+      let nextOptions = plugins;
+      let nextProcessObjectId = '';
+      let nextProcessPluginId = '';
+      if (isHostMonitorObject(monitorName)) {
+        const target = await resolveHostProcessMetricsTarget({
+          getMonitorObject,
+          getMonitorPlugin
+        });
+        if (target) {
+          nextProcessObjectId = target.processObjectId;
+          nextProcessPluginId = target.processPluginId;
+          nextOptions = withHostProcessMetricsTab(
+            plugins,
+            true,
+            target.processPluginLabel
+          );
+        }
+      }
+      if (!active) return;
+      setProcessObjectId(nextProcessObjectId);
+      setProcessPluginId(nextProcessPluginId);
+      setTabOptions(nextOptions);
+
+      const preferredProcess = preferredProcessNameRef.current?.trim();
+      const processTabAvailable = nextOptions.some(
+        (item) => String(item.value) === HOST_PROCESS_METRICS_TAB,
+      );
+      const _activeTab = preferredProcess && processTabAvailable
+        ? HOST_PROCESS_METRICS_TAB
+        : nextOptions[0]?.value || '';
+      if (preferredProcess) {
+        setProcessFilterNames([preferredProcess]);
+      }
       setActiveTab(_activeTab);
       if (!_activeTab) {
         setMetricData([]);
         setOriginMetricData([]);
         setLoading(false);
+        settleCatalog(`${favoriteObjectId}::${viewInstanceId}`);
         return;
       }
       setNeedsRefreshOnExpand(true);
-      getInitData(_activeTab);
-    }
-  }, [isLoading, form]);
+      getInitData(_activeTab, {
+        processObjectId: nextProcessObjectId,
+        processPluginId: nextProcessPluginId
+      });
+    };
+
+    void bootstrap();
+    return () => {
+      active = false;
+    };
+  }, [isLoading, form, plugins, monitorName]);
 
   useEffect(() => {
     clearTimer();
@@ -163,7 +317,7 @@ const MonitorView: React.FC<ViewModalProps> = ({
       }, frequence);
     }
     return () => clearTimer();
-  }, [frequence, timeValues, metricId, activeTab]);
+  }, [frequence, timeValues, metricIds.join(','), activeTab]);
 
   useEffect(() => {
     handleSearch('refresh');
@@ -173,130 +327,199 @@ const MonitorView: React.FC<ViewModalProps> = ({
   useEffect(() => {
     return () => {
       cancelAllRequests();
+      metricCatalogAbortRef.current?.abort();
       clearTimer();
+      if (metricSearchTimerRef.current) {
+        clearTimeout(metricSearchTimerRef.current);
+      }
     };
   }, []);
 
+  useEffect(() => {
+    if (!isProcessMetricsView || !processObjectId || !hostLogicalId) {
+      setProcessFilterOptions([]);
+      return;
+    }
+    let active = true;
+    setProcessFilterNames((current) => {
+      const preferred = preferredProcessNameRef.current?.trim();
+      if (preferred) return [preferred];
+      return current.length ? [] : current;
+    });
+    const loadProcessOptions = async () => {
+      setProcessFilterLoading(true);
+      try {
+        const data = await getInstanceList(processObjectId, {
+          page_size: -1,
+          vm_params: { instance_id: hostLogicalId },
+        });
+        if (!active) return;
+        const options: { label: string; value: string }[] = [];
+        const seen = new Set<string>();
+        (data?.results || []).forEach((item: any) => {
+          const name = resolveProcessNameFromInstance(item);
+          if (!name || seen.has(name)) return;
+          seen.add(name);
+          options.push({ label: name, value: name });
+        });
+        options.sort((a, b) => a.label.localeCompare(b.label));
+        setProcessFilterOptions(options);
+      } catch {
+        if (active) setProcessFilterOptions([]);
+      } finally {
+        if (active) setProcessFilterLoading(false);
+      }
+    };
+    loadProcessOptions();
+    return () => {
+      active = false;
+    };
+  }, [isProcessMetricsView, processObjectId, hostLogicalId]);
+
   const onTabChange = (val: string) => {
+    if (metricSearchTimerRef.current) {
+      clearTimeout(metricSearchTimerRef.current);
+    }
     setActiveTab(val);
-    setMetricId(null);
+    setMetricIds([]);
+    setMetricPage(1);
+    setMetricKeyword('');
+    setProcessFilterNames([]);
     cancelAllRequests();
+    invalidateFilteredRef.current();
     setResetCounter((prev) => prev + 1);
     setNeedsRefreshOnExpand(true);
     setVisibleMetricIds(new Set());
 
     // 切换tab时重新初始化（需要重新获取该tab下的数据）
-    getInitData(val);
+    getInitData(val, undefined, 1, '');
   };
 
   // 初始化数据，包括分组和指标列表（只在弹窗时调用一次）
-  const getInitData = async (tab: string) => {
+  const getInitData = async (
+    tab: string,
+    processTarget?: { processObjectId: string; processPluginId: string },
+    page = 1,
+    keyword = ''
+  ) => {
+    const processOid = processTarget?.processObjectId || processObjectId;
+    const processPid = processTarget?.processPluginId || processPluginId;
+    const processTab = isHostProcessMetricsTab(tab);
+    if (processTab && (!processOid || !processPid)) {
+      setMetricData([]);
+      setOriginMetricData([]);
+      setLoading(false);
+      settleCatalog(`${favoriteObjectId}:${favoritePluginId}:${viewInstanceId}`);
+      return;
+    }
+    const catalogIdentityAtRequest = `${
+      processTab ? String(processOid || '') : String(monitorObject || '')
+    }:${processTab ? String(processPid || '') : tab}:${viewInstanceId}`;
     const params = {
-      monitor_object_id: monitorObject,
-      monitor_plugin_id: tab,
+      monitor_object_id: String(processTab ? processOid : monitorObject),
+      monitor_plugin_id: processTab ? processPid : tab,
+      page,
+      ...(keyword.trim() ? { keyword: keyword.trim() } : {})
     };
-    const getGroupList = getMetricsGroup(params);
-    const getMetrics = getMonitorMetrics(params);
+    metricCatalogAbortRef.current?.abort();
+    const abortController = new AbortController();
+    metricCatalogAbortRef.current = abortController;
+    const config = { signal: abortController.signal };
     setLoading(true);
     try {
-      Promise.all([getGroupList, getMetrics])
-        .then((res) => {
-          const groupData = res[0].map((item: GroupInfo) => ({
-            ...item,
-            isLoading: false,
-            child: [],
-          }));
-          const metricData = res[1];
-          metricData.forEach((metric: MetricItem) => {
-            const target = groupData.find(
-              (item: GroupInfo) => item.id === metric.metric_group
-            );
-            if (target) {
-              target.child.push({
-                ...metric,
-                viewData: [],
-              });
-            }
-          });
-          const _groupData = groupData.filter(
-            (item: IndexViewItem) => !!item.child?.length
-          );
-          setMetricData(_groupData);
-          setOriginMetricData(_groupData);
-          if (_groupData.length > 0) {
-            setExpandedIds(
-              new Set(_groupData.map((group: IndexViewItem) => group.id))
-            );
-          }
-          setLoadedMetricIds(new Set());
-          setLoadingMetricIds(new Set());
-          setCancelledMetricIds(new Set());
-          setVisibleMetricIds(new Set());
-        })
-        .finally(() => {
-          setLoading(false);
-        });
+      const res = await Promise.all([
+        getMetricsGroup(params, config),
+        getMonitorMetrics(params, config)
+      ]);
+      if (abortController.signal.aborted) return;
+      const groupData: IndexViewItem[] = (
+        res[1].metric_groups || res[0].items
+      ).map((item) => ({
+        ...item,
+        id: Number(item.id),
+        isLoading: false,
+        child: [],
+      }));
+      res[1].items.forEach((metric: MetricItem) => {
+        if (!isMetricVisibleForInstanceOs(metric)) return;
+        const target = groupData.find((item) => item.id === metric.metric_group);
+        if (target) {
+          target.child.push({ ...metric, viewData: [] });
+        }
+      });
+      const nextGroups = groupData.filter((item) => !!item.child?.length);
+      setMetricCount(res[1].count);
+      setMetricData(nextGroups);
+      setOriginMetricData(nextGroups);
+      setExpandedIds(new Set(nextGroups.map((group) => group.id)));
+      setLoadedMetricIds(new Set());
+      setLoadingMetricIds(new Set());
+      setCancelledMetricIds(new Set());
+      setFailedMetricIds(new Set());
+      setVisibleMetricIds(new Set());
     } catch {
-      setLoading(false);
+      if (!abortController.signal.aborted) {
+        setMetricData([]);
+        setOriginMetricData([]);
+      }
+    } finally {
+      if (metricCatalogAbortRef.current === abortController) {
+        setLoading(false);
+        settleCatalog(catalogIdentityAtRequest);
+      }
     }
   };
 
   // 清空所有指标数据，但保留分组结构，并根据当前筛选状态决定显示内容
   const clearAllMetricData = () => {
-    let clearedData;
-
-    if (metricId) {
-      // 如果有选中的指标，只显示该指标所在的分组
-      clearedData = originMetricData
-        .map((group) => ({
-          ...group,
-          isLoading: false,
-          child: (group?.child || [])
-            .filter((item) => item.id === metricId)
-            .map((item) => ({
-              ...item,
-              viewData: [],
-            })),
-        }))
-        .filter((item) => item.child?.find((tex) => tex.id === metricId));
-    } else {
-      // 如果没有选中指标，显示所有分组和指标
-      clearedData = originMetricData.map((group) => ({
-        ...group,
-        child: (group.child || []).map((item) => ({
-          ...item,
-          viewData: [],
-        })),
-      }));
-    }
+    const clearedData = filterMetricGroupsByIds(originMetricData, metricIds);
 
     setMetricData(clearedData);
-    // 更新展开状态
-    if (clearedData.length > 0) {
-      setExpandedIds(new Set(clearedData.map((group) => group.id)));
-    }
+    setExpandedIds((prev) => {
+      if (prev.size > 0) {
+        const kept = new Set<number>(
+          clearedData
+            .map((group) => group.id)
+            .filter((id): id is number => typeof id === 'number' && prev.has(id))
+        );
+        if (kept.size > 0) {
+          return kept;
+        }
+      }
+      return new Set<number>(
+        clearedData
+          .map((group) => group.id)
+          .filter((id): id is number => typeof id === 'number')
+      );
+    });
     setLoadedMetricIds(new Set());
     setLoadingMetricIds(new Set());
     setCancelledMetricIds(new Set());
+    setFailedMetricIds(new Set());
     setVisibleMetricIds(new Set());
   };
 
-  const getParams = (item: MetricItem, ids: string[]) => {
+  const getParams = (item: MetricItem) => {
+    const processView = isHostProcessMetricsTab(activeTab);
     const params: SearchParams = {
-      query: (item.query || '').replace(
-        /__\$labels__/g,
-        mergeViewQueryKeyValues([
-          { keys: item.instance_id_keys || [], values: ids },
-        ])
-      ),
+      monitor_object_id: processView ? processObjectId : monitorObject,
+      metric_id: item.id,
+      instance_ids: processView ? undefined : [String(form.instance_id)],
+      scope: processView
+        ? {
+          type: 'host_process',
+          host_monitor_object_id: monitorObject,
+          host_instance_id: form.instance_id,
+          process_names: processFilterNames,
+        }
+        : undefined,
       source_unit: item.unit || '',
     };
-    const recentTimeRange = getRecentTimeRange(timeValues);
-    const startTime = recentTimeRange.at(0);
-    const endTime = recentTimeRange.at(1);
-    if (Number.isFinite(startTime) && Number.isFinite(endTime)) {
-      params.start = startTime;
-      params.end = endTime;
+    params.card_budget = true;
+    const queryWindow = activeQueryWindowRef.current;
+    if (queryWindow) {
+      params.start = queryWindow.startMs;
+      params.end = queryWindow.endMs;
       params.step = calculateQueryStep(
         params.start,
         params.end,
@@ -306,11 +529,28 @@ const MonitorView: React.FC<ViewModalProps> = ({
     return buildGapDetectionParams(params, (form as { interval?: unknown })?.interval);
   };
 
-  const fetchSingleMetricData = async (metric: MetricItem) => {
-    if (loadedMetricIds.has(metric.id) && !cancelledMetricIds.has(metric.id)) {
+  const fetchSingleMetricData = async (
+    metric: MetricItem,
+    options?: { force?: boolean }
+  ) => {
+    if (!favoriteQueriesReadyRef.current || hideEmptyRef.current) {
       return;
     }
-    if (loadingMetricIds.has(metric.id)) {
+    if (
+      !options?.force &&
+      loadedMetricIds.has(metric.id) &&
+      !cancelledMetricIds.has(metric.id)
+    ) {
+      return;
+    }
+    if (!options?.force && failedMetricIds.has(metric.id)) {
+      return;
+    }
+    if (!options?.force && loadingMetricIds.has(metric.id)) {
+      return;
+    }
+    // 实例未就绪时不进入并发队列，避免受控查询 instance_ids 为空刷屏。
+    if (!String(form?.instance_id || '').trim()) {
       return;
     }
     const isCancelledRequest = cancelledMetricIds.has(metric.id);
@@ -321,118 +561,179 @@ const MonitorView: React.FC<ViewModalProps> = ({
         return newSet;
       });
     }
-    const abortController = new AbortController();
-    activeRequestsRef.current.set(metric.id, abortController);
-    manageRequestQueue(metric.id);
-    const currentController = activeRequestsRef.current.get(metric.id);
-    if (!currentController || currentController.signal.aborted) {
-      return;
-    }
+    const generation = requestGenerationRef.current;
     setLoadingMetricIds((prev) => new Set(prev).add(metric.id));
-    let response;
-    try {
-      const params = getParams(metric, form?.instance_id_values || []);
-      response = await get(`/monitor/api/metrics_instance/query_range/`, {
-        params,
-        signal: abortController.signal,
-      });
-    } catch (error: any) {
-      if (error.name === 'AbortError') {
-        return;
-      }
-      return;
-    }
-    try {
-      const instanceRow = [
-        {
-          instance_id_values: form.instance_id_values,
-          instance_name: form.instance_name,
-          instance_id_keys: metric?.instance_id_keys || [],
-          dimensions: metric?.dimensions || [],
-          title: metric?.display_name || '--',
-        },
-      ];
-      const chartData = response?.data?.result || [];
-      const displayUnit = response?.data?.unit || '';
-      const viewData = attachGapIntervals(
-        renderChart(chartData, instanceRow),
-        response?.data?.gaps || []
-      );
-      setMetricData((prevData) => {
-        const updatedData = prevData.map((group) => ({
-          ...group,
-          child: (group.child || []).map((item) =>
-            item.id === metric.id
-              ? {
-                ...item,
-                displayUnit,
-                viewData,
-              }
-              : item
-          ),
-        }));
-        return updatedData;
-      });
-      // 同时更新originMetricData，保持数据同步
-      setOriginMetricData((prevData) => {
-        const updatedData = prevData.map((group) => ({
-          ...group,
-          child: (group.child || []).map((item) =>
-            item.id === metric.id
-              ? {
-                ...item,
-                displayUnit,
-                viewData,
-              }
-              : item
-          ),
-        }));
-        return updatedData;
-      });
-      setLoadedMetricIds((prev) => {
-        const newSet = new Set(prev).add(metric.id);
-        return newSet;
-      });
-      setCancelledMetricIds((prev) => {
-        if (prev.has(metric.id)) {
-          const newSet = new Set(prev);
-          newSet.delete(metric.id);
-          return newSet;
-        }
-        return prev;
-      });
-      if (needsRefreshOnExpand) {
-        setNeedsRefreshOnExpand(false);
-      }
-    } catch (error: any) {
-      if (error.name === 'CancelledError') {
-        setCancelledMetricIds((prev) => {
-          const newSet = new Set(prev);
-          newSet.add(metric.id);
-          return newSet;
-        });
-        return;
-      }
-      return;
-    } finally {
-      if (activeRequestsRef.current.get(metric.id) === abortController) {
-        activeRequestsRef.current.delete(metric.id);
-        requestQueueRef.current = requestQueueRef.current.filter(
-          (id) => id !== metric.id
-        );
-      }
+    const canOccupy = await waitForAvailableMetricSlot(
+      activeRequestsRef.current,
+      () => generation === requestGenerationRef.current,
+      { maxConcurrent: MAX_CONCURRENT_REQUESTS }
+    );
+    if (!canOccupy) {
       setLoadingMetricIds((prev) => {
         const newSet = new Set(prev);
         newSet.delete(metric.id);
         return newSet;
       });
-      if (abortController.signal.aborted) {
-        setLoadedMetricIds((prev) => {
+      return;
+    }
+    const previousController = activeRequestsRef.current.get(metric.id);
+    if (previousController) {
+      previousController.abort();
+      releaseMetricRequestSlot(
+        activeRequestsRef.current,
+        metric.id,
+        previousController
+      );
+    }
+    const abortController = new AbortController();
+    const outcome = await runMetricRangeQuery({
+      slots: activeRequestsRef.current,
+      metricId: metric.id,
+      controller: abortController,
+      postQuery: async () => {
+        const params = getParams(metric);
+        return post(
+          `/monitor/api/metrics_instance/query_by_metric_range/`,
+          params,
+          {
+            signal: abortController.signal,
+            // 全量指标并行展开时由卡片空态承接失败，避免同类 400 刷 toast。
+            suppressErrorNotification: true,
+          },
+        );
+      },
+      handleResponse: (response) => {
+        try {
+          const instanceRow = [
+            {
+              instance_id_values: form.instance_id_values,
+              instance_name: form.instance_name,
+              instance_id_keys: isHostProcessMetricsTab(activeTab)
+                ? ['instance_id']
+                : metric?.instance_id_keys || [],
+              dimensions: metric?.dimensions || [],
+              title: metric?.display_name || '--',
+            },
+          ];
+          const chartData = response?.data?.result || [];
+          const displayUnit = response?.data?.unit || '';
+          const seriesBudget = response?.data?.series_budget;
+          const viewData = attachGapIntervals(
+            renderChart(chartData, instanceRow),
+            response?.data?.gaps || []
+          );
+          setMetricData((prevData) => {
+            const updatedData = prevData.map((group) => ({
+              ...group,
+              child: (group.child || []).map((item) =>
+                item.id === metric.id
+                  ? {
+                    ...item,
+                    displayUnit,
+                    viewData,
+                    seriesBudget,
+                  }
+                  : item
+              ),
+            }));
+            return updatedData;
+          });
+          // 同时更新originMetricData，保持数据同步
+          setOriginMetricData((prevData) => {
+            const updatedData = prevData.map((group) => ({
+              ...group,
+              child: (group.child || []).map((item) =>
+                item.id === metric.id
+                  ? {
+                    ...item,
+                    displayUnit,
+                    viewData,
+                    seriesBudget,
+                  }
+                  : item
+              ),
+            }));
+            return updatedData;
+          });
+          setLoadedMetricIds((prev) => {
+            const newSet = new Set(prev).add(metric.id);
+            return newSet;
+          });
+          setFailedMetricIds((prev) => {
+            if (!prev.has(metric.id)) {
+              return prev;
+            }
+            const next = new Set(prev);
+            next.delete(metric.id);
+            return next;
+          });
+          setCancelledMetricIds((prev) => {
+            if (prev.has(metric.id)) {
+              const newSet = new Set(prev);
+              newSet.delete(metric.id);
+              return newSet;
+            }
+            return prev;
+          });
+          if (needsRefreshOnExpand) {
+            setNeedsRefreshOnExpand(false);
+          }
+        } catch (error: unknown) {
+          const name =
+            error && typeof error === 'object' && 'name' in error
+              ? (error as { name: unknown }).name
+              : '';
+          if (name === 'AbortError' || name === 'CanceledError' || name === 'CancelledError') {
+            if (shouldRecordCancelledMetric(generation, requestGenerationRef.current)) {
+              setCancelledMetricIds((prev) => {
+                const newSet = new Set(prev);
+                newSet.add(metric.id);
+                return newSet;
+              });
+            }
+            return;
+          }
+          if (generation !== requestGenerationRef.current) {
+            return;
+          }
+          setFailedMetricIds((prev) => {
+            if (prev.has(metric.id)) {
+              return prev;
+            }
+            const next = new Set(prev);
+            next.add(metric.id);
+            return next;
+          });
+        }
+      },
+      onSettled: (released) => {
+        // 仅当前请求仍占用该指标槽时清理 loading/loaded，避免 force 刷新时被中止的旧请求清掉新请求状态。
+        if (!released) {
+          return;
+        }
+        setLoadingMetricIds((prev) => {
           const newSet = new Set(prev);
           newSet.delete(metric.id);
           return newSet;
         });
-      }
+        if (abortController.signal.aborted) {
+          setLoadedMetricIds((prev) => {
+            const newSet = new Set(prev);
+            newSet.delete(metric.id);
+            return newSet;
+          });
+        }
+      },
+    });
+    if (outcome === 'failed' && generation === requestGenerationRef.current) {
+      setFailedMetricIds((prev) => {
+        if (prev.has(metric.id)) {
+          return prev;
+        }
+        const next = new Set(prev);
+        next.add(metric.id);
+        return next;
+      });
     }
   };
 
@@ -458,61 +759,164 @@ const MonitorView: React.FC<ViewModalProps> = ({
   };
 
   const handleSearch = (type: string) => {
-    if (['refresh', 'timer'].includes(type)) {
+    if (type === 'refresh') {
+      snapshotActiveQueryWindow();
       cancelAllRequests();
+      invalidateFilteredRef.current();
       setResetCounter((prev) => prev + 1);
       setNeedsRefreshOnExpand(true);
-
-      // 使用新的clearAllMetricData函数清空所有指标数据
       clearAllMetricData();
+      return;
+    }
+    if (type === 'timer') {
+      if (hideEmptyRef.current) {
+        // 首轮还没画出来时不要整页作废重查；画出来之后只在后台换数。
+        if (filteredPageLoadingRef.current || !filteredPaintedRef.current) {
+          return;
+        }
+        if (shouldSkipPeriodicRefresh(false)) {
+          return;
+        }
+        snapshotActiveQueryWindow();
+        refreshFilteredSilentlyRef.current();
+        return;
+      }
+      if (
+        shouldSkipPeriodicRefresh(
+          refreshInFlightRef.current || activeRequestsRef.current.size > 0
+        )
+      ) {
+        return;
+      }
+      const visibleIds = Array.from(visibleMetricIdsRef.current);
+      if (!visibleIds.length) {
+        return;
+      }
+      snapshotActiveQueryWindow();
+      const visibleIdSet = new Set(visibleIds);
+      const jobs: Promise<unknown>[] = [];
+      refreshInFlightRef.current = true;
+      metricDataRef.current.forEach((group) => {
+        (group.child || []).forEach((metric: MetricItem) => {
+          if (visibleIdSet.has(metric.id)) {
+            jobs.push(fetchSingleMetricData(metric, { force: true }));
+          }
+        });
+      });
+      void Promise.allSettled(jobs).finally(() => {
+        refreshInFlightRef.current = false;
+      });
     }
   };
 
-  const handleMetricIdChange = (val: number) => {
-    setMetricId(val);
+  const handleMetricIdChange = (val: number[]) => {
+    const nextIds = val || [];
+    if (nextIds.length) {
+      releaseFavoritesIfSelectionLeaves(metricNamesByIds(originMetricData, nextIds));
+    }
+    setMetricIds(nextIds);
 
     cancelAllRequests();
+    invalidateFilteredRef.current();
     setLoadedMetricIds(new Set());
     setLoadingMetricIds(new Set());
+    setFailedMetricIds(new Set());
     setVisibleMetricIds(new Set());
     setResetCounter((prev) => prev + 1);
     setNeedsRefreshOnExpand(true);
 
-    if (val) {
-      const filteredData = originMetricData
-        .map((group) => ({
-          ...group,
-          isLoading: false,
-          child: (group?.child || [])
-            .filter((item) => item.id === val)
-            .map((item) => ({
-              ...item,
-              viewData: [],
-            })),
-        }))
-        .filter((item) => item.child?.find((tex) => tex.id === val));
-
-      setMetricData(filteredData);
-      if (filteredData.length > 0) {
-        setExpandedIds(new Set(filteredData.map((group) => group.id)));
-      }
-    } else {
-      // 切换回全部时，清空所有指标的viewData，但保留分组结构
-      const clearedData = originMetricData.map((group) => ({
-        ...group,
-        child: (group.child || []).map((item) => ({
-          ...item,
-          viewData: [], // 清空所有指标数据，让它们重新请求
-        })),
-      }));
-
-      setMetricData(clearedData);
-      setOriginMetricData(clearedData); // 同步更新originMetricData
-      setExpandedIds(
-        new Set(clearedData.map((group: IndexViewItem) => group.id))
-      );
+    if (selectionClearNeedsFullCatalog(nextIds, metricKeyword)) {
+      setMetricKeyword('');
+      setMetricPage(1);
+      getInitData(activeTab, undefined, 1, '');
+      return;
     }
+
+    const filteredData = filterMetricGroupsByIds(originMetricData, nextIds);
+    setMetricData(filteredData);
+    if (!nextIds.length) {
+      setOriginMetricData(filteredData);
+    }
+    setExpandedIds(
+      new Set(
+        filteredData
+          .map((group: IndexViewItem) => group.id)
+          .filter((id): id is number => typeof id === 'number')
+      )
+    );
   };
+
+  const preferredMetricKeyRef = useRef(preferredMetricKey);
+  preferredMetricKeyRef.current = preferredMetricKey;
+  const appliedPreferredMetricRef = useRef('');
+  useEffect(() => {
+    const key = preferredMetricKeyRef.current?.trim();
+    if (!key || !originMetricData.length) return;
+    if (appliedPreferredMetricRef.current === key) return;
+    const matches: number[] = [];
+    originMetricData.forEach((group) => {
+      (group.child || []).forEach((metric: MetricItem) => {
+        if (metric.name === key || String(metric.id) === key) {
+          matches.push(metric.id);
+        }
+      });
+    });
+    if (!matches.length) return;
+    appliedPreferredMetricRef.current = key;
+    handleMetricIdChange(matches);
+  }, [originMetricData]);
+
+  const handleMetricKeywordChange = (value: string) => {
+    setMetricKeyword(value);
+    if (metricSearchTimerRef.current) {
+      clearTimeout(metricSearchTimerRef.current);
+    }
+    metricSearchTimerRef.current = setTimeout(() => {
+      setMetricPage(1);
+      setMetricIds([]);
+      cancelAllRequests();
+      invalidateFilteredRef.current();
+      getInitData(activeTab, undefined, 1, value);
+    }, 300);
+  };
+
+  const handleMetricPageChange = (page: number) => {
+    setMetricPage(page);
+    setMetricIds([]);
+    cancelAllRequests();
+    invalidateFilteredRef.current();
+    setResetCounter((prev) => prev + 1);
+    getInitData(activeTab, undefined, page, metricKeyword);
+  };
+
+  const handleProcessFilterChange = (names: string[]) => {
+    setProcessFilterNames(names);
+    cancelAllRequests();
+    invalidateFilteredRef.current();
+    setLoadedMetricIds(new Set());
+    setLoadingMetricIds(new Set());
+    setFailedMetricIds(new Set());
+    setVisibleMetricIds(new Set());
+    setResetCounter((prev) => prev + 1);
+    setNeedsRefreshOnExpand(true);
+    clearAllMetricData();
+  };
+
+  useEffect(() => {
+    const name = preferredProcessName?.trim();
+    if (!name) return;
+    const processTabAvailable = tabOptions.some(
+      (item) => String(item.value) === HOST_PROCESS_METRICS_TAB,
+    );
+    if (!processTabAvailable) return;
+    if (!isHostProcessMetricsTab(activeTab)) {
+      setProcessFilterNames([name]);
+      setActiveTab(HOST_PROCESS_METRICS_TAB);
+      getInitData(HOST_PROCESS_METRICS_TAB);
+      return;
+    }
+    handleProcessFilterChange([name]);
+  }, [preferredProcessName]);
 
   const handleMetricVisible = useCallback(
     (metric: MetricItem) => {
@@ -546,13 +950,18 @@ const MonitorView: React.FC<ViewModalProps> = ({
     if (expanded) {
       setExpandedIds((prev) => new Set(prev).add(groupId));
 
-      if (needsRefreshOnExpand) {
+      if (needsRefreshOnExpand && !hideEmptyRef.current) {
         const groupMetrics =
           metricData.find((group) => group.id === groupId)?.child || [];
         setLoadedMetricIds((prev) => {
           const newSet = new Set(prev);
           groupMetrics.forEach((metric) => newSet.delete(metric.id));
           return newSet;
+        });
+        setFailedMetricIds((prev) => {
+          const next = new Set(prev);
+          groupMetrics.forEach((metric) => next.delete(metric.id));
+          return next;
         });
 
         setMetricData((prevData) =>
@@ -579,14 +988,7 @@ const MonitorView: React.FC<ViewModalProps> = ({
   };
 
   const onXRangeChange = (arr: [Dayjs, Dayjs]) => {
-    // 取消所有正在进行的请求
-    cancelAllRequests();
-    setResetCounter((prev) => prev + 1);
-    setNeedsRefreshOnExpand(true);
-
-    // 清空所有指标数据，但保留分组结构和当前筛选状态
-    clearAllMetricData();
-
+    // 刷选只改时间。刷新效果会递增 resetCounter，过滤轮次只跟这一下走。
     setTimeDefaultValue((pre) => ({
       ...pre,
       rangePickerVaule: arr,
@@ -600,11 +1002,15 @@ const MonitorView: React.FC<ViewModalProps> = ({
   };
 
   const linkToSearch = (row: TableDataItem) => {
+    const processTab = isHostProcessMetricsTab(activeTab);
     const _row = {
-      monitor_object: monitorObject + '',
-      plugin_id: activeTab,
+      monitor_object: String(
+        processTab ? processObjectId || monitorObject : monitorObject
+      ),
+      plugin_id: processTab ? processPluginId || activeTab : activeTab,
       instance_id: form?.instance_id || '',
       metric_id: row.id ? String(row.id) : row.name,
+      ...buildSearchTimeQueryParams(timeValues),
     };
     const queryString = new URLSearchParams(_row).toString();
     const url = `/monitor/search?${queryString}`;
@@ -614,7 +1020,7 @@ const MonitorView: React.FC<ViewModalProps> = ({
   const linkToPolicy = (row: TableDataItem) => {
     const _row = {
       monitorName: monitorName,
-      monitorObjId: monitorObject + '',
+      monitorObjId: String(monitorObject),
       instanceId: form?.instance_id || '',
       metricId: row.name,
       type: 'add',
@@ -624,45 +1030,234 @@ const MonitorView: React.FC<ViewModalProps> = ({
     window.open(url, '_blank', 'noopener,noreferrer');
   };
 
+  const filteredRoundKey = buildFilteredRoundKey({
+    activeTab,
+    favoritePluginId,
+    metricPage,
+    metricIds,
+    processFilterNames,
+    favoritesOn,
+    resetCounter,
+    instanceId: String(form?.instance_id || ''),
+    monitorObjectId: String(monitorObject || ''),
+  });
+  const filteredRound = useFilteredMetricRound({
+    enabled: hideEmpty,
+    favoritesOn,
+    favoriteKeys,
+    pluginId: favoritePluginId,
+    groups: metricData,
+    metricIds,
+    instanceReady: Boolean(String(form?.instance_id || '').trim()),
+    catalogVersion: resetCounter,
+    favoritesReady: queriesReady,
+    catalogLoading: catalogBusy,
+    roundKey: filteredRoundKey,
+    query: async (metric, context) => {
+      const response = await withFilteredMetricSlot(context, (signal) => post(
+        '/monitor/api/metrics_instance/query_by_metric_range/',
+        getParams(metric),
+        {
+          signal,
+          suppressErrorNotification: true,
+          // 外层已经占了全站槽，这里不再占第二次。
+          skipMetricRequestSlot: true,
+        },
+      ));
+      const body = response as {
+        data?: {
+          result?: ChartDataItem[];
+          unit?: string;
+          series_budget?: MetricItem['seriesBudget'];
+          gaps?: GapInterval[];
+        };
+      };
+      const viewData = attachGapIntervals(
+        renderChart(body?.data?.result || [], [{
+          instance_id_values: form.instance_id_values,
+          instance_name: form.instance_name,
+          instance_id_keys: isHostProcessMetricsTab(activeTab)
+            ? ['instance_id']
+            : metric?.instance_id_keys || [],
+          dimensions: metric?.dimensions || [],
+          title: metric?.display_name || '--',
+        }]),
+        body?.data?.gaps || [],
+      );
+      return toFilteredQueryResult(
+        body?.data?.result,
+        viewData,
+        body?.data?.unit || '',
+        body?.data?.series_budget,
+      );
+    },
+    onPaint: (payloads) => {
+      setMetricData((prev) => applyFilteredPayloads(prev, payloads));
+      setOriginMetricData((prev) => applyFilteredPayloads(prev, payloads));
+      setLoadedMetricIds((prev) => {
+        const next = new Set(prev);
+        payloads.forEach((_payload, id) => next.add(id));
+        return next;
+      });
+    },
+  });
+  invalidateFilteredRef.current = filteredRound.invalidate;
+  refreshFilteredSilentlyRef.current = filteredRound.refreshSilently;
+  filteredPageLoadingRef.current = filteredRound.pageLoading;
+  filteredPaintedRef.current = filteredRound.painted;
+  useFavoriteKeyRoundSync({
+    enabled: hideEmpty,
+    ready: queriesReady,
+    paused: catalogBusy,
+    favoriteKeys,
+    onFavoriteKeysChanged: filteredRound.onFavoriteKeysChanged,
+  });
+  const directorySelection = selectDirectoryGroups({
+    groups: metricData,
+    metricIds,
+    favoritesOn: false,
+    favoriteKeys: favoriteKeySet,
+    pluginId: favoritePluginId,
+    hideEmpty: false,
+    painted: false,
+    outcomes: filteredRound.outcomes,
+  });
+  const directoryMatched = selectDirectoryGroups({
+    groups: metricData,
+    metricIds,
+    favoritesOn: queriesReady && favoritesOn,
+    favoriteKeys: favoriteKeySet,
+    pluginId: favoritePluginId,
+    hideEmpty: false,
+    painted: false,
+    outcomes: filteredRound.outcomes,
+  });
+  const displayedMetricData = hideEmpty
+    ? selectDirectoryGroups({
+      groups: metricData,
+      metricIds,
+      favoritesOn: queriesReady && favoritesOn,
+      favoriteKeys: favoriteKeySet,
+      pluginId: favoritePluginId,
+      hideEmpty: true,
+      painted: filteredRound.painted,
+      outcomes: filteredRound.outcomes,
+      keepIds: filteredRound.loadingIds,
+    })
+    : directoryMatched;
+  const outcomeCounts = countDirectoryOutcomes(filteredRound.outcomes);
+  const emptyKind = directoryEmptyKind({
+    favoritesReady: queriesReady,
+    loadFailed: false,
+    catalogLoading: catalogBusy,
+    favoritesOn: queriesReady && favoritesOn,
+    favoriteCount: favoriteKeys.length,
+    metricIds,
+    pageCount: countDirectoryMetrics(metricData),
+    favoriteMatchCount: countDirectoryMetrics(directoryMatched),
+    selectionMatchCount: countDirectoryMetrics(directorySelection),
+    hideEmpty,
+    painted: filteredRound.painted,
+    pending: filteredRound.pageLoading,
+    dataCount: outcomeCounts.dataCount,
+    failedCount: outcomeCounts.failedCount,
+    targetCount: countDirectoryMetrics(directoryMatched),
+  });
+  const holdFilteredPage = hideEmpty && (
+    emptyKind === 'loading' || !filteredRound.painted || filteredRound.pageLoading
+  );
+  const showLoadingNotice = holdFilteredPage || !queriesReady;
+  const showDirectoryCards = !showLoadingNotice && (
+    emptyKind === 'none' || (!hideEmpty && emptyKind === 'loading')
+  );
+  const showEmptyNotice = !showLoadingNotice && emptyKind !== 'none' && emptyKind !== 'loading';
+  const showHidden = hideEmpty
+    && filteredRound.painted
+    && !filteredRound.pageLoading
+    && filteredRound.hiddenCount > 0
+    && !showLoadingNotice;
+
   return (
     <div>
-      <div className="flex justify-between mb-[15px]">
-        <Select
-          className="w-[250px]"
-          placeholder={t('common.searchPlaceHolder')}
-          value={metricId}
-          allowClear
-          showSearch
-          filterOption={(input, option) =>
-            (option?.label || '').toLowerCase().includes(input.toLowerCase())
-          }
-          options={originMetricData.map((item) => ({
-            label: item.display_name,
-            title: item.name,
-            options: (item.child || []).map((tex) => ({
-              label: tex.display_name,
-              value: tex.id,
-            })),
-          }))}
-          onChange={handleMetricIdChange}
-        ></Select>
-        <TimeSelector
-          defaultValue={timeDefaultValue}
-          onChange={onTimeChange}
-          onFrequenceChange={onFrequenceChange}
-          onRefresh={onRefresh}
-        />
+      <div className="mb-[15px] flex flex-col gap-2">
+        <div className="flex items-center gap-3">
+          <Select
+            className="min-w-0 w-full max-w-[360px] flex-1"
+            mode="multiple"
+            maxTagCount="responsive"
+            placeholder={t('common.searchPlaceHolder')}
+            value={metricIds}
+            allowClear
+            {...metricSelect.selectSearchProps}
+            options={metricSelect.options}
+            onSearch={handleMetricKeywordChange}
+            onChange={handleMetricIdChange}
+          />
+          <div className="shrink-0">
+            <TimeSelector
+              defaultValue={timeDefaultValue}
+              onChange={onTimeChange}
+              onFrequenceChange={onFrequenceChange}
+              onRefresh={onRefresh}
+            />
+          </div>
+        </div>
+        <div className="flex w-full flex-wrap items-center gap-x-3 gap-y-2">
+          {isProcessMetricsView ? (
+            <Select
+              className="min-w-[220px] max-w-[360px] shrink-0"
+              mode="multiple"
+              allowClear
+              showSearch
+              optionFilterProp="label"
+              maxTagCount="responsive"
+              loading={processFilterLoading}
+              placeholder={t('monitor.views.filterProcessPlaceholder')}
+              value={processFilterNames}
+              options={processFilterOptions}
+              onChange={handleProcessFilterChange}
+              aria-label={t('monitor.views.filterProcess')}
+            />
+          ) : null}
+          <div className="ml-auto shrink-0">
+            <DirectoryFilterChecks
+              favoritesOn={favoritesOn}
+              favoritesDisabled={!queriesReady || favoritesLoadFailed || !favoriteObjectId}
+              favoriteCount={effectiveFavoriteCount}
+              hideEmpty={hideEmpty}
+              onFavoritesChange={(on) => {
+                const selectedNames = metricNamesByIds(originMetricData, metricIds);
+                if (handleFavoritesSwitch(on, selectedNames)) {
+                  handleMetricIdChange([]);
+                }
+              }}
+              onHideEmptyChange={(next) => {
+                if (next) {
+                  cancelAllRequests();
+                }
+                setHideEmpty(next);
+              }}
+            />
+          </div>
+        </div>
       </div>
       <Segmented
         className="mb-[20px]"
         value={activeTab}
-        options={plugins}
+        options={tabOptions}
         onChange={onTabChange}
       />
       <div className="groupList">
-        <Spin spinning={loading}>
-          {metricData.map((metricItem) => (
-            <Spin className="w-full" key={metricItem.id} spinning={false}>
+        <Spin spinning={!hideEmpty && loading && queriesReady}>
+          {showLoadingNotice || showEmptyNotice || showHidden ? (
+            <DirectoryRoundNotice
+              kind={showLoadingNotice ? 'loading' : emptyKind}
+              hiddenCount={filteredRound.hiddenCount}
+              showHidden={showHidden}
+            />
+          ) : null}
+          {showDirectoryCards ? displayedMetricData.map((metricItem) => (
+            <div className="w-full" key={metricItem.id}>
               <Collapse
                 className="mb-[10px]"
                 title={metricItem.display_name || ''}
@@ -674,24 +1269,56 @@ const MonitorView: React.FC<ViewModalProps> = ({
                     <LazyMetricItem
                       key={`${item.id}-${resetCounter}`}
                       item={item}
-                      isLoading={loadingMetricIds.has(item.id)}
-                      onVisible={handleMetricVisible}
+                      isLoading={hideEmpty
+                        ? filteredRound.loadingIds.has(item.id)
+                        : loadingMetricIds.has(item.id)}
+                      onVisible={hideEmpty ? ignoreDirectoryMetric : handleMetricVisible}
                       onSearchClick={linkToSearch}
                       onPolicyClick={linkToPolicy}
                       onXRangeChange={onXRangeChange}
                       resetKey={resetCounter}
-                      isLoaded={loadedMetricIds.has(item.id)}
-                      isCancelled={cancelledMetricIds.has(item.id)}
+                      isLoaded={hideEmpty
+                        ? filteredRound.outcomes.get(item.id) === 'data'
+                        : loadedMetricIds.has(item.id)}
+                      isCancelled={hideEmpty ? false : cancelledMetricIds.has(item.id)}
                       onVisibilityChange={handleVisibilityChange}
-                      isInViewport={visibleMetricIds.has(item.id)}
+                      isInViewport={hideEmpty ? true : visibleMetricIds.has(item.id)}
+                      xAxisDomain={activeQueryWindow?.xAxisDomain}
+                      queryFailed={hideEmpty
+                        ? filteredRound.outcomes.get(item.id) === 'failed'
+                          && !filteredRound.loadingIds.has(item.id)
+                        : shouldShowMetricQueryFailure({
+                          failed: failedMetricIds.has(item.id),
+                          loading: loadingMetricIds.has(item.id),
+                          loaded: loadedMetricIds.has(item.id),
+                          hasViewData: metricHasViewData(item.viewData),
+                        })}
+                      onRetry={hideEmpty
+                        ? () => filteredRound.retry(item)
+                        : () => {
+                          void fetchSingleMetricData(item, { force: true });
+                        }}
+                      starred={favoriteKeySet.has(metricFavoriteKey(favoritePluginId, item.name || ''))}
+                      onToggleStar={handleToggleStar}
                     />
                   ))}
                 </div>
               </Collapse>
-            </Spin>
-          ))}
+            </div>
+          )) : null}
         </Spin>
       </div>
+      {metricCount > 100 && (
+        <div className="mt-4 flex justify-end">
+          <Pagination
+            current={metricPage}
+            pageSize={100}
+            showSizeChanger={false}
+            total={metricCount}
+            onChange={handleMetricPageChange}
+          />
+        </div>
+      )}
     </div>
   );
 };

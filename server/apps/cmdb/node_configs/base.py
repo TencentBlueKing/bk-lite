@@ -3,11 +3,12 @@
 # @Time: 2025/11/13 14:16
 # @Author: windyzhao
 import os
-import json
-from abc import abstractmethod, ABCMeta
+from abc import ABCMeta, abstractmethod
 
 from django.conf import settings
-from jinja2 import FileSystemLoader, DebugUndefined
+from jinja2 import DebugUndefined, FileSystemLoader
+
+from apps.cmdb.services.collection_offset_policy import rendered_offset_seconds
 from apps.core.logger import cmdb_logger as logger
 from apps.core.utils.safe_template import build_sandboxed_env
 
@@ -41,14 +42,19 @@ class BaseNodeParams(metaclass=ABCMeta):
             BaseNodeParams._registry[registry_key] = cls
             BaseNodeParams.PLUGIN_MAP.update({registry_key: plugin_name})
         else:
-            logger.warning(
-                f"子类 {cls.__name__} 未正确设置 'supported_model_id' 或 'plugin_name' 属性，将不会被注册到 BaseNodeParams 中。"
-            )
+            logger.warning(f"子类 {cls.__name__} 未正确设置 'supported_model_id' 或 'plugin_name' 属性，将不会被注册到 BaseNodeParams 中。")
 
-    def __init__(self, instance):
+    def __init__(self, instance, *, resolve_credentials=True, resolved_credentials=None):
         self.instance = instance
         self.model_id = instance.model_id  # 当出现多对象采集的时候这个model_id就不能准确的标识唯一的model_id
-        raw_credential = self.instance.decrypt_credentials or {}
+        if resolved_credentials is not None:
+            raw_credential = resolved_credentials
+        elif resolve_credentials:
+            from apps.cmdb.services.collect_vault_resolver import resolve_task_credential_pool
+
+            raw_credential = resolve_task_credential_pool(instance)
+        else:
+            raw_credential = instance.decrypt_credentials or {}
         self.credential_pool = raw_credential if isinstance(raw_credential, list) else ([raw_credential] if raw_credential else [])
         # 节点管理仍沿用“单凭据 + 一批目标”契约；多凭据任务下发配置时默认取首凭据保持兼容。
         if isinstance(raw_credential, list):
@@ -56,12 +62,15 @@ class BaseNodeParams(metaclass=ABCMeta):
         self.credential = raw_credential
         self.base_path = "${STARGAZER_URL}/api/collect/collect_info"
         # 只有当子类没有定义 host_field 类属性时才设置默认值,避免覆盖子类定义
-        if not hasattr(self.__class__, 'host_field'):
+        if not hasattr(self.__class__, "host_field"):
             self.host_field = "ip_addr"  # 默认的 ip字段 若不一样重新定义
         self.timeout = instance.timeout
-        self.response_timeout = 10
+        self.response_timeout = 30
+        self.telegraf_timeout = self.response_timeout
         self.executor_type = "protocol"  # 默认执行器类型
         self.has_network_topo = bool(self.instance.params.get("has_network_topo"))  # 是否包含网络拓扑采集
+        self.collection_role = "device"
+        self.channel_config_version = 1
 
     def get_hosts(self):
         """
@@ -74,10 +83,37 @@ class BaseNodeParams(metaclass=ABCMeta):
         return "hosts", hosts
 
     @property
+    def metric_scope_id(self):
+        """指标关联范围：CMDB 对账/关联使用的稳定 instance_id。"""
+        return f"cmdb_{self.instance.id}"
+
+    @property
+    def config_id(self):
+        """节点管理子配置 ID：全局唯一，可与 metric_scope_id 不同。"""
+        return self.metric_scope_id
+
+    @property
+    def drop_trigger_metric(self):
+        """配置类采集的 HTTP 接纳指标不进入 VictoriaMetrics。"""
+        return False
+
+    @property
     def model_plugin_name(self):
         """
         获取插件名称，如果找不到则抛出异常
         """
+        from apps.cmdb.constants.constants import CollectPluginTypes
+
+        if getattr(self.instance, "task_type", None) == CollectPluginTypes.CUSTOM_SCRIPT:
+            sentinel = CollectPluginTypes.CUSTOM_SCRIPT
+            for registry_key in (
+                self.build_registry_key(sentinel, self.instance.driver_type),
+                self.build_registry_key(sentinel),
+            ):
+                plugin_name = self.PLUGIN_MAP.get(registry_key)
+                if plugin_name:
+                    return plugin_name
+
         normalized_model_id = self.normalize_model_id(self.model_id)
         candidate_keys = [
             self.build_registry_key(self.model_id, self.instance.driver_type),
@@ -91,8 +127,7 @@ class BaseNodeParams(metaclass=ABCMeta):
             if plugin_name:
                 return plugin_name
 
-        raise KeyError(
-            f"未在 PLUGIN_MAP 中找到对应 {self.model_id} / {self.instance.driver_type} 的插件配置")
+        raise KeyError(f"未在 PLUGIN_MAP 中找到对应 {self.model_id} / {self.instance.driver_type} 的插件配置")
 
     @abstractmethod
     def set_credential(self, *args, **kwargs):
@@ -105,6 +140,12 @@ class BaseNodeParams(metaclass=ABCMeta):
     @classmethod
     def build_region_credential(cls, raw_credential):
         return raw_credential or {}
+
+    @staticmethod
+    def primary_credential(raw_credential):
+        if isinstance(raw_credential, list):
+            return raw_credential[0] if raw_credential and isinstance(raw_credential[0], dict) else {}
+        return raw_credential if isinstance(raw_credential, dict) else {}
 
     def env_config(self, *args, **kwargs):
         """
@@ -149,10 +190,12 @@ class BaseNodeParams(metaclass=ABCMeta):
     @property
     def tags(self):
         tags = {
-            "instance_id": self._instance_id,
+            "instance_id": self.metric_scope_id,
             "instance_type": self.get_instance_type,
             "collect_type": "http",
             "config_type": self.model_id,
+            "collection_role": self.collection_role,
+            "channel_config_version": str(self.channel_config_version),
         }
         return tags
 
@@ -161,7 +204,7 @@ class BaseNodeParams(metaclass=ABCMeta):
         格式化服务器的路径
         """
         # 加入配置的唯一ID
-        _model_id = getattr(self, "supported_model_id", self.model_id)
+        _model_id = getattr(self, "collection_model_id", None) or getattr(self, "supported_model_id", self.model_id)
         # 加入ip字段和值
         ip_addr_field, ip_addrs = self.get_hosts()
         params = self.set_credential()
@@ -174,14 +217,32 @@ class BaseNodeParams(metaclass=ABCMeta):
                 "model_id": _model_id,
                 "timeout": self.timeout,
                 "collect_task_id": self.instance.id,
-                "credential_result_subject": "receive_collect_credential_result",
+                "scope_id": self.instance.id,
+                "credential_set_version": str((self.instance.params or {}).get("credential_set_version") or "v1"),
+                "collection_role": self.collection_role,
+                "channel_config_version": self.channel_config_version,
             }
         )
+        task_params = getattr(self.instance, "params", None) or {}
+        if isinstance(task_params, dict) and "ip_precheck" in task_params:
+            params["ip_precheck"] = bool(task_params.get("ip_precheck"))
+        access_point = (getattr(self.instance, "access_point", None) or [{}])[0] or {}
+        executor_node_ip = str(access_point.get("ip") or "").strip()
+        if executor_node_ip:
+            params["executor_node_ip"] = executor_node_ip
         credentials_pool = self.build_credentials_pool()
         if credentials_pool:
             if self.has_multiple_credentials:
                 params = self.strip_flattened_credential_fields(params, credentials_pool)
             params.update(self.flatten_credentials_pool(credentials_pool))
+        if self.executor_type == "job":
+            cloud_region_id = access_point.get("cloud_region")
+            if cloud_region_id in (None, ""):
+                cloud_region_id = access_point.get("cloud_region_id")
+            if cloud_region_id in (None, "") and task_params.get("target_source") == "host":
+                cloud_region_id = task_params.get("target_cloud_region_id")
+            if cloud_region_id not in (None, ""):
+                params["cloud_region_id"] = cloud_region_id
         _params = {f"cmdb{k}": str(v) for k, v in params.items()}
         # 加入tags 冗余一份
         _params.update(self.tags)
@@ -197,11 +258,8 @@ class BaseNodeParams(metaclass=ABCMeta):
 
     @property
     def _instance_id(self):
-        """
-        实例ID
-        采集配置在节点管理中的唯一标识
-        """
-        return f"cmdb_{self.instance.id}"
+        """兼容旧调用：等同于节点配置 ID（config_id）。"""
+        return self.config_id
 
     @property
     def resolved_interval(self) -> int:
@@ -227,24 +285,32 @@ class BaseNodeParams(metaclass=ABCMeta):
         nodes = []
         node = self.instance.access_point[0]
         content = {
-            "instance_id": self._instance_id,
+            "instance_id": self.config_id,
             "interval": self.resolved_interval,
             "instance_type": self.get_instance_type,
             "timeout": self.timeout,
+            "telegraf_timeout": self.telegraf_timeout,
             "response_timeout": self.response_timeout,
             "headers": self.custom_headers(),
-            "config_type": self.model_id,
+            "config_type": getattr(self, "supported_model_id", self.model_id),
+            "drop_trigger_metric": self.drop_trigger_metric,
         }
+        offset = rendered_offset_seconds(self.instance, self.plugin_name, self.resolved_interval)
+        content["collection_offset_enabled"] = offset is not None
+        if offset is not None:
+            content["collection_offset"] = offset
         jinja_context = self.render_template(context=content)
-        nodes.append({
-            "id": self._instance_id,
-            "collect_type": "http",
-            "type": self.model_id,
-            "content": jinja_context,
-            "node_id": node["id"],
-            "collector_name": "Telegraf",
-            "env_config": self.env_config()
-        })
+        nodes.append(
+            {
+                "id": self.config_id,
+                "collect_type": "http",
+                "type": getattr(self, "supported_model_id", self.model_id),
+                "content": jinja_context,
+                "node_id": node["id"],
+                "collector_name": "Telegraf",
+                "env_config": self.env_config(),
+            }
+        )
         return nodes
 
     # 类级别缓存沙箱环境
@@ -267,7 +333,7 @@ class BaseNodeParams(metaclass=ABCMeta):
         """转义 TOML 字符串中的特殊字符"""
         if not isinstance(s, str):
             s = str(s)
-        return s.replace('\\', '\\\\').replace('"', '\\"').replace('\n', '\\n').replace('\r', '\\r').replace('\t', '\\t')
+        return s.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
 
     @staticmethod
     def to_toml_dict(d):

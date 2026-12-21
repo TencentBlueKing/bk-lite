@@ -26,9 +26,15 @@
             "Add",
             "Edit",
             "Delete",
+            "Export",
             "Add Associate",
             "Delete Associate"
           ]
+        },
+        {
+          "id": "asset_views_scene",
+          "name": "Tag View",
+          "operation": ["Org Share"]
         }
       ]
     },
@@ -47,6 +53,11 @@
             "Edit Group",
             "Delete Group"
           ]
+        },
+        {
+          "id": "owner_handover",
+          "name": "Owner Handover",
+          "operation": ["View", "Execute"]
         },
         {
         "id": "auto_collection",

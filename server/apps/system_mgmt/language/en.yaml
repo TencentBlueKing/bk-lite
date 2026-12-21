@@ -1,6 +1,11 @@
 error:
+  network_whitelist_required: The target IP is not in the allowlist. Add it in System Management > Network Allowlist.
+  go_to_network_whitelist: Open Network Allowlist
   detail_not_supported: Detail view is not supported
   update_not_supported: Update is not supported
+  im_channel_in_use: This IM notification channel is still used by other business configs and cannot be deleted
+  integration_instance_in_use: This integration instance is still referenced by other configs. Delete those configs first.
+  system_token_full_update_not_supported: System tokens cannot be fully replaced
   not_authorized: Not Authorized
   cannot_delete_builtin_app: Cannot delete built-in application
   is_enabled_required: Enabled status cannot be empty
@@ -15,6 +20,11 @@ error:
   order_required: Order value cannot be empty
   time_range_required: Time range is required
   cannot_delete_admin_normal_roles: Admin and normal roles cannot be deleted
+  module_role_locked: Module admin and module auditor cannot be changed, deleted, or assigned to an organization
+  module_role_grant_forbidden: Only a platform super administrator can grant or revoke module admin and module auditor roles
+  module_role_identity_transition_forbidden: Changing this platform identity would revoke module administrator or module auditor roles. A platform super administrator must perform this operation.
+  platform_identity_cannot_take_module_role: Platform administrators and platform auditors cannot be assigned module roles
+  platform_identity_grant_forbidden: Only a platform super administrator can grant or revoke super administrator and super auditor identities
   group_id_required: Group ID cannot be empty
   group_has_users_remove_first: This group or sub groups has users, please remove
     the users first!
@@ -33,7 +43,6 @@ error:
   no_permission_delete_group: You do not have permission to delete this group.
   some_roles_not_exist: Role does not exist
   login_module_name_exists: Login module with this name and source type already exists.
-  default_group_cannot_modify: Default group cannot be modified.
   time_range_too_large: Time range cannot exceed 90 days
   cannot_modify_builtin_menu_group: Cannot modify builtin menu group
   cannot_delete_menu_with_children: Cannot delete menu with children
@@ -41,6 +50,7 @@ error:
   invalid_time_format: Invalid time format, please use ISO 8601 format
   domain_required_for_login_module: Domain is required for creating a login module.
   module_not_found: Module not found
+  data_object_api_unavailable: This application has no data object API
   cannot_delete_menu_group_with_menus: Cannot delete menu group with menus
   delete_failed: delete failed
   cannot_delete_builtin_menu_group: Cannot delete builtin menu group
@@ -56,6 +66,178 @@ error:
   invalid_group_ids: 'Invalid group IDs: {ids}'
   group_selection_required: At least one group must be selected
   normal_group_required: At least one normal group must be selected
+  no_permission_access_group: You do not have permission to access this group.
+  no_permission_access_user: You do not have permission to access this user.
+  system_error: System error, please contact the administrator.
+  api_not_enabled: API is not enabled
+  password_required: Password is required
+  password_too_short: Password must contain at least {min_length} characters
+  password_too_long: Password cannot contain more than {max_length} characters
+  password_missing_char_types: 'Password must contain: {types}'
+  password_invalid_characters: Password contains invalid characters. Only printable ASCII characters are allowed.
+  initial_password_generation_failed: Unable to generate an initial password that meets the password policy
+  invalid_phone: Invalid phone number format
+  invalid_employment_status: Invalid employment status
+  invalid_account_expiry: Invalid account expiry
+  manager_not_found: Manager was not found
+  manager_cycle: A manager cannot be the user or form a cycle
+  invalid_custom_fields: Invalid custom fields
+  unknown_custom_field: Custom field was not found
+  invalid_custom_field_value: Custom field value could not be read
+  custom_field_disabled: Disabled fields cannot be edited
+  invalid_profile: Invalid user profile
+  invalid_field_key: Field key is invalid or collides with a standard profile field
+  invalid_field_type: Invalid field type
+  field_name_required: Field name is required
+  field_key_exists: Field key already exists
+  field_key_immutable: Field key cannot be changed
+  field_type_locked: Field type cannot change while values or sync mappings exist
+  field_still_mapped: Remove the sync mapping before disabling this field
+  field_cannot_be_deleted: Fields with values or sync mappings cannot be deleted
+  field_not_found: User field was not found
+  email_required: Email cannot be empty
+  initial_password_not_configured: Local user initial password is not configured
+  initial_password_email_channel_unavailable: Initial password email channel does not exist or is unavailable
+  initial_password_email_channel_invalid: Initial password email channel must be an email channel
+  initial_password_email_required: An email address is required for initial password notification
+  initial_password_decrypt_failed: Unable to decrypt the initial password. Please set it again.
+  synced_groups_local_users_forbidden: Synced groups cannot have locally managed users
+  synced_group_membership_immutable: Synced group membership cannot be changed locally
+  channel_team_required: Please select the channel organization
+  cloud_config_invalid: Cloud channel config must be an object
+  cloud_provider_invalid: The cloud provider must be Tencent Cloud or Alibaba Cloud
+  cloud_field_required: This field is required
+  cloud_parameters_invalid: Template parameters must be a list
+  cloud_parameters_limit: Template parameters cannot exceed 20 items
+  cloud_called_show_number_invalid: The caller ID must be a string
+  cloud_parameter_invalid: A template parameter must be an object
+  cloud_parameter_source_invalid: A parameter source must be title, content, or literal
+  cloud_parameter_name_invalid: A parameter name must be a string
+  cloud_parameter_name_required: Alibaba Cloud template parameter names are required
+  cloud_parameter_name_duplicate: Alibaba Cloud template parameter names must be unique
+  cloud_test_value_invalid: A test value must be a string
+  cloud_template_params_unexpected: This template has no variables, so template parameters must be omitted
+  cloud_template_params_mismatch: Template parameters do not match the variables registered on the channel
+  cloud_template_params_object: Alibaba Cloud template parameters must be a JSON object
+  cloud_template_params_array: Tencent Cloud template parameters must be a string array
+  cloud_template_params_value: Each template parameter value must be a non-empty string
+  cloud_literal_required: Literal text is required
+  cloud_literal_too_long: Literal text cannot exceed 200 characters
+  cloud_secret_unreadable: The cloud secret cannot be decrypted
+  cloud_config_incomplete: The cloud channel configuration is incomplete
+  cloud_no_recipients: There are no recipients
+  cloud_user_missing: The user does not exist
+  cloud_phone_missing: No usable phone number
+  cloud_phone_unusable: The phone number cannot be used with this provider
+  cloud_send_unknown: The provider result is unknown
+  cloud_send_rejected: The provider rejected the request
+  cloud_test_requires_saved_channel: Save the channel before sending a test
+  cloud_test_phone_missing: The current user has no usable phone number
+  cloud_test_content_required: A test send needs a title and a body
+  notification_channel_pack_not_loaded: The notification channel pack is not loaded
+  notification_channel_secret_unreadable: The secret cannot be decrypted
+  notification_channel_config_incomplete: The channel configuration is incomplete
+  notification_channel_config_invalid: Channel config must be an object
+  notification_channel_content_invalid: The notification title or body is invalid
+  notification_channel_phone_missing: No phone number
+  notification_channel_parameter_name_required: Parameter name is required
+  notification_channel_template_params_invalid: Template parameters must be a JSON object or an array of strings
+  notification_channel_send_unknown: The send result is unknown
+  notification_channel_send_rejected: The channel rejected the send
+  account_association_provider_mismatch: The account association does not belong to this group channel's platform
+  account_association_not_found: Account association was not found
+  account_association_not_ready: This account association cannot be used until a complete update finishes
+  account_association_test_receiver_unavailable: The current user has no usable receive identifier in this account association
+  empty_custom_menu_not_allowed: A custom menu must contain at least one item
+  custom_menu_group_display_name_exists: A menu group with the same display name already exists under app {app}
+  custom_menu_group_enabled_exists: App {app} already has an enabled menu group. Only one menu group can be enabled per app.
+  custom_menu_group_name_exists: A menu group named {display_name} already exists under app {app}
+  network_required: Network cannot be empty
+  invalid_network: 'Invalid CIDR/IP: {network}'
+  forbidden_network_supernet: Adding 0.0.0.0/0 or ::/0 is forbidden because it disables all protection
+  domain_name_required: Domain name cannot be empty
+  invalid_domain_name_characters: 'Domain name contains invalid characters: {domain}'
+  invalid_domain_name_wildcard: 'Wildcard domains must look like *.example.com: {domain}'
+  domain_name_leading_dot: Domain name cannot start with a dot
+  network_whitelist_type_immutable: Network allowlist entry type cannot be changed
+  network_or_domain_required: Exactly one of network and domain_name must be provided
+  network_or_domain_exists: Network or domain name already exists
+  app_required: App parameter is required
+  enabled_menu_group_not_found: No enabled menu group was found for app {app}
+  current_team_required: current_team parameter is required
+  invalid_current_team: current_team parameter is invalid
+  invalid_group_id: group_id parameter is invalid
+  invalid_pagination: page and page_size must be positive integers, and page_size may not exceed 100
+  group_ids_list_required: group_ids must be a required list
+  group_ids_must_be_list: group_ids must be a list
+  user_ids_list_required: user_ids must be a non-empty list
+  invalid_user_status_action: Action must be one of enable, disable, or unlock
+  invalid_user_ids: 'Invalid user IDs: {ids}'
+  import_users_empty: No users available to import
+  import_users_limit: You can import at most 500 users at a time
+  import_users_invalid_row: Invalid data format
+  import_users_missing_fields: Required fields are missing
+  import_users_username_exists: Username already exists
+  import_users_invalid_email: Invalid email format
+  import_users_create_failed: Failed to create user
+  nats_config_must_be_object: NATS config must be an object
+  nats_supports_notify_person_boolean: must be a boolean
+  nats_mode_unsupported: unsupported NATS extension mode
+  nats_subject_key_in_use: notification topic identifier is already in use
+  synced_users_delete_forbidden: Synced users cannot be deleted directly. Please delete them from the user sync source.
+  synced_group_child_creation_forbidden: Synced groups cannot have manually created child groups
+  cannot_create_under_archived_group: Cannot create a group under an archived organization
+  synced_child_group_name_immutable: Synced child group name cannot be changed
+  group_name_exists: A group with this name already exists at the same level
+  synced_groups_delete_forbidden: Synced groups cannot be deleted directly
+  synced_groups_archive_forbidden: Synced groups cannot be archived directly
+  group_archive_users_need_active_org: Archiving would leave some users without an active organization. Please assign them another active organization first
+  archive_operation_requires_root: Only archived roots can be restored or permanently deleted
+  group_restore_not_allowed: This archived group cannot be restored
+  group_permanent_delete_not_allowed: This archived group cannot be permanently deleted
+  group_permanent_delete_users_need_active_org: Permanent deletion would leave some users without an active organization. Please assign them another active organization first
+  otp_recommended_apps_required: At least one recommended authenticator app is required
+  otp_whitelist_must_be_user_ids: OTP allowlist must be a list of user IDs
+  otp_whitelist_duplicate_user_ids: OTP allowlist contains duplicate user IDs
+  otp_whitelist_unknown_user: OTP allowlist contains a user that does not exist
+  initial_password_mode_invalid: 'Invalid initial password mode: {mode}'
+  password_policy_invalid: Password policy configuration is invalid
+  initial_password_reset_required: Set the initial password again
+  initial_password_required: Set an initial password
+  initial_password_email_channel_required_when_enabled: An email channel is required when initial passwords are enabled for new users
+  email_channel_missing: 'Email channel {channel_id} does not exist or is not an email channel'
+  channel_not_email: 'Channel {channel_id} is not an email channel'
+  initial_password_email_channel_absent: Email channel does not exist or is not an email channel
+  no_permission_access_team: You do not have permission to access this organization's data
+  builtin_entry_immutable: 'Built-in entries cannot be modified or deleted: {label}'
+  workflow_channel_readonly: Workflow NATS channels are managed by the orchestration center.
+  opspilot_channel_readonly: Channels created by an OpsPilot workflow cannot be edited or deleted
+  email_channel_id_required: email_channel_id is required
+  user_email_empty: The user has no email address, so the message cannot be sent
+  email_sent: Sent
+  email_send_failed: Failed to send
+  email_recipient_missing_or_unknown: The user has no email address or does not exist
+  password_strength_insufficient: Password does not meet the strength requirements
+  user_sync_scope_unavailable: The current sync scope is no longer available. Select the department again.
+  initial_password_email_delivery_failed: Failed to send the email
+  initial_password_email_title: Your BK-Lite account is ready
+  initial_password_email_body: '<p>Hello,</p><p>An administrator has created your BK-Lite account. The account details are below:</p><p><strong>Username: </strong>{username}</p><p><strong>Initial password: </strong>{password}</p><p>Sign in with this initial password and change it immediately after your first sign-in.</p><p><strong>Security notice: </strong>Do not forward, screenshot, or keep this email. If you did not expect it, contact an administrator.</p><p>Regards<br>BK-Lite</p>'
+  current_team_archived_or_missing: The current organization is archived or does not exist
+  channel_id_not_found: No channel matches the given channel_id
+  im_group_channel_unavailable: IM collaboration channel does not exist or is disabled
+  im_group_channel_not_ready: IM collaboration channel is not ready
+  im_group_provider_unsupported: This IM platform does not support group collaboration
+  im_group_instance_not_ready: IM collaboration integration instance is not ready
+  im_group_capability_not_ready: IM collaboration capability is not ready
+  notification_provider_unavailable: Notification transport is temporarily unavailable.
+  notification_invalid_provider_response: The notification channel returned an invalid response.
+  alert_copy_partial_accepted: The alert center accepted only some event copies.
+  notification_delivery_failed: Notification channel delivery failed.
+  alert_copy_rejected: The alert center did not accept the event copy.
+  vault_secret_key_not_configured: SECRET_KEY is not configured; cannot encrypt or decrypt the vault
+  itsm_system_token_invalid_format: Invalid ITSM system key format
+  itsm_system_token_bound_to_other_system: This key is already bound to another system
+  itsm_system_token_already_exists: ITSM system key already exists
 success:
   menu_group_disabled: Menu group disabled
   batch_create: Batch creation successful
@@ -65,15 +247,42 @@ success:
   batch_update_order: Successfully updated menu orders
   menu_group_enabled: Menu group enabled
   update_order: Order updated successfully
+  menu_group_copied: Menu group copied successfully
+password:
+  char_type_uppercase: uppercase letter
+  char_type_lowercase: lowercase letter
+  char_type_digit: number
+  char_type_special: special character
+  policy_must_contain: 'Must contain: {types}'
+  policy_no_special_requirement: No special requirements
+  policy_description: "Password policy:\n1. Length must be {min_length}-{max_length} characters\n2. {type_desc}\n3. Special characters include: !@#$%^&*()_+-=[]{{}};\\'\"\\|,.<>?/~`"
 login:
   incorrect_password_with_attempts: Username or password is incorrect. {attempts}
     attempts remaining.
   password_expired: Your password has expired. Please change it immediately.
+  password_expired_contact_admin: Your password has expired. Please contact the administrator
+    to reset your password.
   password_expiring_soon: Your password will expire in {days} day(s). Please change
     it soon.
   account_locked: Account is locked. Please try again after {minutes} minutes.
   account_locked_too_many_attempts: Account locked due to too many failed attempts.
     Please try again after {minutes} minutes.
+app_name:
+  monitor: Monitor Center
+  log: Log Center
+  cmdb: CMDB
+  alarm: Alert Center
+  job: Job Management
+  ops-analysis: Ops Analysis
+  ops-console: Console
+  system-manager: System Management
+  node: Node Management
+  opspilot: OpsPilot
+  mlops: MLOps
+  patch: Patch Management
+  apm: APM
+  playground: Playground
+  workflow: Workflow
 app:
   ops-analysis: Integrate operation and maintenance data, analyze potential risks
     and optimization space from multiple dimensions through dashboards and canvases,
@@ -107,17 +316,135 @@ app:
     and other information
   job: Quickly create and execute jobs, unified management of script execution, file
     distribution and scheduled tasks
+  patch: Centrally manage system patches with scanning, installation, and patch library
+    maintenance to continuously reduce security risks.
+  workflow: Design visual workflows, automate execution, manage human
+    approvals, and track cross-system operations in one place.
 action_type:
   create: Create
   delete: Delete
   execute: Execute
   update: Update
+outcome:
+  success: Success
+  failure: Failure
+  accepted: Submitted
+  unrecorded: Not recorded
 status:
   success: Success
   failed: Failed
+login_method:
+  unrecorded: Not recorded
+  otp_suffix: (OTP)
+  bk_lite_builtin: Local password
+  ad: AD
+  feishu: Feishu
+  wecom: WeCom
+  wechat: WeChat
+  blueking: BlueKing
+export:
+  too_many_rows: 'Export exceeds the limit of {limit} rows (current count is {count}). Narrow the filters, or export the selected rows with selected_ids.'
+  login_log_sheet: User login logs
+  login_log_filename: user_login_logs
+  operation_log_sheet: User operation logs
+  operation_log_filename: user_operation_logs
+  openapi_call_log_sheet: API Call Log
+  openapi_call_log_filename: API_Call_Log
+  error_log_sheet: Error logs
+  error_log_filename: error_logs
+  stack_unrecorded: Stack not recorded
+  column_time: Time
+  column_related_user: Related user
+  column_business_module: Business module
+  column_error_reason: Error reason
+  column_exception_type: Exception type
+  column_request_method: Request method
+  column_path: Path
+  column_tech_module: Technical module
+  column_recorded_error_text: Recorded error text
+  column_stack: Stack
+  column_username: Username
+  column_domain: Domain
+  column_login_time: Login time
+  column_operation_time: Operation time
+  column_source_ip: Source IP
+  column_location: Location
+  column_browser: Browser
+  column_os: Operating system
+  column_client: Client
+  column_login_method: Login method
+  column_login_account: Account
+  column_login_source_ip: Source IP
+  column_login_status: Login status
+  column_login_result: Login result
+  column_failure_reason: Failure reason
+  column_app: App
+  column_action_type: Action type
+  column_summary: Summary
+  column_target_type: Object type
+  column_target_name: Object name
+  column_target_id: Object ID
+  column_outcome: Result
+email:
+  password_expiring_subject: Your password will expire soon
+  password_expiring_body: '<p>Hello {name},</p><p>Your password will expire in <b>{days}</b> day(s). Please change it soon.</p>'
+  password_expired_subject: Your password has expired
+  password_expired_body: '<p>Hello {name},</p><p>Your password has expired. Please change it now.</p>'
+channel:
+  opspilot_nats_trigger_description: NATS trigger channel created by an OpsPilot workflow
+  send_parameter:
+    channel_id: 'Always set this to {channel_id}, for the "{channel_name}" channel.'
+    channel_type: 'Always set this to {channel_type}.'
+    channel_type_im: Always set this to im_notification, to distinguish it from a regular channel with the same ID.
+    title_email: Email subject. Can be left empty.
+    title_enterprise_wechat: Enterprise WeChat app messages do not use a title; pass an empty string.
+    title_enterprise_wechat_bot: Enterprise WeChat bots send only the body; the title does not appear in the message. Pass an empty string.
+    title_feishu_bot: 'Feishu card title. If left empty, the channel displays "通知".'
+    title_dingtalk_bot: 'DingTalk markdown title. If left empty, the channel displays "通知".'
+    title_teams_bot: Teams Adaptive Card title. If left empty, the title block is omitted.
+    title_custom_webhook: Custom webhooks do not use a title; pass an empty string.
+    title_sms: SMS does not use a title. Put cloud template variables in template_params. An empty string is allowed.
+    title_voice: Voice does not use a title. Put cloud template variables in template_params. An empty string is allowed.
+    title_im_notification: IM app notification title. Can be left empty. Maximum 512 characters.
+    title_default: Title. Can be left empty. Maximum 512 characters.
+    content_email: Email body, sent as HTML. Tags are not escaped, and line breaks are not converted to line-break tags.
+    content_enterprise_wechat: Enterprise WeChat app text message body.
+    content_enterprise_wechat_bot: Enterprise WeChat bot markdown body. Recipient names are appended to the body.
+    content_feishu_bot: Feishu card markdown body. Recipient names are appended to the body.
+    content_dingtalk_bot: DingTalk markdown body. Recipient names are appended to the body.
+    content_teams_bot: Teams Adaptive Card body. Recipients are not appended to the message.
+    # format() turns {{{{content}}}} back into the literal {{content}}
+    content_custom_webhook: 'Notification body; it replaces {{{{content}}}} in the channel template. Recipient names are appended to the body.'
+    content_sms: SMS does not use the body. Put cloud template variables in template_params. This field is still required and can be any placeholder text.
+    content_voice: Voice does not use the body. Put cloud template variables in template_params. This field is still required and can be any placeholder text. Playback count is fixed at 1.
+    template_params_sms_aliyun: Required when the channel registers template variables. Pass a JSON object whose keys match the registered names. Each value must be a non-empty string. When it registers none, omit this field or pass an empty value; supplying variables is rejected locally.
+    template_params_sms_tencent: 'Required when the channel registers template variables. Pass a string array with the same length and order as the registered parameters. Each value must be a non-empty string. When it registers none, omit this field or pass an empty value; supplying variables is rejected locally. Example: ["4370"].'
+    template_params_voice_aliyun: Required when the channel registers template variables. Pass a JSON object whose keys match the registered names. Each value must be a non-empty string. When it registers none, omit this field or pass an empty value; supplying variables is rejected locally.
+    template_params_voice_tencent: 'Required when the channel registers template variables. Pass a string array with the same length and order as the registered parameters. Each value must be a non-empty string. When it registers none, omit this field or pass an empty value; supplying variables is rejected locally. Example: ["4370"].'
+    content_im_notification: IM app notification body. Required. Maximum 20,000 characters.
+    content_default: Notification body. Required. Maximum 20,000 characters.
+    receivers_system_user: Platform user ID strings from the id field returned by GET /openapi/v1/system-mgmt/users. They must belong to the current organization. Do not pass usernames. 1 to 100 items, no duplicates.
+    receivers_free_text: Channel-side recipient names, attached to the message as-is; not platform user IDs. 1 to 100 items, each at most 150 characters, no duplicates.
+    receivers_default: Recipient list.
+    attachments: Email channels only. An array of at most one object with filename and content. content is standard base64 and must not exceed 2.5 MiB.
 tag:
   # job
   job_execution: Job Execution
   script_management: Script Management
   file_distribution: File Distribution
   scheduled_task: Scheduled Task
+  # patch
+  patch_scan: Patch Scanning
+  patch_install: Patch Installation
+  patch_library: Patch Library
+  # workflow
+  workflow_design: Workflow Design
+  workflow_execution: Workflow Execution
+  automation: Automation
+  approval: Human Approval
+# ops-analysis data-permission tabs. GroupDataRuleViewSet looks up display_name as a root key.
+"目录": Directory
+"仪表盘": Dashboard
+"拓扑图": Topology
+"架构图": Architecture
+"数据源": Data source

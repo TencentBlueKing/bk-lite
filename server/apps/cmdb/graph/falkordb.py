@@ -11,7 +11,7 @@ from typing import List, Union
 from dotenv import load_dotenv
 from falkordb import falkordb
 
-from apps.cmdb.constants.constants import INSTANCE, ModelConstraintKey
+from apps.cmdb.constants.constants import INSTANCE, INSTANCE_ASSOCIATION, ModelConstraintKey
 from apps.cmdb.constants.field_constraints import (
     DEFAULT_NUMBER_CONSTRAINT,
     DEFAULT_STRING_CONSTRAINT,
@@ -21,8 +21,22 @@ from apps.cmdb.constants.field_constraints import (
 )
 from apps.cmdb.display_field import ExcludeFieldsCache
 from apps.cmdb.graph.falkordb_format import FormatDBResult
-from apps.cmdb.graph.format_type import FORMAT_TYPE, FORMAT_TYPE_PARAMS, ParameterCollector
-from apps.cmdb.graph.validators import CQLValidator
+from apps.cmdb.graph.format_type import (
+    FORMAT_TYPE,
+    FORMAT_TYPE_PARAMS,
+    ParameterCollector,
+    apply_node_alias,
+    attr_values_equal,
+    coerce_cloud_id_properties,
+)
+from apps.cmdb.graph.validators import CQLValidator, group_property_maps
+from apps.cmdb.services.instance_identity import (
+    EDGE_DST_UUID_FIELD,
+    EDGE_SRC_UUID_FIELD,
+    ensure_graph_instance_identity,
+    normalize_inst_uuid,
+    prepare_edge_endpoint_properties,
+)
 from apps.cmdb.services.unique_rule import raise_unique_rule_conflict_if_needed
 from apps.core.exceptions.base_app_exception import BaseAppException
 from apps.core.logger import cmdb_logger as logger
@@ -96,9 +110,13 @@ class FalkorDBConnectionPool:
                 logger.warning(f"关闭 FalkorDB 连接失败: {e}")
 
 
+_COLLECT_SOURCES_UNSET = object()
+
+
 class FalkorDBClient:
     # 参数化查询开关（可通过环境变量控制）
     ENABLE_PARAMETERIZATION = True
+    _SOURCES_UNSET = _COLLECT_SOURCES_UNSET
 
     def __init__(self):
         self._pool = FalkorDBConnectionPool()
@@ -141,7 +159,7 @@ class FalkorDBClient:
         # self.close()
         pass
 
-    def _execute_query(self, query: str, params: dict = None):
+    def _execute_query(self, query: str, params: dict = None, timeout: int | None = None):
         """
         统一的查询执行方法，支持参数化查询
 
@@ -166,10 +184,10 @@ class FalkorDBClient:
                 raise RuntimeError("FalkorDB connection is not available")
 
             # 根据是否有参数选择调用方式
-            if params:
-                result = self._graph.query(query, params=params)
-            else:
-                result = self._graph.query(query)
+            query_kwargs = {"params": params} if params else {}
+            if timeout is not None:
+                query_kwargs["timeout"] = timeout
+            result = self._graph.query(query, **query_kwargs)
 
             execution_time = (time.time() - start_time) * 1000  # 转换为毫秒
             logger.debug(f"[CQL Result] 查询成功，耗时: {execution_time:.2f}ms")
@@ -247,22 +265,37 @@ class FalkorDBClient:
         properties_str += "}"
         return properties_str
 
-    @staticmethod
-    def _build_exclude_fields_list(exclude_fields: list) -> str:
-        """Defense-in-depth: Validate exclude_fields from cache before query interpolation."""
-        if not exclude_fields:
-            return "[]"
+    # FalkorDB 的 CASE 不会把 ELSE 里的 toString(n[key]) 从 List 类型检查里摘出去。
+    # 只把 toString 接受的标量送进去，其余收成 NULL。
+    _FULLTEXT_TOSTRING_VALUE = (
+        "CASE WHEN typeof(n[key]) IN "
+        "['String', 'string', 'Integer', 'integer', 'Float', 'float', "
+        "'Boolean', 'boolean', 'Datetime', 'Date', 'Time', 'Duration', 'Point'] "
+        "THEN n[key] ELSE NULL END"
+    )
 
-        validated_fields = []
-        for field in exclude_fields:
-            try:
-                validated_field = CQLValidator.validate_field(field)
-                validated_fields.append(f"'{validated_field}'")
-            except Exception as e:
-                logger.warning(f"[全文检索] 排除字段验证失败，跳过: {field}, 原因: {e}")
-                continue
+    def _fulltext_exclude_clause(self, exclude_fields: list) -> tuple[str, dict]:
+        """按模型排除原值。参数化与字面量两条路径共用同一比较式。"""
+        return ExcludeFieldsCache.fulltext_exclude_clause(exclude_fields, parameterized=self.ENABLE_PARAMETERIZATION)
 
-        return "[" + ", ".join(validated_fields) + "]"
+    def _fulltext_search_condition(self, exclude_clause: str, value_predicate: str) -> str:
+        return f"ANY(key IN keys(n) WHERE " f"{exclude_clause} AND " f"n[key] IS NOT NULL AND " f"{value_predicate})"
+
+    def _fulltext_value_predicate(self, search: str, *, case_sensitive: bool, exact_when_sensitive: bool) -> tuple[str, dict]:
+        scalar = self._FULLTEXT_TOSTRING_VALUE
+        if self.ENABLE_PARAMETERIZATION:
+            params = {"search_term": search}
+            if case_sensitive and exact_when_sensitive:
+                return f"toString({scalar}) = $search_term", params
+            if case_sensitive:
+                return f"toString({scalar}) CONTAINS $search_term", params
+            return f"toLower(toString({scalar})) CONTAINS toLower($search_term)", params
+        escaped_search = self.escape_cql_string(search)
+        if case_sensitive and exact_when_sensitive:
+            return f"toString({scalar}) = '{escaped_search}'", {}
+        if case_sensitive:
+            return f"toString({scalar}) CONTAINS '{escaped_search}'", {}
+        return f"toLower(toString({scalar})) CONTAINS toLower('{escaped_search}')", {}
 
     def format_properties_params(self, properties: dict):
         """
@@ -315,7 +348,7 @@ class FalkorDBClient:
             for attr in check_attrs:
                 exist_item_attr = exist_item.get(attr)
                 item_attr = item.get(attr)
-                if exist_item_attr and item_attr and item_attr == exist_item_attr:
+                if exist_item_attr and item_attr and attr_values_equal(attr, exist_item_attr, item_attr):
                     not_only_attr.add(attr)
 
         if not not_only_attr:
@@ -433,6 +466,8 @@ class FalkorDBClient:
         operator: str = None,
         attrs: list = None,
     ):
+        properties = ensure_graph_instance_identity(label, properties)
+
         # 验证标签（不能参数化）
         validated_label = CQLValidator.validate_label(label)
         if not validated_label:
@@ -445,7 +480,7 @@ class FalkorDBClient:
             validation_errors = FieldValidator.validate_instance_data(properties, attrs)
             if validation_errors:
                 error_msg = "; ".join([f"{err['field_name']}: {err['error']}" for err in validation_errors])
-                raise BaseAppException(f"字段校验失败: {error_msg}")
+                raise BaseAppException(f"字段校验失败: {error_msg}", log=False)
 
         # 校验唯一属性
         self.check_unique_attr(properties, check_attr_map.get("is_only", {}), exist_items)
@@ -497,6 +532,21 @@ class FalkorDBClient:
         """
         result = self._create_edge(label, a_id, a_label, b_id, b_label, properties, check_asst_key)
         return result
+
+    def _resolve_edge_endpoint_uuids(self, properties: dict, a_id: int, b_id: int) -> dict:
+        """仅实例关联边：写入前确保 UUID 端点；缺失时从图节点补齐。"""
+        props = dict(properties or {})
+        src_uuid = props.get(EDGE_SRC_UUID_FIELD)
+        dst_uuid = props.get(EDGE_DST_UUID_FIELD)
+        if not src_uuid:
+            src_uuid = self.query_entity_by_id(a_id).get("inst_uuid")
+        if not dst_uuid:
+            dst_uuid = self.query_entity_by_id(b_id).get("inst_uuid")
+        return prepare_edge_endpoint_properties(
+            props,
+            src_inst_uuid=src_uuid,
+            dst_inst_uuid=dst_uuid,
+        )
 
     def _create_edge(
         self,
@@ -550,6 +600,10 @@ class FalkorDBClient:
         edge_count = result[0] if result else 0
         if edge_count > 0:
             raise BaseAppException("edge already exists")
+
+        # model_association / 分类边等非实例关联不写入 src/dst_inst_uuid
+        if validated_label == INSTANCE_ASSOCIATION:
+            properties = self._resolve_edge_endpoint_uuids(properties, validated_a_id, validated_b_id)
 
         # 创建边
         if self.ENABLE_PARAMETERIZATION:
@@ -631,6 +685,7 @@ class FalkorDBClient:
         param_type: str = "AND",
         param_collector: ParameterCollector = None,
         case_sensitive: bool = True,
+        alias: str = "n",
     ):
         """
         查询参数格式化（参数化版本）
@@ -676,6 +731,7 @@ class FalkorDBClient:
 
         params_str = f" {param_type} ".join(params_conditions)
         final_str = f"({params_str})" if params_str else ""
+        final_str = apply_node_alias(final_str, alias)
 
         return final_str, collector.get_params() if self.ENABLE_PARAMETERIZATION else {}
 
@@ -702,6 +758,11 @@ class FalkorDBClient:
         param_type="AND",
         organization_field: str = "organization",
         case_sensitive: bool = True,
+        include_count: bool = True,
+        fields: list[str] | None = None,
+        condition_params: list = None,
+        condition_logic: str = "AND",
+        order_clause: str | None = None,
     ):
         """
         查询实体（参数化版本）
@@ -721,6 +782,13 @@ class FalkorDBClient:
         base_params_str, _ = self.format_search_params(
             params,
             param_type=param_type,
+            param_collector=param_collector,
+            case_sensitive=case_sensitive,
+        )
+        condition_logic_name = "OR" if str(condition_logic or "AND").upper() == "OR" else "AND"
+        condition_str, _ = self.format_search_params(
+            list(condition_params or []),
+            param_type=condition_logic_name,
             param_collector=param_collector,
             case_sensitive=case_sensitive,
         )
@@ -786,19 +854,26 @@ class FalkorDBClient:
                 final_conditions.append(f"({permission_str})")
         if base_params_str:
             final_conditions.append(base_params_str)
+        if condition_str:
+            final_conditions.append(condition_str)
 
         final_params_str = " AND ".join(final_conditions) if final_conditions else ""
         params_str = f"WHERE {final_params_str}" if final_params_str else ""
 
-        sql_str = f"MATCH (n{label_str}) {params_str} RETURN n"
+        from apps.cmdb.graph.export_query import entity_projection
+
+        projection = "n" if fields is None else entity_projection(fields)
+        sql_str = f"MATCH (n{label_str}) {params_str} RETURN {projection}"
 
         # 调试日志：打印 query_entity 的查询
         logger.debug(f"[query_entity] SQL: {sql_str}")
         logger.debug(f"[query_entity] Params: {query_params}")
         logger.debug(f"[query_entity] format_permission_dict: {format_permission_dict}")
 
-        # 排序
-        if order:
+        # 排序。order_clause 只由属性排序构造，调用方不得传入原始请求文本。
+        if order_clause:
+            sql_str += order_clause
+        elif order:
             validated_order = CQLValidator.validate_field(order)
             sql_str += f" ORDER BY n.{validated_order} {validated_order_type}"
         else:
@@ -806,15 +881,82 @@ class FalkorDBClient:
 
         # 分页
         count = None
-        if page:
+        if page and include_count:
             count_str = f"MATCH (n{label_str}) {params_str} RETURN COUNT(n) AS count"
             _result = self._execute_query(count_str, params=query_params if self.ENABLE_PARAMETERIZATION else None)
             result = FormatDBResult(_result).to_list_of_lists()
             count = result[0] if result else 0
+        if page:
             sql_str += f" SKIP {page['skip']} LIMIT {page['limit']}"
 
         objs = self._execute_query(sql_str, params=query_params if self.ENABLE_PARAMETERIZATION else None)
+        if fields is not None:
+            return [coerce_cloud_id_properties(row) for row in FormatDBResult(objs).to_list_of_lists()], count
         return self.entity_to_list(objs), count
+
+    def query_scalar_rows(self, query: str, params: dict | None = None) -> list[dict]:
+        """执行返回标量列的查询，按表头拼成字典。"""
+        result = self._execute_query(query, params=params)
+        header = getattr(result, "header", None) or []
+        names = []
+        for item in header:
+            if isinstance(item, (list, tuple)) and len(item) > 1:
+                names.append(item[1])
+            else:
+                names.append(str(item))
+        rows = []
+        for record in getattr(result, "result_set", None) or []:
+            rows.append({names[index]: record[index] for index in range(min(len(names), len(record)))})
+        return rows
+
+    def query_compiled_entities(
+        self,
+        match,
+        params,
+        page=None,
+        order=None,
+        order_type="ASC",
+        fields=None,
+        include_count=True,
+        order_clause=None,
+    ):
+        from apps.cmdb.graph.advanced_filter import ADVANCED_FILTER_TIMEOUT_MS, AdvancedFilterTimeout, data_and_count_statements
+        from apps.cmdb.graph.export_query import entity_projection
+
+        validated_order = CQLValidator.validate_field(order) if order else None
+        validated_order_type = CQLValidator.validate_order_type(order_type)
+        projection = "n" if fields is None else entity_projection(fields)
+        data_sql, count_sql = data_and_count_statements(match, projection, validated_order, validated_order_type, page, order_clause=order_clause)
+        try:
+            count = None
+            if page and include_count:
+                counted = self._execute_query(count_sql, params=params, timeout=ADVANCED_FILTER_TIMEOUT_MS)
+                rows = FormatDBResult(counted).to_list_of_lists()
+                count = rows[0] if rows else 0
+            objs = self._execute_query(data_sql, params=params, timeout=ADVANCED_FILTER_TIMEOUT_MS)
+        except AdvancedFilterTimeout:
+            raise
+        except Exception as exc:
+            if "timeout" in str(exc).lower():
+                raise AdvancedFilterTimeout("关联筛选查询超时，请缩小条件范围") from exc
+            raise
+        if fields is not None:
+            return [coerce_cloud_id_properties(row) for row in FormatDBResult(objs).to_list_of_lists()], count
+        return self.entity_to_list(objs), count
+
+    def query_cloud_cost(self, plan):
+        """执行云成本只读查询计划并返回稳定的字典行。"""
+        from apps.cmdb.services.cloud_cost.query import CLOUD_COST_QUERY_TIMEOUT_SECONDS, compile_cloud_cost_query
+
+        compiled = compile_cloud_cost_query(plan)
+        result = self._execute_query(
+            compiled.statement,
+            params=compiled.params,
+            timeout=CLOUD_COST_QUERY_TIMEOUT_SECONDS * 1000,
+        )
+        formatted = FormatDBResult(result)
+        headers = [header[1] if isinstance(header, (list, tuple)) and len(header) > 1 else header for header in result.header]
+        return [dict(zip(headers, record, strict=True)) for record in formatted.records]
 
     def query_entity_by_id(self, id: int):
         """
@@ -872,6 +1014,53 @@ class FalkorDBClient:
         if not objs:
             return []
         return self.entity_to_list(objs)
+
+    def query_entity_by_inst_uuid(self, inst_uuid: str):
+        """按不可变业务 UUID 查询单个实例节点。"""
+        normalized = normalize_inst_uuid(inst_uuid)
+        if self.ENABLE_PARAMETERIZATION:
+            query = "MATCH (n) WHERE n.inst_uuid = $inst_uuid RETURN n"
+            objs = self._execute_query(query, params={"inst_uuid": normalized})
+        else:
+            objs = self._execute_query(f"MATCH (n) WHERE n.inst_uuid = '{normalized}' RETURN n")
+
+        entities = self.entity_to_list(objs) if objs else []
+        if len(entities) > 1:
+            raise BaseAppException("inst_uuid 查询结果不唯一")
+        return entities[0] if entities else {}
+
+    def query_entity_by_inst_uuids(self, inst_uuids: list):
+        """按不可变业务 UUID 批量查询实例节点；保持输入顺序。"""
+        if not inst_uuids:
+            return []
+        normalized = [normalize_inst_uuid(value) for value in inst_uuids]
+        if len(set(normalized)) != len(normalized):
+            raise BaseAppException("inst_uuid 不允许重复")
+
+        if self.ENABLE_PARAMETERIZATION:
+            query = "MATCH (n) WHERE n.inst_uuid IN $inst_uuids RETURN n"
+            objs = self._execute_query(query, params={"inst_uuids": normalized})
+        else:
+            uuids_literal = "[" + ", ".join(f"'{value}'" for value in normalized) + "]"
+            objs = self._execute_query(f"MATCH (n) WHERE n.inst_uuid IN {uuids_literal} RETURN n")
+
+        entities = self.entity_to_list(objs) if objs else []
+        by_uuid = {}
+        for item in entities:
+            key = item.get("inst_uuid")
+            if key in by_uuid:
+                raise BaseAppException("inst_uuid 查询结果不唯一")
+            by_uuid[key] = item
+        return [by_uuid[value] for value in normalized if value in by_uuid]
+
+    def query_export_associations(self, model_id, inst_uuids, association_ids):
+        from apps.cmdb.graph.export_query import EXPORT_ASSOCIATION_FIELDS, export_association_queries
+
+        rows = []
+        for statement, params in export_association_queries(model_id, inst_uuids, association_ids):
+            result = self._execute_query(statement, params=params)
+            rows.extend(dict(zip(EXPORT_ASSOCIATION_FIELDS, row, strict=True)) for row in result.result_set)
+        return rows
 
     def query_edge(
         self,
@@ -951,7 +1140,7 @@ class FalkorDBClient:
             )
 
             self.check_unique_rules(
-                [properties],
+                check_attr_map.get("validation_items") or [properties],
                 check_attr_map.get("unique_rules", []),
                 exist_items,
                 check_attr_map.get("attrs_by_id", {}),
@@ -972,7 +1161,7 @@ class FalkorDBClient:
             validation_errors = FieldValidator.validate_instance_data(properties, attrs)
             if validation_errors:
                 error_msg = "; ".join([f"{err['field_name']}: {err['error']}" for err in validation_errors])
-                raise BaseAppException(f"字段校验失败: {error_msg}")
+                raise BaseAppException(f"字段校验失败: {error_msg}", log=False)
 
         elif label == MODEL and "attrs" in properties:
             # 模型：确保字段定义包含必要的默认值
@@ -1055,7 +1244,7 @@ class FalkorDBClient:
                 validation_errors = FieldValidator.validate_instance_data(properties, attrs)
                 if validation_errors:
                     error_msg = "; ".join([f"{err['field_name']}: {err['error']}" for err in validation_errors])
-                    raise BaseAppException(f"字段校验失败: {error_msg}")
+                    raise BaseAppException(f"字段校验失败: {error_msg}", log=False)
 
             # 校验必填项
             self.check_required_attr(properties, check_attr_map.get("is_required", {}), is_update=True)
@@ -1071,7 +1260,28 @@ class FalkorDBClient:
         nodes = self.batch_update_node_properties(label, entity_ids, properties)
         return {"data": self.entity_to_list(nodes), "success": True, "message": ""}
 
-    def batch_update_node_properties(self, label: str, node_ids: Union[int, List[int]], properties: dict):
+    def set_entity_properties_if_sources(self, label, entity_ids, properties, check_attr_map, exist_items, expected_sources, check=True, attrs=None):
+        """仅当 _collect_sources 仍是读取时的值才写入。不匹配时返回空列表。"""
+        properties = dict(properties)
+        properties.pop("_expected_collect_sources", None)
+        if check:
+            self.check_unique_attr(properties, check_attr_map.get("is_only", {}), exist_items, is_update=True)
+            self.check_unique_rules(
+                check_attr_map.get("validation_items") or [properties],
+                check_attr_map.get("unique_rules", []),
+                exist_items,
+                check_attr_map.get("attrs_by_id", {}),
+                exclude_instance_ids=set(entity_ids),
+            )
+            self.check_required_attr(properties, check_attr_map.get("is_required", {}), is_update=True)
+            properties = self.get_editable_attr(properties, check_attr_map.get("editable", {}))
+        properties = self._serialize_table_fields(label, properties, attrs)
+        nodes = self.batch_update_node_properties(label, entity_ids, properties, expected_collect_sources=expected_sources)
+        return self.entity_to_list(nodes)
+
+    def batch_update_node_properties(
+        self, label: str, node_ids: Union[int, List[int]], properties: dict, expected_collect_sources=_COLLECT_SOURCES_UNSET
+    ):
         """批量更新节点属性（参数化版本）"""
         validated_label = CQLValidator.validate_label(label) if label else ""
         validated_ids = CQLValidator.validate_ids(node_ids) if isinstance(node_ids, list) else [CQLValidator.validate_id(node_ids)]
@@ -1092,7 +1302,14 @@ class FalkorDBClient:
 
             label_str = f":{validated_label}" if validated_label else ""
             set_clause = ", ".join(set_parts)
-            query = f"MATCH (n{label_str}) WHERE ID(n) IN $ids SET {set_clause} RETURN n"
+            source_clause = ""
+            if expected_collect_sources is not _COLLECT_SOURCES_UNSET:
+                if expected_collect_sources in (None, ""):
+                    source_clause = " AND (n._collect_sources IS NULL OR n._collect_sources = '')"
+                else:
+                    source_clause = " AND n._collect_sources = $expected_collect_sources"
+                    params["expected_collect_sources"] = expected_collect_sources
+            query = f"MATCH (n{label_str}) WHERE ID(n) IN $ids{source_clause} SET {set_clause} RETURN n"
 
             nodes = self._execute_query(query, params=params)
         else:
@@ -1102,6 +1319,58 @@ class FalkorDBClient:
             nodes = self._execute_query(f"MATCH (n{label_str}) WHERE ID(n) IN {validated_ids} SET {properties_str} RETURN n")
 
         return nodes
+
+    def batch_update_node_property_values(self, label: str, field: str, property_values: list[dict]):
+        """在一次图查询中为不同节点写入同一字段的不同值。"""
+        validated_label = CQLValidator.validate_label(label)
+        validated_field = CQLValidator.validate_field(field)
+        validated_property_values = CQLValidator.validate_property_values(property_values)
+        if not validated_property_values:
+            return []
+
+        query = (
+            f"UNWIND $property_values AS row " f"MATCH (n:{validated_label}) WHERE ID(n) = row.id " f"SET n.{validated_field} = row.value RETURN n"
+        )
+        result = self._execute_query(
+            query,
+            params={"property_values": validated_property_values},
+        )
+        return self.entity_to_list(result)
+
+    def batch_set_node_properties(self, label: str, rows: list[dict]):
+        """一次查询按节点写入各自的属性。属性名相同的节点合并成一条 SET。"""
+        validated_label = CQLValidator.validate_label(label)
+        validated_rows = CQLValidator.validate_property_maps(rows)
+        if not validated_rows:
+            return []
+
+        updated = []
+        for fields, group in group_property_maps(validated_rows):
+            assignments = ", ".join(f"n.{field} = row.{field}" for field in fields)
+            payload = [{"id": item["id"], **item["properties"]} for item in group]
+            query = f"UNWIND $rows AS row MATCH (n:{validated_label}) WHERE ID(n) = row.id SET {assignments} RETURN n"
+            result = self._execute_query(query, params={"rows": payload})
+            updated.extend(self.entity_to_list(result))
+        return updated
+
+    def ensure_node_property_index(self, label: str, field: str):
+        """创建节点属性索引。
+
+        唯一性由索引加速 + 应用层保证；图引擎若不支持强唯一约束，不得宣称 DB 唯一。
+        重复执行时接受“已存在”类错误。
+        """
+        validated_label = CQLValidator.validate_label(label)
+        validated_field = CQLValidator.validate_field(field)
+        query = f"CREATE INDEX FOR (n:{validated_label}) ON (n.{validated_field})"
+        try:
+            if self._graph is None and not self.connect():
+                raise RuntimeError("FalkorDB connection is not available")
+            return self._graph.query(query)
+        except Exception as exc:
+            message = str(exc).lower()
+            if "index" in message and ("already exists" in message or "already indexed" in message):
+                return None
+            raise
 
     def format_properties_remove(self, attrs: list):
         """格式化properties的remove数据，验证字段名防止注入"""
@@ -1152,6 +1421,24 @@ class FalkorDBClient:
         else:
             self._execute_query(f"MATCH (n{label_str}) WHERE ID(n) IN {validated_ids} DETACH DELETE n")
 
+    def delete_entity_if_unchanged(self, label: str, instance: dict) -> bool:
+        """仅删除对账时的同一实例版本，避免删除已刷新或转移归属的资产。"""
+        validated_label = CQLValidator.validate_label(label)
+        params = {"id": CQLValidator.validate_id(instance["_id"])}
+        conditions = ["ID(n) = $id"]
+        for field in ("model_id", "inst_uuid", "collect_task", "collect_time", "_collect_sources"):
+            value = instance.get(field)
+            if value is None:
+                if field == "_collect_sources":
+                    conditions.append("(n._collect_sources IS NULL OR n._collect_sources = '')")
+                else:
+                    conditions.append(f"n.{field} IS NULL")
+            else:
+                conditions.append(f"n.{field} = ${field}")
+                params[field] = value
+        query = f"MATCH (n:{validated_label}) WHERE {' AND '.join(conditions)} " "WITH n, ID(n) AS deleted_id DETACH DELETE n RETURN deleted_id"
+        return bool(self._execute_query(query, params=params).result_set)
+
     def detach_delete_entity(self, label: str, id: int):
         """删除实体，以及实体的关联关系（参数化版本）"""
         validated_label = CQLValidator.validate_label(label) if label else ""
@@ -1176,6 +1463,21 @@ class FalkorDBClient:
             self._execute_query(query, params=params)
         else:
             self._execute_query(f"MATCH ()-[n]->() WHERE ID(n) = {validated_id} DELETE n")
+
+    def remove_edge_properties(self, edge_ids: list[int], attrs: list[str]):
+        """批量删除关系属性；关系 ID 仅作为本次图内维护定位符。"""
+        if not edge_ids or not attrs:
+            return
+        validated_ids = CQLValidator.validate_ids(edge_ids)
+        validated_attrs = [CQLValidator.validate_field(attr) for attr in attrs]
+        remove_clause = ", ".join(f"e.`{attr}`" for attr in validated_attrs)
+        if self.ENABLE_PARAMETERIZATION:
+            self._execute_query(
+                f"MATCH ()-[e]->() WHERE ID(e) IN $edge_ids REMOVE {remove_clause}",
+                params={"edge_ids": validated_ids},
+            )
+        else:
+            self._execute_query(f"MATCH ()-[e]->() WHERE ID(e) IN {validated_ids} REMOVE {remove_clause}")
 
     def set_edge_properties(self, edge_id: int, properties: dict):
         validated_id = CQLValidator.validate_id(edge_id)
@@ -1229,39 +1531,8 @@ class FalkorDBClient:
         return inst_objs
 
     def query_topo(self, label: str, inst_id: int):
-        """查询实例拓扑（参数化版本）"""
-
-        # 验证参数
-        if self.ENABLE_PARAMETERIZATION:
-            if label:
-                CQLValidator.validate_label(label)
-            CQLValidator.validate_id(inst_id)
-
-        label_str = f":{label}" if label else ""
-
-        # 修复 FalkorDB 兼容性问题
-        # 查询从指定节点出发的所有路径（作为源节点）
-        if self.ENABLE_PARAMETERIZATION:
-            src_query = f"MATCH p=(n{label_str})-[*]->(m{label_str}) WHERE ID(n) = $inst_id RETURN p"
-            dst_query = f"MATCH p=(m{label_str})-[*]->(n{label_str}) WHERE ID(n) = $inst_id RETURN p"
-            query_params = {"inst_id": inst_id}
-        else:
-            src_query = f"MATCH p=(n{label_str})-[*]->(m{label_str}) WHERE ID(n) = {inst_id} RETURN p"
-            dst_query = f"MATCH p=(m{label_str})-[*]->(n{label_str}) WHERE ID(n) = {inst_id} RETURN p"
-            query_params = None
-
-        try:
-            src_objs = self._execute_query(src_query, params=query_params)
-            dst_objs = self._execute_query(dst_query, params=query_params)
-        except Exception as e:
-            logger.error(f"Query topo failed: {e}")
-            # 如果复杂查询失败，使用简单的直接关系查询
-            return {}
-
-        return dict(
-            src_result=self.format_topo(inst_id, src_objs, True),
-            dst_result=self.format_topo(inst_id, dst_objs, False),
-        )
+        """实例拓扑固定深度 3，走有节点上限的一跳扩展。"""
+        return self.query_topo_lite(label, inst_id, depth=3)
 
     @staticmethod
     def get_topo_config() -> dict:
@@ -1369,34 +1640,167 @@ class FalkorDBClient:
         )
 
     def query_topo_lite(self, label: str, inst_id: int, depth: int = 3, exclude_ids=None):
-        """查询实例拓扑：限制返回层级，减少前端一次性渲染与网络传输压力"""
+        """按层一跳扩展。每一层一条无向查询，节点超过上限后停止。"""
 
         depth = max(1, int(depth))
-        probe_depth = depth + 1
-
+        inst_id = int(inst_id)
         if self.ENABLE_PARAMETERIZATION:
             if label:
                 CQLValidator.validate_label(label)
             CQLValidator.validate_id(inst_id)
 
         label_str = f":{label}" if label else ""
+        exclude = set()
+        for value in exclude_ids or []:
+            try:
+                exclude.add(int(value))
+            except (TypeError, ValueError):
+                continue
+        exclude.discard(inst_id)
 
-        if self.ENABLE_PARAMETERIZATION:
-            query_params = {"inst_id": inst_id}
-            src_query = f"MATCH p=(n{label_str})-[*1..{probe_depth}]->(m{label_str}) WHERE ID(n) = $inst_id RETURN p"
-            dst_query = f"MATCH p=(m{label_str})-[*1..{probe_depth}]->(n{label_str}) WHERE ID(n) = $inst_id RETURN p"
-        else:
-            query_params = None
-            src_query = f"MATCH p=(n{label_str})-[*1..{probe_depth}]->(m{label_str}) WHERE ID(n) = {inst_id} RETURN p"
-            dst_query = f"MATCH p=(m{label_str})-[*1..{probe_depth}]->(n{label_str}) WHERE ID(n) = {inst_id} RETURN p"
+        seen = {inst_id}
+        node_count = 1
+        truncated_parents = set()
+        out_frontier = [inst_id]
+        in_frontier = [inst_id]
+        out_edges, out_entities = [], {}
+        in_edges, in_entities = [], {}
+        self._last_topo_queries = []
 
-        src_objs = self._execute_query(src_query, params=query_params)
-        dst_objs = self._execute_query(dst_query, params=query_params)
+        for _level in range(depth):
+            hop_ids = list(dict.fromkeys([*out_frontier, *in_frontier]))
+            if not hop_ids or node_count >= self.TOPO_NODE_LIMIT:
+                break
+            edges, entities = self._query_topo_hop(label_str, hop_ids)
+            if inst_id in entities:
+                out_entities.setdefault(inst_id, entities[inst_id])
+                in_entities.setdefault(inst_id, entities[inst_id])
+            out_set = set(out_frontier)
+            in_set = set(in_frontier)
+            next_out, next_in = [], []
+            for index, edge in enumerate(edges):
+                src_id = edge.get("src_inst_id")
+                dst_id = edge.get("dst_inst_id")
+                if src_id in exclude or dst_id in exclude:
+                    continue
+                if src_id in out_set:
+                    self._accept_topo_child(
+                        edge,
+                        dst_id,
+                        src_id,
+                        entities,
+                        out_edges,
+                        out_entities,
+                        seen,
+                        next_out,
+                        truncated_parents,
+                    )
+                    node_count = len(seen)
+                if dst_id in in_set:
+                    self._accept_topo_child(
+                        edge,
+                        src_id,
+                        dst_id,
+                        entities,
+                        in_edges,
+                        in_entities,
+                        seen,
+                        next_in,
+                        truncated_parents,
+                    )
+                    node_count = len(seen)
+                if node_count >= self.TOPO_NODE_LIMIT:
+                    for pending in edges[index + 1 :]:
+                        pending_src = pending.get("src_inst_id")
+                        pending_dst = pending.get("dst_inst_id")
+                        if pending_src in out_set:
+                            truncated_parents.add(pending_src)
+                        if pending_dst in in_set:
+                            truncated_parents.add(pending_dst)
+                    break
+            out_frontier = next_out
+            in_frontier = next_in
 
         return dict(
-            src_result=self.format_topo_lite(inst_id, src_objs, True, depth=depth, exclude_ids=exclude_ids),
-            dst_result=self.format_topo_lite(inst_id, dst_objs, False, depth=depth, exclude_ids=exclude_ids),
+            src_result=self._topo_tree(inst_id, out_edges, out_entities, True, depth, truncated_parents),
+            dst_result=self._topo_tree(inst_id, in_edges, in_entities, False, depth, truncated_parents),
         )
+
+    TOPO_NODE_LIMIT = 100
+
+    def _query_topo_hop(self, label_str: str, ids: list[int]):
+        normalized = [int(item) for item in ids]
+        if self.ENABLE_PARAMETERIZATION:
+            query = f"MATCH p=(n{label_str})-[r]-(m{label_str}) WHERE ID(n) IN $ids RETURN p"
+            params = {"ids": normalized}
+        else:
+            id_list = ", ".join(str(item) for item in normalized)
+            query = f"MATCH p=(n{label_str})-[r]-(m{label_str}) WHERE ID(n) IN [{id_list}] RETURN p"
+            params = None
+        self._last_topo_queries.append(query)
+        return self._paths_to_topo_edges(self._execute_query(query, params=params))
+
+    def _paths_to_topo_edges(self, objs):
+        edge_map = {}
+        entity_map = {}
+        for obj in getattr(objs, "result_set", []) or []:
+            elements = obj if isinstance(obj, (list, tuple)) else [obj]
+            for element in elements:
+                if isinstance(element, str):
+                    continue
+                for node in getattr(element, "_nodes", []) or []:
+                    props = {key: value for key, value in node.properties.items() if key != "_id"}
+                    entity_map[node.id] = dict(_id=node.id, _label=node.labels[0], **props)
+                for relationship in getattr(element, "_edges", []) or []:
+                    props = {key: value for key, value in relationship.properties.items() if key != "_id"}
+                    edge_map[relationship.id] = dict(_id=relationship.id, _label=relationship.relation, **props)
+                    edge_map[relationship.id].update(
+                        src_inst_id=self._relationship_endpoint_id(relationship.src_node),
+                        dst_inst_id=self._relationship_endpoint_id(relationship.dest_node),
+                    )
+        edges = [edge for edge in edge_map.values() if edge.get("src_inst_id") != edge.get("dst_inst_id")]
+        return edges, entity_map
+
+    def _accept_topo_child(self, edge, child_id, parent_id, entities, edge_list, entity_map, seen, frontier, truncated_parents):
+        if child_id in (None, parent_id):
+            return
+        parent = entities.get(parent_id)
+        child = entities.get(child_id)
+        if parent is not None:
+            entity_map.setdefault(parent_id, parent)
+        if child_id in seen:
+            return
+        if len(seen) >= self.TOPO_NODE_LIMIT:
+            truncated_parents.add(parent_id)
+            return
+        if child is None:
+            return
+        seen.add(child_id)
+        entity_map[child_id] = child
+        edge_list.append(edge)
+        frontier.append(child_id)
+
+    def _topo_tree(self, inst_id, edges, entities, entity_is_src, depth, truncated_parents):
+        if inst_id not in entities:
+            return {}
+        tree = self.create_node_lite(
+            entities[inst_id],
+            edges,
+            list(entities.values()),
+            entity_is_src,
+            level=1,
+            max_depth=max(1, int(depth)),
+        )
+        self._stamp_topo_truncated(tree, truncated_parents)
+        return tree
+
+    def _stamp_topo_truncated(self, node, truncated_parents):
+        if not isinstance(node, dict):
+            return
+        if node.get("_id") in truncated_parents:
+            node["has_more"] = True
+        for child in node.get("children") or []:
+            self._stamp_topo_truncated(child, truncated_parents)
 
     def query_network_topo(self, inst_id: int, belong_asst_id: str):
         """网络拓扑：以设备为中心，查其接口直连的对端设备。返回扁平行列表。
@@ -1409,7 +1813,8 @@ class FalkorDBClient:
         inst_id = int(inst_id)
         ret = (
             "RETURN ID(dev) AS dev_id, dev.inst_name AS dev_name, dev.model_id AS dev_model, "
-            "i.inst_name AS local_if, p.inst_name AS peer_if, "
+            "i.inst_name AS local_if, i.inst_uuid AS local_if_uuid, "
+            "p.inst_name AS peer_if, p.inst_uuid AS peer_if_uuid, "
             "ID(dev2) AS peer_id, dev2.inst_name AS peer_name, dev2.model_id AS peer_model, "
             "ID(e2) AS rel_id"
         )
@@ -1431,15 +1836,31 @@ class FalkorDBClient:
             )
             objs = self._execute_query(match + ret)
 
-        keys = ["dev_id", "dev_name", "dev_model", "local_if", "peer_if",
-                "peer_id", "peer_name", "peer_model", "rel_id"]
+        keys = [
+            "dev_id",
+            "dev_name",
+            "dev_model",
+            "local_if",
+            "local_if_uuid",
+            "peer_if",
+            "peer_if_uuid",
+            "peer_id",
+            "peer_name",
+            "peer_model",
+            "rel_id",
+        ]
         rows = []
         for row in getattr(objs, "result_set", []) or []:
             rows.append({k: row[idx] for idx, k in enumerate(keys)})
         return rows
 
+    @staticmethod
+    def _relationship_endpoint_id(endpoint):
+        """兼容 FalkorDB 不同驱动版本返回的关系端点类型。"""
+        return endpoint.id if hasattr(endpoint, "id") else endpoint
+
     def format_topo(self, start_id, objs, entity_is_src=True):
-        """格式化拓扑数据"""
+        """格式化拓扑数据；导航优先使用图连接端点，边属性 UUID 供序列化/过滤。"""
 
         # 修复 FalkorDB QueryResult 对象检查方式
         all_results = objs.result_set
@@ -1462,6 +1883,11 @@ class FalkorDBClient:
                         _label=relationship.relation,
                         **props,
                     )
+                    # 内部建树仍用图 ID；由连接端点合成，不依赖边属性上的数字端点
+                    edge_map[relationship.id].update(
+                        src_inst_id=self._relationship_endpoint_id(relationship.src_node),
+                        dst_inst_id=self._relationship_endpoint_id(relationship.dest_node),
+                    )
 
         edges = list(edge_map.values())
         # 去除自己指向自己的边
@@ -1479,6 +1905,7 @@ class FalkorDBClient:
         """entity作为目标"""
         node = {
             "_id": entity["_id"],
+            "inst_uuid": entity.get("inst_uuid"),
             "model_id": entity.get("model_id"),
             "inst_name": entity.get("inst_name"),
             "children": [],
@@ -1494,8 +1921,7 @@ class FalkorDBClient:
                 child_entity = self.find_entity_by_id(edge[f"{child_entity_key}_inst_id"], entities)
                 if child_entity:
                     child_node = self.create_node(child_entity, edges, entities, entity_is_src)
-                    child_node["model_asst_id"] = edge["model_asst_id"]
-                    child_node["asst_id"] = edge["asst_id"]
+                    self._attach_association_fields(child_node, edge)
                     node["children"].append(child_node)
         return node
 
@@ -1528,6 +1954,10 @@ class FalkorDBClient:
                         _id=relationship.id,
                         _label=relationship.relation,
                         **props,
+                    )
+                    edge_map[relationship.id].update(
+                        src_inst_id=self._relationship_endpoint_id(relationship.src_node),
+                        dst_inst_id=self._relationship_endpoint_id(relationship.dest_node),
                     )
 
         edges = list(edge_map.values())
@@ -1562,6 +1992,7 @@ class FalkorDBClient:
     ):
         node = {
             "_id": entity.get("_id"),
+            "inst_uuid": entity.get("inst_uuid"),
             "model_id": entity.get("model_id"),
             "inst_name": entity.get("inst_name") or entity.get("ip_addr") or str(entity.get("_id")),
             "children": [],
@@ -1588,10 +2019,17 @@ class FalkorDBClient:
                         level=level + 1,
                         max_depth=max_depth,
                     )
-                    child_node["model_asst_id"] = edge.get("model_asst_id")
-                    child_node["asst_id"] = edge.get("asst_id")
+                    self._attach_association_fields(child_node, edge)
                     node["children"].append(child_node)
         return node
+
+    @staticmethod
+    def _attach_association_fields(child_node, edge):
+        child_node["model_asst_id"] = edge.get("model_asst_id")
+        child_node["asst_id"] = edge.get("asst_id")
+        asst_name = edge.get("asst_name")
+        if asst_name not in (None, ""):
+            child_node["asst_name"] = asst_name
 
     def find_entity_by_id(self, entity_id, entities):
         """根据ID找实体"""
@@ -1600,7 +2038,15 @@ class FalkorDBClient:
                 return entity
         return None
 
-    def entity_count(self, label: str, group_by_attr: str, params: list = None, format_permission_dict: dict = None):
+    def entity_count(
+        self,
+        label: str,
+        group_by_attr: str,
+        params: list = None,
+        format_permission_dict: dict = None,
+        condition_params: list = None,
+        condition_logic: str = "AND",
+    ):
         """
         按指定字段分组统计实体数量（参数化版本）
 
@@ -1629,6 +2075,12 @@ class FalkorDBClient:
         base_params_str, _ = self.format_search_params(
             params,
             param_type="AND",
+            param_collector=param_collector,
+        )
+        condition_logic_name = "OR" if str(condition_logic or "AND").upper() == "OR" else "AND"
+        condition_str, _ = self.format_search_params(
+            list(condition_params or []),
+            param_type=condition_logic_name,
             param_collector=param_collector,
         )
 
@@ -1660,6 +2112,8 @@ class FalkorDBClient:
         final_conditions = []
         if base_params_str:
             final_conditions.append(base_params_str)
+        if condition_str:
+            final_conditions.append(condition_str)
         if permission_filters:
             # 多个组织的权限条件用 OR 连接
             if len(permission_filters) == 1:
@@ -1720,8 +2174,6 @@ class FalkorDBClient:
 
         # 获取排除字段
         exclude_fields = ExcludeFieldsCache.get_exclude_fields()
-        if not exclude_fields:
-            raise BaseAppException("排除字段缓存未初始化")
 
         # 参数化查询参数（合并权限参数）
         query_params = permission_params_dict.copy() if permission_params_dict else {}
@@ -1748,44 +2200,11 @@ class FalkorDBClient:
                 conditions.append(f"n._creator = '{validated_created}'")
 
         # 全文检索条件
-        exclude_list_str = self._build_exclude_fields_list(exclude_fields)
-
-        if self.ENABLE_PARAMETERIZATION:
-            query_params["search_term"] = search
-
-            if case_sensitive:
-                search_condition = (
-                    f"ANY(key IN keys(n) WHERE "
-                    f"none(excluded IN {exclude_list_str} WHERE excluded = key) AND "
-                    f"n[key] IS NOT NULL AND "
-                    f"toString(n[key]) = $search_term)"
-                )
-            else:
-                search_condition = (
-                    f"ANY(key IN keys(n) WHERE "
-                    f"none(excluded IN {exclude_list_str} WHERE excluded = key) AND "
-                    f"n[key] IS NOT NULL AND "
-                    f"toLower(toString(n[key])) CONTAINS toLower($search_term))"
-                )
-        else:
-            escaped_search = self.escape_cql_string(search)
-
-            if case_sensitive:
-                search_condition = (
-                    f"ANY(key IN keys(n) WHERE "
-                    f"none(excluded IN {exclude_list_str} WHERE excluded = key) AND "
-                    f"n[key] IS NOT NULL AND "
-                    f"toString(n[key]) = '{escaped_search}')"
-                )
-            else:
-                search_condition = (
-                    f"ANY(key IN keys(n) WHERE "
-                    f"none(excluded IN {exclude_list_str} WHERE excluded = key) AND "
-                    f"n[key] IS NOT NULL AND "
-                    f"toLower(toString(n[key])) CONTAINS toLower('{escaped_search}'))"
-                )
-
-        conditions.append(search_condition)
+        exclude_clause, exclude_params = self._fulltext_exclude_clause(exclude_fields)
+        query_params.update(exclude_params)
+        value_predicate, search_params = self._fulltext_value_predicate(search, case_sensitive=case_sensitive, exact_when_sensitive=True)
+        query_params.update(search_params)
+        conditions.append(self._fulltext_search_condition(exclude_clause, value_predicate))
 
         where_clause = " AND ".join(conditions) if conditions else "true"
 
@@ -1817,6 +2236,7 @@ class FalkorDBClient:
         page_size: int = 10,
         case_sensitive: bool = False,
         permission_params_dict: dict = None,
+        include_count: bool = True,
     ) -> dict:
         """
         全文检索 - 模型数据查询接口
@@ -1832,6 +2252,7 @@ class FalkorDBClient:
             page_size: 每页大小（默认10）
             case_sensitive: 是否区分大小写（True=精准匹配，False=模糊匹配，默认False）
             permission_params_dict: 权限参数字典（参数化模式下使用）
+            include_count: 是否额外扫一遍 COUNT。页面先走 stats 时传 False，用统计里的条数做分页。
 
         Returns:
             {
@@ -1856,8 +2277,6 @@ class FalkorDBClient:
 
         # 获取排除字段
         exclude_fields = ExcludeFieldsCache.get_exclude_fields()
-        if not exclude_fields:
-            raise BaseAppException("排除字段缓存未初始化")
 
         # 参数化查询参数（合并权限参数）
         query_params = permission_params_dict.copy() if permission_params_dict else {}
@@ -1892,71 +2311,38 @@ class FalkorDBClient:
             conditions.append(f"n.model_id = '{escaped_model_id}'")
 
         # 全文检索条件
-        exclude_list_str = self._build_exclude_fields_list(exclude_fields)
-
-        if self.ENABLE_PARAMETERIZATION:
-            query_params["search_term"] = search
-
-            if case_sensitive:
-                search_condition = (
-                    f"ANY(key IN keys(n) WHERE "
-                    f"none(excluded IN {exclude_list_str} WHERE excluded = key) AND "
-                    f"n[key] IS NOT NULL AND "
-                    f"toString(n[key]) = $search_term)"
-                )
-            else:
-                search_condition = (
-                    f"ANY(key IN keys(n) WHERE "
-                    f"none(excluded IN {exclude_list_str} WHERE excluded = key) AND "
-                    f"n[key] IS NOT NULL AND "
-                    f"toLower(toString(n[key])) CONTAINS toLower($search_term))"
-                )
-        else:
-            escaped_search = self.escape_cql_string(search)
-
-            if case_sensitive:
-                search_condition = (
-                    f"ANY(key IN keys(n) WHERE "
-                    f"none(excluded IN {exclude_list_str} WHERE excluded = key) AND "
-                    f"n[key] IS NOT NULL AND "
-                    f"toString(n[key]) = '{escaped_search}')"
-                )
-            else:
-                search_condition = (
-                    f"ANY(key IN keys(n) WHERE "
-                    f"none(excluded IN {exclude_list_str} WHERE excluded = key) AND "
-                    f"n[key] IS NOT NULL AND "
-                    f"toLower(toString(n[key])) CONTAINS toLower('{escaped_search}'))"
-                )
-
-        conditions.append(search_condition)
+        exclude_clause, exclude_params = self._fulltext_exclude_clause(exclude_fields)
+        query_params.update(exclude_params)
+        value_predicate, search_params = self._fulltext_value_predicate(search, case_sensitive=case_sensitive, exact_when_sensitive=True)
+        query_params.update(search_params)
+        conditions.append(self._fulltext_search_condition(exclude_clause, value_predicate))
         where_clause = " AND ".join(conditions) if conditions else "true"
 
-        # 第一步：查询该模型的总数
-        count_query = f"MATCH (n:{INSTANCE}) WHERE {where_clause} RETURN COUNT(n) AS total"
+        total = None
+        if include_count:
+            count_query = f"MATCH (n:{INSTANCE}) WHERE {where_clause} RETURN COUNT(n) AS total"
+            count_result = self._execute_query(count_query, params=query_params if self.ENABLE_PARAMETERIZATION else None)
+            count_data = FormatDBResult(count_result).to_list_of_lists()
+            total = count_data[0] if count_data else 0
+            logger.debug(f"[全文检索数据] 模型 {model_id} 总数: {total}")
 
-        count_result = self._execute_query(count_query, params=query_params if self.ENABLE_PARAMETERIZATION else None)
-        count_data = FormatDBResult(count_result).to_list_of_lists()
-        total = count_data[0] if count_data else 0
-
-        logger.debug(f"[全文检索数据] 模型 {model_id} 总数: {total}")
-
-        # 第二步：查询分页数据
         skip = (page - 1) * page_size
         data_query = f"MATCH (n:{INSTANCE}) WHERE {where_clause} RETURN n ORDER BY ID(n) SKIP {skip} LIMIT {page_size}"
 
         data_result = self._execute_query(data_query, params=query_params if self.ENABLE_PARAMETERIZATION else None)
         data = self.entity_to_list(data_result)
 
-        logger.info(f"[全文检索数据] 查询成功，模型: {model_id}, 总数: {total}, 返回: {len(data)} 条数据")
+        logger.info(f"[全文检索数据] 查询成功，模型: {model_id}, 总数: {total}, 返回: {len(data)} 条数据, include_count={include_count}")
 
-        return {
+        result = {
             "model_id": model_id,
-            "total": total,
             "page": page,
             "page_size": page_size,
             "data": data,
         }
+        if include_count:
+            result["total"] = total
+        return result
 
     def full_text(
         self,
@@ -1965,6 +2351,7 @@ class FalkorDBClient:
         inst_name_params: str = "",
         created: str = "",
         case_sensitive: bool = False,
+        permission_params_dict: dict = None,
     ):
         """
         全文检索（兼容旧接口，参数化版本）
@@ -1984,11 +2371,8 @@ class FalkorDBClient:
 
         # 获取排除字段
         exclude_fields = ExcludeFieldsCache.get_exclude_fields()
-        if not exclude_fields:
-            raise BaseAppException("排除字段缓存未初始化")
 
-        # 参数化查询参数
-        query_params = {}
+        query_params = dict(permission_params_dict or {})
         conditions = []
 
         # 权限和实例名称过滤
@@ -2011,44 +2395,11 @@ class FalkorDBClient:
                 conditions.append(f"n._creator = '{validated_created}'")
 
         # 全文检索条件
-        exclude_list_str = self._build_exclude_fields_list(exclude_fields)
-
-        if self.ENABLE_PARAMETERIZATION:
-            query_params["search_term"] = search
-
-            if case_sensitive:
-                search_condition = (
-                    f"ANY(key IN keys(n) WHERE "
-                    f"none(excluded IN {exclude_list_str} WHERE excluded = key) AND "
-                    f"n[key] IS NOT NULL AND "
-                    f"toString(n[key]) CONTAINS $search_term)"
-                )
-            else:
-                search_condition = (
-                    f"ANY(key IN keys(n) WHERE "
-                    f"none(excluded IN {exclude_list_str} WHERE excluded = key) AND "
-                    f"n[key] IS NOT NULL AND "
-                    f"toLower(toString(n[key])) CONTAINS toLower($search_term))"
-                )
-        else:
-            escaped_search = self.escape_cql_string(search)
-
-            if case_sensitive:
-                search_condition = (
-                    f"ANY(key IN keys(n) WHERE "
-                    f"none(excluded IN {exclude_list_str} WHERE excluded = key) AND "
-                    f"n[key] IS NOT NULL AND "
-                    f"toString(n[key]) CONTAINS '{escaped_search}')"
-                )
-            else:
-                search_condition = (
-                    f"ANY(key IN keys(n) WHERE "
-                    f"none(excluded IN {exclude_list_str} WHERE excluded = key) AND "
-                    f"n[key] IS NOT NULL AND "
-                    f"toLower(toString(n[key])) CONTAINS toLower('{escaped_search}'))"
-                )
-
-        conditions.append(search_condition)
+        exclude_clause, exclude_params = self._fulltext_exclude_clause(exclude_fields)
+        query_params.update(exclude_params)
+        value_predicate, search_params = self._fulltext_value_predicate(search, case_sensitive=case_sensitive, exact_when_sensitive=False)
+        query_params.update(search_params)
+        conditions.append(self._fulltext_search_condition(exclude_clause, value_predicate))
         where_clause = " AND ".join(conditions) if conditions else "true"
 
         query = f"MATCH (n:{INSTANCE}) WHERE {where_clause} RETURN n"

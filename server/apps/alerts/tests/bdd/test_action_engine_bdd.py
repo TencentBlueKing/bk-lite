@@ -2,9 +2,8 @@
 告警处理动作引擎 BDD — 中文 Gherkin。
 
 场景 1: 创建告警命中规则 → running 执行记录 → 回调翻转 success
-场景 2: 手动触发不受幂等限制 → 两条 manual 执行记录
+场景 2: 相同幂等键重复手动触发 → 单条 manual 执行记录
 """
-import json
 from pathlib import Path
 from unittest.mock import patch
 
@@ -57,6 +56,7 @@ def superuser_client(db):
     user.save()
     client = APIClient()
     client.force_authenticate(user=user)
+    client.cookies["current_team"] = "1"
     return client
 
 
@@ -72,7 +72,7 @@ def _given_rule_created(db):
         is_active=True,
         team=[1],
         trigger_events=["created"],
-        match_rules=[[{"key": "level", "operator": "eq", "value": "1"}]],
+        match_rules=[[{"key": "level", "operator": "any_of", "value": ["1"]}]],
         action_type="job",
         action_config={
             "script_id": 42,
@@ -107,8 +107,9 @@ def _when_alert_created_and_evaluated(s1_ctx):
     )
     s1_ctx["alert"] = alert
 
-    with patch("apps.alerts.action.handlers.job.resolve_node_target", return_value=MOCK_NODE), \
-         patch("apps.alerts.action.handlers.job.JobMgmt") as mock_job_cls:
+    with patch("apps.alerts.action.handlers.job.resolve_node_target", return_value=MOCK_NODE), patch(
+        "apps.alerts.action.handlers.job.JobMgmt"
+    ) as mock_job_cls:
         mock_job = mock_job_cls.return_value
         mock_job.get_script.return_value = MOCK_SCRIPT
         mock_job.job_script_execute.return_value = {
@@ -116,6 +117,7 @@ def _when_alert_created_and_evaluated(s1_ctx):
             "data": {"task_id": s1_ctx["task_id"]},
         }
         from apps.alerts.action.engine import ActionEngine
+
         ActionEngine().evaluate(alert, "created")
 
 
@@ -123,20 +125,17 @@ def _when_alert_created_and_evaluated(s1_ctx):
 def _then_execution_running(s1_ctx):
     alert = s1_ctx["alert"]
     execs = ActionExecution.objects.filter(alert=alert, trigger_type="auto")
-    assert execs.exists(), (
-        f"期望存在 alert={alert.alert_id} 的 auto 执行记录，"
-        f"但实际 ActionExecution 数量为 {ActionExecution.objects.count()}"
-    )
+    assert execs.exists(), f"期望存在 alert={alert.alert_id} 的 auto 执行记录，" f"但实际 ActionExecution 数量为 {ActionExecution.objects.count()}"
     ex = execs.first()
     assert ex.status == "running", f"期望 status=running，实际 status={ex.status}"
-    assert ex.job_task_id == s1_ctx["task_id"], (
-        f"期望 job_task_id={s1_ctx['task_id']}，实际={ex.job_task_id}"
-    )
+    assert ex.job_task_id == s1_ctx["task_id"], f"期望 job_task_id={s1_ctx['task_id']}，实际={ex.job_task_id}"
     s1_ctx["execution"] = ex
 
 
 @when("job_mgmt回调该作业为成功")
-def _when_callback_success(s1_ctx, api_client):
+def _when_callback_success(s1_ctx):
+    from apps.alerts.nats.job_result import alert_job_result
+
     body = {
         "task_id": s1_ctx["task_id"],
         "status": "success",
@@ -145,13 +144,8 @@ def _when_callback_success(s1_ctx, api_client):
         "failed_count": 0,
         "finished_at": "2026-06-23T10:00:00Z",
     }
-    with patch("apps.alerts.views.action.verify_job_signature", return_value=True):
-        resp = api_client.post(
-            "/api/v1/alerts/api/action_callback/",
-            data=json.dumps(body),
-            content_type="application/json",
-        )
-    assert resp.status_code == 200, f"回调返回 {resp.status_code}: {resp.content}"
+    result = alert_job_result(body)
+    assert result["outcome"] == "updated", result
 
 
 @then("执行记录状态变为成功")
@@ -184,17 +178,18 @@ def _given_rule_no_match(db):
         is_active=True,
         team=[1],
         trigger_events=["created"],
-        match_rules=[[{"key": "level", "operator": "eq", "value": "9"}]],  # 不命中
+        match_rules=[[{"key": "level", "operator": "any_of", "value": ["9"]}]],  # 不命中
         action_type="job",
         action_config={"script_id": 42},
     )
     return {"alert": alert, "rule": rule}
 
 
-@when("对该告警手动触发该规则两次")
+@when("使用同一幂等键对该告警手动触发该规则两次")
 def _when_manual_trigger_twice(s2_ctx, superuser_client):
     alert = s2_ctx["alert"]
     rule = s2_ctx["rule"]
+    superuser_client.cookies["current_team"] = "1"
     with patch("apps.alerts.views.action.get_handler") as mock_get:
         mock_get.return_value.execute.return_value = None
         for _ in range(2):
@@ -202,18 +197,15 @@ def _when_manual_trigger_twice(s2_ctx, superuser_client):
                 "/api/v1/alerts/api/action_execution/manual_trigger/",
                 data={"alert_id": alert.alert_id, "rule_id": rule.id},
                 format="json",
+                HTTP_IDEMPOTENCY_KEY="bdd-manual-1",
             )
-            assert resp.status_code in (200, 201), (
-                f"手动触发失败: status={resp.status_code}, body={resp.content}"
-            )
+            assert resp.status_code in (200, 201), f"手动触发失败: status={resp.status_code}, body={resp.content}"
 
 
-@then("应生成两条手动执行记录")
+@then("应只生成一条手动执行记录")
 def _then_two_manual_executions(s2_ctx):
     alert = s2_ctx["alert"]
     manual_execs = ActionExecution.objects.filter(alert=alert, trigger_type="manual")
     count = manual_execs.count()
-    assert count == 2, f"期望2条手动执行记录，实际有 {count} 条"
-    assert all(e.idempotency_key is None for e in manual_execs), (
-        "手动执行记录的 idempotency_key 应为 None（不受幂等限制）"
-    )
+    assert count == 1, f"期望1条手动执行记录，实际有 {count} 条"
+    assert manual_execs.get().idempotency_key

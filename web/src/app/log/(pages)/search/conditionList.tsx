@@ -7,7 +7,7 @@ import React, {
   useEffect,
 } from 'react';
 import { Button, Popconfirm, message, Input } from 'antd';
-import OperateModal from '@/app/log/components/operate-drawer';
+import OperateModal from '@/components/operate-drawer';
 import { useTranslation } from '@/utils/i18n';
 import useApiClient from '@/utils/request';
 import {
@@ -183,7 +183,7 @@ const ConditionList = forwardRef<ModalRef, ModalConfig>(
             onSearch={handleSearch}
           ></Search>
           <CustomTable
-            scroll={{ y: 'calc(100vh - 316px)' }}
+            scroll={{ y: 'calc(100vh - 297px)' }}
             columns={columns}
             dataSource={tableData}
             pagination={pagination}

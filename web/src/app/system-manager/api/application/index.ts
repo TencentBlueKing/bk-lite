@@ -4,10 +4,10 @@ export const useRoleApi = () => {
   const getRoles = async (params: any) => {
     return await post('/system_mgmt/role/search_role_list/', params);
   }
-  const addRole = async (params: any) => {
+  const addRole = async (params: { client_id: string; name: string; description?: string }) => {
     return await post('/system_mgmt/role/create_role/', params);
   }
-  const updateRole = async (params: any) => {
+  const updateRole = async (params: { role_id: number; role_name: string; description?: string }) => {
     return await post('/system_mgmt/role/update_role/', params);
   }
   const deleteRole = async (params: any) => {
@@ -25,7 +25,7 @@ export const useRoleApi = () => {
   const getAllMenus = async (params: any) => {
     return await get('/system_mgmt/role/get_all_menus/', params);
   }
-  const setRoleMenus = async (params: any) => {
+  const setRoleMenus = async (params: { role_id: number; role_name: string; menus: string[] }) => {
     return await post('/system_mgmt/role/set_role_menus/', params);
   }
   const addUser = async (params: any) => {
@@ -45,6 +45,9 @@ export const useRoleApi = () => {
   }
   const updateGroupDataRule = async (params: any) => {
     return await put(`/system_mgmt/group_data_rule/${params.id}/`, params);
+  }
+  const copyGroupDataRule = async (params: { id: string; name: string; app: string; group_id: string }) => {
+    return await post(`/system_mgmt/group_data_rule/${params.id}/copy/`, params);
   }
   const getAppData = async (params: any) => {
     return await get('/system_mgmt/group_data_rule/get_app_data/', params);
@@ -107,6 +110,7 @@ export const useRoleApi = () => {
     deleteGroupDataRule,
     addGroupDataRule,
     updateGroupDataRule,
+    copyGroupDataRule,
     getAppData,
     getAppModules,
     addApplication,

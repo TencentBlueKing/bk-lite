@@ -1,5 +1,6 @@
 import React, { useMemo } from 'react';
-import { Select, InputNumber } from 'antd';
+import { Button, Select, InputNumber, Tooltip } from 'antd';
+import { QuestionCircleOutlined } from '@ant-design/icons';
 import { useTranslation } from '@/utils/i18n';
 import { ListItem } from '@/app/monitor/types';
 import { LEVEL_MAP } from '@/app/monitor/constants';
@@ -8,6 +9,10 @@ import {
   ENUM_COMPARISON_METHOD
 } from '@/app/monitor/constants/event';
 import { cloneDeep } from 'lodash';
+import {
+  getThresholdValuePlaceholder
+} from './strategyDetailUtils';
+import { getMonitorUnitSelectLabel } from '@/app/monitor/components/monitor-shared/unit-label';
 
 const { Option } = Select;
 
@@ -26,28 +31,39 @@ interface EnumOption {
 interface ThresholdListProps {
   data: ThresholdItem[];
   onChange?: (data: ThresholdItem[]) => void;
-  calculationUnit: string | null;
-  onUnitChange: (unit: string) => void;
+  thresholdUnit: string | null;
+  onThresholdUnitChange: (unit: string) => void;
   unitOptions?: any[];
   isEnumMetric?: boolean;
   enumOptions?: EnumOption[];
+  showUnitSelector?: boolean;
+  allowedMethods?: ListItem[];
+  unitAddonLabel?: string;
+  allowStructureEdit?: boolean;
 }
 
 const ThresholdList: React.FC<ThresholdListProps> = ({
   data = [],
   onChange,
-  calculationUnit,
-  onUnitChange,
+  thresholdUnit,
+  onThresholdUnitChange,
   unitOptions = [],
   isEnumMetric = false,
-  enumOptions = []
+  enumOptions = [],
+  showUnitSelector = true,
+  allowedMethods,
+  unitAddonLabel,
+  allowStructureEdit = false
 }) => {
   const { t } = useTranslation();
 
   // 根据是否为枚举类型选择操作符列表
   const comparisonMethods = useMemo(() => {
+    if (allowedMethods?.length) {
+      return allowedMethods;
+    }
     return isEnumMetric ? ENUM_COMPARISON_METHOD : COMPARISON_METHOD;
-  }, [isEnumMetric]);
+  }, [allowedMethods, isEnumMetric]);
 
   const handleMethodChange = (value: string, index: number) => {
     const newData = cloneDeep(data);
@@ -61,14 +77,30 @@ const ThresholdList: React.FC<ThresholdListProps> = ({
     onChange?.(newData);
   };
 
-  const handleUnitChange = (value: string) => {
-    onUnitChange(value);
+  const handleThresholdUnitChange = (value: string) => {
+    onThresholdUnitChange(value);
+  };
+
+  const levelOrder = ['warning', 'error', 'critical'];
+  const unusedLevels = levelOrder.filter((level) => !data.some((item) => item.level === level));
+
+  const handleRemove = (index: number) => {
+    onChange?.(data.filter((_, itemIndex) => itemIndex !== index));
+  };
+
+  const handleAdd = () => {
+    const level = unusedLevels[0];
+    if (!level) return;
+    onChange?.([...data, { level, method: comparisonMethods[0]?.value ? String(comparisonMethods[0].value) : '>', value: null }]);
   };
 
   // 获取当前选中单位的显示文本
   const getUnitLabel = () => {
+    if (unitAddonLabel != null) {
+      return unitAddonLabel;
+    }
     const selectedUnit = unitOptions.find(
-      (option) => option.unit_id === calculationUnit
+      (option) => option.unit_id === thresholdUnit
     );
     return selectedUnit?.display_unit || selectedUnit?.unit_name || '';
   };
@@ -76,21 +108,36 @@ const ThresholdList: React.FC<ThresholdListProps> = ({
   return (
     <div className="w-full border border-[var(--color-border-2)] rounded-md p-4 bg-[var(--color-bg-1)] shadow-md">
       {/* 单位选择器在右上角 - 枚举类型不显示 */}
-      {!isEnumMetric && (
+      {showUnitSelector && !isEnumMetric && (
         <div className="flex justify-end mb-[10px]">
           <span className="mr-[10px] leading-[32px]">{t('common.unit')}:</span>
+          <Tooltip title={t('monitor.events.thresholdUnitHelp')}>
+            <QuestionCircleOutlined className="mr-[8px] text-[var(--color-text-3)]" />
+          </Tooltip>
           <Select
-            value={calculationUnit}
-            style={{ width: 180 }}
+            value={thresholdUnit}
+            style={{ width: 220 }}
             showSearch
-            filterOption={(input, option) =>
-              option.label.toLowerCase().includes(input.toLowerCase())
-            }
+            filterOption={(input, option) => {
+              const query = input.toLowerCase();
+              const matched = unitOptions.find(
+                (item) => item.unit_id === option?.value
+              );
+              const candidates = [
+                String(option?.label ?? ''),
+                matched?.display_unit || '',
+                matched?.unit_name || '',
+                matched?.unit_id || ''
+              ];
+              return candidates.some((text) =>
+                text.toLowerCase().includes(query)
+              );
+            }}
             options={unitOptions.map((option) => ({
-              label: option.display_unit || option.unit_name,
+              label: getMonitorUnitSelectLabel(option),
               value: option.unit_id
             }))}
-            onChange={handleUnitChange}
+            onChange={handleThresholdUnitChange}
           />
         </div>
       )}
@@ -107,7 +154,12 @@ const ThresholdList: React.FC<ThresholdListProps> = ({
           />
           <div className="pl-[10px]">
             <div className="flex items-center space-x-4 my-1 font-[800]">
-              {t(`monitor.events.${item.level}`)}
+              <span className="flex-1">{t(`monitor.events.${item.level}`)}</span>
+              {allowStructureEdit ? (
+                <Button type="link" className="px-0" onClick={() => handleRemove(index)}>
+                  {t('common.delete')}
+                </Button>
+              ) : null}
             </div>
             <div className="flex items-center">
               <span className="mr-[10px]">
@@ -144,9 +196,9 @@ const ThresholdList: React.FC<ThresholdListProps> = ({
               ) : (
                 <InputNumber
                   style={{ flex: 1 }}
-                  min={0}
                   value={item.value}
                   addonAfter={getUnitLabel()}
+                  placeholder={getThresholdValuePlaceholder(thresholdUnit)}
                   onChange={(val) => handleValueChange(val, index)}
                 />
               )}
@@ -154,6 +206,11 @@ const ThresholdList: React.FC<ThresholdListProps> = ({
           </div>
         </div>
       ))}
+      {allowStructureEdit && unusedLevels.length > 0 ? (
+        <Button className="mt-[10px]" onClick={handleAdd}>
+          {t('common.add')}
+        </Button>
+      ) : null}
     </div>
   );
 };

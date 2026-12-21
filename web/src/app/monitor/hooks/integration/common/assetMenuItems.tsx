@@ -18,6 +18,40 @@ export const useAssetMenuItems = (): MenuProps['items'] => {
         ),
         key: 'batchEdit',
       },
+      {
+        label: (
+          <PermissionWrapper
+            className="customMenuItem"
+            requiredPermissions={['Delete']}
+          >
+            {t('common.batchDelete')}
+          </PermissionWrapper>
+        ),
+        key: 'batchDelete',
+        danger: true,
+      },
+      {
+        label: (
+          <PermissionWrapper
+            className="customMenuItem"
+            requiredPermissions={['Edit']}
+          >
+            {t('monitor.integrations.batchUpdateCollectConfig')}
+          </PermissionWrapper>
+        ),
+        key: 'batchUpdateCollectConfig',
+      },
+      {
+        label: (
+          <PermissionWrapper
+            className="customMenuItem"
+            requiredPermissions={['Edit']}
+          >
+            {t('monitor.integrations.batchRedispatchCollectConfig')}
+          </PermissionWrapper>
+        ),
+        key: 'batchRedispatchCollectConfig',
+      },
     ],
     [t]
   );

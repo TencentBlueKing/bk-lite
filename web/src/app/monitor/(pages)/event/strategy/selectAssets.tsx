@@ -4,13 +4,15 @@ import React, {
   useState,
   forwardRef,
   useImperativeHandle,
-  useEffect,
   useMemo,
+  useRef,
+  useEffect,
 } from 'react';
 import { Button, Input, Tabs, Tree } from 'antd';
-import OperateModal from '@/app/monitor/components/operate-drawer';
+import OperateModal from '@/components/operate-drawer';
 import { useTranslation } from '@/utils/i18n';
 import useMonitorApi from '@/app/monitor/api';
+import useViewApi from '@/app/monitor/api/view';
 import { convertGroupTreeToTreeSelectData } from '@/utils';
 import CustomTable from '@/components/custom-table';
 import {
@@ -21,16 +23,27 @@ import {
   Pagination,
   TableDataItem,
   ObjectItem,
+  MetricItem,
 } from '@/app/monitor/types';
 import { CloseOutlined } from '@ant-design/icons';
 import { useLocalizedTime } from '@/hooks/useLocalizedTime';
+import { useUnitTransform } from '@/app/monitor/hooks/useUnitTransform';
 import selectInstanceStyle from './selectInstance.module.scss';
-import {
-  getBaseInstanceColumn,
-  showInstName,
-} from '@/app/monitor/utils/common';
-import { useUserInfoContext } from '@/context/userInfo';
+import { showInstName } from '@/app/monitor/utils/common';
+import { useOperableGroupTree } from '@/hooks/useOperableGroupTree';
 import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
+import {
+  DEFAULT_VIEW_FIXED_FIELD_KEYS,
+  resolveViewColumns,
+} from '@/app/monitor/(pages)/view/viewColumnPreference';
+import { buildInstanceViewColumns } from '@/app/monitor/(pages)/view/instanceViewColumns';
+import { runWithConcurrency } from '@/app/monitor/dashboards/shared/utils/concurrency';
+import { fillInstanceListDisplayMetrics } from '@/app/monitor/utils/fillListDisplayMetrics';
+
+/** 已选资产展示名回填：单次批量查询上限（与后端 _MAX_INSTANCE_ID_IN 对齐量级）。 */
+const HYDRATE_LABEL_BATCH_SIZE = 100;
+/** 批量回填的 HTTP 并发上限，避免打开弹窗时打满数据库连接。 */
+const HYDRATE_LABEL_CONCURRENCY = 2;
 
 const filterTreeData = (treeData: any, searchText: string) => {
   if (!searchText) return treeData;
@@ -54,9 +67,11 @@ const filterTreeData = (treeData: any, searchText: string) => {
     .filter((item: any) => item !== null);
 };
 
-const getLabelByKey = (key: string, treeData: any): string => {
+const getLabelByKey = (key: string | number, treeData: any): string => {
+  const target = String(key);
   for (const node of treeData) {
-    if (node.key === key) {
+    // 组织树 key 为 number，勾选回调/状态里可能是 string，须归一化
+    if (String(node.key) === target) {
       return node.title;
     }
     if (node.children?.length) {
@@ -70,9 +85,11 @@ const getLabelByKey = (key: string, treeData: any): string => {
 const SelectAssets = forwardRef<ModalRef, ModalConfig>(
   ({ onSuccess, monitorObject, objects }, ref) => {
     const { t } = useTranslation();
-    const { getInstanceList } = useMonitorApi();
+    const { getInstanceList, getMonitorMetrics } = useMonitorApi();
+    const { getViewColumnPreference, getInstanceDisplayMetrics } = useViewApi();
     const { convertToLocalizedTime } = useLocalizedTime();
-    const { groupTree } = useUserInfoContext();
+    const { getEnumValueUnit } = useUnitTransform();
+    const groupTree = useOperableGroupTree();
     const [groupVisible, setGroupVisible] = useState<boolean>(false);
     const [pagination, setPagination] = useState<Pagination>({
       current: 1,
@@ -84,7 +101,7 @@ const SelectAssets = forwardRef<ModalRef, ModalConfig>(
     const [title, setTitle] = useState<string>('');
     const [tableLoading, setTableLoading] = useState<boolean>(false);
     const [selectedRowKeys, setSelectedRowKeys] = useState<Array<string>>([]);
-    const [allTableData, setAllTableData] = useState<TableDataItem[]>([]);
+    const [tableData, setTableData] = useState<TableDataItem[]>([]);
     const [searchText, setSearchText] = useState<string>('');
     const [selectedTreeKeys, setSelectedTreeKeys] = useState<string[]>([]);
     const [treeSearchText, setTreeSearchText] = useState<string>('');
@@ -95,6 +112,36 @@ const SelectAssets = forwardRef<ModalRef, ModalConfig>(
     const [organizationSelectedKeys, setOrganizationSelectedKeys] = useState<
       string[]
     >([]);
+    const [metrics, setMetrics] = useState<MetricItem[]>([]);
+    const [columnPreference, setColumnPreference] = useState<string[] | null>(
+      null
+    );
+    const [fixedColumnPreference, setFixedColumnPreference] = useState<
+      string[] | null
+    >(null);
+    const [selectedLabelMap, setSelectedLabelMap] = useState<
+      Record<string, string>
+    >({});
+    const paginationRef = useRef(pagination);
+    const searchTextRef = useRef(searchText);
+    const fillAbortRef = useRef<AbortController | null>(null);
+    const fetchGenerationRef = useRef(0);
+    paginationRef.current = pagination;
+    searchTextRef.current = searchText;
+
+    useEffect(() => {
+      return () => {
+        fillAbortRef.current?.abort();
+      };
+    }, []);
+
+    const objectItem = useMemo(
+      () =>
+        (objects as ObjectItem[])?.find(
+          (item: ObjectItem) => item.id === Number(monitorObject as React.Key)
+        ) || ({} as ObjectItem),
+      [objects, monitorObject]
+    );
 
     const tabs: TabItem[] = [
       {
@@ -107,33 +154,40 @@ const SelectAssets = forwardRef<ModalRef, ModalConfig>(
       },
     ];
 
-    const columns = useMemo(() => {
-      const columnItems: ColumnItem[] = [
-        {
-          title: t('monitor.views.reportTime'),
-          dataIndex: 'time',
-          width: 160,
-          key: 'time',
-          render: (_, { time }) => (
-            <>
-              {time ? convertToLocalizedTime(new Date(time * 1000) + '') : '--'}
-            </>
-          ),
-        },
-      ];
-      const row =
-        (objects as ObjectItem[])?.find(
-          (item: ObjectItem) => item.id === Number(monitorObject as React.Key)
-        ) || ({} as ObjectItem);
-      return [
-        ...getBaseInstanceColumn({
-          objects: objects as ObjectItem[],
-          row,
+    const tableColumn = useMemo(
+      () =>
+        buildInstanceViewColumns({
+          objects: (objects as ObjectItem[]) || [],
+          targetObject: objectItem,
           t,
+          convertToLocalizedTime,
+          metrics,
+          getEnumValueUnit,
+          objectId: monitorObject as React.Key,
+          includeDimensionTooltip: false,
         }),
-        ...columnItems,
-      ];
-    }, [objects, monitorObject, t]);
+      [
+        objects,
+        objectItem,
+        t,
+        convertToLocalizedTime,
+        metrics,
+        getEnumValueUnit,
+        monitorObject,
+      ]
+    );
+
+    const columns = useMemo(
+      () =>
+        resolveViewColumns(
+          tableColumn,
+          columnPreference,
+          [],
+          fixedColumnPreference,
+          DEFAULT_VIEW_FIXED_FIELD_KEYS
+        ).columns as ColumnItem[],
+      [tableColumn, columnPreference, fixedColumnPreference]
+    );
 
     const treeData = useMemo(() => {
       return convertGroupTreeToTreeSelectData(groupTree);
@@ -143,50 +197,158 @@ const SelectAssets = forwardRef<ModalRef, ModalConfig>(
       return filterTreeData(treeData, treeSearchText);
     }, [treeData, treeSearchText]);
 
-    // 处理表格数据：前端搜索和分页
-    const { tableData, paginationInfo } = useMemo(() => {
-      let filteredData = allTableData;
-      if (searchText) {
-        filteredData = allTableData.filter((item) =>
-          item.instance_name?.toLowerCase().includes(searchText.toLowerCase())
-        );
-      }
-      const total = filteredData.length;
-      const startIndex = (pagination.current - 1) * pagination.pageSize;
-      const endIndex = startIndex + pagination.pageSize;
-      const paginatedData = filteredData.slice(startIndex, endIndex);
-      return {
-        tableData: paginatedData,
-        paginationInfo: {
-          ...pagination,
-          total: total,
-        },
-      };
-    }, [allTableData, searchText, pagination.current, pagination.pageSize]);
+    const mergeSelectedLabels = (rows: TableDataItem[]) => {
+      setSelectedLabelMap((prev) => {
+        const next = { ...prev };
+        rows.forEach((row) => {
+          if (row?.instance_id) {
+            next[String(row.instance_id)] = showInstName(objectItem, row);
+          }
+        });
+        return next;
+      });
+    };
 
-    // 更新分页信息
-    useEffect(() => {
-      if (paginationInfo.total !== pagination.total) {
-        setPagination(paginationInfo);
+    /** 编辑回填 / 跨页已选：按存储键精确拉取展示名，避免侧栏长期显示 raw instance_id。 */
+    const hydrateSelectedLabels = async (keys: string[]) => {
+      const uniqueKeys = [...new Set(keys.filter(Boolean))];
+      if (!uniqueKeys.length) return;
+
+      const batches = Array.from(
+        { length: Math.ceil(uniqueKeys.length / HYDRATE_LABEL_BATCH_SIZE) },
+        (_, index) =>
+          uniqueKeys.slice(
+            index * HYDRATE_LABEL_BATCH_SIZE,
+            (index + 1) * HYDRATE_LABEL_BATCH_SIZE
+          )
+      );
+
+      const batchResults = await runWithConcurrency(
+        batches,
+        HYDRATE_LABEL_CONCURRENCY,
+        async (batch) => {
+          try {
+            const data = await getInstanceList(monitorObject as React.Key, {
+              page: 1,
+              page_size: batch.length,
+              instance_id_in: batch,
+              add_metrics: false,
+            });
+            return (data?.results || []) as TableDataItem[];
+          } catch {
+            return [] as TableDataItem[];
+          }
+        }
+      );
+
+      mergeSelectedLabels(batchResults.flat());
+    };
+
+    const fetchColumns = async () => {
+      const objectId = monitorObject as React.Key;
+      const displayMetricNames = (objectItem?.display_fields || [])
+        .flatMap((column) => column.metrics || [])
+        .map((binding) => binding.metric)
+        .filter(Boolean);
+      const [metricRes, preference] = await Promise.all([
+        getMonitorMetrics({
+          monitor_object_id: String(objectId),
+          ...(displayMetricNames.length
+            ? { name_in: [...new Set(displayMetricNames)].join(',') }
+            : {}),
+        }).catch(() => ({ items: [] })),
+        getViewColumnPreference(objectId).catch(() => null),
+      ]);
+      setMetrics(metricRes?.items || []);
+      setColumnPreference(preference?.field_keys || null);
+      setFixedColumnPreference(
+        preference == null
+          ? null
+          : Array.isArray(preference.fixed_field_keys)
+            ? preference.fixed_field_keys
+            : null
+      );
+    };
+
+    const fetchData = async (
+      page = paginationRef.current.current,
+      pageSize = paginationRef.current.pageSize,
+      name = searchTextRef.current
+    ) => {
+      fillAbortRef.current?.abort();
+      const fillAbort = new AbortController();
+      fillAbortRef.current = fillAbort;
+      const generation = ++fetchGenerationRef.current;
+      try {
+        setTableLoading(true);
+        const data = await getInstanceList(monitorObject as React.Key, {
+          page,
+          page_size: pageSize,
+          name: name || '',
+          add_metrics: false,
+        });
+        const results = data?.results || [];
+        if (generation !== fetchGenerationRef.current) {
+          return;
+        }
+        setTableData(results);
+        mergeSelectedLabels(results);
+        setPagination((prev) => ({
+          ...prev,
+          current: page,
+          pageSize,
+          total: data?.count || 0,
+        }));
+        setTableLoading(false);
+        const filled = await fillInstanceListDisplayMetrics({
+          rows: results,
+          signal: fillAbort.signal,
+          isCurrent: () => generation === fetchGenerationRef.current,
+          fetchBatch: async (instanceIds, signal) => {
+            const payload = await getInstanceDisplayMetrics(
+              monitorObject as React.Key,
+              { instance_ids: instanceIds },
+              { signal }
+            );
+            return payload?.results || [];
+          },
+        });
+        if (generation === fetchGenerationRef.current && !fillAbort.signal.aborted) {
+          setTableData(filled);
+          mergeSelectedLabels(filled);
+        }
+      } finally {
+        if (generation === fetchGenerationRef.current) {
+          setTableLoading(false);
+        }
       }
-    }, [paginationInfo, pagination.total]);
+    };
 
     useImperativeHandle(ref, () => ({
       showModal: ({ title, form: { type, values, id } }) => {
-        // 开启弹窗的交互
         setPagination((prev: Pagination) => ({
           ...prev,
           current: 1,
         }));
-        setAllTableData([]);
+        paginationRef.current = {
+          ...paginationRef.current,
+          current: 1,
+        };
+        setTableData([]);
+        setSearchText('');
+        searchTextRef.current = '';
         setGroupVisible(true);
         setTitle(title);
         setRowId(id as number);
         setActiveTab((type as string) || 'instance');
         if (type === 'instance' || !type) {
-          fetchData();
-          setInstanceSelectedKeys((values as string[]) || []);
-          setSelectedRowKeys((values as string[]) || []);
+          const selected = (values as string[]) || [];
+          setInstanceSelectedKeys(selected);
+          setSelectedRowKeys(selected);
+          setSelectedLabelMap({});
+          void fetchColumns();
+          void fetchData(1, paginationRef.current.pageSize, '');
+          void hydrateSelectedLabels(selected);
         } else {
           setOrganizationSelectedKeys((values as string[]) || []);
           setSelectedTreeKeys((values as string[]) || []);
@@ -202,8 +364,13 @@ const SelectAssets = forwardRef<ModalRef, ModalConfig>(
           ...prev,
           current: 1,
         }));
-        if (!allTableData.length) {
-          fetchData();
+        paginationRef.current = {
+          ...paginationRef.current,
+          current: 1,
+        };
+        if (!tableData.length) {
+          void fetchColumns();
+          void fetchData(1, paginationRef.current.pageSize);
         }
         return;
       }
@@ -218,6 +385,9 @@ const SelectAssets = forwardRef<ModalRef, ModalConfig>(
       const newSelectedKeys = [...otherPagesSelectedKeys, ...selectedKeys];
       setSelectedRowKeys(newSelectedKeys);
       setInstanceSelectedKeys(newSelectedKeys);
+      mergeSelectedLabels(
+        tableData.filter((item) => selectedKeys.includes(item.instance_id))
+      );
     };
 
     const rowSelection = {
@@ -238,21 +408,6 @@ const SelectAssets = forwardRef<ModalRef, ModalConfig>(
       );
     };
 
-    const fetchData = async () => {
-      try {
-        setTableLoading(true);
-        const data = await getInstanceList(monitorObject as React.Key, {
-          page: 1,
-          page_size: -1,
-          name: '',
-        });
-        const results = data?.results || [];
-        setAllTableData(results);
-      } finally {
-        setTableLoading(false);
-      }
-    };
-
     const handleCancel = () => {
       setGroupVisible(false);
       setSelectedRowKeys([]);
@@ -260,11 +415,31 @@ const SelectAssets = forwardRef<ModalRef, ModalConfig>(
       setInstanceSelectedKeys([]);
       setOrganizationSelectedKeys([]);
       setSearchText('');
+      searchTextRef.current = '';
       setTreeSearchText('');
+      setTableData([]);
+      setSelectedLabelMap({});
     };
 
-    const handleTableChange = (pagination: any) => {
-      setPagination(pagination);
+    const handleTableChange = (nextPagination: Pagination) => {
+      paginationRef.current = {
+        ...paginationRef.current,
+        ...nextPagination,
+      };
+      void fetchData(
+        nextPagination.current,
+        nextPagination.pageSize,
+        searchTextRef.current
+      );
+    };
+
+    const handleSearch = () => {
+      paginationRef.current = {
+        ...paginationRef.current,
+        current: 1,
+      };
+      setPagination((prev) => ({ ...prev, current: 1 }));
+      void fetchData(1, paginationRef.current.pageSize, searchTextRef.current);
     };
 
     const handleClearSelection = () => {
@@ -299,16 +474,8 @@ const SelectAssets = forwardRef<ModalRef, ModalConfig>(
       setOrganizationSelectedKeys(selectedKeys);
     };
 
-    const clearText = () => {
-      setSearchText('');
-    };
-
-    const getInstanceName = (row: TableDataItem) => {
-      const objectItem =
-        (objects as ObjectItem[])?.find(
-          (item: ObjectItem) => item.id === Number(monitorObject as React.Key)
-        ) || ({} as ObjectItem);
-      return showInstName(objectItem, row);
+    const getInstanceName = (key: string) => {
+      return selectedLabelMap[key] || key;
     };
 
     return (
@@ -316,7 +483,7 @@ const SelectAssets = forwardRef<ModalRef, ModalConfig>(
         <OperateModal
           title={title}
           visible={groupVisible}
-          width={800}
+          width="90vw"
           onClose={handleCancel}
           footer={
             <div>
@@ -343,24 +510,26 @@ const SelectAssets = forwardRef<ModalRef, ModalConfig>(
                       allowClear
                       placeholder={t('common.searchPlaceHolder')}
                       value={searchText}
-                      onClear={clearText}
+                      onClear={() => {
+                        setSearchText('');
+                        searchTextRef.current = '';
+                        handleSearch();
+                      }}
                       onChange={(e) => {
                         setSearchText(e.target.value);
-                        setPagination((prev) => ({
-                          ...prev,
-                          current: 1,
-                        }));
+                        searchTextRef.current = e.target.value;
                       }}
+                      onPressEnter={handleSearch}
                     ></Input>
                   </div>
                   <CustomTable
                     rowSelection={rowSelection}
                     dataSource={tableData}
                     columns={columns}
-                    pagination={paginationInfo}
+                    pagination={pagination}
                     loading={tableLoading}
                     rowKey="instance_id"
-                    scroll={{ x: 520, y: 'calc(100vh - 370px)' }}
+                    scroll={{ x: 'max-content', y: 'calc(100vh - 351px)' }}
                     onChange={handleTableChange}
                   />
                 </div>
@@ -403,26 +572,21 @@ const SelectAssets = forwardRef<ModalRef, ModalConfig>(
                 </div>
                 <ul className={selectInstanceStyle.list}>
                   {isInstance
-                    ? selectedRowKeys.map((key) => {
-                      const item = allTableData.find(
-                        (data) => data.instance_id === key
-                      );
-                      return (
-                        <li
-                          className={selectInstanceStyle.listItem}
-                          key={key}
-                        >
-                          <EllipsisWithTooltip
-                            text={getInstanceName(item as TableDataItem)}
-                            className="w-[170px] overflow-hidden text-ellipsis whitespace-nowrap"
-                          ></EllipsisWithTooltip>
-                          <CloseOutlined
-                            className={`text-[12px] ${selectInstanceStyle.operate}`}
-                            onClick={() => handleRemoveItem(key)}
-                          />
-                        </li>
-                      );
-                    })
+                    ? selectedRowKeys.map((key) => (
+                      <li
+                        className={selectInstanceStyle.listItem}
+                        key={key}
+                      >
+                        <EllipsisWithTooltip
+                          text={getInstanceName(key)}
+                          className="w-[170px] overflow-hidden text-ellipsis whitespace-nowrap"
+                        ></EllipsisWithTooltip>
+                        <CloseOutlined
+                          className={`text-[12px] ${selectInstanceStyle.operate}`}
+                          onClick={() => handleRemoveItem(key)}
+                        />
+                      </li>
+                    ))
                     : selectedTreeKeys.map((key) => (
                       <li className={selectInstanceStyle.listItem} key={key}>
                         <EllipsisWithTooltip

@@ -46,7 +46,9 @@ export interface MetricInfo {
   data_type?: string;
   unit?: string;
   description?: string;
+  display_description?: string;
   dimensions?: string[];
+  is_ifmib?: boolean;
 }
 
 export interface FilterItem {
@@ -91,14 +93,18 @@ export interface ObjectInstItem {
 export interface MetricListItem {
   id: string;
   name: string;
+  monitor_plugin?: React.Key;
   child: MetricItem[];
   display_name?: string;
   isOpen?: boolean;
   is_pre: boolean;
+  /** 当前分组内的指标是否全部由公共 IF-MIB 表提供。 */
+  is_ifmib_group?: boolean;
 }
 
 export interface DimensionItem {
   name: string;
+  description?: string;
   [key: string]: unknown;
 }
 
@@ -131,8 +137,14 @@ export interface PluginItem {
   collect_mode: string;
   configured?: boolean;
   config_source?: 'configured' | 'reported_only' | 'configured_reported';
+  pack_version?: string;
+  applied_pack_version?: string;
+  latest_pack_version?: string;
   time: string;
   config_ids?: string[];
+  need_update?: boolean;
+  hand_edited?: boolean;
+  can_update?: boolean;
 }
 
 export interface TemplateAccessGuideMetricItem {
@@ -166,6 +178,28 @@ export interface TemplateAccessGuideDoc {
   line_protocol_example: string;
   line_protocol_example_without_timestamp: string;
   line_protocol_example_with_timestamp_ms: string;
+}
+
+export interface PluginGuideDoc {
+  has_guide: boolean;
+  content: string;
+  locale: string;
+  source: string | null;
+  name?: string;
+}
+
+export type CollectorPackStatusCode =
+  | 'ready'
+  | 'missing'
+  | 'unknown'
+  | 'not_applicable'
+  | '';
+
+export interface CollectorPackStatus {
+  applicable: boolean;
+  status: CollectorPackStatusCode;
+  collector: string;
+  imported_package_version?: string;
 }
 
 export interface FlowAccessGuideDoc {
@@ -225,6 +259,7 @@ export interface SnmpCollectTemplateDoc {
   type: string;
   config_type: string;
   file_type: string;
+  retry_config_ids?: Array<string | number>;
 }
 
 export interface ConfigItem {
@@ -247,10 +282,12 @@ export interface ShowModalParams {
   objName: string;
   plugins?: PluginItem[];
   showTemplateList?: boolean;
+  allowUnbind?: boolean;
 }
 
 export interface TemplateDrawerRef {
   showModal: (params: ShowModalParams) => void;
+  syncPlugins: (instanceId: number | string, plugins: PluginItem[]) => void;
 }
 
 export interface K8sCommandData {
@@ -259,6 +296,33 @@ export interface K8sCommandData {
   instance_id?: string;
   cloud_region_id?: number;
   interval?: number;
+  image_registry_prefix?: string;
+  tolerations?: { key: string; effect: 'NoSchedule' | 'NoExecute'; value?: string }[] | null;
+}
+
+export type K3sSignalStatus = 'success' | 'pending' | 'error';
+
+export interface K3sVerificationSignal {
+  status: K3sSignalStatus;
+  metric: string;
+}
+
+export interface K3sVerificationResult {
+  status: 'success' | 'partial' | 'pending' | 'error';
+  signals: {
+    cluster: K3sVerificationSignal;
+    container: K3sVerificationSignal;
+    node: K3sVerificationSignal;
+  };
+}
+
+export interface K3sCommandData {
+  install_command: string;
+  uninstall_command: string;
+  expires_in: number;
+  monitor_object_id: number;
+  instance_id: string;
+  cloud_region_id: number;
 }
 
 export interface AccessConfigProps {

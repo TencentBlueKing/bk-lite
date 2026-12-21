@@ -1,18 +1,70 @@
 .customTable {
   position: relative;
   width: 100%;
+  min-width: 0;
+  max-width: 100%;
 
   .setting {
     position: absolute;
     top: 20px;
     z-index: 99;
     right: 10px;
+    transform: translateY(-50%);
     cursor: pointer;
   }
 }
 
+.customTable :global(.ant-table-wrapper),
+.customTable :global(.ant-spin-nested-loading),
+.customTable :global(.ant-spin-container),
+.customTable :global(.ant-table) {
+  width: 100%;
+  min-width: 0;
+}
+
+.customTable :global(.ant-table table) {
+  width: 100%;
+}
+
+/* scroll.y 会让 tbody overflow:auto，即使列宽并未超出也会多出一条横向滚动条 */
+.noHorizontalScroll :global(.ant-table-body),
+.noHorizontalScroll :global(.ant-table-content) {
+  overflow-x: hidden !important;
+}
+
 .customTable :global(.ant-btn-link) {
   padding: 0 !important;
+}
+
+/* 列宽是固定布局，不换行的链接放不下会画进隔壁列。固定列交界的阴影画在格子外，不能裁。 */
+.customTable :global(.ant-table-tbody > tr > td:not(.ant-table-cell-fix-left-first):not(.ant-table-cell-fix-left-last):not(.ant-table-cell-fix-right-first):not(.ant-table-cell-fix-right-last)) {
+  overflow: hidden;
+}
+
+.pager {
+  :global(.ant-pagination) {
+    align-items: center;
+  }
+
+  :global(.ant-pagination-item),
+  :global(.ant-pagination-prev),
+  :global(.ant-pagination-next),
+  :global(.ant-pagination-jump-prev),
+  :global(.ant-pagination-jump-next) {
+    box-sizing: border-box;
+    height: var(--table-pager-height);
+    min-width: var(--table-pager-height);
+    line-height: calc(var(--table-pager-height) - 2px);
+  }
+
+  :global(.ant-pagination-options .ant-select-selector) {
+    box-sizing: border-box;
+    height: var(--table-pager-height) !important;
+  }
+
+  :global(.ant-pagination-options .ant-select-selection-item) {
+    line-height: calc(var(--table-pager-height) - 2px) !important;
+  }
 }
 
 .settingFields {
@@ -27,6 +79,17 @@
     background: var(--color-fill-1);
     overflow-y: auto;
 
+    .fieldList {
+      margin-top: 16px;
+    }
+
+    .pinHint {
+      margin-top: 4px;
+      color: var(--color-text-3);
+      font-size: 12px;
+      line-height: 1.4;
+    }
+
     .fieldItem {
       background: var(--color-bg-1);
       border-bottom: 1px solid var(--color-border);
@@ -34,24 +97,70 @@
       display: flex;
       align-items: center;
       position: relative;
+      min-height: 34px;
+      padding: 8px;
+      transform-origin: center;
+      will-change: transform;
+      gap: 4px;
 
       .dragTrigger {
-        visibility: hidden;
-        cursor: move;
+        margin-right: 4px;
+        color: var(--color-text-3);
+        cursor: grab;
         font-size: 14px;
+        opacity: 0.35;
+        outline: none;
+        touch-action: none;
+        transition: color 160ms ease, opacity 160ms ease;
+
+        &:focus-visible {
+          color: var(--color-primary);
+          opacity: 1;
+        }
+      }
+
+      .fieldActions {
+        margin-left: auto;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        flex-shrink: 0;
+      }
+
+      .pinItem {
+        border: none;
+        background: transparent;
+        padding: 0;
+        cursor: pointer;
+        color: var(--color-text-3);
+        opacity: 0.45;
+        line-height: 1;
+        visibility: hidden;
+
+        &:hover,
+        &:focus-visible {
+          color: var(--color-primary);
+          opacity: 1;
+          outline: none;
+        }
+      }
+
+      .pinItemActive {
+        visibility: visible;
+        color: var(--color-primary);
+        opacity: 1;
       }
 
       .clearItem {
         visibility: hidden;
-        position: absolute;
         cursor: pointer;
-        top: 10px;
-        right: 6px;
       }
 
       .dragLabel {
         @include hide-text;
-        width: 108px;
+        flex: 1;
+        min-width: 0;
+        max-width: 108px;
       }
 
       &:last-child {
@@ -60,19 +169,86 @@
 
       &:hover {
         .dragTrigger,
-        .clearItem {
+        .clearItem,
+        .pinItem {
           visibility: visible;
           color: var(--color-primary);
+          opacity: 1;
         }
+      }
+    }
+
+    .pinnedItem {
+      background: color-mix(in srgb, var(--color-primary) 6%, var(--color-bg-1));
+    }
+
+    .draggingItem {
+      z-index: 1;
+      opacity: 0.28;
+
+      .dragTrigger {
+        cursor: grabbing;
       }
     }
   }
 
   .leftSide {
+    border-right: 1px solid var(--color-border);
+
     .fieldLabel {
       @include hide-text;
       width: 130px;
     }
+  }
+}
+
+.dragOverlay {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  position: relative;
+  width: 100%;
+  min-height: 34px;
+  padding: 8px;
+  background: var(--color-bg-1);
+  border: 1px solid var(--color-primary);
+  border-radius: 4px;
+  box-shadow: 0 6px 16px color-mix(in srgb, var(--color-text-1) 16%, transparent);
+  cursor: grabbing;
+  font-size: 12px;
+  opacity: 0.98;
+  transform: scale(1.015);
+
+  .dragTrigger {
+    margin-right: 4px;
+    color: var(--color-primary);
+    cursor: grabbing;
+    font-size: 14px;
+    opacity: 1;
+  }
+
+  .dragLabel {
+    overflow: hidden;
+    flex: 1;
+    min-width: 0;
+    max-width: 108px;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+
+  .fieldActions {
+    margin-left: auto;
+    display: inline-flex;
+    align-items: center;
+    color: var(--color-primary);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .settingFields .rightSide .fieldItem,
+  .settingFields .rightSide .fieldItem *,
+  .dragOverlay {
+    transition: none !important;
   }
 }
 
@@ -99,10 +275,12 @@
   transform: translateY(-50%);
   width: 1px;
   height: 1.4em;
-  background: var(--color-border);
-  transition: background 0.2s;
+  background: var(--table-header-split);
+  opacity: 0.6;
+  transition: background 0.2s, opacity 0.2s;
 }
 
 .customTable :global(.react-resizable-handle):hover::after {
+  opacity: 1;
   background: var(--color-primary);
 }

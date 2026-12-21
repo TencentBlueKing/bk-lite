@@ -9,10 +9,8 @@ import type {
   FilterValue,
 } from '@/app/ops-analysis/types/dashBoard';
 import type { DatasourceItem, ParamItem } from '@/app/ops-analysis/types/dataSource';
-import {
-  formatTimeRange,
-  processDataSourceParams,
-} from '@/app/ops-analysis/utils/widgetDataTransform';
+import { resolveWidgetRequest } from '@/app/ops-analysis/utils/widgetDataTransform';
+import { requiredParamsMessage } from '@/app/ops-analysis/utils/requiredParams';
 import {
   DisplayColumnRow,
   buildDisplayColumnsFromSchema,
@@ -20,8 +18,6 @@ import {
   mergeDetectedFieldsWithSchema,
   createDefaultDisplayColumn as createDefaultColumn,
 } from '../utils/columnProbing';
-import { createOperationColumnKey } from '@/app/ops-analysis/utils/dashboardActions';
-
 export type FilterFieldRow = TableFilterFieldConfig & { id: string };
 
 interface UseTableConfigProps {
@@ -86,19 +82,6 @@ export function useTableConfig({
   const createDefaultDisplayColumn = useCallback(
     (): DisplayColumnRow => createDefaultColumn(displayColumns.length),
     [displayColumns.length],
-  );
-
-  const createDefaultOperationColumn = useCallback(
-    (): DisplayColumnRow => ({
-      id: `column_actions_${Date.now()}_${Math.random().toString(16).slice(2, 8)}`,
-      key: createOperationColumnKey(displayColumns),
-      title: t('dashboard.operationColumnTitle'),
-      visible: true,
-      order: displayColumns.length,
-      columnType: 'actions',
-      isDefault: false,
-    }),
-    [displayColumns, t],
   );
 
   const handleAddFilterField = useCallback(
@@ -180,7 +163,11 @@ export function useTableConfig({
   );
 
   const handleDisplayColumnChange = useCallback(
-    (id: string, fieldName: keyof TableColumnConfigItem, value: string | boolean) => {
+    (
+      id: string,
+      fieldName: keyof TableColumnConfigItem,
+      value: TableColumnConfigItem[keyof TableColumnConfigItem],
+    ) => {
       setDisplayColumns((prev) =>
         prev.map((col) => {
           if (col.id !== id) return col;
@@ -189,20 +176,64 @@ export function useTableConfig({
             const currentTitle = (col.title || '').trim();
             const currentKey = (col.key || '').trim();
             const shouldSyncTitle = !currentTitle || currentTitle === currentKey;
-
-            return {
+            const keyChanged = nextKey.trim() !== currentKey;
+            const next: DisplayColumnRow = {
               ...col,
               key: nextKey,
               title: shouldSyncTitle
                 ? getDisplayColumnTitle(nextKey)
                 : col.title,
             };
+
+            if (keyChanged) {
+              delete next.cellType;
+              delete next.valueMappings;
+              delete next.cellThresholdColors;
+            }
+
+            return next;
+          }
+          if (value === undefined) {
+            const next = { ...col };
+            delete next[fieldName];
+            return next;
           }
           return { ...col, [fieldName]: value };
         }),
       );
     },
     [getDisplayColumnTitle],
+  );
+
+  const handleDisplayColumnStyleChange = useCallback(
+    (
+      id: string,
+      style: Pick<
+        TableColumnConfigItem,
+        'cellType' | 'valueMappings' | 'cellThresholdColors'
+      >,
+    ) => {
+      setDisplayColumns((prev) =>
+        prev.map((col) => {
+          if (col.id !== id) return col;
+          const next: DisplayColumnRow = { ...col };
+          delete next.cellType;
+          delete next.valueMappings;
+          delete next.cellThresholdColors;
+          if (style.cellType) {
+            next.cellType = style.cellType;
+          }
+          if (style.valueMappings?.length) {
+            next.valueMappings = style.valueMappings;
+          }
+          if (style.cellThresholdColors?.length) {
+            next.cellThresholdColors = style.cellThresholdColors;
+          }
+          return next;
+        }),
+      );
+    },
+    [],
   );
 
   const handleDisplayColumnKeyBlur = useCallback((id: string) => {
@@ -232,31 +263,22 @@ export function useTableConfig({
     (
       targetDataSource: DatasourceItem,
       formParams: Record<string, any>,
-    ): Record<string, any> => {
-      const payload: Record<string, any> = {};
-      const sourceParams = targetDataSource.params || [];
-      const processedParams = processFormParamsForSubmit(formParams, sourceParams);
-      const userParams = processedParams.reduce<Record<string, any>>((acc, param) => {
-        acc[param.name] = param.value;
-        return acc;
-      }, {});
-
-      Object.assign(
-        payload,
-        processDataSourceParams({
-          sourceParams: processedParams,
-          userParams,
-          unifiedFilterValues,
-          filterBindings,
-          filterDefinitions,
-          timeRangeFormatter: formatTimeRange,
-        }),
-      );
-
-      if (isTableLikeChartType) {
-        payload.page = 1;
-        payload.page_size = 20;
+      chartTypeOverride?: string,
+      bindings = filterBindings,
+    ): Record<string, unknown> | null => {
+      const { params: payload, missing } = resolveWidgetRequest({
+        config: { dataSourceParams: processFormParamsForSubmit(formParams, targetDataSource.params || []) },
+        dataSource: targetDataSource,
+        unifiedFilterValues,
+        filterBindings: bindings,
+        filterDefinitions,
+        chartType: chartTypeOverride || chartType,
+        t,
+      });
+      if (missing.length) {
+        message.warning(requiredParamsMessage(missing, t, filterDefinitions, bindings));
       }
+      if (!payload) return null;
 
       if (
         builtinNamespaceId !== undefined &&
@@ -269,12 +291,13 @@ export function useTableConfig({
       return payload;
     },
     [
-      isTableLikeChartType,
+      chartType,
       processFormParamsForSubmit,
       unifiedFilterValues,
       filterBindings,
       filterDefinitions,
       builtinNamespaceId,
+      t,
     ],
   );
 
@@ -282,15 +305,19 @@ export function useTableConfig({
     async (
       targetDataSource: DatasourceItem,
       formParams: Record<string, any>,
-    ): Promise<DisplayColumnRow[]> => {
+      chartTypeOverride?: string,
+      bindings?: FilterBindings,
+    ): Promise<DisplayColumnRow[] | null> => {
       try {
-        const payload = buildProbeParams(targetDataSource, formParams);
-        const sourceData = await getSourceDataByApiId(targetDataSource.id, payload);
+        const payload = buildProbeParams(targetDataSource, formParams, chartTypeOverride, bindings);
+        if (!payload) return null;
+        const { data: sourceData } = await getSourceDataByApiId(targetDataSource.id, payload);
         const firstRecord = extractFirstRecordFromSourceData(sourceData);
-        if (!firstRecord) return [];
+        if (!firstRecord || Object.keys(firstRecord).length === 0) {
+          return [];
+        }
 
         const detectedKeys = Object.keys(firstRecord);
-        if (detectedKeys.length === 0) return [];
 
         return mergeDetectedFieldsWithSchema(
           detectedKeys,
@@ -313,20 +340,31 @@ export function useTableConfig({
       const probedColumns = await probeDefaultDisplayColumns(
         selectedDataSource,
         currentParams,
+        chartType,
       );
+      if (!probedColumns) return;
 
       if (probedColumns.length > 0) {
         setDetectedDisplayColumns(probedColumns);
+        // 关键:把探测结果写入 displayColumns(实际渲染数组)
+        // 同时保留用户自定义列(isDefault !== true 的列),与 tooltip 文案一致
+        setDisplayColumns((prev) => {
+          const customCols = prev.filter((c) => !c.isDefault);
+          const customKeys = new Set(customCols.map((c) => c.key).filter(Boolean));
+          const newDefaults = probedColumns.filter((c) => !customKeys.has(c.key));
+          return [...customCols, ...newDefaults];
+        });
         setParamsChangedAfterProbe(false);
         message.success(t('dashboard.reProbeSuccess'));
         return;
       }
 
-      message.warning(t('dashboard.reProbeNoFields') || '未探测到可用字段');
+      message.warning(t('dashboard.reProbeNoFields'));
     } finally {
       setIsProbingColumns(false);
     }
   }, [
+    chartType,
     selectedDataSource,
     isTableLikeChartType,
     form,
@@ -351,8 +389,9 @@ export function useTableConfig({
         const probedColumns = await probeDefaultDisplayColumns(
           selectedDataSource,
           currentParams,
+          newChartType,
         );
-        setDetectedDisplayColumns(probedColumns);
+        setDetectedDisplayColumns(probedColumns ?? []);
       }
     },
     [selectedDataSource, form, probeDefaultDisplayColumns, availableFields],
@@ -381,13 +420,13 @@ export function useTableConfig({
     setDisplayColumnsError,
     createDefaultFilterField,
     createDefaultDisplayColumn,
-    createDefaultOperationColumn,
     handleAddFilterField,
     handleDeleteFilterField,
     handleFilterFieldChange,
     handleAddDisplayColumn,
     handleDeleteDisplayColumn,
     handleDisplayColumnChange,
+    handleDisplayColumnStyleChange,
     handleDisplayColumnKeyBlur,
     handleDisplayColumnDragEnd,
     handleReProbeColumns,

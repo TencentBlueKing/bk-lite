@@ -9,7 +9,7 @@ export interface ColumnItem {
   title: string;
   dataIndex: string;
   key: string;
-  render?: (_: unknown, record: any) => React.ReactElement;
+  render?: (_: unknown, record: any) => React.ReactNode;
   [key: string]: unknown;
 }
 
@@ -25,6 +25,7 @@ export interface ListItem {
   name?: string;
   id?: string | number;
   value?: string | number;
+  color?: string;
 }
 
 export interface groupProps {
@@ -41,6 +42,7 @@ export interface Group {
   parentId?: string;
   subGroupCount?: number;
   subGroups?: Group[];
+  is_builtin?: boolean;
 }
 
 export interface UserInfoContextType {
@@ -48,6 +50,7 @@ export interface UserInfoContextType {
   roles: string[];
   groups: Group[];
   groupTree: Group[];
+  moduleGroupTree?: Group[];
   selectedGroup: Group | null;
   flatGroups: Group[];
   isSuperUser: boolean;
@@ -57,6 +60,11 @@ export interface UserInfoContextType {
   displayName: string;
   setSelectedGroup: (group: Group) => void;
   refreshUserInfo: () => Promise<void>;
+  includeChildren: boolean;
+  setIncludeChildren: (checked: boolean) => void;
+  /** 用户切换前是 stable，避免 login_info 回填组织时把页面再挂载一次。 */
+  scopeKey: string;
+  beginOrgSwitch: (nextScopeKey: string, deferKey?: boolean) => void;
 }
 
 export interface ClientData {
@@ -88,6 +96,7 @@ export interface MenuItem {
   display_name?: string;
   url: string;
   icon: string;
+  iconNode?: React.ReactNode;
   title: string;
   operation: string[];
   tour?: TourItem;
@@ -125,6 +134,12 @@ export interface EntityListProps<T> {
   onSearch?: (value: string) => void;
   onCardClick?: (item: T) => void;
   changeFilter?: (value: string[]) => void;
+  /** 自定义卡片渲染；传入后覆盖默认卡片壳（OpsPilot Look B 等） */
+  renderCard?: (item: T) => React.ReactNode;
+  /** 隐藏顶部工具条（由页面页头自行承载搜索/新建时使用） */
+  hideToolbar?: boolean;
+  /** 加载态自定义内容（如骨架屏）；未传则沿用居中 Spin */
+  loadingContent?: React.ReactNode;
 }
 
 export interface TimeSelectorRef {

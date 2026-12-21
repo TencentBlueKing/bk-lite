@@ -67,17 +67,33 @@ export interface StrategyFields {
   notice_type?: string;
   notice_type_id?: number;
   notice_users?: string[];
+  handlers?: Array<string | number>;
   id?: number;
   group_by?: string[];
   query?: string;
   alert_type?: string;
   enable?: boolean;
+  no_data?: {
+    enabled?: boolean;
+    level?: string;
+  };
+  trigger_count?: number;
+  recover_after?: number | null;
+  recover_enabled?: boolean;
+  min_hits?: number;
   alert_condition?: {
     group_by?: string[];
     query?: string;
+    no_data?: {
+      enabled?: boolean;
+      level?: string;
+    };
     rule?: {
       mode: string;
       conditions: FilterItem[];
+      trigger_count?: number;
+      recover_after?: number | null;
+      min_hits?: number;
     };
   };
   show_fields?: string[];
@@ -100,7 +116,10 @@ export interface SelectCardsProps {
 export interface ConditionFilterProps {
   data: FilterItem[];
   fields: string[];
+  term: string | null;
+  onTermChange: (val: string) => void;
   onChange?: (data: FilterItem[]) => void;
+  section?: 'definition' | 'levels';
 }
 
 export interface FiltersConfig {
@@ -119,4 +138,5 @@ export interface LogAlertParams {
   page_size?: number;
   start_event_time?: string;
   end_event_time?: string;
+  my_alert?: number | string;
 }

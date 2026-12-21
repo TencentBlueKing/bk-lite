@@ -1,17 +1,22 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
 import {
   Button,
   Modal,
+  Tabs,
   message,
 } from 'antd';
 import { PlusOutlined, ReloadOutlined } from '@ant-design/icons';
 
-import PageLayout from '@/components/page-layout';
-import TopSection from '@/components/top-section';
 import { useTranslation } from '@/utils/i18n';
 import PermissionWrapper from '@/components/permission';
+import TopSection from '@/components/top-section';
+import SystemManagerWorkbenchShell, {
+  SystemManagerWorkbenchPanel,
+} from '@/app/system-manager/components/system-manager-workbench-shell';
+import AccountAssociationPanel from '@/app/system-manager/components/user/user-sync/AccountAssociationPanel';
 import UserSyncSourceList, {
   type UserSyncSourceCardItem,
   type UserSyncStatusTone,
@@ -21,11 +26,13 @@ import UserSyncBasicModal from '@/app/system-manager/components/user/user-sync/U
 import UserSyncConfigModal from '@/app/system-manager/components/user/user-sync/UserSyncConfigModal';
 import UserSyncStrategyModal from '@/app/system-manager/components/user/user-sync/UserSyncStrategyModal';
 import UserSyncRecordsDrawer from '@/app/system-manager/components/user/user-sync/UserSyncRecordsDrawer';
+import UserSyncRunProgressDrawer from '@/app/system-manager/components/user/user-sync/UserSyncRunProgressDrawer';
 import { useIntegrationCenterApi } from '@/app/system-manager/api/integration-center';
 import type { ProviderManifest } from '@/app/system-manager/types/integration-center';
 import { useUserSyncApi } from '@/app/system-manager/api/user-sync';
 import type {
   AvailableInstance,
+  UserSyncRun,
   UserSyncSource,
   UserSyncSourceBasicFormValues,
   UserSyncSourceConfigFormValues,
@@ -62,6 +69,13 @@ const STATUS_TONE_MAP: Record<keyof typeof RUN_STATUS_TEXT_STYLE, UserSyncStatus
 
 const UserSyncPage: React.FC = () => {
   const { t } = useTranslation();
+  const searchParams = useSearchParams();
+  const requestedTab = searchParams.get('tab') === 'account_association' ? 'account_association' : 'user_org';
+  const [activeTab, setActiveTab] = useState(requestedTab);
+  useEffect(() => {
+    setActiveTab(requestedTab);
+  }, [requestedTab]);
+  const filterInstanceId = Number(searchParams.get('instanceId')) || null;
   const { convertToLocalizedTime } = useLocalizedTime();
   const {
     getSyncSources,
@@ -71,6 +85,7 @@ const UserSyncPage: React.FC = () => {
     getAvailableInstances,
     syncNow,
     getPagedRecords,
+    getRunById,
     previewSyncSource,
   } = useUserSyncApi();
   const { getProviders } = useIntegrationCenterApi();
@@ -106,6 +121,11 @@ const UserSyncPage: React.FC = () => {
   });
   const [recordsSearch, setRecordsSearch] = useState('');
 
+  // 同步进度 Drawer 状态(用户从 records 表格点击行进入)
+  const [progressOpen, setProgressOpen] = useState(false);
+  const [progressRun, setProgressRun] = useState<UserSyncRun | null>(null);
+  const [progressLoading, setProgressLoading] = useState(false);
+
   const fetchSources = async () => {
     setLoading(true);
     try {
@@ -138,9 +158,11 @@ const UserSyncPage: React.FC = () => {
   }, []);
 
   const entityListItems = useMemo<UserSyncEntityItem[]>(() => {
-    return sources.map((source) => {
+    const items = sources.map((source) => {
       const providerKey =
-        availableInstances.find((item) => item.id === source.integration_instance)?.provider_key || '';
+        source.integration_provider_key
+        || availableInstances.find((item) => item.id === source.integration_instance)?.provider_key
+        || '';
       const latestStatus = source.latest_run?.status;
       const latestSyncTimeText = source.latest_run?.started_at
         ? convertToLocalizedTime(source.latest_run.started_at, 'YYYY-MM-DD HH:mm')
@@ -149,6 +171,9 @@ const UserSyncPage: React.FC = () => {
         ? t(`system.user.userSyncPage.runStatus.${latestStatus}`)
         : t('system.user.userSyncPage.noRun');
       const syncCycleText = getScheduleSummary(source.schedule_config, source.enabled, t);
+      const dependencyStatusText = source.dependency_status?.available
+        ? ''
+        : t(`system.user.userSyncPage.dependencyReason.${source.dependency_status?.reason}`);
 
       return {
         id: source.id,
@@ -163,18 +188,23 @@ const UserSyncPage: React.FC = () => {
         latestSyncTimeText,
         latestStatusText,
         latestStatusTone: latestStatus ? STATUS_TONE_MAP[latestStatus] : 'default',
-        syncDisabled: !source.enabled,
+        syncDisabled: !source.enabled || !source.dependency_status?.available,
+        deleteDisabled: latestStatus === 'running',
+        deleteDisabledReason:
+          latestStatus === 'running' ? t('system.user.userSyncPage.deleteDisabledWhileRunning') : undefined,
+        dependencyStatusText,
       };
     });
+    return items;
   }, [availableInstances, convertToLocalizedTime, sources, t]);
 
   const showPreviewSuccess = (result: { estimated_user_count: number; estimated_group_count?: number }) => {
     const countMessage = result.estimated_group_count !== undefined
       ? t('system.user.userSyncPage.previewSuccessWithGroups')
-        .replace('{{userCount}}', String(result.estimated_user_count))
-        .replace('{{groupCount}}', String(result.estimated_group_count))
+        .replace('{userCount}', String(result.estimated_user_count))
+        .replace('{groupCount}', String(result.estimated_group_count))
       : t('system.user.userSyncPage.previewSuccess')
-        .replace('{{userCount}}', String(result.estimated_user_count));
+        .replace('{userCount}', String(result.estimated_user_count));
     message.success(countMessage);
   };
 
@@ -289,6 +319,7 @@ const UserSyncPage: React.FC = () => {
       configSource,
       values.business_config,
       toFieldMappingPayload(mappingRows),
+      values.platform_config,
     );
 
     setConfigLoading(true);
@@ -319,6 +350,7 @@ const UserSyncPage: React.FC = () => {
           values.business_config,
           toFieldMappingPayload(mappingRows),
           writeOnlyKeys,
+          values.platform_config,
         )
       );
       showPreviewSuccess(result);
@@ -361,16 +393,16 @@ const UserSyncPage: React.FC = () => {
   const handleDelete = (source: UserSyncSource) => {
     Modal.confirm({
       title: t('system.user.userSyncPage.deleteConfirm'),
-      content: t('system.user.userSyncPage.deleteConfirmContent').replace('{{sourceName}}', source.name),
+      content: t('system.user.userSyncPage.deleteConfirmContent').replace('{sourceName}', source.name),
       okType: 'danger',
       onOk: async () => {
         try {
           await deleteSyncSource(source.id);
-          message.success(t('common.deleteSuccess'));
+          message.success(t('common.delSuccess'));
           fetchSources();
         } catch (error) {
           if (!isSilentRequestError(error)) {
-            message.error(error instanceof Error ? error.message : t('common.deleteFailed'));
+            message.error(error instanceof Error ? error.message : t('common.delFailed'));
           }
         }
       },
@@ -433,48 +465,104 @@ const UserSyncPage: React.FC = () => {
     fetchRecords(1, recordsPagination.pageSize, nextSearch);
   }, [fetchRecords, recordsPagination.pageSize]);
 
+  // 从 records 表格进入同步进度 Drawer:用 getRunById 拉取最新详情
+  const openRunProgress = useCallback(async (record: RecordRow) => {
+    setProgressRun(record as unknown as UserSyncRun);
+    setProgressOpen(true);
+    setProgressLoading(true);
+    try {
+      const fresh = await getRunById(record.id);
+      setProgressRun(fresh);
+    } catch (err) {
+      if (!isSilentRequestError(err)) {
+        message.error(t('system.user.userSyncPage.progressDrawer.fetchError', '加载同步进度失败'));
+      }
+    } finally {
+      setProgressLoading(false);
+    }
+  }, [getRunById, t]);
+
+  const refreshRunProgress = useCallback(async () => {
+    if (!progressRun) return;
+    setProgressLoading(true);
+    try {
+      const fresh = await getRunById(progressRun.id);
+      setProgressRun(fresh);
+    } catch (err) {
+      if (!isSilentRequestError(err)) {
+        message.error(t('system.user.userSyncPage.progressDrawer.fetchError', '加载同步进度失败'));
+      }
+    } finally {
+      setProgressLoading(false);
+    }
+  }, [getRunById, progressRun, t]);
+
   const operateSection = useMemo(() => (
-    <div className="ml-2 flex flex-wrap items-center gap-2">
+    <>
       <Button onClick={openRecords} disabled={sources.length === 0}>
         {t('system.user.userSyncPage.records')}
       </Button>
-      <PermissionWrapper requiredPermissions={['Add']}>
-        <Button type="primary" icon={<PlusOutlined />} onClick={openAdd}>
-          {t('system.user.userSyncPage.addSource')}
-        </Button>
-      </PermissionWrapper>
       <Button
-        type="text"
         icon={<ReloadOutlined />}
         onClick={handleRefresh}
         loading={refreshing}
-        aria-label={t('common.refresh')}
-      />
-    </div>
+      >
+        {t('common.refresh')}
+      </Button>
+      <PermissionWrapper requiredPermissions={['Add']}>
+        <Button type="primary" icon={<PlusOutlined />} onClick={openAdd}>
+          {t('common.new')}
+        </Button>
+      </PermissionWrapper>
+    </>
   ), [handleRefresh, openAdd, openRecords, refreshing, sources.length, t]);
 
   return (
     <>
-      <PageLayout
-        height="calc(100vh - 240px)"
-        topSection={
+      <SystemManagerWorkbenchShell
+        header={(
           <TopSection
             title={t('system.integrationCenter.capability.userSync')}
             content={t('system.user.userSyncPage.pageDesc')}
           />
-        }
-        rightSection={
-          <UserSyncSourceList
-            data={entityListItems}
-            loading={loading}
-            operateSection={operateSection}
-            onEdit={(item) => openBasic(item.raw)}
-            onConfig={(item) => openConfig(item.raw)}
-            onStrategy={(item) => openStrategy(item.raw)}
-            onDelete={(item) => handleDelete(item.raw)}
-            onSyncNow={(item) => handleSyncNow(item.raw)}
-          />
-        }
+        )}
+        right={(
+          <SystemManagerWorkbenchPanel bodyClassName="flex min-h-0 flex-col p-4">
+            <Tabs
+              activeKey={activeTab}
+              onChange={setActiveTab}
+              items={[
+                {
+                  key: 'user_org',
+                  label: t('system.user.userSyncPage.userOrgTab', '用户与组织同步'),
+                  children: (
+                    <UserSyncSourceList
+                      data={entityListItems}
+                      loading={loading}
+                      operateSection={operateSection}
+                      onEdit={(item) => openBasic(item.raw)}
+                      onConfig={(item) => openConfig(item.raw)}
+                      onStrategy={(item) => openStrategy(item.raw)}
+                      onDelete={(item) => handleDelete(item.raw)}
+                      onSyncNow={(item) => handleSyncNow(item.raw)}
+                    />
+                  ),
+                },
+                {
+                  key: 'account_association',
+                  label: t('system.user.accountAssociation.tab', 'IM 账号关联'),
+                  children: (
+                    <AccountAssociationPanel
+                      filterInstanceId={filterInstanceId}
+                      filterProvider={searchParams.get('provider') || ''}
+                      openCreate={searchParams.get('create') === '1'}
+                    />
+                  ),
+                },
+              ]}
+            />
+          </SystemManagerWorkbenchPanel>
+        )}
       />
 
       <UserSyncOperateModal
@@ -532,7 +620,17 @@ const UserSyncPage: React.FC = () => {
         onPageChange={handleRecordsPageChange}
         onRefresh={() => fetchRecords(recordsPagination.current, recordsPagination.pageSize, recordsSearch)}
         onSearch={handleRecordsSearch}
+        onViewProgress={openRunProgress}
         onClose={() => setRecordsOpen(false)}
+      />
+
+      <UserSyncRunProgressDrawer
+        open={progressOpen}
+        run={progressRun}
+        loading={progressLoading}
+        t={t}
+        onRefresh={refreshRunProgress}
+        onClose={() => setProgressOpen(false)}
       />
     </>
   );

@@ -1,0 +1,138 @@
+VMWare:
+  desc: 通过Telegraf采集器利用Stargazer能力定期收集VMware中vCenter、ESXi、虚拟机、数据存储的关键指标。
+  name: VMWare
+monitor_object:
+  vCenter: vCenter
+  ESXI: ESXi 主机
+  DataStorage: 数据存储
+  VM: 虚拟机
+monitor_object_type:
+  VMWare: VMware
+monitor_object_metric_group:
+  vCenter:
+    Quantity: 数量
+  ESXI:
+    CPU: CPU
+    Memory: 内存
+    Disk: 磁盘
+    Network: 网络
+    System: 系统
+  DataStorage:
+    DataStorage: 数据存储
+  VM:
+    CPU: CPU
+    Memory: 内存
+    Disk: 磁盘
+    Network: 网络
+    Power: 电源
+    Snapshot: 快照
+monitor_object_metric:
+  vCenter:
+    vmware_esxi_count:
+      name: ESXi 主机数量
+      desc: VMware 环境中的 ESXi 主机数量。
+    vmware_datastore_count:
+      name: 数据存储数量
+      desc: VMware 环境中的数据存储数量。
+    vmware_vm_count:
+      name: 虚拟机数量
+      desc: VMware 环境中的虚拟机数量。
+  ESXI:
+    cpu_usage_average_gauge:
+      name: CPU 使用率
+      desc: ESXi 主机在采集周期内的平均 CPU 使用率（约 0–100%）。
+    mem_usage_average_gauge:
+      name: 内存使用率
+      desc: ESXi 主机在采集周期内的平均内存使用率（约 0–100%）。
+    mem_consumed_average_gauge:
+      name: 已用内存
+      desc: ESXi 主机实际消耗的活动内存。
+    disk_read_average_gauge:
+      name: 磁盘读取吞吐量
+      desc: 每秒从磁盘读取的数据量。
+    disk_write_average_gauge:
+      name: 磁盘写入吞吐量
+      desc: 每秒写入磁盘的数据量。
+    disk_numberRead_summation_gauge_rate:
+      name: 磁盘读取操作速率
+      desc: 每秒完成的磁盘读取操作数量。
+    disk_numberWrite_summation_gauge_rate:
+      name: 磁盘写入操作速率
+      desc: 每秒完成的磁盘写入操作数量。
+    net_bytesRx_average_gauge:
+      name: 网络接收吞吐量
+      desc: 每秒接收的网络数据量。
+    net_bytesTx_average_gauge:
+      name: 网络发送吞吐量
+      desc: 每秒发送的网络数据量。
+    boot_time_gauge:
+      name: 启动时间
+      desc: ESXi 主机启动时间（Unix 秒）。仅在重启后变化。
+    uptime_seconds_gauge:
+      name: 运行时长
+      desc: ESXi 主机自启动以来的秒数。不换算成天。
+  DataStorage:
+    disk_used_average_gauge:
+      name: 磁盘使用率
+      desc: 数据存储已使用的磁盘空间百分比。
+    disk_free_average_gauge:
+      name: 可用磁盘空间
+      desc: 数据存储中尚未使用的磁盘空间。
+    store_accessible_gauge:
+      name: 数据存储可访问性
+      desc: 数据存储是否可访问。
+    datastore_io_read_latency_gauge:
+      name: 读延迟
+      desc: 数据存储整体读延迟，单位毫秒。
+    datastore_io_write_latency_gauge:
+      name: 写延迟
+      desc: 数据存储整体写延迟，单位毫秒。
+  VM:
+    cpu_usage_average_gauge:
+      name: CPU 使用率
+      desc: 虚拟机在采集周期内相对其配置 CPU 的平均使用率（约 0–100%）。
+    mem_usage_average_gauge:
+      name: 内存使用率
+      desc: 虚拟机在采集周期内的平均内存使用率（约 0–100%）。
+    mem_consumed_average_gauge:
+      name: 已用内存
+      desc: 虚拟机实际消耗的活动内存。
+    disk_io_usage_gauge:
+      name: 磁盘聚合 I/O 吞吐
+      desc: 虚拟机磁盘的聚合 I/O 吞吐（来自 disk.usage.average），不是使用率或百分比。单位为 KB/s。
+    disk_read_average_gauge:
+      name: 磁盘读取吞吐量
+      desc: 虚拟机的平均磁盘读取吞吐量。
+    disk_used_average_gauge:
+      name: 磁盘使用率
+      desc: 虚拟机已使用的磁盘空间百分比。
+    disk_numberRead_summation_gauge_rate:
+      name: 磁盘读取操作速率
+      desc: 每秒完成的磁盘读取操作数量。
+    disk_numberWrite_summation_gauge_rate:
+      name: 磁盘写入操作速率
+      desc: 每秒完成的磁盘写入操作数量。
+    disk_write_average_gauge:
+      name: 磁盘写入吞吐量
+      desc: 虚拟机的平均磁盘写入吞吐量。
+    net_bytesRx_average_gauge:
+      name: 网络接收吞吐量
+      desc: 虚拟机每秒接收的网络数据量。
+    net_bytesTx_average_gauge:
+      name: 网络发送吞吐量
+      desc: 虚拟机每秒发送的网络数据量。
+    power_state_gauge:
+      name: 电源状态
+      desc: 虚拟机当前的电源状态。
+    tools_status_gauge:
+      name: Tools 状态
+      desc: 虚拟机 VMware Tools 状态码。0 正常，1 过时，2 未安装，3 未运行。
+    snapshot_storage_bytes_gauge:
+      name: 快照占用空间
+      desc: 快照增量盘、数据文件和内存文件去重后的字节数。无快照时为 0。
+    oldest_snapshot_age_seconds_gauge:
+      name: 最老快照年龄
+      desc: 现在减去最老快照创建时间的秒数。无有效创建时间时为 0。
+    snapshot_count_gauge:
+      name: 快照数量
+      desc: 虚拟机快照树中的快照张数。无快照时为 0。

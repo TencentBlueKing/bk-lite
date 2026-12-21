@@ -1,6 +1,8 @@
 package local
 
 import (
+	"os"
+	"os/exec"
 	"runtime"
 	"strings"
 	"testing"
@@ -8,6 +10,34 @@ import (
 
 	"nats-executor/utils"
 )
+
+func TestExecuteRefusesDeletingCurrentExecutable(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	command := "rm -rf -- " + exe
+	if !commandTargetsCurrentExecutable(command) {
+		t.Fatal("expected the current executable delete to be recognized")
+	}
+	if commandTargetsCurrentExecutable("echo " + exe) {
+		t.Fatal("echo is not a delete")
+	}
+	if commandTargetsCurrentExecutable("rm -rf -- /tmp/not-the-executor") {
+		t.Fatal("unrelated path must stay allowed")
+	}
+	response := Execute(ExecuteRequest{
+		Command:        command,
+		ExecuteTimeout: 5,
+		Shell:          "sh",
+	}, "self-delete")
+	if response.Success {
+		t.Fatalf("expected refusal, got output %q", response.Output)
+	}
+	if response.Code != utils.ErrorCodeInvalidRequest {
+		t.Fatalf("code = %s", response.Code)
+	}
+}
 
 func TestExecute(t *testing.T) {
 	req := ExecuteRequest{
@@ -55,6 +85,44 @@ func TestExecuteBash(t *testing.T) {
 		t.Errorf("Bash execute failed: %s", response.Error)
 	}
 	t.Logf("Output: %s", response.Output)
+}
+
+func TestExecutePython3(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Skipping python3 test on Windows")
+	}
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 is not installed")
+	}
+
+	response := Execute(ExecuteRequest{
+		Command:        "print('python3 script ready')",
+		ExecuteTimeout: 5,
+		Shell:          "python3",
+	}, "test-python3")
+
+	if !response.Success {
+		t.Fatalf("Python3 execute failed: %+v", response)
+	}
+	if !strings.Contains(response.Output, "python3 script ready") {
+		t.Fatalf("unexpected Python3 output: %q", response.Output)
+	}
+}
+
+func TestExecuteAcceptsPythonShellNames(t *testing.T) {
+	for _, shell := range []string{"python", "python3"} {
+		t.Run(shell, func(t *testing.T) {
+			response := Execute(ExecuteRequest{
+				Command:        "print('python script ready')",
+				ExecuteTimeout: 5,
+				Shell:          shell,
+			}, "test-"+shell)
+
+			if response.Code == utils.ErrorCodeInvalidRequest || strings.Contains(response.Error, "unsupported shell") {
+				t.Fatalf("%s must pass shell validation: %+v", shell, response)
+			}
+		})
+	}
 }
 
 // 测试 Windows bat/cmd

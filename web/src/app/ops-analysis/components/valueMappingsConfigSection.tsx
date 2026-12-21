@@ -1,10 +1,11 @@
 import React from 'react';
 import { Button, ColorPicker, Input, InputNumber, Select } from 'antd';
 import { MinusCircleOutlined, PlusCircleOutlined } from '@ant-design/icons';
-import type {
-  ValueMapping,
-  ValueMappingType,
-  SpecialMatch,
+import {
+  normalizeValueMappingResult,
+  type SpecialMatch,
+  type ValueMapping,
+  type ValueMappingType,
 } from '@/app/ops-analysis/utils/valueMapping';
 
 interface ValueMappingsConfigSectionProps {
@@ -14,19 +15,23 @@ interface ValueMappingsConfigSectionProps {
   readonly?: boolean;
 }
 
-const TYPE_OPTIONS: { value: ValueMappingType; label: string }[] = [
-  { value: 'value', label: '精确值' },
-  { value: 'range', label: '数值区间' },
-  { value: 'regex', label: '正则' },
-  { value: 'special', label: '特殊值' },
+const typeOptions = (
+  t: ValueMappingsConfigSectionProps['t'],
+): { value: ValueMappingType; label: string }[] => [
+  { value: 'value', label: t('dashboard.valueMappingTypeValue', '精确值') },
+  { value: 'range', label: t('dashboard.valueMappingTypeRange', '数值区间') },
+  { value: 'regex', label: t('dashboard.valueMappingTypeRegex', '正则') },
+  { value: 'special', label: t('dashboard.valueMappingTypeSpecial', '特殊值') },
 ];
 
-const SPECIAL_OPTIONS: { value: SpecialMatch; label: string }[] = [
-  { value: 'null', label: '空(null)' },
-  { value: 'empty', label: '空字符串' },
-  { value: 'nan', label: '非数值(NaN)' },
-  { value: 'true', label: '真(true)' },
-  { value: 'false', label: '假(false)' },
+const specialOptions = (
+  t: ValueMappingsConfigSectionProps['t'],
+): { value: SpecialMatch; label: string }[] => [
+  { value: 'null', label: t('dashboard.valueMappingSpecialNull', '空(null)') },
+  { value: 'empty', label: t('dashboard.valueMappingSpecialEmpty', '空字符串') },
+  { value: 'nan', label: t('dashboard.valueMappingSpecialNan', '非数值(NaN)') },
+  { value: 'true', label: t('dashboard.valueMappingSpecialTrue', '真(true)') },
+  { value: 'false', label: t('dashboard.valueMappingSpecialFalse', '假(false)') },
 ];
 
 /**
@@ -37,6 +42,8 @@ export const ValueMappingsConfigSection: React.FC<
   ValueMappingsConfigSectionProps
 > = ({ t, value, onChange, readonly = false }) => {
   const mappings = value || [];
+  const typeOptionList = typeOptions(t);
+  const specialOptionList = specialOptions(t);
 
   const emit = (next: ValueMapping[]) => {
     if (!readonly) onChange?.(next);
@@ -51,14 +58,25 @@ export const ValueMappingsConfigSection: React.FC<
     patch: Partial<ValueMapping['result']>,
   ) => {
     emit(
-      mappings.map((m, i) =>
-        i === index ? { ...m, result: { ...m.result, ...patch } } : m,
-      ),
+      mappings.map((m, i) => {
+        if (i !== index) return m;
+        return {
+          ...m,
+          result: normalizeValueMappingResult({ ...m.result, ...patch }),
+        };
+      }),
     );
   };
 
   const addRule = () => {
-    emit([...mappings, { type: 'value', value: '', result: { text: '' } }]);
+    emit([
+      ...mappings,
+      {
+        type: 'value',
+        value: '',
+        result: {},
+      },
+    ]);
   };
 
   const removeAt = (index: number) => {
@@ -66,9 +84,9 @@ export const ValueMappingsConfigSection: React.FC<
   };
 
   return (
-    <div className="rounded-md border border-(--color-border-1) bg-(--color-fill-1) px-3 py-2">
+    <div className="rounded-xl bg-(--color-fill-2) p-3">
         {mappings.length === 0 ? (
-          <div className="py-1 text-sm text-gray-400">
+          <div className="py-1 text-xs text-(--color-text-3)">
             {t('topology.nodeConfig.valueMappingsEmpty')}
           </div>
         ) : null}
@@ -87,7 +105,7 @@ export const ValueMappingsConfigSection: React.FC<
                   match: type === 'special' ? 'null' : undefined,
                 })
               }
-              options={TYPE_OPTIONS}
+              options={typeOptionList}
               size="small"
               style={{ width: 100 }}
               disabled={readonly}
@@ -137,16 +155,16 @@ export const ValueMappingsConfigSection: React.FC<
               <Select<SpecialMatch>
                 value={m.match}
                 onChange={(match) => updateAt(index, { match })}
-                options={SPECIAL_OPTIONS}
+                options={specialOptionList}
                 size="small"
                 style={{ width: 110 }}
                 disabled={readonly}
               />
             )}
 
-            <span className="text-sm text-gray-500">→</span>
+            <span className="text-sm text-[var(--color-text-3)]">→</span>
             <Input
-              value={m.result?.text}
+              value={m.result?.text ?? ''}
               onChange={(e) => updateResult(index, { text: e.target.value })}
               placeholder={t('topology.nodeConfig.valueMappingsResultText')}
               size="small"
@@ -154,8 +172,13 @@ export const ValueMappingsConfigSection: React.FC<
               disabled={readonly}
             />
             <ColorPicker
-              value={m.result?.color || '#366ce4'}
-              onChange={(c) => updateResult(index, { color: c.toHexString() })}
+              value={m.result?.color ?? null}
+              allowClear
+              onChange={(c) =>
+                updateResult(index, {
+                  color: c.cleared ? undefined : c.toHexString(),
+                })
+              }
               size="small"
               showText
               disabled={readonly}

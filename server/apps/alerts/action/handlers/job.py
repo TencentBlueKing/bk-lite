@@ -1,35 +1,67 @@
-import logging
 from django.conf import settings
-from apps.rpc.job_mgmt import JobMgmt
-from apps.alerts.action.handlers.base import ActionHandler
-from apps.alerts.action.payload import build_match_payload, resolve_field
-from apps.alerts.action.resolver import resolve_params
-from apps.alerts.action.target_resolver import resolve_node_target
-from apps.alerts.action.exceptions import ConfigError
 
-logger = logging.getLogger(__name__)
+from apps.alerts.action.exceptions import ConfigError
+from apps.alerts.action.handlers.base import ActionHandler
+from apps.alerts.action.payload import build_match_payload, resolve_field, resolve_trigger_event_param
+from apps.alerts.action.resolver import resolve_params
+from apps.alerts.action.target_resolver import resolve_effective_team, resolve_node_target
+from apps.alerts.nats.job_result import job_result_subject
+from apps.core.logger import alert_logger as logger
+from apps.job_mgmt.constants import CallbackType
+from apps.rpc.job_mgmt import JobMgmt
 
 
 class JobActionHandler(ActionHandler):
     action_type = "job"
 
-    def execute(self, rule, alert, execution):
+    def execute(self, rule, alert, execution, param_overrides=None):
         cfg = rule.action_config or {}
         try:
-            script = JobMgmt().get_script(cfg.get("script_id"))
+            effective_team = resolve_effective_team(alert.team, rule.team)
+            script = JobMgmt().get_script(cfg.get("script_id"), team=effective_team)
             if not script:
                 return self._config_error(execution, "作业不存在")
 
             payload = build_match_payload(alert)
+            payload["trigger_event"] = resolve_trigger_event_param(execution, alert)
             binding = cfg.get("target_binding", {})
-            # 目标主机字段默认从告警 labels 里取：前端只写裸字段名(默认 ip_addr)，
-            # 这里补上 labels. 前缀；若已写成带点的完整路径(如 enrichment.x)则按原样解析。
-            host_field = (binding.get("host_field") or "ip_addr").strip()
-            lookup_key = host_field if "." in host_field else f"labels.{host_field}"
-            host_value = resolve_field(payload, lookup_key)
-            target = resolve_node_target(host_value, rule.team)
+            # mode: from_alert(默认，保留旧行为) | fixed（用规则内写死的 ip，不读 alert）
+            mode = (binding.get("mode") or "from_alert").strip().lower()
+            resolved_source_ip: str = ""
+            if mode == "fixed":
+                fixed_ip = (binding.get("ip") or "").strip()
+                if not fixed_ip:
+                    # ConfigError 会被下方 except ConfigError 捕获并写 status=config_error
+                    raise ConfigError("target_binding.mode='fixed' 时必须填写 ip")
+                target = resolve_node_target(fixed_ip, effective_team)
+                resolved_source_ip = fixed_ip
+            else:
+                # mode 缺失或显式 from_alert：维持旧行为。
+                # 目标主机字段默认从告警 labels 里取：前端只写裸字段名(默认 ip_addr)，
+                # 这里补上 labels. 前缀；若已写成带点的完整路径(如 enrichment.x)则按原样解析。
+                host_field = (binding.get("host_field") or "ip_addr").strip()
+                lookup_key = host_field if "." in host_field else f"labels.{host_field}"
+                host_value = resolve_field(payload, lookup_key)
+                target = resolve_node_target(host_value, effective_team)
+                resolved_source_ip = str(host_value) if host_value else ""
 
-            params = resolve_params(payload, cfg.get("param_bindings", []), script.get("params", []))
+            # 记录本次执行实际命中的主机 IP，便于前端"动作记录"展示与排错。
+            # 注意：成功后会再覆盖（extras），失败/异常时只有 result 字段被改写为 message。
+            execution.result = {
+                "target_ip": str(target.get("ip") or resolved_source_ip or ""),
+                "mode": mode,
+            }
+
+            params = resolve_params(
+                payload,
+                cfg.get("param_bindings", []),
+                script.get("params"),
+                overrides=param_overrides,
+            )
+            execution.result = {
+                **(execution.result or {}),
+                "params": params,
+            }
 
             data = {
                 "name": f"告警动作-{rule.name}-{alert.alert_id}",
@@ -39,13 +71,18 @@ class JobActionHandler(ActionHandler):
                 "script_content": script["content"],
                 "params": params,
                 "timeout": cfg.get("timeout") or script.get("timeout", 600),
-                "team": list(rule.team or []),
-                "callback_url": self._callback_url(),
+                "team": effective_team,
+                "callback_type": CallbackType.NATS,
+                "callback_subject": job_result_subject(),
             }
             resp = JobMgmt().job_script_execute(data) or {}
             if not resp.get("result"):
                 execution.status = "failed"
-                execution.result = {"message": resp.get("message", "作业触发失败")}
+                # 失败时也要保留 target_ip / mode，便于前端"动作记录"展示当时试图触发哪个主机。
+                execution.result = {
+                    **execution.result,
+                    "message": resp.get("message", "作业触发失败"),
+                }
                 execution.save()
                 return
             task_id = resp["data"]["task_id"]
@@ -58,7 +95,11 @@ class JobActionHandler(ActionHandler):
         except Exception as e:
             logger.exception("[ActionEngine] job handler 异常")
             execution.status = "failed"
-            execution.result = {"message": str(e)}
+            existing = execution.result if isinstance(execution.result, dict) else {}
+            execution.result = {
+                **existing,
+                "message": str(e),
+            }
             execution.save()
 
     def _config_error(self, execution, msg):
@@ -66,10 +107,7 @@ class JobActionHandler(ActionHandler):
         execution.result = {"message": msg}
         execution.save()
 
-    def _callback_url(self):
-        base = getattr(settings, "SELF_BASE_URL", "").rstrip("/")
-        return f"{base}/api/v1/alerts/api/action_callback/" if base else "/api/v1/alerts/api/action_callback/"
-
     def _job_url(self, task_id):
-        base = getattr(settings, "WEB_BASE_URL", "").rstrip("/")
-        return f"{base}/job/execution/{task_id}" if base else f"/job/execution/{task_id}"
+        """前端"查看作业"链接：task_id 走 query 参数（前端路由 /job/execution/job-record）。"""
+        base = (getattr(settings, "WEB_BASE_URL", "") or "").rstrip("/")
+        return f"{base}/job/execution/job-record?id={task_id}" if base else f"/job/execution/job-record?id={task_id}"

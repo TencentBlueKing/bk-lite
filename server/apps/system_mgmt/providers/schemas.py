@@ -2,7 +2,6 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, model_validator
 
-
 MaskStrategy = Literal["full", "last4"]
 FieldType = Literal["string", "password", "number", "boolean", "select", "textarea"]
 InputMode = Literal["department_select", "manual_input"]
@@ -48,6 +47,10 @@ class BusinessTemplateManifest(BaseModel):
     identity_fields: list[str] = Field(default_factory=list, description="可作为外部稳定身份的字段列表")
     default_external_match_field: str = Field(default="", description="默认外部匹配字段")
     default_external_receive_field: str = Field(default="", description="默认外部接收字段")
+    external_field_labels: dict[str, str] = Field(
+        default_factory=dict,
+        description="外部字段展示名，由 pack 语言文件 templates.<form>.external_fields 覆盖",
+    )
 
     @model_validator(mode="after")
     def validate_unique_field_keys(self):
@@ -55,9 +58,7 @@ class BusinessTemplateManifest(BaseModel):
         for group in self.groups:
             for field in group.fields:
                 if field.key in seen:
-                    raise ValueError(
-                        f"Duplicate field key '{field.key}' found across groups in business template '{self.title}'"
-                    )
+                    raise ValueError(f"Duplicate field key '{field.key}' found across groups in business template '{self.title}'")
                 seen.add(field.key)
         return self
 
@@ -70,12 +71,22 @@ class CapabilityManifest(BaseModel):
     adapter_path: str = Field(description="adapter 类导入路径")
     connection_template: list[TemplateFieldManifest] = Field(default_factory=list, description="实例级 capability 接口配置模板")
     business_template: str = Field(default="", description="业务配置模板键，引用 ProviderManifest.business_templates 中的条目")
+    delivery: Literal["template", "body"] | None = Field(default=None, description="通知渠道投递方式")
+    parameter_mode: Literal["ordered", "named"] | None = Field(default=None, description="模板参数排列")
 
 
 class ProviderManifest(BaseModel):
     key: str = Field(description="provider 唯一键")
     name: str = Field(description="provider 展示名称")
     description: str = Field(default="", description="provider 描述")
+    base_connection_adapter_key: str = Field(
+        default="",
+        description="基础连接校验 adapter 注册键",
+    )
+    base_connection_adapter_path: str = Field(
+        default="",
+        description="基础连接校验 adapter 类导入路径",
+    )
     instance_templates: dict[str, BusinessTemplateManifest] = Field(
         default_factory=dict,
         description="实例连接模板字典，key 为模板名称（如 base_connection）",
@@ -85,6 +96,11 @@ class ProviderManifest(BaseModel):
         description="业务配置模板字典，key 为模板名称，capability.business_template 引用此处的 key",
     )
     capabilities: list[CapabilityManifest] = Field(default_factory=list, description="provider 支持的 capabilities")
+    pack_i18n: dict[str, Any] = Field(
+        default_factory=dict,
+        exclude=True,
+        description="包内语言文件解析结果，不对外暴露",
+    )
 
     @property
     def instance_template(self) -> list[TemplateFieldManifest]:
@@ -109,9 +125,7 @@ class ProviderManifest(BaseModel):
             all_field_keys.add(field.key)
             invalid_capabilities = set(field.reset_capabilities) - valid_capabilities
             if invalid_capabilities:
-                raise ValueError(
-                    f"Field '{field.key}' in provider '{self.key}' references unknown capabilities: {sorted(invalid_capabilities)}"
-                )
+                raise ValueError(f"Field '{field.key}' in provider '{self.key}' references unknown capabilities: {sorted(invalid_capabilities)}")
 
         for capability in self.capabilities:
             if capability.business_template and capability.business_template not in self.business_templates:
@@ -170,6 +184,8 @@ class ProviderManifest(BaseModel):
                     "description": capability.description,
                     "connection_template": [field.model_dump() for field in capability.connection_template],
                     "business_template": capability.business_template,
+                    "delivery": capability.delivery,
+                    "parameter_mode": capability.parameter_mode,
                 }
                 for capability in self.capabilities
             ],

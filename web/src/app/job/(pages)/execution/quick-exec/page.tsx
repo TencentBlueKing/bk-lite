@@ -19,10 +19,28 @@ import { useTranslation } from '@/utils/i18n';
 import useApiClient from '@/utils/request';
 import useJobApi from '@/app/job/api';
 import { Script, Playbook, ScriptParam } from '@/app/job/types';
-import HostSelectionModal, { HostItem, TargetSourceType } from '@/app/job/components/host-selection-modal';
+import HostSelectionModal, { HostItem, TargetSourceType } from '@/app/job/components/jobHostSelectionModalRuntime';
+import { executionStageFormClassName } from '@/app/job/components/execution-stage-form';
 import { AddTargetHostButton, TargetSourceSelector } from '@/app/job/components/target-selection-controls';
-import ScriptEditor from '@/app/job/components/script-editor';
+import ScriptEditor from '@/components/script-editor';
+import { buildJobBuiltinScriptVariables } from '@/app/job/constants/builtin-script-vars';
+import Permission from '@/components/permission';
+import { createDefaultExecutionName } from '@/app/job/utils/execution-name';
+import {
+  parseCommandLineArgs,
+  replayManualParamsText,
+  replayTemplateParamFields,
+  type ExecutionParams,
+} from '@/app/job/utils/execution-record';
+import {
+  QUICK_EXEC_RETURN_KEY,
+  isNamedDraft,
+  recordDetailHref,
+  submitEntry,
+  takeStoredDraft,
+} from '@/app/job/utils/record-return';
 import Password from '@/components/password';
+import ParamTipText from '@/app/job/components/param-tip-text';
 
 type ContentSource = 'template' | 'manual';
 type TemplateType = 'scriptLibrary' | 'playbook';
@@ -47,6 +65,7 @@ const extractExecutionId = (response: any): number | undefined => {
 };
 
 interface QuickExecReplayDraft {
+  contentSource?: ContentSource;
   jobName?: string;
   timeout?: string;
   targetSource?: TargetSourceType;
@@ -54,9 +73,15 @@ interface QuickExecReplayDraft {
   templateType?: TemplateType;
   scriptId?: number;
   playbookId?: number;
-  params?: Record<string, unknown> | Array<{ name?: string; value?: unknown }>;
+  playbookVersion?: string;
+  playbookAsOf?: string;
+  params?: ExecutionParams;
   scriptType?: ScriptLang;
   scriptContent?: string;
+}
+
+function isQuickExecDraft(value: unknown): value is QuickExecReplayDraft {
+  return isNamedDraft(value);
 }
 
 const QuickExecPage = () => {
@@ -66,6 +91,7 @@ const QuickExecPage = () => {
   const { isLoading: isApiReady } = useApiClient();
   const { getScriptList, getScriptDetail, getPlaybookList, getPlaybookDetail, quickExecute, playbookExecute, getEnabledDangerousRules } = useJobApi();
   const [form] = Form.useForm();
+  const [defaultJobName] = useState(() => createDefaultExecutionName(t('job.quickExec')));
 
   const defaultScriptContent: Record<ScriptLang, string> = {
     shell: t('job.scriptTemplateShell'),
@@ -90,6 +116,8 @@ const QuickExecPage = () => {
   const [editedTemplateParams, setEditedTemplateParams] = useState<Record<string, boolean>>({});
   const [initialized, setInitialized] = useState(false);
   const [scriptLang, setScriptLang] = useState<ScriptLang>('shell');
+  const [playbookRevision, setPlaybookRevision] = useState<string | undefined>(undefined);
+  const [playbookAsOf, setPlaybookAsOf] = useState<string | undefined>(undefined);
 
   const fetchScriptList = useCallback(async () => {
     try {
@@ -112,6 +140,8 @@ const QuickExecPage = () => {
   }, []);
 
   const handleTemplateSelect = useCallback(async (id: number | undefined, type?: TemplateType) => {
+    setPlaybookRevision(undefined);
+    setPlaybookAsOf(undefined);
     setSelectedTemplate(id);
     if (!id) {
       setTemplateParams([]);
@@ -139,14 +169,17 @@ const QuickExecPage = () => {
     setSelectedHostKeys(hosts.map((host) => host.key));
     setSelectedHosts(hosts);
 
-    if (draft.scriptContent) {
+    const useTemplate = draft.contentSource !== 'manual' && Boolean(draft.playbookId || draft.scriptId);
+    if (!useTemplate && draft.scriptContent) {
       const draftScriptType = draft.scriptType || 'shell';
       setContentSource('manual');
+      setPlaybookRevision(undefined);
+      setPlaybookAsOf(undefined);
       setScriptLang(draftScriptType);
       form.setFieldsValue({
         jobName: draft.jobName,
         timeout: draft.timeout || '600',
-        execParams: Array.isArray(draft.params) ? String(draft.params[0]?.value || '') : '',
+        execParams: replayManualParamsText(draft.params),
         scriptContent: {
           ...defaultScriptContent,
           [draftScriptType]: draft.scriptContent,
@@ -161,42 +194,40 @@ const QuickExecPage = () => {
 
     if (resolvedTemplateType === 'playbook' && draft.playbookId) {
       const playbookId = draft.playbookId;
-      const playbook = playbooks.find((item) => item.id === playbookId) || (await getPlaybookDetail(playbookId).catch(() => null));
-      if (playbook) {
+      setPlaybookRevision(draft.playbookVersion || undefined);
+      setPlaybookAsOf(draft.playbookVersion ? draft.playbookAsOf : undefined);
+      const listed = playbooks.find((item) => item.id === playbookId) || null;
+      const detail = await getPlaybookDetail(
+        playbookId,
+        draft.playbookVersion ? { params: { revision: draft.playbookVersion } } : undefined,
+      ).catch(() => listed);
+      if (detail) {
         setSelectedTemplate(playbookId);
-        setTemplateParams(playbook.params || []);
+        setTemplateParams(detail.params || []);
         form.setFieldsValue({
-          jobName: draft.jobName || playbook.name,
+          jobName: draft.jobName || detail.name,
           timeout: draft.timeout || '600',
+          ...replayTemplateParamFields(draft.params, detail.params),
         });
       }
-    } else if (draft.scriptId) {
+      return;
+    }
+
+    setPlaybookRevision(undefined);
+    setPlaybookAsOf(undefined);
+    if (draft.scriptId) {
       const scriptId = draft.scriptId;
-      const script = scripts.find((item) => item.id === scriptId) || (await getScriptDetail(scriptId).catch(() => null));
+      const listed = scripts.find((item) => item.id === scriptId) || null;
+      const script = await getScriptDetail(scriptId).catch(() => listed);
       if (script) {
         setSelectedTemplate(scriptId);
         setTemplateParams(script.params || []);
         form.setFieldsValue({
           jobName: draft.jobName || script.name,
           timeout: draft.timeout || '600',
+          ...replayTemplateParamFields(draft.params, script.params),
         });
       }
-    }
-
-    if (draft.params) {
-      const paramValues = Array.isArray(draft.params)
-        ? draft.params.reduce<Record<string, unknown>>((acc, item) => {
-          if (item.name) {
-            acc[`param_${item.name}`] = item.value;
-          }
-          return acc;
-        }, {})
-        : Object.entries(draft.params).reduce<Record<string, unknown>>((acc, [key, value]) => {
-          acc[`param_${key}`] = value;
-          return acc;
-        }, {});
-
-      form.setFieldsValue(paramValues);
     }
   }, [form, getPlaybookDetail, getScriptDetail]);
 
@@ -207,16 +238,29 @@ const QuickExecPage = () => {
 
     const init = async () => {
       const [scripts, playbooks] = await Promise.all([fetchScriptList(), fetchPlaybookList()]);
-      const replayDraftRaw = typeof window !== 'undefined' ? window.sessionStorage.getItem(QUICK_EXEC_REPLAY_STORAGE_KEY) : null;
-      if (replayDraftRaw) {
-        window.sessionStorage.removeItem(QUICK_EXEC_REPLAY_STORAGE_KEY);
-        try {
-          const replayDraft = JSON.parse(replayDraftRaw) as QuickExecReplayDraft;
-          await applyReplayDraft(replayDraft, scripts, playbooks);
+      if (searchParams.get('restore') === '1') {
+        const stored = takeStoredDraft(QUICK_EXEC_RETURN_KEY, isQuickExecDraft);
+        if (stored.present) {
+          if (stored.draft) {
+            try {
+              await applyReplayDraft(stored.draft, scripts, playbooks);
+            } catch {
+              // ignore broken return payload
+            }
+          }
           return;
-        } catch {
-          // ignore broken draft payload
         }
+      }
+      const replay = takeStoredDraft(QUICK_EXEC_REPLAY_STORAGE_KEY, isQuickExecDraft);
+      if (replay.present) {
+        if (replay.draft) {
+          try {
+            await applyReplayDraft(replay.draft, scripts, playbooks);
+          } catch {
+            // ignore broken draft payload
+          }
+        }
+        return;
       }
 
       const scriptIdParam = searchParams.get('script_id');
@@ -382,9 +426,15 @@ const QuickExecPage = () => {
           timeout,
         });
       } else {
+        if (searchParams.get('mode') === 'reexecute' && !playbookRevision) {
+          message.warning(t('job.playbookSnapshotMissing'));
+          return;
+        }
         executionResult = await playbookExecute({
           name: values.jobName,
           playbook_id: selectedTemplate!,
+          playbook_version: playbookRevision,
+          playbook_as_of: playbookAsOf,
           target_source,
           target_list,
           params: templateParamsPayload,
@@ -392,21 +442,40 @@ const QuickExecPage = () => {
         });
       }
     } else {
-      const execParamsText = String(values.execParams || '').trim();
+      const execParams = parseCommandLineArgs(String(values.execParams || ''));
       executionResult = await quickExecute({
         name: values.jobName,
         script_type: scriptLang,
         script_content: scriptContent!,
         target_source,
         target_list,
-        params: execParamsText ? [{ value: execParamsText }] : [],
+        params: execParams.map((value) => ({ value })),
         timeout,
       });
     }
 
     message.success(t('job.executeSuccess'));
     const executionId = extractExecutionId(executionResult);
-    router.replace(executionId ? `/job/execution/job-record?id=${executionId}` : '/job/execution/job-record');
+    if (typeof window !== 'undefined') {
+      const returnDraft: QuickExecReplayDraft = {
+        contentSource,
+        jobName: values.jobName,
+        timeout: String(values.timeout || '600'),
+        targetSource,
+        selectedHosts,
+        templateType,
+        scriptId: contentSource === 'template' && templateType === 'scriptLibrary' ? selectedTemplate : undefined,
+        playbookId: contentSource === 'template' && templateType === 'playbook' ? selectedTemplate : undefined,
+        playbookVersion: contentSource === 'template' && templateType === 'playbook' ? playbookRevision : undefined,
+        playbookAsOf: contentSource === 'template' && templateType === 'playbook' ? playbookAsOf : undefined,
+        params: contentSource === 'template' ? templateParamsPayload : values.execParams,
+        scriptType: scriptLang,
+        scriptContent: contentSource === 'manual' ? scriptContent : undefined,
+      };
+      window.sessionStorage.setItem(QUICK_EXEC_RETURN_KEY, JSON.stringify(returnDraft));
+    }
+    const entry = submitEntry(searchParams.get('from'));
+    router.push(executionId ? recordDetailHref(executionId, entry) : '/job/execution/job-record');
   };
 
   const handleExecute = async () => {
@@ -476,7 +545,7 @@ const QuickExecPage = () => {
           // Confirm: show confirmation modal
           Modal.confirm({
             title: t('job.dangerousCommandWarning'),
-            icon: <ExclamationCircleOutlined style={{ color: '#faad14' }} />,
+            icon: <ExclamationCircleOutlined className="text-[var(--color-warning)]" />,
             content: (
               <div>
                 <p>{t('job.confirmCommandMessage')}</p>
@@ -521,33 +590,25 @@ const QuickExecPage = () => {
     <div className="w-full h-full overflow-auto p-0">
 
       <div
-        className="rounded-lg px-6 py-4 mb-4"
-        style={{
-          background: 'var(--color-bg-1)',
-          border: '1px solid var(--color-border-1)',
-        }}
+        className="rounded-lg px-6 py-4 mb-4 bg-[var(--color-bg-1)] border border-[var(--color-border-1)]"
       >
-        <h2 className="text-base font-medium m-0 mb-1" style={{ color: 'var(--color-text-1)' }}>
+        <h2 className="text-base font-medium m-0 mb-1 text-[var(--color-text-1)]">
           {t('job.quickExec')}
         </h2>
-        <p className="text-sm m-0" style={{ color: 'var(--color-text-3)' }}>
+        <p className="text-sm m-0 text-[var(--color-text-3)]">
           {t('job.quickExecDesc')}
         </p>
       </div>
 
 
       <div
-        className="rounded-lg px-6 py-6"
-        style={{
-          background: 'var(--color-bg-1)',
-          border: '1px solid var(--color-border-1)',
-        }}
+        className="rounded-lg px-6 py-6 bg-[var(--color-bg-1)] border border-[var(--color-border-1)]"
       >
         <Form
           form={form}
           layout="vertical"
-          className="w-full"
-          initialValues={{ timeout: '600', scriptContent: defaultScriptContent }}
+          className={`max-w-xl ${executionStageFormClassName}`}
+          initialValues={{ jobName: defaultJobName, timeout: '600', scriptContent: defaultScriptContent }}
         >
 
           <Form.Item
@@ -642,36 +703,59 @@ const QuickExecPage = () => {
 
               {templateParams.length > 0 && (
                 <>
-                  <div className="text-sm font-medium mb-2" style={{ color: 'var(--color-text-2)' }}>
+                  <div className="text-sm font-medium mb-2 text-[var(--color-text-2)]">
                     {t('job.execParams')}
                   </div>
-                  {templateParams.map((param) => (
-                    <Form.Item
-                      key={param.name}
-                      label={param.name}
-                      name={`param_${param.name}`}
-                      initialValue={param.default || undefined}
-                      tooltip={param.description || undefined}
-                      rules={[{ required: !!param.is_required, message: t('job.paramRequired', undefined, { name: param.name }) }]}
-                    >
-                      {param.is_encrypted ? (
-                        <Password
-                          placeholder={param.description || param.name}
-                          clickToEdit={!!param.default}
-                          onReset={() =>
-                            setEditedTemplateParams((prev) => ({
-                              ...prev,
-                              [param.name]: true,
-                            }))
-                          }
-                        />
-                      ) : (
-                        <Input
-                          placeholder={param.description || param.name}
-                        />
-                      )}
-                    </Form.Item>
-                  ))}
+                  {templateParams.map((param) => {
+                    const isEnum = param.type === 'enum' && (param.options?.length || 0) > 0;
+                    return (
+                      <Form.Item
+                        key={param.name}
+                        label={param.name}
+                        name={`param_${param.name}`}
+                        initialValue={param.default || undefined}
+                        rules={[
+                          {
+                            required: !!param.is_required,
+                            message: t('job.paramValueRequired', undefined, { name: param.name }),
+                          },
+                        ]}
+                        tooltip={
+                          param.description
+                            ? {
+                              title: <ParamTipText text={param.description} />,
+                              // 稍延长隐藏，便于移入 tip 内点击链接
+                              mouseLeaveDelay: 0.3,
+                            }
+                            : undefined
+                        }
+                      >
+                        {isEnum ? (
+                          <Select
+                            allowClear={!param.is_required}
+                            placeholder={param.name}
+                            options={(param.options || []).map((opt) => ({
+                              label: opt,
+                              value: opt,
+                            }))}
+                          />
+                        ) : param.is_encrypted ? (
+                          <Password
+                            placeholder={param.name}
+                            clickToEdit={!!param.default}
+                            onReset={() =>
+                              setEditedTemplateParams((prev) => ({
+                                ...prev,
+                                [param.name]: true,
+                              }))
+                            }
+                          />
+                        ) : (
+                          <Input placeholder={param.name} />
+                        )}
+                      </Form.Item>
+                    );
+                  })}
                 </>
               )}
             </>
@@ -683,6 +767,7 @@ const QuickExecPage = () => {
               <Form.Item
                 label={t('job.scriptContent')}
                 name="scriptContent"
+                tooltip={t('job.optionalVariablesHint')}
                 validateTrigger="onBlur"
                 rules={[{ validator: validateScriptContent }]}
               >
@@ -691,6 +776,12 @@ const QuickExecPage = () => {
                   onLangChange={setScriptLang}
                   onBlur={() => {
                     void form.validateFields(['scriptContent']);
+                  }}
+                  variablePanel={{
+                    visible: true,
+                    followFullscreen: false,
+                    defaultExpanded: false,
+                    variables: buildJobBuiltinScriptVariables(t),
                   }}
                 />
               </Form.Item>
@@ -708,15 +799,17 @@ const QuickExecPage = () => {
           <Form.Item label={t('job.timeout')} name="timeout">
             <Input className="w-full" />
           </Form.Item>
-          <p className="text-xs -mt-4 mb-6" style={{ color: 'var(--color-text-3)' }}>
+          <p className="text-xs -mt-4 mb-6 text-[var(--color-text-3)]">
             {t('job.timeoutHint')}
           </p>
 
           <Divider />
 
-          <Button type="primary" loading={executeLoading} onClick={handleExecute}>
-            {t('job.executeNow')}
-          </Button>
+          <Permission requiredPermissions={['Add']}>
+            <Button type="primary" loading={executeLoading} onClick={handleExecute}>
+              {t('job.executeNow')}
+            </Button>
+          </Permission>
         </Form>
       </div>
 
@@ -724,6 +817,7 @@ const QuickExecPage = () => {
       <HostSelectionModal
         open={hostModalOpen}
         selectedKeys={selectedHostKeys}
+        selectedHosts={selectedHosts}
         source={targetSource}
         onConfirm={handleHostConfirm}
         onCancel={() => setHostModalOpen(false)}

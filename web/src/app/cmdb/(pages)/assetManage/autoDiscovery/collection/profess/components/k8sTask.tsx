@@ -4,7 +4,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import BaseTaskForm, { BaseTaskRef } from './baseTask';
 import styles from '../index.module.scss';
 import { useTranslation } from '@/utils/i18n';
-import { Form, Spin, Select, Input } from 'antd';
+import { useCollectionFormLayout } from '../hooks/useCollectionFormLayout';
+import { Form, Spin, Select, Input, Alert } from 'antd';
 import {
   getCleanupFormValues,
   getCycleFormValues,
@@ -15,6 +16,14 @@ import { formatTaskValues } from '../hooks/formatTaskValues';
 import { TreeNode, ModelItem } from '@/app/cmdb/types/autoDiscovery';
 import useAssetManageStore from '@/app/cmdb/store/useAssetManage';
 import useApiClient from '@/utils/request';
+import {
+  K8sDaemonSetTolerationsEditor,
+  createK8sTolerationsEditorCopy,
+  k8sTolerationRuleMessage,
+  toRequestTolerations,
+  validateK8sDaemonSetTolerations,
+  type K8sDaemonSetToleration,
+} from '@/app/monitor/components/k8s-collector-install-step';
 
 const COLLECTOR_CLUSTER_ID_PATTERN = /^[A-Za-z0-9_-]+$/;
 
@@ -31,6 +40,7 @@ interface K8sTaskFormProps {
   onAfterSave?: (ctx: {
     collector_cluster_id: string;
     cloud_region_id: number | string;
+    tolerations?: K8sDaemonSetToleration[] | null;
     values: any;
   }) => boolean | void | Promise<boolean | void>;
 }
@@ -44,6 +54,7 @@ const K8sTaskForm: React.FC<K8sTaskFormProps> = ({
   onAfterSave,
 }) => {
   const { t } = useTranslation();
+  const collectionFormLayout = useCollectionFormLayout();
   const baseRef = useRef<BaseTaskRef>(null as any);
   const { model_id: modelId } = modelItem;
   const { copyTaskData, setCopyTaskData } = useAssetManageStore();
@@ -84,6 +95,7 @@ const K8sTaskForm: React.FC<K8sTaskFormProps> = ({
         const result = await onAfterSave({
           collector_cluster_id: values.collector_cluster_id,
           cloud_region_id: values.cloud_region_id,
+          tolerations: toRequestTolerations(values.tolerations),
           values,
         });
         return result === true;
@@ -91,7 +103,7 @@ const K8sTaskForm: React.FC<K8sTaskFormProps> = ({
       : undefined,
     formatValues: (values) => {
       const instance = baseRef.current?.instOptions?.find(
-        (item: any) => item.value === values.instId
+        (item) => item.value === values.instUuid
       );
 
       // collector_cluster_id 和 cloud_region_id 写入到 instance + params，
@@ -103,21 +115,25 @@ const K8sTaskForm: React.FC<K8sTaskFormProps> = ({
         }
         : undefined;
 
+      const baseData = formatTaskValues({
+        values,
+        baseRef,
+        selectedNode,
+        modelItem,
+        modelId,
+        formatCycleValue,
+      });
+
       return {
-        ...formatTaskValues({
-          values,
-          baseRef,
-          selectedNode,
-          modelItem,
-          modelId,
-          formatCycleValue,
-        }),
+        ...baseData,
         instances: enrichedInstance ? [enrichedInstance] : [],
         input_method: 0,
         ip_range: '',
         params: {
+          ...baseData.params,
           collector_cluster_id: values.collector_cluster_id,
           cloud_region_id: values.cloud_region_id,
+          tolerations: toRequestTolerations(values.tolerations),
         },
       };
     },
@@ -129,12 +145,17 @@ const K8sTaskForm: React.FC<K8sTaskFormProps> = ({
     ...values,
     taskName: isCopy ? '' : values.name,
     organization: values.team || [],
-    instId: values.instances?.[0]?._id,
+    instUuid: values.instances?.[0]?.inst_uuid,
+    ip_precheck: Boolean(values.params?.ip_precheck),
     collector_cluster_id:
       values.instances?.[0]?.collector_cluster_id ??
       values.params?.collector_cluster_id ??
       '',
     cloud_region_id: values.params?.cloud_region_id,
+    tolerations:
+      values.params?.tolerations === undefined
+        ? null
+        : values.params?.tolerations,
     timeout: values.timeout,
   });
 
@@ -156,9 +177,8 @@ const K8sTaskForm: React.FC<K8sTaskFormProps> = ({
   return (
     <Spin spinning={loading} wrapperClassName={styles.k8sTaskSpin}>
       <Form
+        {...collectionFormLayout}
         form={form}
-        layout="horizontal"
-        labelCol={{ span: 5 }}
         onFinish={onFinish}
         initialValues={K8S_FORM_INITIAL_VALUES}
       >
@@ -170,11 +190,8 @@ const K8sTaskForm: React.FC<K8sTaskFormProps> = ({
           submitLoading={submitLoading}
           instPlaceholder={`${t('common.select')} ${t('Collection.k8sTask.selectK8S')}`}
           submitText={onAfterSave ? `${t('common.next')} →` : undefined}
-          timeoutProps={{
-            min: 0,
-            defaultValue: 60,
-            addonAfter: t('Collection.k8sTask.second'),
-          }}
+          showTimeout={false}
+          showIpPrecheck={false}
         >
           <Form.Item
             label={t('Collection.k8sTask.collectorClusterId') || 'Cluster ID'}
@@ -211,6 +228,41 @@ const K8sTaskForm: React.FC<K8sTaskFormProps> = ({
                 value: r.id,
                 label: r.display_name || r.name,
               }))}
+            />
+          </Form.Item>
+          <Alert
+            type="info"
+            showIcon
+            className="mb-4"
+            message={
+              t('Collection.k8sTask.singleNodeTaintPrecondition') ||
+              'On a single-node cluster that keeps the control-plane taint, central Deployments stay Pending. Administrators should remove that taint. Collector Deployments never receive tolerations.'
+            }
+          />
+          <Form.Item
+            label={t('Collection.k8sTask.taintTolerations') || 'Taint Tolerations'}
+            name="tolerations"
+            extra={t('Collection.k8sTask.taintTolerationsDesc')}
+            rules={[
+              {
+                validator: (_, value) => {
+                  const code = validateK8sDaemonSetTolerations(value);
+                  if (!code) return Promise.resolve();
+                  return Promise.reject(
+                    new Error(
+                      k8sTolerationRuleMessage(
+                        t,
+                        'Collection.k8sTask',
+                        code
+                      ) || code
+                    )
+                  );
+                },
+              },
+            ]}
+          >
+            <K8sDaemonSetTolerationsEditor
+              copy={createK8sTolerationsEditorCopy(t, 'Collection.k8sTask')}
             />
           </Form.Item>
         </BaseTaskForm>

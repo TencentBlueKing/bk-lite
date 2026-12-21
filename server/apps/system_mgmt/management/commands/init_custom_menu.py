@@ -1,11 +1,7 @@
-import logging
-
+from apps.core.logger import system_mgmt_logger as logger
+from apps.system_mgmt.models import App, CustomMenuGroup
 from django.core.management import BaseCommand
 from django.db import transaction
-
-from apps.system_mgmt.models import App, CustomMenuGroup
-
-logger = logging.getLogger(__name__)
 
 
 class Command(BaseCommand):
@@ -30,7 +26,7 @@ class Command(BaseCommand):
                         defaults={
                             "is_enabled": True,
                             "is_build_in": True,
-                            "description": f"{app.display_name}的默认菜单配置",
+                            "description": f"Default menu configuration for {app.display_name}",
                             "created_by": "system",
                             "updated_by": "system",
                             "menus": [],

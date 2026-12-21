@@ -1,9 +1,8 @@
 'use client';
 
-import React, { useEffect, useState, useCallback, useMemo } from 'react';
+import React, { useState, useMemo } from 'react';
 import {
   Button,
-  Tag,
   Modal,
   message,
   Form,
@@ -11,39 +10,55 @@ import {
   Upload,
   Tabs,
   Table,
-  Empty,
   Alert,
   Spin,
   Drawer,
+  Popconfirm,
 } from 'antd';
 import {
-  CloudUploadOutlined,
+  PlusOutlined,
   InboxOutlined,
   FolderOutlined,
   FileOutlined,
   DownloadOutlined,
 } from '@ant-design/icons';
 import CustomTable from '@/components/custom-table';
+import CompactEmptyState from '@/components/compact-empty-state';
+import VersionBadge from '@/components/version-badge';
+import TemplateVersionDrawer from '@/app/job/components/template-version-drawer';
 import OperateModal from '@/components/operate-modal';
 import { useTranslation } from '@/utils/i18n';
-import useApiClient from '@/utils/request';
+import { useUserInfoContext } from '@/context/userInfo';
+import usePermissions from '@/hooks/usePermissions';
+import LibraryBatchMenu from '../library-batch-menu';
+import useTemplateLibraryList from '../use-template-library-list';
 import useJobApi from '@/app/job/api';
+import { RECORD_ENTRY } from '@/app/job/utils/record-return';
 import { Playbook, FileTreeNode, PlaybookFilePreview } from '@/app/job/types';
 import { ColumnItem } from '@/types';
 import GroupTreeSelect from '@/components/group-tree-select';
-import SearchCombination from '@/components/search-combination';
-import { SearchFilters, FieldConfig } from '@/components/search-combination/types';
+import SearchActionBar from '@/components/search-action-bar';
+import TopSection from '@/components/top-section';
 import { useRouter } from 'next/navigation';
 import MarkdownRenderer from '@/components/markdown';
+import OrganizationTags, { getOrganizationColumnWidth } from '@/app/job/components/organization-tags';
+import Permission from '@/components/permission';
 
 const { Dragger } = Upload;
 
 const PlaybookLibraryPage = () => {
+  const { userId, selectedGroup } = useUserInfoContext();
+  return <PlaybookLibrary key={JSON.stringify([userId, selectedGroup?.id])} />;
+};
+
+const PlaybookLibrary = () => {
   const { t } = useTranslation();
-  const { isLoading: isApiReady } = useApiClient();
+  const { hasPermission } = usePermissions();
   const router = useRouter();
   const {
     getPlaybookList,
+    getPlaybookSelectionIds,
+    batchDeletePlaybook,
     getPlaybookDetail,
     createPlaybook,
     updatePlaybook,
@@ -57,14 +72,9 @@ const PlaybookLibraryPage = () => {
   const [form] = Form.useForm();
   const [uploadForm] = Form.useForm();
   const [upgradeForm] = Form.useForm();
-  const [data, setData] = useState<Playbook[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [searchFilters, setSearchFilters] = useState<SearchFilters>({});
-  const [pagination, setPagination] = useState({
-    current: 1,
-    total: 0,
-    pageSize: 20,
-  });
+  const {
+    data, loading, searchKey, setSearchKey, appliedSearch, pagination, selection, fetchData, handleSearch, handleTableChange,
+  } = useTemplateLibraryList({ resource: 'playbook', loadPage: getPlaybookList, loadIds: getPlaybookSelectionIds });
 
   // Upload modal
   const [uploadModalOpen, setUploadModalOpen] = useState(false);
@@ -87,6 +97,7 @@ const PlaybookLibraryPage = () => {
   const [upgradeFile, setUpgradeFile] = useState<File | null>(null);
   const [upgradeTargetId, setUpgradeTargetId] = useState<number | null>(null);
   const [upgradeTargetPlaybook, setUpgradeTargetPlaybook] = useState<Playbook | null>(null);
+  const [versionPlaybookId, setVersionPlaybookId] = useState<number | null>(null);
 
   // File preview modal
   const [filePreviewModalOpen, setFilePreviewModalOpen] = useState(false);
@@ -94,96 +105,11 @@ const PlaybookLibraryPage = () => {
   const [filePreviewData, setFilePreviewData] = useState<PlaybookFilePreview | null>(null);
   const [filePreviewError, setFilePreviewError] = useState<string | null>(null);
 
-  const fetchData = useCallback(
-    async (fetchParams: { filters?: SearchFilters; current?: number; pageSize?: number } = {}) => {
-      setLoading(true);
-      try {
-        const filters = fetchParams.filters ?? searchFilters;
-        const queryParams: Record<string, unknown> = {
-          page: fetchParams.current ?? pagination.current,
-          page_size: fetchParams.pageSize ?? pagination.pageSize,
-        };
-        if (filters && Object.keys(filters).length > 0) {
-          Object.entries(filters).forEach(([field, conditions]) => {
-            conditions.forEach((condition) => {
-              if (condition.lookup_expr === 'in' && Array.isArray(condition.value)) {
-                queryParams[field] = (condition.value as string[]).join(',');
-              } else {
-                queryParams[field] = condition.value;
-              }
-            });
-          });
-        }
-        const res = await getPlaybookList(queryParams as Record<string, unknown>);
-        setData(res.items || []);
-        setPagination((prev) => ({
-          ...prev,
-          total: res.count || 0,
-        }));
-      } finally {
-        setLoading(false);
-      }
-    },
-    [searchFilters, pagination.current, pagination.pageSize]
-  );
-
-  useEffect(() => {
-    if (!isApiReady) {
-      fetchData();
-    }
-  }, [isApiReady]);
-
-  useEffect(() => {
-    if (!isApiReady) {
-      fetchData();
-    }
-  }, [pagination.current, pagination.pageSize]);
-
-  const handleSearchChange = useCallback((filters: SearchFilters) => {
-    setSearchFilters(filters);
-    setPagination((prev) => ({ ...prev, current: 1 }));
-    fetchData({ filters, current: 1 });
-  }, [fetchData]);
-
-  const fieldConfigs: FieldConfig[] = useMemo(() => [
-    {
-      name: 'name',
-      label: t('job.playbookName'),
-      lookup_expr: 'icontains',
-    },
-    {
-      name: 'version',
-      label: t('job.version'),
-      lookup_expr: 'icontains',
-    },
-    {
-      name: 'team',
-      label: t('job.organization'),
-      lookup_expr: 'icontains',
-    },
-    {
-      name: 'description',
-      label: t('job.playbookDescription'),
-      lookup_expr: 'icontains',
-    },
-  ], [t]);
-
-  const handleTableChange = (pag: Record<string, number>) => {
-    setPagination((prev) => ({ ...prev, ...pag }));
-  };
-
   const formatTime = (timeStr: string) => {
     if (!timeStr) return '-';
     const d = new Date(timeStr);
     const pad = (n: number) => String(n).padStart(2, '0');
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
-  };
-
-  const getNextVersion = (version: string) => {
-    const match = version.match(/^v?(\d+)\.(\d+)\.(\d+)$/);
-    if (!match) return 'v1.0.1';
-    const [, major, minor, patch] = match;
-    return `v${major}.${minor}.${Number(patch) + 1}`;
   };
 
   // Upload modal handlers
@@ -204,9 +130,6 @@ const PlaybookLibraryPage = () => {
 
       const formData = new FormData();
       formData.append('file', uploadFile);
-      if (values.version) {
-        formData.append('version', values.version);
-      }
       if (values.team && values.team.length > 0) {
         values.team.forEach((id: number) => {
           formData.append('team', String(id));
@@ -328,10 +251,6 @@ const PlaybookLibraryPage = () => {
 
       const formData = new FormData();
       formData.append('file', upgradeFile);
-      const values = await upgradeForm.validateFields();
-      if (values.version) {
-        formData.append('version', values.version);
-      }
 
       const updated = await upgradePlaybook(upgradeTargetId, formData);
       message.success(t('job.upgradeSuccess'));
@@ -349,19 +268,11 @@ const PlaybookLibraryPage = () => {
   };
 
   // Delete
-  const handleDelete = (record: Playbook) => {
-    Modal.confirm({
-      title: t('job.deletePlaybook'),
-      content: t('job.deletePlaybookConfirm'),
-      okText: t('job.confirm'),
-      cancelText: t('job.cancel'),
-      centered: true,
-      onOk: async () => {
-        await deletePlaybook(record.id);
-        message.success(t('job.deletePlaybook'));
-        fetchData();
-      },
-    });
+  const handleDelete = async (record: Playbook) => {
+    await deletePlaybook(record.id);
+    selection.removeFromSelection(record.id);
+    message.success(t('job.deletePlaybook'));
+    fetchData();
   };
 
   // File preview handler
@@ -410,11 +321,11 @@ const PlaybookLibraryPage = () => {
           >
             <div className="flex items-center gap-2">
               {node.type === 'directory' ? (
-                <FolderOutlined style={{ color: '#faad14' }} />
+                <FolderOutlined className="text-[#faad14]" />
               ) : (
-                <FileOutlined style={{ color: 'var(--color-text-3)' }} />
+                <FileOutlined className="text-[var(--color-text-3)]" />
               )}
-              <span className="text-sm" style={{ color: 'var(--color-text-1)' }}>
+              <span className="text-sm text-[var(--color-text-1)]">
                 {node.name}
               </span>
             </div>
@@ -445,18 +356,15 @@ const PlaybookLibraryPage = () => {
             {[
               { label: t('job.playbookName'), value: viewingPlaybook.name },
               { label: t('job.playbookDescription'), value: viewingPlaybook.description || '-' },
-              { label: t('job.currentVersion'), value: viewingPlaybook.version || '-' },
+              { label: t('job.currentVersion'), value: <VersionBadge value={viewingPlaybook.current_revision_label} fallback="--" /> },
               { label: t('job.recentUpdateTime'), value: formatTime(viewingPlaybook.updated_at) },
               { label: t('job.uploader'), value: viewingPlaybook.created_by || '-' },
             ].map((item, idx) => (
               <div key={idx} className="flex">
-                <span
-                  className="w-32 shrink-0 text-sm"
-                  style={{ color: 'var(--color-text-3)' }}
-                >
+                <span className="w-32 shrink-0 text-sm text-[var(--color-text-3)]">
                   {item.label}
                 </span>
-                <span className="text-sm" style={{ color: 'var(--color-text-1)' }}>
+                <span className="text-sm text-[var(--color-text-1)]">
                   {item.value}
                 </span>
               </div>
@@ -498,7 +406,7 @@ const PlaybookLibraryPage = () => {
               ]}
             />
           ) : (
-            <Empty description={t('job.noParams')} image={Empty.PRESENTED_IMAGE_SIMPLE} />
+            <CompactEmptyState description={t('job.noParams')} className="py-8" />
           ),
       },
       {
@@ -506,14 +414,11 @@ const PlaybookLibraryPage = () => {
         label: t('job.fileListTab'),
         children:
           viewingPlaybook.file_list && viewingPlaybook.file_list.length > 0 ? (
-            <div
-              className="rounded-md border p-2"
-              style={{ borderColor: 'var(--color-border-1)' }}
-            >
+            <div className="rounded-md border border-[var(--color-border-1)] p-2">
               {renderFileTree(viewingPlaybook.file_list)}
             </div>
           ) : (
-            <Empty description={t('job.noFiles')} image={Empty.PRESENTED_IMAGE_SIMPLE} />
+            <CompactEmptyState description={t('job.noFiles')} className="py-8" />
           ),
       },
       {
@@ -522,11 +427,13 @@ const PlaybookLibraryPage = () => {
         children: viewingPlaybook.readme ? (
           <MarkdownRenderer content={viewingPlaybook.readme} />
         ) : (
-          <Empty description={t('job.noReadme')} image={Empty.PRESENTED_IMAGE_SIMPLE} />
+          <CompactEmptyState description={t('job.noReadme')} className="py-8" />
         ),
       },
     ];
   }, [viewingPlaybook, t]);
+
+  const organizationColumnWidth = getOrganizationColumnWidth(data);
 
   const columns: ColumnItem[] = [
     {
@@ -536,34 +443,24 @@ const PlaybookLibraryPage = () => {
       width: 200,
     },
     {
-      title: t('job.version'),
-      dataIndex: 'version',
-      key: 'version',
-      width: 100,
-      render: (_: unknown, record: Playbook) => (
-        <Tag color="blue">{record.version || 'v1.0.0'}</Tag>
-      ),
-    },
-    {
       title: t('job.organization'),
       dataIndex: 'team_name',
       key: 'team_name',
-      width: 120,
-      render: (_: unknown, record: Playbook) => (
-        <div className="flex flex-wrap gap-1">
-          {(record.team_name && record.team_name.length > 0)
-            ? record.team_name.map((name: string, idx: number) => (
-              <Tag key={idx}>{name}</Tag>
-            ))
-            : '-'}
-        </div>
-      ),
+      width: organizationColumnWidth,
+      render: (_: unknown, record: Playbook) => <OrganizationTags names={record.team_name} />,
     },
     {
       title: t('job.creator'),
       dataIndex: 'created_by',
       key: 'created_by',
       width: 120,
+    },
+    {
+      title: t('job.version'),
+      dataIndex: 'current_revision_label',
+      key: 'current_revision_label',
+      width: 160,
+      render: (value: string) => <VersionBadge value={value} fallback="--" />,
     },
     {
       title: t('job.updateTime'),
@@ -583,7 +480,8 @@ const PlaybookLibraryPage = () => {
       title: t('job.operation'),
       dataIndex: 'action',
       key: 'action',
-      width: 200,
+      width: 260,
+      fixed: 'right',
       render: (_: unknown, record: Playbook) => (
         <div className="flex items-center gap-3">
           <a
@@ -592,24 +490,42 @@ const PlaybookLibraryPage = () => {
           >
             {t('job.viewScript')}
           </a>
+          <Permission requiredPermissions={['Edit']}>
+            <a
+              className="text-[var(--color-primary)] cursor-pointer"
+              onClick={() => openEditModal(record)}
+            >
+              {t('job.editRule')}
+            </a>
+          </Permission>
+          <Permission requiredPermissions={['Add']} permissionPath="/job/execution/quick-exec">
+            <a
+              className="text-[var(--color-primary)] cursor-pointer"
+              onClick={() => router.push(`/job/execution/quick-exec?playbook_id=${record.id}&from=${RECORD_ENTRY.playbookLibrary}`)}
+            >
+              {t('job.executeScript')}
+            </a>
+          </Permission>
           <a
             className="text-[var(--color-primary)] cursor-pointer"
-            onClick={() => openEditModal(record)}
+            onClick={() => setVersionPlaybookId(record.id)}
           >
-            {t('job.editRule')}
+            {t('job.version')}
           </a>
-          <a
-            className="text-[var(--color-primary)] cursor-pointer"
-            onClick={() => router.push(`/job/execution/quick-exec?playbook_id=${record.id}`)}
-          >
-            {t('job.executeScript')}
-          </a>
-          <a
-            className="text-red-500 cursor-pointer"
-            onClick={() => handleDelete(record)}
-          >
-            {t('job.deletePlaybook')}
-          </a>
+          <Permission requiredPermissions={['Delete']}>
+            <Popconfirm
+              title={t('job.deletePlaybook')}
+              description={t('job.deletePlaybookConfirm')}
+              okText={t('job.confirm')}
+              cancelText={t('job.cancel')}
+              okButtonProps={{ danger: true }}
+              onConfirm={() => handleDelete(record)}
+            >
+              <a className="text-red-500 cursor-pointer">
+                {t('job.deletePlaybook')}
+              </a>
+            </Popconfirm>
+          </Permission>
         </div>
       ),
     },
@@ -617,51 +533,48 @@ const PlaybookLibraryPage = () => {
 
   return (
     <div className="w-full h-full flex flex-col overflow-hidden">
-      {/* Header */}
-      <div
-        className="rounded-lg px-6 py-4 mb-4 flex-shrink-0"
-        style={{
-          background: 'var(--color-bg-1)',
-          border: '1px solid var(--color-border-1)',
-        }}
-      >
-        <h2
-          className="text-base font-medium m-0 mb-1"
-          style={{ color: 'var(--color-text-1)' }}
-        >
-          {t('job.playbookLibrary')}
-        </h2>
-        <p className="text-sm m-0" style={{ color: 'var(--color-text-3)' }}>
-          {t('job.playbookLibraryDesc')}
-        </p>
-      </div>
+      <TopSection
+        title={t('job.playbookLibrary')}
+        content={t('job.playbookLibraryDesc')}
+        className="mb-4 shrink-0"
+      />
 
       {/* Table Section */}
-      <div
-        className="rounded-lg px-6 py-6 flex-1 min-h-0 flex flex-col"
-        style={{
-          background: 'var(--color-bg-1)',
-          border: '1px solid var(--color-border-1)',
-        }}
-      >
-        {/* Toolbar */}
-        <div className="flex justify-between mb-4 flex-shrink-0">
-          <SearchCombination
-            fieldConfigs={fieldConfigs}
-            onChange={handleSearchChange}
-            fieldWidth={120}
-            selectWidth={300}
-          />
-          <div className="flex gap-2">
-            <Button
-              type="primary"
-              icon={<CloudUploadOutlined />}
-              onClick={openUploadModal}
-            >
-              {t('job.uploadPlaybook')}
-            </Button>
-          </div>
-        </div>
+      <div className="flex min-h-0 flex-1 flex-col rounded-lg border border-[var(--color-border-1)] bg-[var(--color-bg-1)] px-6 py-6">
+        <SearchActionBar
+          searchProps={{
+            placeholder: t('common.search'),
+            allowClear: true,
+            value: searchKey,
+            onChange: (event) => setSearchKey(event.target.value),
+            onSearch: handleSearch,
+          }}
+          actions={(
+            <>
+              <LibraryBatchMenu
+                key={appliedSearch}
+                resource="playbook"
+                selectedIds={selection.selectedIds}
+                busy={loading || selection.selectingAll}
+                selectionVersion={selection.selectionVersion}
+                deleteItems={batchDeletePlaybook}
+                onSuccess={() => {
+                  selection.clearSelection();
+                  fetchData();
+                }}
+              />
+              <Permission requiredPermissions={['Add']}>
+                <Button
+                  type="primary"
+                  icon={<PlusOutlined />}
+                  onClick={openUploadModal}
+                >
+                  {t('common.new')}
+                </Button>
+              </Permission>
+            </>
+          )}
+        />
 
         {/* Table */}
         <div className="flex-1 min-h-0">
@@ -672,6 +585,7 @@ const PlaybookLibraryPage = () => {
             rowKey="id"
             pagination={pagination}
             onChange={handleTableChange}
+            rowSelection={hasPermission(['Edit', 'Delete']) ? selection.rowSelection : undefined}
           />
         </div>
       </div>
@@ -694,7 +608,7 @@ const PlaybookLibraryPage = () => {
       >
         <Form form={uploadForm} layout="vertical" colon={false}>
           <div className="flex items-center justify-between mb-2">
-            <span className="font-medium" style={{ color: 'var(--color-text-1)' }}>{t('job.uploadFile')}</span>
+            <span className="font-medium text-[var(--color-text-1)]">{t('job.uploadFile')}</span>
             <Button icon={<DownloadOutlined />} onClick={handleDownloadTemplate}>
               {t('job.downloadPlaybookTemplate')}
             </Button>
@@ -725,13 +639,6 @@ const PlaybookLibraryPage = () => {
                 <p className="ant-upload-hint">{t('job.playbookArchiveLimitHint')}</p>
                 <p className="ant-upload-hint">{t('job.playbookArchiveEntryLimitHint')}</p>
               </Dragger>
-          </Form.Item>
-
-          <Form.Item
-            name="version"
-            label={t('job.versionOptional')}
-          >
-            <Input placeholder={t('job.versionPlaceholder')} />
           </Form.Item>
 
           <Form.Item
@@ -801,7 +708,7 @@ const PlaybookLibraryPage = () => {
           viewingPlaybook ? (
             <div className="flex items-center gap-3">
               <span>{viewingPlaybook.name}</span>
-              <Tag color="blue">{viewingPlaybook.version || 'v1.0.0'}</Tag>
+              <VersionBadge value={viewingPlaybook.current_revision_label} fallback="--" />
             </div>
           ) : null
         }
@@ -814,13 +721,15 @@ const PlaybookLibraryPage = () => {
               >
                 {t('job.download')}
               </Button>
-              <Button
-                type="primary"
-                style={{ backgroundColor: '#52c41a', borderColor: '#52c41a' }}
-                onClick={() => openUpgradeModal(viewingPlaybook.id)}
-              >
-                {t('job.upgradeVersion')}
-              </Button>
+              <Permission requiredPermissions={['Edit']}>
+                <Button
+                  type="primary"
+                  className="!border-[var(--color-success)] !bg-[var(--color-success)]"
+                  onClick={() => openUpgradeModal(viewingPlaybook.id)}
+                >
+                  {t('job.upgradeVersion')}
+                </Button>
+              </Permission>
             </div>
           ) : null
         }
@@ -842,6 +751,7 @@ const PlaybookLibraryPage = () => {
       {/* Upgrade Version Modal */}
       <OperateModal
         title={t('job.upgradePlaybookTitle')}
+        zIndex={1200}
         open={upgradeModalOpen}
         confirmLoading={upgradeConfirmLoading}
         onCancel={() => setUpgradeModalOpen(false)}
@@ -865,7 +775,7 @@ const PlaybookLibraryPage = () => {
 
           <Form.Item label={t('job.currentVersionLabel')}>
             <Input
-              value={upgradeTargetPlaybook?.version || 'v1.0.0'}
+              value={upgradeTargetPlaybook?.current_revision_label || '--'}
               disabled
               className="bg-gray-50"
             />
@@ -898,13 +808,6 @@ const PlaybookLibraryPage = () => {
             </Dragger>
           </Form.Item>
 
-          <Form.Item
-            name="version"
-            label={t('job.newVersionNumber')}
-            extra={t('job.newVersionHint')}
-          >
-            <Input placeholder={t('job.newVersionPlaceholder').replace('{version}', getNextVersion(upgradeTargetPlaybook?.version || 'v1.0.0'))} />
-          </Form.Item>
         </Form>
       </OperateModal>
 
@@ -934,24 +837,22 @@ const PlaybookLibraryPage = () => {
           />
         ) : filePreviewData ? (
           <div>
-            <div className="mb-2 text-xs" style={{ color: 'var(--color-text-3)' }}>
+            <div className="mb-2 text-xs text-[var(--color-text-3)]">
               {filePreviewData.file_path} ({filePreviewData.file_size} bytes)
             </div>
-            <pre
-              className="p-4 rounded text-sm overflow-auto"
-              style={{
-                backgroundColor: 'var(--color-bg-1)',
-                border: '1px solid var(--color-border)',
-                maxHeight: '60vh',
-                whiteSpace: 'pre-wrap',
-                wordBreak: 'break-word',
-              }}
-            >
+            <pre className="max-h-[60vh] overflow-auto whitespace-pre-wrap break-words rounded border border-[var(--color-border)] bg-[var(--color-bg-1)] p-4 text-sm">
               <code>{filePreviewData.content}</code>
             </pre>
           </div>
         ) : null}
       </Modal>
+      <TemplateVersionDrawer
+        open={versionPlaybookId !== null}
+        kind="playbook"
+        targetId={versionPlaybookId}
+        onClose={() => setVersionPlaybookId(null)}
+        onRestored={() => fetchData()}
+      />
     </div>
   );
 };

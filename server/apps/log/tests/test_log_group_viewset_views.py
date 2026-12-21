@@ -4,9 +4,13 @@
 断言真实 HTTP 状态、响应体与数据库副作用。
 """
 import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from rest_framework import status
 
 from apps.log.models.log_group import LogGroup, LogGroupOrganization
+
+pytestmark = pytest.mark.integration
 
 
 def _mock_permission(mocker, teams=None, instance_permissions=None):
@@ -75,6 +79,41 @@ def test_list_paginated_default(api_client, authenticated_user, mocker):
     assert "data" in body
 
 
+def _organization_selects(captured):
+    return [
+        query
+        for query in captured.captured_queries
+        if "log_loggrouporganization" in query["sql"].lower() and query["sql"].lstrip().upper().startswith("SELECT")
+    ]
+
+
+@pytest.mark.django_db
+def test_issue_6555_list_organization_reads_do_not_grow_with_group_count(api_client, authenticated_user, mocker):
+    def seed(count, prefix):
+        for index in range(count):
+            group_id = f"{prefix}-{index}"
+            LogGroup.objects.create(id=group_id, name=group_id, rule={})
+            LogGroupOrganization.objects.create(log_group_id=group_id, organization=1)
+            LogGroupOrganization.objects.create(log_group_id=group_id, organization=99)
+
+    _mock_permission(mocker, teams=[1])
+    api_client.cookies["current_team"] = "1"
+    seed(2, "small")
+    with CaptureQueriesContext(connection) as small:
+        small_response = api_client.get("/api/v1/log/log_group/?page_size=-1")
+    seed(8, "large")
+    with CaptureQueriesContext(connection) as large:
+        large_response = api_client.get("/api/v1/log/log_group/?page_size=-1")
+
+    assert small_response.status_code == status.HTTP_200_OK
+    assert large_response.status_code == status.HTTP_200_OK
+    small_reads = _organization_selects(small)
+    large_reads = _organization_selects(large)
+    assert small_reads and len(small_reads) == len(large_reads)
+    large_items = {item["id"]: item["organizations"] for item in large_response.json()["data"]}
+    assert large_items["large-0"] == [1]
+
+
 @pytest.mark.django_db
 def test_list_missing_team_returns_400(api_client, authenticated_user, mocker):
     _mock_permission(mocker, teams=[1])
@@ -101,6 +140,34 @@ def test_create_success_persists_group_and_organizations(api_client, authenticat
     assert LogGroupOrganization.objects.filter(log_group_id="new-group", organization=1).exists()
     # 创建者被记录
     assert LogGroup.objects.get(id="new-group").created_by == authenticated_user.username
+
+
+@pytest.mark.django_db
+def test_create_rejects_unknown_rule_mode_without_persisting(api_client, authenticated_user, mocker):
+    _mock_permission(mocker, teams=[1])
+    api_client.cookies["current_team"] = "1"
+
+    response = api_client.post(
+        "/api/v1/log/log_group/",
+        data={
+            "id": "invalid-mode",
+            "name": "非法规则",
+            "organizations": [1],
+            "rule": {
+                "mode": "ADN",
+                "conditions": [
+                    {"field": "cluster", "op": "==", "value": "A"},
+                    {"field": "namespace", "op": "==", "value": "B"},
+                ],
+            },
+        },
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert "所有条件" in response.json()["message"]
+    assert "任意条件" in response.json()["message"]
+    assert not LogGroup.objects.filter(id="invalid-mode").exists()
 
 
 @pytest.mark.django_db
@@ -132,6 +199,72 @@ def test_create_with_unauthorized_organization_rejected(api_client, authenticate
     # 序列化器 validate_organizations 拒绝无权限组织
     assert response.status_code == status.HTTP_400_BAD_REQUEST
     assert not LogGroup.objects.filter(id="y").exists()
+
+
+@pytest.mark.django_db
+def test_patch_default_group_keeps_star_rule_when_ui_sends_null_mode(api_client, authenticated_user, mocker):
+    LogGroup.objects.create(id="default", name="Default", rule={})
+    LogGroupOrganization.objects.create(log_group_id="default", organization=1)
+    _mock_permission(mocker, teams=[1, 2])
+    mocker.patch("apps.core.utils.current_team_scope.SystemMgmt.get_assignable_groups", return_value={"result": True, "data": [1, 2]})
+
+    api_client.cookies["current_team"] = "1"
+    response = api_client.patch(
+        "/api/v1/log/log_group/default/",
+        data={"organizations": [1, 2], "rule": {"mode": None, "conditions": []}},
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_200_OK
+    assert LogGroup.objects.get(id="default").rule == {}
+    assert set(LogGroupOrganization.objects.filter(log_group_id="default").values_list("organization", flat=True)) == {1, 2}
+
+
+@pytest.mark.django_db
+def test_patch_default_group_list_echoes_assignable_organizations(api_client, authenticated_user, mocker):
+    LogGroup.objects.create(id="default", name="Default", rule={})
+    LogGroupOrganization.objects.create(log_group_id="default", organization=1)
+    mocker.patch(
+        "apps.core.utils.current_team_scope.SystemMgmt.get_authorized_groups_scoped",
+        return_value={"result": True, "data": [1]},
+    )
+    mocker.patch(
+        "apps.core.utils.current_team_scope.SystemMgmt.get_assignable_groups",
+        return_value={"result": True, "data": [1, 2]},
+    )
+    _mock_permission(mocker, teams=[1, 2])
+
+    api_client.cookies["current_team"] = "1"
+    patch_response = api_client.patch(
+        "/api/v1/log/log_group/default/",
+        data={"organizations": [1, 2], "rule": {"mode": None, "conditions": []}},
+        format="json",
+    )
+    list_response = api_client.get("/api/v1/log/log_group/?page_size=-1")
+
+    assert patch_response.status_code == status.HTTP_200_OK
+    assert list_response.status_code == status.HTTP_200_OK
+    item = next(row for row in list_response.json()["data"] if row["id"] == "default")
+    assert set(item["organizations"]) == {1, 2}
+
+
+@pytest.mark.django_db
+def test_patch_default_group_organizations_without_rule_keeps_star(api_client, authenticated_user, mocker):
+    LogGroup.objects.create(id="default", name="Default", rule={})
+    LogGroupOrganization.objects.create(log_group_id="default", organization=1)
+    _mock_permission(mocker, teams=[1, 2])
+    mocker.patch("apps.core.utils.current_team_scope.SystemMgmt.get_assignable_groups", return_value={"result": True, "data": [1, 2]})
+
+    api_client.cookies["current_team"] = "1"
+    response = api_client.patch(
+        "/api/v1/log/log_group/default/",
+        data={"organizations": [1, 2]},
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_200_OK
+    assert LogGroup.objects.get(id="default").rule == {}
+    assert set(LogGroupOrganization.objects.filter(log_group_id="default").values_list("organization", flat=True)) == {1, 2}
 
 
 @pytest.mark.django_db

@@ -1,415 +1,313 @@
-"""CMDB @tool 单元测试 (cmdb/instances, associations, search, models)。
-
-用真实 DB User 走 _get_user_from_config 的真实 ORM 查询路径,只 mock CMDB 服务边界
-(InstanceManage / ModelManage)与权限映射/校验辅助(build_permission_map /
-ensure_*_permission,内部依赖 cmdb 权限规则基础设施)。断言成功包装结构、入参契约
-(校验/类型错误)、write 守卫(allow_write/superuser)、not-found 路径与异常被
-wrap_error 捕获。不连真实图数据库。
-"""
+"""CMDB LLM tools: NATS RPC wrappers with caller_identity."""
 
 from unittest.mock import patch
 
-import pydantic.root_model  # noqa
 import pytest
 
-from apps.opspilot.metis.llm.tools.cmdb import associations as assoc
+from apps.opspilot.metis.llm.tools import cmdb as cmdb_tools
 from apps.opspilot.metis.llm.tools.cmdb import instances as inst
 from apps.opspilot.metis.llm.tools.cmdb import models as mdl
-from apps.opspilot.metis.llm.tools.cmdb import search as srch
+from apps.opspilot.metis.llm.tools.cmdb.utils import call_cmdb_params
+
+_CMDB_TOOL_CASES = [
+    ("cmdb_list_models", {}, "search_models_for_llm", False, {}),
+    ("cmdb_get_model_info", {"model_id": "host"}, "get_model_info", False, {"model_id": "host"}),
+    ("cmdb_list_model_attrs", {"model_id": "host"}, "search_model_attrs_for_llm", False, {"model_id": "host"}),
+    ("cmdb_get_instance", {"inst_uuid": "u1"}, "get_instance_by_uuid", False, {"inst_uuid": "u1"}),
+    (
+        "cmdb_get_monitor_ids",
+        {"inst_uuids": ["u1"]},
+        "get_monitor_ids_by_inst_uuids",
+        True,
+        {"inst_uuids": ["u1"]},
+    ),
+    (
+        "cmdb_create_instance",
+        {"model_id": "host", "instance_info": {"inst_name": "box1"}},
+        "create_instance_for_llm",
+        False,
+        {"model_id": "host", "instance_info": {"inst_name": "box1"}},
+    ),
+    (
+        "cmdb_update_instance",
+        {"inst_uuid": "u1", "update_data": {"inst_name": "n2"}},
+        "update_instance_for_llm",
+        False,
+        {"inst_uuid": "u1", "update_attr": {"inst_name": "n2"}},
+    ),
+    (
+        "cmdb_batch_update_instances",
+        {"inst_uuids": ["u1"], "update_data": {"k": "v"}},
+        "batch_update_instances",
+        False,
+        {"inst_uuids": ["u1"], "update_attr": {"k": "v"}},
+    ),
+    ("cmdb_delete_instance", {"inst_uuid": "u1"}, "delete_instance_for_llm", False, {"inst_uuid": "u1"}),
+    ("cmdb_batch_delete_instances", {"inst_uuids": ["u1"]}, "delete_instance_for_llm", False, {"inst_uuids": ["u1"]}),
+    ("cmdb_topo_search", {"inst_uuid": "u1", "depth": 2}, "topo_search_lite_by_uuid", True, {"inst_uuid": "u1", "depth": 2}),
+    (
+        "cmdb_topo_expand",
+        {"inst_uuid": "u1", "parent_uuids": ["p1"], "depth": 1},
+        "topo_search_expand_by_uuid",
+        True,
+        {"inst_uuid": "u1", "parent_uuids": ["p1"], "depth": 1},
+    ),
+    ("cmdb_list_model_associations", {"model_id": "host"}, "search_model_associations", False, {"model_id": "host"}),
+    (
+        "cmdb_list_instance_associations",
+        {"model_id": "host", "inst_uuid": "u1"},
+        "search_instance_associations_for_llm",
+        False,
+        {"model_id": "host", "inst_uuid": "u1"},
+    ),
+    (
+        "cmdb_list_associated_instances",
+        {"model_id": "host", "inst_uuid": "u1"},
+        "search_instance_associations_for_llm",
+        False,
+        {"model_id": "host", "inst_uuid": "u1"},
+    ),
+    (
+        "cmdb_create_instance_association",
+        {"data": {"src_inst_uuid": "s1", "dst_inst_uuid": "d1", "model_asst_id": "host_run_app"}},
+        "create_instance_association_for_llm",
+        False,
+        {"src_inst_uuid": "s1", "dst_inst_uuid": "d1", "model_asst_id": "host_run_app"},
+    ),
+    (
+        "cmdb_delete_instance_association",
+        {"src_inst_uuid": "s1", "dst_inst_uuid": "d1", "model_asst_id": "host_run_app"},
+        "delete_instance_association_for_llm",
+        False,
+        {"src_inst_uuid": "s1", "dst_inst_uuid": "d1", "model_asst_id": "host_run_app"},
+    ),
+    ("cmdb_fulltext_search_stats", {"search": "web"}, "fulltext_search_stats", False, {"search": "web", "case_sensitive": False}),
+    (
+        "cmdb_fulltext_search_by_model",
+        {"search": "web", "model_id": "host"},
+        "fulltext_search_by_model",
+        False,
+        {"search": "web", "model_id": "host", "page": 1, "page_size": 10, "case_sensitive": False},
+    ),
+]
 
 
-@pytest.fixture
-def user(db):
-    from apps.base.models import User
-
-    return User.objects.create_user(
-        username="cmdbuser",
-        password="x",
-        domain="domain.com",
-        locale="en",
-        group_list=[{"id": 1, "name": "T"}],
-        roles=["admin"],
-    )
+@pytest.fixture(autouse=True)
+def _skip_db_cleanup_on_tool_invoke(mocker):
+    mocker.patch("apps.opspilot.utils.db_cleanup.close_old_connections")
 
 
-@pytest.fixture
-def super_user(db):
-    from apps.base.models import User
-
-    u = User.objects.create_user(
-        username="cmdbsuper",
-        password="x",
-        domain="domain.com",
-        locale="en",
-        group_list=[{"id": 1, "name": "T"}],
-        roles=["admin"],
-    )
-    u.is_superuser = True
-    u.save()
-    return u
+CALLER_IDENTITY = {
+    "username": "alice",
+    "domain": "tenant-a.com",
+    "team_id": 12,
+    "include_children": True,
+}
 
 
-def cfg(uid, **extra):
-    base = {"user_id": uid}
-    base.update(extra)
-    return {"configurable": base}
+def cfg(identity=CALLER_IDENTITY):
+    return {"configurable": {"caller_identity": identity}}
 
 
-# ----------------- instances -----------------
-class TestSearchInstances:
-    def test_success(self, user):
-        with patch.object(inst, "build_permission_map", return_value={}), \
-             patch.object(inst.InstanceManage, "instance_list",
-                          return_value=([{"_id": 1}], 1)) as m:
-            out = inst.cmdb_search_instances.func(**{
-                "model_id": "host", "query_list": [{"field": "a", "type": "str=", "value": "v"}],
-                "config": cfg(user.id)})
-        assert out == {"success": True, "data": {"insts": [{"_id": 1}], "count": 1}}
-        # query_list 经 normalize 后透传
-        assert m.call_args.kwargs["params"] == [{"field": "a", "type": "str=", "value": "v"}]
-        assert m.call_args.kwargs["creator"] == "cmdbuser"
+def test_cmdb_constructor_has_no_identity_params():
+    from apps.opspilot.metis.llm.tools.cmdb import CONSTRUCTOR_PARAMS
 
-    def test_missing_model_id(self, user):
-        out = inst.cmdb_search_instances.func(**{"model_id": "", "config": cfg(user.id)})
-        assert out["success"] is False
-        assert "model_id is required" in out["error"]
-
-    def test_missing_user_id_in_config(self):
-        out = inst.cmdb_search_instances.func(**{"model_id": "host", "config": {}})
-        assert out["success"] is False
-        assert "user_id is required" in out["error"]
-
-    def test_user_not_found(self, db):
-        out = inst.cmdb_search_instances.func(
-            **{"model_id": "host", "config": cfg(999999)})
-        assert out["success"] is False
-        assert "user_id not found" in out["error"]
+    assert CONSTRUCTOR_PARAMS == []
 
 
-class TestGetInstance:
-    def test_success(self, user):
-        with patch.object(inst.InstanceManage, "query_entity_by_id",
-                          return_value={"_id": 5, "model_id": "host"}), \
-             patch.object(inst, "build_permission_map", return_value={}), \
-             patch.object(inst, "ensure_instance_permission", return_value=None):
-            out = inst.cmdb_get_instance.func(**{"inst_id": 5, "config": cfg(user.id)})
-        assert out["data"]["_id"] == 5
-
-    def test_not_found(self, user):
-        with patch.object(inst.InstanceManage, "query_entity_by_id", return_value=None):
-            out = inst.cmdb_get_instance.func(**{"inst_id": 5, "config": cfg(user.id)})
-        assert "instance not found" in out["error"]
-
-
-class TestCreateInstance:
-    def test_write_disabled(self, user):
-        out = inst.cmdb_create_instance.func(**{
-            "model_id": "host", "instance_info": {"ip": "1.1.1.1"},
-            "allow_write": False, "config": cfg(user.id)})
-        assert "allow_write=false" in out["error"]
-
-    def test_non_superuser_blocked(self, user):
-        out = inst.cmdb_create_instance.func(**{
-            "model_id": "host", "instance_info": {"ip": "1"},
-            "allow_write": True, "config": cfg(user.id)})
-        assert "superuser" in out["error"]
-
-    def test_bad_instance_info_type(self, super_user):
-        out = inst.cmdb_create_instance.func(**{
-            "model_id": "host", "instance_info": "notadict",
-            "allow_write": True, "config": cfg(super_user.id)})
-        assert "must be a dict" in out["error"]
-
-    def test_superuser_success_non_children(self, super_user):
-        with patch.object(inst.InstanceManage, "instance_create",
-                          return_value={"_id": 9}) as m:
-            out = inst.cmdb_create_instance.func(**{
-                "model_id": "host", "instance_info": {"ip": "1"},
-                "allow_write": True, "team_id": 1, "config": cfg(super_user.id)})
-        assert out["data"] == {"_id": 9}
-        # superuser non-children -> allowed_org_ids = [team]
-        from apps.system_mgmt.utils.group_utils import GroupUtils  # noqa
-        assert m.call_args.kwargs["allowed_org_ids"] == [1]
-
-    def test_superuser_success_with_children(self, super_user):
-        with patch.object(inst.InstanceManage, "instance_create",
-                          return_value={"_id": 4}) as m, \
-             patch.object(inst.GroupUtils, "get_group_with_descendants",
-                          return_value=[1, 2, 3]):
-            out = inst.cmdb_create_instance.func(**{
-                "model_id": "host", "instance_info": {"ip": "1"},
-                "allow_write": True, "team_id": 1, "include_children": True,
-                "config": cfg(super_user.id)})
-        assert out["data"] == {"_id": 4}
-        # superuser + children -> descendants used as allowed_org_ids
-        assert m.call_args.kwargs["allowed_org_ids"] == [1, 2, 3]
+def test_cmdb_search_instances_maps_to_list_instances():
+    with patch("apps.opspilot.metis.llm.tools.cmdb.utils.CMDB") as rpc_cls:
+        rpc_cls.return_value.list_instances_for_llm.return_value = {"count": 1, "items": [{"inst_uuid": "u1"}]}
+        out = inst.cmdb_search_instances.invoke(
+            {"model_id": "host", "query_list": [{"field": "ip_addr", "type": "str=", "value": "1.1.1.1"}]},
+            config=cfg(),
+        )
+    assert out["success"] is True
+    assert out["data"] == {"count": 1, "items": [{"inst_uuid": "u1"}]}
+    assert out["coverage"] == {
+        "returned": 1,
+        "total": 1,
+        "delivered": True,
+        "has_next": False,
+    }
+    assert "monitor_id" in out["_next_step_hint"]
+    assert "instance_ids" in out["_next_step_hint"]
+    params = rpc_cls.return_value.list_instances_for_llm.call_args.kwargs["params"]
+    assert params["protocol_version"] == "2"
+    assert params["model_id"] == "host"
+    assert params["operator"] == "alice"
+    assert params["organization_ids"] == [12]
+    assert params["user_info"] == {"user": "alice", "domain": "tenant-a.com", "team": 12, "include_children": True}
 
 
-class TestUpdateDeleteInstance:
-    def test_update_success(self, super_user):
-        with patch.object(inst, "build_user_groups", return_value=[{"id": 1}]), \
-             patch.object(inst.InstanceManage, "instance_update",
-                          return_value={"_id": 3}) as m:
-            out = inst.cmdb_update_instance.func(**{
-                "inst_id": 3, "update_data": {"name": "n"},
-                "allow_write": True, "config": cfg(super_user.id)})
-        assert out["data"] == {"_id": 3}
-        assert m.call_args[0][1] == super_user.roles
-
-    def test_update_bad_data_type(self, super_user):
-        out = inst.cmdb_update_instance.func(**{
-            "inst_id": 3, "update_data": "x", "allow_write": True,
-            "config": cfg(super_user.id)})
-        assert "must be a dict" in out["error"]
-
-    def test_batch_update_empty_ids(self, super_user):
-        out = inst.cmdb_batch_update_instances.func(**{
-            "inst_ids": [], "update_data": {"a": 1}, "allow_write": True,
-            "config": cfg(super_user.id)})
-        assert "inst_ids is required" in out["error"]
-
-    def test_batch_update_success(self, super_user):
-        with patch.object(inst, "build_user_groups", return_value=[{"id": 1}]), \
-             patch.object(inst.InstanceManage, "batch_instance_update",
-                          return_value={"updated": 2}):
-            out = inst.cmdb_batch_update_instances.func(**{
-                "inst_ids": [1, 2], "update_data": {"a": 1}, "allow_write": True,
-                "config": cfg(super_user.id)})
-        assert out["data"] == {"updated": 2}
-
-    def test_delete_success(self, super_user):
-        with patch.object(inst, "build_user_groups", return_value=[{"id": 1}]), \
-             patch.object(inst.InstanceManage, "instance_batch_delete",
-                          return_value=None):
-            out = inst.cmdb_delete_instance.func(**{
-                "inst_id": 7, "allow_write": True, "config": cfg(super_user.id)})
-        assert out["data"] == {"inst_id": 7, "deleted": True}
-
-    def test_batch_delete_empty(self, super_user):
-        out = inst.cmdb_batch_delete_instances.func(**{
-            "inst_ids": [], "allow_write": True, "config": cfg(super_user.id)})
-        assert "inst_ids is required" in out["error"]
-
-    def test_batch_delete_success(self, super_user):
-        with patch.object(inst, "build_user_groups", return_value=[{"id": 1}]), \
-             patch.object(inst.InstanceManage, "instance_batch_delete",
-                          return_value=None) as m:
-            out = inst.cmdb_batch_delete_instances.func(**{
-                "inst_ids": ["1", "2"], "allow_write": True,
-                "config": cfg(super_user.id)})
-        assert out["data"]["deleted"] is True
-        assert m.call_args[0][2] == [1, 2]
+def test_cmdb_search_instances_requires_model_id():
+    out = inst.cmdb_search_instances.invoke({"model_id": ""}, config=cfg())
+    assert out["success"] is False
+    assert "model_id is required" in out["error"]
 
 
-class TestTopo:
-    def test_topo_search_success(self, user):
-        with patch.object(inst.InstanceManage, "query_entity_by_id",
-                          return_value={"_id": 1, "model_id": "host"}), \
-             patch.object(inst, "build_permission_map", return_value={}), \
-             patch.object(inst, "ensure_instance_permission", return_value=None), \
-             patch.object(inst.InstanceManage, "topo_search_lite",
-                          return_value={"nodes": []}):
-            out = inst.cmdb_topo_search.func(**{"inst_id": 1, "config": cfg(user.id)})
-        assert out["data"] == {"nodes": []}
-
-    def test_topo_search_not_found(self, user):
-        with patch.object(inst.InstanceManage, "query_entity_by_id", return_value=None):
-            out = inst.cmdb_topo_search.func(**{"inst_id": 1, "config": cfg(user.id)})
-        assert "instance not found" in out["error"]
-
-    def test_topo_expand_bad_parent_ids(self, user):
-        out = inst.cmdb_topo_expand.func(**{
-            "inst_id": 1, "parent_ids": "x", "config": cfg(user.id)})
-        assert "parent_ids must be a list" in out["error"]
-
-    def test_topo_expand_success(self, user):
-        with patch.object(inst.InstanceManage, "query_entity_by_id",
-                          return_value={"_id": 1, "model_id": "host"}), \
-             patch.object(inst, "build_permission_map", return_value={}), \
-             patch.object(inst, "ensure_instance_permission", return_value=None), \
-             patch.object(inst.InstanceManage, "topo_search_expand",
-                          return_value={"expanded": True}):
-            out = inst.cmdb_topo_expand.func(**{
-                "inst_id": 1, "parent_ids": [2], "config": cfg(user.id)})
-        assert out["data"] == {"expanded": True}
+def test_cmdb_search_instances_rejects_host_when_declared_model():
+    """用户点名中间件时，runtime 已注入 declared_cmdb_model，禁止再默认 host。"""
+    with patch("apps.opspilot.metis.llm.tools.cmdb.utils.CMDB") as rpc_cls:
+        out = inst.cmdb_search_instances.invoke(
+            {"model_id": "host", "query_list": [{"field": "ip_addr", "type": "str=", "value": "10.10.41.149"}]},
+            config={"configurable": {**cfg()["configurable"], "declared_cmdb_model": "nginx"}},
+        )
+    assert out["success"] is False
+    assert "nginx" in out["error"]
+    assert "禁止默认 host" in out["error"]
+    rpc_cls.return_value.list_instances_for_llm.assert_not_called()
 
 
-# ----------------- associations -----------------
-class TestAssociations:
-    def test_list_model_assoc_success(self, user):
-        with patch.object(assoc.ModelManage, "search_model_info",
-                          return_value={"model_id": "host"}), \
-             patch.object(assoc, "build_permission_map", return_value={}), \
-             patch.object(assoc, "ensure_model_permission", return_value=None), \
-             patch.object(assoc.ModelManage, "model_association_search",
-                          return_value=[{"asst_id": "run"}]):
-            out = assoc.cmdb_list_model_associations.func(**{
-                "model_id": "host", "config": cfg(user.id)})
-        assert out["data"] == [{"asst_id": "run"}]
-
-    def test_list_model_assoc_model_missing(self, user):
-        out = assoc.cmdb_list_model_associations.func(**{
-            "model_id": "", "config": cfg(user.id)})
-        assert "model_id is required" in out["error"]
-
-    def test_list_model_assoc_not_found(self, user):
-        with patch.object(assoc.ModelManage, "search_model_info", return_value=None):
-            out = assoc.cmdb_list_model_associations.func(**{
-                "model_id": "host", "config": cfg(user.id)})
-        assert "model not found" in out["error"]
-
-    def test_list_instance_assoc_success(self, user):
-        with patch.object(assoc.InstanceManage, "query_entity_by_id",
-                          return_value={"_id": 1, "model_id": "host"}), \
-             patch.object(assoc, "build_permission_map", return_value={}), \
-             patch.object(assoc, "ensure_instance_permission", return_value=None), \
-             patch.object(assoc.InstanceManage, "instance_association",
-                          return_value=[{"id": 1}]):
-            out = assoc.cmdb_list_instance_associations.func(**{
-                "model_id": "host", "inst_id": 1, "config": cfg(user.id)})
-        assert out["data"] == [{"id": 1}]
-
-    def test_list_instance_assoc_inst_not_found(self, user):
-        with patch.object(assoc.InstanceManage, "query_entity_by_id", return_value=None):
-            out = assoc.cmdb_list_instance_associations.func(**{
-                "model_id": "host", "inst_id": 1, "config": cfg(user.id)})
-        assert "instance not found" in out["error"]
-
-    def test_list_associated_instances_success(self, user):
-        with patch.object(assoc.InstanceManage, "query_entity_by_id",
-                          return_value={"_id": 1, "model_id": "host"}), \
-             patch.object(assoc, "build_permission_map", return_value={}), \
-             patch.object(assoc, "ensure_instance_permission", return_value=None), \
-             patch.object(assoc.InstanceManage, "instance_association_instance_list",
-                          return_value=[{"_id": 2}]):
-            out = assoc.cmdb_list_associated_instances.func(**{
-                "model_id": "host", "inst_id": 1, "config": cfg(user.id)})
-        assert out["data"] == [{"_id": 2}]
-
-    def test_create_assoc_write_disabled(self, user):
-        out = assoc.cmdb_create_instance_association.func(**{
-            "data": {"a": 1}, "allow_write": False, "config": cfg(user.id)})
-        assert "allow_write=false" in out["error"]
-
-    def test_create_assoc_bad_data(self, super_user):
-        out = assoc.cmdb_create_instance_association.func(**{
-            "data": "x", "allow_write": True, "config": cfg(super_user.id)})
-        assert "must be a dict" in out["error"]
-
-    def test_create_assoc_success(self, super_user):
-        with patch.object(assoc.InstanceManage, "instance_association_create",
-                          return_value={"id": 11}) as m:
-            out = assoc.cmdb_create_instance_association.func(**{
-                "data": {"src": 1, "dst": 2}, "allow_write": True,
-                "config": cfg(super_user.id)})
-        assert out["data"] == {"id": 11}
-        assert m.call_args[0][1] == "cmdbsuper"
-
-    def test_delete_assoc_success(self, super_user):
-        with patch.object(assoc.InstanceManage, "instance_association_delete",
-                          return_value=None):
-            out = assoc.cmdb_delete_instance_association.func(**{
-                "asso_id": 4, "allow_write": True, "config": cfg(super_user.id)})
-        assert out["data"] == {"asso_id": 4, "deleted": True}
+def test_cmdb_search_instances_adds_next_step_hint_with_declared_model():
+    with patch("apps.opspilot.metis.llm.tools.cmdb.utils.CMDB") as rpc_cls:
+        rpc_cls.return_value.list_instances_for_llm.return_value = {
+            "count": 1,
+            "items": [{"inst_uuid": "u1", "monitor_id": "1_10.10.41.149_80"}],
+        }
+        out = inst.cmdb_search_instances.invoke(
+            {"model_id": "nginx"},
+            config={"configurable": {**cfg()["configurable"], "declared_cmdb_model": "nginx"}},
+        )
+    assert out["success"] is True
+    hint = out["_next_step_hint"]
+    assert "nginx" in hint
+    assert "monitor_id" in hint
+    assert "instance_ids" in hint
 
 
-# ----------------- search -----------------
-class TestSearch:
-    def test_fulltext_success(self, user):
-        with patch.object(srch, "build_permission_map", return_value={}), \
-             patch.object(srch.InstanceManage, "fulltext_search",
-                          return_value=[{"_id": 1}]):
-            out = srch.cmdb_fulltext_search.func(**{
-                "search": "web", "config": cfg(user.id)})
-        assert out["data"] == [{"_id": 1}]
-
-    def test_fulltext_empty_search(self, user):
-        out = srch.cmdb_fulltext_search.func(**{"search": "", "config": cfg(user.id)})
-        assert "search is required" in out["error"]
-
-    def test_fulltext_stats_success(self, user):
-        with patch.object(srch, "build_permission_map", return_value={}), \
-             patch.object(srch.InstanceManage, "fulltext_search_stats",
-                          return_value={"host": 3}):
-            out = srch.cmdb_fulltext_search_stats.func(**{
-                "search": "web", "config": cfg(user.id)})
-        assert out["data"] == {"host": 3}
-
-    def test_fulltext_stats_empty(self, user):
-        out = srch.cmdb_fulltext_search_stats.func(
-            **{"search": "", "config": cfg(user.id)})
-        assert "search is required" in out["error"]
-
-    def test_fulltext_by_model_success(self, user):
-        with patch.object(srch, "build_permission_map", return_value={}), \
-             patch.object(srch.InstanceManage, "fulltext_search_by_model",
-                          return_value={"insts": [], "count": 0}) as m:
-            out = srch.cmdb_fulltext_search_by_model.func(**{
-                "search": "web", "model_id": "host", "page": 2, "page_size": 5,
-                "config": cfg(user.id)})
-        assert out["data"]["count"] == 0
-        assert m.call_args.kwargs["page"] == 2
-        assert m.call_args.kwargs["page_size"] == 5
-
-    def test_fulltext_by_model_missing_model(self, user):
-        out = srch.cmdb_fulltext_search_by_model.func(**{
-            "search": "x", "model_id": "", "config": cfg(user.id)})
-        assert "model_id is required" in out["error"]
+def test_cmdb_get_monitor_ids_requires_inst_uuids():
+    out = inst.cmdb_get_monitor_ids.invoke({"inst_uuids": []}, config=cfg())
+    assert out["success"] is False
+    assert "inst_uuids is required" in out["error"]
 
 
-# ----------------- models -----------------
-class TestModels:
-    def test_list_models_grouping(self, user):
-        models = [
-            {"classification_id": "net", "model_id": "switch", "model_name": "交换机"},
-            {"classification_id": "net", "model_id": "router", "model_name": "路由器"},
-            {"classification_id": "", "model_id": "skip", "model_name": "x"},  # no cat
-        ]
-        with patch.object(mdl, "build_permission_map", return_value={}), \
-             patch.object(mdl.ModelManage, "search_model", return_value=models):
-            out = mdl.cmdb_list_models.func(**{"config": cfg(user.id)})
-        cats = out["data"]["model_categories"]
-        assert len(cats) == 1
-        assert cats[0]["category"] == "net"
-        assert {m["id"] for m in cats[0]["models"]} == {"switch", "router"}
+def test_cmdb_tools_require_caller_identity():
+    out = inst.cmdb_get_instance.invoke({"inst_uuid": "u1"}, config={"configurable": {}})
+    assert out["success"] is False
+    assert "caller_identity" in out["error"]
 
-    def test_get_model_info_success(self, user):
-        with patch.object(mdl.ModelManage, "search_model_info",
-                          return_value={"model_id": "host", "model_name": "主机"}), \
-             patch.object(mdl, "build_permission_map", return_value={}), \
-             patch.object(mdl, "ensure_model_permission", return_value=None):
-            out = mdl.cmdb_get_model_info.func(**{
-                "model_id": "host", "config": cfg(user.id)})
-        assert out["data"]["model_name"] == "主机"
 
-    def test_get_model_info_missing(self, user):
-        out = mdl.cmdb_get_model_info.func(**{"model_id": "", "config": cfg(user.id)})
-        assert "model_id is required" in out["error"]
+def test_cmdb_create_instance_passes_user_info():
+    with patch("apps.opspilot.metis.llm.tools.cmdb.utils.CMDB") as rpc_cls:
+        rpc_cls.return_value.create_instance_for_llm.return_value = {"inst_uuid": "u1"}
+        out = inst.cmdb_create_instance.invoke(
+            {"model_id": "host", "instance_info": {"inst_name": "box1"}},
+            config=cfg(),
+        )
+    assert out["success"] is True
+    params = rpc_cls.return_value.create_instance_for_llm.call_args.kwargs["params"]
+    assert params["instance_info"] == {"inst_name": "box1"}
+    assert params["user_info"]["user"] == "alice"
+    assert params["operator"] == "alice"
 
-    def test_get_model_info_not_found(self, user):
-        with patch.object(mdl.ModelManage, "search_model_info", return_value=None):
-            out = mdl.cmdb_get_model_info.func(**{
-                "model_id": "host", "config": cfg(user.id)})
-        assert "model not found" in out["error"]
 
-    def test_list_model_attrs_filters_display_field(self, user):
-        attrs = [
-            {"attr_id": "name", "is_display_field": True},
-            {"attr_id": "ip", "is_display_field": False},
-            {"attr_id": "os"},
-        ]
-        with patch.object(mdl.ModelManage, "search_model_info",
-                          return_value={"model_id": "host"}), \
-             patch.object(mdl, "build_permission_map", return_value={}), \
-             patch.object(mdl, "ensure_model_permission", return_value=None), \
-             patch.object(mdl.ModelManage, "search_model_attr", return_value=attrs):
-            out = mdl.cmdb_list_model_attrs.func(**{
-                "model_id": "host", "config": cfg(user.id)})
-        ids = {a["attr_id"] for a in out["data"]}
-        assert ids == {"ip", "os"}  # display field filtered out
+def test_cmdb_list_models_uses_search_models():
+    with patch("apps.opspilot.metis.llm.tools.cmdb.utils.CMDB") as rpc_cls:
+        rpc_cls.return_value.search_models_for_llm.return_value = [{"model_id": "host"}]
+        out = mdl.cmdb_list_models.invoke({}, config=cfg())
+    assert out["data"] == [{"model_id": "host"}]
 
-    def test_list_model_attrs_not_found(self, user):
-        with patch.object(mdl.ModelManage, "search_model_info", return_value=None):
-            out = mdl.cmdb_list_model_attrs.func(**{
-                "model_id": "host", "config": cfg(user.id)})
-        assert "model not found" in out["error"]
+
+def test_call_cmdb_params_unwraps_result_false():
+    with patch("apps.opspilot.metis.llm.tools.cmdb.utils.CMDB") as rpc_cls:
+        rpc_cls.return_value.get_instance_by_uuid.return_value = {"result": False, "message": "denied"}
+        out = call_cmdb_params("get_instance_by_uuid", cfg(), inst_uuid="u1")
+    assert out == {"success": False, "error": "denied"}
+
+
+@pytest.mark.parametrize("tool_name,payload,method,kwargs_mode,extra", _CMDB_TOOL_CASES)
+def test_cmdb_tools_map_to_rpc(tool_name, payload, method, kwargs_mode, extra):
+    tool = getattr(cmdb_tools, tool_name)
+    with patch("apps.opspilot.metis.llm.tools.cmdb.utils.CMDB") as rpc_cls:
+        getattr(rpc_cls.return_value, method).return_value = {"ok": True}
+        out = tool.invoke(payload, config=cfg())
+    assert out == {"success": True, "data": {"ok": True}}
+    call = getattr(rpc_cls.return_value, method)
+    call.assert_called_once()
+    kwargs = call.call_args.kwargs
+    if kwargs_mode:
+        assert kwargs["user_info"] == {"user": "alice", "domain": "tenant-a.com", "team": 12, "include_children": True}
+        for key, value in extra.items():
+            assert kwargs[key] == value
+        return
+    params = kwargs["params"]
+    assert params["protocol_version"] == "2"
+    assert params["operator"] == "alice"
+    assert params["organization_ids"] == [12]
+    assert params["user_info"]["user"] == "alice"
+    for key, value in extra.items():
+        assert params[key] == value
+
+
+@pytest.mark.parametrize(
+    "tool_name,payload",
+    [(name, payload) for name, payload, *_rest in _CMDB_TOOL_CASES]
+    + [
+        ("cmdb_search_instances", {"model_id": "host"}),
+        ("cmdb_create_instance", {"model_id": "host", "instance_info": {"inst_name": "box1"}}),
+    ],
+)
+def test_every_cmdb_tool_requires_caller_identity(tool_name, payload):
+    tool = getattr(cmdb_tools, tool_name)
+    out = tool.invoke(payload, config={"configurable": {}})
+    assert out["success"] is False
+    assert "caller_identity" in out["error"]
+
+
+@pytest.mark.parametrize("wrapper_name", ["call_cmdb_params", "call_cmdb_kwargs"])
+@pytest.mark.parametrize(
+    "config",
+    [
+        None,
+        {},
+        {"configurable": {"allow_write": True, "is_superuser": True}},
+        cfg({**CALLER_IDENTITY, "username": ""}),
+        cfg({**CALLER_IDENTITY, "domain": ""}),
+        cfg({**CALLER_IDENTITY, "team_id": True}),
+        cfg({**CALLER_IDENTITY, "include_children": "true"}),
+    ],
+)
+def test_cmdb_rpc_rejects_missing_or_invalid_snapshot_before_client_creation(wrapper_name, config):
+    """旧写开关或伪用户字段不能替代真实调用方快照。"""
+    from apps.opspilot.metis.llm.tools.cmdb import utils
+
+    with patch.object(utils, "CMDB") as rpc_cls:
+        result = getattr(utils, wrapper_name)("get_instance_by_uuid", config, inst_uuid="u1")
+    assert result["success"] is False
+    assert "caller_identity" in result["error"]
+    rpc_cls.assert_not_called()
+
+
+def test_cmdb_params_identity_overrides_payload_and_preserves_unicode_result():
+    """身份只取可信快照；JSON 响应保持对象形态，不再测试已删除的字符串序列化。"""
+    with patch("apps.opspilot.metis.llm.tools.cmdb.utils.CMDB") as rpc_cls:
+        rpc_cls.return_value.get_instance_by_uuid.return_value = {"result": True, "data": {"名称": "主机"}}
+        result = call_cmdb_params(
+            "get_instance_by_uuid",
+            cfg(),
+            inst_uuid="u1",
+            operator="mallory",
+            organization_ids=[99],
+            user_info={"user": "mallory", "team": 99},
+        )
+    assert result == {"success": True, "data": {"名称": "主机"}}
+    params = rpc_cls.return_value.get_instance_by_uuid.call_args.kwargs["params"]
+    assert params["operator"] == "alice"
+    assert params["organization_ids"] == [12]
+    assert params["user_info"] == {"user": "alice", "domain": "tenant-a.com", "team": 12, "include_children": True}
+
+
+@pytest.mark.parametrize("wrapper_name", ["call_cmdb_params", "call_cmdb_kwargs"])
+def test_cmdb_rpc_write_denial_is_preserved_even_with_legacy_allow_write(wrapper_name):
+    """写权限由服务端执行，旧 allow_write 开关不能把 RPC 拒绝包装成成功。"""
+    from apps.opspilot.metis.llm.tools.cmdb import utils
+
+    config = cfg()
+    config["configurable"]["allow_write"] = True
+    with patch.object(utils, "CMDB") as rpc_cls:
+        rpc_cls.return_value.create_instance_for_llm.return_value = {"result": False, "message": "write denied"}
+        result = getattr(utils, wrapper_name)("create_instance_for_llm", config, model_id="host")
+    assert result["success"] is False
+    assert result["error"] == "write denied"
+    rpc_cls.return_value.create_instance_for_llm.assert_called_once()

@@ -11,7 +11,9 @@ import React, {
 import { useDataSourceManager } from '@/app/ops-analysis/hooks/useDataSource';
 import { useSingleValueConfig } from '@/app/ops-analysis/hooks/useSingleValueConfig';
 import { useDataSourceApi } from '@/app/ops-analysis/api/dataSource';
-import type { DatasourceItem } from '@/app/ops-analysis/types/dataSource';
+import { applyParamInputOverrides, discardLinkedFilterDrafts } from '@/app/ops-analysis/utils/componentFilterOptions';
+import type { DatasourceItem, ParamItem } from '@/app/ops-analysis/types/dataSource';
+import type { FilterBindings } from '@/app/ops-analysis/types/dashBoard';
 import type {
   NodeConfPanelProps,
   NodeConfigFormValues,
@@ -21,10 +23,16 @@ import { NODE_DEFAULTS } from '../constants/nodeDefaults';
 import { initThresholdColors } from '@/app/ops-analysis/utils/thresholdUtils';
 import { canEnableCompare } from '@/app/ops-analysis/utils/compareQuery';
 import { SingleValueSettingsSection } from '@/app/ops-analysis/components/singleValueSettingsSection';
+import { requiredParamsMessage } from '@/app/ops-analysis/utils/requiredParams';
 import { useTranslation } from '@/utils/i18n';
 import DataSourceParamsConfig from '@/app/ops-analysis/components/paramsConfig';
 import DataSourceSelect from '@/app/ops-analysis/components/dataSourceSelect';
 import { normalizeColorFields } from '../utils/formColorUtils';
+import {
+  buildDefaultFilterBindings,
+  resolveWidgetRequest,
+} from '@/app/ops-analysis/utils/widgetDataTransform';
+import { computePreviewDefinitions } from '@/app/ops-analysis/components/widgetConfig/utils/widgetConfigFormState';
 import {
   Form,
   Input,
@@ -33,10 +41,12 @@ import {
   Button,
   Drawer,
   ColorPicker,
+  message,
 } from 'antd';
 
 type SingleValueFormValues = NodeConfigFormValues & {
   params?: Record<string, unknown>;
+  compareMode?: 'percent' | 'value';
 };
 
 const SingleValueNodePanel: React.FC<NodeConfPanelProps> = ({
@@ -45,6 +55,9 @@ const SingleValueNodePanel: React.FC<NodeConfPanelProps> = ({
   visible = false,
   title,
   builtinNamespaceId,
+  filterDefinitions = [],
+  globalFilterValues,
+  canRepairOptionSource = false,
   onClose,
   onConfirm,
   onCancel,
@@ -53,19 +66,25 @@ const SingleValueNodePanel: React.FC<NodeConfPanelProps> = ({
   const [currentDataSource, setCurrentDataSource] = useState<number | null>(null);
   const [filteredDataSources, setFilteredDataSources] = useState<DatasourceItem[]>([]);
   const initializedRef = useRef<string | null>(null);
+  const [filterBindings, setFilterBindings] = useState<FilterBindings>({});
 
   const { getSourceDataByApiId, getDataSourceBriefList } = useDataSourceApi();
   const { t } = useTranslation();
 
   const {
     dataSourcesLoading,
-    selectedDataSource,
+    selectedDataSource: catalog,
     setSelectedDataSource,
     ensureDataSource,
     setDefaultParamValues,
     restoreUserParamValues,
     processFormParamsForSubmit,
   } = useDataSourceManager();
+
+  const [overrides, setOverrides] = useState<ParamItem[]>([]);
+  const selectedDataSource = React.useMemo(() => catalog && overrides.length
+    ? { ...catalog, params: applyParamInputOverrides(catalog.params, overrides) }
+    : catalog, [catalog, overrides]);
 
   const singleValueConfig = useSingleValueConfig({
     form,
@@ -74,17 +93,22 @@ const SingleValueNodePanel: React.FC<NodeConfPanelProps> = ({
     dataSourceId: currentDataSource,
     getSourceDataByApiId,
     open: visible,
+    chartType: 'single',
+    filterDefinitions,
+    filterBindings,
+    unifiedFilterValues: globalFilterValues,
   });
 
   const initializeNewNode = useCallback(() => {
     const defaultValues: SingleValueFormValues = {
       dataSource: undefined,
       compare: false,
+      compareMode: 'percent',
       params: {},
       selectedFields: [],
       name: '',
       nameFontSize: 12,
-      nameColor: '#666666',
+      nameColor: 'var(--color-text-3)',
       unit: '',
       conversionFactor: 1,
       decimalPlaces: 2,
@@ -94,6 +118,8 @@ const SingleValueNodePanel: React.FC<NodeConfPanelProps> = ({
 
     setCurrentDataSource(null);
     setSelectedDataSource(undefined);
+    setOverrides([]);
+    setFilterBindings({});
     singleValueConfig.resetSingleValueConfig();
 
     form.resetFields();
@@ -111,7 +137,10 @@ const SingleValueNodePanel: React.FC<NodeConfPanelProps> = ({
         name: editingNodeData.name,
         dataSource: valueConfig.dataSource,
         compare: valueConfig.compare,
+        compareMode: valueConfig.compareMode || 'percent',
         selectedFields: valueConfig.selectedFields,
+        scalarCalcMethod: valueConfig.scalarCalc?.method,
+        scalarCalcTimeField: valueConfig.scalarCalc?.timeField,
         fontSize: styleConfig.fontSize,
         textColor: normalizeColorForForm(styleConfig.textColor),
         backgroundColor: normalizeColorForForm(styleConfig.backgroundColor),
@@ -140,6 +169,7 @@ const SingleValueNodePanel: React.FC<NodeConfPanelProps> = ({
       if (valueConfig.dataSource) {
         const selectedSource = await ensureDataSource(valueConfig.dataSource);
         setSelectedDataSource(selectedSource);
+        setOverrides(valueConfig.dataSourceParams ?? []);
 
         // 如果数据源不再支持 compare，强制关闭
         if (formValues.compare && !canEnableCompare({
@@ -161,9 +191,26 @@ const SingleValueNodePanel: React.FC<NodeConfPanelProps> = ({
               params,
             );
           }
+
+          const previewDefs = computePreviewDefinitions(
+            filterDefinitions,
+            selectedSource,
+          );
+          setFilterBindings(
+            buildDefaultFilterBindings(
+              valueConfig.dataSourceParams?.length
+                ? valueConfig.dataSourceParams
+                : selectedSource.params,
+              previewDefs,
+              valueConfig.filterBindings,
+            ) || {},
+          );
+        } else {
+          setFilterBindings({});
         }
       } else {
         setSelectedDataSource(undefined);
+        setFilterBindings({});
       }
 
       form.setFieldsValue(formValues);
@@ -175,6 +222,7 @@ const SingleValueNodePanel: React.FC<NodeConfPanelProps> = ({
       setDefaultParamValues,
       restoreUserParamValues,
       singleValueConfig,
+      filterDefinitions,
     ]
   );
 
@@ -220,6 +268,7 @@ const SingleValueNodePanel: React.FC<NodeConfPanelProps> = ({
       setCurrentDataSource(dataSourceId);
       const selectedSource = await ensureDataSource(dataSourceId);
       setSelectedDataSource(selectedSource);
+      setOverrides([]);
       singleValueConfig.setSingleValueTreeData([]);
       singleValueConfig.setSelectedFields([]);
 
@@ -229,6 +278,7 @@ const SingleValueNodePanel: React.FC<NodeConfPanelProps> = ({
         dataSource: dataSourceId,
         compare: false,
         selectedFields: [],
+        scalarCalcTimeField: undefined,
       });
 
       if (selectedSource?.params?.length) {
@@ -239,11 +289,28 @@ const SingleValueNodePanel: React.FC<NodeConfPanelProps> = ({
         form.setFieldsValue({
           ...currentValues,
           selectedFields: [],
+          scalarCalcTimeField: undefined,
           params,
         });
+        const previewDefs = computePreviewDefinitions(
+          filterDefinitions,
+          selectedSource,
+        );
+        setFilterBindings(
+          buildDefaultFilterBindings(selectedSource.params, previewDefs) || {},
+        );
+      } else {
+        setFilterBindings({});
       }
     },
-    [ensureDataSource, setSelectedDataSource, form, setDefaultParamValues, singleValueConfig]
+    [
+      ensureDataSource,
+      setSelectedDataSource,
+      form,
+      setDefaultParamValues,
+      singleValueConfig,
+      filterDefinitions,
+    ]
   );
 
   const handleConfirm = useCallback(async () => {
@@ -254,15 +321,35 @@ const SingleValueNodePanel: React.FC<NodeConfPanelProps> = ({
       );
 
       if (values.params && selectedDataSource?.params) {
-        values.dataSourceParams = processFormParamsForSubmit(
+        const processed = processFormParamsForSubmit(
           values.params as Parameters<typeof processFormParamsForSubmit>[0],
           selectedDataSource.params,
         );
+        values.dataSourceParams = discardLinkedFilterDrafts(
+          processed, catalog?.params ?? [], filterDefinitions, filterBindings,
+        );
+        const { missing } = resolveWidgetRequest({
+          config: { dataSourceParams: values.dataSourceParams, filterBindings },
+          dataSource: selectedDataSource,
+          filterDefinitions,
+          unifiedFilterValues: globalFilterValues,
+          t,
+        });
+        if (missing.length) {
+          message.warning(requiredParamsMessage(missing, t, filterDefinitions, filterBindings));
+          return;
+        }
         delete values.params;
       }
 
       values.thresholdColors = singleValueConfig.thresholdColors;
       values.compare = !!values.compare;
+      if (values.compare) {
+        values.compareMode = values.compareMode || 'percent';
+      }
+      if (filterBindings && Object.keys(filterBindings).length > 0) {
+        values.filterBindings = filterBindings;
+      }
 
       onConfirm?.(values);
     } catch (error) {
@@ -271,9 +358,14 @@ const SingleValueNodePanel: React.FC<NodeConfPanelProps> = ({
   }, [
     form,
     selectedDataSource,
+    catalog,
     processFormParamsForSubmit,
     onConfirm,
     singleValueConfig.thresholdColors,
+    filterBindings,
+    filterDefinitions,
+    globalFilterValues,
+    t,
   ]);
 
   const handleCancel = () => {
@@ -290,6 +382,7 @@ const SingleValueNodePanel: React.FC<NodeConfPanelProps> = ({
       placement="right"
       width={680}
       open={visible}
+      destroyOnHidden
       onClose={onClose}
       footer={
         <div className="flex justify-end space-x-2">
@@ -306,7 +399,7 @@ const SingleValueNodePanel: React.FC<NodeConfPanelProps> = ({
         </div>
       }
     >
-      <Form form={form} labelCol={{ span: 5 }} layout="horizontal">
+      <Form form={form} layout="vertical">
         {/* 基础设置 */}
         <div className="mb-6">
           <div className="font-bold text-(--color-text-1) mb-4">
@@ -337,18 +430,22 @@ const SingleValueNodePanel: React.FC<NodeConfPanelProps> = ({
           </Form.Item>
         </div>
 
-        {/* 参数 */}
-        {selectedDataSource?.params && selectedDataSource.params.length > 0 && (
+        {Boolean(selectedDataSource?.params?.length) && (
           <div className="mb-6">
-            <div className="font-bold text-(--color-text-1) mb-4">
-              {t('dashboard.queryParams')}
-            </div>
             <Spin size="small" spinning={dataSourcesLoading}>
               <DataSourceParamsConfig
+                key={editingNodeData?.id}
                 selectedDataSource={selectedDataSource}
                 readonly={readonly || dataSourcesLoading}
-                includeFilterTypes={['params', 'fixed', 'filter']}
+                onFilterBindingsChange={setFilterBindings}
+                onFilterConfigChange={(param) => setOverrides((prev) => [
+                  ...prev.filter((item) => item.name !== param.name), param,
+                ])}
                 fieldPrefix="params"
+                globalFilters={filterDefinitions}
+                filterBindings={filterBindings}
+                globalFilterValues={globalFilterValues}
+                canRepairOptionSource={canRepairOptionSource}
               />
             </Spin>
           </div>

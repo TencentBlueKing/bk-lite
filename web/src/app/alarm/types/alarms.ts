@@ -1,4 +1,14 @@
+import type { ReactNode } from 'react';
 import type { Pagination, TableDataItem } from '@/app/alarm/types/types';
+
+export interface MonitorObjectSnapshot {
+  monitor_id: string;
+  cmdb_id: string | null;
+  node_id?: string | null;
+  resource_type: string | null;
+  resource_name: string | null;
+}
+
 export interface GroupInfo {
   name?: string;
   description?: string;
@@ -20,15 +30,33 @@ export interface MetricInfo {
   dimensions?: string[];
 }
 
+export interface NotifyRecipient {
+  username: string;
+  display_name: string;
+}
+
+export interface NotifyRecord {
+  notify_time: string;
+  channel: string;
+  channel_name: string;
+  recipients: NotifyRecipient[];
+  result: 'success' | 'failed' | 'partial_success';
+  failure_reason: string | null;
+}
+
 export interface AlarmTableDataItem {
+  push_source_ids?: string[];
+  source_names?: string[];
   id: number;
   event_count: number;
-  source_names: string;
   duration: string;
   operator_user: string;
+  owners?: string[];
   operator: string[];
+  team?: Array<string | number>;
   created_at: string;
   updated_at: string;
+  closed_at: string | null;
   alert_id: string;
   status: string;
   level: keyof LevelMap;
@@ -40,8 +68,11 @@ export interface AlarmTableDataItem {
   resource_id: string;
   resource_name: string;
   resource_type: string;
+  monitor_objects?: MonitorObjectSnapshot[];
   operate: string | null;
-  notification_status: string;
+  notify_status?: string;
+  notify_total?: number;
+  notify_records?: NotifyRecord[];
   [key: string]: any;
 }
 export interface RuleInfo {
@@ -167,6 +198,8 @@ export interface FiltersConfig {
   level: string[];
   state: string[];
   alarm_source: string[];
+  push_source_ids: string[];
+  resource_names: string[];
 }
 export interface ThresholdField {
   level: string;
@@ -342,19 +375,24 @@ export interface AlarmActionProps {
   displayMode?: 'inline' | 'dropdown';
   from?: 'alarm' | 'incident';
   onAction: () => void;
+  /** 行内最多展示的按钮数，其余收到悬停菜单。 */
+  maxVisible?: number;
+  /** 排在状态操作前面的按钮，例如详情。会计入 maxVisible。 */
+  leading?: ReactNode[];
 }
 
 export interface AlarmTableProps {
   dataSource: TableDataItem[];
   pagination?: Pagination;
   loading: boolean;
-  tableScrollY: string;
+  tableScrollY?: string;
   selectedRowKeys: React.Key[];
   onChange: (pag: any) => void;
   onRefresh: () => void;
   onSelectionChange: (keys: React.Key[]) => void;
   extraActions?: (record: TableDataItem) => React.ReactNode;
   readonly?: boolean;
+  openAlertId?: string;
 }
 export interface EventRawData {
   item: string;
@@ -383,6 +421,7 @@ export interface EventItem {
   end_time: string;
   source_name: string;
   raw_data: EventRawData;
+  enrichment?: Record<string, unknown>;
   received_at: string;
   title: string;
   description: string;
@@ -395,6 +434,8 @@ export interface EventItem {
   resource_id: string;
   resource_type: string;
   resource_name: string;
+  monitor_id?: string | null;
+  cmdb_id?: string | null;
   status: string;
   assignee: any[];
   note: string | null;
@@ -409,6 +450,9 @@ export interface SearchFilterCondition {
 }
 export interface SearchFilterProps {
   onSearch: (condition: SearchFilterCondition, rawValue?: any) => void;
+  condition?: SearchFilterCondition | null;
+  /** 记住上次选中的筛选项，刷新后仍选中该项。 */
+  fieldStorageKey?: string;
   attrList: Array<{
     attr_id: string;
     attr_name: string;

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Tree, Spin, Input, Empty } from 'antd';
 import { TreeItem, TableDataItem, TreeSortData } from '@/app/monitor/types';
 import { useTranslation } from '@/utils/i18n';
@@ -6,7 +6,15 @@ import type { TreeProps, TreeDataNode } from 'antd';
 import { cloneDeep } from 'lodash';
 import ObjectIcon from '@/app/monitor/components/objectIcon';
 import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
+import EmptyModelVisibilityToggle from '@/components/empty-model-visibility-toggle';
+import { useHideEmptyModelPreference } from '@/components/empty-model-visibility-toggle/useHideEmptyModelPreference';
+import {
+  MONITOR_OBJECT_TREE_HIDE_EMPTY_MODEL_KEY,
+  omitEmptyCountedNodes,
+  treeHasInstanceCounts,
+} from '@/utils/emptyModelTree';
 import styles from './index.module.scss';
+import { shouldNotifyTreeNodeSelect } from './selectionNotify';
 
 const { Search } = Input;
 
@@ -16,6 +24,8 @@ interface TreeComponentProps {
   loading?: boolean;
   draggable?: boolean;
   showAllMenu?: boolean;
+  /** 允许选中带 children 的一级分类（如「数据库」），用于按分类展示全部能力 */
+  allowParentSelect?: boolean;
   onNodeSelect?: (key: string) => void;
   onNodeDrag?: (sortNodes: TreeSortData[], nodes: TreeDataNode[]) => void;
 }
@@ -26,6 +36,7 @@ const TreeComponent: React.FC<TreeComponentProps> = ({
   loading = false,
   draggable = false,
   showAllMenu = false,
+  allowParentSelect = false,
   onNodeSelect,
   onNodeDrag
 }) => {
@@ -35,20 +46,28 @@ const TreeComponent: React.FC<TreeComponentProps> = ({
   const [treeSearchValue, setTreeSearchValue] = useState<string>('');
   const [originalTreeData, setOriginalTreeData] = useState<TreeItem[]>([]);
   const [treeData, setTreeData] = useState<TreeItem[]>([]);
+  const lastNotifiedKeyRef = useRef('');
+  const appliedSearchRef = useRef('');
+  const {
+    hideEmptyModels,
+    hideEmptyModelsRef,
+    preferenceReady,
+    updateHideEmptyModels,
+  } = useHideEmptyModelPreference(MONITOR_OBJECT_TREE_HIDE_EMPTY_MODEL_KEY);
 
-  useEffect(() => {
-    if (defaultSelectedKey) {
-      setSelectedKeys([defaultSelectedKey]);
-      onNodeSelect?.(defaultSelectedKey as string);
+  const notifyNodeSelect = (key: React.Key) => {
+    if (!shouldNotifyTreeNodeSelect(lastNotifiedKeyRef.current, key)) {
+      return;
     }
-  }, [defaultSelectedKey]);
+    lastNotifiedKeyRef.current = String(key);
+    onNodeSelect?.(String(key));
+  };
 
   useEffect(() => {
-    setOriginalTreeData(data);
-    const filteredData = filterAllMenu(data);
-    setTreeData(filteredData);
-    setExpandedKeys(filteredData.map((item) => item.key));
-  }, [data]);
+    if (!defaultSelectedKey) return;
+    setSelectedKeys([defaultSelectedKey]);
+    notifyNodeSelect(defaultSelectedKey);
+  }, [defaultSelectedKey]);
 
   const filterAllMenu = (data: TreeItem[], searchValue: string = '') => {
     if (!showAllMenu) {
@@ -60,11 +79,54 @@ const TreeComponent: React.FC<TreeComponentProps> = ({
     return data;
   };
 
+  const collectKeysWithChildren = (nodes: TreeItem[]): React.Key[] => {
+    const keys: React.Key[] = [];
+    nodes.forEach((item) => {
+      if (item.children?.length) {
+        keys.push(item.key);
+        keys.push(...collectKeysWithChildren(item.children));
+      }
+    });
+    return keys;
+  };
+
+  const restoreMatchingNodeChildren = (
+    filtered: TreeItem[],
+    original: TreeItem[],
+    searchValue: string
+  ): TreeItem[] => {
+    const needle = searchValue.toLowerCase();
+    return filtered.map((item) => {
+      const originalItem = original.find((orig) => orig.key === item.key);
+      if (!originalItem) return item;
+      const titleMatches = String(item.title).toLowerCase().includes(needle);
+      const originalChildren = originalItem.children || [];
+      if (
+        titleMatches &&
+        (!item.children || item.children.length === 0) &&
+        originalChildren.length
+      ) {
+        return { ...item, children: originalChildren };
+      }
+      return {
+        ...item,
+        children: restoreMatchingNodeChildren(
+          item.children || [],
+          originalChildren,
+          searchValue
+        )
+      };
+    });
+  };
+
   const handleSelect = (selectedKeys: React.Key[], info: any) => {
-    const isFirstLevel = !!info.node?.children?.length;
-    if (!isFirstLevel && selectedKeys?.length) {
+    const hasChildren = !!info.node?.children?.length;
+    // 默认仅叶子可选；allowParentSelect 时一级分类也可选（如点「数据库」看该类全部能力）。
+    // 带 label 的监控对象（如 Cisco Meraki）即使挂了派生子节点也要能选中。
+    const isObjectNode = Boolean(info.node?.label);
+    if ((!hasChildren || allowParentSelect || isObjectNode) && selectedKeys?.length) {
       setSelectedKeys(selectedKeys);
-      onNodeSelect?.(selectedKeys[0] as string);
+      notifyNodeSelect(selectedKeys[0]);
     }
   };
 
@@ -86,48 +148,47 @@ const TreeComponent: React.FC<TreeComponentProps> = ({
       .filter(Boolean) as TreeItem[];
   };
 
+  const buildVisibleTree = (
+    source: TreeItem[],
+    searchValue: string,
+    hideEmpty: boolean
+  ) => {
+    const searched = searchValue
+      ? restoreMatchingNodeChildren(
+        filterAllMenu(filterTree(source, searchValue), searchValue),
+        source,
+        searchValue
+      )
+      : filterAllMenu(source);
+    return hideEmpty ? omitEmptyCountedNodes(searched) : searched;
+  };
+
+  useEffect(() => {
+    setOriginalTreeData(data);
+    appliedSearchRef.current = '';
+    const next = buildVisibleTree(data, '', hideEmptyModelsRef.current);
+    setTreeData(next);
+    setExpandedKeys(next.map((item) => item.key));
+  }, [data]);
+
   const handleSearchTree = (value: string) => {
-    if (!value) {
-      const filteredData = filterAllMenu(originalTreeData);
-      setTreeData(filteredData);
-      setExpandedKeys(filteredData.map((item) => item.key));
-      return;
-    }
-    const filteredData = filterTree(originalTreeData, value);
-    const allMenuFilteredData = filterAllMenu(filteredData, value);
-    // 检查是否只有一级菜单匹配，如果是，则展开并显示所有子节点
-    const expandedFilteredData = allMenuFilteredData.map((item: any) => {
-      // 如果一级菜单匹配但没有子节点匹配到搜索条件，则显示所有子节点
-      const originalItem = originalTreeData.find(
-        (orig) => orig.key === item.key
-      );
-      if (
-        originalItem &&
-        item.title.toLowerCase().includes(value.toLowerCase()) &&
-        (!item.children || item.children.length === 0) &&
-        originalItem.children
-      ) {
-        return {
-          ...item,
-          children: originalItem.children
-        };
-      }
-      return item;
-    });
-    setTreeData(expandedFilteredData);
-    // 自动展开所有包含匹配结果的一级节点
-    const keysToExpand: React.Key[] = [];
-    expandedFilteredData.forEach((item: any) => {
-      // 展开一级菜单匹配的节点
-      if (item.title.toLowerCase().includes(value.toLowerCase())) {
-        keysToExpand.push(item.key);
-      }
-      // 展开包含匹配子节点的一级节点
-      if (item.children && item.children.length > 0) {
-        keysToExpand.push(item.key);
-      }
-    });
-    setExpandedKeys(keysToExpand);
+    appliedSearchRef.current = value;
+    const next = buildVisibleTree(
+      originalTreeData,
+      value,
+      hideEmptyModelsRef.current
+    );
+    setTreeData(next);
+    setExpandedKeys(
+      value ? collectKeysWithChildren(next) : next.map((item) => item.key)
+    );
+  };
+
+  const handleHideEmptyModelsChange = (hide: boolean) => {
+    updateHideEmptyModels(hide);
+    setTreeData(
+      buildVisibleTree(originalTreeData, appliedSearchRef.current, hide)
+    );
   };
 
   const onDrop: TreeProps['onDrop'] = (info) => {
@@ -256,6 +317,8 @@ const TreeComponent: React.FC<TreeComponentProps> = ({
     });
   };
 
+  const showEmptyModelToggle = preferenceReady && treeHasInstanceCounts(data);
+
   return (
     <div className="h-full">
       <Spin spinning={loading}>
@@ -267,6 +330,14 @@ const TreeComponent: React.FC<TreeComponentProps> = ({
           onChange={(e) => setTreeSearchValue(e.target.value)}
           onSearch={handleSearchTree}
         />
+        {showEmptyModelToggle ? (
+          <div className="mb-[10px] flex items-center">
+            <EmptyModelVisibilityToggle
+              hideEmptyModels={hideEmptyModels}
+              onChange={handleHideEmptyModelsChange}
+            />
+          </div>
+        ) : null}
         {treeData.length ? (
           <div className={styles.treeWrap}>
             <Tree

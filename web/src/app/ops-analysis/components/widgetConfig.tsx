@@ -1,91 +1,192 @@
+/**
+ * 组件配置抽屉协调器：只负责打开/关闭、回填、预览、保存。
+ * 图表类型表单在 widgetConfig/sections；回填/重置/预览签名在 widgetConfigFormState。
+ */
 import React, { useEffect, useState, useMemo, useCallback, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { useTranslation } from '@/utils/i18n';
 import useUnsavedConfirm from '@/hooks/useUnsavedConfirm';
+import { markFormPristine } from '@/utils/formPristine';
 import {
   ViewConfigProps,
   ViewConfigItem,
   UnifiedFilterDefinition,
   FilterBindings,
-  ValueConfig,
   FilterValue,
-  DashboardActionConfig,
+  ValueConfig,
+  WidgetConfig,
 } from '@/app/ops-analysis/types/dashBoard';
 import {
   Drawer,
   Button,
   Form,
   Input,
-  Radio,
   Select,
-  Tooltip,
+  Tabs,
   message,
 } from 'antd';
-import { QuestionCircleOutlined, SwapOutlined } from '@ant-design/icons';
+import InteractionLinkSection from '@/app/ops-analysis/components/widgetConfig/sections/interactionLinkSection';
+import { EyeOutlined } from '@ant-design/icons';
 import { useDataSourceManager } from '@/app/ops-analysis/hooks/useDataSource';
 import { useSingleValueConfig } from '@/app/ops-analysis/hooks/useSingleValueConfig';
 import {
   getChartTypeList,
   ChartTypeItem,
 } from '@/app/ops-analysis/constants/common';
-import DataSourceParamsConfig from '@/app/ops-analysis/components/paramsConfig';
 import { SingleValueSettingsSection } from '@/app/ops-analysis/components/singleValueSettingsSection';
-import { FilterBindingPanel } from '@/app/ops-analysis/components/unifiedFilter';
+import { ParamInputConfigEditor } from '@/app/ops-analysis/components/paramInputConfigEditor';
 import { useDataSourceApi } from '@/app/ops-analysis/api/dataSource';
+import { buildLineBarValueFieldOptions, defaultDisplayFields, normalizeLineBarFieldList } from '@/app/ops-analysis/utils/lineBarFieldMapping';
 import {
-  getFilterDefinitionId,
-  getBindableFilterParams,
   buildDefaultFilterBindings,
+  buildDataVariableRequestParams,
+  resolveWidgetRequest,
 } from '@/app/ops-analysis/utils/widgetDataTransform';
-import { canEnableCompare } from '@/app/ops-analysis/utils/compareQuery';
+import { requiredParamsMessage } from '@/app/ops-analysis/utils/requiredParams';
+import { readWidgetQuerySources } from '@/app/ops-analysis/composedLineBar/querySources';
+import { DataVariableRuntimeProvider, withDatasourceNamespace } from '@/app/ops-analysis/context/dataVariableRuntime';
+import {
+  collectVariableIds,
+  isDataVariableRef,
+  runDataVariables,
+  widgetQueryToDataVariable,
+  type DataVariable,
+} from '@/app/ops-analysis/utils/dataVariable';
+import { optionQueryEditorContext } from '@/app/ops-analysis/utils/optionsQueryCandidates';
+import { applyParamInputOverrides, discardLinkedFilterDrafts } from '@/app/ops-analysis/utils/componentFilterOptions';
+import {
+  clearComponentParamSwitch,
+  findComponentSwitchParams,
+  reconcileComponentParamValue,
+  sameParamValue,
+  supportsComponentSwitch,
+} from '@/app/ops-analysis/utils/componentParamSwitch';
 import type {
   DatasourceItem,
+  InputControlConfig,
+  InputOption,
   ParamItem,
   ResponseFieldDefinition,
 } from '@/app/ops-analysis/types/dataSource';
 import { initThresholdColors } from '@/app/ops-analysis/utils/thresholdUtils';
+import { ValueFormatConfigSection } from '@/app/ops-analysis/components/ops-analysis-config-sections';
+import { ThresholdColorConfigSection } from '@/app/ops-analysis/components/thresholdColorConfigSection';
+import { ValueMappingsConfigSection } from '@/app/ops-analysis/components/valueMappingsConfigSection';
 import ComponentSelector from './widgetSelector';
-
+import {
+  ConfigSectionTabLabel,
+  ConfigSectionTitle,
+  DataSectionTabIcon,
+  InteractionSectionTabIcon,
+  StyleSectionTabIcon,
+} from './widgetConfig/configTitles';
 import { useTableConfig } from './widgetConfig/hooks/useTableConfig';
 import { TableSettingsSection } from './widgetConfig/sections/tableSettingsSection';
+import { ChartDisplayFields } from './widgetConfig/sections/chartDisplayFields';
 import { TopNSettingsSection } from './widgetConfig/sections/topNSettingsSection';
+import { NodeGraphSettingsSection } from './widgetConfig/sections/nodeGraphSettingsSection';
 import { GaugeSettingsSection } from './widgetConfig/sections/gaugeSettingsSection';
+import { RadarSettingsSection } from './widgetConfig/sections/radarSettingsSection';
+import { CardListSettingsSection } from './widgetConfig/sections/cardListSettingsSection';
+import { SingleValueStyleSection } from './widgetConfig/sections/singleValueStyleSection';
+import { WidgetConfigBasicFields } from './widgetConfig/sections/widgetConfigBasicFields';
+import { WidgetDatasourceChartTypeFields, WidgetQueryFields } from './widgetConfig/sections/widgetDatasourceChartTypeFields';
+import { NetworkStatusTopologyDataFields } from './widgetConfig/sections/networkStatusTopologyDataFields';
+import { resolveCardListSettingsRemountKey } from './widgetConfig/utils/cardListSettingsRemountKey';
+import { viewConfigReloadKey } from './widgetConfig/utils/viewConfigReloadKey';
 import {
   buildDisplayColumnsFromSchema,
   isDisplayableDefaultField,
 } from './widgetConfig/utils/columnProbing';
+import { buildRoleFieldOptions } from './widgetConfig/utils/chartFieldOptions';
+import { ChartRoleFieldsSection, buildChartRoleFields } from './widgetConfig/sections/chartRoleFieldsSection';
+import { LineBarOverlayFields, numericSettingsLabelKey } from './widgetConfig/sections/lineBarOverlayFields';
+import { ComposedLineBarFields, ComposedSourceSwitch } from './widgetConfig/sections/composedLineBarFields';
+import { composedSlotRows } from '@/app/ops-analysis/composedLineBar/seriesKeys';
+import { PieScalarFieldsSection } from './widgetConfig/sections/pieScalarFieldsSection';
 import {
   buildDisplayColumnFieldOptions,
   resolveDatasourceChartTypes,
   shouldShowTableFilterFields,
 } from './widgetConfig/utils/tableSettingsBehavior';
 import {
+  buildWidgetDraftConfig,
   buildWidgetSubmitConfig,
   type WidgetConfigFormValues,
 } from './widgetConfig/utils/submitConfig';
+import {
+  availableConfigSections,
+  emptySectionErrorFlags,
+  hiddenComposedSourceErrorSlot,
+  planComposedSourceValidationFailure,
+  planValidationFailure,
+  sectionErrorFlagsFromNames,
+  type ConfigSection,
+  type SectionErrorFlags,
+} from './widgetConfig/utils/configSectionErrors';
+import {
+  NETWORK_STATUS_TOPOLOGY,
+  applyOpenedValueConfigToFormValues,
+  completeComposedDraft,
+  rewriteComposedSourceParams,
+  buildDataFetchSignature,
+  buildDatasourceSwitchResetValues,
+  buildOpenedSceneWidgetTopology,
+  buildOpenedWidgetFormValues,
+  buildSceneWidgetSelectorResetValues,
+  computePreviewDefinitions,
+  getSceneWidgetSelectionType,
+  getWidgetChartTypeFlags,
+  isSceneWidgetSelection,
+  mergeNetworkStatusTopologyDraft,
+  resolveOpenedSceneWidgetType,
+} from './widgetConfig/utils/widgetConfigFormState';
+import WidgetConfigPreview from './widgetConfig/widgetConfigPreview';
 import { useNetworkStatusTopologyConfig } from './widgetConfig/hooks/useNetworkStatusTopologyConfig';
+import { RelatedTopologyAssetField } from './widgetConfig/sections/relatedTopologyAssetField';
+import { ApplicationTopologyFilterLinkage } from './widgetConfig/sections/applicationTopologyAssetField';
+import { Application3DWallFields } from './widgetConfig/sections/application3DWallFields';
+import { Room3DRackTopFields } from './widgetConfig/sections/room3DRackTopFields';
+import Room3DFilterLinkage from './widgetConfig/sections/room3DFilterLinkage';
+import { getDefaultScreenWidgetAppearance } from '@/app/ops-analysis/(pages)/view/screen/utils/layoutUtils';
+import { useWidgetCsvExportRegistry } from '@/app/ops-analysis/context/widgetCsvExportRegistry';
+import { interactionKindForChartType } from '@/app/ops-analysis/utils/interactionLink';
+import {
+  acceptPreviewRawWrite,
+  clearSampleKeyOnFetchFailure,
+  isCurrentInteractionSample,
+  nextInteractionSampleTicket,
+  planInteractionSample,
+  type InteractionSampleTicket,
+} from '@/app/ops-analysis/utils/interactionSample';
+import { isSceneWidgetType } from '@/app/ops-analysis/types/sceneWidgetCapability';
+import { ensurePrometheusQueryRequired } from '@/app/ops-analysis/utils/dataSourceParamContract';
+import {
+  coerceValueForMultiple,
+  isMultipleSelectInputConfig,
+  migrateParamItemsFromStringList,
+  normalizeDatasourceItemParams,
+} from '@/app/ops-analysis/utils/stringParamMultipleMigrate';
+
+interface PendingSectionScroll {
+  section: ConfigSection | null;
+  namePath: (string | number)[];
+}
+
+const readWidgetId = (item: ViewConfigItem | null | undefined) => (
+  item && 'i' in item ? String(item.i || '') : ''
+);
 
 interface ViewConfigPropsWithManager extends ViewConfigProps {
   dataSourceManager: ReturnType<typeof useDataSourceManager>;
   filterDefinitions?: UnifiedFilterDefinition[];
   unifiedFilterValues?: Record<string, FilterValue>;
+  dataVariables?: DataVariable[];
 }
 
-const NETWORK_STATUS_TOPOLOGY = 'networkStatusTopology';
-
-interface SelectorLike {
-  id?: unknown;
-  chartType?: unknown;
-  sceneWidgetType?: unknown;
-}
-
-const isSceneWidgetSelection = (item?: SelectorLike | null): boolean => {
-  if (!item) return false;
-
-  return (
-    item.sceneWidgetType === NETWORK_STATUS_TOPOLOGY ||
-    item.chartType === NETWORK_STATUS_TOPOLOGY ||
-    item.id === `scene:${NETWORK_STATUS_TOPOLOGY}`
-  );
+const COMPOSED_INTERACTION_PREFIX: Record<0 | 1, (string | number)[]> = {
+  0: ['sources', 0, 'interaction'],
+  1: ['sources', 1, 'interaction'],
 };
 
 const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
@@ -96,140 +197,281 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
   dataSourceManager,
   filterDefinitions = [],
   unifiedFilterValues = {},
+  dataVariables,
   builtinNamespaceId,
   showChartThemeMode = false,
+  surface = 'dashboard',
+  filterTemplateTokens = true,
+  showSingleValueStyle = true,
+  variant = 'drawer',
+  configSection,
+  onConfigSectionChange,
+  onSectionErrorsChange,
+  screenFrame,
+  onDirtyChange,
+  previewSingleStyle,
+  previewHost = null,
+  canRepairOptionSource = false,
+  onCreateDataVariable,
 }) => {
   const { t } = useTranslation();
+  const canvasRawDataRegistry = useWidgetCsvExportRegistry();
   const guardClose = useUnsavedConfirm();
   const [form] = Form.useForm();
-  const handleClose = () => guardClose(form.isFieldsTouched(), onClose);
+  const overlayRightAxisOn = Form.useWatch('overlayRightAxis', form) === true;
+  // 筛选联动、表格列、参数输入配置等不在 Form 里，isFieldsTouched 看不见。
+  const unappliedConfigRef = useRef(false);
+  const noteUnappliedConfigChange = useCallback(() => {
+    unappliedConfigRef.current = true;
+    onDirtyChange?.(true);
+  }, [onDirtyChange]);
+  const clearUnappliedConfigChange = useCallback(() => {
+    unappliedConfigRef.current = false;
+    onDirtyChange?.(false);
+  }, [onDirtyChange]);
+  const configHasUnappliedChanges = () =>
+    form.isFieldsTouched() || unappliedConfigRef.current;
+  const handleClose = () => {
+    const finish = () => onClose?.();
+    if (variant === 'panel' && surface === 'screen') {
+      guardClose(configHasUnappliedChanges, finish, {
+        title: t('common.unsavedTitle'),
+        content: t('opsAnalysis.screen.discardConfigContent'),
+        okText: t('opsAnalysis.screen.discardAndExit'),
+      });
+      return;
+    }
+    guardClose(configHasUnappliedChanges, finish);
+  };
+  const markConfigEdit = <Args extends unknown[]>(
+    handler: (...args: Args) => void,
+  ) => {
+    return (...args: Args) => {
+      noteUnappliedConfigChange();
+      handler(...args);
+    };
+  };
   const [chartType, setChartType] = useState<string>('');
+  const [composedSlot, setComposedSlot] = useState<0 | 1>(0);
+  const [drawerSection, setDrawerSection] = useState<ConfigSection>('data');
+  const activeSection = variant === 'panel' ? (configSection ?? 'data') : drawerSection;
+  const [fieldSectionErrors, setFieldSectionErrors] = useState<SectionErrorFlags>(
+    emptySectionErrorFlags,
+  );
+  const [manualDataError, setManualDataError] = useState(false);
+  const [pendingScroll, setPendingScroll] = useState<PendingSectionScroll | null>(null);
+  const onSectionErrorsChangeRef = useRef(onSectionErrorsChange);
+  onSectionErrorsChangeRef.current = onSectionErrorsChange;
+  const reportedSectionErrorsRef = useRef<string | null>(null);
+  const sectionHasError = useMemo(() => ({
+    data: fieldSectionErrors.data || manualDataError,
+    singleStyle: fieldSectionErrors.singleStyle,
+    interaction: fieldSectionErrors.interaction,
+  }), [fieldSectionErrors, manualDataError]);
+  const clearRegisteredFieldErrors = useCallback(() => {
+    const errored = form.getFieldsError().filter((field) => field.errors.length > 0);
+    if (errored.length === 0) return;
+    form.setFields(errored.map((field) => ({ name: field.name, errors: [] })));
+  }, [form]);
+  const publishFieldSectionErrors = useCallback((
+    fields: Parameters<typeof sectionErrorFlagsFromNames>[0],
+  ) => {
+    const next = sectionErrorFlagsFromNames(fields);
+    setFieldSectionErrors((current) => (
+      current.data === next.data
+      && current.singleStyle === next.singleStyle
+      && current.interaction === next.interaction
+        ? current
+        : next
+    ));
+  }, []);
+
+  useEffect(() => {
+    if (!pendingScroll) return;
+    if (pendingScroll.section && pendingScroll.section !== activeSection) return;
+    const { namePath } = pendingScroll;
+    setPendingScroll(null);
+    form.scrollToField(namePath, { block: 'center' });
+  }, [activeSection, form, pendingScroll]);
+
+  useEffect(() => {
+    const key = `${sectionHasError.data}|${sectionHasError.singleStyle}|${sectionHasError.interaction}`;
+    if (reportedSectionErrorsRef.current === key) return;
+    reportedSectionErrorsRef.current = key;
+    onSectionErrorsChangeRef.current?.(sectionHasError);
+  }, [sectionHasError]);
+
+  // setFieldValue 不触发 onFieldsChange，条件区块要等这次渲染卸下后才离开 getFieldsError。
+  useEffect(() => {
+    publishFieldSectionErrors(form.getFieldsError());
+    setManualDataError(false);
+  }, [chartType, form, publishFieldSectionErrors]);
+
   const [filterBindings, setFilterBindings] = useState<FilterBindings>({});
-  const [actions, setActions] = useState<DashboardActionConfig[]>([]);
   const [dataSourceSelectorVisible, setDataSourceSelectorVisible] = useState(false);
+  const [composedPickSlot, setComposedPickSlot] = useState<0 | 1 | null>(null);
+  const [editingInputConfigParam, setEditingInputConfigParam] = useState<ParamItem | null>(null);
+  const [widgetParamOverrides, setWidgetParamOverrides] = useState<ParamItem[]>([]);
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [previewSnapshotConfig, setPreviewSnapshotConfig] = useState<WidgetConfig | null>(null);
+  const [previewSnapshotDataSource, setPreviewSnapshotDataSource] = useState<
+    DatasourceItem | undefined
+  >(undefined);
+  const [previewSnapshotFilterDefinitions, setPreviewSnapshotFilterDefinitions] =
+    useState<UnifiedFilterDefinition[]>([]);
+  const [previewSnapshotNamespaceId, setPreviewSnapshotNamespaceId] = useState<
+    number | undefined
+  >(undefined);
+  const [previewDataFetchSignature, setPreviewDataFetchSignature] = useState<string | null>(null);
+  const [previewReloadVersion, setPreviewReloadVersion] = useState(0);
+  const [previewRawData, setPreviewRawData] = useState<unknown>(null);
+  const [suppliedPreviewRawData, setSuppliedPreviewRawData] = useState<unknown>(undefined);
+  const [suppliedPreviewVersion, setSuppliedPreviewVersion] = useState(0);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const clearPreviewState = () => {
+    setPreviewOpen(false);
+    setPreviewSnapshotConfig(null);
+    setPreviewSnapshotDataSource(undefined);
+    setPreviewSnapshotFilterDefinitions([]);
+    setPreviewSnapshotNamespaceId(undefined);
+    setPreviewDataFetchSignature(null);
+    setPreviewReloadVersion(0);
+    setPreviewRawData(null);
+    setSuppliedPreviewRawData(undefined);
+    setSuppliedPreviewVersion(0);
+    setPreviewLoading(false);
+  };
+  // 换选组件时收起预览。只看组件 id，同一组件改数据仍保持打开。检查器卸载时面板一并消失。
+  const activePreviewWidgetId = readWidgetId(widgetItem);
+  const [trackedPreviewWidgetId, setTrackedPreviewWidgetId] = useState(activePreviewWidgetId);
+  if (activePreviewWidgetId !== trackedPreviewWidgetId) {
+    setTrackedPreviewWidgetId(activePreviewWidgetId);
+    clearPreviewState();
+  }
+  const [loadingRoleFields, setLoadingRoleFields] = useState(false);
   const { getSourceDataByApiId } = useDataSourceApi();
   const configRequestIdRef = useRef(0);
+  const resolvedParamOptionsRef = useRef(new Map<string, InputOption[]>());
+  const interactionSampleKeyRef = useRef('');
+  const sampleReadRef = useRef<InteractionSampleTicket>({ widgetId: '', sequence: 0 });
+  const [settledSampleWidgetId, setSettledSampleWidgetId] = useState<string | null>(null);
 
   const {
     selectedDataSource,
     setSelectedDataSource,
+    dataSources,
+    findDataSource,
     ensureDataSource,
     setDefaultParamValues,
     restoreUserParamValues,
     processFormParamsForSubmit,
   } = dataSourceManager;
 
-  const availableFields = useMemo((): ResponseFieldDefinition[] => {
-    return selectedDataSource?.field_schema || [];
-  }, [selectedDataSource]);
+  const availableFields = useMemo(
+    (): ResponseFieldDefinition[] => selectedDataSource?.field_schema || [],
+    [selectedDataSource],
+  );
 
   const getFilteredChartTypes = (
     dataSource: DatasourceItem | undefined,
-  ): ChartTypeItem[] => {
-    if (!dataSource?.chart_type?.length) {
-      return [];
-    }
-    return resolveDatasourceChartTypes({
-      chartTypes: dataSource.chart_type,
-      chartTypeDefinitions: getChartTypeList(),
-    });
-  };
+  ): ChartTypeItem[] => resolveDatasourceChartTypes({
+    chartTypes: dataSource?.chart_type || [],
+    chartTypeDefinitions: getChartTypeList(),
+    surface,
+  });
 
   const getDataSourceChartTypes = useMemo(() => {
     return getFilteredChartTypes(selectedDataSource);
-  }, [selectedDataSource]);
+  }, [selectedDataSource, surface]);
 
-  const computePreviewDefinitions = (
-    existingDefinitions: UnifiedFilterDefinition[],
-    dataSource: DatasourceItem | undefined,
-  ): UnifiedFilterDefinition[] => {
-    const existingMap = new Map(
-      existingDefinitions.map((def) => [def.id, def]),
-    );
-    const bindableParams = getBindableFilterParams(dataSource?.params);
-    bindableParams.forEach((param, index) => {
-      const id = getFilterDefinitionId(param.name, param.type);
-      if (!existingMap.has(id)) {
-        existingMap.set(id, {
-          id,
-          key: param.name,
-          name: param.alias_name || param.name,
-          type: param.type,
-          defaultValue: (param.value as FilterValue) ?? null,
-          order: existingDefinitions.length + index,
-          enabled: true,
-        });
-      }
-    });
-    return Array.from(existingMap.values());
-  };
+  const canonicalSelectedDataSource = useMemo(
+    () => (
+      selectedDataSource
+        ? normalizeDatasourceItemParams(selectedDataSource)
+        : undefined
+    ),
+    [selectedDataSource],
+  );
+
+  // 把组件级 inputConfig 覆盖合并到 selectedDataSource，供表单和查询使用。
+  const effectiveDataSource = useMemo(() => {
+    if (!canonicalSelectedDataSource) return undefined;
+    const sourceParams =
+      canonicalSelectedDataSource.source_type === 'prometheus'
+        ? ensurePrometheusQueryRequired(canonicalSelectedDataSource.params)
+        : canonicalSelectedDataSource.params;
+
+    if (widgetParamOverrides.length === 0) {
+      return sourceParams === canonicalSelectedDataSource.params
+        ? canonicalSelectedDataSource
+        : { ...canonicalSelectedDataSource, params: sourceParams };
+    }
+    return {
+      ...canonicalSelectedDataSource,
+      params: applyParamInputOverrides(sourceParams, widgetParamOverrides),
+    };
+  }, [canonicalSelectedDataSource, widgetParamOverrides]);
 
   const previewFilterDefinitions = useMemo(
-    () => computePreviewDefinitions(filterDefinitions, selectedDataSource),
-    [filterDefinitions, selectedDataSource],
+    () => computePreviewDefinitions(filterDefinitions, canonicalSelectedDataSource),
+    [canonicalSelectedDataSource, filterDefinitions],
   );
 
-  const queryConfigParams = useMemo(
-    () =>
-      (Array.isArray(selectedDataSource?.params)
-        ? selectedDataSource.params
-        : []
-      ).filter((param: ParamItem) =>
-        ['params', 'fixed'].includes(param.filterType || 'fixed'),
-      ),
-    [selectedDataSource?.params],
-  );
-
-  const bindableFilterParams = useMemo(
-    () =>
-      Array.isArray(selectedDataSource?.params)
-        ? getBindableFilterParams(selectedDataSource.params)
-        : [],
-    [selectedDataSource?.params],
-  );
-
-  const hasQueryParams = queryConfigParams.length > 0;
-  const shouldShowUnifiedFilterSection =
-    previewFilterDefinitions.length > 0 && Boolean(selectedDataSource?.params);
-  const hasUnifiedFilterBindings = bindableFilterParams.length > 0;
   const effectiveNamespaceId = useMemo(() => {
     if (builtinNamespaceId !== undefined) {
       return builtinNamespaceId;
     }
 
-    return selectedDataSource?.namespaces?.[0];
-  }, [builtinNamespaceId, selectedDataSource?.namespaces]);
+    return canonicalSelectedDataSource?.namespaces?.[0];
+  }, [builtinNamespaceId, canonicalSelectedDataSource?.namespaces]);
 
   const tableConfig = useTableConfig({
     form,
     chartType,
-    selectedDataSource,
+    selectedDataSource: effectiveDataSource,
     availableFields,
     getSourceDataByApiId,
     processFormParamsForSubmit,
     unifiedFilterValues,
     filterBindings,
-    filterDefinitions: previewFilterDefinitions,
+    filterDefinitions,
     builtinNamespaceId: effectiveNamespaceId,
     t,
   });
-  const isTableLikeChartType =
-    chartType === 'table' || chartType === 'eventTable';
-  const isNetworkStatusTopology =
-    chartType === 'networkStatusTopology' ||
-    form.getFieldValue('sceneWidgetType') === 'networkStatusTopology';
+  const {
+    isTableLike: isTableLikeChartType,
+    isNetworkStatusTopology,
+    isRelatedTopology,
+    isApplicationTopology,
+    isRoom3D,
+    isApplication3D,
+    isSceneWidget,
+    showValueFormat,
+  } = getWidgetChartTypeFlags(
+    chartType,
+    form.getFieldValue('sceneWidgetType'),
+  );
   const networkTopologyConfig = useNetworkStatusTopologyConfig({
     open,
     enabled: isNetworkStatusTopology,
     form,
   });
+  const networkTopoNodeLimit = Form.useWatch(
+    ['networkStatusTopology', 'nodeLimit'],
+    form,
+  );
+  const watchedFormValues = Form.useWatch([], form);
 
   const singleValueConfig = useSingleValueConfig({
     form,
-    selectedDataSource,
+    selectedDataSource: effectiveDataSource,
+    filterDefinitions,
+    filterBindings,
+    unifiedFilterValues,
     getSourceDataByApiId,
     builtinNamespaceId: effectiveNamespaceId,
     open,
+    previewRawData,
   });
 
   const nextConfigRequestId = useCallback(() => {
@@ -242,58 +484,81 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
     [],
   );
 
+  const abandonInteractionSample = useCallback((widgetId: string) => {
+    sampleReadRef.current = nextInteractionSampleTicket(sampleReadRef.current, widgetId);
+    interactionSampleKeyRef.current = '';
+    setPreviewRawData(null);
+    setLoadingRoleFields(false);
+    setSettledSampleWidgetId(null);
+  }, []);
+
+  const settleInteractionSample = useCallback((requestId: number, widgetId: string) => {
+    if (requestId !== configRequestIdRef.current) return;
+    setSettledSampleWidgetId(widgetId);
+  }, []);
+
   /** 用户通过弹窗选择了新的数据源，重置所有依赖配置 */
   const handleDataSourceChangeFromSelector = useCallback(
     async (item: DatasourceItem) => {
       const requestId = nextConfigRequestId();
+      if (composedPickSlot !== null && !isSceneWidgetSelection(item)) {
+        const slot = composedPickSlot;
+        setComposedPickSlot(null);
+        setDataSourceSelectorVisible(false);
+        const fullItem = normalizeDatasourceItemParams(
+          ((await ensureDataSource(item.id)) || item) as DatasourceItem,
+        );
+        if (!isCurrentConfigRequest(requestId)) return;
+        const current = (form.getFieldValue('sources') || []) as Array<Record<string, unknown>>;
+        const params: Record<string, unknown> = {};
+        setDefaultParamValues(fullItem.params || [], params);
+        const next = [...current];
+        next[slot] = {
+          ...(next[slot] || {}),
+          dataSource: fullItem.id,
+          params,
+          dataSourceParams: fullItem.params || [],
+          filterBindings: buildDefaultFilterBindings(fullItem.params, computePreviewDefinitions(filterDefinitions, fullItem)),
+          dimensionField: undefined,
+          valueField: undefined,
+          valueFields: undefined,
+          seriesField: undefined,
+        };
+        form.setFieldValue('sources', next);
+        return;
+      }
+      resolvedParamOptionsRef.current.clear();
       setDataSourceSelectorVisible(false);
+      abandonInteractionSample(readWidgetId(widgetItem));
 
       if (isSceneWidgetSelection(item)) {
-        setChartType(NETWORK_STATUS_TOPOLOGY);
+        const sceneWidgetType =
+          getSceneWidgetSelectionType(item) || NETWORK_STATUS_TOPOLOGY;
+        setChartType(sceneWidgetType);
         setSelectedDataSource(undefined);
         setFilterBindings({});
-        setActions([]);
+        setWidgetParamOverrides([]);
         tableConfig.resetTableConfig();
         singleValueConfig.resetSingleValueConfig();
 
-        form.setFieldsValue({
-          chartType: NETWORK_STATUS_TOPOLOGY,
-          sceneWidgetType: NETWORK_STATUS_TOPOLOGY,
-          dataSource: undefined,
-          networkStatusTopology: {
-            modelId: '',
-            instId: '',
-            depth: 2,
-          },
-          params: {},
-          dataSourceParams: [],
-          selectedFields: [],
-          topNLabelField: undefined,
-          topNValueField: undefined,
-          unit: undefined,
-          unitId: undefined,
-          valueMappings: undefined,
-          conversionFactor: undefined,
-          decimalPlaces: undefined,
-          gaugeMin: 0,
-          gaugeMax: 100,
-          gaugeShape: 'semicircle',
-          compare: false,
-          tableConfig: undefined,
-          actions: [],
-        });
+        form.setFieldsValue(
+          buildSceneWidgetSelectorResetValues(sceneWidgetType, surface),
+        );
+        settleInteractionSample(requestId, readWidgetId(widgetItem));
         return;
       }
 
       // 重置依赖字段
       setChartType('');
       setFilterBindings({});
-      setActions([]);
+      setWidgetParamOverrides([]);
       tableConfig.resetTableConfig();
       singleValueConfig.resetSingleValueConfig();
 
       // 加载完整数据源（brief 模式不含 params）
-      const fullItem = (await ensureDataSource(item.id)) || item;
+      const fullItem = normalizeDatasourceItemParams(
+        ((await ensureDataSource(item.id)) || item) as DatasourceItem,
+      );
       if (!isCurrentConfigRequest(requestId)) {
         return;
       }
@@ -304,6 +569,9 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
       const defaultChartType = newChartTypes[0]?.value || '';
 
       setChartType(defaultChartType);
+      if (defaultChartType === 'multiValue') {
+        singleValueConfig.setThresholdColors(initThresholdColors([]));
+      }
 
       // 重置 form 中的依赖字段
       const params: Record<string, any> = {};
@@ -311,34 +579,21 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
         setDefaultParamValues(fullItem.params, params);
       }
 
-      form.setFieldsValue({
-        dataSource: fullItem.id,
+      const resetValues = buildDatasourceSwitchResetValues({
+        dataSourceId: fullItem.id,
         chartType: defaultChartType,
-        sceneWidgetType: undefined,
-        networkStatusTopology: undefined,
         params,
-        selectedFields: [],
-        topNLabelField: undefined,
-        topNValueField: undefined,
-        unit: undefined,
-        conversionFactor: undefined,
-        decimalPlaces: undefined,
-        gaugeMin: 0,
-        gaugeMax: 100,
-        gaugeShape: 'semicircle',
-        compare: false,
+        surface,
+        fieldSchema: fullItem.field_schema,
       });
+      form.setFieldsValue(resetValues);
+      singleValueConfig.setSelectedFields(resetValues.selectedFields || []);
+      settleInteractionSample(requestId, readWidgetId(widgetItem));
 
-      // 重建 filter bindings
-      if (fullItem.params?.length) {
-        const previewDefs = computePreviewDefinitions(
-          filterDefinitions,
-          fullItem,
-        );
-        setFilterBindings(
-          buildDefaultFilterBindings(fullItem.params, previewDefs),
-        );
-      }
+      const nextBindings = buildDefaultFilterBindings(
+        fullItem.params, computePreviewDefinitions(filterDefinitions, fullItem),
+      ) ?? {};
+      setFilterBindings(nextBindings);
 
       // 如果默认图表类型是 table-like，尝试探测列
       if (defaultChartType === 'table' || defaultChartType === 'eventTable') {
@@ -351,16 +606,19 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
           const probedColumns = await tableConfig.probeDefaultDisplayColumns(
             fullItem,
             params,
+            defaultChartType,
+            nextBindings,
           );
           if (!isCurrentConfigRequest(requestId)) {
             return;
           }
-          tableConfig.setDetectedDisplayColumns(probedColumns);
+          tableConfig.setDetectedDisplayColumns(probedColumns ?? []);
         }
       }
     },
     [
       form,
+      composedPickSlot,
       ensureDataSource,
       setSelectedDataSource,
       setDefaultParamValues,
@@ -369,28 +627,174 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
       singleValueConfig,
       nextConfigRequestId,
       isCurrentConfigRequest,
+      surface,
+      widgetItem,
+      abandonInteractionSample,
+      settleInteractionSample,
     ],
   );
 
-  const topNLabelFieldOptions = useMemo(
-    () =>
-      availableFields.map((field) => ({
-        label: field.title ? `${field.key} (${field.title})` : field.key,
-        value: field.key,
-      })),
-    [availableFields],
+  const roleFieldOptions = useMemo(
+    () => buildRoleFieldOptions(availableFields, previewRawData),
+    [availableFields, previewRawData],
+  );
+  const lineBarValueOptions = useMemo(
+    () => buildLineBarValueFieldOptions(availableFields, roleFieldOptions),
+    [availableFields, roleFieldOptions],
+  );
+  const radarIndicators = Form.useWatch(['radar', 'indicators'], form);
+  const chartRoleFields = useMemo(
+    () => buildChartRoleFields(
+      chartType,
+      t,
+      !(Array.isArray(radarIndicators) ? radarIndicators : []).some(
+        (item) => String(item?.key || '').trim(),
+      ),
+    ),
+    [chartType, radarIndicators, t],
   );
 
-  const topNValueFieldOptions = useMemo(
-    () =>
-      availableFields
-        .filter((field) => field.value_type === 'number')
-        .map((field) => ({
-          label: field.title ? `${field.key} (${field.title})` : field.key,
-          value: field.key,
-        })),
-    [availableFields],
-  );
+  const fetchRoleFields = useCallback(async () => {
+    const resolvedId = effectiveDataSource?.id;
+    if (!resolvedId || !effectiveDataSource) return;
+
+    const ticket = nextInteractionSampleTicket(
+      sampleReadRef.current,
+      readWidgetId(widgetItem),
+    );
+    sampleReadRef.current = ticket;
+    setLoadingRoleFields(true);
+    try {
+      const formParams = form.getFieldValue('params') ?? {};
+      const request = {
+        config: { dataSourceParams: processFormParamsForSubmit(formParams, effectiveDataSource.params) },
+        dataSource: effectiveDataSource,
+        filterDefinitions,
+        unifiedFilterValues,
+        filterBindings,
+        chartType,
+        t,
+      };
+      let result = resolveWidgetRequest(request);
+      if (!result.missing.length && collectVariableIds(formParams).length > 0) {
+        const run = await runDataVariables({
+          variables: dataVariables ?? [],
+          roots: collectVariableIds(formParams),
+          fetchRows: async (variable, params) => {
+            const source = dataSourceManager.dataSources.find((item) => item.id === variable.dataSourceId);
+            const shaped = buildDataVariableRequestParams({
+              variable,
+              resolvedParams: params,
+              dataSource: source,
+              filterValues: unifiedFilterValues,
+              filterDefinitions,
+            });
+            const prepared = withDatasourceNamespace(shaped, source?.namespaces, builtinNamespaceId);
+            if (!prepared) throw new Error('data-variable-request-blocked');
+            const result = await getSourceDataByApiId(variable.dataSourceId, prepared, {
+              suppressErrorNotification: true,
+            });
+            return result.data;
+          },
+        });
+        result = resolveWidgetRequest({ ...request, dataVariableColumns: run.columns });
+      }
+      const requestParams = result.params;
+      if (!requestParams) {
+        if (result.missing.length) {
+          message.warning(requiredParamsMessage(result.missing, t, filterDefinitions, filterBindings));
+        }
+        setPreviewRawData(null);
+        setPreviewLoading(false);
+        return;
+      }
+
+      if (
+        effectiveNamespaceId !== undefined &&
+        Array.isArray(effectiveDataSource.namespaces) &&
+        effectiveDataSource.namespaces.length > 0
+      ) {
+        requestParams.namespace_id = effectiveNamespaceId;
+      }
+
+      const loaded = await getSourceDataByApiId(resolvedId, requestParams);
+      if (!isCurrentInteractionSample(sampleReadRef.current, ticket)) return;
+      if (loaded.warnings?.length) {
+        message.warning(loaded.warnings.join('\n'));
+      }
+      const data = loaded.data;
+      setPreviewRawData(data);
+      if (previewOpen) {
+        setSuppliedPreviewRawData(data);
+        setSuppliedPreviewVersion((version) => version + 1);
+      }
+    } catch (error) {
+      interactionSampleKeyRef.current = clearSampleKeyOnFetchFailure(
+        sampleReadRef.current,
+        ticket,
+        interactionSampleKeyRef.current,
+      );
+      if (!isCurrentInteractionSample(sampleReadRef.current, ticket)) return;
+      console.error('Failed to fetch data fields:', error);
+      message.error(t('dashboard.fetchDataFieldsFailed'));
+    } finally {
+      if (isCurrentInteractionSample(sampleReadRef.current, ticket)) {
+        setLoadingRoleFields(false);
+      }
+    }
+  }, [
+    effectiveDataSource,
+    chartType,
+    dataVariables,
+    filterDefinitions,
+    filterBindings,
+    processFormParamsForSubmit,
+    dataSourceManager,
+    builtinNamespaceId,
+    unifiedFilterValues,
+    effectiveNamespaceId,
+    form,
+    getSourceDataByApiId,
+    previewOpen,
+    t,
+    widgetItem,
+  ]);
+
+  const interactionWidgetId = readWidgetId(widgetItem);
+  useEffect(() => {
+    const plan = planInteractionSample({
+      open,
+      interactionVisible: activeSection === 'interaction',
+      hasPreview: previewRawData != null,
+      widgetId: interactionWidgetId,
+      settledWidgetId: settledSampleWidgetId,
+      rendered: interactionWidgetId
+        ? canvasRawDataRegistry?.readWidgetRawData(interactionWidgetId)
+        : undefined,
+      sourceId: canonicalSelectedDataSource?.id,
+      fetchedKey: interactionSampleKeyRef.current,
+    });
+    if (plan.type === 'use-rendered') {
+      sampleReadRef.current = nextInteractionSampleTicket(
+        sampleReadRef.current,
+        interactionWidgetId,
+      );
+      setPreviewRawData(plan.data);
+      return;
+    }
+    if (plan.type !== 'fetch') return;
+    interactionSampleKeyRef.current = plan.sampleKey;
+    void fetchRoleFields();
+  }, [
+    activeSection,
+    canvasRawDataRegistry,
+    canonicalSelectedDataSource?.id,
+    fetchRoleFields,
+    interactionWidgetId,
+    open,
+    previewRawData,
+    settledSampleWidgetId,
+  ]);
 
   const displayColumnOptions = useMemo(
     () =>
@@ -456,9 +860,75 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
   ]);
 
   const handleChartTypeChange = async (e: any) => {
+    noteUnappliedConfigChange();
     const newChartType = e.target.value;
     setChartType(newChartType);
-    form.setFieldsValue({ chartType: newChartType });
+    // chartType 已由 Form.Item 在这次 onChange 里写入。此处再 setFieldValue
+    // 会让 rc-field-form 对 errors/warnings 共用的 EMPTY_ERRORS 做 isEqual，
+    // 开发态弹出 “Warning: There may be circular references”。
+    // 其它字段只在值变化时用 setFieldsValue 写，值相同则不再比较 meta。
+    const nextFormValues: Record<string, unknown> = {};
+    if (newChartType === 'eventTimeline' && !form.getFieldValue('eventTimeline')) {
+      nextFormValues.eventTimeline = { sortOrder: 'desc' };
+    }
+    if (newChartType === 'radar' && !form.getFieldValue('radar')) {
+      nextFormValues.radar = { min: 0, max: 100, indicators: [] };
+    }
+    if (newChartType === 'cardList' && !form.getFieldValue('cardList')) {
+      nextFormValues.cardList = {
+        leading: { type: 'none' },
+        layout: 'list',
+      };
+    }
+    if (newChartType === 'multiValue') {
+      singleValueConfig.setThresholdColors(initThresholdColors([]));
+    } else if (newChartType === 'single' || newChartType === 'gauge') {
+      singleValueConfig.setThresholdColors((prev) =>
+        prev.length > 0 ? prev : initThresholdColors(undefined),
+      );
+      if (normalizeLineBarFieldList(form.getFieldValue('selectedFields')).length === 0) {
+        const displayFields = defaultDisplayFields(selectedDataSource?.field_schema);
+        if (displayFields.length > 0) {
+          nextFormValues.selectedFields = displayFields;
+          singleValueConfig.setSelectedFields(displayFields);
+        }
+      }
+    }
+    if (newChartType === 'nodeGraph' && !form.getFieldValue('nodeGraphIdentityMode')) {
+      nextFormValues.nodeGraphIdentityMode = 'ip';
+    }
+    if (newChartType !== 'single' && activeSection === 'singleStyle') {
+      if (variant === 'panel') {
+        onConfigSectionChange?.('data');
+      } else {
+        setDrawerSection('data');
+      }
+    }
+    if (surface === 'screen') {
+      const nextAppearance = getDefaultScreenWidgetAppearance(newChartType);
+      if (form.getFieldValue(['appearance', 'frame']) !== nextAppearance.frame) {
+        nextFormValues.appearance = nextAppearance;
+      }
+    }
+    const currentInteractionKind = form.getFieldValue(['interaction', 'kind']);
+    const nextInteractionKind = interactionKindForChartType(
+      newChartType,
+      currentInteractionKind,
+    );
+    if (nextInteractionKind !== currentInteractionKind) {
+      nextFormValues.interaction = {
+        ...(form.getFieldValue('interaction') || {}),
+        kind: nextInteractionKind,
+      };
+    }
+    if (Object.keys(nextFormValues).length > 0) {
+      form.setFieldsValue(nextFormValues);
+    }
+    if (!supportsComponentSwitch(newChartType)) {
+      setWidgetParamOverrides((previous) =>
+        previous.map(clearComponentParamSwitch),
+      );
+    }
     await tableConfig.handleChartTypeChange(newChartType);
   };
 
@@ -466,49 +936,45 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
     widgetItem: ViewConfigItem,
     requestId: number,
   ): Promise<void> => {
+    resolvedParamOptionsRef.current.clear();
     if (!isCurrentConfigRequest(requestId)) {
       return;
     }
 
+    const widgetId = readWidgetId(widgetItem);
+    abandonInteractionSample(widgetId);
     const { valueConfig } = widgetItem;
-    const isSceneWidget =
-      valueConfig?.sceneWidgetType === 'networkStatusTopology' ||
-      valueConfig?.chartType === 'networkStatusTopology';
-    const formValues: WidgetConfigFormValues = {
-      name: widgetItem?.name || '',
-      description: widgetItem.description || '',
-      chartType: valueConfig?.chartType || '',
-      sceneWidgetType: valueConfig?.sceneWidgetType,
-      networkStatusTopology: valueConfig?.networkStatusTopology,
-      chartThemeMode: showChartThemeMode
-        ? valueConfig?.chartThemeMode || 'default'
-        : undefined,
-      dataSource: valueConfig?.dataSource || '',
-      dataSourceParams: valueConfig?.dataSourceParams || [],
-      params: {},
-      tableConfig: valueConfig?.tableConfig,
-      actions: valueConfig?.actions || [],
-    };
+    setDrawerSection('data');
+    clearRegisteredFieldErrors();
+    setFieldSectionErrors(emptySectionErrorFlags());
+    setManualDataError(false);
+    const sceneWidgetType = resolveOpenedSceneWidgetType(valueConfig);
+    const isOpenedSceneWidget = Boolean(sceneWidgetType);
+    const formValues = buildOpenedWidgetFormValues(widgetItem, {
+      showChartThemeMode,
+      surface,
+    });
     setChartType(formValues.chartType);
-    setActions(valueConfig?.actions || []);
 
-    if (isSceneWidget) {
-      const networkStatusTopology = valueConfig?.networkStatusTopology || {
-        modelId: '',
-        instId: '',
-        depth: 2,
-      };
+    if (isOpenedSceneWidget) {
       setSelectedDataSource(undefined);
       setFilterBindings({});
       tableConfig.resetTableConfig();
       singleValueConfig.resetSingleValueConfig();
       form.setFieldsValue({
         ...formValues,
-        chartType: 'networkStatusTopology',
-        sceneWidgetType: 'networkStatusTopology',
+        chartType: sceneWidgetType,
+        sceneWidgetType,
         dataSource: undefined,
-        networkStatusTopology,
+        networkStatusTopology: buildOpenedSceneWidgetTopology(valueConfig),
       });
+      clearRegisteredFieldErrors();
+      // setFieldsValue 在 rc-field-form 2.x 会标记 touched，初始化后清掉以免误报未保存
+      markFormPristine(form);
+      setFieldSectionErrors(emptySectionErrorFlags());
+      setManualDataError(false);
+      clearUnappliedConfigChange();
+      settleInteractionSample(requestId, widgetId);
       return;
     }
 
@@ -523,13 +989,27 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
       tableConfig.setFilterFields([]);
     }
 
-    const targetDataSource = await ensureDataSource(formValues.dataSource);
+    const loadedDataSource = await ensureDataSource(formValues.dataSource);
+    const targetDataSource = loadedDataSource
+      ? normalizeDatasourceItemParams(loadedDataSource)
+      : undefined;
     if (!isCurrentConfigRequest(requestId)) {
       return;
     }
 
     if (targetDataSource) {
       setSelectedDataSource(targetDataSource);
+      // 从 widget 已有的 dataSourceParams 恢复组件级 inputConfig 覆盖。
+      const widgetOverrides = migrateParamItemsFromStringList(
+        valueConfig?.dataSourceParams || [],
+      ).params
+        .filter((p) => p.inputConfig !== undefined)
+        .map((p) => ({ ...p, options: undefined }));
+      setWidgetParamOverrides(widgetOverrides);
+      const restoredDataSource = {
+        ...targetDataSource,
+        params: applyParamInputOverrides(targetDataSource.params ?? [], widgetOverrides),
+      };
       formValues.params = formValues.params || {};
 
       if (!formValues.chartType && targetDataSource.chart_type?.length) {
@@ -538,6 +1018,7 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
         setChartType(formValues.chartType);
       }
 
+      let restoredBindings: FilterBindings = {};
       if (targetDataSource.params?.length) {
         setDefaultParamValues(targetDataSource.params, formValues.params);
         if (formValues.dataSourceParams?.length) {
@@ -551,20 +1032,19 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
           filterDefinitions,
           targetDataSource,
         );
-        setFilterBindings(
-          buildDefaultFilterBindings(
-            formValues.dataSourceParams?.length
-              ? formValues.dataSourceParams
-              : targetDataSource.params,
-            previewDefs,
-            (valueConfig as ValueConfig | undefined)?.filterBindings,
-          ),
-        );
-      } else {
-        setFilterBindings({});
+        restoredBindings = buildDefaultFilterBindings(
+          formValues.dataSourceParams?.length ? formValues.dataSourceParams : targetDataSource.params,
+          previewDefs,
+          valueConfig?.filterBindings,
+        ) ?? {};
       }
+      setFilterBindings(restoredBindings);
 
-      if (valueConfig?.tableConfig?.columns?.length) {
+      const originalColumns = valueConfig?.tableConfig?.columns || [];
+      const storedColumns = originalColumns.filter(
+        (column) => column.columnType !== 'actions',
+      );
+      if (storedColumns.length) {
         const schemaDefaultKeys = new Set(
           (targetDataSource?.field_schema || [])
             .map((field) => field.key)
@@ -572,21 +1052,21 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
         );
 
         const probedColumns = await tableConfig.probeDefaultDisplayColumns(
-          targetDataSource,
+          restoredDataSource,
           formValues.params || {},
-        );
+          formValues.chartType,
+          restoredBindings,
+        ) ?? [];
         if (!isCurrentConfigRequest(requestId)) {
           return;
         }
         const probeDefaultKeys = new Set(
-          (probedColumns || []).map((col) => col.key),
+          probedColumns.map((col) => col.key),
         );
 
         tableConfig.setDetectedDisplayColumns(
           (targetDataSource?.field_schema || []).length > 0
-            ? buildDisplayColumnsFromSchema(
-              targetDataSource?.field_schema || [],
-            )
+            ? buildDisplayColumnsFromSchema(targetDataSource?.field_schema || [])
             : probedColumns,
         );
 
@@ -603,7 +1083,7 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
         });
 
         tableConfig.setDisplayColumns(
-          valueConfig.tableConfig.columns.map((c, idx) => ({
+          storedColumns.map((c, idx) => ({
             ...c,
             id: `column_${idx}_${Date.now()}`,
             title:
@@ -617,24 +1097,32 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
       }
 
       if (
-        !valueConfig?.tableConfig?.columns?.length &&
+        !storedColumns.length &&
         (formValues.chartType === 'table' ||
           formValues.chartType === 'eventTable')
       ) {
         const schemaFields = targetDataSource?.field_schema;
+        const replaceActionOnlyColumns = originalColumns.length > 0;
         if (schemaFields && schemaFields.length > 0) {
-          tableConfig.setDetectedDisplayColumns(
-            buildDisplayColumnsFromSchema(schemaFields),
-          );
+          const defaults = buildDisplayColumnsFromSchema(schemaFields);
+          tableConfig.setDetectedDisplayColumns(defaults);
+          if (replaceActionOnlyColumns) {
+            tableConfig.setDisplayColumns(defaults);
+          }
         } else {
           const probedColumns = await tableConfig.probeDefaultDisplayColumns(
-            targetDataSource,
+            restoredDataSource,
             formValues.params || {},
-          );
+            formValues.chartType,
+            restoredBindings,
+          ) ?? [];
           if (!isCurrentConfigRequest(requestId)) {
             return;
           }
           tableConfig.setDetectedDisplayColumns(probedColumns);
+          if (replaceActionOnlyColumns) {
+            tableConfig.setDisplayColumns(probedColumns);
+          }
         }
       }
     } else {
@@ -645,69 +1133,146 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
       tableConfig.setDetectedDisplayColumns([]);
     }
 
-    if (valueConfig?.selectedFields) {
-      singleValueConfig.setSelectedFields(valueConfig.selectedFields);
-      formValues.selectedFields = valueConfig.selectedFields;
-    } else {
-      singleValueConfig.setSelectedFields([]);
-    }
+    applyOpenedValueConfigToFormValues(formValues, valueConfig, targetDataSource);
+    singleValueConfig.setSelectedFields(formValues.selectedFields || []);
 
-    if (valueConfig?.topNLabelField !== undefined) {
-      formValues.topNLabelField = valueConfig.topNLabelField;
-    }
-    if (valueConfig?.topNValueField !== undefined) {
-      formValues.topNValueField = valueConfig.topNValueField;
-    }
+    singleValueConfig.setThresholdColors(
+      formValues.chartType === 'multiValue'
+        ? initThresholdColors(valueConfig?.thresholdColors ?? [])
+        : initThresholdColors(valueConfig?.thresholdColors),
+    );
 
-    if (valueConfig?.unit !== undefined) {
-      formValues.unit = valueConfig.unit;
-    }
-    if ((valueConfig as ValueConfig | undefined)?.unitId !== undefined) {
-      formValues.unitId = (valueConfig as ValueConfig).unitId;
-    }
-    if ((valueConfig as ValueConfig | undefined)?.valueMappings !== undefined) {
-      formValues.valueMappings = (valueConfig as ValueConfig).valueMappings;
-    }
-    if (valueConfig?.conversionFactor !== undefined) {
-      formValues.conversionFactor = valueConfig.conversionFactor;
-    }
-    if (valueConfig?.decimalPlaces !== undefined) {
-      formValues.decimalPlaces = valueConfig.decimalPlaces;
-    }
-    if (valueConfig?.gaugeMin !== undefined) {
-      formValues.gaugeMin = valueConfig.gaugeMin;
-    }
-    if (valueConfig?.gaugeMax !== undefined) {
-      formValues.gaugeMax = valueConfig.gaugeMax;
-    }
-    if (valueConfig?.gaugeShape !== undefined) {
-      formValues.gaugeShape = valueConfig.gaugeShape;
-    }
-    if (valueConfig?.compare !== undefined) {
-      formValues.compare = valueConfig.compare && canEnableCompare({
-        config: { chartType: 'single', dataSourceParams: targetDataSource?.params },
-        dataSource: targetDataSource,
-      });
-    }
-
-    singleValueConfig.setThresholdColors(initThresholdColors(valueConfig?.thresholdColors));
-
+    // Nested cardList fields are registered individually; reset first so omitted
+    // optional slots from the previous edit target cannot survive setFieldsValue merge.
+    form.resetFields([
+      'cardList',
+      'scalarCalcMethod',
+      'scalarCalcTimeField',
+      'dimensionField',
+      'valueField',
+      'valueFields',
+      'seriesField',
+    ]);
     form.setFieldsValue(formValues);
+    clearRegisteredFieldErrors();
+    // setFieldsValue 在 rc-field-form 2.x 会标记 touched，初始化后清掉以免误报未保存
+    markFormPristine(form);
+    setFieldSectionErrors(emptySectionErrorFlags());
+    setManualDataError(false);
+    clearUnappliedConfigChange();
+    settleInteractionSample(requestId, widgetId);
   };
 
   const resetForm = (): void => {
     form.resetFields();
+    setFieldSectionErrors(emptySectionErrorFlags());
+    setManualDataError(false);
+    setPendingScroll(null);
     setSelectedDataSource(undefined);
     setChartType('');
     setFilterBindings({});
-    setActions([]);
     setDataSourceSelectorVisible(false);
+    setEditingInputConfigParam(null);
+    setWidgetParamOverrides([]);
+    clearPreviewState();
+    abandonInteractionSample('');
     networkTopologyConfig.resetInstanceOptions();
     tableConfig.resetTableConfig();
     singleValueConfig.resetSingleValueConfig();
   };
 
+  const handleEditInputConfig = (param: ParamItem) => {
+    const override = widgetParamOverrides.find((o) => o.name === param.name);
+    const base = override ?? param;
+    const current = form.getFieldValue(['params', param.name]);
+    if (isDataVariableRef(current)) {
+      setEditingInputConfigParam({
+        ...base,
+        inputConfig: { control: 'dataVariable', dataVariableId: current.dataVariableId },
+      });
+      return;
+    }
+    setEditingInputConfigParam(base);
+  };
+
+  const reconcileParamWithOptions = useCallback(
+    (paramName: string, options: InputOption[]) => {
+      resolvedParamOptionsRef.current.set(paramName, options);
+      const currentParams = form.getFieldValue('params') || {};
+      const nextValue = reconcileComponentParamValue(currentParams[paramName], options);
+      if (sameParamValue(nextValue, currentParams[paramName])) return;
+      // setFieldValue 会走 rc-field-form 的 isEqual。字段 errors/warnings 初始共用同一个空数组，
+      // 选项回填时再写一次就会报 circular references。setFieldsValue 不走这条比较。
+      form.setFieldsValue({
+        params: {
+          ...currentParams,
+          [paramName]: nextValue,
+        },
+      });
+    },
+    [form],
+  );
+
+  const handleInputConfigConfirm = (
+    newConfig: InputControlConfig,
+    resolvedOptions?: InputOption[],
+  ) => {
+    if (!editingInputConfigParam) return;
+    const editingParamName = editingInputConfigParam.name;
+    setWidgetParamOverrides((prev) => {
+      const existing = prev.find((o) => o.name === editingInputConfigParam.name);
+      const baseParam = {
+        ...editingInputConfigParam,
+        options: undefined,
+      };
+      if (existing) {
+        return prev.map((o) =>
+          o.name === editingInputConfigParam.name
+            ? { ...baseParam, inputConfig: newConfig }
+            : o,
+        );
+      }
+      return [...prev, { ...baseParam, inputConfig: newConfig }];
+    });
+    const currentParams = form.getFieldValue('params') || {};
+    if (newConfig.control === 'dataVariable') {
+      form.setFieldValue(['params', editingParamName], { dataVariableId: newConfig.dataVariableId });
+    } else if (isDataVariableRef(currentParams[editingParamName])) {
+      form.setFieldValue(['params', editingParamName], undefined);
+    } else {
+      const coerced = coerceValueForMultiple(
+        currentParams[editingParamName],
+        isMultipleSelectInputConfig(newConfig),
+      );
+      if (coerced !== currentParams[editingParamName]) {
+        form.setFieldValue(['params', editingParamName], coerced);
+      }
+    }
+    if (resolvedOptions?.length) {
+      reconcileParamWithOptions(editingParamName, resolvedOptions);
+    } else {
+      resolvedParamOptionsRef.current.delete(editingParamName);
+    }
+    setEditingInputConfigParam(null);
+    noteUnappliedConfigChange();
+  };
+
+  const handleFilterBindingsChange = (bindings: FilterBindings) => {
+    setFilterBindings(bindings);
+    if (isTableLikeChartType) tableConfig.setParamsChangedAfterProbe(true);
+    noteUnappliedConfigChange();
+  };
+
+  const componentSwitchOwner = useMemo(() => {
+    const owner = findComponentSwitchParams(effectiveDataSource?.params)[0];
+    return owner
+      ? { name: owner.name, label: owner.alias_name || owner.name }
+      : undefined;
+  }, [effectiveDataSource]);
+
   const handleFormValuesChange = (changedValues: Record<string, any>) => {
+    noteUnappliedConfigChange();
+    setManualDataError(false);
     if (!isTableLikeChartType) {
       return;
     }
@@ -716,15 +1281,25 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
     }
   };
 
+  const widgetItemRef = useRef(widgetItem);
+  widgetItemRef.current = widgetItem;
+  const configReloadKey = viewConfigReloadKey(widgetItem);
+
   useEffect(() => {
     if (open) {
+      setComposedSlot(0);
+      const currentItem = widgetItemRef.current;
+      if (!currentItem) {
+        return;
+      }
       const requestId = nextConfigRequestId();
-      void initializeItemForm(widgetItem, requestId);
+      void initializeItemForm(currentItem, requestId);
     } else if (!open) {
       nextConfigRequestId();
       resetForm();
     }
-  }, [open, widgetItem, form]);
+    // 样式、坐标会换新对象，但不该把数据表单整份重开。只有数据配置变了才重新回填。
+  }, [open, configReloadKey, form]);
 
   useEffect(() => {
     if (!tableConfig.displayColumnsError) {
@@ -740,28 +1315,300 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
 
     if (hasVisibleColumn) {
       tableConfig.setDisplayColumnsError('');
+      setManualDataError(false);
     }
   }, [tableConfig.displayColumns, tableConfig.displayColumnsError]);
 
-  const handleConfirm = async () => {
-    try {
-      const values: WidgetConfigFormValues = await form.validateFields();
+  const hydrateWidgetFormValues = useCallback(
+    (
+      values: WidgetConfigFormValues,
+      options?: { persistReconcile?: boolean },
+    ): WidgetConfigFormValues => {
+      const persistReconcile = options?.persistReconcile !== false;
+      const next: WidgetConfigFormValues = { ...values };
+
+      if (chartType === 'composedLineBar' || next.chartType === 'composedLineBar') {
+        const drafted = completeComposedDraft(next, 'composedLineBar', {
+          sources: form.getFieldValue('sources'),
+        });
+        next.chartType = drafted.chartType;
+        next.sources = drafted.sources;
+        next.sources = (next.sources || []).map((source) => {
+          if (!source || typeof source !== 'object') return source;
+          return rewriteComposedSourceParams(source as Record<string, unknown>, (dataSource, formParams) => {
+            const datasource = findDataSource(dataSource as string | number | undefined);
+            if (!datasource?.params?.length) return undefined;
+            const { dataSourceParams, filterBindings: bindings } = source as ValueConfig;
+            const processed = processFormParamsForSubmit(
+              formParams as Parameters<typeof processFormParamsForSubmit>[0],
+              applyParamInputOverrides(datasource.params, dataSourceParams),
+            );
+            return discardLinkedFilterDrafts(processed, datasource.params, filterDefinitions, bindings);
+          });
+        });
+      }
 
       if (
-        values.sceneWidgetType !== 'networkStatusTopology' &&
-        selectedDataSource?.params?.length
+        !isSceneWidgetType(next.sceneWidgetType) &&
+        effectiveDataSource?.params?.length
       ) {
-        const formParams = values.params || form.getFieldValue('params') || {};
-        values.dataSourceParams = processFormParamsForSubmit(
-          formParams,
-          selectedDataSource.params,
+        const formParams = next.params || form.getFieldValue('params') || {};
+        const reconciledFormParams = { ...formParams };
+        effectiveDataSource.params.forEach((param) => {
+          const optionsForParam = resolvedParamOptionsRef.current.get(param.name);
+          if (optionsForParam == null) return;
+          reconciledFormParams[param.name] = reconcileComponentParamValue(
+            reconciledFormParams[param.name],
+            optionsForParam,
+          );
+        });
+        if (
+          persistReconcile &&
+          Object.keys(reconciledFormParams).some(
+            (name) => reconciledFormParams[name] !== formParams[name],
+          )
+        ) {
+          form.setFieldValue('params', reconciledFormParams);
+        }
+        const processed = processFormParamsForSubmit(
+          reconciledFormParams,
+          effectiveDataSource.params,
         );
-        delete values.params;
+        next.dataSourceParams = discardLinkedFilterDrafts(
+          processed, canonicalSelectedDataSource?.params ?? [], filterDefinitions, filterBindings,
+        );
+        delete next.params;
       }
+
+      if (
+        next.sceneWidgetType === 'networkStatusTopology' ||
+        chartType === 'networkStatusTopology'
+      ) {
+        const existingTopology = widgetItem?.valueConfig?.networkStatusTopology;
+        const formTopology = next.networkStatusTopology;
+        next.networkStatusTopology = mergeNetworkStatusTopologyDraft(
+          formTopology,
+          existingTopology,
+        );
+      }
+
+      return next;
+    },
+    [
+      chartType,
+      effectiveDataSource,
+      findDataSource,
+      form,
+      processFormParamsForSubmit,
+      widgetItem?.valueConfig?.networkStatusTopology,
+      canonicalSelectedDataSource,
+      filterDefinitions,
+      filterBindings,
+    ],
+  );
+
+  const buildCurrentDraftConfig = useCallback((persistReconcile = false): WidgetConfig | undefined => {
+    const values = hydrateWidgetFormValues(
+      form.getFieldsValue(true) as WidgetConfigFormValues,
+      { persistReconcile },
+    );
+    return buildWidgetDraftConfig({
+      values,
+      chartType,
+      showChartThemeMode,
+      showTableFilterFields,
+      selectedFields: singleValueConfig.selectedFields,
+      thresholdColors: singleValueConfig.thresholdColors,
+      filterBindings,
+      displayColumns: tableConfig.displayColumns,
+      filterFields: tableConfig.filterFields,
+      includeSingleStyle: showSingleValueStyle,
+    });
+  }, [
+    chartType,
+    filterBindings,
+    form,
+    hydrateWidgetFormValues,
+    showChartThemeMode,
+    showSingleValueStyle,
+    showTableFilterFields,
+    singleValueConfig.selectedFields,
+    singleValueConfig.thresholdColors,
+    tableConfig.displayColumns,
+    tableConfig.filterFields,
+  ]);
+
+  const liveDraft = useMemo(() => {
+    return buildCurrentDraftConfig();
+  }, [
+    buildCurrentDraftConfig,
+    chartType,
+    filterBindings,
+    selectedDataSource,
+    singleValueConfig.selectedFields,
+    singleValueConfig.thresholdColors,
+    tableConfig.displayColumns,
+    tableConfig.filterFields,
+    watchedFormValues,
+    widgetParamOverrides,
+  ]);
+
+  const liveDataFetchSignature = useMemo(() => {
+    return buildDataFetchSignature(liveDraft);
+  }, [liveDraft]);
+
+  const widgetPreviewId = `config-preview:${
+    (widgetItem && 'i' in widgetItem && widgetItem.i) ||
+    (widgetItem && 'id' in widgetItem && (widgetItem as { id?: string }).id) ||
+    'new'
+  }`;
+
+  const hasDataFetchChanged =
+    previewDataFetchSignature !== null &&
+    liveDataFetchSignature !== previewDataFetchSignature;
+  const previewStale = hasDataFetchChanged;
+  const effectivePreviewConfig = hasDataFetchChanged
+    ? previewSnapshotConfig
+    : liveDraft || previewSnapshotConfig;
+  // 大屏编辑预览固定走仪表盘默认亮色，不跟 viewport 的 screen-dark / screen-light。
+  // 去掉 chartThemeMode 后，图表渲染与仪表盘预览同一条亮色路径，且不会写进保存。
+  const displayedPreviewConfig = useMemo(() => {
+    if (!effectivePreviewConfig || surface !== 'screen') {
+      return effectivePreviewConfig;
+    }
+    const { chartThemeMode: ignoredScreenTheme, ...previewConfig } = effectivePreviewConfig;
+    void ignoredScreenTheme;
+    return {
+      ...previewConfig,
+      ...(previewSingleStyle ? { singleStyle: previewSingleStyle } : {}),
+    };
+  }, [
+    effectivePreviewConfig,
+    previewSingleStyle,
+    surface,
+  ]);
+  // 取数签名变了时，配置、数据源、筛选定义必须一起冻住。
+  // 只冻 config 会让渲染器用旧参数打新数据源（或反过来），触发「未声明参数」。
+  const previewRequestDataSource = hasDataFetchChanged
+    ? previewSnapshotDataSource
+    : effectiveDataSource;
+  const previewRequestFilterDefinitions = hasDataFetchChanged
+    ? previewSnapshotFilterDefinitions
+    : filterDefinitions;
+  const previewRequestNamespaceId = hasDataFetchChanged
+    ? previewSnapshotNamespaceId
+    : effectiveNamespaceId;
+
+  const formDrawerWidth = isNetworkStatusTopology ? 760 : 680;
+  const previewPaneWidth = 480;
+  // 预览打开后不超过视口。1160px 在约 900px 可用宽度（侧栏或 DevTools）下会把整页撑出横向滚动。
+  const drawerWidth = previewOpen
+    ? `min(${formDrawerWidth + previewPaneWidth}px, 100vw)`
+    : formDrawerWidth;
+
+  const validateQueryParams = useCallback((draft: unknown) => {
+    if (isSceneWidget) return true;
+    const messages = readWidgetQuerySources(draft).flatMap((source) => {
+      const dataSource = source.slot === 'only' ? effectiveDataSource : findDataSource(source.dataSource);
+      const { missing } = resolveWidgetRequest({
+        config: source,
+        dataSource,
+        filterDefinitions,
+        unifiedFilterValues,
+        t,
+      });
+      if (!missing.length) return [];
+      const hint = requiredParamsMessage(missing, t, filterDefinitions, source.filterBindings);
+      const label = dataSource?.name || source.mergeTitle;
+      return source.slot === 'only' || !label ? [hint] : [`${label}：${hint}`];
+    });
+    if (!messages.length) return true;
+    message.warning(messages.join(' '));
+    return false;
+  }, [effectiveDataSource, filterDefinitions, findDataSource, isSceneWidget, t, unifiedFilterValues]);
+
+  const handlePreview = useCallback(() => {
+    const storedSources = form.getFieldValue('sources');
+    const composedSourcesReady = chartType === 'composedLineBar'
+      && Array.isArray(storedSources)
+      && storedSources.length >= 2
+      && storedSources.slice(0, 2).every((source) => {
+        if (!source || typeof source !== 'object') return false;
+        const id = (source as { dataSource?: unknown }).dataSource;
+        return id != null && id !== '';
+      });
+    if (!isSceneWidget && !effectiveDataSource && !composedSourcesReady) {
+      message.warning(t('dashboard.configPreviewNeedDataSource'));
+      return;
+    }
+    const draft = buildCurrentDraftConfig(true);
+    if (!draft) {
+      message.warning(t(
+        chartType === 'composedLineBar'
+          ? 'dashboard.composedConfigInvalid'
+          : 'dashboard.configPreviewNeedDataSource',
+      ));
+      return;
+    }
+    if (!validateQueryParams(draft)) return;
+    setPreviewLoading(true);
+    setPreviewSnapshotConfig(draft);
+    setPreviewSnapshotDataSource(effectiveDataSource);
+    setPreviewSnapshotFilterDefinitions(filterDefinitions);
+    setPreviewSnapshotNamespaceId(effectiveNamespaceId);
+    setPreviewDataFetchSignature(buildDataFetchSignature(draft));
+    setPreviewReloadVersion((version) => version + 1);
+    setPreviewOpen(true);
+  }, [
+    buildCurrentDraftConfig,
+    chartType,
+    effectiveDataSource,
+    effectiveNamespaceId,
+    form,
+    isSceneWidget,
+    filterDefinitions,
+    validateQueryParams,
+    t,
+  ]);
+
+  const revealConfigSection = (
+    section: ConfigSection | null,
+    namePath?: readonly (string | number)[],
+  ) => {
+    if (section && section !== activeSection) {
+      if (variant === 'panel') {
+        if (section === 'data' || section === 'interaction') {
+          onConfigSectionChange?.(section);
+        }
+      } else {
+        setDrawerSection(section);
+      }
+    }
+    if (namePath?.length) {
+      setPendingScroll({ section, namePath: [...namePath] });
+    }
+  };
+
+  const handleConfirm = async () => {
+    const sections = availableConfigSections({
+      variant,
+      showSingleStyle: chartType === 'single' && showSingleValueStyle,
+    });
+    try {
+      const values: WidgetConfigFormValues = hydrateWidgetFormValues(
+        await form.validateFields(),
+      );
+      if (!validateQueryParams({ ...values, filterBindings })) {
+        setManualDataError(true);
+        revealConfigSection('data');
+        return;
+      }
+      setFieldSectionErrors(emptySectionErrorFlags());
 
       if (isTableLikeChartType) {
         tableConfig.setDisplayColumnsError('');
       }
+
       const submitResult = buildWidgetSubmitConfig({
         values,
         chartType,
@@ -772,346 +1619,758 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
         filterBindings,
         displayColumns: tableConfig.displayColumns,
         filterFields: tableConfig.filterFields,
-        actions,
+        includeSingleStyle: showSingleValueStyle,
       });
 
       if (submitResult.error) {
+        setManualDataError(true);
+        revealConfigSection('data');
         if (submitResult.error === 'duplicateFieldKey') {
-          message.error(
-            t('dashboard.duplicateFieldKey') || '字段 key 不能重复',
-          );
+          message.error(t('dashboard.duplicateFieldKey'));
           return;
         }
         if (submitResult.error === 'atLeastOneVisibleColumn') {
-          tableConfig.setDisplayColumnsError(
-            t('dashboard.atLeastOneVisibleColumn') || '请至少保留一列可见',
-          );
+          const columnMessage = t('dashboard.atLeastOneVisibleColumn');
+          tableConfig.setDisplayColumnsError(columnMessage);
+          message.error(columnMessage);
           return;
         }
+        if (submitResult.error === 'multipleComponentSwitchParams') {
+          message.error(t('dashboard.multipleComponentSwitchParams'));
+          return;
+        }
+        if (submitResult.error === 'cardListTitleRequired') {
+          message.error(t('dashboard.cardListTitleRequired'));
+          return;
+        }
+        if (submitResult.error === 'cardListLeadingFieldRequired') {
+          message.error(t('dashboard.cardListLeadingFieldRequired'));
+          return;
+        }
+        if (submitResult.error === 'chartRoleFieldsRequired') {
+          message.error(t('dashboard.chartRoleFieldsRequired'));
+          return;
+        }
+        if (submitResult.error === 'chartRoleFieldPairRequired') {
+          message.error(t('dashboard.chartRoleFieldPairRequired'));
+          return;
+        }
+        if (submitResult.error === 'lineBarSeriesFieldConflict') {
+          message.error(t('dashboard.lineBarSeriesFieldConflict'));
+          return;
+        }
+        if (submitResult.error === 'composedLineBarInvalid') {
+          message.error(t('dashboard.composedConfigInvalid'));
+          revealConfigSection('data');
+          return;
+        }
+        if (submitResult.error === 'relatedTopologyModelIdRequired') {
+          message.error(t('dashboard.relatedTopologyModelIdRequired'));
+          return;
+        }
+        if (submitResult.error === 'relatedTopologyInstUuidRequired') {
+          message.error(t('dashboard.relatedTopologyInstUuidRequired'));
+          return;
+        }
+        if (submitResult.error === 'applicationTopologyModelIdRequired') {
+          message.error(t('dashboard.applicationTopologyModelIdRequired'));
+          return;
+        }
+        if (submitResult.error === 'applicationTopologyModelUnsupported') {
+          message.error(t('dashboard.applicationTopologyModelUnsupported'));
+          return;
+        }
+        if (submitResult.error === 'applicationTopologyInstUuidRequired') {
+          message.error(t('dashboard.applicationTopologyInstUuidRequired'));
+          return;
+        }
+        message.error(t('common.saveFailed'));
+        return;
       }
 
       if (submitResult.config) {
-        onConfirm?.(submitResult.config);
+        setManualDataError(false);
+        if (onConfirm?.(submitResult.config) === false) return;
+        markFormPristine(form);
+        clearUnappliedConfigChange();
       }
     } catch (error) {
-      console.error('Form validation failed:', error);
-      message.error(t('common.saveFailed'));
+      const switchedSlot = chartType === 'composedLineBar'
+        ? hiddenComposedSourceErrorSlot(error, composedSlot)
+        : null;
+      if (switchedSlot != null) setComposedSlot(switchedSlot);
+      const focusSlot = chartType === 'composedLineBar'
+        ? (switchedSlot ?? composedSlot)
+        : null;
+      const plan = (focusSlot == null
+        ? null
+        : planComposedSourceValidationFailure({
+          error,
+          slot: focusSlot,
+          current: activeSection,
+          available: sections,
+        })) ?? planValidationFailure({
+        error,
+        current: activeSection,
+        available: sections,
+      });
+      if (plan.fallback) {
+        console.error('Form validation failed:', error);
+        message.error(t('common.saveFailed'));
+        return;
+      }
+      setFieldSectionErrors(plan.errors);
+      revealConfigSection(plan.section, plan.namePath);
     }
   };
 
-  return (
-    <Drawer
-      title={t('dashboard.viewConfig')}
-      placement="right"
-      width={700}
-      open={open}
-      maskClosable={false}
-      onClose={handleClose}
-      footer={
-        <div style={{ textAlign: 'right' }}>
-          <Button type="primary" onClick={handleConfirm}>
-            {t('common.confirm')}
-          </Button>
-          <Button style={{ marginLeft: 8 }} onClick={handleClose}>
-            {t('common.cancel')}
-          </Button>
-        </div>
-      }
+  const openDataVariableFromQuery = () => {
+    if (!selectedDataSource || !onCreateDataVariable) return;
+    const values = hydrateWidgetFormValues(
+      form.getFieldsValue(true) as WidgetConfigFormValues,
+      { persistReconcile: false },
+    );
+    const params = Object.fromEntries(
+      (values.dataSourceParams ?? [])
+        .filter((param) => param.name)
+        .map((param) => [param.name, param.value]),
+    );
+    const paramInputs: NonNullable<DataVariable['paramInputs']> = {};
+    widgetParamOverrides.forEach((param) => {
+      if (param.name && param.inputConfig) paramInputs[param.name] = param.inputConfig;
+    });
+    onCreateDataVariable(widgetQueryToDataVariable({
+      name: String(form.getFieldValue('name') ?? '').trim(),
+      valueField: '',
+      dataSourceId: selectedDataSource.id,
+      params,
+      filterBindings,
+      paramInputs,
+    }));
+  };
+
+  const previewToggleButton = (
+    <Button
+      data-testid="widget-config-preview-button"
+      icon={<EyeOutlined />}
+      onClick={() => {
+        if (previewOpen) {
+          setPreviewOpen(false);
+        } else {
+          handlePreview();
+        }
+      }}
     >
+      {previewOpen
+        ? t('dashboard.configPreviewCollapse', '收起预览')
+        : t('common.preview', '预览')}
+    </Button>
+  );
+
+  const previewAside = previewOpen ? (
+    <aside
+      className={
+        variant === 'panel'
+          ? 'pointer-events-auto flex h-full min-h-0 w-[480px] max-w-full shrink-0 flex-col overflow-hidden border-l border-(--color-border-1) bg-(--color-bg) p-4'
+          : 'pointer-events-auto flex h-full min-h-0 w-[480px] min-w-[280px] max-w-[50%] shrink flex-col overflow-hidden border-r border-(--color-border-1) bg-(--color-fill-1)/20 p-4'
+      }
+      data-testid="widget-config-preview-aside"
+    >
+      <WidgetConfigPreview
+        widgetId={widgetPreviewId}
+        previewed
+        stale={previewStale}
+        config={displayedPreviewConfig}
+        dataSource={previewRequestDataSource}
+        unifiedFilterValues={unifiedFilterValues}
+        filterDefinitions={previewRequestFilterDefinitions}
+        builtinNamespaceId={previewRequestNamespaceId}
+        surface={surface}
+        reloadVersion={previewReloadVersion}
+        rawData={previewRawData}
+        suppliedRawData={suppliedPreviewRawData}
+        suppliedRawDataVersion={suppliedPreviewVersion}
+        loading={previewLoading}
+        sampleTicket={sampleReadRef.current}
+        onRawData={(data, ticket) => {
+          if (!acceptPreviewRawWrite(sampleReadRef.current, ticket)) return;
+          setPreviewRawData(data);
+          setPreviewLoading(false);
+        }}
+        onRenderStatus={(result) => {
+          if (result.status !== 'loading') {
+            setPreviewLoading(false);
+          }
+        }}
+        onRefresh={handlePreview}
+        onCreateDataVariable={
+          onCreateDataVariable && selectedDataSource ? openDataVariableFromQuery : undefined
+        }
+      />
+    </aside>
+  ) : null;
+
+  const configInner = (
+    <>
+      <div className="flex min-h-0 flex-1">
+        {variant === 'panel' ? null : previewAside}
+        <div
+          className={`h-full min-h-0 min-w-0 flex-1 overflow-y-auto bg-(--color-bg) ${
+            variant === 'panel' ? 'px-3 py-3' : 'p-6'
+          }`}
+        >
       <Form
         form={form}
-        labelCol={{ span: 4 }}
+        layout="vertical"
+        initialValues={{ compare: false, compareMode: 'percent' }}
         onValuesChange={handleFormValuesChange}
+        onFieldsChange={(_, allFields) => {
+          publishFieldSectionErrors(allFields);
+        }}
+        className="space-y-8"
       >
-        <div className="mb-6">
-          <div className="font-bold text-(--color-text-1) mb-4">
-            {t('dashboard.basicSettings')}
-          </div>
-          <Form.Item
-            label={t('dashboard.widgetName')}
-            name="name"
-            rules={[{ required: true, message: t('dashboard.inputName') }]}
-          >
-            <Input placeholder={t('dashboard.inputName')} />
-          </Form.Item>
-          <Form.Item name="sceneWidgetType" hidden>
-            <Input />
-          </Form.Item>
-          {isNetworkStatusTopology ? (
-            <>
-              <Form.Item
-                label={t('dashboard.networkTopoModel')}
-                name={['networkStatusTopology', 'modelId']}
-                rules={[{ required: true, message: t('dashboard.selectModel') }]}
-                tooltip={t('dashboard.networkTopoModelHelp')}
-              >
-                <Select
-                  showSearch
-                  loading={networkTopologyConfig.modelsLoading}
-                  placeholder={t('dashboard.selectModel')}
-                  options={networkTopologyConfig.modelOptions}
-                  optionFilterProp="label"
-                  notFoundContent={
-                    networkTopologyConfig.modelsLoading
-                      ? undefined
-                      : t('dashboard.networkTopoNoSupportedModel')
-                  }
-                  onChange={networkTopologyConfig.handleModelChange}
-                />
-              </Form.Item>
-              <Form.Item
-                label={t('dashboard.networkTopoInstance')}
-                name={['networkStatusTopology', 'instId']}
-                rules={[{ required: true, message: t('dashboard.selectInstance') }]}
-                tooltip={t('dashboard.networkTopoInstanceHelp')}
-              >
-                <Select
-                  showSearch
-                  loading={networkTopologyConfig.instancesLoading}
-                  placeholder={t('dashboard.selectInstance')}
-                  options={networkTopologyConfig.instanceOptions}
-                  filterOption={false}
-                  disabled={!networkTopologyConfig.sceneModelId}
-                  notFoundContent={
-                    networkTopologyConfig.instancesLoading
-                      ? t('common.loading')
-                      : t('dashboard.noData')
-                  }
-                  onSearch={networkTopologyConfig.handleInstanceSearch}
-                  onPopupScroll={networkTopologyConfig.handleInstancePopupScroll}
-                />
-              </Form.Item>
-              <Form.Item
-                label={t('dashboard.expandDepth')}
-                name={['networkStatusTopology', 'depth']}
-                initialValue={2}
-              >
-                <Select
-                  options={[
-                    { label: '1', value: 1 },
-                    { label: '2', value: 2 },
-                    { label: '3', value: 3 },
-                    { label: '4', value: 4 },
-                  ]}
-                />
-              </Form.Item>
-            </>
-          ) : (
-            <>
-              <Form.Item
-                label={t('dashboard.dataSource')}
-                name="dataSource"
-                rules={[{ required: true, message: t('common.selectTip') }]}
-                getValueProps={() => ({
-                  value: selectedDataSource
-                    ? `${selectedDataSource.name}（${selectedDataSource.rest_api}）`
-                    : '',
-                })}
-              >
-                <Input
-                  readOnly
-                  placeholder={t('common.selectTip')}
-                  suffix={
-                    <SwapOutlined
-                      className="cursor-pointer text-(--color-primary)"
-                      onClick={() => setDataSourceSelectorVisible(true)}
-                    />
-                  }
-                  onClick={() => setDataSourceSelectorVisible(true)}
-                  className="cursor-pointer"
-                />
-              </Form.Item>
-              <Form.Item
-                label={t('dashboard.chartTypeLabel')}
-                name="chartType"
-                rules={[{ required: true, message: t('common.selectTip') }]}
-                initialValue={getDataSourceChartTypes[0]?.value}
-              >
-                <Radio.Group onChange={handleChartTypeChange}>
-                  {getDataSourceChartTypes.map((item: ChartTypeItem) => (
-                    <Radio.Button key={item.value} value={item.value}>
-                      {t(item.label)}
-                    </Radio.Button>
-                  ))}
-                </Radio.Group>
-              </Form.Item>
-            </>
-          )}
-          {showChartThemeMode && !isNetworkStatusTopology && (
-            <Form.Item
-              label={t('dashboard.chartThemeMode')}
-              name="chartThemeMode"
-              initialValue="default"
-            >
-              <Select
-                options={[
-                  {
-                    label: t('dashboard.chartThemeModeDefault'),
-                    value: 'default',
-                  },
-                  {
-                    label: t('dashboard.chartThemeModeScreenDark'),
-                    value: 'screen-dark',
-                  },
-                  {
-                    label: t('dashboard.chartThemeModeScreenLight'),
-                    value: 'screen-light',
-                  },
-                ]}
-              />
-            </Form.Item>
-          )}
-          <Form.Item label={t('dataSource.describe')} name="description">
-            <Input.TextArea
-              placeholder={t('common.inputMsg')}
-              autoSize={{ minRows: 2, maxRows: 4 }}
+        <WidgetConfigBasicFields
+          t={t}
+          chartType={chartType}
+          showChartThemeMode={showChartThemeMode}
+          isNetworkStatusTopology={isNetworkStatusTopology}
+          surface={surface}
+          filterTemplateTokens={filterTemplateTokens}
+        >
+          {!isSceneWidget && chartType !== 'composedLineBar' && (
+            <WidgetDatasourceChartTypeFields
+              t={t}
+              selectedDataSource={selectedDataSource}
+              chartType={chartType}
+              chartTypes={getDataSourceChartTypes}
+              onChartTypeChange={handleChartTypeChange}
+              onOpenDataSourceSelector={() => setDataSourceSelectorVisible(true)}
             />
-          </Form.Item>
+          )}
+        </WidgetConfigBasicFields>
+
+        {chartType === 'composedLineBar' ? (
+          <ComposedSourceSwitch
+            t={t}
+            slot={composedSlot}
+            onChange={setComposedSlot}
+          />
+        ) : null}
+
+        {variant === 'drawer' ? (
+          <Tabs
+            className={`${chartType === 'composedLineBar' ? '' : '-mt-3 '}[&_.ant-tabs-content-holder]:hidden [&_.ant-tabs-nav]:mb-4 [&_.ant-tabs-nav::before]:border-(--color-border-1) [&_.ant-tabs-tab-btn]:text-sm [&_.ant-tabs-tab-active_.ant-tabs-tab-btn]:text-(--color-primary) [&_.ant-tabs-ink-bar]:h-0.5 [&_.ant-tabs-ink-bar]:bg-(--color-primary)`}
+            activeKey={activeSection}
+            onChange={(key) => setDrawerSection(key as 'data' | 'interaction' | 'singleStyle')}
+            items={[
+              {
+                key: 'data',
+                label: (
+                  <ConfigSectionTabLabel
+                    icon={<DataSectionTabIcon />}
+                    errored={sectionHasError.data}
+                  >
+                    {t('dashboard.interactionDataTab', '数据')}
+                  </ConfigSectionTabLabel>
+                ),
+              },
+              ...(chartType === 'single' && showSingleValueStyle
+                ? [{
+                  key: 'singleStyle',
+                  label: (
+                    <ConfigSectionTabLabel
+                      icon={<StyleSectionTabIcon />}
+                      errored={sectionHasError.singleStyle}
+                    >
+                      {t('dashboard.singleStyleTab', '样式')}
+                    </ConfigSectionTabLabel>
+                  ),
+                }]
+                : []),
+              {
+                key: 'interaction',
+                label: (
+                  <ConfigSectionTabLabel
+                    icon={<InteractionSectionTabIcon />}
+                    errored={sectionHasError.interaction}
+                  >
+                    {t('dashboard.interactionTab', '交互')}
+                  </ConfigSectionTabLabel>
+                ),
+              },
+            ]}
+          />
+        ) : null}
+
+        <Form.Item name="sceneWidgetType" hidden>
+          <Input />
+        </Form.Item>
+
+        <div className={activeSection === 'data' ? undefined : 'hidden'}>
+
+        {isApplication3D ? <Application3DWallFields /> : null}
+
+        {isNetworkStatusTopology ? (
+          <NetworkStatusTopologyDataFields
+            t={t}
+            nodeLimit={networkTopoNodeLimit}
+            listedOptions={networkTopologyConfig.instanceOptions}
+            instanceTotal={networkTopologyConfig.instanceTotal}
+            instancePage={networkTopologyConfig.instancePage}
+            instancePageSize={networkTopologyConfig.instancePageSize}
+            instanceKeyword={networkTopologyConfig.instanceKeyword}
+            instancesLoading={networkTopologyConfig.instancesLoading}
+            modelsLoading={networkTopologyConfig.modelsLoading}
+            modelFilter={networkTopologyConfig.modelFilter}
+            modelOptions={networkTopologyConfig.modelOptions}
+            onModelFilterChange={networkTopologyConfig.handleModelFilterChange}
+            onSearch={networkTopologyConfig.handleInstanceSearch}
+            onPageChange={networkTopologyConfig.handleInstancePageChange}
+          />
+        ) : isRelatedTopology ? (
+          <section>
+            <ConfigSectionTitle>
+              {t('dashboard.dataConfigSection', '数据配置')}
+            </ConfigSectionTitle>
+            <RelatedTopologyAssetField open={open} enabled={isRelatedTopology} />
+          </section>
+        ) : isApplicationTopology ? (
+          <section>
+            <ConfigSectionTitle>
+              {t('dashboard.dataConfigSection', '数据配置')}
+            </ConfigSectionTitle>
+            <div className="mb-6">
+              <ConfigSectionTitle>
+                {t('dashboard.unifiedFilterLinkage')}
+              </ConfigSectionTitle>
+              <ApplicationTopologyFilterLinkage definitions={previewFilterDefinitions} />
+            </div>
+          </section>
+        ) : isRoom3D ? (
+          <section>
+            <ConfigSectionTitle>
+              {t('dashboard.dataConfigSection', '数据配置')}
+            </ConfigSectionTitle>
+            <div className="mb-6">
+              <ConfigSectionTitle>
+                {t('dashboard.unifiedFilterLinkage')}
+              </ConfigSectionTitle>
+              <Room3DFilterLinkage definitions={previewFilterDefinitions} />
+            </div>
+            <ConfigSectionTitle>
+              {t('dashboard.room3DRackTopSection')}
+            </ConfigSectionTitle>
+            <Room3DRackTopFields />
+          </section>
+        ) : isSceneWidget ? null : (
+          <WidgetQueryFields
+            key={open ? configReloadKey : 'closed'}
+            effectiveDataSource={effectiveDataSource}
+            filterBindings={filterBindings}
+            globalFilters={filterDefinitions}
+            globalFilterValues={unifiedFilterValues}
+            dataVariables={dataVariables}
+            onFilterBindingsChange={handleFilterBindingsChange}
+            onFilterConfigChange={(param) => {
+              resolvedParamOptionsRef.current.delete(param.name);
+              setWidgetParamOverrides((prev) => [...prev.filter((item) => item.name !== param.name), param]);
+              if (isTableLikeChartType) tableConfig.setParamsChangedAfterProbe(true);
+              noteUnappliedConfigChange();
+            }}
+            onEditInputConfig={handleEditInputConfig}
+            canRepairOptionSource={canRepairOptionSource}
+            onParamOptionsResolved={(param, options) =>
+              reconcileParamWithOptions(param.name, options)
+            }
+          >
+            {isTableLikeChartType && (
+              <TableSettingsSection
+                t={t}
+                displayColumns={tableConfig.displayColumns}
+                displayColumnOptions={displayColumnOptions}
+                filterFields={tableConfig.filterFields}
+                filterFieldOptions={filterFieldOptions}
+                showFilterFields={showTableFilterFields}
+                showColumnCellStyle={chartType === 'table'}
+                invalidConfiguredFieldKeys={invalidConfiguredFieldKeys}
+                isProbingColumns={tableConfig.isProbingColumns}
+                paramsChangedAfterProbe={tableConfig.paramsChangedAfterProbe}
+                displayColumnsError={tableConfig.displayColumnsError}
+                onAddFilterField={markConfigEdit(tableConfig.handleAddFilterField)}
+                onDeleteFilterField={markConfigEdit(tableConfig.handleDeleteFilterField)}
+                onFilterFieldChange={markConfigEdit(tableConfig.handleFilterFieldChange)}
+                onAddDisplayColumn={markConfigEdit(tableConfig.handleAddDisplayColumn)}
+                onDeleteDisplayColumn={markConfigEdit(tableConfig.handleDeleteDisplayColumn)}
+                onDisplayColumnChange={markConfigEdit(tableConfig.handleDisplayColumnChange)}
+                onDisplayColumnStyleChange={markConfigEdit(
+                  tableConfig.handleDisplayColumnStyleChange,
+                )}
+                onDisplayColumnKeyBlur={markConfigEdit(tableConfig.handleDisplayColumnKeyBlur)}
+                onDisplayColumnDragEnd={markConfigEdit(tableConfig.handleDisplayColumnDragEnd)}
+                onReProbeColumns={markConfigEdit(tableConfig.handleReProbeColumns)}
+                onAddNewFilterField={markConfigEdit(() =>
+                  tableConfig.setFilterFields([
+                    ...tableConfig.filterFields,
+                    tableConfig.createDefaultFilterField(),
+                  ])
+                )}
+                onAddNewDisplayColumn={markConfigEdit(() =>
+                  tableConfig.setDisplayColumns([
+                    ...tableConfig.displayColumns,
+                    tableConfig.createDefaultDisplayColumn(),
+                  ])
+                )}
+              />
+            )}
+
+            {chartType === 'single' && (
+              <SingleValueSettingsSection
+                t={t}
+                sectionTitle=""
+                selectedDataSource={selectedDataSource}
+                singleValueTreeData={singleValueConfig.singleValueTreeData}
+                selectedFields={singleValueConfig.selectedFields}
+                loadingSingleValueData={loadingRoleFields}
+                thresholdColors={singleValueConfig.thresholdColors}
+                onFetchSingleValueDataFields={fetchRoleFields}
+                onSingleValueFieldChange={markConfigEdit(
+                  singleValueConfig.handleSingleValueFieldChange,
+                )}
+                onThresholdChange={markConfigEdit(singleValueConfig.handleThresholdChange)}
+                onThresholdBlur={markConfigEdit(singleValueConfig.handleThresholdBlur)}
+                onAddThreshold={markConfigEdit(singleValueConfig.addThreshold)}
+                onRemoveThreshold={markConfigEdit(singleValueConfig.removeThreshold)}
+                compareAvailable={singleValueConfig.compareAvailable}
+                showDescriptionField
+              />
+            )}
+
+            {chartType === 'gauge' && (
+              <GaugeSettingsSection
+                t={t}
+                sectionTitle=""
+                selectedDataSource={selectedDataSource}
+                singleValueTreeData={singleValueConfig.singleValueTreeData}
+                selectedFields={singleValueConfig.selectedFields}
+                loadingSingleValueData={loadingRoleFields}
+                thresholdColors={singleValueConfig.thresholdColors}
+                onFetchSingleValueDataFields={fetchRoleFields}
+                onSingleValueFieldChange={markConfigEdit(
+                  singleValueConfig.handleSingleValueFieldChange,
+                )}
+                onThresholdChange={markConfigEdit(singleValueConfig.handleThresholdChange)}
+                onThresholdBlur={markConfigEdit(singleValueConfig.handleThresholdBlur)}
+                onAddThreshold={markConfigEdit(singleValueConfig.addThreshold)}
+                onRemoveThreshold={markConfigEdit(singleValueConfig.removeThreshold)}
+                compareAvailable={singleValueConfig.compareAvailable}
+              />
+            )}
+
+            {chartType === 'nodeGraph' && (
+              <NodeGraphSettingsSection
+                t={t}
+                sectionTitle=""
+                selectedDataSource={selectedDataSource}
+                fieldOptions={roleFieldOptions}
+                valueFieldOptions={roleFieldOptions}
+                loadingFields={loadingRoleFields}
+                onRefreshFields={fetchRoleFields}
+              />
+            )}
+
+            {chartType === 'composedLineBar' && ([0, 1] as const).map((slot) => (
+              <div key={slot} className={slot === composedSlot ? undefined : 'hidden'}>
+                <ComposedLineBarFields
+                  t={t}
+                  slot={slot}
+                  dataSources={dataSources}
+                  filterDefinitions={filterDefinitions}
+                  globalFilterValues={unifiedFilterValues}
+                  ensureDataSource={ensureDataSource}
+                  onFilterChange={noteUnappliedConfigChange}
+                  onPickDataSource={(picked) => {
+                    setComposedPickSlot(picked);
+                    setDataSourceSelectorVisible(true);
+                  }}
+                />
+              </div>
+            ))}
+
+            {chartRoleFields.length > 0 && (
+              <ChartRoleFieldsSection
+                t={t}
+                selectedDataSource={selectedDataSource}
+                options={roleFieldOptions}
+                valueOptions={lineBarValueOptions}
+                roles={chartRoleFields}
+                loadingFields={loadingRoleFields}
+                onRefreshFields={fetchRoleFields}
+              />
+            )}
+
+            {(chartType === 'line' || chartType === 'bar') && (
+              <LineBarOverlayFields
+                t={t}
+                chartType={chartType}
+                selectedDataSource={selectedDataSource}
+                options={lineBarValueOptions}
+                fieldOptions={roleFieldOptions}
+                loadingFields={loadingRoleFields}
+                resetToken={open ? configReloadKey : 'closed'}
+              />
+            )}
+
+            {chartType === 'pie' && (
+              <PieScalarFieldsSection
+                t={t}
+                options={roleFieldOptions}
+                disabled={!selectedDataSource || loadingRoleFields}
+              />
+            )}
+
+            {showValueFormat && (
+              <section className="mb-6 space-y-4">
+                <ConfigSectionTitle>
+                  {t(numericSettingsLabelKey(chartType, overlayRightAxisOn))}
+                </ConfigSectionTitle>
+                <ValueFormatConfigSection t={t} />
+                {chartType === 'multiValue' && (
+                  <>
+                    <ThresholdColorConfigSection
+                      t={t}
+                      thresholdColors={singleValueConfig.thresholdColors}
+                      onThresholdChange={markConfigEdit(singleValueConfig.handleThresholdChange)}
+                      onThresholdBlur={markConfigEdit(singleValueConfig.handleThresholdBlur)}
+                      onAddThreshold={markConfigEdit(singleValueConfig.addThreshold)}
+                      onRemoveThreshold={markConfigEdit(singleValueConfig.removeThreshold)}
+                      allowEmpty
+                    />
+                    <Form.Item
+                      label={t('topology.nodeConfig.valueMappings')}
+                      name="valueMappings"
+                    >
+                      <ValueMappingsConfigSection t={t} />
+                    </Form.Item>
+                  </>
+                )}
+              </section>
+            )}
+
+            {chartType === 'eventTimeline' && (
+              <div className="grid grid-cols-2 gap-x-4">
+                <Form.Item
+                  className="min-w-0"
+                  label={t('dashboard.eventTimelineSortOrder')}
+                  name={['eventTimeline', 'sortOrder']}
+                  initialValue="desc"
+                >
+                  <Select
+                    className="w-full"
+                    options={[
+                      { label: t('dashboard.eventTimelineSortDesc'), value: 'desc' },
+                      { label: t('dashboard.eventTimelineSortAsc'), value: 'asc' },
+                    ]}
+                  />
+                </Form.Item>
+              </div>
+            )}
+
+            {chartType === 'radar' && (
+              <RadarSettingsSection
+                t={t}
+                availableFields={availableFields}
+              />
+            )}
+
+            {chartType === 'topN' && (
+              <TopNSettingsSection
+                t={t}
+                sectionTitle=""
+                selectedDataSource={selectedDataSource}
+                topNLabelFieldOptions={roleFieldOptions}
+                topNValueFieldOptions={roleFieldOptions}
+                loadingFields={loadingRoleFields}
+                onRefreshFields={fetchRoleFields}
+              />
+            )}
+
+            {chartType !== 'cardList' ? (
+              <ChartDisplayFields t={t} chartType={chartType} surface={surface} />
+            ) : null}
+
+            {chartType === 'cardList' && (
+              <>
+                <CardListSettingsSection
+                  key={resolveCardListSettingsRemountKey(widgetItem)}
+                  t={t}
+                  availableFields={availableFields}
+                  previewRawData={previewRawData}
+                  loadingFields={loadingRoleFields}
+                  onRefreshFields={fetchRoleFields}
+                  resetToken={open ? configReloadKey : 'closed'}
+                />
+                <ChartDisplayFields t={t} chartType={chartType} surface={surface} />
+              </>
+            )}
+          </WidgetQueryFields>
+        )}
         </div>
 
-        {hasQueryParams && (
-          <div className="mb-6">
-            <div className="font-bold text-(--color-text-1) mb-4">
-              {t('dashboard.queryParams')}
-            </div>
-            <DataSourceParamsConfig
-              selectedDataSource={selectedDataSource}
-              includeFilterTypes={['params', 'fixed']}
-            />
+        {chartType === 'single' && showSingleValueStyle ? (
+          <div className={activeSection === 'singleStyle' ? undefined : 'hidden'}>
+            <SingleValueStyleSection t={t} />
           </div>
-        )}
+        ) : null}
 
-        {shouldShowUnifiedFilterSection && hasUnifiedFilterBindings && (
-          <div className="mb-6">
-            <div className="font-bold text-(--color-text-1) mb-4 flex items-center gap-1">
-              {t('dashboard.unifiedFilterLinkage')}
-              <Tooltip title={t('dashboard.unifiedFilterBindingTip')}>
-                <QuestionCircleOutlined className="text-(--color-text-3) cursor-help" />
-              </Tooltip>
+        <div className={activeSection === 'interaction' ? undefined : 'hidden'}>
+          {chartType === 'composedLineBar' ? ([0, 1] as const).map((slot) => (
+            <div key={slot} className={slot === composedSlot ? undefined : 'hidden'}>
+              <InteractionLinkSection
+                t={t}
+                chartType={(watchedFormValues?.sources?.[slot] as { chartType?: string } | undefined)?.chartType || 'line'}
+                definitions={filterDefinitions}
+                rawData={composedSlotRows(previewRawData, slot)}
+                fieldConfig={watchedFormValues?.sources?.[slot] as ValueConfig | undefined}
+                titleLinkUnavailable={surface === 'screen' && screenFrame === 'bare'}
+                namePrefix={COMPOSED_INTERACTION_PREFIX[slot]}
+              />
             </div>
-            <FilterBindingPanel
-              definitions={previewFilterDefinitions}
-              dataSourceParams={selectedDataSource.params}
-              filterBindings={filterBindings}
-              onChange={setFilterBindings}
+          )) : (
+            <InteractionLinkSection
+              t={t}
+              chartType={watchedFormValues?.sceneWidgetType || chartType}
+              definitions={filterDefinitions}
+              rawData={previewRawData}
+              fieldConfig={watchedFormValues}
+              titleLinkUnavailable={surface === 'screen' && screenFrame === 'bare'}
             />
-          </div>
-        )}
-
-        {isTableLikeChartType && (
-          <TableSettingsSection
-            t={t}
-            displayColumns={tableConfig.displayColumns}
-            displayColumnOptions={displayColumnOptions}
-            actions={actions}
-            filterFields={tableConfig.filterFields}
-            filterFieldOptions={filterFieldOptions}
-            showFilterFields={showTableFilterFields}
-            invalidConfiguredFieldKeys={invalidConfiguredFieldKeys}
-            isProbingColumns={tableConfig.isProbingColumns}
-            paramsChangedAfterProbe={tableConfig.paramsChangedAfterProbe}
-            displayColumnsError={tableConfig.displayColumnsError}
-            onAddFilterField={tableConfig.handleAddFilterField}
-            onDeleteFilterField={tableConfig.handleDeleteFilterField}
-            onFilterFieldChange={tableConfig.handleFilterFieldChange}
-            onAddDisplayColumn={tableConfig.handleAddDisplayColumn}
-            onDeleteDisplayColumn={(id) => {
-              const deletingColumn = tableConfig.displayColumns.find(
-                (column) => column.id === id,
-              );
-              tableConfig.handleDeleteDisplayColumn(id);
-              if (deletingColumn?.columnType === 'actions') {
-                setActions((prev) =>
-                  prev.filter(
-                    (action) =>
-                      action.columnKey !== deletingColumn.key,
-                  ),
-                );
-              }
-            }}
-            onDisplayColumnChange={tableConfig.handleDisplayColumnChange}
-            onDisplayColumnKeyBlur={tableConfig.handleDisplayColumnKeyBlur}
-            onDisplayColumnDragEnd={tableConfig.handleDisplayColumnDragEnd}
-            onReProbeColumns={tableConfig.handleReProbeColumns}
-            onAddNewFilterField={() =>
-              tableConfig.setFilterFields([
-                ...tableConfig.filterFields,
-                tableConfig.createDefaultFilterField(),
-              ])
-            }
-            onAddNewDisplayColumn={(columnType = 'data') =>
-              tableConfig.setDisplayColumns([
-                ...tableConfig.displayColumns,
-                columnType === 'actions'
-                  ? tableConfig.createDefaultOperationColumn()
-                  : tableConfig.createDefaultDisplayColumn(),
-              ])
-            }
-            onActionsChange={setActions}
-          />
-        )}
-
-        {chartType === 'single' && (
-          <SingleValueSettingsSection
-            t={t}
-            sectionTitle={t('dashboard.displaySettings')}
-            selectedDataSource={selectedDataSource}
-            singleValueTreeData={singleValueConfig.singleValueTreeData}
-            selectedFields={singleValueConfig.selectedFields}
-            loadingSingleValueData={singleValueConfig.loadingSingleValueData}
-            thresholdColors={singleValueConfig.thresholdColors}
-            onFetchSingleValueDataFields={
-              singleValueConfig.fetchSingleValueDataFields
-            }
-            onSingleValueFieldChange={
-              singleValueConfig.handleSingleValueFieldChange
-            }
-            onThresholdChange={singleValueConfig.handleThresholdChange}
-            onThresholdBlur={singleValueConfig.handleThresholdBlur}
-            onAddThreshold={singleValueConfig.addThreshold}
-            onRemoveThreshold={singleValueConfig.removeThreshold}
-            compareAvailable={singleValueConfig.compareAvailable}
-          />
-        )}
-
-        {chartType === 'gauge' && (
-          <GaugeSettingsSection
-            t={t}
-            sectionTitle={t('dashboard.gaugeSettings')}
-            selectedDataSource={selectedDataSource}
-            singleValueTreeData={singleValueConfig.singleValueTreeData}
-            selectedFields={singleValueConfig.selectedFields}
-            loadingSingleValueData={singleValueConfig.loadingSingleValueData}
-            thresholdColors={singleValueConfig.thresholdColors}
-            onFetchSingleValueDataFields={
-              singleValueConfig.fetchSingleValueDataFields
-            }
-            onSingleValueFieldChange={
-              singleValueConfig.handleSingleValueFieldChange
-            }
-            onThresholdChange={singleValueConfig.handleThresholdChange}
-            onThresholdBlur={singleValueConfig.handleThresholdBlur}
-            onAddThreshold={singleValueConfig.addThreshold}
-            onRemoveThreshold={singleValueConfig.removeThreshold}
-          />
-        )}
-
-        {chartType === 'topN' && (
-          <TopNSettingsSection
-            t={t}
-            sectionTitle={t('dashboard.displaySettings')}
-            selectedDataSource={selectedDataSource}
-            topNLabelFieldOptions={topNLabelFieldOptions}
-            topNValueFieldOptions={topNValueFieldOptions}
-          />
-        )}
+          )}
+        </div>
 
       </Form>
+        </div>
+      </div>
       <ComponentSelector
         visible={dataSourceSelectorVisible}
         onCancel={() => setDataSourceSelectorVisible(false)}
         onOpenConfig={handleDataSourceChangeFromSelector}
+        surface={surface}
       />
+      <ParamInputConfigEditor
+        key={editingInputConfigParam?.name ?? 'closed'}
+        open={editingInputConfigParam !== null}
+        variant={
+          editingInputConfigParam?.type === 'conditionFilter'
+          || editingInputConfigParam?.inputConfig?.control === 'conditionFilter'
+            ? 'conditionFields'
+            : 'param'
+        }
+        value={editingInputConfigParam?.inputConfig}
+        dataVariables={dataVariables?.map((item) => ({ id: item.id, name: item.name || item.id }))}
+        onCreateDataVariable={onCreateDataVariable}
+        onConfirm={handleInputConfigConfirm}
+        onCancel={() => setEditingInputConfigParam(null)}
+        excludeSourceIds={selectedDataSource ? [selectedDataSource.id] : []}
+        componentSwitchEnabled={supportsComponentSwitch(chartType)}
+        componentSwitchOwner={componentSwitchOwner}
+        editingParamName={editingInputConfigParam?.name}
+        {...optionQueryEditorContext(
+          effectiveDataSource?.params ?? [],
+          filterDefinitions,
+          editingInputConfigParam?.name,
+        )}
+      />
+    </>
+  );
+
+  const withDataVariables = (node: React.ReactNode) => (
+    <DataVariableRuntimeProvider
+      variables={dataVariables ?? []}
+      referencedValues={watchedFormValues}
+      filterValues={unifiedFilterValues}
+      scopeKey={builtinNamespaceId}
+      prepareParams={(variable, params) => {
+        const source = dataSourceManager.dataSources.find((item) => item.id === variable.dataSourceId);
+        const shaped = buildDataVariableRequestParams({
+          variable,
+          resolvedParams: params,
+          dataSource: source,
+          filterValues: unifiedFilterValues,
+          filterDefinitions,
+        });
+        return withDatasourceNamespace(shaped, source?.namespaces, builtinNamespaceId);
+      }}
+    >
+      {node}
+    </DataVariableRuntimeProvider>
+  );
+
+  const confirmLabel = variant === 'panel' && surface === 'screen'
+    ? t('opsAnalysis.screen.applyConfig')
+    : t('common.confirm');
+
+  if (variant === 'panel') {
+    return withDataVariables(
+      <>
+        {previewHost && previewAside
+          ? createPortal(previewAside, previewHost)
+          : null}
+        <div
+          className="flex h-full min-h-0 flex-1 flex-col bg-(--color-bg)"
+          data-testid="widget-config-panel"
+        >
+          {configInner}
+          <div className="flex shrink-0 items-center justify-between gap-2 border-t border-(--color-border-1) px-4 py-3">
+            <div>{previewToggleButton}</div>
+            <div className="flex items-center gap-2">
+              <Button data-testid="widget-config-cancel" onClick={handleClose}>
+                {t('common.cancel')}
+              </Button>
+              <Button type="primary" data-testid="widget-config-apply" onClick={handleConfirm}>
+                {confirmLabel}
+              </Button>
+            </div>
+          </div>
+        </div>
+      </>
+    );
+  }
+
+  return withDataVariables(
+    <Drawer
+      title={t('dashboard.viewConfig')}
+      placement="right"
+      width={drawerWidth}
+      open={open}
+      maskClosable={false}
+      onClose={handleClose}
+      styles={{
+        body: {
+          display: 'flex',
+          flexDirection: 'column',
+          overflow: 'hidden',
+          padding: 0,
+        },
+        footer: {
+          padding: '12px 24px',
+          borderTop: '1px solid var(--color-border-1)',
+        },
+      }}
+      footer={
+        <div className="flex items-center justify-between">
+          <div>{previewToggleButton}</div>
+          <div className="flex items-center gap-2">
+            <Button data-testid="widget-config-cancel" onClick={handleClose}>
+              {t('common.cancel')}
+            </Button>
+            <Button type="primary" data-testid="widget-config-apply" onClick={handleConfirm}>
+              {confirmLabel}
+            </Button>
+          </div>
+        </div>
+      }
+    >
+      {configInner}
     </Drawer>
   );
 };

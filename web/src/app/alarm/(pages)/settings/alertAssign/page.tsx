@@ -6,18 +6,28 @@ import OperateModal from './components/operateModal';
 import CustomTable from '@/components/custom-table';
 import PermissionWrapper from '@/components/permission';
 import UserAvatar from '@/components/user-avatar';
-import Introduction from '@/app/alarm/components/introduction';
+import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
+import TopSection from '@/components/top-section';
+import SearchActionBar from '@/components/search-action-bar';
 import { STATUS_TEXT } from '@/app/alarm/constants/colors';
 import { useLocalizedTime } from '@/hooks/useLocalizedTime';
 import { AlertAssignListItem } from '@/app/alarm/types/settings';
 import { useSettingApi } from '@/app/alarm/api/settings';
-import { Button, Input, Switch } from 'antd';
+import { Button, Switch, Tag, Tooltip } from 'antd';
+import { PlusOutlined, QuestionCircleOutlined } from '@ant-design/icons';
 import { useTranslation } from '@/utils/i18n';
-import { typeLabel, weekMap } from '@/app/alarm/constants/settings';
+import { weekMap } from '@/app/alarm/constants/settings';
+import { suppressionPeriodLabel, suppressionWeekdayLabel } from '@/app/alarm/utils/shieldDisplay';
 import { useSettingsTable } from '@/app/alarm/hooks/useSettingsTable';
+import { useOperableGroupTree } from '@/hooks/useOperableGroupTree';
+import {
+  getNotificationTargetFormValue,
+  getOrganizationTargetLabels,
+} from './components/notificationTarget';
 
 const AlertAssign: React.FC = () => {
   const { t } = useTranslation();
+  const groupTree = useOperableGroupTree();
   const { getAssignmentList, deleteAssignment, patchAssignment } = useSettingApi();
   const { convertToLocalizedTime } = useLocalizedTime();
 
@@ -59,9 +69,46 @@ const AlertAssign: React.FC = () => {
       shouldCellUpdate: (
         prev: AlertAssignListItem,
         next: AlertAssignListItem
-      ) => prev?.personnel?.join(',') !== next?.personnel?.join(','),
-      render: (_: unknown, { personnel }: AlertAssignListItem) =>
-        personnel ? <UserAvatar userName={personnel.join(',')} /> : '--',
+      ) =>
+        prev?.personnel?.join(',') !== next?.personnel?.join(',') ||
+        JSON.stringify(prev.config?.notification_target) !==
+          JSON.stringify(next.config?.notification_target),
+      render: (_: unknown, row: AlertAssignListItem) => {
+        const target = getNotificationTargetFormValue(
+          row.config?.notification_target,
+          row.personnel,
+        );
+        if (target.target_type === 'user') {
+          return target.personnel.length > 0 ? (
+            <UserAvatar userName={target.personnel.join(',')} />
+          ) : '--';
+        }
+        const labels = getOrganizationTargetLabels(
+          groupTree,
+          target.organization_ids,
+          (id) =>
+            t('settings.assignStrategy.invalidOrganization', undefined, {
+              id: String(id),
+            }),
+        );
+        return (
+          <div className="flex flex-wrap gap-1">
+            {labels.map((label) => (
+              <Tag key={label}>
+                <EllipsisWithTooltip
+                  text={label}
+                  className="max-w-[140px] overflow-hidden text-ellipsis whitespace-nowrap"
+                />
+              </Tag>
+            ))}
+            {target.include_children ? (
+              <Tag>
+                {t('settings.assignStrategy.includesChildren')}
+              </Tag>
+            ) : null}
+          </div>
+        );
+      },
     },
     {
       title: t('settings.assignTime'),
@@ -73,7 +120,7 @@ const AlertAssign: React.FC = () => {
         const start_time = config.start_time as string;
         const end_time = config.end_time as string;
         const week_month = config.week_month as number[] | undefined;
-        let label = typeLabel[type] || '';
+        let label = suppressionPeriodLabel(type, t);
 
         const fmt = (time: string, pattern = 'HH:mm:ss') =>
           dayjs(time, pattern).format(pattern);
@@ -81,7 +128,9 @@ const AlertAssign: React.FC = () => {
         if (type === 'one') {
           return `${fmt(start_time, 'YYYY-MM-DD HH:mm:ss')}-${fmt(end_time, 'YYYY-MM-DD HH:mm:ss')}`;
         } else if (type === 'week') {
-          label += ` ${(week_month || []).map((d: number) => weekMap[d]).join(',')}`;
+          label += ` ${(week_month || []).map((d: number) => (
+            suppressionWeekdayLabel(d, t, weekMap[d] || '')
+          )).join(',')}`;
         } else if (type === 'month') {
           label += ` ${(week_month || []).map((d: number) => `${d}日`).join(',')}`;
         }
@@ -103,6 +152,19 @@ const AlertAssign: React.FC = () => {
           </span>
         );
       },
+    },
+    {
+      title: (
+        <span className="inline-flex items-center gap-1">
+          {t('settings.assignPriority')}
+          <Tooltip title={t('settings.assignStrategy.priorityHelp')}>
+            <QuestionCircleOutlined />
+          </Tooltip>
+        </span>
+      ),
+      dataIndex: 'priority',
+      key: 'priority',
+      width: 100,
     },
     {
       title: t('settings.assignCreateTime'),
@@ -154,43 +216,45 @@ const AlertAssign: React.FC = () => {
         </div>
       ),
     },
-  ], [t, loadingIds, handleStatusToggle, handleEdit, handleDelete, convertToLocalizedTime]);
+  ], [t, groupTree, loadingIds, handleStatusToggle, handleEdit, handleDelete, convertToLocalizedTime]);
 
   return (
-    <>
-      <Introduction
+    <div className="flex h-full min-h-0 w-full flex-1 flex-col">
+      <TopSection
+        className="mb-4"
         title={t('settings.alertAssign')}
-        message={t('settings.assignStrategyMessage')}
+        content={t('settings.assignStrategyMessage')}
       />
-      <div className="oid-library-container p-4 bg-[var(--color-bg-1)] rounded-lg shadow">
-        <div className="nav-box flex justify-between mb-[20px]">
-          <div className="flex items-center">
-            <Input
-              allowClear
-              value={searchKey}
-              placeholder={t('common.search')}
-              style={{ width: 250 }}
-              onChange={(e) => setSearchKey(e.target.value)}
-              onPressEnter={handleFilterChange}
-              onClear={handleFilterClear}
-            />
-          </div>
-          <PermissionWrapper requiredPermissions={['Add']}>
-            <Button type="primary" onClick={() => handleEdit('add')}>
-              {t('common.addNew')}
-            </Button>
-          </PermissionWrapper>
-        </div>
-        <CustomTable
-          size="middle"
-          rowKey="id"
-          loading={tableLoading}
-          columns={columns}
-          dataSource={dataList}
-          pagination={pagination}
-          onChange={handleTableChange}
-          scroll={{ y: 'calc(100vh - 440px)' }}
+      <div className="flex min-h-0 flex-1 flex-col rounded-lg border border-[var(--color-border-1)] bg-[var(--color-bg)] p-4">
+        <SearchActionBar
+          searchProps={{
+            placeholder: t('common.search'),
+            allowClear: true,
+            value: searchKey,
+            onChange: (e) => setSearchKey(e.target.value),
+            onPressEnter: handleFilterChange,
+            onSearch: handleFilterChange,
+            onClear: handleFilterClear,
+          }}
+          actions={(
+            <PermissionWrapper requiredPermissions={['Add']}>
+              <Button type="primary" icon={<PlusOutlined />} onClick={() => handleEdit('add')}>
+                {t('common.new')}
+              </Button>
+            </PermissionWrapper>
+          )}
         />
+        <div className="min-h-0 flex-1 overflow-hidden">
+          <CustomTable
+            size="middle"
+            rowKey="id"
+            loading={tableLoading}
+            columns={columns}
+            dataSource={dataList}
+            pagination={pagination}
+            onChange={handleTableChange}
+          />
+        </div>
         <OperateModal
           open={operateVisible}
           onClose={() => setOperateVisible(false)}
@@ -198,7 +262,7 @@ const AlertAssign: React.FC = () => {
           onSuccess={() => refreshList({ current: 1 })}
         />
       </div>
-    </>
+    </div>
   );
 };
 

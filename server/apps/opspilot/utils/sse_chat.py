@@ -3,14 +3,17 @@ import re
 import time
 
 from asgiref.sync import sync_to_async
-from django.http import StreamingHttpResponse
 
 from apps.core.logger import opspilot_logger as logger
 from apps.opspilot.models import LLMModel
 from apps.opspilot.services.chat_service import chat_service
+from apps.opspilot.services.wiki.active_generation_query_service import ActiveGenerationReadError
+from apps.opspilot.services.wiki.wiki_budget_service import WikiBudgetExceeded
+from apps.opspilot.utils import stream_common
 from apps.opspilot.utils.agent_factory import create_agent_instance, create_sse_response_headers, normalize_llm_error_message
 from apps.opspilot.utils.bot_utils import insert_skill_log
-from apps.opspilot.utils import stream_common
+from apps.opspilot.utils.run_locale import reset_run_locale, set_run_locale
+from apps.opspilot.utils.stream_common import OpspilotEventStream
 
 
 def create_error_stream_response(error_message):
@@ -20,18 +23,9 @@ def create_error_stream_response(error_message):
     放在此处而非 LLMViewSet 上，避免仅为使用该静态辅助方法就被迫导入整个
     LLMViewSet（及其大量依赖）。LLMViewSet 仍保留同名静态方法委托到此函数。
     """
+    from apps.opspilot.utils.stream_common import make_sse_error_response
 
-    async def error_generator():
-        error_data = {"result": False, "message": error_message, "error": True}
-        yield f"data: {json.dumps(error_data, ensure_ascii=False)}\n\n"
-        yield "data: [DONE]\n\n"
-
-    response = StreamingHttpResponse(error_generator(), content_type="text/event-stream")
-    response["Cache-Control"] = "no-cache, no-store, must-revalidate"
-    response["X-Accel-Buffering"] = "no"  # Nginx
-    response["Access-Control-Allow-Origin"] = "*"
-    response["Access-Control-Allow-Headers"] = "Cache-Control"
-    return response
+    return make_sse_error_response(error_message)
 
 
 def generate_stream_error(message):
@@ -47,7 +41,7 @@ def generate_stream_error(message):
         yield f"data: {json.dumps(error_chunk)}\n\n"
 
     # 直接使用异步生成器
-    response = StreamingHttpResponse(generator(), content_type="text/event-stream")
+    response = OpspilotEventStream(generator(), content_type="text/event-stream")
     # 添加必要的头信息以防止缓冲
     response["Cache-Control"] = "no-cache"
     response["X-Accel-Buffering"] = "no"
@@ -218,7 +212,7 @@ def _log_and_update_tokens_sync(final_stats, skill_name, skill_id, current_ip, k
 def stream_chat(params, skill_name, kwargs, current_ip, user_message, skill_id=None, history_log=None):
     """流式聊天接口 - 返回 StreamingHttpResponse"""
     # 直接使用异步生成器，不需要额外包装
-    response = StreamingHttpResponse(
+    response = OpspilotEventStream(
         create_stream_generator(params, skill_name, kwargs, current_ip, user_message, skill_id, history_log), content_type="text/event-stream"
     )
 
@@ -244,12 +238,14 @@ def _prepare_stream_prerequisites(params):
 
 def create_stream_generator(params, skill_name, kwargs, current_ip, user_message, skill_id=None, history_log=None):
     """创建流式生成器 - 返回异步生成器供内部或外部使用"""
-    show_think = params.get("show_think", True)  # 使用 get 而不是 pop，保留值给 format_chat_server_kwargs
+    show_think = params.get("show_think", False)  # 使用 get 而不是 pop，保留值给 format_chat_server_kwargs
 
     # 用于存储最终统计信息的共享变量
     final_stats = {"content": ""}
 
     async def generate_stream():
+        locale = params.get("locale") or (kwargs or {}).get("locale") or "en"
+        token = set_run_locale(locale)
         try:
             # F044: 将同步前置工作（取模型 / 格式化参数 / 创建 Agent 实例）移入生成器内，
             # 经 sync_to_async 执行，避免在首个 flush 前阻塞请求线程，改善 TTFB。
@@ -274,9 +270,21 @@ def create_stream_generator(params, skill_name, kwargs, current_ip, user_message
                     # 发送流式数据
                     yield chunk
 
+        except (WikiBudgetExceeded, ActiveGenerationReadError) as e:
+            logger.warning(
+                "Wiki stream request rejected: code=%s details=%s",
+                e.code,
+                e.details,
+            )
+            error_chunk = _create_error_chunk(str(e), skill_name)
+            error_chunk["error_code"] = e.code
+            error_chunk["error_details"] = e.details
+            yield f"data: {json.dumps(error_chunk, ensure_ascii=False)}\n\n"
         except Exception as e:
             logger.error(f"Stream chat error: {e}", exc_info=True)
             error_chunk = _create_error_chunk(f"聊天错误: {str(e)}", skill_name)
-            yield f"data: {json.dumps(error_chunk)}\n\n"
+            yield f"data: {json.dumps(error_chunk, ensure_ascii=False)}\n\n"
+        finally:
+            reset_run_locale(token)
 
     return generate_stream()

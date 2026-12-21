@@ -47,6 +47,9 @@ class Node(TimeInfo, MaintainerInfo):
         default=ControllerConstants.NODE_TYPE_HOST,
         verbose_name="节点类型",
     )
+    cmdb_id = models.CharField(max_length=64, blank=True, default="", db_index=True, verbose_name="CMDB实例ID")
+    monitor_id = models.CharField(max_length=200, blank=True, default="", db_index=True, verbose_name="监控实例ID")
+    push_status = JSONField(default=dict, verbose_name="跨模块推送状态")
 
     class Meta:
         verbose_name = "节点信息"
@@ -85,6 +88,12 @@ class Collector(TimeInfo, MaintainerInfo):
     tags = JSONField(default=list, verbose_name="标签")
     package_name = models.CharField(max_length=100, blank=True, default="", verbose_name="包名称")
     is_pre = models.BooleanField(default=True, verbose_name="是否预定义")
+    imported_package_version = models.CharField(
+        max_length=100,
+        blank=True,
+        default="",
+        verbose_name="已导入探针包版本",
+    )
 
     class Meta:
         verbose_name = "采集器信息"
@@ -94,6 +103,37 @@ class Collector(TimeInfo, MaintainerInfo):
     def save(self, *args, **kwargs):
         self.tags = normalize_collector_tags(self.tags, self.node_operating_system, self.cpu_architecture)
         super().save(*args, **kwargs)
+
+
+class CollectorDefaultBackfill(models.Model):
+    """新写入的内置采集器等待给已纳管节点补预置配置。"""
+
+    STATUS_PENDING = "pending"
+    STATUS_RUNNING = "running"
+    STATUS_DONE = "done"
+    STATUS_FAILED = "failed"
+
+    collector = models.OneToOneField(
+        Collector,
+        on_delete=models.CASCADE,
+        primary_key=True,
+        related_name="default_backfill",
+        verbose_name="采集器",
+    )
+    status = models.CharField(max_length=16, default=STATUS_PENDING, verbose_name="状态")
+    attempts = models.PositiveSmallIntegerField(default=0, verbose_name="连续无进展次数")
+    cursor_id = models.CharField(max_length=100, blank=True, default="", verbose_name="续跑节点")
+    saw_failure = models.BooleanField(default=False, verbose_name="本轮出现失败")
+    locked_at = models.DateTimeField(null=True, blank=True, verbose_name="领取时间")
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name="创建时间")
+    updated_at = models.DateTimeField(auto_now=True, verbose_name="更新时间")
+
+    class Meta:
+        verbose_name = "采集器默认配置补齐"
+        verbose_name_plural = "采集器默认配置补齐"
+        indexes = [
+            models.Index(fields=["status", "created_at"], name="node_backfill_status_created"),
+        ]
 
 
 class CollectorConfiguration(TimeInfo, MaintainerInfo):
@@ -157,6 +197,18 @@ class Action(TimeInfo, MaintainerInfo):
     class Meta:
         verbose_name = "操作信息"
         verbose_name_plural = "操作信息"
+
+
+class CollectorDispatchHold(TimeInfo):
+    """节点上的某个采集器暂不下发。没有这行表示照常下发。"""
+
+    node = models.ForeignKey(Node, on_delete=models.CASCADE, verbose_name="节点")
+    collector = models.ForeignKey(Collector, on_delete=models.CASCADE, verbose_name="采集器")
+
+    class Meta:
+        verbose_name = "采集器暂不下发"
+        verbose_name_plural = "采集器暂不下发"
+        unique_together = ("node", "collector")
 
 
 class SidecarApiToken(TimeInfo, MaintainerInfo):

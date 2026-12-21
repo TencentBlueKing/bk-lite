@@ -1,24 +1,25 @@
 'use client';
 
 import React, { useMemo } from 'react';
-import { Switch, Tag, Tooltip } from 'antd';
+import { Switch, Tag } from 'antd';
 import { useTranslation } from '@/utils/i18n';
 import type {
   UnifiedFilterDefinition,
   FilterBindings,
 } from '@/app/ops-analysis/types/dashBoard';
 import type { ParamItem } from '@/app/ops-analysis/types/dataSource';
-import CompactEmptyState from '@/app/ops-analysis/components/compactEmptyState';
+import CompactEmptyState from '@/components/compact-empty-state';
 import {
   getFilterDefinitionId,
   getBindableFilterParams,
 } from '@/app/ops-analysis/utils/widgetDataTransform';
+import { matchFilterDefinitionForParam } from '@/app/ops-analysis/utils/scanUnifiedFilterParams';
 
 interface FilterBindingPanelProps {
   definitions: UnifiedFilterDefinition[];
   dataSourceParams: ParamItem[];
   filterBindings: FilterBindings;
-  onChange: (bindings: FilterBindings) => void;
+  onChange?: (bindings: FilterBindings) => void;
 }
 
 interface BindableParam {
@@ -41,10 +42,8 @@ const FilterBindingPanel: React.FC<FilterBindingPanelProps> = ({
     const filterParams = getBindableFilterParams(dataSourceParams);
 
     return filterParams.map((param) => {
-      const filterId = getFilterDefinitionId(param.name, param.type);
-      const matchedDefinition = definitions.find(
-        (d) => d.key === param.name && d.type === param.type,
-      );
+      const matchedDefinition = matchFilterDefinitionForParam(definitions, param);
+      const filterId = matchedDefinition?.id || getFilterDefinitionId(param.name, param.type);
       const canBind = matchedDefinition?.enabled === true;
 
       return {
@@ -56,13 +55,6 @@ const FilterBindingPanel: React.FC<FilterBindingPanelProps> = ({
     });
   }, [dataSourceParams, definitions]);
 
-  const handleBindingChange = (filterId: string, enabled: boolean) => {
-    onChange({
-      ...safeFilterBindings,
-      [filterId]: enabled,
-    });
-  };
-
   if (bindableParams.length === 0) {
     return (
       <CompactEmptyState description={t('dashboard.noUnifiedFilters')} />
@@ -70,53 +62,77 @@ const FilterBindingPanel: React.FC<FilterBindingPanelProps> = ({
   }
 
   const getTypeLabel = (type: string): string => {
-    return type === 'timeRange'
-      ? t('dashboard.timeRange')
-      : t('dashboard.string');
+    if (type === 'timeRange') return t('dashboard.timeRange');
+    if (type === 'dateRange') return t('dashboard.dateRange');
+    if (type === 'number') return t('dataSource.paramTypes.number');
+    return t('dashboard.string');
+  };
+
+  const getTypeTagColor = (type: string) => {
+    if (type === 'timeRange') return 'blue';
+    if (type === 'dateRange') return 'purple';
+    return 'default';
   };
 
   return (
-    <div className="space-y-2">
+    <div className="divide-y divide-(--color-border-1) rounded-md border border-(--color-border-1) bg-(--color-bg)">
       {bindableParams.map(({ param, matchedDefinition, canBind, filterId }) => {
-        const isEnabled = safeFilterBindings[filterId] ?? false;
+        const followsFilter = safeFilterBindings[filterId] !== false;
         const displayName = matchedDefinition?.name || param.alias_name || param.name;
+        const hasCustomName = Boolean(displayName && displayName !== param.name);
 
         return (
           <div
             key={filterId}
-            className={`flex items-center justify-between px-3 py-2.5 rounded-lg border ${
-              canBind
-                ? 'bg-gray-50 border-gray-100'
-                : 'bg-gray-100 border-gray-200 opacity-60'
+            className={`flex items-center justify-between px-3.5 py-2.5 transition-colors ${
+              canBind ? 'hover:bg-(--color-fill-1)/40' : 'opacity-60'
             }`}
           >
-            <div className="flex-1 min-w-0">
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className="font-medium text-sm text-(--color-text-1)">{displayName}</span>
+            <div className="min-w-0 flex-1">
+              <div className="flex min-w-0 items-center gap-2">
+                <span className="truncate text-[13px] font-medium text-(--color-text-1)">
+                  {displayName}
+                </span>
                 <Tag
-                  color={param.type === 'timeRange' ? 'blue' : 'green'}
-                  style={{ marginRight: 0 }}
+                  bordered={false}
+                  color={getTypeTagColor(param.type)}
+                  className="m-0 shrink-0 text-[11px] font-normal leading-tight"
                 >
                   {getTypeLabel(param.type)}
                 </Tag>
-                {!canBind && (
-                  <Tag color="default">{t('dashboard.filterDisabled')}</Tag>
-                )}
+                {!canBind ? (
+                  <Tag
+                    bordered={false}
+                    className="m-0 shrink-0 text-[11px] font-normal leading-tight text-(--color-text-4)"
+                  >
+                    {t('dashboard.filterDisabled')}
+                  </Tag>
+                ) : null}
               </div>
-              <div className="text-xs text-(--color-text-3) mt-0.5 font-mono">{param.name}</div>
+              {hasCustomName ? (
+                <div className="mt-0.5 break-all font-mono text-xs leading-4 text-(--color-text-3)">
+                  {param.name}
+                </div>
+              ) : null}
             </div>
-            <div className="ml-3 flex-shrink-0">
-              {canBind ? (
-                <Switch
-                  size="small"
-                  checked={isEnabled}
-                  onChange={(checked) => handleBindingChange(filterId, checked)}
-                />
-              ) : (
-                <Tooltip title={t('dashboard.filterDisabledTip')}>
-                  <Switch size="small" checked={false} disabled />
-                </Tooltip>
-              )}
+            <div className="ml-3 flex shrink-0 items-center gap-2">
+              <span className="text-xs text-(--color-text-3)">
+                {canBind && followsFilter
+                  ? t('dashboard.filterLinked')
+                  : t('dashboard.filterUnlinked')}
+              </span>
+              <Switch
+                size="small"
+                checked={canBind && followsFilter}
+                disabled={!canBind}
+                onChange={(checked) => {
+                  if (!onChange || !canBind) return;
+                  onChange({
+                    ...safeFilterBindings,
+                    [filterId]: checked,
+                  });
+                }}
+              />
             </div>
           </div>
         );

@@ -1,5 +1,21 @@
+export interface AssignmentNotificationTarget {
+    type: 'user' | 'organization';
+    usernames?: string[];
+    organization_ids?: number[];
+    include_children?: boolean;
+    prefer_alert_owner?: boolean;
+}
+
+export interface AssignmentEscalationLayer {
+    personnel: string[];
+    notification_target?: AssignmentNotificationTarget;
+    wait_minutes: number;
+    notify_channels: ChannelItem[];
+}
+
 export interface AlertAssignListItem {
     id: number;
+    priority: number;
     created_at: string;
     updated_at: string;
     created_by: string;
@@ -8,13 +24,19 @@ export interface AlertAssignListItem {
     match_type: string;
     match_rules: Record<string, any>;
     personnel: string[];
-    notify_channels: string;
-    notification_scenario: string;
+    notify_channels: ChannelItem[];
+    notification_scenario: string[];
     config: {
         type: string;
         end_time: string;
         start_time: string;
         week_month: string;
+        notification_target?: AssignmentNotificationTarget;
+        escalation?: {
+            enabled: boolean;
+            mode?: 'append' | 'replace';
+            layers?: AssignmentEscalationLayer[];
+        };
     };
     notification_frequency: Record<
         string,
@@ -33,7 +55,7 @@ export interface AlertShieldListItem {
     match_type: string;
     match_rules: Array<Array<{
         key: string;
-        value: string;
+        value: string | number | (string | number)[];
         operator: string;
     }>>;
     suppression_time: {
@@ -43,6 +65,7 @@ export interface AlertShieldListItem {
         week_month: string[];
     };
     is_active: boolean;
+    runtime_status?: string;
 }
 
 export interface AggregationRule {
@@ -61,7 +84,7 @@ export interface AggregationRule {
 export interface FilterRule {
     key: string;
     operator: string;
-    value: string | number;
+    value: string | number | (string | number)[];
 }
 
 export interface AlarmStrategyParams {
@@ -138,6 +161,84 @@ export interface ChannelItem {
   id: number;
   name: string;
   channel_type: string;
+  team?: Array<number | string>;
+  notification_templates?: Record<string, number | null>;
+}
+
+export interface NotificationTemplateContent {
+  id?: number;
+  channel_type: string;
+  subject_template: string;
+  body_template: string;
+}
+
+export interface NotificationTemplateItem {
+  id: number;
+  name: string;
+  description: string;
+  team: number[];
+  scope: 'single_alert' | 'unassigned_summary' | 'alert_operation';
+  is_global: boolean;
+  builtin_key: string;
+  is_builtin: boolean;
+  channel_id: number | null;
+  assignment_count: number;
+  revision: number;
+  contents: NotificationTemplateContent[];
+  created_at: string;
+  updated_at: string;
+  created_by: string;
+  updated_by: string;
+}
+
+export interface NotificationTemplatePreview {
+  subject: string;
+  body: string;
+  missing_fields: string[];
+}
+
+export interface NotificationTemplatePayload {
+  name: string;
+  description?: string;
+  team?: number[];
+  scope: NotificationTemplateItem['scope'];
+  channel_id?: number | null;
+  revision?: number;
+  contents: NotificationTemplateContent[];
+}
+
+export interface NotificationTemplateListParams {
+  page?: number;
+  page_size?: number;
+  name?: string;
+  channel_type?: string;
+  scope?: NotificationTemplateItem['scope'];
+}
+
+export interface NotificationTemplatePreviewRequest {
+  channel_type: string;
+  scope: NotificationTemplateItem['scope'];
+  subject_template: string;
+  body_template: string;
+  sample?: Record<string, unknown>;
+}
+
+export interface NotificationTemplateTestSendRequest {
+  channel_id: number;
+  alert_id?: number;
+  receivers?: string[];
+  sample?: Record<string, unknown>;
+}
+
+export interface NotificationTemplateDraftTestSendRequest {
+  template_id?: number;
+  channel_id: number;
+  alert_id: number;
+  receivers: string[];
+  scope: NotificationTemplateItem['scope'];
+  channel_type: string;
+  subject_template: string;
+  body_template: string;
 }
 
 export interface NotifyOption {
@@ -161,6 +262,8 @@ export interface EnrichmentRuleListItem {
   output_projection: EnrichmentProjectionItem[];
   on_multiple: 'first' | 'merge' | 'list';
   namespace: string;
+  preset_key: string;
+  is_builtin: boolean;
   created_at: string;
 }
 
@@ -174,20 +277,40 @@ export interface LevelFormItem {
   built_in?: boolean;
 }
 
+export interface TargetBinding {
+  source: 'node_mgmt';
+  match_by?: 'ip' | 'name';
+  // 主机来源模式：
+  //   'from_alert'(默认) — 用 host_field 从告警 payload 里解析主机 IP
+  //   'fixed'           — 不读 alert，直接用 ip 字段写死的 IP
+  mode?: 'from_alert' | 'fixed';
+  host_field?: string;
+  ip?: string;
+}
+export interface ItsmBinding {
+  name: string;
+  from: 'field' | 'const';
+  value: unknown;
+}
 export interface ActionConfig {
+  connection?: string;
+  workflow_key?: string;
+  form_bindings?: ItsmBinding[];
+  close_alert_on_ticket_closed?: boolean;
   script_id?: number;
-  target_binding: { source: 'node_mgmt'; match_by?: 'ip' | 'name'; host_field: string };
-  param_bindings: Array<{ name: string; from: 'field' | 'const'; value: string }>;
+  target_binding?: TargetBinding;
+  param_bindings?: Array<{ name: string; from: 'field' | 'const'; value: string; allow_adjust?: boolean }>;
   timeout?: number;
 }
 export interface ActionRuleListItem {
   id: number;
   name: string;
   is_active: boolean;
+  auto_execute?: boolean;
   team: number[];
   trigger_events: string[];
-  match_rules: Array<Array<{ key: string; operator: string; value: string }>>;
-  action_type: 'job' | 'itsm' | 'webhook';
+  match_rules: Array<Array<{ key: string; operator: string; value: string | number | (string | number)[] }>>;
+  action_type: 'job' | 'itsm';
   action_config: ActionConfig;
   updated_at: string;
 }
@@ -198,7 +321,7 @@ export interface ActionExecutionItem {
   alert_title: string | null;
   trigger_event: string;
   trigger_type: 'auto' | 'manual';
-  status: 'pending' | 'running' | 'success' | 'failed' | 'skipped' | 'config_error';
+  status: 'pending' | 'running' | 'success' | 'failed' | 'skipped' | 'config_error' | 'unknown';
   job_task_id: number | null;
   job_detail_url: string | null;
   result: Record<string, any>;

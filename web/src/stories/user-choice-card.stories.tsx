@@ -93,6 +93,55 @@ export const DropdownMode: Story = {
   },
 };
 
+export const Answered: Story = {
+  args: {
+    token: 'mock-token',
+    onSubmit: () => {},
+    request: {
+      ...baseRequest,
+      choice_id: 'choice-answered',
+      title: 'Choose a repair strategy',
+      status: 'submitted',
+      selected: ['by_category'],
+      options: [
+        { key: 'full_fix', label: 'Full Fix', description: 'Patch all issues in one go.' },
+        { key: 'by_category', label: 'By Category', description: 'Fix security, probes, and resources separately.' },
+      ],
+      multiple: false,
+      min_select: 1,
+      max_select: 1,
+      default_keys: [],
+      display_hint: 'buttons' as const,
+    },
+  },
+};
+
+const jobTargets = Array.from({ length: 100 }, (_, index) => `服务器 ${index + 1} 192.0.2.${index + 1}`);
+
+export const JobConfirmation: Story = {
+  args: {
+    token: 'mock-token',
+    request: {
+      ...baseRequest,
+      choice_id: 'job-confirmation',
+      purpose: 'job_confirmation',
+      title: `待确认作业：检查运行时间\n已选目标：${jobTargets.join('、')}\n\`\`\`shell\nuptime\n\`\`\``,
+      description: '',
+      timeout_seconds: 0,
+      job_targets: jobTargets,
+      options: [
+        { key: '确认执行', label: '确认执行' },
+        { key: '取消', label: '取消' },
+      ],
+      multiple: false,
+      min_select: 1,
+      max_select: 1,
+      default_keys: [],
+      display_hint: 'buttons',
+    },
+  },
+};
+
 export const TextMode: Story = {
   args: {
     token: 'mock-token',

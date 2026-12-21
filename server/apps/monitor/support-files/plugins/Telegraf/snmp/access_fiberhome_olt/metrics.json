@@ -2,14 +2,99 @@
   "collector": "Telegraf",
   "collect_type": "snmp_fiberhome_olt",
   "plugin": "Access FiberHome OLT SNMP",
-  "plugin_desc": "FiberHome OLT and GPON access-device SNMP child template. The template keeps the shared Access baseline only: MIB-II uptime and IF-MIB ifXTable 64-bit HC interface counters. FiberHome OLT private health leaves are not modeled in this pass because stable device-level CPU, memory, temperature, fan or power OIDs are not confirmed from the available FIBERHOME-OLT-COMMON-MIB signal. PON, ONU and optical service tables are not promoted to shared device-health metrics.",
+  "plugin_desc": "SNMP monitoring template for FiberHome OLT access device. It reports uptime, CPU utilization, memory utilization, and interface traffic, for FiberHome OLT and GPON access devices (enterprise PEN 5875).",
+  "support_collect_detect": true,
   "status_query": "any({instance_type='access', collect_type='snmp_fiberhome_olt'}) by (instance_id)",
+  "instance_fact_bindings": [{"fact":"asset.ip","value_type":"ip","resolver":"input","options":{"field":"ip"}}],
+  "instance_summary_columns": [{"fact":"asset.ip","title":"monitor.views.assetIp","order":10}],
   "name": "Access",
   "icon": "mm-access_接入设备",
   "type": "Network Device",
   "description": "",
   "default_metric": "any({instance_type='access'}) by (instance_id)",
-  "instance_id_keys": ["instance_id"],
-  "supplementary_indicators": [],
-  "metrics": []
+  "instance_id_keys": [
+    "instance_id"
+  ],
+  "supplementary_indicators": [
+    "snmp_uptime",
+    "device_cpu_usage",
+    "device_memory_usage"
+  ],
+  "metrics": [
+    {
+      "metric_group": "Access",
+      "name": "device_cpu_usage",
+      "query": "avg(device_cpu_usage{instance_type='access', collect_type='snmp_fiberhome_olt', __$labels__} / 100) by (instance_id)",
+      "display_name": "CPU Usage",
+      "data_type": "Number",
+      "unit": "percent",
+      "dimensions": [],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "Board CPU utilization from GEPON-OLT-COMMON-MIB cardCpuUtil. The device reports a precision-100 integer; dividing by 100 yields the percentage. Some OLT series do not expose this column, so the metric is present only when the walk returns values."
+    },
+    {
+      "metric_group": "Access",
+      "name": "device_memory_usage",
+      "query": "avg(device_memory_usage{instance_type='access', collect_type='snmp_fiberhome_olt', __$labels__} / 100) by (instance_id)",
+      "display_name": "Memory Usage",
+      "data_type": "Number",
+      "unit": "percent",
+      "dimensions": [],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "Board memory utilization from GEPON-OLT-COMMON-MIB cardMemUtil. The device reports a precision-100 integer; dividing by 100 yields the percentage. Some OLT series do not expose this column, so the metric is present only when the walk returns values."
+    },
+    {
+      "metric_group": "Traffic",
+      "name": "interface_ifHCInOctets",
+      "query": "rate(interface_ifHCInOctets{instance_type='access', collect_type='snmp_fiberhome_olt', __$labels__}[5m])",
+      "display_name": "Interface Incoming Traffic Rate (HC)",
+      "data_type": "Number",
+      "unit": "byteps",
+      "dimensions": [
+        {
+          "name": "ifDescr",
+          "description": "ifDescr"
+        }
+      ],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "This metric indicates the average rate of bytes received over the past 5 minutes, based on the 64-bit ifHCInOctets counter which does not wrap on high-speed interfaces."
+    },
+    {
+      "metric_group": "Traffic",
+      "name": "interface_ifHCOutOctets",
+      "query": "rate(interface_ifHCOutOctets{instance_type='access', collect_type='snmp_fiberhome_olt', __$labels__}[5m])",
+      "display_name": "Interface Outgoing Traffic Rate (HC)",
+      "data_type": "Number",
+      "unit": "byteps",
+      "dimensions": [
+        {
+          "name": "ifDescr",
+          "description": "ifDescr"
+        }
+      ],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "This metric indicates the average rate of bytes sent over the past 5 minutes, based on the 64-bit ifHCOutOctets counter which does not wrap on high-speed interfaces."
+    },
+    {
+      "metric_group": "Base",
+      "name": "snmp_uptime",
+      "query": "sum(snmp_uptime{instance_type='access', collect_type='snmp_fiberhome_olt', __$labels__}/100) by (instance_id)",
+      "display_name": "System Uptime",
+      "data_type": "Number",
+      "unit": "s",
+      "dimensions": [],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "This metric indicates the uptime of the device since the last restart. By monitoring the uptime, network administrators can understand the stability and reliability of the device and identify potential reboot or failure issues."
+    }
+  ]
 }

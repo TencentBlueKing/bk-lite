@@ -8,18 +8,31 @@ import json
 import re
 import threading
 import time
+import uuid
 
 from asgiref.sync import sync_to_async
-from django.http import StreamingHttpResponse
 
 from apps.core.logger import opspilot_logger as logger
+from apps.opspilot.metis.llm.chain.entity import is_ephemeral_agui_custom_event
+from apps.opspilot.metis.llm.common.llm_error_diagnostics import (
+    append_exception_content,
+    classify_llm_error,
+    format_llm_failure_log,
+    localized_llm_user_message,
+    summarize_llm_endpoint,
+)
+from apps.opspilot.metis.llm.common.token_usage import TokenUsageAccumulator
 from apps.opspilot.models import LLMModel, SkillRequestLog
 from apps.opspilot.services.chat_service import chat_service
-from apps.opspilot.utils.agent_factory import create_agent_instance, create_sse_response_headers
-from apps.opspilot.utils.stream_common import is_interrupt_requested_async
+from apps.opspilot.services.conversation_skill_package import try_commit_conversation_skill_package
+from apps.opspilot.services.skill_channel_tool_organization import OrganizationChoiceRequired
+from apps.opspilot.services.wiki.active_generation_query_service import ActiveGenerationReadError
+from apps.opspilot.services.wiki.wiki_budget_service import WikiBudgetExceeded
+from apps.opspilot.utils.agent_factory import create_agent_instance
+from apps.opspilot.utils.run_locale import reset_run_locale, set_run_locale
+from apps.opspilot.utils.stream_common import make_sse_response
 from apps.opspilot.utils.stream_common import process_think_content as _process_think_content
 from apps.opspilot.utils.stream_common import split_think_content as _split_think_content
-
 
 # 工具结果后的桥接型自述内容匹配模式，供提取与剥离两处复用（避免重复编译）。
 _META_PREAMBLE_PATTERN = re.compile(
@@ -425,20 +438,51 @@ def _prepare_agui_chat_kwargs(params):
     return chat_kwargs
 
 
-async def _generate_agui_stream(
-    params, skill_name, skill_type, show_think, final_stats, kwargs, current_ip, user_message, skill_id, history_log
-):
+async def _generate_agui_stream(params, skill_name, skill_type, show_think, final_stats, kwargs, current_ip, user_message, skill_id, history_log):
+    locale = (params or {}).get("locale") or (kwargs or {}).get("locale") or "en"
+    token = set_run_locale(locale)
     try:
         logger.info(f"[AGUI Chat] 开始异步流处理 - skill_name: {skill_name}, skill_type: {skill_type}, show_think: {show_think}")
+        direct_reply = await sync_to_async(try_commit_conversation_skill_package, thread_sensitive=True)(params)
+        choice_event = None
+        catalog_event = None
+        if isinstance(direct_reply, dict):
+            choice_event = direct_reply.get("choice")
+            catalog_event = direct_reply.get("catalog")
+            direct_reply = str(direct_reply.get("reply") or "")
+        if direct_reply:
+            message_id = uuid.uuid4().hex
+            run_id = uuid.uuid4().hex
+            thread_id = str(params.get("thread_id") or params.get("skill_session_id") or params.get("session_id") or message_id)
+            now = int(time.time() * 1000)
+            # 页面把没有 RUN_FINISHED 的流结束当成断线。确认和放弃都不进模型，也要按正常一轮收尾。
+            events = [
+                {"type": "RUN_STARTED", "threadId": thread_id, "runId": run_id, "timestamp": now},
+            ]
+            if isinstance(catalog_event, dict):
+                events.append({"type": "CUSTOM", "name": "skill_package_catalog_changed", "value": catalog_event, "timestamp": now})
+            events.extend(
+                (
+                    {"type": "TEXT_MESSAGE_START", "message_id": message_id, "timestamp": now},
+                    {"type": "TEXT_MESSAGE_CONTENT", "message_id": message_id, "delta": direct_reply, "timestamp": now},
+                    {"type": "TEXT_MESSAGE_END", "message_id": message_id, "timestamp": now},
+                )
+            )
+            if isinstance(choice_event, dict):
+                events.append({"type": "CUSTOM", "name": "user_choice_request", "value": choice_event, "timestamp": now})
+            events.append({"type": "RUN_FINISHED", "threadId": thread_id, "runId": run_id, "timestamp": now})
+            for event in events:
+                yield _build_sse_line(event)
+            return
         # F044: 把取模型 / 格式化参数 / 创建 Agent 实例（构造 request/graph）的同步前置工作
         # 移入生成器内执行，经 sync_to_async 调用，避免在首个 flush 前阻塞请求线程，改善 TTFB。
         # 仍处于 try 内，任何异常仍以原有 ERROR 事件形状返回，线缆形状不变。
         chat_kwargs = await sync_to_async(_prepare_agui_chat_kwargs, thread_sensitive=True)(params)
         graph, request = await sync_to_async(create_agent_instance, thread_sensitive=True)(skill_type, chat_kwargs)
+        token_usage_accumulator = TokenUsageAccumulator()
         accumulated_content = []
         state = _init_agui_stream_state()
         enable_thinking_split = _supports_thinking_events(request)
-        execution_id = request.typed_extra_config().execution_id or request.thread_id
         matched_skill_packages = params.get("matched_skill_packages") or []
         if matched_skill_packages:
             skill_view_event = {
@@ -450,41 +494,61 @@ async def _generate_agui_stream(
             accumulated_content.append(skill_view_event)
             yield _build_sse_line(skill_view_event)
 
-        # Wiki 知识库引用:把检索到的来源作为 CUSTOM 事件下发,供前端把答案中的 [n] 渲染为可点来源
-        wiki_citations = (chat_kwargs.get("extra_config") or {}).get("wiki_citations")
+        # Wiki 知识库引用:chat_service.format_chat_server_kwargs 在 prepare 阶段已检索 wiki 文档
+        # 并把 citations 放入 extra_config["wiki_citations"],但 augment_prompt 不在 langgraph 节点
+        # coroutine 内,无法直接 dispatch_custom_event。这里在 AGUI 流开始前补一个 CUSTOM event,
+        # 前端 aguiMessageHandler.handleWikiCitations 监听 name === 'wiki_citations' 渲染 WikiCitations。
+        # 同步已有的 skill_view_event 模式;空列表不发送,避免空事件污染。
+        wiki_citations = (request.extra_config or {}).get("wiki_citations")
         if wiki_citations:
-            citation_event = {
+            wiki_citations_event = {
                 "type": "CUSTOM",
                 "name": "wiki_citations",
                 "value": {"citations": wiki_citations},
                 "timestamp": int(time.time() * 1000),
             }
-            accumulated_content.append(citation_event)
-            yield _build_sse_line(citation_event)
+            accumulated_content.append(wiki_citations_event)
+            yield _build_sse_line(wiki_citations_event)
 
-        async for sse_line in graph.agui_stream(request):
-            if execution_id and await is_interrupt_requested_async(execution_id):
-                interrupt_data = {"type": "INTERRUPTED", "error": "执行已中断", "execution_id": execution_id, "timestamp": int(time.time() * 1000)}
-                yield _build_sse_line(interrupt_data)
-                return
-            output_line = sse_line
-            immediate_lines = []
-            if sse_line.startswith("data: "):
-                try:
-                    data_json = json.loads(sse_line[6:].strip())
-                    output_line, immediate_lines = _handle_agui_data_event(data_json, state, show_think, enable_thinking_split)
-                    accumulated_content.append(data_json)
-                except (json.JSONDecodeError, ValueError) as parse_err:
-                    sample = sse_line[6:].strip()[:200]
-                    logger.warning(f"[AGUI Chat] 跳过无法解析的 SSE 行: {parse_err}; 内容样本: {sample!r}")
+        logger.info(f"[AGUI Chat] 开始 graph.agui_stream, request_id={getattr(request, 'thread_id', '?')}")
+        try:
+            async for sse_line in graph.agui_stream(
+                request,
+                token_usage_accumulator=token_usage_accumulator,
+            ):
+                # 中断由 graph SSE 主循环的 InterruptWatch 统一处理，此处不再每帧查库。
+                output_line = sse_line
+                immediate_lines = []
+                if sse_line.startswith("data: "):
+                    try:
+                        data_json = json.loads(sse_line[6:].strip())
+                        output_line, immediate_lines = _handle_agui_data_event(data_json, state, show_think, enable_thinking_split)
+                        if not is_ephemeral_agui_custom_event(data_json):
+                            accumulated_content.append(data_json)
+                    except (json.JSONDecodeError, ValueError) as parse_err:
+                        sample = sse_line[6:].strip()[:200]
+                        logger.warning(f"[AGUI Chat] 跳过无法解析的 SSE 行: {parse_err}; 内容样本: {sample!r}")
 
-            for line in immediate_lines:
-                yield line
+                for line in immediate_lines:
+                    yield line
 
-            if output_line:
-                yield output_line
+                if output_line:
+                    yield output_line
+        except Exception as stream_err:
+            classification = classify_llm_error(stream_err)
+            logger.error(
+                format_llm_failure_log(
+                    stage="agui_chat.graph_stream",
+                    classification=classification,
+                    endpoint=summarize_llm_endpoint(request),
+                )
+            )
+            raise
 
         final_stats["content"] = accumulated_content
+        final_stats["usage"] = token_usage_accumulator.as_openai_usage()
+        final_stats["llm_call_count"] = token_usage_accumulator.call_count
+        final_stats["usage_calls"] = token_usage_accumulator.as_call_details()
         if final_stats["content"]:
 
             def log_in_background():
@@ -492,10 +556,53 @@ async def _generate_agui_stream(
 
             threading.Thread(target=log_in_background, daemon=True).start()
 
+    except OrganizationChoiceRequired:
+        raise
+    except (WikiBudgetExceeded, ActiveGenerationReadError) as e:
+        logger.warning(
+            "[AGUI Chat] Wiki request rejected: code=%s details=%s",
+            e.code,
+            e.details,
+        )
+        yield _build_sse_line(
+            {
+                "type": "ERROR",
+                "error": str(e),
+                "error_code": e.code,
+                "error_details": e.details,
+                "timestamp": int(time.time() * 1000),
+            }
+        )
     except Exception as e:
-        logger.error(f"[AGUI Chat] async stream error: {e}", exc_info=True)
-        error_data = {"type": "ERROR", "error": f"聊天错误: {str(e)}", "timestamp": int(time.time() * 1000)}
+        classification = classify_llm_error(e)
+        endpoint = summarize_llm_endpoint(
+            model=str((kwargs or {}).get("model") or (params or {}).get("model") or ""),
+            api_base=str((kwargs or {}).get("openai_api_base") or (params or {}).get("openai_api_base") or ""),
+        )
+        logger.error(
+            format_llm_failure_log(
+                stage="agui_chat",
+                classification=classification,
+                endpoint=endpoint,
+            ),
+            exc_info=True,
+        )
+        shown = append_exception_content(
+            localized_llm_user_message(
+                classification,
+                (kwargs or {}).get("locale") or (params or {}).get("locale"),
+            ),
+            e,
+        )
+        error_data = {
+            "type": "ERROR",
+            "error": shown[:1000],
+            "error_code": classification["code"],
+            "timestamp": int(time.time() * 1000),
+        }
         yield _build_sse_line(error_data)
+    finally:
+        reset_run_locale(token)
 
 
 def _log_and_update_tokens_agui(final_stats, skill_name, skill_id, current_ip, kwargs, user_message, show_think, history_log=None):
@@ -506,12 +613,21 @@ def _log_and_update_tokens_agui(final_stats, skill_name, skill_id, current_ip, k
         final_content = final_stats.get("content", "")
         if not final_content:
             return
+        usage = final_stats.get("usage") or {
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+        }
+        usage_calls = final_stats.get("usage_calls") or []
+        llm_call_count = final_stats.get("llm_call_count")
+        if not isinstance(llm_call_count, int) or llm_call_count < 0:
+            llm_call_count = len(usage_calls)
 
         # 创建或更新日志
         if history_log:
-            history_log.completion_tokens = 0
-            history_log.prompt_tokens = 0
-            history_log.total_tokens = 0
+            history_log.completion_tokens = usage["completion_tokens"]
+            history_log.prompt_tokens = usage["prompt_tokens"]
+            history_log.total_tokens = usage["total_tokens"]
             history_log.response = final_content
             history_log.save()
         else:
@@ -522,9 +638,9 @@ def _log_and_update_tokens_agui(final_stats, skill_name, skill_id, current_ip, k
 
             # 构建response_detail，包含token统计和响应内容
             response_detail = {
-                "completion_tokens": 0,
-                "prompt_tokens": 0,
-                "total_tokens": 0,
+                "usage": usage,
+                "llm_call_count": llm_call_count,
+                "usage_calls": usage_calls,
                 "response": final_content,
             }
 
@@ -544,7 +660,29 @@ def _log_and_update_tokens_agui(final_stats, skill_name, skill_id, current_ip, k
                 user_message=user_message,
             )
 
-        logger.info(f"AGUI log created/updated for skill: {skill_name}")
+        for call in usage_calls:
+            logger.debug(
+                "AGUI token usage call recorded: skill_id=%s, skill_name=%s, "
+                "call_index=%s, visible_tool_count=%s, visible_tools=%s, "
+                "prompt_tokens=%s, completion_tokens=%s, total_tokens=%s",
+                skill_id,
+                skill_name,
+                call.get("call_index"),
+                call.get("visible_tool_count", 0),
+                call.get("visible_tools", []),
+                call.get("prompt_tokens", 0),
+                call.get("completion_tokens", 0),
+                call.get("total_tokens", 0),
+            )
+        logger.info(
+            "AGUI token usage recorded: skill_id=%s, skill_name=%s, llm_call_count=%s, " "prompt_tokens=%s, completion_tokens=%s, total_tokens=%s",
+            skill_id,
+            skill_name,
+            llm_call_count,
+            usage["prompt_tokens"],
+            usage["completion_tokens"],
+            usage["total_tokens"],
+        )
     except Exception as e:
         logger.error(f"AGUI log update error: {e}")
 
@@ -567,15 +705,29 @@ def stream_agui_chat(params, skill_name, kwargs, current_ip, user_message, skill
     """
     # 仅保留构造响应头所需的轻量同步处理（不含 DB / 格式化），其余阻塞型前置工作
     # 已下沉到生成器内（F044）。
-    show_think = params.get("show_think", True)  # 使用 get 而不是 pop，保留值给 format_chat_server_kwargs
+    show_think = params.get("show_think", False)  # 使用 get 而不是 pop，保留值给 format_chat_server_kwargs
     skill_type = params.get("skill_type")
+    params["choice_reply_text"] = user_message
     params.pop("group", 0)
-    params["execution_id"] = params.get("execution_id") or params.get("thread_id") or str(int(time.time() * 1000))
+    # thread_id belongs to the conversation; a stop signal must target only this run.
+    # Preserve caller-owned execution IDs (e.g. workflow runs), otherwise allocate a fresh one.
+    params["execution_id"] = params.get("execution_id") or str(uuid.uuid4())
+    # 技能测试入口无 workflow node_id；显式标记便于 HITL submit_choice 归属放行
+    params["node_id"] = params.get("node_id") or "skill_test"
 
     # 用于存储最终统计信息的共享变量
-    final_stats = {"content": []}
-    response = StreamingHttpResponse(
-        _generate_agui_stream(
+    final_stats = {
+        "content": [],
+        "usage": {
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+        },
+        "llm_call_count": 0,
+        "usage_calls": [],
+    }
+    return make_sse_response(
+        lambda: _generate_agui_stream(
             params,
             skill_name,
             skill_type,
@@ -587,12 +739,11 @@ def stream_agui_chat(params, skill_name, kwargs, current_ip, user_message, skill
             skill_id,
             history_log,
         ),
-        content_type="text/event-stream",
+        extra_headers={
+            "Pragma": "no-cache",
+            "Expires": "0",
+            "X-Execution-ID": params["execution_id"],
+            "Access-Control-Expose-Headers": "X-Execution-ID",
+            "Transfer-Encoding": "chunked",
+        },
     )
-    # 使用公共的 SSE 响应头
-    for key, value in create_sse_response_headers().items():
-        response[key] = value
-    response["X-Execution-ID"] = params["execution_id"]
-    response["Access-Control-Expose-Headers"] = "X-Execution-ID"
-
-    return response

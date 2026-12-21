@@ -1,10 +1,11 @@
 'use client';
 
 import React, { useMemo } from 'react';
-import { Empty } from 'antd';
+import ChartEmptyState from '@/components/chart-empty-state';
 import { GuideItem } from '../types';
 import { TitleWithGuide, GuideTooltipStyles } from './guide-tooltip';
 import { useECharts } from './useECharts';
+import { tDashboardText, useDashboardText } from '../utils/content-i18n';
 
 export interface RingChartPanelStyles extends GuideTooltipStyles {
   panel?: string;
@@ -53,8 +54,10 @@ export interface RingChartPanelProps {
   guide?: GuideItem[];
   data: RingChartDataItem[];
   centerValue: string;
-  centerCaption: string;
+  centerCaption: React.ReactNode;
   infoRows?: RingChartInfoRow[];
+  /** 不画环右侧说明列。缺省仍显示。 */
+  showInfo?: boolean;
   innerRadius?: number;
   outerRadius?: number;
   chartExtra?: React.ReactNode;
@@ -74,6 +77,7 @@ export const RingChartPanel = ({
   centerValue,
   centerCaption,
   infoRows,
+  showInfo = true,
   innerRadius = 52,
   outerRadius = 72,
   chartExtra,
@@ -84,7 +88,9 @@ export const RingChartPanel = ({
   emptyDescription = '暂无数据',
   styles
 }: RingChartPanelProps) => {
-  const total = data.reduce((sum, item) => sum + item.value, 0);
+  const { t, dt } = useDashboardText();
+  const localizedTitle = typeof title === 'string' ? tDashboardText(t, title) : title;
+  const total = showInfo ? data.reduce((sum, item) => sum + item.value, 0) : 0;
 
   const option = useMemo(() => {
     const chartData = data.filter((item) => item.value > 0);
@@ -123,10 +129,10 @@ export const RingChartPanel = ({
             {guide ? (
               <TitleWithGuide title={title} items={guide} className={styles.panelTitleWithGuide} styles={styles} />
             ) : (
-              title
+              localizedTitle
             )}
           </h3>
-          {subtitle ? <div className={styles.panelSubTitle}>{subtitle}</div> : null}
+          {subtitle ? <div className={styles.panelSubTitle}>{dt(subtitle)}</div> : null}
         </div>
       </div>
       <div className={ringCardClassName ? `${styles.ringCard} ${ringCardClassName}` : styles.ringCard}>
@@ -137,7 +143,10 @@ export const RingChartPanel = ({
               className={styles.ringChartCanvas}
               style={{ position: 'absolute', width: 1, height: 1, opacity: 0, pointerEvents: 'none' }}
             />
-            <Empty description={emptyDescription} image={Empty.PRESENTED_IMAGE_SIMPLE} />
+            <ChartEmptyState
+              description={typeof emptyDescription === 'string' ? dt(emptyDescription) : emptyDescription}
+              compact
+            />
           </div>
         ) : (
           <>
@@ -149,33 +158,41 @@ export const RingChartPanel = ({
               />
               <div className={`${styles.ringCenter} ${styles.ringCenterOverlay}`}>
                 <div className={styles.ringValue}>{centerValue}</div>
-                <div className={styles.ringCaption}>{centerCaption}</div>
+                <div className={styles.ringCaption}>
+                  {typeof centerCaption === 'string' ? dt(centerCaption) : (
+                    <span className="pointer-events-auto inline-flex max-w-full items-center justify-center gap-1">
+                      {centerCaption}
+                    </span>
+                  )}
+                </div>
               </div>
               {chartExtra}
             </div>
-            <div className={styles.ringInfoPanel}>
-              <div className={styles.metricList}>
-                {(infoRows || data.map((item) => ({
-                  name: item.name,
-                  color: item.color,
-                  primary: `${total > 0 ? ((item.value / total) * 100).toFixed(1) : '0.0'}%`,
-                  secondary: `(${item.display || (Number.isInteger(item.value) || item.value >= 100 ? item.value.toFixed(0) : item.value.toFixed(1))})`
-                }))).map((item) => (
-                  <div className={`${styles.metricRow} ${styles.metricRowPercentOnly}`} key={item.name}>
-                    <span className={styles.metricKey}>
-                      <span className={styles.metricLabelGroup}>
-                        <span className={styles.metricDot} style={{ background: item.color }} />
-                        <span className={styles.metricName}>{item.name}</span>
+            {showInfo ? (
+              <div className={styles.ringInfoPanel}>
+                <div className={styles.metricList}>
+                  {(infoRows || data.map((item) => ({
+                    name: item.name,
+                    color: item.color,
+                    primary: `${total > 0 ? ((item.value / total) * 100).toFixed(1) : '0.0'}%`,
+                    secondary: `(${item.display || (Number.isInteger(item.value) || item.value >= 100 ? item.value.toFixed(0) : item.value.toFixed(1))})`
+                  }))).map((item) => (
+                    <div className={`${styles.metricRow} ${styles.metricRowPercentOnly}`} key={item.name}>
+                      <span className={styles.metricKey}>
+                        <span className={styles.metricLabelGroup}>
+                          <span className={styles.metricDot} style={{ background: item.color }} />
+                          <span className={styles.metricName}>{dt(item.name)}</span>
+                        </span>
                       </span>
-                    </span>
-                    <span className={styles.metricValueGroup}>
-                      <span className={styles.metricPercent}>{item.primary}</span>
-                      {item.secondary ? <span className={styles.metricCount}>{item.secondary}</span> : null}
-                    </span>
-                  </div>
-                ))}
+                      <span className={styles.metricValueGroup}>
+                        <span className={styles.metricPercent}>{item.primary}</span>
+                        {item.secondary ? <span className={styles.metricCount}>{item.secondary}</span> : null}
+                      </span>
+                    </div>
+                  ))}
+                </div>
               </div>
-            </div>
+            ) : null}
           </>
         )}
       </div>

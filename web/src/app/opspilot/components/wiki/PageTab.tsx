@@ -1,673 +1,660 @@
-'use client';
+"use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { AutoComplete, Button, Drawer, Form, Input, List, Popconfirm, Select, Space, Tag, Tooltip, Upload, message } from 'antd';
-import { DeleteOutlined, DownloadOutlined, PlusOutlined, UploadOutlined } from '@ant-design/icons';
-import type { ColumnsType } from 'antd/es/table';
-import CustomTable from '@/components/custom-table';
-import { useTranslation } from '@/utils/i18n';
-import { useWikiApi } from '@/app/opspilot/api/wiki';
-import { KnowledgePage, PageVersion, WikiIndexStageDetail, WikiPageSource } from '@/app/opspilot/types/wiki';
-import ContributionTag from './ContributionTag';
-import { INDEX_REASON_LABEL, INDEX_STATUS_LABEL, PAGE_STATUS_LABEL } from './wikiFormat';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Alert, Button, Space, Spin, message } from "antd";
+import {
+  FileZipOutlined,
+  ImportOutlined,
+  PlusOutlined,
+} from "@ant-design/icons";
+import { useTranslation } from "@/utils/i18n";
+import { useWikiApi } from "@/app/opspilot/api/wiki";
+import {
+  KnowledgePage,
+  WikiDirectoryTreeResult,
+} from "@/app/opspilot/types/wiki";
+import {
+  parseExportBlobError,
+  parseJsonErrorBlob,
+} from "@/app/opspilot/utils/wikiExportBlobError";
+import {
+  okfImportHoldTimedOut,
+  resolveOkfImportProgress,
+  type OkfImportAcceptance,
+} from "@/app/opspilot/utils/wikiMarkdownImport";
+import WikiDirectoryTree, {
+  findFirstWikiTreePageId,
+  toWikiTreePages,
+  type WikiTreeMaterialItem,
+} from "./WikiDirectoryTree";
+import WikiPageMoveModal from "./WikiPageMoveModal";
+import WikiMarkdownImportModal from "./WikiMarkdownImportModal";
+import WikiPageEditorDrawer from "./WikiPageEditorDrawer";
+import WikiMaterialSourcePane from "./WikiMaterialSourcePane";
+import WikiPageReadingPane from "./WikiPageReadingPane";
+import type { WikiDirectoryQuery } from "./useWikiDirectoryQuery";
 
-const PAGE_STATUS_COLOR: Record<string, string> = { active: 'green', archived: 'default', source_invalid: 'red' };
-const INDEX_STATUS_COLOR: Record<string, string> = {
-  indexed: 'green',
-  indexing: 'blue',
-  not_indexed: 'gold',
-  failed: 'red',
-  skipped: 'default',
-};
-const isArchivedPage = (record: KnowledgePage) => record.status === 'archived';
+interface PageTabProps {
+  kbId: number;
+  directoryQuery: WikiDirectoryQuery;
+}
 
-const PageTab: React.FC<{ kbId: number }> = ({ kbId }) => {
+type PageLifecycleWriteMode = "loading" | "generation" | "blocked";
+
+const PageTab: React.FC<PageTabProps> = ({ kbId, directoryQuery }) => {
   const { t } = useTranslation();
   const {
+    search: nameFilter,
+    selectedPageId,
+    selectedMaterialId,
+    setSearch,
+    setSelectedPageId,
+    setSelectedMaterialId,
+  } = directoryQuery;
+  const {
     fetchPages,
-    createPage,
-    updatePage,
+    fetchMaterials,
+    fetchDirectoryTree,
+    fetchBuildRecords,
+    deleteNestedDirectory,
+    movePagesToDirectory,
+    exportKnowledgeBaseOkf,
     deletePage,
-    batchDeletePages,
-    exportKnowledgeBaseMarkdown,
-    importKnowledgeBaseMarkdown,
-    reindexPage,
-    fetchPageSources,
-    fetchPageVersions,
-    restorePageVersion,
-    restorePageFromArchive,
-    fetchPageDiff,
   } = useWikiApi();
-  const [data, setData] = useState<KnowledgePage[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(20);
-  const [total, setTotal] = useState(0);
-  const [nameFilter, setNameFilter] = useState('');
-  const [typeFilter, setTypeFilter] = useState('');
-  const [filterPageTypes, setFilterPageTypes] = useState<string[]>([]);
-  const [statusFilter, setStatusFilter] = useState('active');
-  const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
-  const [batchDeleting, setBatchDeleting] = useState(false);
-  const [exportingMarkdown, setExportingMarkdown] = useState(false);
-  const [importingMarkdown, setImportingMarkdown] = useState(false);
-  const [pageSourcesVisible, setPageSourcesVisible] = useState(false);
-  const [pageSourcesLoading, setPageSourcesLoading] = useState(false);
-  const [pageSourcesTitle, setPageSourcesTitle] = useState('');
-  const [pageSources, setPageSources] = useState<WikiPageSource[]>([]);
-  const [reindexingPageId, setReindexingPageId] = useState<number | null>(null);
 
-  // 编辑器抽屉(新建/编辑共用)。editing=null → 新建模式
+  const [treePages, setTreePages] = useState<KnowledgePage[]>([]);
+  const [treeMaterials, setTreeMaterials] = useState<WikiTreeMaterialItem[]>([]);
+  const [pagesLoading, setPagesLoading] = useState(false);
+  const [materialsLoading, setMaterialsLoading] = useState(false);
+  const [directoryTreeState, setDirectoryTreeState] = useState<{
+    kbId: number;
+    value: WikiDirectoryTreeResult;
+  } | null>(null);
+  const [directoryTreeLoadState, setDirectoryTreeLoadState] = useState<
+    "loading" | "ready" | "error"
+  >("loading");
+  const [exportingOkf, setExportingOkf] = useState(false);
+  const [okfImportOpen, setOkfImportOpen] = useState(false);
+  const [okfImportProgress, setOkfImportProgress] = useState<number | null>(null);
+  const [okfImportEnriching, setOkfImportEnriching] = useState(false);
+  const okfImportHoldRef = useRef(false);
+  const okfImportSeenRef = useRef(false);
+  const okfImportTrackedIdRef = useRef<number | null>(null);
+  const okfImportAcceptedStatusRef = useRef<string | null>(null);
+  const okfImportHoldStartedAtRef = useRef<number | null>(null);
   const [editorOpen, setEditorOpen] = useState(false);
   const [editing, setEditing] = useState<KnowledgePage | null>(null);
-  const [saving, setSaving] = useState(false);
-  const [form] = Form.useForm();
+  const [movePageIds, setMovePageIds] = useState<number[]>([]);
+  const [moveModalOpen, setMoveModalOpen] = useState(false);
+  const [directoryMutationLoading, setDirectoryMutationLoading] =
+    useState(false);
 
-  // 版本面板(仅编辑已存在页面时显示)
-  const [versions, setVersions] = useState<PageVersion[]>([]);
-  const [diffLines, setDiffLines] = useState<string[]>([]);
-  const [diffVer, setDiffVer] = useState<number | null>(null);
+  const directoryTree =
+    directoryTreeState?.kbId === kbId ? directoryTreeState.value : null;
+  const directoryScopeEnabled =
+    typeof directoryTree?.active_generation_id === "number" &&
+    typeof directoryTree?.structure_version === "number";
+  const directoryMutationReady =
+    directoryScopeEnabled &&
+    typeof directoryTree?.active_generation_id === "number" &&
+    typeof directoryTree?.structure_version === "number";
+  const pageLifecycleWriteMode: PageLifecycleWriteMode =
+    directoryTreeLoadState !== "ready" || !directoryTree
+      ? directoryTreeLoadState === "error"
+        ? "blocked"
+        : "loading"
+      : directoryScopeEnabled
+        ? "generation"
+        : "blocked";
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const refreshDirectoryTree = async () => {
+    setDirectoryTreeLoadState("loading");
+    try {
+      const result = await fetchDirectoryTree(kbId);
+      setDirectoryTreeState({ kbId, value: result });
+      setDirectoryTreeLoadState("ready");
+      return result;
+    } catch (error) {
+      setDirectoryTreeLoadState("error");
+      throw error;
+    }
+  };
+
+  const loadTreePages = useCallback(async () => {
+    setPagesLoading(true);
     try {
       const res = await fetchPages(kbId, {
-        page,
-        page_size: pageSize,
-        status: statusFilter,
-        title: nameFilter.trim() || undefined,
-        page_type: typeFilter.trim() || undefined,
+        page: 1,
+        page_size: 500,
+        status: "active",
       });
-      setData(res.items);
-      setTotal(res.count);
-      const visibleIds = new Set(res.items.map((item) => item.id));
-      setSelectedRowKeys((keys) => keys.filter((key) => visibleIds.has(Number(key))));
+      setTreePages(res.items || []);
+      return res.items || [];
     } finally {
-      setLoading(false);
+      setPagesLoading(false);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [kbId, page, pageSize, statusFilter, nameFilter, typeFilter]);
+  }, [kbId]);
 
-  useEffect(() => {
-    load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [kbId, page, pageSize, statusFilter, nameFilter, typeFilter]);
-
-  // 类型建议:取当前库已有的去重类型,便于人工建页时与 schema 对齐(仍允许自由输入)
-  const typeOptions = useMemo(
-    () => Array.from(new Set(data.map((d) => d.page_type).filter(Boolean))).map((v) => ({ value: v })),
-    [data]
-  );
-  useEffect(() => {
-    setFilterPageTypes([]);
+  const loadTreeMaterials = useCallback(async () => {
+    setMaterialsLoading(true);
+    try {
+      const res = await fetchMaterials(kbId, {
+        page: 1,
+        page_size: 500,
+      });
+      setTreeMaterials(
+        (res.items || []).map((material) => ({
+          id: material.id,
+          name: material.name,
+        })),
+      );
+    } finally {
+      setMaterialsLoading(false);
+    }
   }, [kbId]);
 
   useEffect(() => {
-    const nextTypes = typeOptions.map((option) => String(option.value));
-    if (!nextTypes.length) return;
-    setFilterPageTypes((current) => {
-      const merged = Array.from(new Set([...current, ...nextTypes]));
-      return merged.length === current.length ? current : merged;
-    });
-  }, [typeOptions]);
+    let active = true;
+    setDirectoryTreeState(null);
+    setDirectoryTreeLoadState("loading");
+    void fetchDirectoryTree(kbId)
+      .then((result) => {
+        if (!active) return;
+        setDirectoryTreeState({ kbId, value: result });
+        setDirectoryTreeLoadState("ready");
+      })
+      .catch(() => {
+        if (!active) return;
+        setDirectoryTreeState(null);
+        setDirectoryTreeLoadState("error");
+      });
+    return () => {
+      active = false;
+    };
+  }, [kbId]);
 
-  const filterTypeOptions = useMemo(() => {
-    return [
-      { value: '', label: t('wiki.pageTypeAll') },
-      ...filterPageTypes.map((value) => ({ value, label: value })),
-    ];
-  }, [filterPageTypes, t]);
-  const statusOptions = useMemo(
-    () => [
-      { value: 'active', label: t('wiki.statusActive') },
-      { value: 'source_invalid', label: t('wiki.statusSourceInvalid') },
-      { value: 'archived', label: t('wiki.statusArchived') },
-    ],
-    [t]
+  useEffect(() => {
+    void loadTreePages();
+  }, [loadTreePages]);
+
+  useEffect(() => {
+    void loadTreeMaterials();
+  }, [loadTreeMaterials]);
+
+  const typeOptions = useMemo(
+    () =>
+      Array.from(
+        new Set(treePages.map((page) => page.page_type).filter(Boolean)),
+      ).map((value) => ({ value })),
+    [treePages],
   );
-  const selectedPageIds = useMemo(() => selectedRowKeys.map((key) => Number(key)), [selectedRowKeys]);
-  const hasSelectedPages = selectedPageIds.length > 0;
+
+  const treePageItems = useMemo(
+    () => toWikiTreePages(treePages),
+    [treePages],
+  );
+
+  // 进入知识页且未选中时，按树序默认打开第一份页面；空目录自动跳到后续有页面的节点
+  useEffect(() => {
+    if (
+      pagesLoading ||
+      materialsLoading ||
+      !directoryTree ||
+      directoryTreeLoadState !== "ready"
+    ) {
+      return;
+    }
+    if (selectedMaterialId != null) {
+      const materialExists = treeMaterials.some(
+        (material) => material.id === selectedMaterialId,
+      );
+      if (materialExists) return;
+      setSelectedMaterialId(null, "replace");
+    }
+    const firstPageId = findFirstWikiTreePageId(
+      directoryTree.directories,
+      treePageItems,
+      directoryTree.unclassified_directory_id,
+      nameFilter,
+    );
+    if (selectedPageId != null) {
+      const exists = treePageItems.some((page) => page.id === selectedPageId);
+      if (exists) return;
+    }
+    if (firstPageId == null) {
+      if (selectedPageId != null) setSelectedPageId(null, "replace");
+      return;
+    }
+    if (selectedPageId !== firstPageId) {
+      setSelectedPageId(firstPageId, "replace");
+    }
+  }, [
+    directoryTree,
+    directoryTreeLoadState,
+    materialsLoading,
+    nameFilter,
+    pagesLoading,
+    selectedMaterialId,
+    selectedPageId,
+    setSelectedMaterialId,
+    setSelectedPageId,
+    treeMaterials,
+    treePageItems,
+  ]);
 
   const openCreate = () => {
     setEditing(null);
-    setVersions([]);
-    setDiffLines([]);
-    setDiffVer(null);
-    form.resetFields();
     setEditorOpen(true);
   };
 
-  const openEdit = async (record: KnowledgePage) => {
-    if (isArchivedPage(record)) {
-      await openView(record);
+  const openEdit = (record: KnowledgePage) => {
+    setEditing(record);
+    setEditorOpen(true);
+  };
+
+  const handleEditorPageChanged = async (pageId?: number) => {
+    const pages = await loadTreePages();
+    await refreshDirectoryTree().catch(() => undefined);
+    return pageId ? pages.find((page) => page.id === pageId) || null : null;
+  };
+
+  const openMovePages = (pageIds: number[]) => {
+    if (!directoryMutationReady || !pageIds.length) return;
+    setMovePageIds(pageIds);
+    setMoveModalOpen(true);
+  };
+
+  const handleMovePages = async (targetDirectoryId: number) => {
+    if (
+      !directoryMutationReady ||
+      !directoryTree ||
+      directoryTree.active_generation_id === null ||
+      directoryTree.structure_version === null
+    ) {
       return;
     }
-    setEditing(record);
-    setDiffLines([]);
-    setDiffVer(null);
-    form.setFieldsValue({
-      page_type: record.page_type,
-      title: record.title,
-      tags: record.tags || [],
-      body: record.body || '',
-    });
-    setEditorOpen(true);
-    setVersions(await fetchPageVersions(record.id));
-  };
-
-  const openView = async (record: KnowledgePage) => {
-    setEditing(record);
-    setDiffLines([]);
-    setDiffVer(null);
-    form.setFieldsValue({
-      page_type: record.page_type,
-      title: record.title,
-      tags: record.tags || [],
-      body: record.body || '',
-    });
-    setEditorOpen(true);
-    setVersions(await fetchPageVersions(record.id));
-  };
-
-  const handleSave = async () => {
-    if (editing && isArchivedPage(editing)) return;
-    const v = await form.validateFields();
-    setSaving(true);
+    setDirectoryMutationLoading(true);
     try {
-      if (editing) {
-        await updatePage(editing.id, { title: v.title, tags: v.tags || [], body: v.body || '' });
-      } else {
-        await createPage({
-          knowledge_base: kbId,
-          page_type: v.page_type,
-          title: v.title,
-          tags: v.tags || [],
-          body: v.body || '',
-        });
-      }
-      message.success(t('wiki.saveSuccess'));
-      setEditorOpen(false);
-      load();
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const showDiff = async (versionId: number) => {
-    if (!editing?.current_version) return;
-    const res = await fetchPageDiff(editing.id, versionId, editing.current_version);
-    setDiffLines(res.diff);
-    setDiffVer(versionId);
-  };
-
-  const diffColor = (line: string) =>
-    line.startsWith('+') ? '#237804' : line.startsWith('-') ? '#a8071a' : 'inherit';
-
-  const handleRestore = async (versionId: number) => {
-    if (!editing || isArchivedPage(editing)) return;
-    await restorePageVersion(editing.id, versionId);
-    message.success(t('wiki.saveSuccess'));
-    // 恢复后回填最新正文与版本列表,使抽屉内容与库一致
-    const res = await fetchPages(kbId, {
-      page,
-      page_size: pageSize,
-      status: statusFilter,
-      title: nameFilter.trim() || undefined,
-      page_type: typeFilter.trim() || undefined,
-    });
-    setData(res.items);
-    setTotal(res.count);
-    const updated = res.items.find((p) => p.id === editing.id) || null;
-    if (updated) {
-      setEditing(updated);
-      form.setFieldsValue({ body: updated.body || '' });
-    }
-    setVersions(await fetchPageVersions(editing.id));
-    setDiffLines([]);
-    setDiffVer(null);
-  };
-
-  const resetSelectionAndPage = () => {
-    setSelectedRowKeys([]);
-    setPage(1);
-  };
-
-  const handleNameFilterSearch = (value: string) => {
-    setNameFilter(value);
-    resetSelectionAndPage();
-  };
-
-  const handleTypeFilterChange = (value: string) => {
-    setTypeFilter(value || '');
-    resetSelectionAndPage();
-  };
-
-  const handleDelete = async (id: number) => {
-    await deletePage(id);
-    message.success(t('wiki.deleteSuccess'));
-    setSelectedRowKeys((keys) => keys.filter((key) => Number(key) !== id));
-    load();
-  };
-
-  const handleRestoreFromArchive = async (record: KnowledgePage) => {
-    await restorePageFromArchive(record.id);
-    message.success(t('wiki.saveSuccess'));
-    setSelectedRowKeys((keys) => keys.filter((key) => Number(key) !== record.id));
-    load();
-  };
-
-  const handleBatchDelete = async () => {
-    if (!hasSelectedPages) return;
-    setBatchDeleting(true);
-    try {
-      const res = await batchDeletePages(kbId, selectedPageIds);
-      message.success(`${t('wiki.batchDeleteDone')}: ${t('wiki.processed')} ${res.deleted}, ${t('wiki.skipped')} ${res.skipped}`);
-      setSelectedRowKeys([]);
-      load();
-    } finally {
-      setBatchDeleting(false);
-    }
-  };
-
-  const handleExportMarkdown = async () => {
-    setExportingMarkdown(true);
-    try {
-      const blob = await exportKnowledgeBaseMarkdown(kbId);
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `wiki-kb-${kbId}-markdown.zip`;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      URL.revokeObjectURL(url);
-      message.success(t('wiki.exportMarkdownDone'));
-    } catch {
-      message.error(t('wiki.exportMarkdownFailed'));
-    } finally {
-      setExportingMarkdown(false);
-    }
-  };
-
-  const handleImportMarkdown = async (file: File) => {
-    setImportingMarkdown(true);
-    try {
-      const res = await importKnowledgeBaseMarkdown(kbId, file);
-      message.success(
-        `${t('wiki.importMarkdownDone')}: ${t('wiki.processed')} ${res.created + res.updated}, ${t('wiki.skipped')} ${res.skipped}`
+      const result = await movePagesToDirectory(
+        kbId,
+        movePageIds,
+        targetDirectoryId,
+        directoryTree.active_generation_id,
+        directoryTree.structure_version,
       );
-      resetSelectionAndPage();
-      load();
+      message.success(
+        t("wiki.movePagesDone").replace("{count}", String(result.changed)),
+      );
+      setMoveModalOpen(false);
+      setMovePageIds([]);
+      await Promise.all([loadTreePages(), refreshDirectoryTree()]);
     } catch {
-      message.error(t('wiki.importMarkdownFailed'));
+      await refreshDirectoryTree();
     } finally {
-      setImportingMarkdown(false);
+      setDirectoryMutationLoading(false);
     }
   };
 
-  const handleReindexPage = async (record: KnowledgePage) => {
-    if (record.status !== 'active') return;
-    setReindexingPageId(record.id);
+  const handleDeletePage = async (pageId: number) => {
+    if (
+      !directoryMutationReady ||
+      !directoryTree ||
+      directoryTree.active_generation_id === null ||
+      directoryTree.structure_version === null
+    ) {
+      return;
+    }
+    setDirectoryMutationLoading(true);
     try {
-      await reindexPage(record.id);
-      message.success(t('wiki.reindexPageDone'));
-      load();
+      await deletePage(
+        pageId,
+        directoryTree.active_generation_id,
+        directoryTree.structure_version,
+      );
+      message.success(t("wiki.deleteSuccess"));
+      if (selectedPageId === pageId) setSelectedPageId(null, "replace");
+      await Promise.all([loadTreePages(), refreshDirectoryTree()]);
     } finally {
-      setReindexingPageId(null);
+      setDirectoryMutationLoading(false);
     }
   };
 
-  const openPageSources = async (record: KnowledgePage) => {
-    setPageSourcesTitle(record.title);
-    setPageSources([]);
-    setPageSourcesVisible(true);
-    setPageSourcesLoading(true);
+  const handleDeleteDirectory = async (directoryId: number) => {
+    if (
+      !directoryMutationReady ||
+      !directoryTree ||
+      directoryTree.active_generation_id === null ||
+      directoryTree.structure_version === null
+    ) {
+      return;
+    }
+    setDirectoryMutationLoading(true);
     try {
-      const res = await fetchPageSources(record.id);
-      setPageSourcesTitle(res.page_title || record.title);
-      setPageSources(res.sources || []);
+      await deleteNestedDirectory(
+        kbId,
+        directoryId,
+        directoryTree.active_generation_id,
+        directoryTree.structure_version,
+      );
+      message.success(t("wiki.deleteSuccess"));
+      setSelectedPageId(null, "replace");
+      await Promise.all([loadTreePages(), refreshDirectoryTree()]);
     } finally {
-      setPageSourcesLoading(false);
+      setDirectoryMutationLoading(false);
     }
   };
 
-  const handleStatusFilterChange = (value: string) => {
-    setStatusFilter(value);
-    resetSelectionAndPage();
+  const downloadExportBlob = (blob: Blob, filename: string) => {
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
   };
 
-  const isReadOnlyPage = !!editing && isArchivedPage(editing);
-  const indexStageTip = (detail?: WikiIndexStageDetail) => {
-    if (!detail) return '';
-    if (detail.error) return detail.error;
-    if (detail.reason) return INDEX_REASON_LABEL[detail.reason] ? t(INDEX_REASON_LABEL[detail.reason]) : detail.reason;
-    if (typeof detail.indexed_chunks === 'number' && typeof detail.expected_chunks === 'number') {
-      return `${detail.indexed_chunks}/${detail.expected_chunks}`;
+  const handleExportOkf = async () => {
+    setExportingOkf(true);
+    try {
+      const blob = await exportKnowledgeBaseOkf(kbId);
+      const jsonError = await parseJsonErrorBlob(blob);
+      if (jsonError) {
+        message.error(jsonError.message);
+        return;
+      }
+      downloadExportBlob(blob, `wiki-kb-${kbId}-okf.zip`);
+      message.success(t("wiki.exportOkfDone"));
+    } catch (error) {
+      const parsed = await parseExportBlobError(error);
+      message.error(parsed?.message || t("wiki.exportOkfFailed"));
+    } finally {
+      setExportingOkf(false);
     }
-    return '';
   };
-  const renderIndexTag = (label: string, detail?: WikiIndexStageDetail) => {
-    const status = detail?.status || 'not_indexed';
-    const content = (
-      <Tag color={INDEX_STATUS_COLOR[status] || 'default'} className="m-0">
-        {label}: {INDEX_STATUS_LABEL[status] ? t(INDEX_STATUS_LABEL[status]) : status}
-      </Tag>
-    );
-    const tip = indexStageTip(detail);
-    return tip ? <Tooltip title={tip}>{content}</Tooltip> : content;
-  };
-  const renderIndexStatus = (record: KnowledgePage) => (
-    <Space size={[4, 4]} wrap>
-      {renderIndexTag(t('wiki.pageIndex'), record.index_detail?.page_embedding)}
-      {renderIndexTag(t('wiki.chunkIndex'), record.index_detail?.chunk_embedding)}
-    </Space>
-  );
-  const renderPageSource = (source: WikiPageSource) => (
-    <List.Item key={source.id}>
-      <div className="w-full rounded border border-[var(--color-border-1)] bg-[var(--color-bg-1)] p-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="font-medium text-[var(--color-text-1)]">{source.material.name}</span>
-          <Tag className="m-0">{source.material.material_type}</Tag>
-          {source.material.status && <Tag className="m-0">{source.material.status}</Tag>}
-        </div>
-        {source.material_version && (
-          <div className="mt-2 text-xs text-[var(--color-text-3)]">
-            {t('wiki.sourceVersion')} #{source.material_version.id}
-            {source.material_version.content_hash ? ` · ${source.material_version.content_hash}` : ''}
-          </div>
-        )}
-        {typeof source.locator?.chunk_index === 'number' && (
-          <Tag className="mt-2">
-            {t('wiki.sourceChunk')} #{source.locator.chunk_index + 1}
-            {typeof source.locator.chunk_count === 'number' ? ` / ${source.locator.chunk_count}` : ''}
-          </Tag>
-        )}
-        {source.snippet && (
-          <div className="mt-2">
-            <div className="mb-1 text-xs text-[var(--color-text-3)]">{t('wiki.sourceSnippet')}</div>
-            <div className="whitespace-pre-wrap break-words text-sm text-[var(--color-text-2)]">{source.snippet}</div>
-          </div>
-        )}
-        {source.locator_raw && (
-          <div className="mt-2 break-words text-xs text-[var(--color-text-3)]">{source.locator_raw}</div>
-        )}
-      </div>
-    </List.Item>
-  );
 
-  const columns: ColumnsType<KnowledgePage> = [
-    { title: t('wiki.name'), dataIndex: 'title', key: 'title' },
-    { title: t('wiki.type'), dataIndex: 'page_type', key: 'page_type', width: 120 },
-    {
-      title: t('wiki.contribution'),
-      dataIndex: 'contribution',
-      key: 'contribution',
-      width: 120,
-      render: (c: string) => <ContributionTag value={c} />,
-    },
-    {
-      title: t('wiki.status'),
-      dataIndex: 'status',
-      key: 'status',
-      width: 110,
-      render: (s: string) => (
-        <Tag color={PAGE_STATUS_COLOR[s] || 'default'}>{PAGE_STATUS_LABEL[s] ? t(PAGE_STATUS_LABEL[s]) : s}</Tag>
-      ),
-    },
-    {
-      title: t('wiki.indexStatus'),
-      key: 'index_status',
-      width: 220,
-      render: (_: unknown, record) => renderIndexStatus(record),
-    },
-    {
-      title: t('common.actions'),
-      key: 'action',
-      width: 300,
-      render: (_: unknown, record) =>
-        isArchivedPage(record) ? (
-          <Space>
-            <Button type="link" size="small" onClick={() => openView(record)}>
-              {t('wiki.viewPage')}
-            </Button>
-            <Button type="link" size="small" onClick={() => openPageSources(record)}>
-              {t('wiki.pageSources')}
-            </Button>
-            <Popconfirm title={t('wiki.restoreArchiveConfirm')} onConfirm={() => handleRestoreFromArchive(record)}>
-              <Button type="link" size="small">
-                {t('wiki.restoreArchive')}
-              </Button>
-            </Popconfirm>
-            <Popconfirm title={t('wiki.deleteConfirm')} onConfirm={() => handleDelete(record.id)}>
-              <Button type="link" size="small" danger>
-                {t('common.delete')}
-              </Button>
-            </Popconfirm>
-          </Space>
-        ) : (
-          <Space>
-            <Button type="link" size="small" onClick={() => openEdit(record)}>
-              {t('common.edit')}
-            </Button>
-            <Button type="link" size="small" onClick={() => openPageSources(record)}>
-              {t('wiki.pageSources')}
-            </Button>
-            {record.status === 'active' && (
-              <Button
-                type="link"
-                size="small"
-                loading={reindexingPageId === record.id}
-                disabled={reindexingPageId !== null && reindexingPageId !== record.id}
-                onClick={() => handleReindexPage(record)}
-              >
-                {t('wiki.reindexPage')}
-              </Button>
-            )}
-            <Popconfirm title={t('wiki.deleteConfirm')} onConfirm={() => handleDelete(record.id)}>
-              <Button type="link" size="small" danger>
-                {t('common.delete')}
-              </Button>
-            </Popconfirm>
-          </Space>
-        ),
-    },
-  ];
+  useEffect(() => {
+    okfImportHoldRef.current = false;
+    okfImportSeenRef.current = false;
+    okfImportTrackedIdRef.current = null;
+    okfImportAcceptedStatusRef.current = null;
+    okfImportHoldStartedAtRef.current = null;
+    setOkfImportProgress(null);
+    setOkfImportEnriching(false);
+    let stopped = false;
+    let timer = 0;
+    const reloadVisiblePages = async () => {
+      const [treeResult, pagesResult, materialsResult] = await Promise.allSettled([
+        fetchDirectoryTree(kbId),
+        fetchPages(kbId, { page: 1, page_size: 500, status: "active" }),
+        fetchMaterials(kbId, { page: 1, page_size: 500 }),
+      ]);
+      if (stopped) return;
+      if (treeResult.status === "fulfilled") {
+        setDirectoryTreeState({ kbId, value: treeResult.value });
+        setDirectoryTreeLoadState("ready");
+      }
+      if (pagesResult.status === "fulfilled") {
+        setTreePages(pagesResult.value.items || []);
+      }
+      if (materialsResult.status === "fulfilled") {
+        setTreeMaterials(
+          (materialsResult.value.items || []).map((material) => ({
+            id: material.id,
+            name: material.name,
+          })),
+        );
+      }
+    };
+    const tick = async () => {
+      try {
+        const page = await fetchBuildRecords(kbId, {
+          trigger: "markdown_import",
+          page_size: 5,
+        });
+        if (stopped) return;
+        const items = page.items || [];
+        const decision = resolveOkfImportProgress({
+          items,
+          trackedBuildRecordId: okfImportTrackedIdRef.current,
+          acceptedStatus: okfImportAcceptedStatusRef.current,
+          holding: okfImportHoldRef.current,
+          holdStartedAt: okfImportHoldStartedAtRef.current,
+          seenActive: okfImportSeenRef.current,
+          now: Date.now(),
+        });
+        if (decision.phase === "writing" || decision.phase === "enriching") {
+          okfImportSeenRef.current = true;
+          okfImportHoldRef.current = false;
+          okfImportAcceptedStatusRef.current = null;
+          setOkfImportEnriching(decision.phase === "enriching");
+          setOkfImportProgress(
+            decision.phase === "writing" ? decision.progress : 99,
+          );
+          await reloadVisiblePages();
+        } else if (decision.phase === "holding") {
+          setOkfImportEnriching(false);
+          setOkfImportProgress((current) => current ?? 0);
+        } else if (decision.phase === "completed") {
+          const failed = decision.outcome === "failed";
+          okfImportHoldRef.current = false;
+          okfImportSeenRef.current = false;
+          okfImportTrackedIdRef.current = null;
+          okfImportAcceptedStatusRef.current = null;
+          okfImportHoldStartedAtRef.current = null;
+          setOkfImportEnriching(false);
+          setOkfImportProgress(null);
+          if (failed) {
+            message.error(t("wiki.okfImportFailed"));
+          }
+          await reloadVisiblePages();
+        } else {
+          setOkfImportEnriching(false);
+          setOkfImportProgress(null);
+        }
+      } catch {
+        if (
+          okfImportHoldTimedOut(
+            okfImportHoldStartedAtRef.current,
+            Date.now(),
+            okfImportHoldRef.current,
+          )
+        ) {
+          okfImportHoldRef.current = false;
+          okfImportSeenRef.current = false;
+          okfImportTrackedIdRef.current = null;
+          okfImportAcceptedStatusRef.current = null;
+          okfImportHoldStartedAtRef.current = null;
+          setOkfImportEnriching(false);
+          setOkfImportProgress(null);
+          message.error(t("wiki.okfImportFailed"));
+        }
+      } finally {
+        if (!stopped) {
+          const delay =
+            okfImportHoldRef.current || okfImportSeenRef.current ? 5000 : 10000;
+          timer = window.setTimeout(() => {
+            void tick();
+          }, delay);
+        }
+      }
+    };
+    void tick();
+    return () => {
+      stopped = true;
+      window.clearTimeout(timer);
+    };
+    // 只随知识库切换重绑；刷新函数随本次渲染闭包即可
+  }, [kbId]);
+
+  const handleOkfImportCompleted = async () => {
+    setOkfImportOpen(false);
+    await Promise.allSettled([
+      refreshDirectoryTree(),
+      loadTreePages(),
+      loadTreeMaterials(),
+    ]);
+  };
 
   return (
-    <div className="h-full flex flex-col">
-      <div className="mb-3 flex shrink-0 flex-wrap items-center justify-between gap-2">
-        <Space size={8} wrap>
-          <span className="text-xs text-[var(--color-text-3)]">{t('wiki.filterName')}</span>
-          <Input.Search
-            allowClear
-            value={nameFilter}
-            placeholder={t('wiki.filterNamePlaceholder')}
-            className="w-[180px]"
-            onChange={(event) => handleNameFilterSearch(event.target.value)}
-            onSearch={handleNameFilterSearch}
+    <>
+      <div className="flex h-full min-h-0 flex-col gap-3">
+        {pageLifecycleWriteMode === "blocked" && (
+          <Alert
+            showIcon
+            type="error"
+            className="shrink-0"
+            message={t("wiki.directoryWritesUnavailable")}
+            description={t("wiki.directoryWritesUnavailableDesc")}
+            action={
+              <Button
+                size="small"
+                onClick={() =>
+                  void refreshDirectoryTree().catch(() => undefined)
+                }
+              >
+                {t("wiki.structureRetry")}
+              </Button>
+            }
           />
-          <span className="text-xs text-[var(--color-text-3)]">{t('wiki.filterType')}</span>
-          <Select
-            value={typeFilter}
-            options={filterTypeOptions}
-            placeholder={t('wiki.pageTypeAll')}
-            className="min-w-[140px]"
-            onChange={handleTypeFilterChange}
-          />
-          <span className="text-xs text-[var(--color-text-3)]">{t('wiki.filterStatus')}</span>
-          <Select
-            value={statusFilter}
-            options={statusOptions}
-            className="min-w-[132px]"
-            onChange={handleStatusFilterChange}
-          />
-          <Tag className="m-0">
-            {t('wiki.selected')}: {selectedRowKeys.length}
-          </Tag>
-          <Popconfirm
-            title={t('wiki.batchDeletePagesConfirm')}
-            okText={t('wiki.confirm')}
-            cancelText={t('common.cancel')}
-            disabled={!hasSelectedPages}
-            onConfirm={handleBatchDelete}
-          >
-            <Button danger icon={<DeleteOutlined />} disabled={!hasSelectedPages} loading={batchDeleting}>
-              {t('wiki.batchDeletePages')}
-            </Button>
-          </Popconfirm>
-        </Space>
-        <Space size={8} wrap>
-          <Upload
-            accept=".md,.markdown,.zip"
-            showUploadList={false}
-            beforeUpload={(file) => {
-              handleImportMarkdown(file);
-              return false;
-            }}
-          >
-            <Button icon={<UploadOutlined />} loading={importingMarkdown}>
-              {t('wiki.importMarkdown')}
-            </Button>
-          </Upload>
-          <Button icon={<DownloadOutlined />} loading={exportingMarkdown} onClick={handleExportMarkdown}>
-            {t('wiki.exportMarkdown')}
-          </Button>
-          <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
-            {t('wiki.newPage')}
-          </Button>
-        </Space>
-      </div>
-      {/* flex-1 容器给表格确定高度,使分页时 CustomTable 自动算出的 scroll.y 稳定;
-          scroll x:undefined 关闭默认强制横向滚动,列宽自适应容器 */}
-      <div className="flex-1 min-h-0">
-        <CustomTable<KnowledgePage>
-          rowKey="id"
-          loading={loading}
-          columns={columns}
-          dataSource={data}
-          rowSelection={{
-            selectedRowKeys,
-            onChange: setSelectedRowKeys,
-          }}
-          pagination={{
-            current: page,
-            pageSize,
-            total,
-            showSizeChanger: true,
-            onChange: (p, ps) => {
-              setPage(p);
-              setPageSize(ps);
-            },
-          }}
-          scroll={{ x: undefined }}
-        />
-      </div>
+        )}
 
-      <Drawer
-        title={isReadOnlyPage ? t('wiki.viewPage') : editing ? t('wiki.editPage') : t('wiki.newPage')}
-        open={editorOpen}
-        width={680}
-        onClose={() => setEditorOpen(false)}
-        extra={isReadOnlyPage ? null : (
-          <Space>
-            <Button onClick={() => setEditorOpen(false)}>{t('common.cancel')}</Button>
-            <Button type="primary" loading={saving} onClick={handleSave}>
-              {t('common.save')}
+        <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
+          <Space size={8} wrap>
+            <Button
+              icon={<ImportOutlined />}
+              disabled={okfImportProgress != null}
+              onClick={() => setOkfImportOpen(true)}
+            >
+              {okfImportProgress != null
+                ? okfImportEnriching
+                  ? t("wiki.okfImportEnriching")
+                  : t("wiki.okfImportProgress", undefined, {
+                    progress: okfImportProgress,
+                  })
+                : t("wiki.importOkf")}
+            </Button>
+            <Button
+              icon={<FileZipOutlined />}
+              loading={exportingOkf}
+              disabled={okfImportProgress != null}
+              onClick={handleExportOkf}
+            >
+              {t("wiki.exportOkf")}
+            </Button>
+            <Button
+              type="primary"
+              icon={<PlusOutlined />}
+              onClick={openCreate}
+            >
+              {t("wiki.newPage")}
             </Button>
           </Space>
-        )}
-      >
-        {isReadOnlyPage && <div className="mb-3 text-xs text-[var(--color-text-3)]">{t('wiki.archivedReadOnlyTip')}</div>}
-        <Form form={form} layout="vertical" disabled={isReadOnlyPage}>
-          <Form.Item
-            label={t('wiki.type')}
-            name="page_type"
-            rules={[{ required: true, message: t('wiki.typeRequired') }]}
-            tooltip={editing ? t('wiki.typeLockedTip') : undefined}
-          >
-            {/* 编辑时类型不可改(后端 edit_page 不更新 page_type) */}
-            <AutoComplete
-              options={typeOptions}
-              disabled={!!editing || isReadOnlyPage}
-              placeholder={t('wiki.type')}
-              filterOption={(input, option) =>
-                String(option?.value ?? '')
-                  .toLowerCase()
-                  .includes(input.toLowerCase())
+        </div>
+
+        <div className="flex min-h-0 flex-1 overflow-hidden rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-1)]">
+          {directoryScopeEnabled && directoryTree ? (
+            <WikiDirectoryTree
+              directories={directoryTree.directories}
+              pages={treePageItems}
+              materials={treeMaterials}
+              unclassifiedDirectoryId={directoryTree.unclassified_directory_id}
+              selectedPageId={selectedPageId}
+              selectedMaterialId={selectedMaterialId}
+              search={nameFilter}
+              onSearchChange={(value) => setSearch(value, "replace")}
+              onSelectPage={(pageId) => setSelectedPageId(pageId)}
+              onSelectMaterial={(materialId) => setSelectedMaterialId(materialId)}
+              canMutate={
+                directoryMutationReady && !directoryMutationLoading
+              }
+              onDeletePage={(pageId) => void handleDeletePage(pageId)}
+              onDeleteDirectory={(directoryId) =>
+                void handleDeleteDirectory(directoryId)
+              }
+              importProgress={okfImportProgress}
+              importProgressLabel={
+                okfImportEnriching ? t("wiki.okfImportEnriching") : null
               }
             />
-          </Form.Item>
-          <Form.Item label={t('wiki.name')} name="title" rules={[{ required: true, message: t('wiki.titleRequired') }]}>
-            <Input disabled={isReadOnlyPage} />
-          </Form.Item>
-          <Form.Item label={t('wiki.tags')} name="tags">
-            <Select mode="tags" open={false} placeholder={t('wiki.tagsPlaceholder')} disabled={isReadOnlyPage} />
-          </Form.Item>
-          <Form.Item label={t('wiki.body')} name="body">
-            <Input.TextArea rows={12} placeholder={t('wiki.bodyPlaceholder')} disabled={isReadOnlyPage} />
-          </Form.Item>
-        </Form>
-
-        {editing && (
-          <div className="mt-2">
-            <List
-              header={t('wiki.versionHistory')}
-              size="small"
-              dataSource={versions}
-              renderItem={(v) => (
-                <List.Item
-                  actions={
-                    v.is_current
-                      ? [
-                        <Tag color="green" key="cur">
-                          {t('wiki.current')}
-                        </Tag>,
-                      ]
-                      : [
-                        <Button type="link" size="small" key="diff" onClick={() => showDiff(v.id)}>
-                          {t('wiki.diff')}
-                        </Button>,
-                        !isReadOnlyPage && (
-                          <Button type="link" size="small" key="restore" onClick={() => handleRestore(v.id)}>
-                            {t('wiki.restore')}
-                          </Button>
-                        ),
-                      ].filter(Boolean)
-                  }
-                >
-                  {`v${v.no} · ${v.change_type}`}
-                </List.Item>
+          ) : (
+            <aside className="flex w-[260px] shrink-0 items-center justify-center border-r border-[var(--color-border)] bg-[var(--color-fill-1)] px-3 text-xs text-[var(--color-text-3)]">
+              {directoryTreeLoadState === "loading" ? (
+                <Spin size="small" />
+              ) : (
+                t("wiki.directoryWritesUnavailable")
               )}
-            />
-            {!!diffLines.length && (
-              <div className="mt-3">
-                <div className="text-xs text-gray-500 mb-1">{`v${versions.find((x) => x.id === diffVer)?.no ?? '?'} → current`}</div>
-                <pre className="text-xs whitespace-pre-wrap">
-                  {diffLines.map((ln, i) => (
-                    <div key={i} style={{ color: diffColor(ln) }}>
-                      {ln}
-                    </div>
-                  ))}
-                </pre>
-              </div>
+            </aside>
+          )}
+
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col p-3">
+            {selectedMaterialId != null ? (
+              <WikiMaterialSourcePane materialId={selectedMaterialId} />
+            ) : (
+              <WikiPageReadingPane
+                kbId={kbId}
+                pageId={selectedPageId}
+                treePages={treePageItems}
+                onEdit={openEdit}
+                onMove={(page) => openMovePages([page.id])}
+                onDelete={(page) => void handleDeletePage(page.id)}
+                canMutate={directoryMutationReady && !directoryMutationLoading}
+                onOpenRelatedPage={(pageId) => setSelectedPageId(pageId)}
+              />
             )}
           </div>
-        )}
-      </Drawer>
-      <Drawer
-        title={`${t('wiki.pageSources')}: ${pageSourcesTitle}`}
-        open={pageSourcesVisible}
-        width={560}
-        onClose={() => setPageSourcesVisible(false)}
-      >
-        <List
-          loading={pageSourcesLoading}
-          locale={{ emptyText: t('wiki.noPageSources') }}
-          dataSource={pageSources}
-          renderItem={renderPageSource}
-        />
-      </Drawer>
-    </div>
+        </div>
+      </div>
+
+      <WikiPageMoveModal
+        open={moveModalOpen}
+        loading={directoryMutationLoading}
+        pageCount={movePageIds.length}
+        directories={directoryTree?.directories || []}
+        onCancel={() => setMoveModalOpen(false)}
+        onConfirm={handleMovePages}
+      />
+
+      <WikiMarkdownImportModal
+        kbId={kbId}
+        open={okfImportOpen}
+        onCancel={() => setOkfImportOpen(false)}
+        onCompleted={handleOkfImportCompleted}
+        onImportHoldChange={(holding, acceptance?: OkfImportAcceptance) => {
+          okfImportHoldRef.current = holding;
+          if (holding) {
+            if (okfImportHoldStartedAtRef.current == null) {
+              okfImportHoldStartedAtRef.current = Date.now();
+            }
+            if (typeof acceptance?.buildRecordId === "number") {
+              okfImportTrackedIdRef.current = acceptance.buildRecordId;
+            }
+            if (acceptance?.status) {
+              okfImportAcceptedStatusRef.current = acceptance.status;
+            }
+            setOkfImportProgress((current) => current ?? 0);
+            return;
+          }
+          okfImportHoldStartedAtRef.current = null;
+          okfImportTrackedIdRef.current = null;
+          okfImportAcceptedStatusRef.current = null;
+          if (!okfImportSeenRef.current) {
+            setOkfImportEnriching(false);
+            setOkfImportProgress(null);
+          }
+        }}
+      />
+
+      <WikiPageEditorDrawer
+        kbId={kbId}
+        open={editorOpen}
+        page={editing}
+        typeOptions={typeOptions}
+        onClose={() => setEditorOpen(false)}
+        onPageChanged={handleEditorPageChanged}
+      />
+    </>
   );
 };
 

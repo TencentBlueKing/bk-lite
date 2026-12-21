@@ -12,11 +12,32 @@ from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 
-from apps.core.utils.safe_requests import safe_post_llm_endpoint
+from apps.core.utils.safe_requests import SafeRequestsError, safe_post_llm_endpoint
 
 _ANTHROPIC_DEFAULT_BASE = "https://api.anthropic.com"
 _ANTHROPIC_VERSION = "2023-06-01"
 ANTHROPIC_INVALID_API_KEY_ERROR = "API Key 无效"
+
+
+def normalize_anthropic_compatible_api_base(api_base: str, vendor_type: str = "") -> str:
+    """Normalize vendor Anthropic-compatible base URLs.
+
+    DeepSeek 官方 Anthropic 兼容入口为 ``https://api.deepseek.com/anthropic``。
+    若配置成 OpenAI 根地址（``https://api.deepseek.com`` / ``.../v1``），
+    再拼 ``/v1/messages`` 会打到错误路径，表现为模型“收到空消息”。
+    """
+    base = (api_base or "").strip().rstrip("/")
+    if not base or base == "https://api.openai.com":
+        return "https://api.anthropic.com"
+    vendor = (vendor_type or "").strip().casefold()
+    if vendor == "deepseek":
+        if base.endswith("/anthropic"):
+            return base
+        if base.endswith("/v1"):
+            base = base[: -len("/v1")]
+        if base.rstrip("/") == "https://api.deepseek.com":
+            return "https://api.deepseek.com/anthropic"
+    return base
 
 
 def normalize_messages_url(api_base: str) -> str:
@@ -68,7 +89,7 @@ def build_messages_payload(
     *,
     model: str,
     messages: list,
-    temperature: float,
+    temperature: float | None,
     max_tokens: int = 4096,
     tools: list | None = None,
     tool_choice: str | None = None,
@@ -121,9 +142,10 @@ def build_messages_payload(
     payload = {
         "model": model,
         "messages": anthropic_messages,
-        "temperature": temperature,
         "max_tokens": max_tokens,
     }
+    if temperature is not None:
+        payload["temperature"] = temperature
     if system_message:
         payload["system"] = system_message
     if tools:
@@ -148,11 +170,15 @@ def _normalize_tool_choice_to_object(tool_choice: str | dict) -> dict:
     return {"type": "tool", "name": tool_choice}
 
 
+class AnthropicCompatibleError(ValueError):
+    """请求兼容模型端点失败，供同时执行工具和模型的调用方识别来源。"""
+
+
 class AnthropicCompatibleAdapter:
     """Adapter for Anthropic-protocol endpoints (native and compatible)."""
 
     @staticmethod
-    def validate_minimal_connection(api_base: str, api_key: str, model: str) -> None:
+    def validate_minimal_connection(api_base: str, api_key: str, model: str, *, skip_ssl_verify: bool = False) -> None:
         """POST a minimal request to verify the endpoint is reachable.
 
         Raises:
@@ -169,6 +195,7 @@ class AnthropicCompatibleAdapter:
                 "messages": [{"role": "user", "content": "hi"}],
             },
             timeout=15,
+            verify=not skip_ssl_verify,
         )
         AnthropicCompatibleAdapter._raise_for_error(response)
 
@@ -176,10 +203,10 @@ class AnthropicCompatibleAdapter:
     def _raise_for_error(response) -> None:
         """Raise ValueError for non-2xx responses."""
         if response.status_code == 401:
-            raise ValueError(ANTHROPIC_INVALID_API_KEY_ERROR)
+            raise AnthropicCompatibleError(ANTHROPIC_INVALID_API_KEY_ERROR)
         if response.status_code >= 400:
             error_msg = response.text[:200] if response.text else f"HTTP {response.status_code}"
-            raise ValueError(f"API 连接失败: {error_msg}")
+            raise AnthropicCompatibleError(f"API 连接失败: {error_msg}")
 
 
 class AnthropicCompatibleChatClient(BaseChatModel):
@@ -192,12 +219,15 @@ class AnthropicCompatibleChatClient(BaseChatModel):
     model: str
     api_key: str
     api_base: str
-    temperature: float
+    skip_ssl_verify: bool = False
+    temperature: float | None = None
+    max_tokens: int = 4096
     disable_streaming: bool = False
     timeout: int = 15
     vendor_type: str = ""
     bound_tools: List[Any] = []
     bound_tool_choice: Optional[str] = None
+    thinking_enabled: Optional[bool] = None
 
     @property
     def _llm_type(self) -> str:
@@ -214,15 +244,22 @@ class AnthropicCompatibleChatClient(BaseChatModel):
             model=self.model,
             messages=messages,
             temperature=self.temperature,
+            max_tokens=self.max_tokens,
             tools=self.bound_tools,
             tool_choice=self.bound_tool_choice,
         )
-        response = safe_post_llm_endpoint(
-            normalize_messages_url(self.api_base),
-            headers=build_anthropic_headers(self.api_key),
-            json=payload,
-            timeout=self.timeout,
-        )
+        if self.thinking_enabled is not None and "deepseek" in (self.vendor_type or self.model or "").casefold():
+            payload["thinking"] = {"type": "enabled" if self.thinking_enabled else "disabled"}
+        try:
+            response = safe_post_llm_endpoint(
+                normalize_messages_url(self.api_base),
+                headers=build_anthropic_headers(self.api_key),
+                json=payload,
+                timeout=self.timeout,
+                verify=not self.skip_ssl_verify,
+            )
+        except SafeRequestsError as exc:
+            raise AnthropicCompatibleError(str(exc)) from exc
         AnthropicCompatibleAdapter._raise_for_error(response)
         ai_message = _build_ai_message(response.json())
         return ChatResult(generations=[ChatGeneration(message=ai_message)])

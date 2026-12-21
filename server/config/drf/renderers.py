@@ -55,11 +55,35 @@ class CustomRenderer(JSONRenderer):
                 "data": data,
             }
         else:
+            detail = data
+            if isinstance(data, dict):
+                explicit = data.get("message")
+                if isinstance(explicit, str) and explicit.strip():
+                    detail = explicit
+                else:
+                    detail = data.get("detail", "") or data
             ret = {
                 "result": False,
                 "code": str((response.status_code if response else 500) * 100),
-                "message": self._format_validation_message(detail=data.get("detail", "") or data),
-                "data": data.get("data"),
+                "message": self._format_validation_message(detail=detail),
+                "data": data.get("data") if isinstance(data, dict) else None,
             }
-        # 返回JSON数据
+        # 英文错误由 opspilot 条件中间件按 message 字段翻译，避免 always-on renderer 点名 optional app。
         return super(CustomRenderer, self).render(ret, accepted_media_type, renderer_context)
+
+
+class EventStreamRenderer(CustomRenderer):
+    """为 DRF 流式端点提供 text/event-stream 内容协商能力。
+
+    成功的流式响应由视图直接返回 StreamingHttpResponse，不经过本 Renderer；
+    action 执行前产生的认证、权限等 DRF 错误则包装为合法的 SSE data 帧。
+    """
+
+    media_type = "text/event-stream"
+    format = "event-stream"
+
+    def render(self, data, accepted_media_type=None, renderer_context=None):
+        payload = super().render(data, accepted_media_type, renderer_context)
+        if not payload:
+            return payload
+        return b"data: " + payload + b"\n\n"

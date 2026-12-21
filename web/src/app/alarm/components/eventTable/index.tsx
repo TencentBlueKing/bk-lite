@@ -1,13 +1,19 @@
 import React, { useState } from 'react';
 import CustomTable from '@/components/custom-table';
+import FieldGuideTip from '@/components/field-guide-tip';
+import AlarmStatusText from '@/app/alarm/components/alarm-status-text';
+import EventLevelTag from '@/app/alarm/components/event-level-tag';
 import LevelIcon from '@/app/alarm/components/levelIcon';
-import { Drawer, Button, Tag } from 'antd';
+import { Drawer, Button } from 'antd';
 import { ColumnsType } from 'antd/es/table';
 import { useTranslation } from '@/utils/i18n';
 import { useLocalizedTime } from '@/hooks/useLocalizedTime';
 import { useCommon } from '@/app/alarm/context/common';
+import { presentEventRawData } from '@/app/alarm/utils/eventRawData';
+import ShieldReplayNote from '@/app/alarm/components/shield-replay-note';
 import { useStateMap } from '@/app/alarm/constants/alarm';
-import { EventTableItem, RawEventData } from '@/app/alarm/types/integration';
+import { EventTableItem } from '@/app/alarm/types/integration';
+import { getMonitorIdentityColumns } from '@/app/alarm/components/monitor-object-list/columns';
 
 interface EventTableProps {
   dataSource: EventTableItem[];
@@ -32,15 +38,22 @@ const EventTable: React.FC<EventTableProps> = ({
   const { convertToLocalizedTime } = useLocalizedTime();
   const { levelListEvent, levelMapEvent } = useCommon();
   const [rawVisible, setRawVisible] = useState(false);
-  const [rawData, setRawData] = useState<RawEventData>();
+  const [rawData, setRawData] = useState<unknown>();
   const STATE_MAP = useStateMap();
 
   const handleShowRaw = (record: EventTableItem) => {
-    setRawData((record.raw_data || record) as any);
+    setRawData(presentEventRawData(record));
     setRawVisible(true);
   };
 
-  const columns: ColumnsType<any> = [
+  const timeColumnTitle = (label: string, tip: string) => (
+    <span className="inline-flex items-center">
+      {label}
+      <FieldGuideTip title={label} short={tip} />
+    </span>
+  );
+
+  const columns: ColumnsType<EventTableItem> = [
     { title: 'ID', dataIndex: 'id', key: 'id', width: 110 },
     {
       title: t('alarms.level'),
@@ -52,17 +65,29 @@ const EventTable: React.FC<EventTableProps> = ({
           (item) => item.level_id === Number(level)
         );
         return (
-          <Tag color={levelMapEvent[level || '']}>
-            <div className="flex items-center">
-              <LevelIcon icon={target?.icon || ''} className="mr-1 w-4 h-4" />
-              {target?.level_display_name || '--'}
-            </div>
-          </Tag>
+          <EventLevelTag
+            color={levelMapEvent[level || '']}
+            label={target?.level_display_name || '--'}
+            icon={<LevelIcon icon={target?.icon || ''} className="h-3.5 w-3.5" />}
+          />
         );
       },
     },
     {
-      title: t('alarmCommon.time'),
+      title: timeColumnTitle(
+        t('alarms.receivedTime'),
+        t('alarms.receivedTimeTip')
+      ),
+      dataIndex: 'received_at',
+      key: 'received_at',
+      width: 180,
+      render: (text: string) => (text ? convertToLocalizedTime(text) : '--'),
+    },
+    {
+      title: timeColumnTitle(
+        t('alarms.occurrenceTime'),
+        t('alarms.occurrenceTimeTip')
+      ),
       dataIndex: 'start_time',
       key: 'start_time',
       width: 180,
@@ -73,6 +98,12 @@ const EventTable: React.FC<EventTableProps> = ({
       dataIndex: 'title',
       key: 'title',
       width: 230,
+      render: (text: string, record: EventTableItem) => (
+        <div>
+          <div>{text || '--'}</div>
+          <ShieldReplayNote raw={record.raw_data} />
+        </div>
+      ),
     },
     {
       title: t('alarms.object'),
@@ -80,13 +111,18 @@ const EventTable: React.FC<EventTableProps> = ({
       key: 'resource_type',
       width: 120,
     },
+    ...getMonitorIdentityColumns<EventTableItem>(t),
     {
       title: t('alarms.state'),
       dataIndex: 'status',
       key: 'status',
       width: 100,
       render: (_: any, { status }: EventTableItem) => (
-        <span>{STATE_MAP[status as keyof typeof STATE_MAP] || '--'}</span>
+        <AlarmStatusText
+          quiet
+          status={status}
+          label={STATE_MAP[status as keyof typeof STATE_MAP] || '--'}
+        />
       ),
     },
     {
@@ -106,6 +142,13 @@ const EventTable: React.FC<EventTableProps> = ({
       dataIndex: 'source_name',
       key: 'source_name',
       width: 120,
+    },
+    {
+      title: t('integration.pushSourceId'),
+      dataIndex: 'push_source_id',
+      key: 'push_source_id',
+      width: 140,
+      render: (text: string) => text || '--',
     },
     {
       title: t('alarmCommon.action'),
@@ -147,6 +190,7 @@ const EventTable: React.FC<EventTableProps> = ({
         onClose={() => setRawVisible(false)}
         maskClosable={false}
       >
+        <ShieldReplayNote raw={rawData} className="mb-3 text-sm text-[var(--color-text-3)]" />
         <pre
           style={{
             whiteSpace: 'pre-wrap',

@@ -102,6 +102,7 @@ export const PASSWORD_PLACEHOLDER = '******';
 export const MAX_CREDENTIAL_POOL_SIZE = 3;
 export const DEFAULT_TOPOLOGY_PROTOCOLS: TopologyProtocol[] = [
   'lldp',
+  'huawei_ndp',
   'cdp',
   'fdb',
   'arp',
@@ -109,6 +110,10 @@ export const DEFAULT_TOPOLOGY_PROTOCOLS: TopologyProtocol[] = [
 export const DEFAULT_TOPOLOGY_FALLBACK_STRATEGY: TopologyFallbackStrategy =
   'prefer_neighbors_then_fdb_then_arp';
 export const DEFAULT_TOPOLOGY_MIN_CONFIDENCE = 0;
+export const DEFAULT_DEVICE_INTERVAL_MINUTES = 30;
+export const DEFAULT_TOPOLOGY_TIMEOUT_SECONDS = 600;
+export const recommendedTopologyIntervalMinutes = (deviceMinutes: number) =>
+  deviceMinutes * 5;
 export interface TopologyFactRowKeyFields {
   source_protocol?: string;
   instance_id?: string;
@@ -140,6 +145,10 @@ export const TOPOLOGY_PROTOCOL_OPTIONS: Array<{
   labelKey: string;
 }> = [
   { value: 'lldp', labelKey: 'Collection.SNMPTask.topologyProtocolOptions.lldp' },
+  {
+    value: 'huawei_ndp',
+    labelKey: 'Collection.SNMPTask.topologyProtocolOptions.huaweiNdp',
+  },
   { value: 'cdp', labelKey: 'Collection.SNMPTask.topologyProtocolOptions.cdp' },
   { value: 'fdb', labelKey: 'Collection.SNMPTask.topologyProtocolOptions.fdb' },
   { value: 'arp', labelKey: 'Collection.SNMPTask.topologyProtocolOptions.arp' },
@@ -161,12 +170,34 @@ export const TOPOLOGY_FALLBACK_STRATEGY_OPTIONS: Array<{
 ];
 
 export const getSnmpTopologyFormValues = (
-  params?: TopologyTaskParams
+  params?: TopologyTaskParams,
+  deviceCycleMinutes = DEFAULT_DEVICE_INTERVAL_MINUTES
 ): Required<SnmpTopologyFormValues> => {
   const hasNetworkTopo = params?.has_network_topo ?? false;
+  const normalizedDeviceCycleMinutes =
+    Number.isInteger(deviceCycleMinutes) && deviceCycleMinutes > 0
+      ? deviceCycleMinutes
+      : DEFAULT_DEVICE_INTERVAL_MINUTES;
+  const hasPersistedInterval =
+    Number.isInteger(params?.topology_interval_minutes) &&
+    Number(params?.topology_interval_minutes) >= 1;
+  const hasPersistedMode =
+    params?.topology_interval_mode === 'recommended' ||
+    params?.topology_interval_mode === 'custom';
 
   return {
     hasNetworkTopo,
+    topologyIntervalMinutes: hasPersistedInterval
+      ? Number(params?.topology_interval_minutes)
+      : recommendedTopologyIntervalMinutes(normalizedDeviceCycleMinutes),
+    topologyIntervalMode:
+      hasPersistedInterval && hasPersistedMode
+        ? params.topology_interval_mode!
+        : 'recommended',
+    topologyTimeout: Number.isInteger(params?.topology_timeout) &&
+      Number(params?.topology_timeout) >= 1
+      ? Number(params?.topology_timeout)
+      : DEFAULT_TOPOLOGY_TIMEOUT_SECONDS,
     topologyProtocols: params?.topology_protocols
       ? [...params.topology_protocols]
       : [...DEFAULT_TOPOLOGY_PROTOCOLS],
@@ -179,13 +210,19 @@ export const getSnmpTopologyFormValues = (
 };
 
 export const getTaskTopologyDisplayConfig = (
-  params?: TopologyTaskParams
-): Required<SnmpTopologyFormValues> => getSnmpTopologyFormValues(params);
+  params?: TopologyTaskParams,
+  deviceCycleMinutes?: number
+): Required<SnmpTopologyFormValues> =>
+  getSnmpTopologyFormValues(params, deviceCycleMinutes);
 
 export const buildSnmpTopologyParams = (
   values: SnmpTopologyFormValues
 ): TopologyTaskParams => ({
   has_network_topo: values.hasNetworkTopo ?? false,
+  topology_interval_minutes: values.topologyIntervalMinutes,
+  topology_interval_mode: values.topologyIntervalMode ?? 'recommended',
+  topology_timeout:
+    values.topologyTimeout ?? DEFAULT_TOPOLOGY_TIMEOUT_SECONDS,
   topology_protocols: values.topologyProtocols
     ? [...values.topologyProtocols]
     : [...DEFAULT_TOPOLOGY_PROTOCOLS],
@@ -197,39 +234,66 @@ export const buildSnmpTopologyParams = (
 });
 
 export const K8S_FORM_INITIAL_VALUES = {
-  instId: undefined,
+  instUuid: undefined,
   cycle: CYCLE_OPTIONS.INTERVAL,
   intervalMinutes: 30,
   intervalValue: 30,
   timeout: 300,
   cleanupStrategy: 'immediately',
   cleanupDays: 3,
+  tolerations: null,
 };
 
+/** IP 表单 timeout 是所选子网整次正式扫描预算，单 IP 探测由插件固定为 5 秒。 */
+export const IP_DISCOVERY_MIN_TIMEOUT_SECONDS = 30;
+export const IP_DISCOVERY_FORM_INITIAL_VALUES = {
+  cycle: CYCLE_OPTIONS.INTERVAL,
+  intervalValue: 60,
+  scanMethod: 'icmp',
+  tcpPorts: '22,80,443,3389',
+  timeout: IP_DISCOVERY_MIN_TIMEOUT_SECONDS,
+  cleanupStrategy: 'no_cleanup',
+  cleanupDays: 3,
+};
+
+export const resolveIpDiscoveryFormTimeout = (
+  isCopy: boolean,
+  sourceTimeout?: number
+) =>
+  isCopy
+    ? IP_DISCOVERY_FORM_INITIAL_VALUES.timeout
+    : Number.isInteger(sourceTimeout) && Number(sourceTimeout) >= 1
+      ? Number(sourceTimeout)
+      : IP_DISCOVERY_FORM_INITIAL_VALUES.timeout;
+
 export const VM_FORM_INITIAL_VALUES = {
-  instId: undefined,
+  instUuid: undefined,
   cycle: CYCLE_OPTIONS.INTERVAL,
   intervalValue: 30,
   enterType: ENTER_TYPE.AUTOMATIC,
   port: '443',
-  timeout: 300,
+  timeout: 600,
   sslVerify: false,
   cleanupStrategy: 'after_expiration',
   cleanupDays: 3,
 };
 
 export const SNMP_FORM_INITIAL_VALUES = {
-  instId: undefined,
+  instUuid: undefined,
   cycle: CYCLE_OPTIONS.INTERVAL,
   intervalValue: 30,
   enterType: ENTER_TYPE.AUTOMATIC,
   version: 'v2',
   snmp_port: '161',
-  timeout: 20,
-  level: 'authNoPriv',
+  timeout: 30,
   integrity: 'sha',
   privacy: 'aes',
   hasNetworkTopo: true,
+  topologyIntervalMinutes: recommendedTopologyIntervalMinutes(
+    DEFAULT_DEVICE_INTERVAL_MINUTES
+  ),
+  topologyIntervalMode: 'recommended',
+  topologyTimeout: DEFAULT_TOPOLOGY_TIMEOUT_SECONDS,
   topologyProtocols: [...DEFAULT_TOPOLOGY_PROTOCOLS],
   topologyFallbackStrategy: DEFAULT_TOPOLOGY_FALLBACK_STRATEGY,
   minConfidence: DEFAULT_TOPOLOGY_MIN_CONFIDENCE,
@@ -237,8 +301,23 @@ export const SNMP_FORM_INITIAL_VALUES = {
   cleanupDays: 3,
 };
 
+export const SNMP_INTEGRITY_OPTIONS = [
+  { value: 'sha', label: 'SHA-1' },
+  { value: 'sha224', label: 'SHA-224' },
+  { value: 'sha256', label: 'SHA-256' },
+  { value: 'sha384', label: 'SHA-384' },
+  { value: 'sha512', label: 'SHA-512' },
+  { value: 'md5', label: 'MD5' },
+] as const;
+
+export const SNMP_PRIVACY_OPTIONS = [
+  { value: 'aes', label: 'AES-128' },
+  { value: 'aes256', label: 'AES-256' },
+  { value: 'des', label: 'DES' },
+] as const;
+
 export const SQL_FORM_INITIAL_VALUES = {
-  instId: undefined,
+  instUuid: undefined,
   cycle: CYCLE_OPTIONS.INTERVAL,
   intervalValue: 30,
   enterType: ENTER_TYPE.AUTOMATIC,
@@ -246,34 +325,75 @@ export const SQL_FORM_INITIAL_VALUES = {
   database: '',
   password: '',
   port: '3306',
-  timeout: 20,
+  timeout: 60,
   cleanupStrategy: 'no_cleanup',
   cleanupDays: 3,
 };
 
 export const CLOUD_FORM_INITIAL_VALUES = {
-  instId: undefined,
+  instUuid: undefined,
   cycle: CYCLE_OPTIONS.INTERVAL,
   intervalValue: 30,
   enterType: ENTER_TYPE.APPROVAL,
   accessKey: '',
   accessSecret: '',
   regionId: '',
-  timeout: 300,
+  timeout: 600,
   cleanupStrategy: 'after_expiration',
   cleanupDays: 3,
 };
 
+const resolveFormTimeout = (value: number | undefined, fallback: number) =>
+  Number.isInteger(value) && Number(value) >= 1 && Number(value) <= 86400
+    ? Number(value)
+    : fallback;
+
+export const getCloudFormInitialValues = (defaultTimeout?: number) => ({
+  ...CLOUD_FORM_INITIAL_VALUES,
+  timeout: resolveFormTimeout(defaultTimeout, CLOUD_FORM_INITIAL_VALUES.timeout),
+});
+
+/** FusionInsight / OceanStor / 华三 UIS 等平台 HTTPS API 采集表单默认值 */
+export const PLATFORM_API_FORM_INITIAL_VALUES = {
+  instUuid: undefined,
+  cycle: CYCLE_OPTIONS.INTERVAL,
+  intervalValue: 30,
+  enterType: ENTER_TYPE.AUTOMATIC,
+  timeout: 300,
+  cleanupStrategy: 'no_cleanup',
+  cleanupDays: 3,
+};
+
+/** 优先使用采集对象元数据 default_timeout（如深信服 SCP/HCI=3000）。 */
+export const getPlatformApiFormInitialValues = (defaultTimeout?: number) => ({
+  ...PLATFORM_API_FORM_INITIAL_VALUES,
+  timeout: resolveFormTimeout(
+    defaultTimeout,
+    PLATFORM_API_FORM_INITIAL_VALUES.timeout
+  ),
+});
+
 export const HOST_FORM_INITIAL_VALUES = {
-  instId: undefined,
+  instUuid: undefined,
   cycle: CYCLE_OPTIONS.INTERVAL,
   intervalValue: 30,
   enterType: ENTER_TYPE.AUTOMATIC,
   username: '',
   password: '',
   port: '22',
-  timeout: 20,
+  timeout: 120,
   cleanupStrategy: 'no_cleanup',
+  cleanupDays: 3,
+};
+
+export const PC_FORM_INITIAL_VALUES = {
+  instUuid: undefined,
+  cycle: CYCLE_OPTIONS.INTERVAL,
+  intervalValue: 30,
+  enterType: ENTER_TYPE.AUTOMATIC,
+  osType: 'windows',
+  timeout: 180,
+  cleanupStrategy: 'immediately',
   cleanupDays: 3,
 };
 
@@ -286,7 +406,7 @@ export const CONFIG_FILE_FORM_INITIAL_VALUES = {
 export const NETWORK_CONFIG_FILE_FORM_INITIAL_VALUES = {
   ...HOST_FORM_INITIAL_VALUES,
   intervalValue: 60,
-  timeout: 60,
+  timeout: 180,
   configName: '',
   commands: '',
   needEnable: false,
@@ -336,20 +456,35 @@ export const normalizeNetworkConfigBrand = (brand?: string) =>
 export const isSupportedNetworkConfigBrand = (brand?: string) =>
   NETWORK_CONFIG_BRAND_ALIASES.has(normalizeNetworkConfigBrand(brand));
 
-export const validateNetworkConfigCommands = (value: string) => {
+type Translate = (
+  id: string,
+  fallback?: string,
+  values?: Record<string, string>
+) => string;
+
+export const validateNetworkConfigCommands = (
+  value: string,
+  t: Translate = (_id, fallback) => fallback || _id
+) => {
   const commands = (value || '')
     .split(/\r?\n/)
     .map((item) => item.trim())
     .filter(Boolean);
   if (!commands.length) {
-    return '请输入采集命令';
+    return t('Collection.networkConfigFileTask.commandsRequired', '请输入采集命令');
   }
   const badCommand = commands.find((command) => {
     const lowered = command.toLowerCase().replace(/\s+/g, ' ');
     const firstWord = lowered.split(' ')[0];
     return DANGEROUS_EXACT_COMMANDS.has(lowered) || DANGEROUS_COMMAND_PREFIXES.has(firstWord);
   });
-  return badCommand ? `命令存在高危操作：${badCommand}` : '';
+  return badCommand
+    ? t(
+      'Collection.networkConfigFileTask.dangerousCommand',
+      '命令存在高危操作：{command}',
+      { command: badCommand }
+    )
+    : '';
 };
 
 export const validateCycleTime = (
@@ -429,7 +564,7 @@ export const createTaskValidationRules = (context: ValidationContext) => {
         `${t('common.selectMsg')}${t('Collection.cycle')}`
       ),
     ],
-    instId: [baseValidators.required(`${t('required')}`)],
+    instUuid: [baseValidators.required(`${t('required')}`)],
     timeout: [
       baseValidators.required(
         `${t('common.inputMsg')}${t('Collection.timeout')}`

@@ -13,9 +13,9 @@
     sec_name = "{{ sec_name }}"
     sec_level = "{{ sec_level }}"
     auth_protocol = "{{ auth_protocol }}"
-    auth_password = "{{ auth_password }}"
+    auth_password = "${AUTH_PASSWORD__{{ config_id }}}"
     priv_protocol = "{{ priv_protocol }}"
-    priv_password = "{{ priv_password }}"
+    priv_password = "${PRIV_PASSWORD__{{ config_id }}}"
     {% else %}
     {% endif %}
     [inputs.snmp.tags]
@@ -34,9 +34,13 @@
         is_tag = true
     # ---- Interfaces (generic IF-MIB, auto-walked column names) ----
     [[inputs.snmp.table]]
-        oid = "1.3.6.1.2.1.2.2"
         name = "interface"
         inherit_tags = ["source"]
+        index_as_tag = true
+    [[inputs.snmp.table.field]]
+        oid = "1.3.6.1.2.1.2.2.1.1"
+        name = "ifIndex"
+        is_tag = true
     [[inputs.snmp.table.field]]
         oid = "1.3.6.1.2.1.2.2.1.2"
         name = "ifDescr"
@@ -54,6 +58,7 @@
     [[inputs.snmp.table]]
         name = "device_cpu"
         inherit_tags = ["source"]
+        index_as_tag = true
     [[inputs.snmp.table.field]]
         oid = "1.3.6.1.4.1.11863.6.4.1.1.1.1.3"
         name = "usage"
@@ -62,6 +67,7 @@
     [[inputs.snmp.table]]
         name = "device_memory"
         inherit_tags = ["source"]
+        index_as_tag = true
     [[inputs.snmp.table.field]]
         oid = "1.3.6.1.4.1.11863.6.4.1.2.1.1.2"
         name = "usage"

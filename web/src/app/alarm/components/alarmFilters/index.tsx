@@ -1,14 +1,13 @@
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import Collapse from '@/components/collapse';
 import alertStyle from './index.module.scss';
-import { Checkbox, Space, Spin } from 'antd';
-import { ClearOutlined } from '@ant-design/icons';
+import { Checkbox, Select, Space, Spin, Tooltip } from 'antd';
 import { useTranslation } from '@/utils/i18n';
 import { FiltersConfig } from '@/app/alarm/types/alarms';
 import { useSourceApi } from '@/app/alarm/api/integration';
-import { SourceItem } from '@/app/alarm/types/integration';
+import { AlertSourceOption } from '@/app/alarm/types/integration';
 import { useCommon } from '@/app/alarm/context/common';
-
+import { normalizeRuleTags } from '@/app/alarm/utils/multivalueRules';
 interface Props {
   filters: FiltersConfig;
   filterSource?: boolean;
@@ -25,26 +24,68 @@ const AlarmFilters: React.FC<Props> = ({
   clearFilters,
 }) => {
   const { t } = useTranslation();
-  const { getAlertSources } = useSourceApi();
+  const { getAlertSourceOptions, getPushSourceIdOptions } = useSourceApi();
   const { levelList, levelMap } = useCommon();
-  const [sourceOptions, setSourcesOptions] = useState<SourceItem[]>([]);
-  const [loadingSources, setLoadingSources] = useState<boolean>(false);
+  const [sourceOptions, setSourceOptions] = useState<AlertSourceOption[]>([]);
+  const [loadingSources, setLoadingSources] = useState(false);
+  const [pushCatalog, setPushCatalog] = useState<string[]>([]);
+  const [loadingPushCatalog, setLoadingPushCatalog] = useState(false);
 
   useEffect(() => {
     if (!filterSource) return;
     const fetchSources = async () => {
       setLoadingSources(true);
       try {
-        const res = await getAlertSources();
-        if (res) setSourcesOptions(res);
-      } catch (err) {
-        console.error(err);
+        const res = await getAlertSourceOptions();
+        if (res) setSourceOptions(res);
+      } catch {
+        setSourceOptions([]);
       } finally {
         setLoadingSources(false);
       }
     };
-    fetchSources();
+    void fetchSources();
   }, [filterSource]);
+
+  useEffect(() => {
+    const fetchPushCatalog = async () => {
+      setLoadingPushCatalog(true);
+      try {
+        const rows = await getPushSourceIdOptions();
+        setPushCatalog(Array.isArray(rows) ? rows.filter((item): item is string => typeof item === 'string' && !!item.trim()) : []);
+      } catch {
+        setPushCatalog([]);
+      } finally {
+        setLoadingPushCatalog(false);
+      }
+    };
+    void fetchPushCatalog();
+  }, []);
+
+  const pushCatalogSet = new Set(pushCatalog);
+  const selectedPush = filters.push_source_ids.filter((item) => pushCatalogSet.has(item));
+  const manualPush = filters.push_source_ids.filter((item) => !pushCatalogSet.has(item));
+  const publishPush = (next: string[]) => onFilterChange(normalizeRuleTags(next).slice(0, 50), 'push_source_ids');
+  const hasApplied = (field: keyof FiltersConfig) => filters[field].length > 0;
+  const clearControl = (field: keyof FiltersConfig) => {
+    const visible = hasApplied(field);
+    return (
+      <button
+        type="button"
+        className={`${alertStyle.clearButton} ${visible ? '' : alertStyle.clearHidden}`}
+        aria-label={t('common.clear')}
+        aria-hidden={visible ? undefined : true}
+        tabIndex={visible ? 0 : -1}
+        onClick={(event) => {
+          event.stopPropagation();
+          if (!visible) return;
+          clearFilters(field);
+        }}
+      >
+        {t('common.clear')}
+      </button>
+    );
+  };
 
   const filterConfigs = [
     {
@@ -61,25 +102,15 @@ const AlarmFilters: React.FC<Props> = ({
 
   return (
     <div className={alertStyle.filters}>
-      <h3 className="font-[800] mb-[16px] text-[15px]">
+      <h3 className="mb-1 flex min-h-8 items-center text-[15px] font-semibold leading-none text-[var(--color-text-1)]">
         {t('alarms.filterItems')}
       </h3>
       <div className={alertStyle.container}>
         {filterConfigs.map(({ field, title, options }) => (
           <div key={field} className={alertStyle.item}>
             <Collapse
-              title={
-                <div className={alertStyle.header}>
-                  <span>{title}</span>
-                  <ClearOutlined
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      clearFilters(field);
-                    }}
-                    className={alertStyle.clearIcon}
-                  />
-                </div>
-              }
+              icon={clearControl(field)}
+              title={<span>{title}</span>}
             >
               <Checkbox.Group
                 className={alertStyle.group}
@@ -91,9 +122,9 @@ const AlarmFilters: React.FC<Props> = ({
                     <Checkbox key={value} value={value}>
                       {levelMap[value] && (
                         <span
-                          className={alertStyle.levelBar}
+                          className={alertStyle.levelMark}
                           style={{
-                            backgroundColor: `${levelMap[value]}`,
+                            backgroundColor: levelMap[value],
                           }}
                         ></span>
                       )}
@@ -105,34 +136,42 @@ const AlarmFilters: React.FC<Props> = ({
             </Collapse>
           </div>
         ))}
+        <div className={alertStyle.item}>
+          <Collapse
+            icon={clearControl('resource_names')}
+            title={<span>{t('alarms.alertObject')}</span>}
+          >
+            <Select<string[]>
+              className="w-full"
+              mode="tags"
+              open={false}
+              suffixIcon={null}
+              allowClear
+              maxCount={50}
+              maxLength={128}
+              aria-label={t('alarms.alertObject')}
+              placeholder={t('alarms.alertObjectPlaceholder')}
+              value={filters.resource_names}
+              onChange={(next) => onFilterChange(normalizeRuleTags(next).slice(0, 50), 'resource_names')}
+            />
+          </Collapse>
+        </div>
         {filterSource && (
           <div className={alertStyle.item}>
             <Collapse
-              title={
-                <div className={alertStyle.header}>
-                  <span>{t('alarms.source')}</span>
-                  <ClearOutlined
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      clearFilters('alarm_source');
-                    }}
-                    className={alertStyle.clearIcon}
-                  />
-                </div>
-              }
+              icon={clearControl('alarm_source')}
+              title={<span>{t('alarms.source')}</span>}
             >
               <Spin size="small" spinning={loadingSources}>
                 <Checkbox.Group
                   className={alertStyle.group}
                   value={filters.alarm_source}
-                  onChange={(vals) =>
-                    onFilterChange(vals as string[], 'alarm_source')
-                  }
+                  onChange={(vals) => onFilterChange(vals as string[], 'alarm_source')}
                 >
                   <Space direction="vertical">
-                    {sourceOptions.map((o: SourceItem) => (
-                      <Checkbox key={o.name} value={o.name}>
-                        {o.name}
+                    {sourceOptions.map((source) => (
+                      <Checkbox key={source.name} value={source.name}>
+                        {source.name}
                       </Checkbox>
                     ))}
                   </Space>
@@ -141,6 +180,52 @@ const AlarmFilters: React.FC<Props> = ({
             </Collapse>
           </div>
         )}
+        <div className={alertStyle.item}>
+          <Collapse
+            icon={clearControl('push_source_ids')}
+            title={<span>{t('alarmCommon.ruleFields.push_source_ids')}</span>}
+          >
+            <Spin size="small" spinning={loadingPushCatalog}>
+              <Checkbox.Group
+                className={alertStyle.group}
+                value={selectedPush}
+                onChange={(vals) => publishPush([...(vals as string[]), ...manualPush])}
+              >
+                <Space direction="vertical">
+                  {pushCatalog.map((sourceId) => (
+                    <Checkbox key={sourceId} value={sourceId}>
+                      {sourceId}
+                    </Checkbox>
+                  ))}
+                </Space>
+              </Checkbox.Group>
+            </Spin>
+          </Collapse>
+          <Tooltip title={t('alarmCommon.pushSourceCustomHint')} mouseEnterDelay={0}>
+            <div className="mt-2">
+              <Select<string[]>
+                className="w-full"
+                mode="tags"
+                open={false}
+                suffixIcon={null}
+                options={[]}
+                aria-label={t('alarmCommon.pushSourceInput')}
+                placeholder={t('alarmCommon.pushSourceCustomPlaceholder')}
+                value={manualPush}
+                maxCount={50 - selectedPush.length}
+                maxLength={256}
+                onChange={(next) => {
+                  const tags = normalizeRuleTags(next);
+                  publishPush([
+                    ...selectedPush,
+                    ...tags.filter((item) => pushCatalogSet.has(item)),
+                    ...tags.filter((item) => !pushCatalogSet.has(item)),
+                  ]);
+                }}
+              />
+            </div>
+          </Tooltip>
+        </div>
       </div>
     </div>
   );

@@ -11,40 +11,58 @@ import {
   useRef,
 } from 'react';
 import { useDataSourceApi } from '@/app/ops-analysis/api/dataSource';
+import { isTransportCanceled } from '@/utils/requestCancellation';
 import { useNamespaceApi } from '@/app/ops-analysis/api/namespace';
 import { useUserInfoContext } from '@/context/userInfo';
+import { retainRequestedDatasources } from '@/app/ops-analysis/utils/datasourceRecordId';
 import { addAuthToDataSources } from '@/app/ops-analysis/utils/permissionChecker';
+import { useSharedDataSourceQuery } from '@/app/ops-analysis/context/shareDataSource';
 import type {
   NamespaceItem,
 } from '@/app/ops-analysis/types/namespace';
 import type { DatasourceItem } from '@/app/ops-analysis/types/dataSource';
+import type { DataSourceLookupStatus } from '@/app/ops-analysis/utils/widgetRequestVersion';
 
 interface OpsAnalysisContextType {
   namespaceList: NamespaceItem[];
   namespacesLoading: boolean;
   dataSources: DatasourceItem[];
   dataSourcesLoading: boolean;
+  canvasDataSourceLookupStatus: DataSourceLookupStatus;
   fetchNamespaces: (ids?: Array<number | string>) => Promise<NamespaceItem[]>;
   loadCanvasNamespaces: (ids?: Array<number | string>) => Promise<NamespaceItem[]>;
   refreshNamespaces: () => Promise<void>;
   fetchDataSources: (ids?: Array<number | string>) => Promise<DatasourceItem[]>;
-  loadCanvasDataSources: (ids?: Array<number | string>) => Promise<DatasourceItem[]>;
+  loadCanvasDataSources: (ids?: Array<number | string>) => Promise<DatasourceItem[] | null>;
+  resetCanvasDataSourceLookup: () => void;
 }
 
 const OpsAnalysisContext = createContext<OpsAnalysisContextType | undefined>(
   undefined
 );
 
-export const OpsAnalysisProvider = ({ children }: { children: ReactNode }) => {
+interface OpsAnalysisProviderCoreProps {
+  children: ReactNode;
+  selectedGroupId?: number | string;
+}
+
+const OpsAnalysisProviderCore = ({
+  children,
+  selectedGroupId,
+}: OpsAnalysisProviderCoreProps) => {
+  const sharedAccess = useSharedDataSourceQuery();
   const [rawNamespaces, setRawNamespaces] = useState<NamespaceItem[]>([]);
   const [namespacesLoading, setNamespacesLoading] = useState(false);
   const [rawDataSources, setRawDataSources] = useState<DatasourceItem[]>([]);
   const [dataSourcesLoading, setDataSourcesLoading] = useState(false);
+  const [canvasDataSourceLookupStatus, setCanvasDataSourceLookupStatus] =
+    useState<DataSourceLookupStatus>('idle');
 
   const namespaceRequestCountRef = useRef(0);
   const dataSourceRequestCountRef = useRef(0);
   const canvasNamespaceRequestIdRef = useRef(0);
   const canvasDataSourceRequestIdRef = useRef(0);
+  const canvasLookupAbortRef = useRef<AbortController | null>(null);
   const canvasNamespaceKeyRef = useRef('');
   const namespacesRequestingRef = useRef(false);
   const dataSourcesRequestingRef = useRef(false);
@@ -53,8 +71,6 @@ export const OpsAnalysisProvider = ({ children }: { children: ReactNode }) => {
 
   const { getDataSourceDetails } = useDataSourceApi();
   const { getNamespaceList } = useNamespaceApi();
-  const { selectedGroup } = useUserInfoContext();
-
   const normalizeDataSources = useCallback((response: any): DatasourceItem[] => {
     if (Array.isArray(response)) {
       return response;
@@ -82,9 +98,14 @@ export const OpsAnalysisProvider = ({ children }: { children: ReactNode }) => {
   }, []);
 
   const applyDataSourceAuth = useCallback(
-    (list: DatasourceItem[]) =>
-      addAuthToDataSources(list || [], selectedGroup?.id),
-    [selectedGroup?.id],
+    (list: DatasourceItem[]) => {
+      const items = list || [];
+      if (items.some((item) => typeof item.hasAuth === 'boolean')) {
+        return items;
+      }
+      return addAuthToDataSources(items, selectedGroupId);
+    },
+    [selectedGroupId],
   );
 
   const mergeDataSources = useCallback((incoming: DatasourceItem[]) => {
@@ -140,6 +161,24 @@ export const OpsAnalysisProvider = ({ children }: { children: ReactNode }) => {
       return currentNamespaces.filter((item) => normalizedIds.includes(item.id));
     }
 
+    // 分享态禁止打普通 namespace 接口；缺失项从已加载数据源元数据拼装
+    if (sharedAccess) {
+      const namespaceMap = new Map<number, NamespaceItem>();
+      currentNamespaces.forEach((item) => namespaceMap.set(item.id, item));
+      rawDataSourcesRef.current.forEach((dataSource) => {
+        (dataSource.namespace_options || []).forEach((namespace) => {
+          if (normalizedIds.includes(namespace.id)) {
+            namespaceMap.set(namespace.id, namespace as NamespaceItem);
+          }
+        });
+      });
+      const sharedNamespaces = normalizedIds
+        .map((id) => namespaceMap.get(id))
+        .filter((item): item is NamespaceItem => Boolean(item));
+      mergeNamespaces(sharedNamespaces);
+      return sharedNamespaces;
+    }
+
     try {
       namespaceRequestCountRef.current += 1;
       namespacesRequestingRef.current = true;
@@ -161,7 +200,7 @@ export const OpsAnalysisProvider = ({ children }: { children: ReactNode }) => {
     } finally {
       finishNamespaceRequest();
     }
-  }, [finishNamespaceRequest, getNamespaceList, mergeNamespaces, normalizeIds]);
+  }, [finishNamespaceRequest, getNamespaceList, mergeNamespaces, normalizeIds, sharedAccess]);
 
   const loadCanvasNamespaces = useCallback(async (ids: Array<number | string> = []) => {
     const requestedIds = Array.isArray(ids) ? ids : [];
@@ -170,9 +209,27 @@ export const OpsAnalysisProvider = ({ children }: { children: ReactNode }) => {
     const requestId = canvasNamespaceRequestIdRef.current + 1;
 
     if (normalizedIds.length === 0) {
+      canvasNamespaceRequestIdRef.current = requestId;
       canvasNamespaceKeyRef.current = '';
       setRawNamespaces([]);
       return [];
+    }
+
+    if (sharedAccess) {
+      const namespaceMap = new Map<number, NamespaceItem>();
+      rawDataSourcesRef.current.forEach((dataSource) => {
+        (dataSource.namespace_options || []).forEach((namespace) => {
+          if (normalizedIds.includes(namespace.id)) {
+            namespaceMap.set(namespace.id, namespace as NamespaceItem);
+          }
+        });
+      });
+      const sharedNamespaces = normalizedIds
+        .map((id) => namespaceMap.get(id))
+        .filter((item): item is NamespaceItem => Boolean(item));
+      canvasNamespaceKeyRef.current = normalizedKey;
+      setRawNamespaces(sharedNamespaces);
+      return sharedNamespaces;
     }
 
     const currentNamespaces = rawNamespacesRef.current;
@@ -205,10 +262,11 @@ export const OpsAnalysisProvider = ({ children }: { children: ReactNode }) => {
     } finally {
       finishNamespaceRequest();
     }
-  }, [buildStableIdsKey, finishNamespaceRequest, getNamespaceList, normalizeIds]);
+  }, [buildStableIdsKey, finishNamespaceRequest, getNamespaceList, normalizeIds, sharedAccess]);
 
   const refreshNamespaces = useCallback(async () => {
-    if (namespacesRequestingRef.current) {
+    // 分享态不允许枚举目标租户 namespace
+    if (sharedAccess || namespacesRequestingRef.current) {
       return;
     }
 
@@ -224,7 +282,7 @@ export const OpsAnalysisProvider = ({ children }: { children: ReactNode }) => {
     } finally {
       finishNamespaceRequest();
     }
-  }, [finishNamespaceRequest, getNamespaceList]);
+  }, [finishNamespaceRequest, getNamespaceList, sharedAccess]);
 
   const fetchDataSources = useCallback(async (ids: Array<number | string> = []) => {
     const requestedIds = Array.isArray(ids) ? ids : [];
@@ -267,18 +325,41 @@ export const OpsAnalysisProvider = ({ children }: { children: ReactNode }) => {
     }
   }, [applyDataSourceAuth, finishDataSourceRequest, getDataSourceDetails, mergeDataSources, normalizeDataSources, normalizeIds]);
 
+  const resetCanvasDataSourceLookup = useCallback(() => {
+    canvasDataSourceRequestIdRef.current += 1;
+    rawDataSourcesRef.current = [];
+    setRawDataSources([]);
+    setCanvasDataSourceLookupStatus('loading');
+  }, []);
+
+  useEffect(() => () => {
+    canvasLookupAbortRef.current?.abort();
+  }, []);
+
   const loadCanvasDataSources = useCallback(async (ids: Array<number | string> = []) => {
     const requestedIds = Array.isArray(ids) ? ids : [];
     const normalizedIds = normalizeIds(requestedIds);
     const requestId = canvasDataSourceRequestIdRef.current + 1;
     canvasDataSourceRequestIdRef.current = requestId;
+    canvasLookupAbortRef.current?.abort();
+    const controller = new AbortController();
+    canvasLookupAbortRef.current = controller;
+    const settleCurrent = async (items: DatasourceItem[]): Promise<DatasourceItem[] | null> => {
+      await Promise.resolve();
+      return canvasDataSourceRequestIdRef.current === requestId ? items : null;
+    };
 
     if (normalizedIds.length === 0) {
+      rawDataSourcesRef.current = [];
       setRawDataSources([]);
-      return [];
+      setCanvasDataSourceLookupStatus('success');
+      return settleCurrent([]);
     }
 
-    const currentDataSources = rawDataSourcesRef.current;
+    const currentDataSources = retainRequestedDatasources(
+      rawDataSourcesRef.current,
+      normalizedIds,
+    );
     const currentMap = new Map<number, DatasourceItem>();
     currentDataSources.forEach((item) => currentMap.set(item.id, item));
     const missingIds = normalizedIds.filter((id) => !currentMap.has(id));
@@ -287,29 +368,46 @@ export const OpsAnalysisProvider = ({ children }: { children: ReactNode }) => {
       const scopedDataSources = normalizedIds
         .map((id) => currentMap.get(id))
         .filter((item): item is DatasourceItem => Boolean(item));
+      rawDataSourcesRef.current = scopedDataSources;
       setRawDataSources(scopedDataSources);
-      return applyDataSourceAuth(scopedDataSources);
+      setCanvasDataSourceLookupStatus('success');
+      return settleCurrent(applyDataSourceAuth(scopedDataSources));
     }
 
     try {
+      setCanvasDataSourceLookupStatus('loading');
       dataSourceRequestCountRef.current += 1;
       dataSourcesRequestingRef.current = true;
       setDataSourcesLoading(true);
-      const response = await getDataSourceDetails(missingIds);
-      const responseDataSources = normalizeDataSources(response);
+      const response = await getDataSourceDetails(missingIds, controller.signal);
+      if (canvasDataSourceRequestIdRef.current !== requestId || controller.signal.aborted) {
+        return null;
+      }
+      const responseDataSources = retainRequestedDatasources(
+        normalizeDataSources(response),
+        normalizedIds,
+      );
       const nextMap = new Map<number, DatasourceItem>(currentMap);
       responseDataSources.forEach((item) => nextMap.set(item.id, item));
       const scopedDataSources = normalizedIds
         .map((id) => nextMap.get(id))
         .filter((item): item is DatasourceItem => Boolean(item));
-      if (canvasDataSourceRequestIdRef.current === requestId) {
-        setRawDataSources(scopedDataSources);
-      }
+      rawDataSourcesRef.current = scopedDataSources;
+      setRawDataSources(scopedDataSources);
+      setCanvasDataSourceLookupStatus('success');
       return applyDataSourceAuth(scopedDataSources);
     } catch (err) {
+      if (
+        controller.signal.aborted
+        || isTransportCanceled(err)
+        || canvasDataSourceRequestIdRef.current !== requestId
+      ) {
+        return null;
+      }
       console.error('加载画布数据源详情失败:', err);
       if (canvasDataSourceRequestIdRef.current === requestId) {
         setRawDataSources([]);
+        setCanvasDataSourceLookupStatus('error');
       }
       return [];
     } finally {
@@ -332,11 +430,13 @@ export const OpsAnalysisProvider = ({ children }: { children: ReactNode }) => {
     namespacesLoading,
     dataSources,
     dataSourcesLoading,
+    canvasDataSourceLookupStatus,
     fetchNamespaces,
     loadCanvasNamespaces,
     refreshNamespaces,
     fetchDataSources,
     loadCanvasDataSources,
+    resetCanvasDataSourceLookup,
   };
 
   return (
@@ -345,6 +445,28 @@ export const OpsAnalysisProvider = ({ children }: { children: ReactNode }) => {
     </OpsAnalysisContext.Provider>
   );
 };
+
+export const OpsAnalysisProvider = ({ children }: { children: ReactNode }) => {
+  const { selectedGroup } = useUserInfoContext();
+
+  return (
+    <OpsAnalysisProviderCore selectedGroupId={selectedGroup?.id}>
+      {children}
+    </OpsAnalysisProviderCore>
+  );
+};
+
+export const DashboardRenderOpsAnalysisProvider = ({
+  children,
+  selectedGroupId,
+}: {
+  children: ReactNode;
+  selectedGroupId?: number | string;
+}) => (
+  <OpsAnalysisProviderCore selectedGroupId={selectedGroupId}>
+    {children}
+  </OpsAnalysisProviderCore>
+);
 
 export const useOpsAnalysis = (): OpsAnalysisContextType => {
   const context = useContext(OpsAnalysisContext);
@@ -355,3 +477,6 @@ export const useOpsAnalysis = (): OpsAnalysisContextType => {
   }
   return context;
 };
+
+export const useOpsAnalysisOptional = (): OpsAnalysisContextType | undefined =>
+  useContext(OpsAnalysisContext);

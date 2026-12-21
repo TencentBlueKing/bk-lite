@@ -1,18 +1,17 @@
 from copy import copy
 
-from django.db.models import Prefetch, Q
+from django.db.models import OuterRef, Prefetch, Q, Subquery
 from django.http import JsonResponse
 from rest_framework.decorators import action
 from rest_framework.response import Response
 
-from apps.core.logger import logger
 from apps.core.decorators.api_permission import HasPermission
+from apps.core.logger import logger
 from apps.core.utils.viewset_utils import MaintainerViewSet
+from apps.system_mgmt.models import Group, IntegrationInstance, IntegrationInstanceStatusChoices, UserSyncRun, UserSyncSource
 from apps.system_mgmt.providers import RuntimeApplicationService
-from apps.system_mgmt.models import IntegrationInstance, IntegrationInstanceStatusChoices, UserSyncRun, UserSyncSource
 from apps.system_mgmt.serializers.user_sync_source_serializer import UserSyncRunSerializer, UserSyncSourceSerializer
 from apps.system_mgmt.services.user_sync_service import (
-    ALL_DEPARTMENT_SELECTION_ID,
     delete_user_sync_source,
     flatten_department_ids,
     get_user_sync_root_department_input_mode,
@@ -23,12 +22,13 @@ from apps.system_mgmt.utils.operation_log_utils import log_operation
 
 
 class UserSyncSourceViewSet(MaintainerViewSet):
+    latest_run_id = UserSyncRun.objects.filter(source_id=OuterRef("source_id")).order_by("-started_at", "-id").values("id")[:1]
     queryset = (
         UserSyncSource.objects.select_related("integration_instance")
         .prefetch_related(
             Prefetch(
                 "runs",
-                queryset=UserSyncRun.objects.order_by("-started_at", "-id")[:1],
+                queryset=UserSyncRun.objects.filter(id=Subquery(latest_run_id)),
                 to_attr="_prefetched_latest_run",
             )
         )
@@ -45,24 +45,75 @@ class UserSyncSourceViewSet(MaintainerViewSet):
     def create(self, request, *args, **kwargs):
         response = super().create(request, *args, **kwargs)
         if response.status_code == 201:
-            log_operation(request, "create", "system-manager", f"新增用户同步源: {response.data.get('name', '')}")
+            log_operation(
+                request,
+                "create",
+                "system-manager",
+                f"新增用户同步源: {response.data.get('name', '')}",
+                target_type="user_sync_source",
+                target_id=response.data.get("id"),
+                target_name=response.data.get("name", ""),
+                outcome="success",
+            )
         return response
 
     @HasPermission("user_sync-Edit")
     def update(self, request, *args, **kwargs):
         response = super().update(request, *args, **kwargs)
         if response.status_code == 200:
-            log_operation(request, "update", "system-manager", f"编辑用户同步源: {response.data.get('name', '')}")
+            log_operation(
+                request,
+                "update",
+                "system-manager",
+                f"编辑用户同步源: {response.data.get('name', '')}",
+                target_type="user_sync_source",
+                target_id=response.data.get("id"),
+                target_name=response.data.get("name", ""),
+                outcome="success",
+            )
         return response
 
     @HasPermission("user_sync-Delete")
     def destroy(self, request, *args, **kwargs):
         obj = self.get_object()
-        obj.delete_sync_periodic_task()
         source_name = obj.name
         result = delete_user_sync_source(obj)
-        log_operation(request, "delete", "system-manager", f"删除用户同步源: {source_name}")
+        if not result.get("result"):
+            if result.get("message") == "User sync is already running":
+                log_operation(
+                    request,
+                    "delete",
+                    "system-manager",
+                    f"删除用户同步源: {source_name}",
+                    target_type="user_sync_source",
+                    target_id=obj.id,
+                    target_name=source_name,
+                    outcome="failure",
+                    failure_reason=result.get("message") or "",
+                )
+            return JsonResponse(result, status=400)
+        log_operation(
+            request,
+            "delete",
+            "system-manager",
+            f"删除用户同步源: {source_name}",
+            target_type="user_sync_source",
+            target_id=obj.id,
+            target_name=source_name,
+            outcome="success",
+        )
         return JsonResponse(result)
+
+    @action(methods=["GET"], detail=False, url_path="root_group_name_available")
+    @HasPermission("user_sync-Add")
+    def root_group_name_available(self, request, *args, **kwargs):
+        root_group_name = str(request.query_params.get("root_group_name") or "").strip()
+        if not root_group_name:
+            return Response({"available": True})
+
+        source_reserved = UserSyncSource.objects.filter(root_group_name=root_group_name, enabled=True).exists()
+        group_reserved = Group.objects.filter(parent_id=0, name=root_group_name).exists()
+        return Response({"available": not source_reserved and not group_reserved})
 
     @action(methods=["GET"], detail=False, url_path="department_options")
     @HasPermission("user_sync-View")
@@ -95,15 +146,16 @@ class UserSyncSourceViewSet(MaintainerViewSet):
             )
 
         runtime_service = RuntimeApplicationService()
+        business_config = {"root_department_id": current_root_department_id}
+        if department_id_type:
+            business_config["department_id_type"] = department_id_type
+
         result = runtime_service.execute(
             provider_key=integration_instance.provider_key,
             capability_key="user_sync",
             operation="list_departments",
             config=integration_instance.get_runtime_config(),
-            business_config={
-                "root_department_id": current_root_department_id,
-                "department_id_type": department_id_type,
-            },
+            business_config=business_config,
         )
         if not result.success:
             return JsonResponse(
@@ -116,27 +168,20 @@ class UserSyncSourceViewSet(MaintainerViewSet):
             )
 
         payload = result.payload
-        all_department_id = str(payload.get("all_department_id") or "")
         available_department_ids = flatten_department_ids(payload.get("items") or [])
-        if current_root_department_id == ALL_DEPARTMENT_SELECTION_ID:
-            selected_id = ALL_DEPARTMENT_SELECTION_ID
-            selection_missing = False
-        elif current_root_department_id == all_department_id and all_department_id:
-            selected_id = ALL_DEPARTMENT_SELECTION_ID
-            selection_missing = False
-        elif current_root_department_id in available_department_ids:
-            selected_id = current_root_department_id
-            selection_missing = False
-        else:
-            selected_id = str(payload.get("selected_id") or "")
-            selection_missing = bool(payload.get("selection_missing"))
-        return Response(
+        selected_id = current_root_department_id if current_root_department_id in available_department_ids else ""
+        selection_missing = bool(current_root_department_id and not selected_id)
+        response = Response(
             {
                 "items": payload.get("items") or [],
                 "selected_id": selected_id,
                 "selection_missing": selection_missing,
             }
         )
+        server_timing = payload.get("server_timing")
+        if isinstance(server_timing, str) and server_timing:
+            response["Server-Timing"] = server_timing
+        return response
 
     @action(methods=["GET"], detail=False, url_path="records")
     @HasPermission("user_sync-View")
@@ -162,9 +207,30 @@ class UserSyncSourceViewSet(MaintainerViewSet):
     def sync_now(self, request, *args, **kwargs):
         source = self.get_object()
         if not source.enabled:
-            return JsonResponse({"result": False, "message": "User sync source is disabled"}, status=400)
+            message = "User sync source is disabled"
+            log_operation(
+                request,
+                "execute",
+                "system-manager",
+                f"执行用户同步: {source.name}",
+                target_type="user_sync_source",
+                target_id=source.id,
+                target_name=source.name,
+                outcome="failure",
+                failure_reason=message,
+            )
+            return JsonResponse({"result": False, "message": message}, status=400)
         sync_source_now(source.id)
-        log_operation(request, "execute", "system-manager", f"执行用户同步: {source.name}")
+        log_operation(
+            request,
+            "execute",
+            "system-manager",
+            f"执行用户同步: {source.name}",
+            target_type="user_sync_source",
+            target_id=source.id,
+            target_name=source.name,
+            outcome="accepted",
+        )
         return JsonResponse({"result": True, "message": "User sync task has been initiated"})
 
     @action(methods=["GET"], detail=True)
@@ -173,6 +239,30 @@ class UserSyncSourceViewSet(MaintainerViewSet):
         source = self.get_object()
         serializer = UserSyncRunSerializer(source.runs.all()[:20], many=True)
         return Response(serializer.data)
+
+    @action(methods=["GET"], detail=False, url_path=r"runs/(?P<run_id>\d+)")
+    @HasPermission("user_sync-View")
+    def run_detail(self, request, run_id=None, *args, **kwargs):
+        """按 run_id 取单条同步运行详情(供 UserSyncRunProgressDrawer 使用)。
+
+        - 不存在返回 404
+        - 源不可见返回 403
+        - 正常返回 UserSyncRunSerializer 完整数据(含 payload 全部阶段/错误/计数器)
+        """
+        run = UserSyncRun.objects.select_related("source").filter(id=run_id).first()
+        if not run:
+            return JsonResponse({"result": False, "message": "Run not found"}, status=404)
+
+        source = run.source
+        if source is None:
+            return JsonResponse({"result": False, "message": "Source not found"}, status=404)
+
+        # 沿用 records 端点的源可见性判定
+        visible_sources = self.get_queryset_by_permission(request, UserSyncSource.objects.filter(id=source.id))
+        if not visible_sources.exists():
+            return JsonResponse({"result": False, "message": "Permission denied"}, status=403)
+
+        return Response(UserSyncRunSerializer(run).data)
 
     @action(methods=["POST"], detail=False)
     @HasPermission("user_sync-View")
@@ -190,10 +280,10 @@ class UserSyncSourceViewSet(MaintainerViewSet):
             if not source:
                 logger.warning(f"User sync preview source not found: source_id={source_id}, payload={request.data}")
                 return JsonResponse({"result": False, "message": "User sync source not found"}, status=404)
-            serializer = UserSyncSourceSerializer(instance=source, data=request.data, partial=True)
+            serializer = UserSyncSourceSerializer(instance=source, data=request.data, partial=True, context={"request": request})
         else:
             source = None
-            serializer = UserSyncSourceSerializer(data=request.data)
+            serializer = UserSyncSourceSerializer(data=request.data, context={"request": request})
 
         if not serializer.is_valid():
             logger.warning(f"User sync preview payload invalid: payload={request.data}, errors={serializer.errors}")
@@ -214,8 +304,5 @@ class UserSyncSourceViewSet(MaintainerViewSet):
             )
 
         result = preview_user_sync(preview_source)
-        logger.info(
-            f"User sync preview result: source_id={source_id or 'new'}, "
-            f"payload={request.data}, result={result}"
-        )
+        logger.info(f"User sync preview result: source_id={source_id or 'new'}, " f"payload={request.data}, result={result}")
         return JsonResponse(result)

@@ -4,10 +4,27 @@ from django_filters.rest_framework import FilterSet
 from rest_framework.decorators import action
 
 from apps.core.decorators.api_permission import HasPermission
+from apps.core.utils.loader import LanguageLoader
 from apps.core.utils.viewset_utils import MaintainerViewSet
 from apps.system_mgmt.models import CustomMenuGroup
 from apps.system_mgmt.serializers.custom_menu_group_serializer import CustomMenuGroupListSerializer, CustomMenuGroupSerializer
 from apps.system_mgmt.utils.operation_log_utils import log_operation
+
+
+def menu_tree_has_landable_page(menus):
+    """A landable page has a URL and is not a directory or a hidden item."""
+    if not isinstance(menus, list):
+        return False
+    for node in menus:
+        if not isinstance(node, dict):
+            continue
+        url = node.get("url")
+        url = url.strip() if isinstance(url, str) else ""
+        if url and not node.get("isNotMenuItem") and not node.get("isDirectory"):
+            return True
+        if menu_tree_has_landable_page(node.get("children")):
+            return True
+    return False
 
 
 class CustomMenuGroupFilter(FilterSet):
@@ -40,6 +57,20 @@ class CustomMenuGroupViewSet(MaintainerViewSet):
     serializer_class = CustomMenuGroupSerializer
     filterset_class = CustomMenuGroupFilter
 
+    def _loader(self, request):
+        return getattr(self, "loader", None) or LanguageLoader(
+            app="system_mgmt", default_lang=getattr(getattr(request, "user", None), "locale", "en") or "en"
+        )
+
+    def _reject_empty_menus(self, request, menus):
+        """A custom menu with no landable page cannot be stored or turned on."""
+        if isinstance(menus, list) and not menu_tree_has_landable_page(menus):
+            return JsonResponse(
+                {"result": False, "message": self._loader(request).get("error.empty_custom_menu_not_allowed")},
+                status=400,
+            )
+        return None
+
     def get_serializer_class(self):
         """根据不同操作返回不同的序列化器"""
         if self.action == "list":
@@ -54,7 +85,16 @@ class CustomMenuGroupViewSet(MaintainerViewSet):
         # 记录操作日志
         if response.status_code == 201:
             menu_name = response.data.get("display_name", "")
-            log_operation(request, "create", "system-manager", f"新增菜单: {menu_name}")
+            log_operation(
+                request,
+                "create",
+                "system-manager",
+                f"新增菜单: {menu_name}",
+                target_type="custom_menu_group",
+                target_id=response.data.get("id"),
+                target_name=menu_name,
+                outcome="success",
+            )
 
         return response
 
@@ -67,12 +107,26 @@ class CustomMenuGroupViewSet(MaintainerViewSet):
         if instance.is_build_in:
             return JsonResponse({"result": False, "message": self.loader.get("error.cannot_modify_builtin_menu_group")}, status=403)
 
+        if "menus" in request.data:
+            rejected = self._reject_empty_menus(request, request.data.get("menus"))
+            if rejected is not None:
+                return rejected
+
         response = super().update(request, *args, **kwargs)
 
         # 记录操作日志
         if response.status_code == 200:
             menu_name = response.data.get("display_name", "")
-            log_operation(request, "update", "system-manager", f"编辑菜单: {menu_name}")
+            log_operation(
+                request,
+                "update",
+                "system-manager",
+                f"编辑菜单: {menu_name}",
+                target_type="custom_menu_group",
+                target_id=instance.id,
+                target_name=menu_name,
+                outcome="success",
+            )
 
         return response
 
@@ -84,6 +138,11 @@ class CustomMenuGroupViewSet(MaintainerViewSet):
         # 检查是否为内置菜单组
         if instance.is_build_in:
             return JsonResponse({"result": False, "message": self.loader.get("error.cannot_modify_builtin_menu_group")}, status=403)
+
+        if "menus" in request.data:
+            rejected = self._reject_empty_menus(request, request.data.get("menus"))
+            if rejected is not None:
+                return rejected
 
         return super().partial_update(request, *args, **kwargs)
 
@@ -101,7 +160,16 @@ class CustomMenuGroupViewSet(MaintainerViewSet):
 
         # 记录操作日志
         if response.status_code == 204:
-            log_operation(request, "delete", "system-manager", f"删除菜单: {menu_name}")
+            log_operation(
+                request,
+                "delete",
+                "system-manager",
+                f"删除菜单: {menu_name}",
+                target_type="custom_menu_group",
+                target_id=instance.id,
+                target_name=menu_name,
+                outcome="success",
+            )
 
         return response
 
@@ -127,10 +195,14 @@ class CustomMenuGroupViewSet(MaintainerViewSet):
         is_enabled = request.data.get("is_enabled")
 
         if is_enabled is None:
-            return JsonResponse({"result": False, "message": "缺少 is_enabled 参数"}, status=400)
+            return JsonResponse({"result": False, "message": self._loader(request).get("error.is_enabled_required")}, status=400)
 
         # 如果要启用
         if is_enabled:
+            if not instance.is_build_in:
+                rejected = self._reject_empty_menus(request, instance.menus if isinstance(instance.menus, list) else [])
+                if rejected is not None:
+                    return rejected
             # 禁用同一 app 下其他已启用的菜单组
             CustomMenuGroup.objects.filter(app=instance.app, is_enabled=True).exclude(id=instance.id).update(is_enabled=False)
 
@@ -139,11 +211,28 @@ class CustomMenuGroupViewSet(MaintainerViewSet):
             message = self.loader.get("success.menu_group_enabled")
 
             # 记录操作日志
-            log_operation(request, "execute", "system-manager", f"启用菜单: {instance.display_name}")
+            log_operation(
+                request,
+                "execute",
+                "system-manager",
+                f"启用菜单: {instance.display_name}",
+                target_type="custom_menu_group",
+                target_id=instance.id,
+                target_name=instance.display_name,
+                outcome="success",
+            )
         else:
-            # 禁用当前菜单组
+            # 禁用当前菜单组。同一个应用始终保留一套在用的菜单，没有其它启用组时回到内置组。
             instance.is_enabled = False
             instance.save()
+            if not CustomMenuGroup.objects.filter(app=instance.app, is_enabled=True).exists():
+                builtin = CustomMenuGroup.objects.filter(app=instance.app, is_build_in=True).order_by("id").first()
+                if builtin is not None and builtin.id != instance.id:
+                    builtin.is_enabled = True
+                    builtin.save()
+                elif builtin is not None:
+                    instance.is_enabled = True
+                    instance.save()
             message = self.loader.get("success.menu_group_disabled")
 
         return JsonResponse({"result": True, "data": CustomMenuGroupSerializer(instance).data, "message": message})
@@ -160,7 +249,14 @@ class CustomMenuGroupViewSet(MaintainerViewSet):
 
         # 获取新的 display_name
         new_display_name = request.data.get("display_name")
-        menus = request.data.get("menus", [])
+        if "menus" in request.data and isinstance(request.data.get("menus"), list):
+            menus = request.data.get("menus")
+        else:
+            menus = list(instance.menus) if isinstance(instance.menus, list) else []
+
+        rejected = self._reject_empty_menus(request, menus)
+        if rejected is not None:
+            return rejected
 
         if not new_display_name:
             # 生成带 _copy 后缀的名称
@@ -175,10 +271,9 @@ class CustomMenuGroupViewSet(MaintainerViewSet):
         else:
             # 检查传入的名称是否已存在
             if CustomMenuGroup.objects.filter(app=instance.app, display_name=new_display_name).exists():
-                return JsonResponse({"result": False, "message": f"应用 {instance.app} 下已存在名称为 {new_display_name} 的菜单组"}, status=400)
+                message = self._loader(request).get("error.custom_menu_group_name_exists").format(app=instance.app, display_name=new_display_name)
+                return JsonResponse({"result": False, "message": message}, status=400)
 
-        if not menus:
-            menus = instance.menus.copy()
         # 复制菜单组
         new_instance = CustomMenuGroup.objects.create(
             display_name=new_display_name,
@@ -192,9 +287,24 @@ class CustomMenuGroupViewSet(MaintainerViewSet):
         )
 
         # 记录操作日志
-        log_operation(request, "create", "system-manager", f"复制菜单: {instance.display_name} -> {new_display_name}")
+        log_operation(
+            request,
+            "create",
+            "system-manager",
+            f"复制菜单: {instance.display_name} -> {new_display_name}",
+            target_type="custom_menu_group",
+            target_id=new_instance.id,
+            target_name=new_display_name,
+            outcome="success",
+        )
 
-        return JsonResponse({"result": True, "data": CustomMenuGroupSerializer(new_instance).data, "message": "菜单组复制成功"})
+        return JsonResponse(
+            {
+                "result": True,
+                "data": CustomMenuGroupSerializer(new_instance, context={"request": request}).data,
+                "message": self._loader(request).get("success.menu_group_copied"),
+            }
+        )
 
     @action(detail=False, methods=["get"])
     def get_menus(self, request):
@@ -209,15 +319,22 @@ class CustomMenuGroupViewSet(MaintainerViewSet):
         app = request.GET.get("app")
 
         if not app:
-            return JsonResponse({"result": False, "message": "缺少 app 参数"}, status=400)
+            return JsonResponse({"result": False, "message": self._loader(request).get("error.app_required")}, status=400)
 
         # 获取该应用下第一个启用的菜单组
         menu_group = CustomMenuGroup.objects.filter(app=app, is_enabled=True).first()
 
         if not menu_group:
-            return JsonResponse({"result": False, "message": f"未找到应用 {app} 的启用菜单组"}, status=404)
+            message = self._loader(request).get("error.enabled_menu_group_not_found").format(app=app)
+            return JsonResponse({"result": False, "message": message}, status=404)
 
         # 直接返回 menus 字段和是否内置标识，不做任何转换
         menus = menu_group.menus if isinstance(menu_group.menus, list) else []
 
-        return JsonResponse({"result": True, "data": {"is_build_in": menu_group.is_build_in, "menus": menus}, "message": "success"})
+        return JsonResponse(
+            {
+                "result": True,
+                "data": {"is_build_in": menu_group.is_build_in, "menus": menus},
+                "message": self._loader(request).get("status.success"),
+            }
+        )

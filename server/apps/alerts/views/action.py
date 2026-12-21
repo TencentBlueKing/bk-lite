@@ -5,7 +5,7 @@ ActionCallbackView: 接收 job_mgmt 回调，校验 HMAC-SHA256 签名后更新 
 ActionRuleViewSet: ActionRule 的 CRUD REST 视图集。
 """
 
-import logging
+import hashlib
 
 from django.db import transaction
 from rest_framework import status, viewsets
@@ -14,18 +14,30 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from apps.alerts.action.exceptions import ConfigError
 from apps.alerts.action.handlers.registry import get_handler
-from apps.alerts.constants.constants import LogAction, LogTargetType
+from apps.alerts.action.job_result import apply_job_result
+from apps.alerts.action.overrides import validate_manual_param_overrides
+from apps.alerts.constants.constants import AlertStatus, LogAction, LogTargetType
+from apps.alerts.itsm.config import ItsmError
+from apps.alerts.itsm.service import retry_creation
 from apps.alerts.models.action import ActionExecution, ActionRule
 from apps.alerts.models.models import Alert
 from apps.alerts.serializers.action import ActionExecutionSerializer, ActionRuleSerializer
+from apps.alerts.utils.i18n import alerts_message
 from apps.alerts.utils.operator_log import record_operator_log
+from apps.alerts.utils.permission_scope import (
+    apply_team_scope_for_request,
+    apply_team_scope_with_group_ids,
+    get_authorized_group_ids,
+    get_current_team_from_request,
+)
+from apps.alerts.views.itsm import ItsmExecutionMixin, ItsmRuleMixin, error_response
 from apps.core.decorators.api_permission import HasPermission
+from apps.core.logger import alert_logger as logger
 from apps.job_mgmt.utils.callback_signer import verify_callback_signature
 from apps.rpc.job_mgmt import JobMgmt
 from config.drf.viewsets import ModelViewSet
-
-logger = logging.getLogger(__name__)
 
 
 def verify_job_signature(request) -> bool:
@@ -63,48 +75,44 @@ def verify_job_signature(request) -> bool:
 
 
 class ActionCallbackView(APIView):
-    """接收 job_mgmt 作业结果回调，更新 ActionExecution 状态。"""
+    """接收 job_mgmt 作业结果回调，更新 ActionExecution 状态。
+
+    鉴权靠 HMAC（X-BK-Lite-Signature），调用方没有登录 Token。
+    as_view() 必须打 api_exempt，否则 AuthMiddleware 会在视图前返回 401。
+    """
 
     permission_classes = [AllowAny]
+
+    @classmethod
+    def as_view(cls, **initkwargs):
+        view = super().as_view(**initkwargs)
+        view.api_exempt = True
+        return view
 
     def post(self, request):
         if not verify_job_signature(request):
             return Response({"result": False, "message": "invalid signature"}, status=403)
 
-        data = request.data
-        task_id = data.get("task_id")
-        execution = ActionExecution.objects.filter(job_task_id=task_id).order_by("-id").first()
-        if not execution:
-            logger.info("[callback] 未找到对应的 ActionExecution: job_task_id=%s", task_id)
-            return Response({"result": True})
-
-        status_val = "success" if data.get("status") == "success" else "failed"
-        execution.status = status_val
-        execution.result = {
-            "total_count": data.get("total_count"),
-            "success_count": data.get("success_count"),
-            "failed_count": data.get("failed_count"),
-            "finished_at": data.get("finished_at"),
-            "raw_status": data.get("status"),
-        }
-        execution.save(update_fields=["status", "result", "updated_at"])
-        logger.info(
-            "[callback] ActionExecution 状态已更新: id=%s, job_task_id=%s, status=%s",
-            execution.id,
-            task_id,
-            status_val,
-        )
+        data = request.data if isinstance(request.data, dict) else {}
+        outcome = apply_job_result(data)
+        if outcome == "ignored":
+            # 缺失或非法 task_id 不能按 job_task_id IS NULL 查询。
+            return Response({"result": False}, status=status.HTTP_400_BAD_REQUEST)
+        if outcome == "missing":
+            logger.info("[callback] 未找到对应的 ActionExecution: job_task_id=%s", data.get("task_id"))
+            # do_callback_task 把 2xx 当成已送达。缺行返回 503，沿用发送端最多 5 次重试。
+            return Response({"result": False}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
         return Response({"result": True})
 
 
-class ActionRuleViewSet(ModelViewSet):
+class ActionRuleViewSet(ItsmRuleMixin, ModelViewSet):
     """告警处理动作规则 CRUD 视图集。"""
 
     queryset = ActionRule.objects.all().order_by("-id")
     serializer_class = ActionRuleSerializer
 
     def get_queryset(self):
-        qs = super().get_queryset()
+        qs = apply_team_scope_for_request(super().get_queryset(), self.request)
         name = self.request.query_params.get("name")
         action_type = self.request.query_params.get("action_type")
         is_active = self.request.query_params.get("is_active")
@@ -179,14 +187,15 @@ class ActionRuleViewSet(ModelViewSet):
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
-class ActionExecutionViewSet(viewsets.ReadOnlyModelViewSet):
+class ActionExecutionViewSet(ItsmExecutionMixin, viewsets.ReadOnlyModelViewSet):
     """告警执行记录只读视图集，支持手动触发。"""
 
     queryset = ActionExecution.objects.all().order_by("-created_at")
     serializer_class = ActionExecutionSerializer
 
     def get_queryset(self):
-        qs = super().get_queryset()
+        scoped_alerts = apply_team_scope_for_request(Alert.objects.all(), self.request)
+        qs = super().get_queryset().filter(alert__in=scoped_alerts).select_related("rule", "alert")
         alert_id = self.request.query_params.get("alert_id")
         rule_id = self.request.query_params.get("rule_id")
         status_val = self.request.query_params.get("status")
@@ -209,33 +218,107 @@ class ActionExecutionViewSet(viewsets.ReadOnlyModelViewSet):
     @action(detail=False, methods=["post"])
     @HasPermission("action_exec-Manual")
     def manual_trigger(self, request):
-        alert = Alert.objects.filter(alert_id=request.data.get("alert_id")).first()
+        client_key = request.headers.get("Idempotency-Key", "").strip()
+        if not client_key or len(client_key) > 128:
+            return Response(
+                {"detail": alerts_message(request, "error.idempotency_key_required")},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        authorized_group_ids = get_authorized_group_ids(request)
+        alert = apply_team_scope_with_group_ids(Alert.objects.all(), authorized_group_ids).filter(alert_id=request.data.get("alert_id")).first()
         rule = ActionRule.objects.filter(id=request.data.get("rule_id")).first()
         if not alert or not rule:
-            return Response({"result": False, "message": "alert/rule 不存在"}, status=400)
-        execution = ActionExecution.objects.create(
-            rule=rule,
-            alert=alert,
-            trigger_event="manual",
-            trigger_type="manual",
-            idempotency_key=None,
-            status="pending",
-            action_type=rule.action_type,
-            operator=getattr(request.user, "username", None),
+            return Response({"detail": alerts_message(request, "error.alert_or_rule_inaccessible")}, status=status.HTTP_400_BAD_REQUEST)
+
+        authorized_teams = {str(team_id) for team_id in authorized_group_ids}
+        alert_teams = {str(team_id) for team_id in (alert.team or [])}
+        rule_teams = {str(team_id) for team_id in (rule.team or [])}
+        rule_out_of_scope = rule_teams and not (rule_teams & authorized_teams)
+        rule_incompatible_with_alert = alert_teams and rule_teams and not (alert_teams & rule_teams)
+        if rule_out_of_scope or rule_incompatible_with_alert:
+            return Response({"detail": alerts_message(request, "error.alert_or_rule_inaccessible")}, status=status.HTTP_400_BAD_REQUEST)
+
+        if not rule.is_active:
+            return Response({"detail": alerts_message(request, "error.alert_or_rule_inaccessible")}, status=status.HTTP_400_BAD_REQUEST)
+
+        if rule.action_type == "itsm":
+            try:
+                execution, created = retry_creation(alert.pk, rule.pk, request.user.username, client_key, authorized_group_ids)
+            except ItsmError as exc:
+                return error_response(exc)
+            return Response(
+                {"execution_id": execution.pk, "status": execution.status, "deduplicated": not created},
+                status=202 if created else 200,
+            )
+
+        if alert.status not in AlertStatus.ACTIVATE_STATUS:
+            return Response({"detail": alerts_message(request, "error.alert_closed_no_action")}, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            param_overrides = validate_manual_param_overrides(
+                (rule.action_config or {}).get("param_bindings") or [],
+                request.data.get("param_overrides"),
+            )
+        except ConfigError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+        operator = getattr(request.user, "username", None) or "anonymous"
+        key_digest = hashlib.sha256(client_key.encode("utf-8")).hexdigest()
+        idempotency_key = f"manual:{operator}:{rule.id}:{alert.alert_id}:{key_digest}"
+        execution, created = ActionExecution.objects.get_or_create(
+            idempotency_key=idempotency_key,
+            defaults={
+                "rule": rule,
+                "alert": alert,
+                "trigger_event": "manual",
+                "trigger_type": "manual",
+                "status": "pending",
+                "action_type": rule.action_type,
+                "operator": operator,
+            },
         )
-        get_handler(rule.action_type).execute(rule, alert, execution)
-        return Response({"result": True, "data": {"execution_id": execution.id}})
+        if not created:
+            return Response({"execution_id": execution.id, "status": execution.status, "deduplicated": True})
+
+        # 与自动触发同源：写 OperatorLog，让"变更记录" Tab 也能展示手动触发。
+        # 仅在首次创建 execution 时记录，幂等重放不会产生重复审计日志。
+        try:
+            record_operator_log(
+                action=LogAction.EXECUTE,
+                target_type=LogTargetType.ALERT,
+                operator=operator,
+                operator_object="告警处理-动作",
+                target_id=alert.alert_id,
+                overview=f"手动执行规则[{rule.name}]触发动作",
+            )
+        except Exception:
+            # 与自动路径（action/engine.py:51-59）的容忍策略一致：审计日志写失败不阻塞主流程，
+            # 但要把异常记录下来以便排障——而不是静默吞掉。
+            logger.exception(
+                "[ActionView] manual_trigger 写 OperatorLog 失败 alert_id=%s rule_id=%s",
+                alert.alert_id,
+                rule.id,
+            )
+        get_handler(rule.action_type).execute(rule, alert, execution, param_overrides=param_overrides)
+        execution.refresh_from_db(fields=["status", "result"])
+        response_data = {"execution_id": execution.id, "status": execution.status, "deduplicated": False}
+        if execution.status in {"failed", "config_error"}:
+            return Response(
+                {"detail": execution.result.get("message", "动作执行失败"), "data": response_data},
+                status=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            )
+        return Response(response_data)
 
 
 class ActionJobScriptListView(APIView):
     """代理 job_mgmt 脚本列表，供告警动作规则编辑器使用。"""
 
+    @HasPermission("action_rule-View")
     def get(self, request):
-        from apps.alerts.utils.permission_scope import get_authorized_group_ids, get_current_team_from_request
-
         group_id = get_current_team_from_request(request, required=True)
         if not group_id:
-            return Response({"result": False, "message": "缺少团队上下文"}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({"result": False, "message": alerts_message(request, "error.team_context_missing")}, status=status.HTTP_400_BAD_REQUEST)
 
         data = JobMgmt().list_scripts(group_id=group_id, team=get_authorized_group_ids(request))
         return Response(data)
@@ -244,6 +327,12 @@ class ActionJobScriptListView(APIView):
 class ActionJobScriptDetailView(APIView):
     """代理 job_mgmt 单个脚本详情（含 params），供告警动作字段绑定表使用。"""
 
+    @HasPermission("action_rule-View")
     def get(self, request, script_id):
-        data = JobMgmt().get_script(script_id)
+        group_id = get_current_team_from_request(request, required=True)
+        if not group_id:
+            return Response({"result": False, "message": alerts_message(request, "error.team_context_missing")}, status=status.HTTP_400_BAD_REQUEST)
+        data = JobMgmt().get_script(script_id, team=get_authorized_group_ids(request))
+        if not data:
+            return Response({"result": False, "message": alerts_message(request, "error.script_inaccessible")}, status=status.HTTP_404_NOT_FOUND)
         return Response(data)

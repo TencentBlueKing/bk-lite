@@ -2,7 +2,8 @@ import type {FormInstance, UploadFile, UploadProps} from 'antd';
 import type {LlmModel} from '@/app/opspilot/types/skill';
 
 export interface TranslationFunction {
-  (key: string): string;
+  /** 与 `web/src/utils/i18n.ts` 的 t() 同形：缺 key 时回退 defaultMessage。 */
+  (key: string, defaultMessage?: string, values?: Record<string, string | number>): string;
 }
 
 export interface KeyValueRow {
@@ -58,7 +59,7 @@ export interface ConditionNodeConfigProps extends BaseNodeConfigProps {
 }
 
 export interface IntentClassificationNodeConfigProps extends BaseNodeConfigProps {
-  llmModels: LlmModel[];
+  llmModels?: LlmModel[] | null;
   loadingLlmModels: boolean;
   form: FormInstance;
 }
@@ -69,7 +70,7 @@ export interface NotificationNodeConfigProps extends BaseNodeConfigProps {
   notificationChannels: Array<{ id: string; name: string }>;
   loadingChannels: boolean;
   loadChannels: (type: string) => void;
-  llmModels: LlmModel[];
+  llmModels?: LlmModel[] | null;
   loadingLlmModels: boolean;
   allUsers: Array<{ id: string; username: string; name?: string; display_name?: string }>;
   loadingUsers: boolean;
@@ -91,6 +92,6 @@ export interface MemoryNodeConfigProps extends BaseNodeConfigProps {
   loadingMemorySpaces: boolean;
   form: FormInstance;
   nodeType: 'memory_read' | 'memory_write';
-  llmModels?: LlmModel[];
+  llmModels?: LlmModel[] | null;
   loadingLlmModels?: boolean;
 }

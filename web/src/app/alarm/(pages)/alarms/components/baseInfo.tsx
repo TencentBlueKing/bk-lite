@@ -2,38 +2,67 @@ import React from 'react';
 import { Descriptions } from 'antd';
 import { useTranslation } from '@/utils/i18n';
 import { AlarmTableDataItem } from '@/app/alarm/types/alarms';
-import {
-  useNotifiedStateMap
-} from '@/app/alarm/constants/alarm';
+import MonitorObjectList from '@/app/alarm/components/monitor-object-list';
+import MonitorSourceList from '@/app/alarm/components/monitor-source-list';
+import PersonFieldLabel from '@/app/alarm/components/person-field-label';
+import NotificationStatusTooltip from './notificationStatusTooltip';
 
 const BaseInfo: React.FC<{ detail: AlarmTableDataItem }> = ({ detail }) => {
   const { t } = useTranslation();
-  const NOTIFIED_STATE: any = useNotifiedStateMap();
+  const hasMonitorObjects = Boolean(detail.monitor_objects?.length);
   const descriptionItems = [
     {
+      key: 'source_names',
+      label: t('alarmCommon.ruleFields.source_names'),
+      value: <MonitorSourceList sources={detail.source_names} showCopy={false} />,
+    },
+    {
+      key: 'push_source_ids',
+      label: t('alarmCommon.monitorSource'),
+      value: <MonitorSourceList sources={detail.push_source_ids} />,
+    },
+    {
       key: 'operator',
-      label: t('alarmCommon.operator'),
+      label: (
+        <PersonFieldLabel
+          label={t('alarmCommon.operator')}
+          tip={t('alarms.operatorTip')}
+        />
+      ),
       value: detail.operator_user,
     },
     {
-      key: 'source',
-      label: t('alarms.source'),
-      value: detail.source_names,
+      key: 'owners',
+      label: (
+        <PersonFieldLabel
+          label={t('alarms.owners')}
+          tip={t('alarms.ownersTip')}
+        />
+      ),
+      value: Array.isArray(detail.owners) && detail.owners.length ? detail.owners.join('、') : '--',
     },
     {
       key: 'notificationStatus',
       label: t('alarms.notificationStatus'),
-      value: NOTIFIED_STATE[detail.notification_status] || '--',
+      value: (
+        <NotificationStatusTooltip
+          status={detail.notify_status}
+          total={detail.notify_total}
+          records={detail.notify_records}
+        />
+      ),
     },
-    {
+    ...(hasMonitorObjects ? [] : [{
       key: 'objectType',
       label: t('alarms.objectType'),
       value: detail.resource_type,
-    },
+    }]),
     {
       key: 'object',
       label: t('alarms.object'),
-      value: detail.resource_name,
+      value: hasMonitorObjects ? (
+        <MonitorObjectList objects={detail.monitor_objects || []} />
+      ) : detail.resource_name,
     },
   ];
   return (
@@ -43,10 +72,8 @@ const BaseInfo: React.FC<{ detail: AlarmTableDataItem }> = ({ detail }) => {
       column={1}
       style={{ tableLayout: 'fixed' }}
       labelStyle={{
-        width: '120px',
+        width: '148px',
         whiteSpace: 'nowrap',
-        overflow: 'hidden',
-        textOverflow: 'ellipsis',
       }}
     >
       <Descriptions.Item

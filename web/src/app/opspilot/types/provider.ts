@@ -18,6 +18,7 @@ export interface Model {
     model?: string;
     enabled: boolean;
     is_build_in?: boolean;
+    is_multimodal?: boolean;
     team?: number[];
     team_name?: string[];
     vendor?: number;
@@ -29,6 +30,7 @@ export interface Model {
     embed_config?: ModelConfig;
     rerank_config?: ModelConfig;
     ocr_config?: ModelConfig;
+    context_window_tokens?: number;
     permissions?: string[];
     // 新增分组相关字段
     group_id?: string;
@@ -42,6 +44,7 @@ export interface ModelVendor {
     vendor_type: VendorType;
     protocol_type?: ProtocolType;
     api_base: string;
+    skip_ssl_verify?: boolean;
     api_key?: string;
     description?: string;
     enabled?: boolean;
@@ -54,6 +57,8 @@ export interface ModelVendor {
     embed_model_count?: number;
     rerank_model_count?: number;
     ocr_model_count?: number;
+    created_at?: string;
+    updated_at?: string;
 }
 
 export interface ModelVendorPayload {
@@ -61,6 +66,7 @@ export interface ModelVendorPayload {
     vendor_type: VendorType;
     protocol_type?: ProtocolType;
     api_base: string;
+    skip_ssl_verify?: boolean;
     api_key: string;
     team: number[];
     description?: string;

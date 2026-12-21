@@ -3,20 +3,22 @@ import React, {
   useState,
   useMemo,
   useCallback,
+  useRef,
 } from 'react';
-import { Button, Dropdown, Input, Select, DatePicker, Tooltip, message } from 'antd';
-import { MoreOutlined, SearchOutlined } from '@ant-design/icons';
+import { Input, Select, DatePicker, Tooltip } from 'antd';
+import { SearchOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
-import dayjs from 'dayjs';
 import { useTranslation } from '@/utils/i18n';
+import { fullscreenPopupContainer } from '@/utils/fullscreenPopupContainer';
 import CustomTable from '@/components/custom-table';
-import { formatOpsRequestTime } from '@/app/ops-analysis/utils/dateTime';
-import { getOpsChartThemeByMode } from '@/app/ops-analysis/utils/chartTheme';
 import {
-  parseTableLikeData,
+  getOpsChartThemeByMode,
+  isScreenChartThemeMode,
+} from '@/app/ops-analysis/utils/chartTheme';
+import {
   resolveTableLikeColumns,
-  type TableLikePaginationState,
 } from './shared/tableLikeData';
+import { useTableBodyScrollY } from './shared/useTableBodyScrollY';
 import styles from './comTable.module.scss';
 import type { DatasourceItem } from '@/app/ops-analysis/types/dataSource';
 import type {
@@ -24,16 +26,40 @@ import type {
   ValueConfig,
   TableColumnConfigItem,
   TableFilterFieldConfig,
-  DashboardActionConfig,
 } from '@/app/ops-analysis/types/dashBoard';
+import { useInteractionSurface } from '@/app/ops-analysis/context/interactionSurface';
+import { InteractionActionCell, useWidgetDataLink } from '@/app/ops-analysis/components/interactionTitleIcon';
 import {
-  buildDashboardActionUrl,
-  resolveDashboardActionParams,
-} from '@/app/ops-analysis/utils/dashboardActions';
+  interactionActionColumnTitle,
+  interactionActionLinkText,
+  isFirstActionColumn,
+  readWidgetInteraction,
+  tableRowLinkPoint,
+  withInteractionActionColumn,
+} from '@/app/ops-analysis/utils/interactionLink';
+import { resolveTableCellPresentation } from '@/app/ops-analysis/utils/tableCellStyle';
+import {
+  formatVisibleChartValue,
+  hasValueFormatConfigured,
+} from '@/app/ops-analysis/utils/chartValueFormat';
+import { rowScrollRead, watchTableAutoScroll } from '@/app/ops-analysis/utils/rowAutoScroll';
 import { getScreenWidgetScale } from './shared/screenMetrics';
+import { useTableServerQuery } from '@/app/ops-analysis/utils/useTableServerQuery';
+import {
+  applyTableRowFilters,
+  buildTableQueryList,
+} from '@/app/ops-analysis/utils/tableQueryList';
+import {
+  opsTableCellTextStyle,
+  resolveOpsTableColumnWidth,
+} from '@/app/ops-analysis/utils/opsTableColumn';
 
 const { RangePicker } = DatePicker;
-const DEFAULT_CELL_MAX_WIDTH = 260;
+const TOOLTIP_MAX_WIDTH = 480;
+const TOOLTIP_STYLES = {
+  root: { maxWidth: TOOLTIP_MAX_WIDTH },
+  body: { whiteSpace: 'pre-line' as const, maxWidth: TOOLTIP_MAX_WIDTH },
+};
 
 interface ComTableProps {
   rawData: any;
@@ -43,6 +69,7 @@ interface ComTableProps {
   dataSource?: DatasourceItem;
   screenRenderContext?: ScreenRenderContext;
   onQueryChange?: (params: Record<string, any>) => void;
+  paginationResetKey?: string;
 }
 
 interface TableDataItem {
@@ -57,24 +84,42 @@ const ComTable: React.FC<ComTableProps> = ({
   dataSource,
   screenRenderContext,
   onQueryChange,
+  paginationResetKey = '',
 }) => {
   const { t } = useTranslation();
+  const surface = useInteractionSurface();
+  const { openPoint } = useWidgetDataLink(config);
+  const dataLink = readWidgetInteraction(config);
+  const dataLinkName = dataLink?.kind === 'data' ? dataLink.name : '';
   const [filters, setFilters] = useState<Record<string, any>>({});
   const [keywordDrafts, setKeywordDrafts] = useState<Record<string, string>>(
     {},
   );
   const [activeKeywordFieldKey, setActiveKeywordFieldKey] =
     useState<string>('');
-  const [queryPagination, setQueryPagination] =
-    useState<TableLikePaginationState>({
-      current: 1,
-      pageSize: 20,
-    });
-  const usesScreenDarkTheme = config?.chartThemeMode === 'screen-dark';
+  const additionalQuery = useMemo(() => {
+    const queryList = buildTableQueryList(filters);
+    return queryList.length > 0 ? { query_list: queryList } : undefined;
+  }, [filters]);
+  const {
+    rows: tableData,
+    pagination,
+    isPaginated,
+    handleTableChange,
+    resetToFirstPage,
+  } = useTableServerQuery<TableDataItem>({
+    rawData,
+    sourceParams: dataSource?.params,
+    savedParams: config?.dataSourceParams,
+    onQueryChange,
+    additionalQuery,
+    paginationResetKey,
+  });
+  const usesScreenTheme = isScreenChartThemeMode(config?.chartThemeMode);
   const screenTableTheme = getOpsChartThemeByMode(config?.chartThemeMode);
   const widgetScale = getScreenWidgetScale(screenRenderContext);
   const screenTableStyle = useMemo(() => {
-    if (!usesScreenDarkTheme) return undefined;
+    if (!usesScreenTheme) return undefined;
 
     return {
       '--ops-screen-table-bg': screenTableTheme.panelBg,
@@ -84,6 +129,12 @@ const ComTable: React.FC<ComTableProps> = ({
       '--ops-screen-table-heading': screenTableTheme.panelTitleColor,
       '--ops-screen-table-muted': screenTableTheme.singleValueMetaColor,
       '--ops-screen-table-accent': screenTableTheme.pieValueColor,
+      '--ops-screen-table-row-bg': screenTableTheme.panelBg,
+      '--ops-screen-table-row-alt-bg': screenTableTheme.panelSubtleBg,
+      '--ops-screen-table-row-hover-bg': screenTableTheme.legendHoverBg,
+      '--ops-screen-table-control-bg': screenTableTheme.panelBg,
+      '--ops-screen-table-scrollbar-thumb': screenTableTheme.axisPointerColor,
+      '--ops-screen-table-scrollbar-track': screenTableTheme.panelSubtleBg,
       '--ops-screen-table-header-font-size': `${Math.round(14 * widgetScale)}px`,
       '--ops-screen-table-body-font-size': `${Math.round(13 * widgetScale)}px`,
       '--ops-screen-table-line-height': `${Math.round(20 * widgetScale)}px`,
@@ -93,16 +144,30 @@ const ComTable: React.FC<ComTableProps> = ({
       '--ops-screen-table-pagination-gap': `${Math.round(6 * widgetScale)}px`,
       '--ops-screen-table-scrollbar-size': `${Math.round(8 * widgetScale)}px`,
     } as React.CSSProperties;
-  }, [screenTableTheme, usesScreenDarkTheme, widgetScale]);
+  }, [screenTableTheme, usesScreenTheme, widgetScale]);
   
-  const { tableData, pagination } = useMemo(() => {
-    const parsed = parseTableLikeData<TableDataItem>(rawData, queryPagination);
+  // 槽位挂上之后才测量。数字 y 用表头和分页的真实高度，不再乘 widgetUiScale。
+  const tableSlotNodeRef = useRef<HTMLDivElement | null>(null);
+  const { slotRef: setTableSlot, tableScrollY } = useTableBodyScrollY({
+    hasPagination: isPaginated,
+  });
+  const tableSlotRef = useCallback((node: HTMLDivElement | null) => {
+    tableSlotNodeRef.current = node;
+    setTableSlot(node);
+  }, [setTableSlot]);
+  const displayedTableData = useMemo(
+    () => applyTableRowFilters(tableData, filters),
+    [filters, tableData],
+  );
 
-    return {
-      tableData: parsed.rows,
-      pagination: parsed.pagination,
-    };
-  }, [rawData, queryPagination.current, queryPagination.pageSize]);
+  // 槽位 ref 是回调，函数上没有 current。表体要等 scroll.y 量完才出现，所以按高度重绑。
+  // 暂停挂在整张表上，表头和分页也算在里面。
+  useEffect(() => {
+    return watchTableAutoScroll(
+      tableSlotNodeRef.current,
+      () => rowScrollRead(config, screenRenderContext?.enabled === true),
+    );
+  }, [config, displayedTableData, screenRenderContext?.enabled, tableScrollY]);
 
   const filterFields = useMemo<TableFilterFieldConfig[]>(() => {
     return config?.tableConfig?.filterFields || [];
@@ -133,111 +198,83 @@ const ComTable: React.FC<ComTableProps> = ({
   }, [searchableFilterFields, activeKeywordFieldKey]);
 
   const columnConfigs = useMemo((): TableColumnConfigItem[] => {
-    return resolveTableLikeColumns({
+    const visible = resolveTableLikeColumns({
       configuredColumns: config?.tableConfig?.columns,
       schemaFields: dataSource?.field_schema,
       rows: tableData,
     }).filter((col) => col.visible);
-  }, [config?.tableConfig?.columns, dataSource?.field_schema, tableData]);
-
-  const handleActionClick = useCallback(
-    (action: DashboardActionConfig, record: TableDataItem) => {
-      const params = resolveDashboardActionParams(action.params, record);
-      const url = buildDashboardActionUrl(action.url, params);
-      if (!url) {
-        message.warning(t('dashboard.actionUrlUnavailable'));
-        return;
-      }
-
-      if (action.openMode === 'newTab') {
-        window.open(url, '_blank', 'noopener,noreferrer');
-        return;
-      }
-
-      window.location.href = url;
-    },
-    [t],
-  );
-
-  const renderActionButtons = useCallback(
-    (actions: DashboardActionConfig[], record: TableDataItem) => {
-      if (actions.length === 0) {
-        return '-';
-      }
-
-      const visibleActions = actions.slice(0, 2);
-      const dropdownActions = actions.slice(2);
-
-      return (
-        <div className="flex items-center gap-1">
-          {visibleActions.map((action, index) => (
-            <Button
-              key={`${action.columnKey}_${index}_${action.text}`}
-              type="link"
-              size="small"
-              className="p-0"
-              onClick={() => handleActionClick(action, record)}
-            >
-              {action.text}
-            </Button>
-          ))}
-          {dropdownActions.length > 0 && (
-            <Dropdown
-              trigger={['click']}
-              menu={{
-                items: dropdownActions.map((action, index) => ({
-                  key: String(index),
-                  label: action.text,
-                })),
-                onClick: ({ key }) => {
-                  const action = dropdownActions[Number(key)];
-                  if (action) {
-                    handleActionClick(action, record);
-                  }
-                },
-              }}
-            >
-              <Button type="link" size="small" className="p-0">
-                {t('common.more')}
-                <MoreOutlined />
-              </Button>
-            </Dropdown>
-          )}
-        </div>
-      );
-    },
-    [handleActionClick, t],
-  );
+    return withInteractionActionColumn(visible, dataLink, surface, {
+      key: '__interaction',
+      title: interactionActionColumnTitle(t),
+      columnType: 'actions',
+      visible: true,
+      order: visible.length,
+    });
+  }, [config?.tableConfig?.columns, dataLink, dataSource?.field_schema, rawData, surface, t, tableData]);
 
   const antColumns = useMemo((): ColumnsType<TableDataItem> => {
-    return columnConfigs.map((col) => {
-      const columnActions = (config?.actions || []).filter(
-        (action) => action.columnKey === col.key,
-      );
+    return columnConfigs.map((col, columnIndex) => {
+      const columnWidth = resolveOpsTableColumnWidth(col.width);
       const column: any = {
         title: col.title,
         dataIndex: col.key,
         key: col.key,
+        ...(columnWidth !== undefined ? { width: columnWidth } : {}),
         ellipsis: { showTitle: false },
         render: (text: any, record: TableDataItem) => {
           if (col.columnType === 'actions') {
-            return renderActionButtons(columnActions, record);
+            return (
+              <InteractionActionCell
+                link={dataLink}
+                surface={surface}
+                isFirst={isFirstActionColumn(columnConfigs, columnIndex)}
+                label={interactionActionLinkText(dataLinkName, t)}
+                onOpen={() => openPoint(tableRowLinkPoint(record))}
+              />
+            );
           }
 
-          const cellText = text === null || text === undefined ? '' : String(text);
-          const displayText = cellText.trim() ? cellText : '--';
+          const presentation = resolveTableCellPresentation(text, col);
+          const formattedPresentation =
+            presentation.mode === 'text' &&
+            col.key === 'value' &&
+            hasValueFormatConfigured(config)
+              ? {
+                ...presentation,
+                displayText: formatVisibleChartValue(text, config),
+              }
+              : presentation;
+          if (formattedPresentation.mode === 'colorBackground') {
+            return (
+              <Tooltip
+                placement="topLeft"
+                title={formattedPresentation.tooltipText}
+                styles={TOOLTIP_STYLES}
+              >
+                <div
+                  role="img"
+                  aria-label={formattedPresentation.tooltipText}
+                  style={{
+                    width: 16,
+                    height: 16,
+                    borderRadius: 3,
+                    background: formattedPresentation.color,
+                  }}
+                >
+                  <span className="sr-only">{formattedPresentation.tooltipText}</span>
+                </div>
+              </Tooltip>
+            );
+          }
 
           return (
-            <Tooltip placement="topLeft" title={displayText}>
-              <div
-                style={{
-                  maxWidth: DEFAULT_CELL_MAX_WIDTH,
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis',
-                  whiteSpace: 'nowrap',
-                }}
-              >
-                {displayText}
+            <Tooltip
+              placement="topLeft"
+              title={formattedPresentation.displayText}
+              styles={TOOLTIP_STYLES}
+            >
+              <div style={opsTableCellTextStyle(formattedPresentation.color)}>
+                {formattedPresentation.displayText}
               </div>
             </Tooltip>
           );
@@ -246,60 +283,7 @@ const ComTable: React.FC<ComTableProps> = ({
 
       return column;
     });
-  }, [columnConfigs, config?.actions, renderActionButtons]);
-
-  useEffect(() => {
-    if (!onQueryChange) return;
-
-    const queryParams: Record<string, any> = {
-      page: queryPagination.current,
-      page_size: queryPagination.pageSize,
-    };
-    const queryList: Array<Record<string, any>> = [];
-
-    Object.entries(filters).forEach(([key, value]) => {
-      if (value === null || value === undefined || value === '') {
-        return;
-      }
-
-      if (
-        Array.isArray(value) &&
-        value.length === 2 &&
-        dayjs.isDayjs(value[0]) &&
-        dayjs.isDayjs(value[1])
-      ) {
-        queryList.push({
-          field: key,
-          type: 'time',
-          start: formatOpsRequestTime(value[0]),
-          end: formatOpsRequestTime(value[1]),
-        });
-        return;
-      }
-
-      if (typeof value === 'string') {
-        const text = value.trim();
-        if (!text) {
-          return;
-        }
-        queryList.push({
-          field: key,
-          type: 'str*',
-          value: text,
-        });
-      }
-    });
-
-    if (queryList.length > 0) {
-      queryParams.query_list = queryList;
-    }
-
-    onQueryChange(queryParams);
-  }, [
-    onQueryChange,
-    queryPagination,
-    filters,
-  ]);
+  }, [columnConfigs, config, dataLink, dataLinkName, openPoint, surface, t]);
 
   useEffect(() => {
     if (!loading) {
@@ -329,11 +313,11 @@ const ComTable: React.FC<ComTableProps> = ({
           return prev;
         }
 
-        setQueryPagination((pagePrev) => ({ ...pagePrev, current: 1 }));
+        resetToFirstPage();
         return nextFilters;
       });
     },
-    [searchableFilterFields],
+    [resetToFirstPage, searchableFilterFields],
   );
 
   const handleKeywordFieldSwitch = useCallback(
@@ -351,11 +335,11 @@ const ComTable: React.FC<ComTableProps> = ({
           return prev;
         }
 
-        setQueryPagination((pagePrev) => ({ ...pagePrev, current: 1 }));
+        resetToFirstPage();
         return nextFilters;
       });
     },
-    [searchableFilterFields],
+    [resetToFirstPage, searchableFilterFields],
   );
 
   const activeSearchField = useMemo(() => {
@@ -364,13 +348,6 @@ const ComTable: React.FC<ComTableProps> = ({
     );
   }, [searchableFilterFields, activeKeywordFieldKey]);
 
-  const handleTableChange = useCallback((pageConfig: any) => {
-    setQueryPagination({
-      current: pageConfig?.current || 1,
-      pageSize: pageConfig?.pageSize || 20,
-    });
-  }, []);
-
   const renderFilters = () => {
     if (!filterFields || filterFields.length === 0) {
       return null;
@@ -378,7 +355,7 @@ const ComTable: React.FC<ComTableProps> = ({
 
     return (
       <div
-        className={`mb-3 flex flex-wrap gap-2 ${usesScreenDarkTheme ? styles.screenDarkFilters : ''}`}
+        className="mb-3 flex flex-wrap gap-2"
       >
         {searchableFilterFields.length > 0 && (
           <div className="flex items-center">
@@ -409,7 +386,7 @@ const ComTable: React.FC<ComTableProps> = ({
                       ...prev,
                       [activeKeywordFieldKey]: dates,
                     }));
-                    setQueryPagination((prev) => ({ ...prev, current: 1 }));
+                    resetToFirstPage();
                   }}
                   showTime
                 />
@@ -417,7 +394,23 @@ const ComTable: React.FC<ComTableProps> = ({
                 <Input
                   placeholder={t('dashboard.searchPlaceholder')}
                   suffix={
-                    <SearchOutlined style={{ color: 'var(--color-text-3)' }} />
+                    <SearchOutlined
+                      className="cursor-pointer"
+                      style={{
+                        color: 'var(--ops-screen-table-muted, var(--color-text-3))',
+                      }}
+                      onClick={() => {
+                        if (!activeKeywordFieldKey) {
+                          return;
+                        }
+                        handleKeywordFilterCommit(
+                          activeKeywordFieldKey,
+                          keywordDrafts[activeKeywordFieldKey]
+                            ?? filters[activeKeywordFieldKey]
+                            ?? '',
+                        );
+                      }}
+                    />
                   }
                   value={
                     activeKeywordFieldKey
@@ -472,40 +465,58 @@ const ComTable: React.FC<ComTableProps> = ({
 
   return (
     <div
-      className={`h-full flex flex-col ${usesScreenDarkTheme ? styles.screenDarkRoot : ''}`}
+      // 标题和表格的间距必须在 h-full 内部。margin-top 会把同高的表格顶出卡片的 overflow:hidden，分页器底部被裁掉。
+      className={`flex h-full min-h-0 flex-col pt-2 ${usesScreenTheme ? styles.screenDarkRoot : ''}`}
       style={screenTableStyle}
     >
       {renderFilters()}
 
       <div
-        className={`flex-1 min-h-0 ${
-          usesScreenDarkTheme
+        ref={tableSlotRef}
+        className={`${styles.opsTableScroll} flex-1 min-h-0 ${
+          usesScreenTheme
             ? `overflow-hidden ${styles.screenDarkTableWrap}`
-            : 'overflow-visible'
+            : 'overflow-hidden'
         }`}
       >
         <CustomTable
-          className={usesScreenDarkTheme ? styles.screenDarkTable : undefined}
+          className={usesScreenTheme ? styles.screenDarkTable : undefined}
           columns={antColumns}
-          dataSource={tableData}
+          dataSource={displayedTableData}
           loading={loading}
-          rowKey={(record, index) =>
-            record.id || record.key || index?.toString() || '0'
-          }
-          size="small"
-          pagination={{
-            current: pagination.current,
-            pageSize: pagination.pageSize,
-            total: pagination.total,
-            showSizeChanger: {
-              getPopupContainer: () => document.body,
-            },
-            showQuickJumper: true,
-            showTotal: (total) =>
-              `${t('common.total')} ${total} ${t('common.items')}`,
+          rowKey={(record) => {
+            const row = record as Record<string, unknown>;
+            if (row.id != null && row.id !== '') return String(row.id);
+            if (row.key != null && row.key !== '') return String(row.key);
+            try {
+              return JSON.stringify(row);
+            } catch {
+              return 'row';
+            }
           }}
-          onChange={handleTableChange}
-          scroll={{ x: 'max-content' }}
+          size="small"
+          pagination={
+            isPaginated
+              ? {
+                current: pagination.current,
+                pageSize: pagination.pageSize,
+                total: pagination.total,
+                showSizeChanger: {
+                  getPopupContainer: fullscreenPopupContainer,
+                },
+                showQuickJumper: true,
+                showTotal: (total) =>
+                  `${t('common.total')} ${total} ${t('common.items')}`,
+              }
+              : false
+          }
+          onChange={isPaginated ? handleTableChange : undefined}
+          // y 是槽位减去当时表头和分页后的像素，未乘 widgetUiScale。
+          // 省略时无分页表格按内容撑高，会被卡片 overflow:hidden 裁掉且没有滚动条。
+          scroll={{
+            x: 'max-content',
+            y: tableScrollY,
+          }}
         />
       </div>
     </div>

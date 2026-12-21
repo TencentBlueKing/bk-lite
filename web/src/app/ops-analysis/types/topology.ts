@@ -1,7 +1,9 @@
+import type { ReactNode } from 'react';
 import { DirItem } from './index';
 import type { ParamItem } from './dataSource';
 import type {
   ValueConfig,
+  FilterValue,
   UnifiedFilterDefinition,
   TableConfig,
   FilterBindings,
@@ -115,6 +117,7 @@ export interface TopologyNodeData {
   isLoading?: boolean;
   hasError?: boolean;
   errorMessage?: string;
+  fetchError?: boolean;
   rawData?: TopologyRawData;
   isPlaceholder?: boolean;
   isNewNode?: boolean; 
@@ -215,16 +218,21 @@ export interface NodeConfPanelProps {
   visible?: boolean;
   title?: string;
   builtinNamespaceId?: number;
+  filterDefinitions?: UnifiedFilterDefinition[];
+  globalFilterValues?: Record<string, FilterValue>;
   onClose?: () => void;
   onConfirm?: (values: NodeConfigFormValues) => void;
   onCancel?: () => void;
   editingNodeData?: TopologyNodeData | null;
+  /** 有 EditChart 时组件参数显示修复文案。不授予保存权限。 */
+  canRepairOptionSource?: boolean;
 }
 
 export interface ContextMenuProps {
   visible: boolean;
   position: { x: number; y: number };
   isEditMode?: boolean;
+  showExport?: boolean;
   targetType?: 'node' | 'edge';
   onMenuClick: (e: { key: string }) => void;
 }
@@ -298,6 +306,9 @@ export interface ToolbarProps {
   isSelectMode: boolean;
   isEditMode?: boolean;
   isFullscreen?: boolean;
+  shareMode?: boolean;
+  shareLoading?: boolean;
+  onOpenShare?: () => void;
   selectedTopology?: DirItem | null;
   onZoomIn: () => void;
   onZoomOut: () => void;
@@ -313,8 +324,10 @@ export interface ToolbarProps {
   canRedo?: boolean;
   onRefresh?: () => void;
   onFrequencyChange?: (frequency: number) => void;
+  frequenceValue?: number;
   onCancel?: () => void;
   onFilterConfig?: () => void;
+  editExtra?: ReactNode;
 }
 
 // ViewConfig 表单值类型
@@ -325,12 +338,24 @@ export interface ViewConfigFormValues {
   chartThemeMode?: OpsChartThemeMode;
   dataSource?: number | string;
   compare?: boolean;
+  compareMode?: 'percent' | 'value';
   dataSourceParams?: ParamItem[];
   filterBindings?: FilterBindings;
   selectedFields?: string[];
   topNLabelField?: string;
   topNValueField?: string;
+  topNScalarFields?: Array<{ field: string; label?: string }>;
+  barMode?: 'relative' | 'absolute';
+  barMax?: number;
+  displayLimit?: number;
+  sortByValue?: boolean;
+  nodeGraphIdentityMode?: 'ip' | 'service';
+  nodeGraphSourceField?: string;
+  nodeGraphTargetField?: string;
+  nodeGraphValueField?: string;
+  nodeGraphTargetPortField?: string;
   unit?: string;
+  unitId?: string;
   conversionFactor?: number;
   decimalPlaces?: number;
   gaugeMin?: number;
@@ -340,7 +365,9 @@ export interface ViewConfigFormValues {
     value: string;
     color: string;
   }>;
+  valueMappings?: import('@/app/ops-analysis/utils/valueMapping').ValueMapping[];
   tableConfig?: TableConfig;
+  interaction?: import('@/app/ops-analysis/types/dashBoard').ValueConfig['interaction'];
 }
 
 // 节点配置表单值类型
@@ -351,13 +378,25 @@ export interface NodeConfigFormValues {
   logoIcon?: string;
   logoUrl?: string;
   compare?: boolean;
+  compareMode?: 'percent' | 'value';
   selectedFields?: string[];
+  scalarCalcMethod?: import('@/app/ops-analysis/utils/scalarReduction').ScalarCalcMethod;
+  scalarCalcTimeField?: string;
   chartType?: string;
   dataSource?: number | string;
   dataSourceParams?: ParamItem[];
+  filterBindings?: FilterBindings;
   builtinNamespaceId?: number;
   topNLabelField?: string;
   topNValueField?: string;
+  topNScalarFields?: Array<{ field: string; label?: string }>;
+  barMode?: 'relative' | 'absolute';
+  barMax?: number;
+  nodeGraphIdentityMode?: 'ip' | 'service';
+  nodeGraphSourceField?: string;
+  nodeGraphTargetField?: string;
+  nodeGraphValueField?: string;
+  nodeGraphTargetPortField?: string;
   width?: number;
   height?: number;
   backgroundColor?: string;
@@ -386,6 +425,8 @@ export interface NodeConfigFormValues {
 // Topology 组件 Props 和 Ref 类型
 export interface TopologyProps {
   selectedTopology?: DirItem | null;
+  shareMode?: boolean;
+  playbackMode?: boolean;
 }
 
 export interface TopologyRef {

@@ -4,16 +4,15 @@ from types import SimpleNamespace
 
 import pytest
 
-from apps.monitor.services.alert_lifecycle_notify import (
-    NOTIFY_SCOPE_ALERT_CENTER_ONLY,
-    NOTIFY_SCOPE_ALL_CONFIGURED,
-    AlertLifecycleNotifier,
-)
+from apps.monitor.services.alert_lifecycle_notify import NOTIFY_SCOPE_ALERT_CENTER_ONLY, NOTIFY_SCOPE_ALL_CONFIGURED, AlertLifecycleNotifier
 
 
 def _alert(**kwargs):
     base = dict(
-        id="a1", notice_type_ids=[], notice_users=[], notice_logs=[],
+        id="a1",
+        notice_type_ids=[],
+        notice_users=[],
+        notice_logs=[],
         monitor_instance_id="('h1',)",
     )
     base.update(kwargs)
@@ -53,25 +52,31 @@ class TestResolveNoticeUsers:
 class TestHasSuccessfulCreatedNotice:
     def test_found(self):
         n = AlertLifecycleNotifier(None)
-        alert = _alert(notice_logs=[
-            {"action": "created", "channel_id": "c1", "success": True},
-        ])
+        alert = _alert(
+            notice_logs=[
+                {"action": "created", "channel_id": "c1", "success": True},
+            ]
+        )
         assert n._has_successful_created_notice(alert, "c1") is True
 
     def test_not_found_wrong_channel(self):
         n = AlertLifecycleNotifier(None)
-        alert = _alert(notice_logs=[
-            {"action": "created", "channel_id": "c2", "success": True},
-        ])
+        alert = _alert(
+            notice_logs=[
+                {"action": "created", "channel_id": "c2", "success": True},
+            ]
+        )
         assert n._has_successful_created_notice(alert, "c1") is False
 
     def test_ignores_failed_and_non_created(self):
         n = AlertLifecycleNotifier(None)
-        alert = _alert(notice_logs=[
-            {"action": "created", "channel_id": "c1", "success": False},
-            {"action": "closed", "channel_id": "c1", "success": True},
-            "bad-entry",
-        ])
+        alert = _alert(
+            notice_logs=[
+                {"action": "created", "channel_id": "c1", "success": False},
+                {"action": "closed", "channel_id": "c1", "success": True},
+                "bad-entry",
+            ]
+        )
         assert n._has_successful_created_notice(alert, "c1") is False
 
 
@@ -83,31 +88,60 @@ class TestShouldNotifyChannel:
 
     def test_alert_center_only_skips_non_ac(self):
         n = AlertLifecycleNotifier(_policy())
-        assert n._should_notify_channel(
-            _alert(), self._channel(is_ac=False), "c1", "recovered",
-            NOTIFY_SCOPE_ALERT_CENTER_ONLY,
-        ) is False
+        assert (
+            n._should_notify_channel(
+                _alert(),
+                self._channel(is_ac=False),
+                "c1",
+                "recovered",
+                NOTIFY_SCOPE_ALERT_CENTER_ONLY,
+            )
+            is False
+        )
 
     def test_notice_disabled_created_skipped(self):
         n = AlertLifecycleNotifier(_policy(notice=False))
-        assert n._should_notify_channel(
-            _alert(), self._channel(), "c1", "created", NOTIFY_SCOPE_ALL_CONFIGURED,
-        ) is False
+        assert (
+            n._should_notify_channel(
+                _alert(),
+                self._channel(),
+                "c1",
+                "created",
+                NOTIFY_SCOPE_ALL_CONFIGURED,
+            )
+            is False
+        )
 
     def test_notice_enabled_always_true(self):
         n = AlertLifecycleNotifier(_policy(notice=True))
-        assert n._should_notify_channel(
-            _alert(), self._channel(), "c1", "created", NOTIFY_SCOPE_ALL_CONFIGURED,
-        ) is True
+        assert (
+            n._should_notify_channel(
+                _alert(),
+                self._channel(),
+                "c1",
+                "created",
+                NOTIFY_SCOPE_ALL_CONFIGURED,
+            )
+            is True
+        )
 
     def test_recovered_requires_prior_created(self):
         n = AlertLifecycleNotifier(_policy(notice=False))
-        alert = _alert(notice_logs=[
-            {"action": "created", "channel_id": "c1", "success": True},
-        ])
-        assert n._should_notify_channel(
-            alert, self._channel(), "c1", "recovered", NOTIFY_SCOPE_ALL_CONFIGURED,
-        ) is True
+        alert = _alert(
+            notice_logs=[
+                {"action": "created", "channel_id": "c1", "success": True},
+            ]
+        )
+        assert (
+            n._should_notify_channel(
+                alert,
+                self._channel(),
+                "c1",
+                "recovered",
+                NOTIFY_SCOPE_ALL_CONFIGURED,
+            )
+            is True
+        )
 
 
 class TestIsAlertCenterChannel:
@@ -127,6 +161,14 @@ class TestResolveAlertOrganizations:
         n = AlertLifecycleNotifier(_policy(organizations=[99]))
         assert n._resolve_alert_organizations(_alert(), {"('h1',)": [1, 2]}) == [1, 2]
 
+    def test_policy_group_uses_only_group_organization(self):
+        policy = _policy(
+            organizations=[99],
+            group_rule=SimpleNamespace(group=SimpleNamespace(organization=7)),
+        )
+        n = AlertLifecycleNotifier(policy)
+        assert n._resolve_alert_organizations(_alert(), {"('h1',)": [7, 8]}) == [7]
+
     def test_policy_fallback(self):
         n = AlertLifecycleNotifier(_policy(organizations=[99]))
         assert n._resolve_alert_organizations(_alert(), {}) == [99]
@@ -140,7 +182,7 @@ class TestResolveAlertOrganizations:
 class TestBuildInstanceOrgMap:
     def test_maps_instances_to_orgs(self):
         from apps.monitor.models import MonitorInstanceOrganization
-        from apps.monitor.models.monitor_object import MonitorObject, MonitorInstance
+        from apps.monitor.models.monitor_object import MonitorInstance, MonitorObject
 
         obj = MonitorObject.objects.create(name="ALNObj", level="base")
         inst = MonitorInstance.objects.create(id="('h1',)", name="h1", monitor_object=obj)
@@ -157,11 +199,19 @@ class TestBuildInstanceOrgMap:
 class TestBuildAlertCenterPayload:
     def test_payload_shape(self):
         from datetime import datetime, timezone
+
         n = AlertLifecycleNotifier(_policy(name="策略A", organizations=[3]))
         alert = _alert(
-            id="al-1", policy_id=7, content="CPU高", level="critical", value=90.0,
-            status="new", start_event_time=datetime(2026, 1, 1, tzinfo=timezone.utc),
-            end_event_time=None, dimensions={"k": "v"}, monitor_instance_name="主机1",
+            id="al-1",
+            policy_id=7,
+            content="CPU高",
+            level="critical",
+            value=90.0,
+            status="new",
+            start_event_time=datetime(2026, 1, 1, tzinfo=timezone.utc),
+            end_event_time=None,
+            dimensions={"k": "v"},
+            monitor_instance_name="主机1",
             metric_instance_id="m1",
         )
         payload = n._build_alert_center_payload(alert, "created", "sys", "auto", {"('h1',)": [3]})
@@ -170,3 +220,26 @@ class TestBuildAlertCenterPayload:
         assert payload["value"] == 90.0
         assert payload["organizations"] == [3]
         assert payload["labels"]["policy_name"] == "策略A"
+
+    def test_policy_group_payload_keeps_only_group_organization(self):
+        policy = _policy(
+            name="组策略",
+            organizations=[99],
+            group_rule=SimpleNamespace(group=SimpleNamespace(organization=7)),
+        )
+        n = AlertLifecycleNotifier(policy)
+        alert = _alert(
+            id="al-2",
+            policy_id=8,
+            content="内存高",
+            level="warning",
+            value=81.0,
+            status="new",
+            start_event_time=None,
+            end_event_time=None,
+            dimensions={},
+            monitor_instance_name="主机2",
+            metric_instance_id="m2",
+        )
+        payload = n._build_alert_center_payload(alert, "created", "sys", "auto", {"('h1',)": [7, 8]})
+        assert payload["organizations"] == [7]

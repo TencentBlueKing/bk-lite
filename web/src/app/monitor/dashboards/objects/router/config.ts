@@ -1,4 +1,8 @@
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
+import {
+  DEVICE_TEMPERATURE_CHART_GUIDE,
+  DEVICE_TEMPERATURE_KPI_GUIDE
+} from '../common/device-temperature-guide';
 
 // 共享路由器仪表盘：覆盖 bk-lite Router 对象下所有品牌 SNMP 插件（首品牌 Juniper MX）。
 // 品牌间 CPU/内存指标名一致（device_cpu_usage/device_memory_usage，品牌私有 OID 已在各插件归一），
@@ -26,24 +30,25 @@ export const ROUTER_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       description:
         '路由器 CPU 使用率。品牌自适应：直报利用率或各运行实体（路由引擎/FPC）负载均值（Juniper jnxOperatingCPU）。持续偏高说明控制平面过载或路由震荡。',
       unit: 'percent',
-      query: 'avg(device_cpu_usage{__$labels__}) by (instance_id)',
+      query:
+        'avg(device_cpu_usage{__$labels__}) by (instance_id) or avg(snmp_device_cpu_usage{__$labels__}) by (instance_id)',
       color: '#2f6bff'
     },
     {
       name: 'device_memory_usage',
       display_name: '内存使用率',
       description:
-        '路由器内存使用率（百分比）。品牌自适应：①设备直报利用率（Juniper jnxOperatingBuffer）；②(总量-空闲)/总量。',
+        '路由器内存使用率（百分比）。品牌自适应：①设备直报利用率（Juniper jnxOperatingBuffer）；②已用/(已用+空闲)（思科内存池）；③(总量-空闲)/总量。',
       unit: 'percent',
       query:
-        'avg(device_memory_usage{__$labels__}) by (instance_id) or ((sum(device_memory_total{__$labels__}) by (instance_id) - sum(device_memory_free{__$labels__}) by (instance_id)) / sum(device_memory_total{__$labels__}) by (instance_id) * 100)',
+        'avg(device_memory_usage{__$labels__}) by (instance_id) or (sum(device_memory_used{__$labels__}) by (instance_id) / (sum(device_memory_used{__$labels__}) by (instance_id) + sum(device_memory_free{__$labels__}) by (instance_id)) * 100) or ((sum(device_memory_total{__$labels__}) by (instance_id) - sum(device_memory_free{__$labels__}) by (instance_id)) / sum(device_memory_total{__$labels__}) by (instance_id) * 100) or avg(snmp_device_memory_usage{__$labels__}) by (instance_id) or ((sum(snmp_device_memory_total{__$labels__}) by (instance_id) - sum(snmp_device_memory_free{__$labels__}) by (instance_id)) / sum(snmp_device_memory_total{__$labels__}) by (instance_id) * 100)',
       color: '#ff8a1f'
     },
     {
       name: 'device_temperature_celsius',
       display_name: '最高温度',
       description:
-        '路由器机箱最高温度（摄氏度）。品牌自适应：仅暴露温度 OID 的型号有值（华为 AR 走 HUAWEI-ENTITY-EXTENT hwEntityTemperature，已过滤 -1 未支持哨兵），软件路由（Vyatta）等无硬件传感器显示「--」。异常升高多为风扇故障或散热不良。',
+        '路由器机箱最高温度（摄氏度）。品牌自适应：仅暴露温度 OID 的型号有值；哨兵语义由 collect_type 契约注入。软件路由（Vyatta）等无硬件传感器显示「--」。异常升高多为风扇故障或散热不良。',
       unit: 'celsius',
       query: 'max(device_temperature_celsius{__$labels__}) by (instance_id)',
       color: '#f5222d'
@@ -72,7 +77,7 @@ export const ROUTER_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       description: '设备所有接口入向流量速率之和（字节/秒）。',
       unit: 'byteps',
       query:
-        '(sum(rate(interface_ifHCInOctets{__$labels__}[5m])) by (instance_id)) or (sum(rate(interface_ifInOctets{__$labels__}[5m])) by (instance_id))',
+        '(sum(rate(interface_ifHCInOctets{__$labels__}[__$window__])) by (instance_id)) or (sum(rate(interface_ifInOctets{__$labels__}[__$window__])) by (instance_id))',
       color: '#27c274'
     },
     {
@@ -81,7 +86,7 @@ export const ROUTER_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       description: '设备所有接口出向流量速率之和（字节/秒）。',
       unit: 'byteps',
       query:
-        '(sum(rate(interface_ifHCOutOctets{__$labels__}[5m])) by (instance_id)) or (sum(rate(interface_ifOutOctets{__$labels__}[5m])) by (instance_id))',
+        '(sum(rate(interface_ifHCOutOctets{__$labels__}[__$window__])) by (instance_id)) or (sum(rate(interface_ifOutOctets{__$labels__}[__$window__])) by (instance_id))',
       color: '#2f6bff'
     }
   ],
@@ -125,7 +130,7 @@ export const ROUTER_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       icon: 'health',
       compare: true,
       compareFavorableDirection: 'down',
-      guide: [{ label: '最高温度', detail: '机箱所有传感器中的最高温度。异常升高可能是风扇故障或散热不良；无硬件传感器的型号显示「--」。' }]
+      guide: DEVICE_TEMPERATURE_KPI_GUIDE
     },
     {
       title: '入向总流量',
@@ -133,7 +138,7 @@ export const ROUTER_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       unit: 'byteps',
       color: '#27c274',
       icon: 'api',
-      guide: [{ label: '入向总流量', detail: '设备所有接口入向流量速率之和。' }],
+      guide: [{ label: '入向总流量', detail: '全部接口入向字节速率；突增优先查广播风暴、异常主机与上联拥塞。' }],
       footer: [{ label: '出向', metric: 'device_total_outgoing_traffic', unit: 'byteps' }]
     },
     {
@@ -142,7 +147,7 @@ export const ROUTER_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       unit: 'byteps',
       color: '#2f6bff',
       icon: 'api',
-      guide: [{ label: '出向总流量', detail: '设备所有接口出向流量速率之和。' }]
+      guide: [{ label: '出向总流量', detail: '全部接口出向字节速率；与入向长期严重不对称时排查路由环路或镜像口。' }]
     }
   ],
   charts: [
@@ -160,7 +165,7 @@ export const ROUTER_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       title: '设备收发流量趋势',
       subtitle: '入向、出向',
       metric: 'device_total_incoming_traffic',
-      guide: [{ label: '收发流量', detail: '对比设备入向与出向总流量速率，识别流量突增或异常。' }],
+      guide: [{ label: '收发流量', detail: '对比入/出向总流量；突增查风暴与上联，持续高水位结合接口错误计数排查。' }],
       series: [
         { metric: 'device_total_incoming_traffic', label: '入向', color: '#27c274', unit: 'byteps' },
         { metric: 'device_total_outgoing_traffic', label: '出向', color: '#2f6bff', unit: 'byteps' }
@@ -170,7 +175,7 @@ export const ROUTER_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       title: '机箱温度趋势',
       subtitle: '最高温度（℃）',
       metric: 'device_temperature_celsius',
-      guide: [{ label: '机箱温度', detail: '机箱最高温度随时间变化（摄氏度）。持续升高需排查风扇/散热；无硬件传感器的型号显示空。' }],
+      guide: DEVICE_TEMPERATURE_CHART_GUIDE,
       series: [
         { metric: 'device_temperature_celsius', label: '最高温度', color: '#f5222d', unit: 'celsius' }
       ]

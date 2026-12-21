@@ -1,26 +1,43 @@
-import React, { useState, useEffect, useMemo } from 'react';
-import { Modal, Menu, List, Input, Spin, Empty, Tag } from 'antd';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { Modal, Menu, List, Input, Spin, Empty, Tag, message } from 'antd';
 import { ApartmentOutlined, DatabaseOutlined, LockOutlined } from '@ant-design/icons';
 import { useTranslation } from '@/utils/i18n';
-import { ComponentSelectorProps } from '@/app/ops-analysis/types/dashBoard';
+import {
+  ComponentSelectorProps,
+  type ComponentSelectorConfigItem,
+} from '@/app/ops-analysis/types/dashBoard';
 import { TagItem } from '@/app/ops-analysis/types/namespace';
 import { useDataSourceApi } from '@/app/ops-analysis/api/dataSource';
 import { useNamespaceApi } from '@/app/ops-analysis/api/namespace';
 import { SCENE_WIDGETS } from '@/app/ops-analysis/constants/sceneWidgets';
+import { isSceneWidgetAllowedOnSurface } from '@/app/ops-analysis/types/sceneWidgetCapability';
+import {
+  filterChartTypesForSurface,
+  hasSupportedChartTypeForSurface,
+} from '@/app/ops-analysis/utils/chartTypeSurface';
 import styles from './widgetSelector.module.scss';
 import type {
   DatasourceItem,
   ChartType,
 } from '@/app/ops-analysis/types/dataSource';
 
+/** 左侧目录的全量项。不是标签 id，请求时不传 tags。 */
+const ALL_DATA_SOURCE_TAG = 'all';
+
+type SelectedDataSourceTag = number | typeof ALL_DATA_SOURCE_TAG;
+
 const ComponentSelector: React.FC<ComponentSelectorProps> = ({
   visible,
   onCancel,
   onOpenConfig,
+  onPickSource,
+  surface = 'dashboard',
+  hideSceneWidgets = false,
 }) => {
   const { t } = useTranslation();
-  const [search, setSearch] = useState('');
-  const [selectedTagId, setSelectedTagId] = useState<number | null>(null);
+  const [searchValue, setSearchValue] = useState('');
+  const [searchKey, setSearchKey] = useState('');
+  const [selectedTagId, setSelectedTagId] = useState<SelectedDataSourceTag>(ALL_DATA_SOURCE_TAG);
   const [hoveredDatasourceId, setHoveredDatasourceId] = useState<number | null>(
     null,
   );
@@ -34,6 +51,11 @@ const ComponentSelector: React.FC<ComponentSelectorProps> = ({
   const [selectedSceneCategory, setSelectedSceneCategory] = useState<string>(
     SCENE_WIDGETS[0]?.category || '',
   );
+  // 当前列表对应的目录和已生效关键字。关闭弹窗只清输入，不会自动重取。
+  const loadedListQueryRef = useRef<{
+    tagId: SelectedDataSourceTag;
+    searchKey: string;
+  } | null>(null);
 
   const { getDataSourceBriefList } = useDataSourceApi();
   const { getTagList } = useNamespaceApi();
@@ -43,18 +65,26 @@ const ComponentSelector: React.FC<ComponentSelectorProps> = ({
     bar: t('dataSource.barChart'),
     pie: t('dataSource.pieChart'),
     single: t('dataSource.singleValue'),
+    multiValue: t('dataSource.multiValue'),
     gauge: t('dataSource.gauge'),
     table: t('dataSource.table'),
     eventTable: t('dataSource.eventTable'),
+    eventTimeline: t('dashboard.eventTimeline'),
+    cardList: t('dataSource.cardList'),
     message: t('dataSource.eventTable'),
     topN: t('dataSource.topN'),
+    radar: t('dashboard.radar'),
+    topologyMap: t('dataSource.topologyMap'),
+    nodeGraph: t('dataSource.nodeGraph'),
+    room3D: t('dataSource.room3D'),
   };
 
   const getChartTags = (chartTypes: ChartType[]) => {
-    if (!chartTypes?.length) return null;
+    const visibleChartTypes = filterChartTypesForSurface(chartTypes, surface) as ChartType[];
+    if (!visibleChartTypes?.length) return null;
     return (
       <div className="flex gap-1.5 flex-wrap pt-0.5">
-        {chartTypes.map((type, index) => (
+        {visibleChartTypes.map((type, index) => (
           <Tag
             key={index}
             bordered={false}
@@ -66,6 +96,12 @@ const ComponentSelector: React.FC<ComponentSelectorProps> = ({
       </div>
     );
   };
+
+  useEffect(() => {
+    if (surface === 'report' && selectorMode !== 'dataSource') {
+      setSelectorMode('dataSource');
+    }
+  }, [selectorMode, surface]);
 
   useEffect(() => {
     const fetchTags = async () => {
@@ -85,58 +121,86 @@ const ComponentSelector: React.FC<ComponentSelectorProps> = ({
       if (tagList.length === 0) {
         void fetchTags();
       }
-    } else {
-      setHoveredDatasourceId(null);
-      setSearch('');
+      return;
     }
+
+    setHoveredDatasourceId(null);
+    setSearchValue('');
+    setSearchKey('');
+    if (loadedListQueryRef.current?.searchKey) {
+      loadedListQueryRef.current = null;
+      setCurrentDataSources([]);
+      setDataSourcesLoading(true);
+      return;
+    }
+    // 搜索还没回来时，列表仍是未搜索结果。丢掉这次请求后要把加载态收回。
+    setDataSourcesLoading(false);
   }, [getTagList, visible]);
 
   useEffect(() => {
-    const fetchBriefList = async () => {
-      if (!selectedTagId) {
-        setCurrentDataSources([]);
-        return;
-      }
+    if (!visible) {
+      return;
+    }
 
+    const search = searchKey.trim();
+    const loaded = loadedListQueryRef.current;
+    if (loaded?.tagId === selectedTagId && loaded.searchKey === search) {
+      return;
+    }
+
+    let ignore = false;
+    const fetchBriefList = async () => {
       try {
         setDataSourcesLoading(true);
         const response = await getDataSourceBriefList({
-          tags: selectedTagId,
-          search: search.trim() || undefined,
+          ...(selectedTagId === ALL_DATA_SOURCE_TAG ? {} : { tags: selectedTagId }),
+          search: search || undefined,
           page_size: -1,
         });
+        if (ignore) return;
         setCurrentDataSources(Array.isArray(response) ? response : []);
+        loadedListQueryRef.current = { tagId: selectedTagId, searchKey: search };
       } catch (error) {
+        if (ignore) return;
         console.error('获取数据源候选列表失败:', error);
         setCurrentDataSources([]);
+        loadedListQueryRef.current = null;
       } finally {
-        setDataSourcesLoading(false);
+        if (!ignore) setDataSourcesLoading(false);
       }
     };
 
-    if (visible && selectedTagId) {
-      void fetchBriefList();
-    }
-  }, [getDataSourceBriefList, search, selectedTagId]);
+    void fetchBriefList();
+    return () => {
+      ignore = true;
+    };
+  }, [getDataSourceBriefList, searchKey, selectedTagId, visible]);
 
-  useEffect(() => {
-    if (visible && tagList.length > 0 && !selectedTagId) {
-      setSelectedTagId(tagList[0].id);
-    }
-  }, [visible, tagList, selectedTagId]);
+  const applySearch = (value: string) => {
+    setSearchValue(value);
+    setSearchKey(value.trim());
+  };
 
-  const handleTagSelect = (tagItemId: number) => {
+  const handleTagSelect = (tagItemId: SelectedDataSourceTag) => {
     setSelectedTagId(tagItemId);
-    setSearch('');
+    applySearch('');
   };
 
   const handleModeChange = (mode: 'dataSource' | 'sceneWidget') => {
     setSelectorMode(mode);
-    setSearch('');
+    applySearch('');
     setHoveredDatasourceId(null);
   };
 
   const handleConfig = (item: DatasourceItem) => {
+    if (onPickSource) {
+      onPickSource(item);
+      return;
+    }
+    if (!hasSupportedChartTypeForSurface(item.chart_type || [], surface)) {
+      message.warning(t('dashboard.sourceHasNoChart'));
+      return;
+    }
     onOpenConfig?.({
       ...item,
       dataSource: item.id,
@@ -150,7 +214,9 @@ const ComponentSelector: React.FC<ComponentSelectorProps> = ({
     () =>
       Array.from(
         new Map(
-          SCENE_WIDGETS.map((item) => [
+          SCENE_WIDGETS.filter((item) =>
+            isSceneWidgetAllowedOnSurface(item.type, surface),
+          ).map((item) => [
             item.category,
             {
               key: item.category,
@@ -160,21 +226,33 @@ const ComponentSelector: React.FC<ComponentSelectorProps> = ({
           ]),
         ).values(),
       ),
-    [t],
+    [surface, t],
   );
 
   const filteredSceneWidgets = useMemo(
     () =>
-      SCENE_WIDGETS.filter((item) => item.category === selectedSceneCategory),
-    [selectedSceneCategory],
+      SCENE_WIDGETS.filter(
+        (item) =>
+          item.category === selectedSceneCategory &&
+          isSceneWidgetAllowedOnSurface(item.type, surface),
+      ),
+    [selectedSceneCategory, surface],
   );
+
+  // 加载态和列表是同一个位置的 div。复用节点时浏览器会把上一次的 scrollTop 恢复回来，所以分类一变就换新节点。
+  const listScrollKey = selectorMode === 'sceneWidget'
+    ? `scene:${selectedSceneCategory}`
+    : `source:${selectedTagId}`;
 
   const menuItems = selectorMode === 'sceneWidget'
     ? sceneCategories
-    : tagList.map((tag) => ({
-      key: tag.id,
-      label: tag.name,
-    }));
+    : [
+      { key: ALL_DATA_SOURCE_TAG, label: t('dashboard.allDataSources') },
+      ...tagList.map((tag) => ({
+        key: tag.id,
+        label: tag.name,
+      })),
+    ];
 
   return (
     <Modal
@@ -187,32 +265,29 @@ const ComponentSelector: React.FC<ComponentSelectorProps> = ({
       styles={{ body: { height: '56vh', overflow: 'hidden' } }}
     >
       <div className={styles.selector}>
-        <div className={styles.modeBar}>
-          <button
-            type="button"
-            className={`${styles.modeButton} ${selectorMode === 'dataSource' ? styles.activeModeButton : ''}`}
-            onClick={() => handleModeChange('dataSource')}
-          >
-            <DatabaseOutlined />
-            {t('dashboard.dataComponents')}
-          </button>
-          <button
-            type="button"
-            className={`${styles.modeButton} ${selectorMode === 'sceneWidget' ? styles.activeModeButton : ''}`}
-            onClick={() => handleModeChange('sceneWidget')}
-          >
-            <ApartmentOutlined />
-            {t('dashboard.sceneComponents')}
-          </button>
-        </div>
+        {surface !== 'report' && !hideSceneWidgets && (
+          <div className={styles.modeBar}>
+            <button
+              type="button"
+              className={`${styles.modeButton} ${selectorMode === 'dataSource' ? styles.activeModeButton : ''}`}
+              onClick={() => handleModeChange('dataSource')}
+            >
+              <DatabaseOutlined />
+              {t('dashboard.dataSource')}
+            </button>
+            <button
+              type="button"
+              className={`${styles.modeButton} ${selectorMode === 'sceneWidget' ? styles.activeModeButton : ''}`}
+              onClick={() => handleModeChange('sceneWidget')}
+            >
+              <ApartmentOutlined />
+              {t('dashboard.sceneComponents')}
+            </button>
+          </div>
+        )}
 
         <div className={styles.content}>
-          <div className={styles.categoryPane}>
-            <div className={styles.categoryTitle}>
-              {selectorMode === 'sceneWidget'
-                ? t('dashboard.sceneComponents')
-                : t('dashboard.dataComponents')}
-            </div>
+          <div className={styles.categoryPane} key={selectorMode}>
             {tagsLoading && selectorMode === 'dataSource' ? (
               <div className={styles.loadingBox}>
                 <Spin size="small" />
@@ -223,7 +298,7 @@ const ComponentSelector: React.FC<ComponentSelectorProps> = ({
                 selectedKeys={
                   selectorMode === 'sceneWidget'
                     ? [selectedSceneCategory]
-                    : selectedTagId ? [selectedTagId.toString()] : []
+                    : [String(selectedTagId)]
                 }
                 items={menuItems}
                 onSelect={({ key }) => {
@@ -231,14 +306,17 @@ const ComponentSelector: React.FC<ComponentSelectorProps> = ({
                     setSelectedSceneCategory(String(key));
                     return;
                   }
-                  handleTagSelect(Number(key));
+                  handleTagSelect(
+                    String(key) === ALL_DATA_SOURCE_TAG
+                      ? ALL_DATA_SOURCE_TAG
+                      : Number(key),
+                  );
                 }}
                 className="border-none [&_.ant-menu-item]:h-8 [&_.ant-menu-item]:leading-8 [&_.ant-menu-item]:mb-1 [&.ant-menu]:border-r-0"
                 style={{
                   backgroundColor: 'transparent',
                   borderRight: 'none',
                 }}
-                theme="light"
               />
             )}
           </div>
@@ -246,16 +324,25 @@ const ComponentSelector: React.FC<ComponentSelectorProps> = ({
           <div className={styles.listPane}>
             {selectorMode === 'dataSource' && (
               <Input.Search
-                placeholder={t('common.search')}
                 allowClear
+                value={searchValue}
+                placeholder={t('common.search')}
                 className={styles.search}
-                onSearch={(value) => setSearch(value)}
-                onClear={() => setSearch('')}
+                onChange={(event) => {
+                  const nextValue = event.target.value;
+                  setSearchValue(nextValue);
+                  if (!nextValue.trim()) {
+                    setSearchKey('');
+                  }
+                }}
+                onSearch={(value) => applySearch(value)}
+                onClear={() => applySearch('')}
               />
             )}
 
             {selectorMode === 'sceneWidget' ? (
               <List
+                key={listScrollKey}
                 size="small"
                 className={styles.cardList}
                 dataSource={filteredSceneWidgets}
@@ -272,7 +359,7 @@ const ComponentSelector: React.FC<ComponentSelectorProps> = ({
                         sceneWidgetType: item.type,
                         defaultWidth: item.defaultWidth,
                         defaultHeight: item.defaultHeight,
-                      } as any)
+                      } as unknown as ComponentSelectorConfigItem)
                     }
                   >
                     <div className={styles.cardIcon}>
@@ -286,11 +373,11 @@ const ComponentSelector: React.FC<ComponentSelectorProps> = ({
                 )}
               />
             ) : dataSourcesLoading ? (
-              <div className={styles.loadingBox}>
+              <div key={listScrollKey} className={styles.loadingBox}>
                 <Spin size="default" />
               </div>
             ) : (
-              <div className={styles.cardList}>
+              <div key={listScrollKey} className={styles.cardList}>
                 <List
                   size="small"
                   dataSource={currentDataSources}

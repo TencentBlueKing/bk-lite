@@ -1,9 +1,7 @@
-import { BUILD_IN_MODEL, CREDENTIAL_LIST } from '@/app/cmdb/constants/asset';
-import { getSvgIcon } from './utils';
+import { CREDENTIAL_LIST } from '@/app/cmdb/constants/asset';
 import dayjs from 'dayjs';
 import { AttrFieldType } from '@/app/cmdb/types/assetManage';
 import {
-  Tag,
   Select,
   Input,
   InputNumber,
@@ -23,7 +21,6 @@ import UserAvatar from '@/components/user-avatar';
 import React from 'react';
 import { useTranslation } from '@/utils/i18n';
 import {
-  ModelIconItem,
   ColumnItem,
   UserItem,
   SubGroupItem,
@@ -39,12 +36,18 @@ import {
 } from '@/app/cmdb/types/assetManage';
 import useAssetDataStore from '@/app/cmdb/store/useAssetDataStore';
 import {
+  isCloudRegionAttr,
+} from '@/app/cmdb/utils/cloudRegion';
+import {
   getCollectTaskLinkMeta,
 } from '@/app/cmdb/utils/collectTask';
 import TableFieldEditor from './tableFieldEditor';
 import TagCascaderEditor from './tagCascaderEditor';
-import TagCapsuleGroup from '@/app/cmdb/components/tag-capsule-group';
+import TagCapsuleGroup from '@/components/tag-capsule-group';
 import { getTagDisplayText } from '@/app/cmdb/utils/tag';
+import { HealthStatusTag, formatPowerState } from '@/app/cmdb/utils/health';
+import AttrFieldHint from '@/app/cmdb/components/attrFieldHint';
+import { YesNoBadge } from '@/app/cmdb/utils/statusTone';
 import {
   FileFieldUpload,
   FileFieldDisplay,
@@ -150,7 +153,7 @@ const TableFieldReadonlyDisplay: React.FC<{
       return sum + (col.column_type === 'number' ? 160 : 220);
     }, 0);
 
-    return Math.max(totalColumnWidth, 960);
+    return totalColumnWidth;
   }, [sortedCols]);
 
   const handleExport = () => {
@@ -264,7 +267,12 @@ export const renderUserDisplay = (
   if (context === 'table') {
     return (
       <div className="flex items-center gap-2 max-h-[28px] overflow-hidden">
-        <UserAvatar key={users[0].id} userName={formatUserName(users[0])} size="small" />
+        <UserAvatar
+          key={users[0].id}
+          userId={users[0].id}
+          userName={formatUserName(users[0])}
+          avatarUrl={typeof users[0].avatar_url === 'string' ? users[0].avatar_url : undefined}
+        />
         {users.length > 1 && (
           <Tooltip
             title={
@@ -289,7 +297,12 @@ export const renderUserDisplay = (
   return (
     <div className="flex items-center gap-2 flex-wrap">
       {users.map((user) => (
-        <UserAvatar key={user.id} userName={formatUserName(user)} />
+        <UserAvatar
+          key={user.id}
+          userId={user.id}
+          userName={formatUserName(user)}
+          avatarUrl={typeof user.avatar_url === 'string' ? user.avatar_url : undefined}
+        />
       ))}
     </div>
   );
@@ -363,45 +376,7 @@ export const OrganizationField: React.FC<{ value: any; hideUserAvatar?: boolean 
   return getOrganizationDisplayText(value, flatGroups);
 };
 
-export const iconList = getSvgIcon();
-// 图标套切换点：'/assets/icons'（扁平蓝块） | '/assets/icons-realistic'（写实立体）
-const CMDB_ICON_DIR = '/assets/icons-realistic';
-export function getIconUrl(tex: ModelIconItem) {
-  try {
-    const icn = tex.icn || '';
-
-    // 查找显示的图标：
-    // 1) icn 直接是完整文件名（后端配置形如 cc-switch2_交换机）
-    // 2) 兼容历史 'icon-xxx' 前缀，并按图标 key（文件名首个下划线前的部分）匹配
-    let showIcon = icn ? iconList.find((item) => item.url === icn) : undefined;
-    if (!showIcon && icn) {
-      const raw = icn.includes('icon-') ? icn.split('icon-')[1] : icn;
-      const key = raw?.split('_')[0];
-      showIcon = iconList.find((item) => item.key === key);
-    }
-
-    // 如果显示图标存在，直接返回相应的图标路径
-    if (showIcon) {
-      return `${CMDB_ICON_DIR}/${showIcon.url}.svg`;
-    }
-
-    // 查找内置模型和对应图标
-    const isBuilt = BUILD_IN_MODEL.find((item) => item.key === tex.model_id);
-    const builtIcon = isBuilt
-      ? iconList.find((item) => item.key === isBuilt.icon)
-      : null;
-
-    // 使用内置模型图标或者默认图标
-    const iconUrl = builtIcon?.url || 'cc-default_默认';
-
-    // 返回图标路径
-    return `${CMDB_ICON_DIR}/${iconUrl}.svg`;
-  } catch (e) {
-    // 记录错误日志并返回默认图标
-    console.error('Error in getIconUrl:', e);
-    return `${CMDB_ICON_DIR}/cc-default_默认.svg`;
-  }
-}
+export { getIconUrl, iconList } from '@/app/cmdb/utils/modelIcon';
 
 // 深克隆
 export const deepClone = (obj: any, hash = new WeakMap()) => {
@@ -498,12 +473,25 @@ export const getAssetColumns = (config: {
   attrList: AttrFieldType[];
   userList?: UserItem[];
   t?: any;
+  showFieldHint?: boolean;
+  sortable?: boolean;
 }): ColumnItem[] => {
+  const showFieldHint = config.showFieldHint !== false;
+  const sortable = config.sortable === true;
   return config.attrList.map((item: AttrFieldType) => {
     const attrType = item.attr_type;
     const attrId = item.attr_id;
     const columnItem: ColumnItem = {
       title: item.attr_name,
+      headerTitle: showFieldHint ? (
+        <AttrFieldHint
+          name={item.attr_name}
+          attrType={attrType}
+          userPrompt={item.user_prompt}
+          placement="bottomLeft"
+          t={config.t}
+        />
+      ) : undefined,
       dataIndex: attrId,
       key: attrId,
       width: 180,
@@ -511,6 +499,9 @@ export const getAssetColumns = (config: {
       ellipsis: {
         showTitle: false,
       },
+      ...(sortable && ['int', 'float', 'time', 'bool', 'str'].includes(attrType)
+        ? { sorter: () => 0 }
+        : {}),
     };
     switch (attrType) {
       case 'user':
@@ -536,11 +527,7 @@ export const getAssetColumns = (config: {
         return {
           ...columnItem,
           render: (_: unknown, record: any) => (
-            <>
-              <Tag color={record[attrId] ? 'green' : 'geekblue'}>
-                {record[attrId] ? 'Yes' : 'No'}
-              </Tag>
-            </>
+            <YesNoBadge value={Boolean(record[attrId])} />
           ),
         };
       case 'enum':
@@ -690,10 +677,24 @@ export const getAssetColumns = (config: {
               return renderCollectTaskValue(record[attrId]);
             }
 
+            if (attrId === 'health') {
+              return <HealthStatusTag value={record[attrId]} />;
+            }
+
+            if (attrId === 'power_state') {
+              const text = formatPowerState(record[attrId]);
+              return (
+                <EllipsisWithTooltip
+                  className="whitespace-nowrap overflow-hidden text-ellipsis"
+                  text={text}
+                ></EllipsisWithTooltip>
+              );
+            }
+
             return (
               <EllipsisWithTooltip
                 className="whitespace-nowrap overflow-hidden text-ellipsis"
-                text={record[attrId] || '--'}
+                text={record[attrId] || <span className="table-placeholder">--</span>}
               ></EllipsisWithTooltip>
             );
           },
@@ -714,10 +715,9 @@ const getCloudRegionDisplayName = (
   }
 
   if (
-    !(
-      (attrId === 'cloud' && modelId === 'host') ||
-      (attrId === 'cloud_id' && modelId === 'subnet')
-    )
+    !isCloudRegionAttr(attrId) ||
+    (attrId === 'cloud' && modelId !== 'host') ||
+    (attrId === 'cloud_id' && modelId !== 'subnet')
   ) {
     return null;
   }
@@ -761,7 +761,7 @@ export const getFieldItem = (config: {
           }}
         >
           {cloudOptions.map((opt: any) => (
-            <Select.Option key={String(opt.proxy_id)} value={String(opt.proxy_id)}>
+            <Select.Option key={String(opt.proxy_id)} value={Number(opt.proxy_id)}>
               {opt.proxy_name}
             </Select.Option>
           ))}
@@ -991,6 +991,15 @@ export const getFieldItem = (config: {
             {meta.displayText}
           </a>
         );
+      }
+      if (config.fieldItem.attr_id === 'health') {
+        if (config.hideUserAvatar) {
+          return config.value ? String(config.value) : '--';
+        }
+        return <HealthStatusTag value={config.value} />;
+      }
+      if (config.fieldItem.attr_id === 'power_state') {
+        return formatPowerState(config.value);
       }
       return config.value || '--';
     case 'table':

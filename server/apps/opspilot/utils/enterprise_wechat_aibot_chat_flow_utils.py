@@ -1,18 +1,18 @@
 import json
-import logging
 import re
 from typing import Any
 
 import requests
 from django.http import HttpRequest, HttpResponse
 
+from apps.core.logger import opspilot_logger as logger
 from apps.opspilot.models import Bot, BotWorkFlow
+from apps.opspilot.services.wiki.chat_material_service import WIKI_MATERIAL_ACTOR_KEY, external_actor
 from apps.opspilot.utils.base_chat_flow_utils import BaseChatFlowUtils
 from apps.opspilot.utils.chat_flow_utils.engine.factory import create_chat_flow_engine
 from apps.opspilot.utils.enterprise_wechat_aibot_crypto import EnterpriseWechatAibotCrypto, EnterpriseWechatAibotCryptoError
+from apps.opspilot.utils.flow_locale import WORKBENCH_DEFAULT_LOCALE
 from apps.opspilot.utils.workflow_sensitive_config import decrypt_workflow_sensitive_config
-
-logger = logging.getLogger(__name__)
 
 
 class EnterpriseWechatAibotChatFlowUtils(BaseChatFlowUtils):
@@ -35,9 +35,11 @@ class EnterpriseWechatAibotChatFlowUtils(BaseChatFlowUtils):
             "node_id": node_id,
             "channel": EnterpriseWechatAibotChatFlowUtils.channel_code,
             "is_third_party": True,
+            "locale": WORKBENCH_DEFAULT_LOCALE,
             "entry_type": EnterpriseWechatAibotChatFlowUtils.channel_code,
             "session_id": session_id,
             "response_url": message.get("response_url") or "",
+            WIKI_MATERIAL_ACTOR_KEY: external_actor(sender_id),
         }
 
     @classmethod
@@ -53,8 +55,16 @@ class EnterpriseWechatAibotChatFlowUtils(BaseChatFlowUtils):
     def get_webhook_config(cls, config: dict[str, Any]) -> dict[str, Any] | None:
         if config.get("connectionMode", "webhook") != "webhook":
             return None
-        webhook = config.get("webhook") or {}
-        if not webhook.get("token") or not webhook.get("encodingAESKey"):
+        webhook = dict(config.get("webhook") or {})
+        token = webhook.get("token")
+        aes_key = webhook.get("encodingAESKey")
+        if isinstance(token, str):
+            token = token.strip()
+            webhook["token"] = token
+        if isinstance(aes_key, str):
+            aes_key = aes_key.strip()
+            webhook["encodingAESKey"] = aes_key
+        if not token or not aes_key:
             return None
         return webhook
 

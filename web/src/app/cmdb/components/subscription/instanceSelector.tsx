@@ -13,6 +13,8 @@ import type {
   InstancesFilter,
 } from '@/app/cmdb/types/subscription';
 import type { AttrFieldType, UserItem } from '@/app/cmdb/types/assetManage';
+import { toCmdbInstanceOptions } from '@/app/cmdb/utils/instanceOption';
+import { parseCloudRegionId, toCloudSelectValue } from '@/app/cmdb/utils/cloudRegion';
 import {
   getFieldType,
   getEnumOptions,
@@ -177,11 +179,14 @@ const toFilterItem = (row: ConditionRow, field?: AttrFieldType): FilterItem | nu
         return null;
       }
       const rawValue = Array.isArray(row.value) ? row.value[0] : row.value;
-      const isNumeric = typeof rawValue === 'number' || /^\d+$/.test(String(rawValue));
+      const cloudId = parseCloudRegionId(rawValue);
+      if (cloudId === null) {
+        return null;
+      }
       return {
         field: row.field,
-        type: isNumeric ? 'int=' : 'str=',
-        value: isNumeric ? Number(rawValue) : String(rawValue),
+        type: 'int=',
+        value: cloudId,
       };
     }
     default:
@@ -229,8 +234,8 @@ function ConditionValueInput({
           allowClear
           showSearch
           placeholder={t('subscription.pleaseSelectValue')}
-          value={row.value as string | number | undefined}
-          options={cloudOptions.map((item) => ({ label: item.proxy_name, value: item.proxy_id }))}
+          value={toCloudSelectValue(row.value)}
+          options={cloudOptions.map((item) => ({ label: item.proxy_name, value: Number(item.proxy_id) }))}
           onChange={(value) => onChange(value)}
         />
       );
@@ -336,7 +341,7 @@ const InstanceSelector: React.FC<InstanceSelectorProps> = ({
   const { searchInstances } = useInstanceApi();
   const common = useCommon();
   const cloudOptions = useAssetDataStore((state) => state.cloud_list);
-  const [instanceOptions, setInstanceOptions] = useState<{ label: string; value: number }[]>([]);
+  const [instanceOptions, setInstanceOptions] = useState<{ label: string; value: string }[]>([]);
   const [loading, setLoading] = useState(false);
   const [conditionRows, setConditionRows] = useState<ConditionRow[]>([]);
   
@@ -347,7 +352,7 @@ const InstanceSelector: React.FC<InstanceSelectorProps> = ({
 
   const conditionValue = (value as ConditionFilter) || { query_list: [] };
   const queryList = conditionValue.query_list || [];
-  const instancesValue = (value as InstancesFilter) || { instance_ids: [] };
+  const instancesValue = (value as InstancesFilter) || { instance_uuids: [] };
   const serializedQueryList = useMemo(() => JSON.stringify(queryList), [queryList]);
   const userList = common?.userList || [];
 
@@ -405,12 +410,7 @@ const InstanceSelector: React.FC<InstanceSelectorProps> = ({
       .then((data: any) => {
         const insts = Array.isArray(data?.insts) ? data.insts : [];
         setInstanceOptions(
-          insts
-            .map((item: any) => ({
-              value: Number(item?._id),
-              label: item?.inst_name || item?.name || item?.ip_addr || String(item?._id || ''),
-            }))
-            .filter((item: { label: string; value: number }) => item.label && !Number.isNaN(item.value)),
+          toCmdbInstanceOptions(insts).map(({ label, value }) => ({ label, value })),
         );
       })
       .catch(() => {
@@ -422,12 +422,12 @@ const InstanceSelector: React.FC<InstanceSelectorProps> = ({
   }, [filterType, modelId]);
 
   const mergedInstanceOptions = useMemo(() => {
-    const selectedFallbackOptions = (instancesValue.instance_ids || [])
+    const selectedFallbackOptions = (instancesValue.instance_uuids || [])
       .filter((id) => !instanceOptions.some((item) => item.value === id))
       .map((id) => ({ label: String(id), value: id }));
 
     return [...instanceOptions, ...selectedFallbackOptions];
-  }, [instanceOptions, instancesValue.instance_ids]);
+  }, [instanceOptions, instancesValue.instance_uuids]);
 
   const addConditionRow = () => {
     userEditedRef.current = true;
@@ -542,7 +542,7 @@ const InstanceSelector: React.FC<InstanceSelectorProps> = ({
             </div>
           </div>
         ) : (
-          <div className={styles.emptyState}>{t('subscription.addConditionHint')}</div>
+          <div className={styles.emptyState}>{t('subscription.emptyConditionHint')}</div>
         )}
       </div>
     );
@@ -559,10 +559,10 @@ const InstanceSelector: React.FC<InstanceSelectorProps> = ({
       loading={loading}
       showSearch
       optionFilterProp="label"
-      value={instancesValue.instance_ids || []}
+      value={instancesValue.instance_uuids || []}
       onChange={(vals) =>
         onChange({
-          instance_ids: vals.map((item) => Number(item)).filter((item) => !Number.isNaN(item)),
+          instance_uuids: vals.map((item) => String(item)).filter((item) => item.length > 0),
         })
       }
     />

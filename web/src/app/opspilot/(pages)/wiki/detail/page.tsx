@@ -1,11 +1,17 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  AuditOutlined,
+  BookOutlined,
+  DashboardOutlined,
+  FileTextOutlined,
+  HistoryOutlined,
+  SettingOutlined,
+} from '@ant-design/icons';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useTranslation } from '@/utils/i18n';
-import TopSection from '@/components/top-section';
 import WithSideMenuLayout from '@/components/sub-layout';
-import OnelineEllipsisIntro from '@/app/opspilot/components/oneline-ellipsis-intro';
 import { MenuItem } from '@/types/index';
 import { useWikiApi } from '@/app/opspilot/api/wiki';
 import { WikiKnowledgeBase } from '@/app/opspilot/types/wiki';
@@ -15,6 +21,12 @@ import KnowledgeTab from '@/app/opspilot/components/wiki/KnowledgeTab';
 import MaterialTab from '@/app/opspilot/components/wiki/MaterialTab';
 import OverviewTab from '@/app/opspilot/components/wiki/OverviewTab';
 import SettingsTab from '@/app/opspilot/components/wiki/SettingsTab';
+import { buildWikiDetailTabPath } from '@/app/opspilot/utils/wikiMaterialRoutes';
+import { pickStableIcon } from '@/app/opspilot/utils/pickStableIcon';
+import OpsPilotEntityDetailIntro from '@/app/opspilot/components/opspilot-entity-detail-intro';
+
+const WIKI_MENU_ICON_CLASS_NAME = 'text-[16px]';
+const WIKI_ICON_POOL = ['zhishiku1', 'zhishiku3', 'zhishiku2', 'zhishiku'];
 
 const WikiDetailPage: React.FC = () => {
   const { t } = useTranslation();
@@ -38,31 +50,78 @@ const WikiDetailPage: React.FC = () => {
   // 首次进入(无 tab)补上 ?tab=overview,使左侧菜单默认高亮"概览"(replace 不污染后退栈)
   useEffect(() => {
     if (kbId && !searchParams?.get('tab')) {
-      const p = new URLSearchParams(searchParams?.toString() || '');
-      p.set('tab', 'overview');
-      router.replace(`/opspilot/wiki/detail?${p.toString()}`);
+      router.replace(
+        buildWikiDetailTabPath({
+          kbId,
+          tab: 'overview',
+          searchParams,
+        }),
+      );
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [kbId, searchParams]);
 
   // 左侧菜单(统一 opspilot 详情布局,参考智能体/记忆):activeKeyword 模式按 ?tab= 区分页签,
-  // 菜单 url 需自带完整查询串(保留 id/name/desc + 设置 tab),激活态匹配 item.name。
+  // 菜单 url 只保留共享查询 + 目标页签私有状态，避免资料详情 materialId 串到其他页签。
   const menuItems: MenuItem[] = useMemo(() => {
-    const base = (tab: string) => {
-      const p = new URLSearchParams(searchParams?.toString() || '');
-      p.set('tab', tab);
-      return `/opspilot/wiki/detail?${p.toString()}`;
-    };
+    const base = (tab: string) =>
+      buildWikiDetailTabPath({
+        kbId,
+        tab,
+        searchParams,
+      });
     return [
-      { title: t('wiki.overview'), url: base('overview'), icon: 'tongji', name: 'overview', operation: [] },
-      { title: t('wiki.material'), url: base('material'), icon: 'wendang', name: 'material', operation: [] },
-      { title: t('wiki.knowledge'), url: base('knowledge'), icon: 'zhishitupu', name: 'knowledge', operation: [] },
-      { title: t('wiki.buildRecord'), url: base('build'), icon: 'biangengjilu', name: 'build', operation: [] },
-      { title: t('wiki.check'), url: base('check'), icon: 'yichangjiance', name: 'check', operation: [] },
-      { title: t('wiki.settings'), url: base('settings'), icon: 'shezhi', name: 'settings', operation: [] },
+      {
+        title: t('wiki.overview'),
+        url: base('overview'),
+        icon: 'tongji',
+        iconNode: <DashboardOutlined className={WIKI_MENU_ICON_CLASS_NAME} />,
+        name: 'overview',
+        operation: [],
+      },
+      {
+        title: t('wiki.material'),
+        url: base('material'),
+        icon: 'shiyongwendang',
+        iconNode: <FileTextOutlined className={WIKI_MENU_ICON_CLASS_NAME} />,
+        name: 'material',
+        operation: [],
+      },
+      {
+        title: t('wiki.knowledge'),
+        url: base('knowledge'),
+        icon: 'zhishiku1',
+        iconNode: <BookOutlined className={WIKI_MENU_ICON_CLASS_NAME} />,
+        name: 'knowledge',
+        operation: [],
+      },
+      {
+        title: t('wiki.buildRecord'),
+        url: base('build'),
+        icon: 'biangengjilu',
+        iconNode: <HistoryOutlined className={WIKI_MENU_ICON_CLASS_NAME} />,
+        name: 'build',
+        operation: [],
+      },
+      {
+        title: t('wiki.check'),
+        url: base('check'),
+        icon: 'ceshi',
+        iconNode: <AuditOutlined className={WIKI_MENU_ICON_CLASS_NAME} />,
+        name: 'check',
+        operation: [],
+      },
+      {
+        title: t('wiki.settings'),
+        url: base('settings'),
+        icon: 'shezhi',
+        iconNode: <SettingOutlined className={WIKI_MENU_ICON_CLASS_NAME} />,
+        name: 'settings',
+        operation: [],
+      },
     ];
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [t, searchParams]);
+  }, [t, kbId, searchParams]);
 
   if (!kbId) {
     return <div className="p-4 text-gray-500">{t('wiki.empty')}</div>;
@@ -87,10 +146,23 @@ const WikiDetailPage: React.FC = () => {
     }
   };
 
+  const iconType =
+    pickStableIcon(kbId, WIKI_ICON_POOL, kb?.name) || 'zhishiku1';
+
+  const intro = (
+    <OpsPilotEntityDetailIntro
+      name={kb?.name}
+      description={kb?.introduction}
+      iconType={iconType}
+      fallbackTitle={t('wiki.detail.title', '知识库详情')}
+      emptyIntroText={t('wiki.detail.noIntro', '暂无简介')}
+    />
+  );
+
   return (
     <WithSideMenuLayout
-      topSection={<TopSection title={t('wiki.title')} content={t('wiki.description')} />}
-      intro={<OnelineEllipsisIntro name={kb?.name || ''} desc={kb?.introduction || ''} />}
+      intro={intro}
+      introLayout="unified"
       activeKeyword
       keywordName="tab"
       customMenuItems={menuItems}

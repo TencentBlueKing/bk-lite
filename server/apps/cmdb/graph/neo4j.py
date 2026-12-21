@@ -3,11 +3,13 @@ import os
 from typing import List, Union
 
 from dotenv import load_dotenv
-from neo4j import GraphDatabase
+from neo4j import GraphDatabase, Query
 from neo4j.graph import Path
 
 from apps.cmdb.constants.constants import INSTANCE, ModelConstraintKey
-from apps.cmdb.graph.format_type import FORMAT_TYPE_PARAMS, ParameterCollector
+from apps.cmdb.display_field import ExcludeFieldsCache
+from apps.cmdb.graph.format_type import FORMAT_TYPE_PARAMS, ParameterCollector, apply_node_alias, attr_values_equal, coerce_cloud_id_properties
+from apps.cmdb.graph.validators import CQLValidator, group_property_maps
 from apps.cmdb.services.unique_rule import raise_unique_rule_conflict_if_needed
 from apps.core.exceptions.base_app_exception import BaseAppException
 from apps.core.logger import cmdb_logger as logger
@@ -16,6 +18,9 @@ load_dotenv()
 
 
 class Neo4jClient:
+    # 与 FalkorDBClient 对齐：全文检索权限条件走参数化 Cypher。
+    ENABLE_PARAMETERIZATION = True
+
     def __init__(self):
         self.driver = GraphDatabase.driver(
             os.getenv("NEO4J_URI"),
@@ -45,7 +50,7 @@ class Neo4jClient:
 
     def entity_to_dict(self, data: tuple):
         """将使用single查询的结果转换成字典类型"""
-        return dict(_id=data[0].id, _label=list(data[0].labels)[0], **data[0]._properties)
+        return dict(_id=data[0].id, _label=list(data[0].labels)[0], **coerce_cloud_id_properties(dict(data[0]._properties)))
 
     def edge_to_list(self, data: iter, return_entity: bool):
         """将使用fetchall查询的结果转换成列表类型"""
@@ -102,7 +107,7 @@ class Neo4jClient:
 
         for exist_item in exist_items:
             for attr in check_attrs:
-                if exist_item[attr] == item[attr]:
+                if attr_values_equal(attr, exist_item[attr], item[attr]):
                     not_only_attr.add(attr)
 
         if not not_only_attr:
@@ -173,7 +178,7 @@ class Neo4jClient:
             validation_errors = FieldValidator.validate_instance_data(properties, attrs)
             if validation_errors:
                 error_msg = "; ".join([f"{err['field_name']}: {err['error']}" for err in validation_errors])
-                raise BaseAppException(f"字段校验失败: {error_msg}")
+                raise BaseAppException(f"字段校验失败: {error_msg}", log=False)
 
         # 校验唯一属性
         self.check_unique_attr(properties, check_attr_map.get("is_only", {}), exist_items)
@@ -298,7 +303,14 @@ class Neo4jClient:
             results.append(result)
         return results
 
-    def format_search_params(self, params: list, param_type: str = "AND", collector: ParameterCollector = None):
+    def format_search_params(
+        self,
+        params: list,
+        param_type: str = "AND",
+        collector: ParameterCollector = None,
+        param_collector: ParameterCollector = None,
+        alias: str = "n",
+    ):
         """
         参数化查询格式化（使用 FORMAT_TYPE_PARAMS 消除 Cypher 注入风险）。
 
@@ -306,10 +318,13 @@ class Neo4jClient:
           - params_str: 带 $placeholder 的 Cypher WHERE 子句片段
           - query_params: 传给 session.run 的参数字典
 
-        bool: {"field": "is_host", "type": "bool", "value": True} -> "n.is_host = $bool1"
+        bool true: {"field": "is_host", "type": "bool", "value": True} -> "n.is_host = $bool1"
+        bool false: {"field": "is_host", "type": "bool", "value": False} -> "(n.is_host = $bool1 OR n.is_host IS NULL)"
         str=: {"field": "name", "type": "str=", "value": "host"} -> "n.name = $str1"
         id=:  {"field": "id",   "type": "id=",  "value": 115}   -> "ID(n) = $id1"
         """
+        if collector is None:
+            collector = param_collector
         if collector is None:
             collector = ParameterCollector()
 
@@ -322,7 +337,7 @@ class Neo4jClient:
             parts.append(method(param, collector))
 
         params_str = f"({sep.join(parts)})" if parts else ""
-        return params_str, collector.get_params()
+        return apply_node_alias(params_str, alias), collector.get_params()
 
     def format_final_params(self, search_params: list, search_param_type: str = "AND", permission_params=""):
         """组合用户查询条件与权限条件，返回 (combined_str, query_params) 元组。"""
@@ -347,6 +362,12 @@ class Neo4jClient:
         param_type="AND",
         permission_params: str = "",
         permission_or_creator_filter: dict = None,
+        format_permission_dict: dict = None,
+        organization_field: str = "organization",
+        case_sensitive: bool = True,
+        include_count: bool = True,
+        fields: list[str] | None = None,
+        order_clause: str | None = None,
     ):
         """
         查询实体
@@ -354,7 +375,23 @@ class Neo4jClient:
         label_str = f":{label}" if label else ""
 
         # 处理权限或创建人的OR条件
-        if permission_or_creator_filter:
+        if format_permission_dict:
+            collector = ParameterCollector()
+            base_params, _ = self.format_search_params(params, param_type=param_type, collector=collector)
+            permission_filters = []
+            for organization_id, query_list in format_permission_dict.items():
+                organization_params, _ = self.format_search_params(
+                    [{"field": organization_field, "type": "list[]", "value": [organization_id]}],
+                    collector=collector,
+                )
+                scoped_params, _ = self.format_search_params(query_list, param_type="OR", collector=collector)
+                parts = [part for part in (organization_params, scoped_params) if part]
+                if parts:
+                    permission_filters.append(f"({' AND '.join(parts)})")
+            permission_clause = f"({' OR '.join(permission_filters)})" if permission_filters else ""
+            params_str = " AND ".join(part for part in (base_params, permission_clause) if part)
+            query_params = collector.get_params()
+        elif permission_or_creator_filter:
             inst_names = permission_or_creator_filter.get("inst_names", [])
             creator = permission_or_creator_filter.get("creator")
 
@@ -387,19 +424,72 @@ class Neo4jClient:
 
         params_str = f"WHERE {params_str}" if params_str else params_str
 
-        sql_str = f"MATCH (n{label_str}) {params_str} RETURN n"
+        from apps.cmdb.graph.export_query import entity_projection
+
+        projection = "n" if fields is None else entity_projection(fields)
+        sql_str = f"MATCH (n{label_str}) {params_str} RETURN {projection}"
 
         # order by
-        sql_str += f" ORDER BY n.{order} {order_type}" if order else f" ORDER BY ID(n) {order_type}"
+        if order_clause:
+            sql_str += order_clause
+        else:
+            sql_str += f" ORDER BY n.{order} {order_type}" if order else f" ORDER BY ID(n) {order_type}"
 
         count_str = f"MATCH (n{label_str}) {params_str} RETURN COUNT(n) AS count"
         count = None
-        if page:
+        if page and include_count:
             count = self.session.run(count_str, **query_params).single()["count"]
+        if page:
             sql_str += f" SKIP {page['skip']} LIMIT {page['limit']}"
 
         objs = self.session.run(sql_str, **query_params)
+        if fields is not None:
+            return [coerce_cloud_id_properties(dict(record[0])) for record in objs], count
         return self.entity_to_list(objs), count
+
+    def query_scalar_rows(self, query: str, params: dict | None = None) -> list[dict]:
+        """执行返回标量列的查询。调用方需要已打开的 session。"""
+        records = self.session.run(query, params or {})
+        return [record.data() for record in records]
+
+    def query_compiled_entities(
+        self,
+        match,
+        params,
+        page=None,
+        order=None,
+        order_type="ASC",
+        fields=None,
+        include_count=True,
+        order_clause=None,
+    ):
+        from apps.cmdb.graph.advanced_filter import ADVANCED_FILTER_TIMEOUT_SECONDS, AdvancedFilterTimeout, data_and_count_statements
+        from apps.cmdb.graph.export_query import entity_projection
+
+        validated_order = CQLValidator.validate_field(order) if order else None
+        validated_order_type = CQLValidator.validate_order_type(order_type)
+        projection = "n" if fields is None else entity_projection(fields)
+        data_sql, count_sql = data_and_count_statements(match, projection, validated_order, validated_order_type, page, order_clause=order_clause)
+        try:
+            count = None
+            if page and include_count:
+                count = self.session.run(count_sql, params or {}, timeout=ADVANCED_FILTER_TIMEOUT_SECONDS).single()["count"]
+            objs = self.session.run(data_sql, params or {}, timeout=ADVANCED_FILTER_TIMEOUT_SECONDS)
+        except Exception as exc:
+            if "timeout" in str(exc).lower():
+                raise AdvancedFilterTimeout("关联筛选查询超时，请缩小条件范围") from exc
+            raise
+        if fields is not None:
+            return [coerce_cloud_id_properties(dict(record[0])) for record in objs], count
+        return self.entity_to_list(objs), count
+
+    def query_cloud_cost(self, plan):
+        """执行云成本只读查询计划并返回稳定的字典行。"""
+        from apps.cmdb.services.cloud_cost.query import CLOUD_COST_QUERY_TIMEOUT_SECONDS, compile_cloud_cost_query
+
+        compiled = compile_cloud_cost_query(plan)
+        query = Query(compiled.statement, timeout=CLOUD_COST_QUERY_TIMEOUT_SECONDS)
+        return [dict(record) for record in self.session.run(query, **compiled.params)]
 
     def query_entity_by_id(self, id: int):
         """
@@ -428,6 +518,15 @@ class Neo4jClient:
         if not objs:
             return []
         return self.entity_to_list(objs)
+
+    def query_export_associations(self, model_id, inst_uuids, association_ids):
+        from apps.cmdb.graph.export_query import export_association_queries
+
+        return [
+            dict(row)
+            for statement, params in export_association_queries(model_id, inst_uuids, association_ids)
+            for row in self.session.run(statement, **params)
+        ]
 
     def query_edge(
         self,
@@ -476,10 +575,13 @@ class Neo4jClient:
         check_attr_map: dict,
         exist_items: list,
         check: bool = True,
+        attrs: list = None,
     ):
         """
         设置实体属性
         """
+        from apps.cmdb.constants.constants import INSTANCE
+
         if check:
             # 校验唯一属性
             self.check_unique_attr(
@@ -490,7 +592,7 @@ class Neo4jClient:
             )
 
             self.check_unique_rules(
-                [properties],
+                check_attr_map.get("validation_items") or [properties],
                 check_attr_map.get("unique_rules", []),
                 exist_items,
                 check_attr_map.get("attrs_by_id", {}),
@@ -502,6 +604,14 @@ class Neo4jClient:
 
             # 取出可编辑属性
             properties = self.get_editable_attr(properties, check_attr_map.get("editable", {}))
+
+        if label == INSTANCE and attrs:
+            from apps.cmdb.validators import FieldValidator
+
+            validation_errors = FieldValidator.validate_instance_data(properties, attrs)
+            if validation_errors:
+                error_msg = "; ".join([f"{err['field_name']}: {err['error']}" for err in validation_errors])
+                raise BaseAppException(f"字段校验失败: {error_msg}", log=False)
 
         nodes = self.batch_update_node_properties(label, entity_ids, properties)
         return self.entity_to_list(nodes)
@@ -529,6 +639,36 @@ class Neo4jClient:
         nodes = self.session.run(f"MATCH (n{label_str}) WHERE id(n) IN {node_ids} SET {properties_str} RETURN n")
         return nodes
 
+    def batch_update_node_property_values(self, label: str, field: str, property_values: list[dict]):
+        """在一次图查询中为不同节点写入同一字段的不同值。"""
+        validated_label = CQLValidator.validate_label(label)
+        validated_field = CQLValidator.validate_field(field)
+        validated_property_values = CQLValidator.validate_property_values(property_values)
+        if not validated_property_values:
+            return []
+
+        query = (
+            f"UNWIND $property_values AS row " f"MATCH (n:{validated_label}) WHERE id(n) = row.id " f"SET n.{validated_field} = row.value RETURN n"
+        )
+        result = self.session.run(query, property_values=validated_property_values)
+        return self.entity_to_list(result)
+
+    def batch_set_node_properties(self, label: str, rows: list[dict]):
+        """一次查询按节点写入各自的属性。属性名相同的节点合并成一条 SET。"""
+        validated_label = CQLValidator.validate_label(label)
+        validated_rows = CQLValidator.validate_property_maps(rows)
+        if not validated_rows:
+            return []
+
+        updated = []
+        for fields, group in group_property_maps(validated_rows):
+            assignments = ", ".join(f"n.{field} = row.{field}" for field in fields)
+            payload = [{"id": item["id"], **item["properties"]} for item in group]
+            query = f"UNWIND $rows AS row MATCH (n:{validated_label}) WHERE id(n) = row.id SET {assignments} RETURN n"
+            result = self.session.run(query, rows=payload)
+            updated.extend(self.entity_to_list(result))
+        return updated
+
     def format_properties_remove(self, attrs: list):
         """格式化properties的remove数据"""
         properties_str = ""
@@ -549,6 +689,21 @@ class Neo4jClient:
         """批量删除实体"""
         label_str = f":{label}" if label else ""
         self.session.run(f"MATCH (n{label_str}) WHERE id(n) IN {entity_ids} DETACH DELETE n")
+
+    def delete_entity_if_unchanged(self, label: str, instance: dict) -> bool:
+        """仅删除对账时的同一实例版本，避免删除已刷新或转移归属的资产。"""
+        validated_label = CQLValidator.validate_label(label)
+        params = {"id": CQLValidator.validate_id(instance["_id"])}
+        conditions = ["ID(n) = $id"]
+        for field in ("model_id", "inst_uuid", "collect_task", "collect_time"):
+            value = instance.get(field)
+            if value is None:
+                conditions.append(f"n.{field} IS NULL")
+            else:
+                conditions.append(f"n.{field} = ${field}")
+                params[field] = value
+        query = f"MATCH (n:{validated_label}) WHERE {' AND '.join(conditions)} " "WITH n, ID(n) AS deleted_id DETACH DELETE n RETURN deleted_id"
+        return self.session.run(query, params).single() is not None
 
     def detach_delete_entity(self, label: str, id: int):
         """删除实体，以及实体的关联关系"""
@@ -621,11 +776,8 @@ class Neo4jClient:
             "ID(dev2) AS peer_id, dev2.inst_name AS peer_name, dev2.model_id AS peer_model, "
             "ID(e2) AS rel_id"
         )
-        objs = self.session.run(
-            query, inst_id=int(inst_id), belong=belong_asst_id, connect=connect_asst
-        )
-        keys = ["dev_id", "dev_name", "dev_model", "local_if", "peer_if",
-                "peer_id", "peer_name", "peer_model", "rel_id"]
+        objs = self.session.run(query, inst_id=int(inst_id), belong=belong_asst_id, connect=connect_asst)
+        keys = ["dev_id", "dev_name", "dev_model", "local_if", "peer_if", "peer_id", "peer_name", "peer_model", "rel_id"]
         return [{k: record[k] for k in keys} for record in objs]
 
     def format_topo_lite(self, start_id, objs, entity_is_src=True, depth: int = 3, exclude_ids=None):
@@ -957,39 +1109,141 @@ class Neo4jClient:
 
         return {i[group_by_attr]: i["count"] for i in data}
 
-    def full_text(self, search: str, permission_params: str = "", instance_permission_params: dict = None, created: str = ""):
-        """全文检索"""
-        if instance_permission_params is None:
-            instance_permission_params = {}
+    def _full_text_where(
+        self,
+        *,
+        search: str,
+        permission_params: str = "",
+        inst_name_params: str = "",
+        created: str = "",
+        case_sensitive: bool = False,
+        extra_conditions: list | None = None,
+        extra_params: dict | None = None,
+        permission_params_dict: dict | None = None,
+    ) -> tuple[str, dict]:
+        query_params = dict(permission_params_dict or {})
+        if extra_params:
+            query_params.update(extra_params)
+        conditions = []
+        or_filters = [item for item in (permission_params, inst_name_params) if item]
+        if or_filters:
+            conditions.append(f"({' OR '.join(or_filters)})")
+        if created:
+            query_params["created_by"] = created
+            conditions.append("n._creator = $created_by")
+        exclude_clause, exclude_params = ExcludeFieldsCache.fulltext_exclude_clause(
+            ExcludeFieldsCache.get_exclude_fields(),
+            parameterized=True,
+        )
+        query_params.update(exclude_params)
+        query_params["search_term"] = search
+        scalar = "CASE WHEN n[key] IS :: LIST OR n[key] IS :: MAP THEN NULL ELSE n[key] END"
+        if case_sensitive:
+            value_predicate = f"toString({scalar}) = $search_term"
+        else:
+            value_predicate = f"toLower(toString({scalar})) CONTAINS toLower($search_term)"
+        search_condition = f"ANY(key IN keys(n) WHERE " f"{exclude_clause} AND " f"n[key] IS NOT NULL AND " f"{value_predicate})"
+        conditions.append(search_condition)
+        if extra_conditions:
+            conditions.extend(extra_conditions)
+        return " AND ".join(conditions) if conditions else "true", query_params
 
-        # 构建基础权限条件（组织权限）
-        base_condition = permission_params or ""
+    def full_text_stats(
+        self,
+        search: str,
+        permission_params: str = "",
+        inst_name_params: str = "",
+        created: str = "",
+        case_sensitive: bool = False,
+        permission_params_dict: dict = None,
+    ) -> dict:
+        where_clause, query_params = self._full_text_where(
+            search=search,
+            permission_params=permission_params,
+            inst_name_params=inst_name_params,
+            created=created,
+            case_sensitive=case_sensitive,
+            permission_params_dict=permission_params_dict,
+        )
+        query = f"MATCH (n:{INSTANCE}) WHERE {where_clause} RETURN n.model_id AS model_id, COUNT(n) AS count ORDER BY count DESC"
+        rows = self.session.run(query, **query_params)
+        model_stats = []
+        total = 0
+        for row in rows:
+            count = int(row["count"] or 0)
+            model_stats.append({"model_id": row["model_id"], "count": count})
+            total += count
+        return {"total": total, "model_stats": model_stats}
 
-        # 在组织权限基础上，添加实例权限过滤
-        instance_permission_str = self.format_instance_permission_params(instance_permission_params, created)
+    def full_text_by_model(
+        self,
+        search: str,
+        model_id: str,
+        permission_params: str = "",
+        inst_name_params: str = "",
+        created: str = "",
+        page: int = 1,
+        page_size: int = 10,
+        case_sensitive: bool = False,
+        permission_params_dict: dict = None,
+        include_count: bool = True,
+    ) -> dict:
+        if not model_id:
+            raise BaseAppException("model_id is required")
+        page = int(page)
+        page_size = int(page_size)
+        if page < 1:
+            raise BaseAppException("page must be >= 1")
+        if page_size < 1 or page_size > 100:
+            raise BaseAppException("page_size must be between 1 and 100")
+        where_clause, query_params = self._full_text_where(
+            search=search,
+            permission_params=permission_params,
+            inst_name_params=inst_name_params,
+            created=created,
+            case_sensitive=case_sensitive,
+            extra_conditions=["n.model_id = $model_id"],
+            extra_params={"model_id": model_id},
+            permission_params_dict=permission_params_dict,
+        )
+        total = None
+        if include_count:
+            count_query = f"MATCH (n:{INSTANCE}) WHERE {where_clause} RETURN COUNT(n) AS total"
+            count_row = self.session.run(count_query, **query_params).single()
+            total = int(count_row["total"] or 0) if count_row else 0
+        skip = (page - 1) * page_size
+        data_query = f"MATCH (n:{INSTANCE}) WHERE {where_clause} RETURN n ORDER BY ID(n) SKIP {skip} LIMIT {page_size}"
+        data = self.entity_to_list(self.session.run(data_query, **query_params))
+        result = {
+            "model_id": model_id,
+            "page": page,
+            "page_size": page_size,
+            "data": data,
+        }
+        if include_count:
+            result["total"] = total
+        return result
 
-        # 组合最终权限条件
-        permission_conditions = []
-
-        # 如果有组织权限，所有条件都必须在组织权限范围内
-        if base_condition:
-            if instance_permission_str:
-                # 组织权限 AND (实例权限 OR 创建人权限)
-                permission_conditions.append(f"{base_condition} AND ({instance_permission_str})")
-            else:
-                # 仅组织权限
-                permission_conditions.append(base_condition)
-        elif instance_permission_str:
-            # 仅实例权限（包含创建人权限）
-            permission_conditions.append(f"({instance_permission_str})")
-
-        final_permission_condition = " OR ".join(permission_conditions) if permission_conditions else ""
-
-        # 组合权限条件和全文检索条件
-        where_condition = f"({final_permission_condition}) AND" if final_permission_condition else ""
-
-        query = f"""MATCH (n:{INSTANCE}) WHERE {where_condition} ANY(key IN keys(n) WHERE (NOT n[key] IS NULL AND ANY(value IN n[key] WHERE toString(value) CONTAINS $search))) RETURN n"""  # noqa
-        objs = self.session.run(query, search=search)
+    def full_text(
+        self,
+        search: str,
+        permission_params: str = "",
+        inst_name_params: str = "",
+        created: str = "",
+        case_sensitive: bool = False,
+        permission_params_dict: dict = None,
+    ):
+        """全文检索。签名与 FalkorDB 及 InstanceManage.fulltext_search 对齐。"""
+        where_clause, query_params = self._full_text_where(
+            search=search,
+            permission_params=permission_params,
+            inst_name_params=inst_name_params,
+            created=created,
+            case_sensitive=case_sensitive,
+            permission_params_dict=permission_params_dict,
+        )
+        query = f"MATCH (n:{INSTANCE}) WHERE {where_clause} RETURN n"
+        objs = self.session.run(query, **query_params)
         return self.entity_to_list(objs)
 
     def batch_save_entity(

@@ -1,13 +1,22 @@
 """告警/事故过滤器覆盖测试。
 
-对照 spec/prd/告警中心：列表支持按级别/状态/告警源等多条件过滤。
+对照 specs/capabilities/legacy-prd-告警中心-告警.md：列表支持按级别/状态/告警源等多条件过滤。
 """
 
-import pytest
+import json
 
+import pytest
+from rest_framework.exceptions import ValidationError
+
+from apps.alerts.constants.constants import AlertStatus
 from apps.alerts.filters.alert import AlertModelFilter
 from apps.alerts.filters.incident import IncidentModelFilter
 from apps.alerts.models.models import Alert, Incident
+
+
+def test_closed_status_includes_resolved():
+    assert AlertStatus.RESOLVED in AlertStatus.CLOSED_STATUS
+    assert AlertStatus.RESOLVED not in AlertStatus.ACTIVATE_STATUS
 
 
 @pytest.mark.django_db
@@ -30,6 +39,30 @@ def test_alert_filter_status_multi():
 
 
 @pytest.mark.django_db
+def test_alert_filter_empty_status_includes_auto_recovery():
+    Alert.objects.create(
+        alert_id="A1",
+        level="0",
+        title="t",
+        content="c",
+        fingerprint="fp-active",
+        status=AlertStatus.PENDING,
+    )
+    Alert.objects.create(
+        alert_id="A2",
+        level="0",
+        title="t",
+        content="c",
+        fingerprint="fp-recovered",
+        status=AlertStatus.AUTO_RECOVERY,
+    )
+
+    result = AlertModelFilter(data={"status": ""}, queryset=Alert.objects.all()).qs
+
+    assert set(result.values_list("alert_id", flat=True)) == {"A1", "A2"}
+
+
+@pytest.mark.django_db
 def test_alert_filter_source_name():
     Alert.objects.create(alert_id="A1", level="0", title="t", content="c", fingerprint="fp", source_name="prometheus")
     Alert.objects.create(alert_id="A2", level="0", title="t", content="c", fingerprint="fp", source_name="zabbix")
@@ -39,8 +72,6 @@ def test_alert_filter_source_name():
 
 @pytest.mark.django_db
 def test_alert_filter_activate_excludes_closed():
-    from apps.alerts.constants.constants import AlertStatus
-
     Alert.objects.create(alert_id="A1", level="0", title="t", content="c", fingerprint="fp", status="pending")
     closed_status = list(AlertStatus.CLOSED_STATUS)[0]
     Alert.objects.create(alert_id="A2", level="0", title="t", content="c", fingerprint="fp", status=closed_status)
@@ -48,6 +79,106 @@ def test_alert_filter_activate_excludes_closed():
     result = AlertModelFilter().filter_activate(qs, "activate", "true")
     assert "A1" in set(result.values_list("alert_id", flat=True))
     assert "A2" not in set(result.values_list("alert_id", flat=True))
+
+
+@pytest.mark.django_db
+def test_alert_filter_activate_excludes_resolved():
+    Alert.objects.create(alert_id="A-active", level="0", title="t", content="c", fingerprint="fp-a", status=AlertStatus.PENDING)
+    Alert.objects.create(
+        alert_id="A-resolved",
+        level="0",
+        title="t",
+        content="c",
+        fingerprint="fp-r",
+        status=AlertStatus.RESOLVED,
+    )
+    result = AlertModelFilter().filter_activate(Alert.objects.all(), "activate", "1")
+    assert set(result.values_list("alert_id", flat=True)) == {"A-active"}
+
+
+@pytest.mark.django_db
+def test_alert_filter_resource_type_and_id_exact():
+    Alert.objects.create(
+        alert_id="A1",
+        level="0",
+        title="t",
+        content="c",
+        fingerprint="fp-host",
+        resource_type="host",
+        resource_id="host-1",
+    )
+    Alert.objects.create(
+        alert_id="A2",
+        level="0",
+        title="t",
+        content="c",
+        fingerprint="fp-pod",
+        resource_type="pod",
+        resource_id="pod-1",
+    )
+    queryset = Alert.objects.all()
+
+    by_type = AlertModelFilter(data={"resource_type": "host"}, queryset=queryset).qs
+    by_id = AlertModelFilter(data={"resource_id": "pod-1"}, queryset=queryset).qs
+
+    assert set(by_type.values_list("alert_id", flat=True)) == {"A1"}
+    assert set(by_id.values_list("alert_id", flat=True)) == {"A2"}
+
+
+@pytest.mark.django_db
+def test_alert_filter_resource_names_matches_object_name():
+    Alert.objects.create(
+        alert_id="A-web",
+        level="0",
+        title="t",
+        content="c",
+        fingerprint="fp-web",
+        resource_name="host-ecom-web-01",
+    )
+    Alert.objects.create(
+        alert_id="A-db",
+        level="0",
+        title="t",
+        content="c",
+        fingerprint="fp-db",
+        resource_name="host-ecom-db-01",
+    )
+    Alert.objects.create(
+        alert_id="A-empty",
+        level="0",
+        title="t",
+        content="c",
+        fingerprint="fp-empty",
+        resource_name="",
+    )
+
+    matched = AlertModelFilter(
+        data={"resource_names": '["HOST-ECOM-WEB-01", " host-ecom-db-01 "]'},
+        queryset=Alert.objects.all(),
+    ).qs
+    assert set(matched.values_list("alert_id", flat=True)) == {"A-web", "A-db"}
+
+    narrowed = AlertModelFilter(
+        data={"resource_names": '["host-ecom-web-01"]', "level": "1"},
+        queryset=Alert.objects.all(),
+    ).qs
+    assert set(narrowed.values_list("alert_id", flat=True)) == set()
+
+    untouched = AlertModelFilter(data={"resource_names": "[]"}, queryset=Alert.objects.all()).qs
+    assert set(untouched.values_list("alert_id", flat=True)) == {"A-web", "A-db", "A-empty"}
+
+    searched = AlertModelFilter(data={"resource_name": "WEB-01"}, queryset=Alert.objects.all()).qs
+    assert set(searched.values_list("alert_id", flat=True)) == {"A-web"}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "payload",
+    ['"host"', "[1]", '["' + ("x" * 129) + '"]', json.dumps([f"n{i}" for i in range(51)])],
+)
+def test_alert_filter_resource_names_rejects_invalid_payload(payload):
+    with pytest.raises(ValidationError):
+        AlertModelFilter(data={"resource_names": payload}, queryset=Alert.objects.all()).qs
 
 
 @pytest.mark.django_db

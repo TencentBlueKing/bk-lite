@@ -1,10 +1,38 @@
+import { replayChatContent, type ChatContentState } from '@bk-lite/chat-content/core';
 /**
  * 历史消息内容处理器
  * 用于将历史会话中的 AG-UI 协议消息解析并渲染为 HTML
  */
 
-import { BrowserStepProgressData, BrowserStepsHistory, BrowserTaskReceivedData, ReportFileDownload } from '@/app/opspilot/types/global';
+import {
+  ApprovalRequest,
+  BrowserStepProgressData,
+  BrowserStepsHistory,
+  BrowserTaskReceivedData,
+  ConfigAnalysisReport,
+  ConfigDiffReport,
+  PlannedExecutionStepView,
+  RepairCommands,
+  ReportFileDownload,
+  UserChoiceRequest,
+  WikiCitation,
+  WikiMaterialWrite,
+} from '@/app/opspilot/types/global';
 import { initToolCallTooltips, renderErrorMessage, ToolCallInfo } from './toolCallRenderer';
+import { getOpspilotTranslate } from './i18n';
+import { choiceRequestFromVisibleText, stripChoicePromptFromContent } from './userChoiceOptions';
+import {
+  applyPlannedExecutionStep,
+  attachToolCallToCurrentStep,
+  plannedStepIndexFromToolEvent,
+  createPlannedExecutionState,
+  finalizePlannedExecutionSteps,
+  isFailedPlannedStepStatus,
+} from './plannedExecutionState';
+import { isToolResultErrorContent } from './toolResultStatus';
+import type { PlannedExecutionStepValue } from '@/app/opspilot/types/chat';
+import { isRecord, looksLikePlannedExecutionPayload, unwrapCustomValue } from './plannedExecutionPayload';
+import { jobOutputTitle } from '@bk-lite/chat-content/jobOutput';
 
 const escapeNewlinesInStrings = (raw: string) => {
   let result = '';
@@ -267,10 +295,14 @@ const parseJsonArray = (raw: string): any[] | null => {
   };
 
   const extractArraySlice = (value: string) => {
-    const start = value.indexOf('[');
-    const end = value.lastIndexOf(']');
-    if (start >= 0 && end > start) {
-      return value.slice(start, end + 1);
+    // 只裁顶层数组。对象里的 tools: [...] 不能当成事件列表，否则规划 JSON 会被解析成 ["get_current_time"]。
+    const trimmed = value.trim();
+    if (!trimmed.startsWith('[')) {
+      return value;
+    }
+    const end = trimmed.lastIndexOf(']');
+    if (end > 0) {
+      return trimmed.slice(0, end + 1);
     }
     return value;
   };
@@ -327,20 +359,8 @@ const buildFromEvents = (events: any[], finalize = true) => {
   const skillViews: any[] = [];
   let isRunning = false;
   let lastStep: BrowserStepProgressData | null = null;
-  const pendingToolIds: string[] = [];
-
-  const flushToolCalls = () => {
-    if (pendingToolIds.length > 0) {
-      const idsStr = pendingToolIds.join(',');
-      if (parts.length > 0) {
-        parts.push(`\n\n<!--TOOL_CALLS:${idsStr}-->`);
-      } else {
-        parts.push(`<!--TOOL_CALLS:${idsStr}-->`);
-      }
-      pendingToolIds.length = 0;
-      lastBlockType = 'toolCall';
-    }
-  };
+  let plannedExecutionState = createPlannedExecutionState();
+  const wikiCitations: WikiCitation[] = [];
 
   const upsertStep = (stepData: BrowserStepProgressData) => {
     const existingIndex = steps.findIndex(s => s.step_number === stepData.step_number);
@@ -373,6 +393,17 @@ const buildFromEvents = (events: any[], finalize = true) => {
       case 'RUN_STARTED':
         break;
 
+      case 'THINKING_TEXT_MESSAGE_START':
+      case 'THINKING_START':
+        isThinking = true;
+        break;
+
+      case 'THINKING_TEXT_MESSAGE_END':
+      case 'THINKING_END':
+        isThinking = false;
+        break;
+
+      case 'THINKING_TEXT_MESSAGE_CONTENT':
       case 'THINKING':
         thinking += msg.delta || '';
         isThinking = true;
@@ -380,9 +411,19 @@ const buildFromEvents = (events: any[], finalize = true) => {
 
       case 'TEXT_MESSAGE_CONTENT':
         isThinking = false;
-        // If pending tool calls exist and this is the start of new text, flush them
-        if (pendingToolIds.length > 0 && !currentText) {
-          flushToolCalls();
+        {
+          const plannedPayload = unwrapCustomValue(msg.delta);
+          const plannedKind = looksLikePlannedExecutionPayload(plannedPayload);
+          if (plannedKind === 'step') {
+            plannedExecutionState = applyPlannedExecutionStep(
+              plannedExecutionState,
+              plannedPayload as PlannedExecutionStepValue
+            );
+            break;
+          }
+          if (plannedKind === 'status') {
+            break;
+          }
         }
         currentText += msg.delta || '';
         break;
@@ -390,8 +431,6 @@ const buildFromEvents = (events: any[], finalize = true) => {
       case 'TOOL_CALL_START':
         isThinking = false;
         if (currentText) {
-          // Flush pending tool calls before text
-          flushToolCalls();
           if (parts.length > 0 && lastBlockType !== 'text') {
             parts.push('\n\n' + currentText);
           } else {
@@ -406,6 +445,11 @@ const buildFromEvents = (events: any[], finalize = true) => {
           status: 'completed',
           result: undefined
         });
+        plannedExecutionState = attachToolCallToCurrentStep(
+          plannedExecutionState,
+          msg.toolCallId,
+          plannedStepIndexFromToolEvent(msg)
+        );
         break;
 
       case 'TOOL_CALL_ARGS':
@@ -422,7 +466,7 @@ const buildFromEvents = (events: any[], finalize = true) => {
           const tool = toolCalls.get(msg.toolCallId);
           if (tool) {
             tool.result = msg.content || '';
-            tool.status = 'completed';
+            tool.status = isToolResultErrorContent(tool.result) ? 'error' : 'completed';
             if (tool.name === 'generate_attachment_file') {
               try {
                 const parsed = parseAttachmentToolResult(msg.content || '{}');
@@ -443,13 +487,6 @@ const buildFromEvents = (events: any[], finalize = true) => {
         }
         break;
 
-      case 'TOOL_CALL_END':
-        if (msg.toolCallId && toolCalls.has(msg.toolCallId)) {
-          pendingToolIds.push(msg.toolCallId);
-          lastBlockType = 'toolCall';
-        }
-        break;
-
       case 'RUN_ERROR':
       case 'ERROR':
         isThinking = false;
@@ -457,8 +494,14 @@ const buildFromEvents = (events: any[], finalize = true) => {
           parts.push(currentText);
           currentText = '';
         }
-        const errorMessage = msg.message || '执行过程中发生错误';
-        const errorHtml = renderErrorMessage(errorMessage, msg.type === 'RUN_ERROR' ? 'run_error' : 'error', msg.code);
+        const errorMessage =
+        msg.message || getOpspilotTranslate()('chat.historyError', '执行过程中发生错误');
+        const errorHtml = renderErrorMessage(
+          errorMessage,
+          msg.type === 'RUN_ERROR' ? 'run_error' : 'error',
+          msg.code,
+          getOpspilotTranslate()
+        );
         if (parts.length > 0) {
           parts.push('\n\n' + errorHtml);
         } else {
@@ -469,47 +512,84 @@ const buildFromEvents = (events: any[], finalize = true) => {
 
       case 'CUSTOM':
         isThinking = false;
-        if (msg.name === 'browser_step_progress' && msg.value) {
-          upsertStep(msg.value as BrowserStepProgressData);
-        } else if (msg.name === 'browser_task_received' && msg.value) {
-          const browserTaskReceived = msg.value as BrowserTaskReceivedData;
-          const toolCallId = findLatestCallingToolCallId(typeof browserTaskReceived.tool === 'string' ? browserTaskReceived.tool : undefined);
-          if (toolCallId) {
-            const tool = toolCalls.get(toolCallId);
-            if (tool) {
-              tool.browserTaskReceived = browserTaskReceived;
+        {
+          const customValue = unwrapCustomValue(msg.value);
+          const customName = msg.name || (isRecord(customValue) ? String(customValue.name || '') : '');
+          const plannedKind = looksLikePlannedExecutionPayload(customValue);
+          if (customName === 'stream_keepalive' || customName === 'planned_step_hidden_text') {
+            break;
+          }
+          if (customName === 'browser_step_progress' && customValue) {
+            upsertStep(customValue as BrowserStepProgressData);
+          } else if (customName === 'browser_task_received' && customValue) {
+            const browserTaskReceived = customValue as BrowserTaskReceivedData;
+            const toolCallId = findLatestCallingToolCallId(typeof browserTaskReceived.tool === 'string' ? browserTaskReceived.tool : undefined);
+            if (toolCallId) {
+              const tool = toolCalls.get(toolCallId);
+              if (tool) {
+                tool.browserTaskReceived = browserTaskReceived;
+              }
+            }
+          } else if (customName === 'agent_step_progress' && customValue) {
+            const data = customValue as any;
+            const key = `${data.agent_name || 'main'}_${data.step}`;
+            const existingIdx = agentSteps.findIndex(
+              (d: any) => `${d.agent_name || 'main'}_${d.step}` === key
+            );
+            if (existingIdx >= 0) {
+              agentSteps[existingIdx] = data;
+            } else {
+              agentSteps.push(data);
+            }
+          } else if (customName === 'sub_agent_progress' && customValue) {
+            const data = customValue as any;
+            const newStep = {
+              agent_name: data.agent_name,
+              step: 0,
+              max_steps: 0,
+              status: data.status,
+              description: data.description,
+            };
+            const existingIdx = agentSteps.findIndex(
+              (d: any) => d.agent_name === data.agent_name && (d.status === 'started' || d.status === 'running')
+            );
+            if (existingIdx >= 0 && (data.status === 'completed' || data.status === 'error')) {
+              agentSteps[existingIdx] = newStep;
+            } else {
+              agentSteps.push(newStep);
+            }
+          } else if (customName === 'skill_view' && customValue && Array.isArray((customValue as any).items)) {
+            skillViews.splice(0, skillViews.length, ...(customValue as any).items.filter((item: any) => item?.name));
+          } else if (customName === 'wiki_citations' && customValue) {
+            const items = Array.isArray((customValue as { citations?: WikiCitation[] }).citations)
+              ? (customValue as { citations: WikiCitation[] }).citations
+              : Array.isArray(customValue)
+                ? customValue
+                : [];
+            for (const item of items) {
+              if (item && typeof item.n === 'number' && item.id) {
+                wikiCitations.push(item);
+              }
+            }
+          } else if (customName === 'planned_execution_step' || plannedKind === 'step') {
+            const stepValue = customValue as PlannedExecutionStepValue;
+            plannedExecutionState = applyPlannedExecutionStep(plannedExecutionState, stepValue);
+            if (stepValue?.phase === 'end' && isFailedPlannedStepStatus(stepValue.status)) {
+              const step = plannedExecutionState.steps.find(
+                (item) => item.step_index === Number(stepValue.step_index)
+              );
+              const errorText =
+                (typeof stepValue.error === 'string' && stepValue.error.trim()) ||
+                step?.error ||
+                getOpspilotTranslate()('chat.plannedStep.abortedByCredentials', '步骤因凭据、权限或配置失败已中止');
+              for (const toolCallId of step?.toolCallIds || []) {
+                const tool = toolCalls.get(toolCallId);
+                if (!tool || tool.status !== 'calling') continue;
+                tool.status = 'error';
+                tool.result = errorText;
+              }
             }
           }
-        } else if (msg.name === 'agent_step_progress' && msg.value) {
-          const data = msg.value as any;
-          const key = `${data.agent_name || 'main'}_${data.step}`;
-          const existingIdx = agentSteps.findIndex(
-            (d: any) => `${d.agent_name || 'main'}_${d.step}` === key
-          );
-          if (existingIdx >= 0) {
-            agentSteps[existingIdx] = data;
-          } else {
-            agentSteps.push(data);
-          }
-        } else if (msg.name === 'sub_agent_progress' && msg.value) {
-          const data = msg.value as any;
-          const newStep = {
-            agent_name: data.agent_name,
-            step: 0,
-            max_steps: 0,
-            status: data.status,
-            description: data.description,
-          };
-          const existingIdx = agentSteps.findIndex(
-            (d: any) => d.agent_name === data.agent_name && (d.status === 'started' || d.status === 'running')
-          );
-          if (existingIdx >= 0 && (data.status === 'completed' || data.status === 'error')) {
-            agentSteps[existingIdx] = newStep;
-          } else {
-            agentSteps.push(newStep);
-          }
-        } else if (msg.name === 'skill_view' && msg.value && Array.isArray(msg.value.items)) {
-          skillViews.splice(0, skillViews.length, ...msg.value.items.filter((item: any) => item?.name));
         }
         break;
 
@@ -518,17 +598,23 @@ const buildFromEvents = (events: any[], finalize = true) => {
         if (steps.length > 0) {
           isRunning = false;
         }
+        plannedExecutionState = finalizePlannedExecutionSteps(plannedExecutionState);
         break;
 
-      default:
+      default: {
+        const plannedKind = looksLikePlannedExecutionPayload(msg);
+        if (plannedKind === 'step') {
+          plannedExecutionState = applyPlannedExecutionStep(
+            plannedExecutionState,
+            msg as PlannedExecutionStepValue
+          );
+        }
         break;
+      }
     }
   });
 
-  // 输出剩余的工具调用占位
-  flushToolCalls();
-
-  if (currentText) {
+  if (currentText && !looksLikePlannedExecutionPayload(currentText)) {
     if (parts.length > 0 && lastBlockType !== 'text') {
       parts.push('\n\n' + currentText);
     } else {
@@ -541,17 +627,45 @@ const buildFromEvents = (events: any[], finalize = true) => {
     ? { steps: [...steps], isRunning: finalize ? false : isRunning }
     : null;
 
+  if (finalize) {
+    plannedExecutionState = finalizePlannedExecutionSteps(plannedExecutionState);
+  }
+
+  const plannedExecutionSteps: PlannedExecutionStepView[] | undefined =
+    plannedExecutionState.steps.length > 0
+      ? plannedExecutionState.steps.map((step) => ({
+        step_index: step.step_index,
+        total_steps: step.total_steps,
+        objective: step.objective,
+        status: step.status,
+        toolCallIds: [...step.toolCallIds],
+        reusedPriorResult: step.reusedPriorResult,
+        error: step.error,
+      }))
+      : undefined;
+
+  const sharedContent = replayChatContent(events.map(event => {
+    const value = unwrapCustomValue(event.value);
+    const name = event.name || (isRecord(value) ? value.name : undefined);
+    return { ...event, name, value };
+  }));
+  const isReceiptTitle = sharedContent.jobOutputs?.some(output => jobOutputTitle(output) === contentText.trim());
   return {
-    content: contentText,
+    ...sharedContent,
+    content: isReceiptTitle ? '' : contentText,
     thinking,
     isThinking: finalize ? false : isThinking,
     browserStepProgress: lastStep,
     browserStepsHistory,
     agentStepProgress: agentSteps.length > 0 ? agentSteps : undefined,
-    skillViews: skillViews.length > 0 ? skillViews : undefined,
-    reportFileDownloads: reportFileDownloads.length > 0 ? reportFileDownloads : undefined,
+    skillViews: sharedContent.skillViews || (skillViews.length > 0 ? skillViews : undefined),
+    reportFileDownloads: sharedContent.reportFileDownloads || (reportFileDownloads.length > 0 ? reportFileDownloads : undefined),
+    wikiCitations: sharedContent.wikiCitations || (wikiCitations.length > 0 ? wikiCitations : undefined),
+    wikiMaterialWrites: sharedContent.wikiMaterialWrites,
+    plannedExecutionSteps,
+    isStreamingTools: finalize ? false : Boolean(plannedExecutionSteps?.some((s) => s.status === 'running')),
     toolCalls: toolCalls.size > 0 ? Array.from(toolCalls.entries()).map(([id, info]) => ({
-      id, name: info.name, args: info.args, status: info.status as 'calling' | 'completed', result: info.result
+      id, name: info.name, args: info.args, status: info.status as 'calling' | 'completed' | 'error', result: info.result
     })) : undefined
   };
 };
@@ -570,7 +684,7 @@ export const processHistoryMessageContent = (content: string, role: string): str
   }
 
   // 非 bot 消息直接返回
-  if (role !== 'bot') return typeof content === 'string' ? content : String(content ?? '');
+  if (role !== 'bot' && role !== 'assistant') return typeof content === 'string' ? content : String(content ?? '');
 
   if (Array.isArray(content)) {
     return buildFromEvents(content, true).content;
@@ -594,7 +708,7 @@ export const processHistoryMessageContent = (content: string, role: string): str
   return buildFromEvents(parsedContent, true).content;
 };
 
-export const processHistoryMessageWithExtras = (
+const buildHistoryMessageExtras = (
   content: unknown,
   role: string
 ): {
@@ -605,10 +719,23 @@ export const processHistoryMessageWithExtras = (
   browserStepsHistory?: BrowserStepsHistory | null;
   agentStepProgress?: import('@/app/opspilot/types/global').AgentStepProgressData[];
   skillViews?: import('@/app/opspilot/types/global').SkillViewItem[];
+  configDiffReports?: ConfigDiffReport[];
+  configAnalysisReports?: ConfigAnalysisReport[];
+  userChoiceRequests?: UserChoiceRequest[];
+  approvalRequests?: ApprovalRequest[];
+  repairCommands?: RepairCommands[];
   reportFileDownloads?: ReportFileDownload[];
-  toolCalls?: Array<{ id: string; name: string; args: string; status: 'calling' | 'completed'; result?: string }>;
+  plannedExecutionSteps?: PlannedExecutionStepView[];
+  jobOutputs?: ChatContentState['jobOutputs'];
+  jobSubmitted?: ChatContentState['jobSubmitted'];
+  jobFollowupFailures?: ChatContentState['jobFollowupFailures'];
+  jobTaskOutcome?: ChatContentState['jobTaskOutcome'];
+  wikiCitations?: WikiCitation[];
+  wikiMaterialWrites?: WikiMaterialWrite[];
+  isStreamingTools?: boolean;
+  toolCalls?: Array<{ id: string; name: string; args: string; status: 'calling' | 'completed' | 'error'; result?: string }>;
 } => {
-  if (role !== 'bot') {
+  if (role !== 'bot' && role !== 'assistant') {
     return {
       content: typeof content === 'string' ? content : String(content ?? ''),
       thinking: '',
@@ -621,6 +748,10 @@ export const processHistoryMessageWithExtras = (
 
   if (Array.isArray(content)) {
     return buildFromEvents(content, true);
+  }
+
+  if (content && typeof content === 'object') {
+    return buildFromEvents([content], true);
   }
 
   if (typeof content !== 'string') {
@@ -646,7 +777,31 @@ export const processHistoryMessageWithExtras = (
     };
   }
 
+  if (
+    parsedContent.length > 0
+    && parsedContent.every((item) => typeof item === 'string')
+    && looksLikePlannedExecutionPayload(content)
+  ) {
+    return buildFromEvents([unwrapCustomValue(content)], true);
+  }
+
   return buildFromEvents(parsedContent, true);
+};
+
+export const processHistoryMessageWithExtras = (
+  content: unknown,
+  role: string,
+) => {
+  const result = buildHistoryMessageExtras(content, role);
+  if (role !== 'bot' && role !== 'assistant') return result;
+  const text = stripChoicePromptFromContent(result.content, result.userChoiceRequests);
+  const recovered = choiceRequestFromVisibleText(text);
+  if (!recovered) return { ...result, content: text };
+  return {
+    ...result,
+    content: stripChoicePromptFromContent(text, [recovered]),
+    userChoiceRequests: [...(result.userChoiceRequests || []), recovered],
+  };
 };
 
 /**

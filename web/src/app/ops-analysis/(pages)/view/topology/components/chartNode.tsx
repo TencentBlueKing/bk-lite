@@ -9,7 +9,27 @@ import {
   getOpsChartThemeByMode,
 } from '@/app/ops-analysis/utils/chartTheme';
 import WidgetRenderer from '@/app/ops-analysis/components/widgetRenderer';
+import InteractionTitleIcon from '@/app/ops-analysis/components/interactionTitleIcon';
+import { FilterTemplateProvider } from '@/app/ops-analysis/context/filterTemplate';
+import { InteractionSurfaceProvider } from '@/app/ops-analysis/context/interactionSurface';
+import { ShareModeProvider } from '@/app/ops-analysis/context/shareMode';
+import { useInteractionRuntime } from '@/app/ops-analysis/context/interactionRuntime';
+import WidgetCsvHoverButton from '@/app/ops-analysis/components/widgetCsvHoverButton';
+import { isWidgetCsvExportDataBlocked, supportsWidgetCsvExport } from '@/app/ops-analysis/utils/widgetCsvExport';
+import { useTopologyCsvExportHoverEnabled } from '../utils/topologyCsvExportHover';
+import ScreenWidgetThemeProvider from '@/app/ops-analysis/components/screenWidgetThemeProvider';
+import { fullscreenPopupContainer } from '@/utils/fullscreenPopupContainer';
 import WidgetErrorState from '@/app/ops-analysis/components/widgetErrorState';
+import {
+  getTopologyNodeChromeKind,
+  TOPOLOGY_CHART_NODE_CLASS,
+  TOPOLOGY_CHART_NODE_HOVER_CLASS,
+  TOPOLOGY_CHART_NODE_SELECTED_CLASS,
+  TOPOLOGY_SELECTED_STROKE,
+  TOPOLOGY_SELECTED_STROKE_WIDTH,
+  TOPOLOGY_VIEW_HOVER_STROKE,
+  TOPOLOGY_VIEW_HOVER_STROKE_WIDTH,
+} from '../utils/topologySelectionChrome';
 
 interface ChartNodeProps {
   node: Node;
@@ -17,7 +37,11 @@ interface ChartNodeProps {
 
 const ChartNodeContent: React.FC<ChartNodeProps> = ({ node }) => {
   const { t } = useTranslation();
+  const csvExportHoverEnabled = useTopologyCsvExportHoverEnabled();
   const [nodeData, setNodeData] = useState(() => node.getData() || {});
+  const [chartChrome, setChartChrome] = useState(() =>
+    getTopologyNodeChromeKind(node),
+  );
 
   useEffect(() => {
     const handleDataChange = () => {
@@ -26,6 +50,17 @@ const ChartNodeContent: React.FC<ChartNodeProps> = ({ node }) => {
     node.on('change:data', handleDataChange);
     return () => {
       node.off('change:data', handleDataChange);
+    };
+  }, [node]);
+
+  useEffect(() => {
+    const syncChartChrome = () => {
+      setChartChrome(getTopologyNodeChromeKind(node));
+    };
+    syncChartChrome();
+    node.on('change:attrs', syncChartChrome);
+    return () => {
+      node.off('change:attrs', syncChartChrome);
     };
   }, [node]);
   const {
@@ -39,8 +74,10 @@ const ChartNodeContent: React.FC<ChartNodeProps> = ({ node }) => {
     description,
     dataSource,
     onTableQueryChange,
+    onExportCsv,
   } = nodeData;
 
+  const interactionRuntime = useInteractionRuntime();
   const chartTheme = getOpsChartThemeByMode(valueConfig?.chartThemeMode);
   const width = styleConfig?.width || NODE_DEFAULTS.CHART_NODE.width;
   const height = styleConfig?.height || NODE_DEFAULTS.CHART_NODE.height;
@@ -52,6 +89,10 @@ const ChartNodeContent: React.FC<ChartNodeProps> = ({ node }) => {
   }, [node.id, onTableQueryChange]);
 
   const chartType = valueConfig?.chartType;
+  const showCsvHover = Boolean(componentName)
+    && csvExportHoverEnabled
+    && supportsWidgetCsvExport(chartType)
+    && !isWidgetCsvExportDataBlocked(chartType, rawData);
   const isTableLikeChart = chartType === 'table' || chartType === 'eventTable';
 
   const widgetProps = {
@@ -72,13 +113,40 @@ const ChartNodeContent: React.FC<ChartNodeProps> = ({ node }) => {
     chartTheme.panelChromeBorderColor || chartTheme.panelBorderColor;
   const panelChromeShadow = chartTheme.panelChromeShadow || 'none';
 
+  const isSelectedChrome = chartChrome === 'selected';
+  const isViewHoverChrome = chartChrome === 'view-hover';
+  const chartChromeClassName = [
+    TOPOLOGY_CHART_NODE_CLASS,
+    'group',
+    isSelectedChrome ? TOPOLOGY_CHART_NODE_SELECTED_CLASS : '',
+    isViewHoverChrome ? TOPOLOGY_CHART_NODE_HOVER_CLASS : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+  const chartBorder = isSelectedChrome
+    ? `${TOPOLOGY_SELECTED_STROKE_WIDTH}px solid ${TOPOLOGY_SELECTED_STROKE}`
+    : isViewHoverChrome
+      ? `${TOPOLOGY_VIEW_HOVER_STROKE_WIDTH}px solid ${TOPOLOGY_VIEW_HOVER_STROKE}`
+      : `1px solid ${panelChromeBorderColor}`;
+
   return (
+    <ShareModeProvider value={interactionRuntime.surface === 'share'}>
+    <InteractionSurfaceProvider editing={interactionRuntime.surface === 'edit'}>
+    <FilterTemplateProvider
+      definitions={interactionRuntime.definitions}
+      appliedValues={interactionRuntime.values}
+      resolveEnabled={interactionRuntime.surface === 'view'}
+    >
     <div
-      className="ops-topology-chart-node"
+      className={chartChromeClassName}
+      data-topology-selected={isSelectedChrome ? 'true' : 'false'}
+      data-topology-hover={isViewHoverChrome ? 'true' : 'false'}
       style={{
         width: `${width}px`,
         height: `${height}px`,
-        border: `1px solid ${panelChromeBorderColor}`,
+        border: chartBorder,
+        outline: isViewHoverChrome ? 'none' : undefined,
+        cursor: isViewHoverChrome ? 'pointer' : undefined,
         borderRadius: '13px',
         background: panelChromeBg,
         boxShadow: panelChromeShadow,
@@ -104,6 +172,13 @@ const ChartNodeContent: React.FC<ChartNodeProps> = ({ node }) => {
           }}
         />
       )}
+      {componentName ? null : (
+        <InteractionTitleIcon
+          config={valueConfig}
+          floating
+          color={chartTheme.panelTitleColor}
+        />
+      )}
       {componentName && (
         <div
           style={{
@@ -112,16 +187,29 @@ const ChartNodeContent: React.FC<ChartNodeProps> = ({ node }) => {
             borderBottom: `1px solid ${panelChromeBorderColor}`,
           }}
         >
-          <div
-            style={{
-              fontSize: '14px',
-              fontWeight: '600',
-              color: chartTheme.panelTitleColor,
-              marginBottom: normalizedDescription ? '4px' : 0,
-              lineHeight: '20px',
-            }}
-          >
-            {componentName}
+          <div className={`flex min-w-0 items-center gap-2 ${normalizedDescription ? 'mb-1' : ''}`}>
+            <div className="flex min-w-0 flex-1 items-center gap-1">
+              <div
+                className="min-w-0 truncate text-sm font-semibold leading-5"
+                style={{ color: chartTheme.panelTitleColor }}
+              >
+                {componentName}
+              </div>
+            </div>
+            {showCsvHover && (
+              <WidgetCsvHoverButton
+                label={t('dashboard.exportCsv')}
+                onClick={() => {
+                  if (typeof onExportCsv === 'function') {
+                    onExportCsv(node.id, componentName || '');
+                  }
+                }}
+              />
+            )}
+            <InteractionTitleIcon
+              config={valueConfig}
+              color={chartTheme.panelTitleColor}
+            />
           </div>
           {normalizedDescription && (
             <div
@@ -149,7 +237,7 @@ const ChartNodeContent: React.FC<ChartNodeProps> = ({ node }) => {
         {shouldShowLoading ? (
           <div className="h-full flex flex-col items-center justify-center">
             <Spin size="small" />
-            <div className="text-xs text-gray-500 mt-2">
+            <div className="mt-2 text-xs text-[var(--color-text-3)]">
               {t('common.loading')}
             </div>
           </div>
@@ -176,30 +264,35 @@ const ChartNodeContent: React.FC<ChartNodeProps> = ({ node }) => {
               e.stopPropagation();
             }}
           >
-            <ConfigProvider getPopupContainer={() => document.body}>
-              <WidgetRenderer
-                chartType={chartType}
-                {...widgetProps}
-                fallback={
-                  <div className="h-full flex flex-col items-center justify-center">
-                    <div className="text-xs text-gray-500">
-                      Unknown chart type: {chartType}
+            <ConfigProvider getPopupContainer={fullscreenPopupContainer}>
+              <ScreenWidgetThemeProvider mode={valueConfig?.chartThemeMode}>
+                <WidgetRenderer
+                  surface="dashboard"
+                  chartType={chartType}
+                  {...widgetProps}
+                  fallback={
+                    <div className="h-full flex flex-col items-center justify-center">
+                      <div className="text-xs text-[var(--color-text-3)]">
+                        Unknown chart type: {chartType}
+                      </div>
                     </div>
-                  </div>
-                }
-              />
+                  }
+                />
+              </ScreenWidgetThemeProvider>
             </ConfigProvider>
           </div>
         )}
       </div>
     </div>
+    </FilterTemplateProvider>
+    </InteractionSurfaceProvider>
+    </ShareModeProvider>
   );
 };
 
 const ChartNode: React.FC<ChartNodeProps> = ({ node }) => {
   const { locale, messages } = getLocaleData();
   return (
-    // @ts-expect-error react-intl type incompatibility with React 19
     <IntlProvider locale={locale} messages={messages}>
       <ChartNodeContent node={node} />
     </IntlProvider>

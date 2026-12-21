@@ -102,8 +102,8 @@ class TestGemmaOpenAIClientThinkMode:
         assert mock_llm.extra_body["chat_template_kwargs"] == {"enable_thinking": False}
 
     @patch("apps.opspilot.metis.llm.common.llm_client_factory.ChatOpenAI")
-    def test_gemma_default_show_think_enables_thinking(self, mock_cls):
-        """show_think defaults to True when absent → thinking enabled."""
+    def test_gemma_default_show_think_disables_thinking(self, mock_cls):
+        """show_think defaults to False when absent → thinking disabled."""
         mock_llm = MagicMock()
         mock_llm.extra_body = None
         mock_cls.return_value = mock_llm
@@ -115,7 +115,7 @@ class TestGemmaOpenAIClientThinkMode:
         )
         LLMClientFactory._create_openai_client(request, disable_stream=False)
 
-        assert mock_llm.extra_body["chat_template_kwargs"]["enable_thinking"] is True
+        assert mock_llm.extra_body["chat_template_kwargs"]["enable_thinking"] is False
 
     @patch("apps.opspilot.metis.llm.common.llm_client_factory.ChatOpenAI")
     def test_non_gemma_model_does_not_set_chat_template_kwargs(self, mock_cls):
@@ -133,9 +133,59 @@ class TestGemmaOpenAIClientThinkMode:
 
         assert "chat_template_kwargs" not in (mock_llm.extra_body or {})
 
+    @patch("apps.opspilot.metis.llm.common.llm_client_factory.OpenAI")
+    def test_wiki_suppress_flag_leaves_unknown_model_extra_body_empty(self, mock_openai_cls):
+        """未识别模型即使 suppress_default_thinking 也不写思考字段。"""
+        mock_client = MagicMock()
+        mock_response = MagicMock()
+        mock_response.choices = [MagicMock()]
+        mock_response.choices[0].message.content = "ok"
+        mock_client.chat.completions.create.return_value = mock_response
+        mock_openai_cls.return_value = mock_client
+
+        request = BasicLLMRequest(
+            model="custom-reasoner",
+            openai_api_key="sk-test",
+            openai_api_base="http://localhost:8000/v1",
+            extra_config={"show_think": False, "suppress_default_thinking": True},
+        )
+        LLMClientFactory._invoke_isolated_openai(request, [HumanMessage(content="hi")])
+
+        call_kwargs = mock_client.chat.completions.create.call_args[1]
+        extra_body = call_kwargs.get("extra_body") or {}
+        assert extra_body == {}
+        assert "enable_thinking" not in extra_body
+        assert "thinking" not in extra_body
+        assert "chat_template_kwargs" not in extra_body
+
+    @patch("apps.opspilot.metis.llm.common.llm_client_factory.OpenAI")
+    def test_gpt4_suppress_does_not_inject_thinking_fields(self, mock_openai_cls):
+        """官方 OpenAI 模型在 suppress 下 extra_body 保持为空。"""
+        mock_client = MagicMock()
+        mock_response = MagicMock()
+        mock_response.choices = [MagicMock()]
+        mock_response.choices[0].message.content = "ok"
+        mock_client.chat.completions.create.return_value = mock_response
+        mock_openai_cls.return_value = mock_client
+
+        request = BasicLLMRequest(
+            model="gpt-4",
+            openai_api_key="sk-test",
+            openai_api_base="https://api.openai.com/v1",
+            extra_config={"show_think": False, "suppress_default_thinking": True},
+        )
+        LLMClientFactory._invoke_isolated_openai(request, [HumanMessage(content="hi")])
+
+        call_kwargs = mock_client.chat.completions.create.call_args[1]
+        extra_body = call_kwargs.get("extra_body") or {}
+        assert extra_body == {}
+        assert "enable_thinking" not in extra_body
+        assert "thinking" not in extra_body
+        assert "chat_template_kwargs" not in extra_body
+
     @patch("apps.opspilot.metis.llm.common.llm_client_factory.ChatOpenAI")
-    def test_qwen_model_still_uses_enable_thinking_not_chat_template_kwargs(self, mock_cls):
-        """Qwen must keep using extra_body.enable_thinking (not chat_template_kwargs)."""
+    def test_qwen_model_dual_writes_enable_thinking_and_chat_template_kwargs(self, mock_cls):
+        """Qwen 双写 DashScope 顶层字段与 vLLM chat_template_kwargs。"""
         mock_llm = MagicMock()
         mock_llm.extra_body = None
         mock_cls.return_value = mock_llm
@@ -148,7 +198,139 @@ class TestGemmaOpenAIClientThinkMode:
         LLMClientFactory._create_openai_client(request, disable_stream=False)
 
         assert mock_llm.extra_body.get("enable_thinking") is True
-        assert "chat_template_kwargs" not in mock_llm.extra_body
+        assert mock_llm.extra_body["chat_template_kwargs"] == {"enable_thinking": True}
+
+
+class TestDeepSeekV4FlashThinkMode:
+    """deepseek-v4-flash：官方 thinking.type + 网关 enable_thinking 双写。"""
+
+    @patch("apps.opspilot.metis.llm.common.llm_client_factory.ChatOpenAI")
+    def test_v4_flash_show_think_false_disables_both_toggles(self, mock_cls):
+        mock_llm = MagicMock()
+        mock_llm.extra_body = None
+        mock_cls.return_value = mock_llm
+
+        request = BasicLLMRequest(
+            model="deepseek-v4-flash",
+            openai_api_key="sk-test",
+            openai_api_base="https://dashscope.aliyuncs.com/compatible-mode/v1",
+            extra_config={"show_think": False},
+        )
+        LLMClientFactory._create_openai_client(request, disable_stream=False)
+
+        assert mock_llm.extra_body["thinking"] == {"type": "disabled"}
+        assert mock_llm.extra_body["enable_thinking"] is False
+
+    @patch("apps.opspilot.metis.llm.common.llm_client_factory.ChatOpenAI")
+    def test_v4_flash_show_think_true_enables_both_toggles(self, mock_cls):
+        mock_llm = MagicMock()
+        mock_llm.extra_body = None
+        mock_cls.return_value = mock_llm
+
+        request = BasicLLMRequest(
+            model="deepseek-v4-flash",
+            openai_api_key="sk-test",
+            extra_config={"show_think": True},
+        )
+        LLMClientFactory._create_openai_client(request, disable_stream=False)
+
+        assert mock_llm.extra_body["thinking"] == {"type": "enabled"}
+        assert mock_llm.extra_body["enable_thinking"] is True
+
+    @patch("apps.opspilot.metis.llm.common.llm_client_factory.OpenAI")
+    def test_v4_flash_isolated_call_disables_both_toggles(self, mock_openai_cls):
+        mock_client = MagicMock()
+        mock_response = MagicMock()
+        mock_response.choices = [MagicMock()]
+        mock_response.choices[0].message.content = "ok"
+        mock_client.chat.completions.create.return_value = mock_response
+        mock_openai_cls.return_value = mock_client
+
+        request = BasicLLMRequest(
+            model="deepseek-v4-flash",
+            openai_api_key="sk-test",
+            openai_api_base="https://api.deepseek.com",
+        )
+        LLMClientFactory._invoke_isolated_openai(request, [HumanMessage(content="hi")])
+
+        call_kwargs = mock_client.chat.completions.create.call_args[1]
+        assert call_kwargs["extra_body"] == {
+            "thinking": {"type": "disabled"},
+            "enable_thinking": False,
+        }
+
+
+class TestQwenThinkModeDualWrite:
+    """Qwen：DashScope enable_thinking + vLLM chat_template_kwargs 双写。"""
+
+    @patch("apps.opspilot.metis.llm.common.llm_client_factory.OpenAI")
+    def test_qwen_isolated_call_dual_writes_thinking_toggles(self, mock_openai_cls):
+        mock_client = MagicMock()
+        mock_response = MagicMock()
+        mock_response.choices = [MagicMock()]
+        mock_response.choices[0].message.content = "ok"
+        mock_client.chat.completions.create.return_value = mock_response
+        mock_openai_cls.return_value = mock_client
+
+        request = BasicLLMRequest(
+            model="qwen3.8-27b",
+            openai_api_key="sk-test",
+            openai_api_base="http://localhost:8000/v1",
+        )
+        LLMClientFactory._invoke_isolated_openai(request, [HumanMessage(content="hi")])
+
+        call_kwargs = mock_client.chat.completions.create.call_args[1]
+        assert call_kwargs["extra_body"] == {
+            "enable_thinking": False,
+            "chat_template_kwargs": {"enable_thinking": False},
+        }
+
+    @patch("apps.opspilot.metis.llm.common.llm_client_factory.OpenAI")
+    def test_auto_model_id_uses_qwen_thinking_toggles(self, mock_openai_cls):
+        mock_client = MagicMock()
+        mock_response = MagicMock()
+        mock_response.choices = [MagicMock()]
+        mock_response.choices[0].message.content = "ok"
+        mock_client.chat.completions.create.return_value = mock_response
+        mock_openai_cls.return_value = mock_client
+
+        request = BasicLLMRequest(
+            model="auto",
+            openai_api_key="sk-test",
+            openai_api_base="http://localhost:8000/v1",
+            extra_config={"show_think": False, "suppress_default_thinking": True},
+        )
+        LLMClientFactory._invoke_isolated_openai(request, [HumanMessage(content="hi")])
+
+        call_kwargs = mock_client.chat.completions.create.call_args[1]
+        assert call_kwargs["extra_body"] == {
+            "enable_thinking": False,
+            "chat_template_kwargs": {"enable_thinking": False},
+        }
+
+    @patch("apps.opspilot.metis.llm.common.llm_client_factory.OpenAI")
+    def test_qwen_suppress_overrides_show_think(self, mock_openai_cls):
+        """已知默认开思考的厂商族在 suppress 下仍写关闭字段。"""
+        mock_client = MagicMock()
+        mock_response = MagicMock()
+        mock_response.choices = [MagicMock()]
+        mock_response.choices[0].message.content = "ok"
+        mock_client.chat.completions.create.return_value = mock_response
+        mock_openai_cls.return_value = mock_client
+
+        request = BasicLLMRequest(
+            model="qwen3-235b-a22b",
+            openai_api_key="sk-test",
+            openai_api_base="http://localhost:8000/v1",
+            extra_config={"show_think": True, "suppress_default_thinking": True},
+        )
+        LLMClientFactory._invoke_isolated_openai(request, [HumanMessage(content="hi")])
+
+        call_kwargs = mock_client.chat.completions.create.call_args[1]
+        assert call_kwargs["extra_body"] == {
+            "enable_thinking": False,
+            "chat_template_kwargs": {"enable_thinking": False},
+        }
 
 
 class TestGemmaIsolatedCallDisablesThinking:
@@ -239,7 +421,7 @@ class TestGraphReasoningContentFromAdditionalKwargs:
         graph = _ConcreteGraph()
         encoder = EventEncoder()
         run_id = str(uuid.uuid4())
-        events, _, _, thinking_started = graph._handle_chat_model_stream_content(
+        events, _, _, thinking_started, _ = graph._handle_chat_model_stream_content(
             chunk=chunk,
             encoder=encoder,
             run_id=run_id,
@@ -305,7 +487,7 @@ class TestGraphReasoningContentFromAdditionalKwargs:
         encoder = EventEncoder()
         run_id = str(uuid.uuid4())
 
-        events, _, _, _ = graph._handle_chat_model_stream_content(
+        events, _, _, _, _ = graph._handle_chat_model_stream_content(
             chunk=_AnthropicChunk(),
             encoder=encoder,
             run_id=run_id,

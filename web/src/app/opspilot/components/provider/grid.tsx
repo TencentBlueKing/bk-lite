@@ -1,5 +1,6 @@
 import React, { useState, useMemo } from 'react';
-import { Spin, message, Dropdown, Menu, Modal, Empty, Divider } from 'antd';
+import { Spin, message, Dropdown, Menu, Modal, Divider } from 'antd';
+import CompactEmptyState from '@/components/compact-empty-state';
 import Image from 'next/image';
 import Icon from '@/components/icon';
 import { useTranslation } from '@/utils/i18n';
@@ -10,7 +11,7 @@ import PermissionWrapper from '@/components/permission';
 import ConfigModal from '@/app/opspilot/components/provider/configModal';
 import { useProviderApi } from '@/app/opspilot/api/provider';
 import { isSilentRequestError } from '@/utils/request';
-import { CONFIG_MAP, MODEL_CATEGORY_MAPPING } from '@/app/opspilot/constants/provider';
+import { CONFIG_MAP, modelCategoryLabel } from '@/app/opspilot/constants/provider';
 
 interface ProviderGridProps {
   models: Model[];
@@ -165,7 +166,7 @@ const ProviderGrid: React.FC<ProviderGridProps> = ({ models, filterType, loading
                 )}
                 {model.label && (
                   <span className="inline-block font-mini px-2 py-0.2 rounded-sm bg-green-50 text-green-600">
-                    {MODEL_CATEGORY_MAPPING[model.label] || model.label}
+                    {modelCategoryLabel(model.label, t)}
                   </span>
                 )}
               </div>
@@ -190,7 +191,7 @@ const ProviderGrid: React.FC<ProviderGridProps> = ({ models, filterType, loading
     <>
       <Spin spinning={loading}>
         {!loading && models.length === 0 ? (
-          <Empty description={t('common.noData')} />
+          <CompactEmptyState description={t('common.noData')} />
         ) : (
           <div className="space-y-6">
             {enabledModels.length > 0 && (

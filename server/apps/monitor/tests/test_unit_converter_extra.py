@@ -100,9 +100,23 @@ class TestGetDisplayUnit:
     def test_已知单位映射(self):
         assert UnitConverter.get_display_unit("kibibytes") == "KiB"
         assert UnitConverter.get_display_unit("percent") == "%"
+        assert UnitConverter.get_display_unit("hour") == "小时"
 
     def test_未知单位原样标准化返回(self):
         assert UnitConverter.get_display_unit("unknown_unit") == "unknown_unit"
+
+
+class TestIsKnownUnit:
+    @pytest.mark.parametrize("unit", ["bytes", "percent", "watts"])
+    def test_有效单位返回真(self, unit):
+        assert UnitConverter.is_known_unit(unit) is True
+
+    @pytest.mark.parametrize(
+        "unit",
+        ["none", "short", "unknown", '[{"id": 1, "name": "up"}]'],
+    )
+    def test_无效单位返回假(self, unit):
+        assert UnitConverter.is_known_unit(unit) is False
 
 
 class TestGetAllUnits:

@@ -1,28 +1,73 @@
-.screenDarkRoot {
-  color: var(--ops-screen-table-text);
+.opsTableScroll {
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+
+  > :global([class*="customTable"]) {
+    display: flex;
+    flex-direction: column;
+    height: 100% !important;
+    min-height: 0;
+    max-height: 100%;
+  }
+
+  > :global([class*="customTable"]) > :global(.ant-table-wrapper) {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  > :global([class*="customTable"]) > :global(.ant-table-wrapper) :global(.ant-spin-nested-loading),
+  > :global([class*="customTable"]) > :global(.ant-table-wrapper) :global(.ant-spin-container),
+  > :global([class*="customTable"]) > :global(.ant-table-wrapper) :global(.ant-table),
+  > :global([class*="customTable"]) > :global(.ant-table-wrapper) :global(.ant-table-container) {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-height: 0;
+    height: 100%;
+  }
+
+  > :global([class*="customTable"]) > :global(.ant-table-wrapper) :global(.ant-table-header) {
+    flex: 0 0 auto;
+  }
+
+  // 表体已经到顶仍继续上滚时，Chrome 会把容器里高出滚动口的 table
+  // 算进 document.scrollHeight，整页竖条闪一下。卡片高度并不变。
+  // translateZ(0) 让这个容器成为包含块，那段溢出不再计入文档。
+  > :global([class*="customTable"]) > :global(.ant-table-wrapper) :global(.ant-table-container) {
+    transform: translateZ(0);
+  }
+
+  // 只锁纵向。overflow 简写会盖过 CustomTable 的 noHorizontalScroll，
+  // 纵条占位使列宽总和略大于 clientWidth 时就会露出一条假横条。
+  > :global([class*="customTable"]) > :global(.ant-table-wrapper) :global(.ant-table-body),
+  > :global([class*="customTable"]) > :global(.ant-table-wrapper) :global(.ant-table-content) {
+    flex: 1 1 auto;
+    min-height: 0;
+    height: auto !important;
+    max-height: none !important;
+    overflow-y: auto !important;
+  }
+
+  // hidden 仍允许脚本把 scrollLeft 拨过纵条占位。clip 才让未超宽的表停在 0。
+  > :global([class*="customTable"][class*="noHorizontalScroll"]) :global(.ant-table-body),
+  > :global([class*="customTable"][class*="noHorizontalScroll"]) :global(.ant-table-content) {
+    overflow-x: clip !important;
+  }
+
+  > :global([class*="customTable"]) > :global(.absolute.right-0.bottom-0) {
+    position: static !important;
+    flex: 0 0 auto;
+    width: 100%;
+    justify-content: flex-end;
+  }
 }
 
-.screenDarkFilters {
-  :global(.ant-select-selector),
-  :global(.ant-input),
-  :global(.ant-picker) {
-    color: var(--ops-screen-table-text) !important;
-    background: rgba(5, 18, 38, 0.72) !important;
-    border-color: var(--ops-screen-table-border) !important;
-    box-shadow: none !important;
-  }
-
-  :global(.ant-select-selection-placeholder),
-  :global(.ant-input::placeholder),
-  :global(.ant-picker-input > input::placeholder) {
-    color: var(--ops-screen-table-muted) !important;
-  }
-
-  :global(.ant-select-arrow),
-  :global(.ant-picker-suffix),
-  :global(.ant-input-suffix) {
-    color: var(--ops-screen-table-muted) !important;
-  }
+.screenDarkRoot {
+  color: var(--ops-screen-table-text);
 }
 
 .screenDarkTableWrap {
@@ -37,9 +82,46 @@
   }
 
   > :global([class*="customTable"]) > :global(.ant-table-wrapper) {
+    display: flex;
     flex: 1 1 auto;
+    flex-direction: column;
     min-height: 0;
     overflow: hidden;
+  }
+
+  // 大屏字号会让表头高于 CustomTable 预留的 47px。分页改为文档流后，
+  // 仍沿用 parent-47-56 的 max-height 会把表体底部（含横向滚动条）推出 wrapper。
+  > :global([class*="customTable"]) > :global(.ant-table-wrapper) :global(.ant-spin-nested-loading),
+  > :global([class*="customTable"]) > :global(.ant-table-wrapper) :global(.ant-spin-container),
+  > :global([class*="customTable"]) > :global(.ant-table-wrapper) :global(.ant-table),
+  > :global([class*="customTable"]) > :global(.ant-table-wrapper) :global(.ant-table-container) {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-height: 0;
+    height: 100%;
+  }
+
+  > :global([class*="customTable"]) > :global(.ant-table-wrapper) :global(.ant-table-header) {
+    flex: 0 0 auto;
+  }
+
+  > :global([class*="customTable"]) > :global(.ant-table-wrapper) :global(.ant-table-container) {
+    transform: translateZ(0);
+  }
+
+  > :global([class*="customTable"]) > :global(.ant-table-wrapper) :global(.ant-table-body),
+  > :global([class*="customTable"]) > :global(.ant-table-wrapper) :global(.ant-table-content) {
+    flex: 1 1 auto;
+    min-height: 0;
+    height: auto !important;
+    max-height: none !important;
+    overflow-y: auto !important;
+  }
+
+  > :global([class*="customTable"][class*="noHorizontalScroll"]) :global(.ant-table-body),
+  > :global([class*="customTable"][class*="noHorizontalScroll"]) :global(.ant-table-content) {
+    overflow-x: clip !important;
   }
 
   > :global([class*="customTable"]) > :global(.absolute.right-0.bottom-0) {
@@ -63,7 +145,7 @@
   :global(.ant-pagination-item),
   :global(.ant-pagination-prev .ant-pagination-item-link),
   :global(.ant-pagination-next .ant-pagination-item-link) {
-    background: rgba(8, 27, 56, 0.82);
+    background: var(--ops-screen-table-control-bg);
     border-color: var(--ops-screen-table-border);
   }
 
@@ -74,7 +156,7 @@
   }
 
   :global(.ant-pagination-item-active) {
-    background: rgba(29, 113, 255, 0.22);
+    background: var(--ops-screen-table-row-hover-bg);
     border-color: var(--ops-screen-table-accent);
   }
 
@@ -84,7 +166,7 @@
 
   :global(.ant-pagination-options .ant-select-selector) {
     color: var(--ops-screen-table-text) !important;
-    background: rgba(8, 27, 56, 0.82) !important;
+    background: var(--ops-screen-table-control-bg) !important;
     border-color: var(--ops-screen-table-border) !important;
   }
 }
@@ -105,12 +187,12 @@
     font-size: var(--ops-screen-table-header-font-size, 12px);
     font-weight: 600;
     line-height: var(--ops-screen-table-line-height, 18px);
-    background: rgba(10, 39, 78, 0.86) !important;
+    background: var(--ops-screen-table-subtle-bg) !important;
     border-bottom: 1px solid var(--ops-screen-table-border);
   }
 
   :global(.ant-table-thead > tr > th::before) {
-    background: rgba(90, 202, 255, 0.18) !important;
+    background: var(--ops-screen-table-border) !important;
   }
 
   :global(.ant-table-tbody > tr > td) {
@@ -118,17 +200,17 @@
     color: var(--ops-screen-table-text);
     font-size: var(--ops-screen-table-body-font-size, 12px);
     line-height: var(--ops-screen-table-line-height, 18px);
-    background: rgba(3, 13, 30, 0.36);
-    border-bottom: 1px solid rgba(54, 151, 215, 0.18);
+    background: var(--ops-screen-table-row-bg);
+    border-bottom: 1px solid var(--ops-screen-table-border);
   }
 
   :global(.ant-table-tbody > tr:nth-child(even) > td) {
-    background: rgba(9, 28, 55, 0.36);
+    background: var(--ops-screen-table-row-alt-bg);
   }
 
   :global(.ant-table-tbody > tr.ant-table-row:hover > td),
   :global(.ant-table-tbody > tr > td.ant-table-cell-row-hover) {
-    background: rgba(30, 120, 206, 0.28) !important;
+    background: var(--ops-screen-table-row-hover-bg) !important;
   }
 
   :global(.ant-table-placeholder),
@@ -146,7 +228,9 @@
 
   :global(.ant-table-body),
   :global(.ant-table-content) {
-    scrollbar-color: rgba(82, 197, 255, 0.45) rgba(4, 16, 36, 0.7);
+    scrollbar-color:
+      var(--screen-table-scrollbar-thumb, var(--ops-screen-table-scrollbar-thumb))
+      var(--screen-table-scrollbar-track, var(--ops-screen-table-scrollbar-track));
   }
 
   :global(.ant-table-body::-webkit-scrollbar),
@@ -157,12 +241,12 @@
 
   :global(.ant-table-body::-webkit-scrollbar-thumb),
   :global(.ant-table-content::-webkit-scrollbar-thumb) {
-    background: rgba(82, 197, 255, 0.42);
+    background: var(--screen-table-scrollbar-thumb, var(--ops-screen-table-scrollbar-thumb));
     border-radius: 999px;
   }
 
   :global(.ant-table-body::-webkit-scrollbar-track),
   :global(.ant-table-content::-webkit-scrollbar-track) {
-    background: rgba(4, 16, 36, 0.7);
+    background: var(--screen-table-scrollbar-track, var(--ops-screen-table-scrollbar-track));
   }
 }

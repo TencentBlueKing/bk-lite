@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 
+import { replaceSigninProviderParam } from '../src/utils/authRedirect';
 import {
   isBindingSelectionLocked,
   isBuiltinBinding,
@@ -7,6 +8,7 @@ import {
   resolveBindingsLoadState,
   resolveInitialBindingId,
   resolveSelectedBinding,
+  shouldShowBindingsSelector,
   shouldUseBuiltinSigninForm,
 } from '../src/app/(core)/auth/signin/login-auth/orderedBindingState';
 
@@ -16,6 +18,17 @@ const bindings = [
 ];
 
 assert.equal(resolveInitialBindingId(bindings), 11);
+assert.equal(resolveInitialBindingId(bindings, 'bk_lite_builtin'), 12);
+assert.equal(resolveInitialBindingId(bindings, ' FEISHU '), 11);
+assert.equal(resolveInitialBindingId(bindings, 'missing'), 11);
+assert.equal(
+  replaceSigninProviderParam('?callbackUrl=%2Fhome', 'feishu'),
+  '?callbackUrl=%2Fhome&provider=feishu',
+);
+assert.equal(
+  replaceSigninProviderParam('?provider=bk_lite_builtin&popup=true', 'feishu'),
+  '?provider=feishu&popup=true',
+);
 assert.equal(resolveSelectedBinding(bindings, null)?.id, 11);
 assert.equal(resolveSelectedBinding(bindings, 12)?.provider_key, 'bk_lite_builtin');
 assert.equal(resolveSelectedBinding(bindings, 999)?.id, 11);
@@ -47,6 +60,33 @@ assert.equal(
 assert.equal(
   isBindingSelectionLocked({ authStep: 'login', viewState: 'idle' }),
   false,
+);
+
+// shouldShowBindingsSelector: hide selector when binding list has 0 or 1 items
+assert.equal(
+  shouldShowBindingsSelector({ authStep: 'login', bindingsLoadState: 'bindings-ready', bindingsCount: 0 }),
+  false,
+  'length===0 should not show selector',
+);
+assert.equal(
+  shouldShowBindingsSelector({ authStep: 'login', bindingsLoadState: 'bindings-ready', bindingsCount: 1 }),
+  false,
+  'length===1 should not show selector',
+);
+assert.equal(
+  shouldShowBindingsSelector({ authStep: 'login', bindingsLoadState: 'bindings-ready', bindingsCount: 2 }),
+  true,
+  'length===2 should show selector',
+);
+assert.equal(
+  shouldShowBindingsSelector({ authStep: 'login', bindingsLoadState: 'bindings-error', bindingsCount: 1 }),
+  false,
+  'error state with single binding should not show selector',
+);
+assert.equal(
+  shouldShowBindingsSelector({ authStep: 'reset-password', bindingsLoadState: 'bindings-ready', bindingsCount: 3 }),
+  false,
+  'non-login authStep should not show selector',
 );
 
 console.log('signin binding ordered rendering tests passed');

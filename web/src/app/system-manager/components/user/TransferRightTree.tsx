@@ -6,11 +6,13 @@ import {
   getSubtreeKeys,
   getDeletableSubtreeKeys,
   cleanSelectedKeys,
-  isNodeDisabled
+  isNodeDisabled,
+  resolveRoleTreeLabel,
+  TRANSFER_TREE_HEIGHT,
 } from '@/app/system-manager/utils/roleTreeUtils';
 
 interface NodeHandlers {
-  onPermissionSetting: (node: TreeDataNode, e: React.MouseEvent) => void;
+  onPermissionSetting?: (node: TreeDataNode, e: React.MouseEvent) => void;
   onRemove: (newKeys: React.Key[]) => void;
 }
 
@@ -55,10 +57,12 @@ function transformRightTreeGroup(
             <div className="flex justify-between items-center w-full">
               <span>{typeof node.title === 'function' ? node.title(node) : node.title}</span>
               <div>
-                <SettingOutlined
-                  className="mr-2 cursor-pointer text-(--color-text-4)"
-                  onClick={(e) => handlers.onPermissionSetting(node, e)}
-                />
+                {handlers.onPermissionSetting ? (
+                  <SettingOutlined
+                    className="mr-2 cursor-pointer text-(--color-text-4)"
+                    onClick={(e) => handlers.onPermissionSetting?.(node, e)}
+                  />
+                ) : null}
                 <DeleteOutlined
                   className="cursor-pointer text-(--color-text-4)"
                   onClick={e => {
@@ -89,10 +93,12 @@ function transformRightTreeGroup(
             <div className="flex justify-between items-center w-full">
               <span>{typeof node.title === 'function' ? node.title(node) : node.title}</span>
               <div>
-                <SettingOutlined
-                  className="mr-2 cursor-pointer text-(--color-text-4)"
-                  onClick={(e) => handlers.onPermissionSetting(node, e)}
-                />
+                {handlers.onPermissionSetting ? (
+                  <SettingOutlined
+                    className="mr-2 cursor-pointer text-(--color-text-4)"
+                    onClick={(e) => handlers.onPermissionSetting?.(node, e)}
+                  />
+                ) : null}
                 <DeleteOutlined
                   className="cursor-pointer text-(--color-text-4)"
                   onClick={e => {
@@ -136,6 +142,7 @@ function transformRightTreeRole(
     const isOrgRole = isExplicitlySelected && (forceOrganizationRole || isDisabled || organizationRoleIds.some((key) => String(key) === String(nodeKey)));
     const organizationRoleSource = organizationRoleSourceMap[String(nodeKey)] || '';
     const isLeafNode = !node.children || node.children.length === 0;
+    const isModuleRole = (node as TreeDataNode & { builtin?: string }).builtin === 'module';
     const canDelete = forceOrganizationRole ? isExplicitlySelected : isPersonalRole;
 
     return {
@@ -143,7 +150,12 @@ function transformRightTreeRole(
       title: (
         <div className="flex justify-between items-center w-full">
           <div className="flex items-center gap-2">
-            <span>{typeof node.title === 'function' ? node.title(node) : node.title}</span>
+            <span>{resolveRoleTreeLabel(node, t)}</span>
+            {isLeafNode && isModuleRole && (
+              <Tag className="font-mini" color="purple">
+                {t('system.role.moduleRole')}
+              </Tag>
+            )}
             {isLeafNode && isInherited && (
               <Tooltip title={`${t('system.role.inheritedFrom')}：${inheritedRoleSource}`}>
                 <Tag className='font-mini' color="green">
@@ -158,7 +170,7 @@ function transformRightTreeRole(
                 </Tag>
               </Tooltip>
             )}
-            {isLeafNode && isPersonalRole && (
+            {isLeafNode && isPersonalRole && !isModuleRole && (
               <Tag className='font-mini' color="blue">
                 {t('system.role.personalRole')}
               </Tag>
@@ -228,7 +240,7 @@ const TransferRightTree: React.FC<TransferRightTreeProps> = ({
   const transformedData = React.useMemo(() => {
     if (mode === 'group') {
       return transformRightTreeGroup(treeData, treeData, selectedKeys, {
-        onPermissionSetting: onPermissionSetting || (() => {}),
+        onPermissionSetting,
         onRemove: onChange
       });
     }
@@ -259,9 +271,11 @@ const TransferRightTree: React.FC<TransferRightTreeProps> = ({
           allowClear
         />
       </div>
-      <div className="max-h-62.5 w-full overflow-auto p-1">
+      <div className="w-full p-1">
         <Tree
           blockNode
+          virtual
+          height={TRANSFER_TREE_HEIGHT}
           selectable={false}
           expandedKeys={rightExpandedKeys}
           onExpand={(keys) => onExpandedKeysChange(keys)}

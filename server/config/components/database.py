@@ -57,8 +57,10 @@ elif db_engine == "dameng":
             "PORT": os.getenv("DB_PORT", "5236"),
             # 达梦数据库连接选项
             "OPTIONS": {
-                "connection_timeout": 30,  # 连接超时时间(秒)
-                "login_timeout": 10,  # 登录超时时间(秒)
+                # dmPython 的超时参数单位是毫秒，不是秒；10 会被当作 10ms，
+                # 握手来不及完成，直接报 [CODE:-70028]Create SOCKET connection failure
+                "connection_timeout": 30000,  # 连接超时时间(毫秒)
+                "login_timeout": 10000,  # 登录超时时间(毫秒)
             },
             # 每次请求后关闭连接，避免连接状态异常导致后续请求卡死
             "CONN_MAX_AGE": 0,
@@ -78,6 +80,12 @@ elif db_engine == "dameng":
     #   - django_celery_results/0006_taskresult_date_created.py (重复索引)
     #   - django_celery_results/0009_groupresult.py (重复索引)
     #   - alerts/0001_initial.py (PostgreSQL 专属索引: GinIndex, BTreeIndex)
+    #   - alerts/0005_*.py (跳过 ForeignKey 重复索引)
+    #   - alerts/0009_*.py (*IfExists 先查库再删，可从中断点重跑)
+    #   - alerts/0010_*.py (FakeRemoveIndex 配对 0001)
+    #   - node_mgmt/0044_encrypt_installer_passwords.py 及后续 RunPython 分页锁
+    #     (达梦不支持 LIMIT + SELECT FOR UPDATE；list_locked_batch 按主键加锁。
+    #      SQLCompiler 兜底只在 migrate / batch_init 进程安装)
 
     # ============================================================
     # 达梦数据库 + ASGI 重要提示：
@@ -220,3 +228,18 @@ if db_engine == "postgresql" and os.getenv("PG_COMPAT", "").lower() == "kingbase
     from apps.core.db_patches.kingbase import apply_early_patches as apply_kingbase_patches
 
     apply_kingbase_patches()
+
+# ============================================================
+# Vastbase G100（海量数据）B 兼容模式补丁 - 必须在 migrate / introspection 前应用
+# ============================================================
+# 客户的 Vastbase G100 V3.0.9 是 openGauss 内核、PG 9.2.4 血统，走 PG 线协议，建库使用
+# DBCOMPATIBILITY='B'（MySQL 兼容模式）。与 Kingbase 不同，它的 B 模式保留了 PG 语义
+# （`||` 仍是字符串拼接、jsonb 与 GIN 可用），需要处理的是另外六类不兼容：
+# 版本上报 9.2.4 撞 Django 的 minimum_database_version、introspection 的 PG12+ 语法、
+# IDENTITY 不支持、ON CONFLICT 无 target 不支持、auto_increment 序列拒绝 setval、
+# 以及 timestamptz 输出不带时区偏移。
+# 设置 PG_COMPAT=vastbase 启用补丁，正常 PostgreSQL 部署不受影响。
+if db_engine == "postgresql" and os.getenv("PG_COMPAT", "").lower() == "vastbase":
+    from apps.core.db_patches.vastbase import apply_early_patches as apply_vastbase_patches
+
+    apply_vastbase_patches()

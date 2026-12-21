@@ -20,6 +20,8 @@ import { useCommonColumns } from '@/app/log/hooks/integration/common/commonColum
 import { cloneDeep } from 'lodash';
 import BatchEditModal from './batchEditModal';
 import ExcelImportModal from './excelImportModal';
+import { normalizePasswordWhitespace } from '@/components/password/normalizePasswordWhitespace';
+import { countAccessAssets } from './automaticAccessObjectCount';
 const { confirm } = Modal;
 
 const AutomaticConfiguration: React.FC<IntegrationAccessProps> = () => {
@@ -111,6 +113,7 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = () => {
         cloud_region_id: 0,
         page: 1,
         page_size: -1,
+        os: configsInfo.nodeOperatingSystem,
         is_active: true
       });
       setNodeList(data.nodes || []);
@@ -158,6 +161,19 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = () => {
     );
     return [...commonColumnConfigs, ...dynamicColumnConfigs];
   }, [t, configsInfo.columns]);
+
+  const accessObjectCount = useMemo(
+    () =>
+      countAccessAssets(
+        dataSource,
+        modalColumns.map((col) => ({
+          name: col.name,
+          required: col.required
+        })),
+        initTableItems
+      ),
+    [dataSource, modalColumns, initTableItems]
+  );
 
   // Format nodeList for modal options
   const formattedNodeList = useMemo(() => {
@@ -302,6 +318,19 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = () => {
   };
 
   const handleSave = () => {
+    if (type === 'redis') {
+      const password = form.getFieldValue(['slowlog', 'password']);
+      if (typeof password === 'string') {
+        const normalizedPassword = normalizePasswordWhitespace(password);
+        if (normalizedPassword.changed) {
+          form.setFieldValue(
+            ['slowlog', 'password'],
+            normalizedPassword.value
+          );
+          message.warning(t('common.passwordWhitespaceTrimmed'));
+        }
+      }
+    }
     // Validate table data first
     if (!validateTableData()) {
       return;
@@ -345,18 +374,31 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = () => {
         <b className="text-[14px] flex mb-[10px] ml-[-10px]">
           {t('log.integration.configuration')}
         </b>
-        <div className="w-1/2 min-w-[500px]">{formItems}</div>
-        <div className="w-[calc(100vw-306px)] min-w-[500px]">
+        <div className="w-full min-w-0 max-w-full md:w-1/2">{formItems}</div>
+        <div className="w-full min-w-0 max-w-full">
           <div className="flex items-center justify-between mb-[10px]">
-            <span className="text-[14px]">
-              {t('log.integration.MonitoredObject')}
-              <span
-                className="text-[#ff4d4f] align-middle text-[14px] ml-[4px]"
-                style={{ fontFamily: 'SimSun, sans-serif' }}
-              >
-                *
+            <div className="flex items-center gap-[8px]">
+              <span className="text-[14px]">
+                {t('log.integration.MonitoredObject')}
+                <span
+                  className="text-[#ff4d4f] align-middle text-[14px] ml-[4px]"
+                  style={{ fontFamily: 'SimSun, sans-serif' }}
+                >
+                  *
+                </span>
               </span>
-            </span>
+              <span
+                aria-live="polite"
+                className="text-[13px] tabular-nums text-[var(--color-text-2)]"
+              >
+                {t('log.integration.accessObjectCount', '', {
+                  count: accessObjectCount
+                })}
+              </span>
+              <span className="text-[12px] text-[var(--color-text-3)]">
+                {t('log.integration.accessObjectCountHint')}
+              </span>
+            </div>
             <div className="flex gap-[8px]">
               <Button
                 icon={<UploadOutlined />}

@@ -3,311 +3,157 @@ from typing import Any, Dict, List, Optional
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 
-from apps.cmdb.services.instance import InstanceManage
-from apps.core.logger import cmdb_logger as logger
-from apps.opspilot.metis.llm.tools.cmdb.utils import (
-    _get_user_from_config,
-    _get_user_group_ids,
-    _resolve_allow_write,
-    _resolve_team_context,
-    build_permission_map,
-    build_user_groups,
-    ensure_instance_permission,
-    ensure_write_allowed,
-    normalize_query_list,
-    wrap_error,
-    wrap_success,
+from apps.opspilot.metis.llm.common.tool_failure import attach_coverage
+from apps.opspilot.metis.llm.tools.cmdb.utils import call_cmdb_kwargs, call_cmdb_params, normalize_query_list, wrap_error
+
+
+@tool(
+    description="按模型分页查询 CMDB 实例。query_list 为字段过滤条件。"
+    "model_id 用用户点名的对象模型（如 nginx/mysql）；点名中间件时禁止默认 host，不确定先 cmdb_list_models。"
+    "返回 inst_uuid 与已联动的 monitor_id；查监控不要把 inst_uuid/_id 当 instance_ids。"
 )
-from apps.system_mgmt.utils.group_utils import GroupUtils
-
-
-@tool(description="Search instances for a model.")
 def cmdb_search_instances(
     model_id: str,
     query_list: Optional[List[Dict[str, Any]]] = None,
     page: int = 1,
     page_size: int = 10,
     order: str = "",
-    case_sensitive: bool = True,
-    team_id: Optional[int] = None,
-    include_children: Optional[bool] = None,
     config: RunnableConfig = None,
 ) -> Dict[str, Any]:
-    try:
-        if not model_id:
-            raise ValueError("model_id is required")
-        user = _get_user_from_config(config)
-        resolved_team, resolved_children = _resolve_team_context(user, config, team_id, include_children)
-        query_list = normalize_query_list(query_list)
-        permissions_map = build_permission_map(
-            user,
-            current_team=resolved_team,
-            include_children=resolved_children,
-            permission_type="instances",
-            model_id=model_id,
-        )
-        inst_list, count = InstanceManage.instance_list(
-            model_id=model_id,
-            params=query_list,
-            page=int(page),
-            page_size=int(page_size),
-            order=order,
-            permission_map=permissions_map,
-            creator=user.username,
-            case_sensitive=case_sensitive,
-        )
-        return wrap_success({"insts": inst_list, "count": count})
-    except Exception as e:
-        logger.exception("cmdb_search_instances failed: %s", e)
-        return wrap_error(str(e))
+    if not model_id:
+        return wrap_error("model_id is required")
+    declared = ""
+    if isinstance(config, dict):
+        declared = str((config.get("configurable") or {}).get("declared_cmdb_model") or "").strip()
+    model_norm = str(model_id).strip()
+    if declared and model_norm.casefold() in {"host", "主机"} and declared.casefold() != "host":
+        return wrap_error(f"用户已点名 {declared}，cmdb_search_instances 的 model_id 必须用 {declared}，禁止默认 host。" "请改用正确模型后重试；不确定可先 cmdb_list_models。")
+    result = call_cmdb_params(
+        "list_instances_for_llm",
+        config,
+        model_id=model_id,
+        params=normalize_query_list(query_list),
+        page=int(page),
+        page_size=int(page_size),
+        order=order or "",
+        format=True,
+    )
+    if isinstance(result, dict) and result.get("success") is not False:
+        result = attach_coverage({**result, "page": result.get("page", int(page)), "page_size": result.get("page_size", int(page_size))})
+        hint = "查监控须用返回的 monitor_id（放 instance_ids），禁止把 inst_uuid/_id 当 instance_ids。"
+        if declared:
+            hint = f"请核对结果实例类型是否为 {declared}；" + hint
+        result = {**result, "_next_step_hint": hint}
+    return result
 
 
-@tool(description="Get a CMDB instance by ID.")
+@tool(description="按 UUID 获取一条 CMDB 实例。返回含 inst_uuid 与 monitor_id；查监控须用 monitor_id，不要把 inst_uuid 当 instance_ids。")
 def cmdb_get_instance(
-    inst_id: int,
-    team_id: Optional[int] = None,
-    include_children: Optional[bool] = None,
+    inst_uuid: str,
     config: RunnableConfig = None,
 ) -> Dict[str, Any]:
-    try:
-        user = _get_user_from_config(config)
-        resolved_team, resolved_children = _resolve_team_context(user, config, team_id, include_children)
-        instance = InstanceManage.query_entity_by_id(int(inst_id))
-        if not instance:
-            raise ValueError("instance not found")
-        permissions_map = build_permission_map(
-            user,
-            current_team=resolved_team,
-            include_children=resolved_children,
-            permission_type="instances",
-            model_id=instance.get("model_id", ""),
-        )
-        ensure_instance_permission(user, instance, permissions_map, operator="View")
-        return wrap_success(instance)
-    except Exception as e:
-        logger.exception("cmdb_get_instance failed: %s", e)
-        return wrap_error(str(e))
+    if not inst_uuid:
+        return wrap_error("inst_uuid is required")
+    return call_cmdb_params("get_instance_by_uuid", config, inst_uuid=inst_uuid)
 
 
-@tool(description="Create a CMDB instance.")
+@tool(description="按 CMDB inst_uuid 列表取已联动的监控 instance_id（monitor_id）。查监控必须用这个 ID，禁止把 inst_uuid/_id 当 instance_ids。")
+def cmdb_get_monitor_ids(
+    inst_uuids: List[str],
+    config: RunnableConfig = None,
+) -> Dict[str, Any]:
+    if not inst_uuids:
+        return wrap_error("inst_uuids is required")
+    if not isinstance(inst_uuids, list):
+        return wrap_error("inst_uuids must be a list")
+    return call_cmdb_kwargs("get_monitor_ids_by_inst_uuids", config, inst_uuids=inst_uuids)
+
+
+@tool(description="创建 CMDB 实例。instance_info 为属性键值，权限由服务端校验。")
 def cmdb_create_instance(
     model_id: str,
     instance_info: Dict[str, Any],
-    allow_write: Optional[bool] = None,
-    team_id: Optional[int] = None,
-    include_children: Optional[bool] = None,
     config: RunnableConfig = None,
 ) -> Dict[str, Any]:
-    try:
-        if not model_id:
-            raise ValueError("model_id is required")
-        if not isinstance(instance_info, dict):
-            raise ValueError("instance_info must be a dict")
-        user = _get_user_from_config(config)
-        ensure_write_allowed(user, _resolve_allow_write(config, allow_write))
-        resolved_team, resolved_children = _resolve_team_context(user, config, team_id, include_children)
-        user_group_ids = _get_user_group_ids(user)
-        if getattr(user, "is_superuser", False):
-            allowed_org_ids = GroupUtils.get_group_with_descendants(resolved_team) if resolved_children else [resolved_team]
-        elif resolved_children:
-            allowed_org_ids = GroupUtils.get_user_authorized_child_groups(
-                user_group_ids,
-                resolved_team,
-                include_children=True,
-            )
-        else:
-            allowed_org_ids = [resolved_team] if resolved_team in user_group_ids else []
-        result = InstanceManage.instance_create(
-            model_id,
-            instance_info,
-            user.username,
-            allowed_org_ids=allowed_org_ids,
-        )
-        return wrap_success(result)
-    except Exception as e:
-        logger.exception("cmdb_create_instance failed: %s", e)
-        return wrap_error(str(e))
+    if not model_id:
+        return wrap_error("model_id is required")
+    if not isinstance(instance_info, dict):
+        return wrap_error("instance_info must be a dict")
+    return call_cmdb_params("create_instance_for_llm", config, model_id=model_id, instance_info=instance_info)
 
 
-@tool(description="Update a CMDB instance by ID.")
+@tool(description="按 UUID 更新 CMDB 实例属性。")
 def cmdb_update_instance(
-    inst_id: int,
+    inst_uuid: str,
     update_data: Dict[str, Any],
-    allow_write: Optional[bool] = None,
-    team_id: Optional[int] = None,
-    include_children: Optional[bool] = None,
     config: RunnableConfig = None,
 ) -> Dict[str, Any]:
-    try:
-        if not isinstance(update_data, dict):
-            raise ValueError("update_data must be a dict")
-        user = _get_user_from_config(config)
-        ensure_write_allowed(user, _resolve_allow_write(config, allow_write))
-        resolved_team, resolved_children = _resolve_team_context(user, config, team_id, include_children)
-        user_groups = build_user_groups(user, resolved_team, resolved_children)
-        result = InstanceManage.instance_update(
-            user_groups,
-            user.roles,
-            int(inst_id),
-            update_data,
-            user.username,
-        )
-        return wrap_success(result)
-    except Exception as e:
-        logger.exception("cmdb_update_instance failed: %s", e)
-        return wrap_error(str(e))
+    if not inst_uuid:
+        return wrap_error("inst_uuid is required")
+    if not isinstance(update_data, dict):
+        return wrap_error("update_data must be a dict")
+    return call_cmdb_params("update_instance_for_llm", config, inst_uuid=inst_uuid, update_attr=update_data)
 
 
-@tool(description="Batch update CMDB instances.")
+@tool(description="批量按 UUID 更新 CMDB 实例同一组属性。")
 def cmdb_batch_update_instances(
-    inst_ids: List[int],
+    inst_uuids: List[str],
     update_data: Dict[str, Any],
-    allow_write: Optional[bool] = None,
-    team_id: Optional[int] = None,
-    include_children: Optional[bool] = None,
     config: RunnableConfig = None,
 ) -> Dict[str, Any]:
-    try:
-        if not inst_ids:
-            raise ValueError("inst_ids is required")
-        if not isinstance(update_data, dict):
-            raise ValueError("update_data must be a dict")
-        user = _get_user_from_config(config)
-        ensure_write_allowed(user, _resolve_allow_write(config, allow_write))
-        resolved_team, resolved_children = _resolve_team_context(user, config, team_id, include_children)
-        user_groups = build_user_groups(user, resolved_team, resolved_children)
-        result = InstanceManage.batch_instance_update(
-            user_groups,
-            user.roles,
-            inst_ids,
-            update_data,
-            user.username,
-        )
-        return wrap_success(result)
-    except Exception as e:
-        logger.exception("cmdb_batch_update_instances failed: %s", e)
-        return wrap_error(str(e))
+    if not inst_uuids:
+        return wrap_error("inst_uuids is required")
+    if not isinstance(update_data, dict):
+        return wrap_error("update_data must be a dict")
+    return call_cmdb_params("batch_update_instances", config, inst_uuids=inst_uuids, update_attr=update_data)
 
 
-@tool(description="Delete a CMDB instance by ID.")
+@tool(description="按 UUID 删除一条 CMDB 实例。")
 def cmdb_delete_instance(
-    inst_id: int,
-    allow_write: Optional[bool] = None,
-    team_id: Optional[int] = None,
-    include_children: Optional[bool] = None,
+    inst_uuid: str,
     config: RunnableConfig = None,
 ) -> Dict[str, Any]:
-    try:
-        user = _get_user_from_config(config)
-        ensure_write_allowed(user, _resolve_allow_write(config, allow_write))
-        resolved_team, resolved_children = _resolve_team_context(user, config, team_id, include_children)
-        user_groups = build_user_groups(user, resolved_team, resolved_children)
-        InstanceManage.instance_batch_delete(
-            user_groups,
-            user.roles,
-            [int(inst_id)],
-            user.username,
-        )
-        return wrap_success({"inst_id": inst_id, "deleted": True})
-    except Exception as e:
-        logger.exception("cmdb_delete_instance failed: %s", e)
-        return wrap_error(str(e))
+    if not inst_uuid:
+        return wrap_error("inst_uuid is required")
+    return call_cmdb_params("delete_instance_for_llm", config, inst_uuid=inst_uuid)
 
 
-@tool(description="Batch delete CMDB instances.")
+@tool(description="按 UUID 列表批量删除 CMDB 实例。")
 def cmdb_batch_delete_instances(
-    inst_ids: List[int],
-    allow_write: Optional[bool] = None,
-    team_id: Optional[int] = None,
-    include_children: Optional[bool] = None,
+    inst_uuids: List[str],
     config: RunnableConfig = None,
 ) -> Dict[str, Any]:
-    try:
-        if not inst_ids:
-            raise ValueError("inst_ids is required")
-        user = _get_user_from_config(config)
-        ensure_write_allowed(user, _resolve_allow_write(config, allow_write))
-        resolved_team, resolved_children = _resolve_team_context(user, config, team_id, include_children)
-        user_groups = build_user_groups(user, resolved_team, resolved_children)
-        InstanceManage.instance_batch_delete(
-            user_groups,
-            user.roles,
-            [int(i) for i in inst_ids],
-            user.username,
-        )
-        return wrap_success({"inst_ids": inst_ids, "deleted": True})
-    except Exception as e:
-        logger.exception("cmdb_batch_delete_instances failed: %s", e)
-        return wrap_error(str(e))
+    if not inst_uuids:
+        return wrap_error("inst_uuids is required")
+    return call_cmdb_params("delete_instance_for_llm", config, inst_uuids=inst_uuids)
 
 
-@tool(description="Query CMDB topology starting from an instance.")
+@tool(description="从实例 UUID 查询轻量关联拓扑。")
 def cmdb_topo_search(
-    inst_id: int,
+    inst_uuid: str,
     depth: int = 3,
-    team_id: Optional[int] = None,
-    include_children: Optional[bool] = None,
     config: RunnableConfig = None,
 ) -> Dict[str, Any]:
-    try:
-        user = _get_user_from_config(config)
-        resolved_team, resolved_children = _resolve_team_context(user, config, team_id, include_children)
-        instance = InstanceManage.query_entity_by_id(int(inst_id))
-        if not instance:
-            raise ValueError("instance not found")
-        permissions_map = build_permission_map(
-            user,
-            current_team=resolved_team,
-            include_children=resolved_children,
-            permission_type="instances",
-            model_id=instance.get("model_id", ""),
-        )
-        ensure_instance_permission(user, instance, permissions_map, operator="View")
-        result = InstanceManage.topo_search_lite(
-            int(inst_id),
-            depth=int(depth),
-            permission_map=permissions_map,
-            user=user,
-        )
-        return wrap_success(result)
-    except Exception as e:
-        logger.exception("cmdb_topo_search failed: %s", e)
-        return wrap_error(str(e))
+    if not inst_uuid:
+        return wrap_error("inst_uuid is required")
+    return call_cmdb_kwargs("topo_search_lite_by_uuid", config, inst_uuid=inst_uuid, depth=int(depth))
 
 
-@tool(description="Expand CMDB topology for an instance.")
+@tool(description="从实例 UUID 展开拓扑，排除 parent_uuids。")
 def cmdb_topo_expand(
-    inst_id: int,
-    parent_ids: List[int],
+    inst_uuid: str,
+    parent_uuids: List[str],
     depth: int = 2,
-    team_id: Optional[int] = None,
-    include_children: Optional[bool] = None,
     config: RunnableConfig = None,
 ) -> Dict[str, Any]:
-    try:
-        if not isinstance(parent_ids, list):
-            raise ValueError("parent_ids must be a list")
-        user = _get_user_from_config(config)
-        resolved_team, resolved_children = _resolve_team_context(user, config, team_id, include_children)
-        instance = InstanceManage.query_entity_by_id(int(inst_id))
-        if not instance:
-            raise ValueError("instance not found")
-        permissions_map = build_permission_map(
-            user,
-            current_team=resolved_team,
-            include_children=resolved_children,
-            permission_type="instances",
-            model_id=instance.get("model_id", ""),
-        )
-        ensure_instance_permission(user, instance, permissions_map, operator="View")
-        result = InstanceManage.topo_search_expand(
-            int(inst_id),
-            parent_ids,
-            depth=int(depth),
-            permission_map=permissions_map,
-            user=user,
-        )
-        return wrap_success(result)
-    except Exception as e:
-        logger.exception("cmdb_topo_expand failed: %s", e)
-        return wrap_error(str(e))
+    if not inst_uuid:
+        return wrap_error("inst_uuid is required")
+    if not isinstance(parent_uuids, list):
+        return wrap_error("parent_uuids must be a list")
+    return call_cmdb_kwargs(
+        "topo_search_expand_by_uuid",
+        config,
+        inst_uuid=inst_uuid,
+        parent_uuids=parent_uuids,
+        depth=int(depth),
+    )

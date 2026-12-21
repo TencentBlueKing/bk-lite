@@ -1,0 +1,556 @@
+{
+  "collector": "Telegraf",
+  "collect_type": "snmp_huawei_usg",
+  "plugin": "Firewall Huawei SNMP",
+  "plugin_desc": "SNMP monitoring template for Huawei USG firewall. It reports uptime, CPU utilization, memory utilization, temperature, sessions/connections, session establishment rate, interface traffic, and voltage (enterprise PEN 2011).",
+  "support_collect_detect": true,
+  "status_query": "any({instance_type='firewall', collect_type='snmp_huawei_usg'}) by (instance_id)",
+  "instance_fact_bindings": [{"fact":"asset.ip","value_type":"ip","resolver":"input","options":{"field":"ip"}}],
+  "instance_summary_columns": [{"fact":"asset.ip","title":"monitor.views.assetIp","order":10}],
+  "name": "Firewall",
+  "icon": "mm-firewall_防火墙",
+  "type": "Network Device",
+  "description": "",
+  "default_metric": "any({instance_type='firewall'}) by (instance_id)",
+  "instance_id_keys": [
+    "instance_id"
+  ],
+  "supplementary_indicators": [
+    "snmp_uptime",
+    "device_cpu_usage",
+    "device_memory_usage",
+    "device_temperature_celsius",
+    "device_voltage_volts",
+    "firewall_active_sessions",
+    "firewall_session_rate",
+    "firewall_throughput",
+    "device_total_incoming_traffic",
+    "device_total_outgoing_traffic"
+  ],
+  "display_fields": [],
+  "metrics": [
+    {
+      "metric_group": "Base",
+      "name": "snmp_uptime",
+      "query": "sum(snmp_uptime{instance_type='firewall', collect_type='snmp_huawei_usg', __$labels__}/100) by (instance_id)",
+      "display_name": "System Uptime",
+      "data_type": "Number",
+      "unit": "s",
+      "dimensions": [],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "This metric indicates the uptime of the device since the last restart. By monitoring the uptime, network administrators can understand the stability and reliability of the device and identify potential reboot or failure issues."
+    },
+    {
+      "metric_group": "Firewall",
+      "name": "device_cpu_usage",
+      "query": "device_cpu_usage{instance_type='firewall', collect_type='snmp_huawei_usg', __$labels__}",
+      "display_name": "CPU Usage",
+      "data_type": "Number",
+      "unit": "percent",
+      "dimensions": [
+        {
+          "name": "descr",
+          "description": "Entity description"
+        }
+      ],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "Per-entity CPU utilization of the Huawei USG firewall (HUAWEI-ENTITY-EXTENT-MIB hwEntityCpuUsage, 0-100). Dimension descr is entPhysicalName; Telegraf also tags SNMP table index. Sustained high CPU on any entity may indicate heavy traffic inspection load or an attack."
+    },
+    {
+      "metric_group": "Firewall",
+      "name": "device_memory_usage",
+      "query": "device_memory_usage{instance_type='firewall', collect_type='snmp_huawei_usg', __$labels__}",
+      "display_name": "Memory Usage",
+      "data_type": "Number",
+      "unit": "percent",
+      "dimensions": [
+        {
+          "name": "descr",
+          "description": "Entity description"
+        }
+      ],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "Per-entity memory utilization of the Huawei USG firewall (hwEntityMemUsage; on USG6000 reported as whole-device percentage 0-100). Dimension descr is entPhysicalName. High memory pressure can degrade session-handling performance."
+    },
+    {
+      "metric_group": "Firewall",
+      "name": "device_temperature_celsius",
+      "query": "device_temperature_celsius{instance_type='firewall', collect_type='snmp_huawei_usg', __$labels__}",
+      "display_name": "Temperature",
+      "data_type": "Number",
+      "unit": "celsius",
+      "dimensions": [
+        {
+          "name": "descr",
+          "description": "Sensor description"
+        }
+      ],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "Per-entity temperature in Celsius of the Huawei USG firewall (hwEntityTemperature). Dimension descr is entPhysicalName. Abnormally high temperatures may indicate cooling issues."
+    },
+    {
+      "metric_group": "Firewall",
+      "name": "device_voltage_volts",
+      "query": "(device_voltage_volts{instance_type='firewall', collect_type='snmp_huawei_usg', __$labels__} != 0) / 1000",
+      "display_name": "Entity Voltage",
+      "data_type": "Number",
+      "unit": "volts",
+      "dimensions": [
+        {
+          "name": "descr",
+          "description": "Entity description"
+        }
+      ],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "Per-entity voltage of the Huawei USG firewall (HUAWEI-ENTITY-EXTENT-MIB hwEntityVoltage). Device reports millivolts; this query divides by 1000 for volts and drops zero readings. Dimension descr is entPhysicalName. Abnormal voltage can indicate power-rail or board issues."
+    },
+    {
+      "metric_group": "Firewall",
+      "name": "firewall_active_sessions",
+      "query": "firewall_active_sessions{instance_type='firewall', collect_type='snmp_huawei_usg', __$labels__}",
+      "display_name": "Active Sessions",
+      "data_type": "Number",
+      "unit": "short",
+      "dimensions": [],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "Current concurrent sessions on the Huawei USG firewall (hwSecCurrSessNum). A rapid rise can indicate a connection flood or session-table pressure."
+    },
+    {
+      "metric_group": "Firewall",
+      "name": "firewall_new_sessions",
+      "query": "firewall_new_sessions{instance_type='firewall', collect_type='snmp_huawei_usg', __$labels__}",
+      "display_name": "New Sessions",
+      "data_type": "Number",
+      "unit": "short",
+      "dimensions": [],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "Newly created sessions on the Huawei USG firewall (hwSecConSessNum). Combined with the concurrent session count it shows whether the device is establishing sessions faster than they age out."
+    },
+    {
+      "metric_group": "Firewall",
+      "name": "firewall_total_sessions",
+      "query": "firewall_total_sessions{instance_type='firewall', collect_type='snmp_huawei_usg', __$labels__}",
+      "display_name": "Total Sessions",
+      "data_type": "Number",
+      "unit": "short",
+      "dimensions": [],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "Current total sessions in the Huawei USG session table (hwSecStatMonTotalSess). Use it with session-create rate to judge remaining session headroom."
+    },
+    {
+      "metric_group": "Firewall",
+      "name": "firewall_session_rate",
+      "query": "firewall_session_rate{instance_type='firewall', collect_type='snmp_huawei_usg', __$labels__}",
+      "display_name": "Session Create Rate",
+      "data_type": "Number",
+      "unit": "cps",
+      "dimensions": [],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "Current session-establishment rate on the Huawei USG firewall (hwSecStatMonCurSessSpeed). A sudden spike can indicate a connection flood."
+    },
+    {
+      "metric_group": "Firewall",
+      "name": "firewall_half_open_sessions",
+      "query": "firewall_half_open_sessions{instance_type='firewall', collect_type='snmp_huawei_usg', __$labels__}",
+      "display_name": "Half-Open Sessions",
+      "data_type": "Number",
+      "unit": "short",
+      "dimensions": [],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "Current half-open (incomplete handshake) sessions on the Huawei USG firewall (hwSecStatMonHalfConn). A sustained rise often indicates SYN flood or incomplete handshake pressure."
+    },
+    {
+      "metric_group": "Firewall",
+      "name": "firewall_active_sessions_tcp",
+      "query": "firewall_active_sessions_tcp{instance_type='firewall', collect_type='snmp_huawei_usg', __$labels__}",
+      "display_name": "Active TCP Sessions",
+      "data_type": "Number",
+      "unit": "short",
+      "dimensions": [],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "Current TCP sessions on the Huawei USG firewall (hwSecStatMonTcpSess). Helps show session composition versus UDP and ICMP."
+    },
+    {
+      "metric_group": "Firewall",
+      "name": "firewall_active_sessions_udp",
+      "query": "firewall_active_sessions_udp{instance_type='firewall', collect_type='snmp_huawei_usg', __$labels__}",
+      "display_name": "Active UDP Sessions",
+      "data_type": "Number",
+      "unit": "short",
+      "dimensions": [],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "Current UDP sessions on the Huawei USG firewall (hwSecStatMonUdpSess). Helps show session composition versus TCP and ICMP."
+    },
+    {
+      "metric_group": "Firewall",
+      "name": "firewall_active_sessions_icmp",
+      "query": "firewall_active_sessions_icmp{instance_type='firewall', collect_type='snmp_huawei_usg', __$labels__}",
+      "display_name": "Active ICMP Sessions",
+      "data_type": "Number",
+      "unit": "short",
+      "dimensions": [],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "Current ICMP sessions on the Huawei USG firewall (hwSecStatMonIcmpSess). An abnormal rise can indicate scanning or attack traffic."
+    },
+    {
+      "metric_group": "Firewall",
+      "name": "firewall_device_sessions",
+      "query": "firewall_device_sessions{instance_type='firewall', collect_type='snmp_huawei_usg', __$labels__}",
+      "display_name": "Device Sessions",
+      "data_type": "Number",
+      "unit": "short",
+      "dimensions": [],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "Device-wide session count on the Huawei USG firewall (hwSecStatDeviceSessCount). Prefer this whole-device reading when both per-monitor and device objects are present."
+    },
+    {
+      "metric_group": "Firewall",
+      "name": "firewall_device_session_rate",
+      "query": "firewall_device_session_rate{instance_type='firewall', collect_type='snmp_huawei_usg', __$labels__}",
+      "display_name": "Device Session Create Rate",
+      "data_type": "Number",
+      "unit": "cps",
+      "dimensions": [],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "Device-wide session-establishment rate on the Huawei USG firewall (hwSecStatDeviceSessSpeed)."
+    },
+    {
+      "metric_group": "Firewall",
+      "name": "firewall_throughput32",
+      "query": "firewall_throughput32{instance_type='firewall', collect_type='snmp_huawei_usg', __$labels__}",
+      "display_name": "Device Throughput (32-bit)",
+      "data_type": "Number",
+      "unit": "bitps",
+      "dimensions": [],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "Device forwarding throughput from the 32-bit object (hwSecStatDeviceThroughput). Prefer firewall_throughput (64-bit) on high-speed platforms because the 32-bit Gauge can wrap."
+    },
+    {
+      "metric_group": "Firewall",
+      "name": "firewall_throughput",
+      "query": "firewall_throughput{instance_type='firewall', collect_type='snmp_huawei_usg', __$labels__}",
+      "display_name": "Device Throughput",
+      "data_type": "Number",
+      "unit": "bitps",
+      "dimensions": [],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "Device forwarding throughput from the 64-bit object (hwSecStatDeviceThroughput64). This is firewall inspection/forwarding throughput, not IF-MIB interface octets."
+    },
+    {
+      "metric_group": "Firewall",
+      "name": "firewall_spu_usage",
+      "query": "firewall_spu_usage{instance_type='firewall', collect_type='snmp_huawei_usg', __$labels__}",
+      "display_name": "SPU CPU Usage",
+      "data_type": "Number",
+      "unit": "percent",
+      "dimensions": [
+        {
+          "name": "slot",
+          "description": "SPU slot"
+        },
+        {
+          "name": "cpu",
+          "description": "SPU CPU"
+        }
+      ],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "Average CPU usage of each USG9500 SPU (hwSecStatUsage, 0-100). Dimensions are SPU slot and CPU from the performance table, not ENTITY-MIB names. Empty on boxes without SPU boards."
+    },
+    {
+      "metric_group": "Status",
+      "name": "interface_ifAdminStatus",
+      "query": "interface_ifAdminStatus{instance_type='firewall', collect_type='snmp_huawei_usg', __$labels__}",
+      "display_name": "Interface Admin Status",
+      "data_type": "Enum",
+      "unit": "[{\"name\":\"up\",\"id\":1,\"color\":\"#1ac44a\"},{\"name\":\"down\",\"id\":2,\"color\":\"#ff4d4f\"},{\"name\":\"testing\",\"id\":3,\"color\":\"#faad14\"}]",
+      "dimensions": [
+        {
+          "name": "ifDescr",
+          "description": "ifDescr"
+        }
+      ],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "This metric indicates the administrative status of the network interface."
+    },
+    {
+      "metric_group": "Status",
+      "name": "interface_ifOperStatus",
+      "query": "interface_ifOperStatus{instance_type='firewall', collect_type='snmp_huawei_usg', __$labels__}",
+      "display_name": "Interface Oper Status",
+      "data_type": "Enum",
+      "unit": "[{\"name\":\"up\",\"id\":1,\"color\":\"#1ac44a\"},{\"name\":\"down\",\"id\":2,\"color\":\"#ff4d4f\"},{\"name\":\"testing\",\"id\":3,\"color\":\"#faad14\"}]",
+      "dimensions": [
+        {
+          "name": "ifDescr",
+          "description": "ifDescr"
+        }
+      ],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "This metric reflects the actual operational status of the network interface."
+    },
+    {
+      "metric_group": "Bandwidth",
+      "name": "interface_ifSpeed",
+      "query": "interface_ifSpeed{instance_type='firewall', collect_type='snmp_huawei_usg', __$labels__}",
+      "display_name": "Interface Bandwidth",
+      "data_type": "Number",
+      "unit": "bitps",
+      "dimensions": [
+        {
+          "name": "ifDescr",
+          "description": "ifDescr"
+        }
+      ],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "This metric indicates the maximum data transmission speed supported by the network interface."
+    },
+    {
+      "metric_group": "Packet Error",
+      "name": "interface_ifInErrors",
+      "query": "rate(interface_ifInErrors{instance_type='firewall', collect_type='snmp_huawei_usg', __$labels__}[5m])",
+      "display_name": "Incoming Errors Rate",
+      "data_type": "Number",
+      "unit": "cps",
+      "dimensions": [
+        {
+          "name": "ifDescr",
+          "description": "ifDescr"
+        }
+      ],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "This metric calculates the average rate of incoming error packets over the past 5 minutes."
+    },
+    {
+      "metric_group": "Packet Error",
+      "name": "interface_ifOutErrors",
+      "query": "rate(interface_ifOutErrors{instance_type='firewall', collect_type='snmp_huawei_usg', __$labels__}[5m])",
+      "display_name": "Outgoing Errors Rate",
+      "data_type": "Number",
+      "unit": "cps",
+      "dimensions": [
+        {
+          "name": "ifDescr",
+          "description": "ifDescr"
+        }
+      ],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "This metric calculates the average rate of outgoing error packets over the past 5 minutes."
+    },
+    {
+      "metric_group": "Packet Loss",
+      "name": "interface_ifInDiscards",
+      "query": "rate(interface_ifInDiscards{instance_type='firewall', collect_type='snmp_huawei_usg', __$labels__}[5m])",
+      "display_name": "Incoming Discards Rate",
+      "data_type": "Number",
+      "unit": "cps",
+      "dimensions": [
+        {
+          "name": "ifDescr",
+          "description": "ifDescr"
+        }
+      ],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "This metric represents the average rate of incoming discarded packets over the past 5 minutes."
+    },
+    {
+      "metric_group": "Packet Loss",
+      "name": "interface_ifOutDiscards",
+      "query": "rate(interface_ifOutDiscards{instance_type='firewall', collect_type='snmp_huawei_usg', __$labels__}[5m])",
+      "display_name": "Outgoing Discards Rate",
+      "data_type": "Number",
+      "unit": "cps",
+      "dimensions": [
+        {
+          "name": "ifDescr",
+          "description": "ifDescr"
+        }
+      ],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "This metric calculates the average rate of outgoing discarded packets over the past 5 minutes."
+    },
+    {
+      "metric_group": "Packet",
+      "name": "interface_ifInUcastPkts",
+      "query": "rate(interface_ifInUcastPkts{instance_type='firewall', collect_type='snmp_huawei_usg', __$labels__}[5m])",
+      "display_name": "Incoming Unicast Packets Rate",
+      "data_type": "Number",
+      "unit": "cps",
+      "dimensions": [
+        {
+          "name": "ifDescr",
+          "description": "ifDescr"
+        }
+      ],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "This metric indicates the average rate of incoming unicast packets over the past 5 minutes."
+    },
+    {
+      "metric_group": "Packet",
+      "name": "interface_ifOutUcastPkts",
+      "query": "rate(interface_ifOutUcastPkts{instance_type='firewall', collect_type='snmp_huawei_usg', __$labels__}[5m])",
+      "display_name": "Outgoing Unicast Packets Rate",
+      "data_type": "Number",
+      "unit": "cps",
+      "dimensions": [
+        {
+          "name": "ifDescr",
+          "description": "ifDescr"
+        }
+      ],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "This metric calculates the average rate of outgoing unicast packets over the past 5 minutes."
+    },
+    {
+      "metric_group": "Traffic",
+      "name": "interface_ifInOctets",
+      "query": "rate(interface_ifInOctets{instance_type='firewall', collect_type='snmp_huawei_usg', __$labels__}[5m])",
+      "display_name": "Interface Incoming Traffic Rate",
+      "data_type": "Number",
+      "unit": "byteps",
+      "dimensions": [
+        {
+          "name": "ifDescr",
+          "description": "ifDescr"
+        }
+      ],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "This metric indicates the average rate of bytes received over the past 5 minutes."
+    },
+    {
+      "metric_group": "Traffic",
+      "name": "interface_ifOutOctets",
+      "query": "rate(interface_ifOutOctets{instance_type='firewall', collect_type='snmp_huawei_usg', __$labels__}[5m])",
+      "display_name": "Interface Outgoing Traffic Rate",
+      "data_type": "Number",
+      "unit": "byteps",
+      "dimensions": [
+        {
+          "name": "ifDescr",
+          "description": "ifDescr"
+        }
+      ],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "This metric calculates the average rate of bytes sent over the past 5 minutes."
+    },
+    {
+      "metric_group": "Traffic",
+      "name": "interface_ifHCInOctets",
+      "query": "rate(interface_ifHCInOctets{instance_type='firewall', collect_type='snmp_huawei_usg', __$labels__}[5m])",
+      "display_name": "Interface Incoming Traffic Rate",
+      "data_type": "Number",
+      "unit": "byteps",
+      "dimensions": [
+        {
+          "name": "ifDescr",
+          "description": "ifDescr"
+        }
+      ],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "Average rate of bytes received over the past 5 minutes from the 64-bit IF-MIB ifHCInOctets counter."
+    },
+    {
+      "metric_group": "Traffic",
+      "name": "interface_ifHCOutOctets",
+      "query": "rate(interface_ifHCOutOctets{instance_type='firewall', collect_type='snmp_huawei_usg', __$labels__}[5m])",
+      "display_name": "Interface Outgoing Traffic Rate",
+      "data_type": "Number",
+      "unit": "byteps",
+      "dimensions": [
+        {
+          "name": "ifDescr",
+          "description": "ifDescr"
+        }
+      ],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "Average rate of bytes sent over the past 5 minutes from the 64-bit IF-MIB ifHCOutOctets counter."
+    },
+    {
+      "metric_group": "Traffic",
+      "name": "device_total_incoming_traffic",
+      "query": "sum(rate(interface_ifHCInOctets{instance_type='firewall', collect_type='snmp_huawei_usg', __$labels__}[5m])) by (instance_id)",
+      "display_name": "Device Total Incoming Traffic Rate",
+      "data_type": "Number",
+      "unit": "byteps",
+      "dimensions": [],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "This metric indicates the average rate of total bytes received by the entire device over the past 5 minutes."
+    },
+    {
+      "metric_group": "Traffic",
+      "name": "device_total_outgoing_traffic",
+      "query": "sum(rate(interface_ifHCOutOctets{instance_type='firewall', collect_type='snmp_huawei_usg', __$labels__}[5m])) by (instance_id)",
+      "display_name": "Device Total Outgoing Traffic Rate",
+      "data_type": "Number",
+      "unit": "byteps",
+      "dimensions": [],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "This metric represents the average rate of total bytes sent by the entire device over the past 5 minutes."
+    }
+  ]
+}

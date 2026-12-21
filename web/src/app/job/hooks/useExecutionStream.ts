@@ -2,28 +2,12 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-/**
- * 单个目标的实时输出累积结果。
- * key 为后端 target_key（node_id 或 target_id 字符串）。
- */
-export interface TargetLiveOutput {
-  stdout: string;
-  stderr: string;
-  status?: string;
-  done: boolean;
-}
-
-export type LiveOutputMap = Record<string, TargetLiveOutput>;
-
-interface StreamEventPayload {
-  execution_id?: string;
-  target_key?: string;
-  stream?: 'stdout' | 'stderr';
-  line?: string;
-  type?: string; // 'done' | 'error' | 'history' | undefined(实时行)
-  status?: string;
-  message?: string;
-}
+import {
+  applyExecutionStreamEvent,
+  consumeExecutionSseChunk,
+  type LiveOutputMap,
+  type StreamEventPayload,
+} from './executionStreamState';
 
 interface UseExecutionStreamArgs {
   executionId: number | null;
@@ -31,15 +15,6 @@ interface UseExecutionStreamArgs {
   token: string | null;
   /** 所有目标都收到 done（或流自然结束）时回调，用于拉取权威最终结果。 */
   onAllDone?: () => void;
-}
-
-// 单个目标输出上限，防止超长脚本把内存撑爆（保留尾部）。
-const MAX_CHARS_PER_TARGET = 500_000;
-
-function appendCapped(prev: string, chunk: string): string {
-  const next = prev + chunk;
-  if (next.length <= MAX_CHARS_PER_TARGET) return next;
-  return next.slice(next.length - MAX_CHARS_PER_TARGET);
 }
 
 /**
@@ -64,24 +39,7 @@ export function useExecutionStream({
   onAllDoneRef.current = onAllDone;
 
   const applyEvent = useCallback((payload: StreamEventPayload) => {
-    const targetKey = payload.target_key;
-    if (!targetKey) return;
-    setLiveOutput((prev) => {
-      const cur: TargetLiveOutput = prev[targetKey] || { stdout: '', stderr: '', done: false };
-      const next: TargetLiveOutput = { ...cur };
-      if (payload.type === 'done') {
-        next.done = true;
-        if (payload.status) next.status = payload.status;
-      } else if (payload.line != null) {
-        const chunk = payload.line + '\n';
-        if (payload.stream === 'stderr') {
-          next.stderr = appendCapped(cur.stderr, chunk);
-        } else {
-          next.stdout = appendCapped(cur.stdout, chunk);
-        }
-      }
-      return { ...prev, [targetKey]: next };
-    });
+    setLiveOutput((prev) => applyExecutionStreamEvent(prev, payload));
   }, []);
 
   useEffect(() => {
@@ -101,7 +59,10 @@ export function useExecutionStream({
           `/api/proxy/job_mgmt/api/execution/${executionId}/stream/`,
           {
             method: 'GET',
-            headers: { Authorization: `Bearer ${token}` },
+            headers: {
+              Accept: 'text/event-stream',
+              Authorization: `Bearer ${token}`,
+            },
             signal: abortController.signal,
           }
         );
@@ -113,19 +74,9 @@ export function useExecutionStream({
         const decoder = new TextDecoder();
         let buffer = '';
         let done = false;
-        while (!abortController.signal.aborted && !done) {
-          const { done: streamDone, value } = await reader.read();
-          if (streamDone) break;
-          buffer += decoder.decode(value, { stream: true });
-          // SSE 事件以空行分隔
-          const blocks = buffer.split('\n\n');
-          buffer = blocks.pop() ?? '';
-          for (const block of blocks) {
-            const dataLine = block
-              .split('\n')
-              .find((l) => l.startsWith('data:'));
-            if (!dataLine) continue;
-            const payloadStr = dataLine.slice('data:'.length).trim();
+        const consumePayloads = (payloads: string[]) => {
+          for (const payloadText of payloads) {
+            const payloadStr = payloadText.trim();
             if (!payloadStr) continue;
             if (payloadStr === '[DONE]') {
               done = true;
@@ -135,9 +86,29 @@ export function useExecutionStream({
             try {
               applyEvent(JSON.parse(payloadStr) as StreamEventPayload);
             } catch {
-              // 非 JSON 行忽略
+              // 非 JSON 事件忽略
             }
           }
+        };
+
+        while (!abortController.signal.aborted && !done) {
+          const { done: streamDone, value } = await reader.read();
+          if (streamDone) break;
+          const consumed = consumeExecutionSseChunk(
+            buffer,
+            decoder.decode(value, { stream: true })
+          );
+          buffer = consumed.buffer;
+          consumePayloads(consumed.payloads);
+        }
+
+        if (!abortController.signal.aborted && !done) {
+          const trailing = consumeExecutionSseChunk(
+            buffer,
+            decoder.decode(),
+            true
+          );
+          consumePayloads(trailing.payloads);
         }
         if (!cancelled) {
           onAllDoneRef.current?.();

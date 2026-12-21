@@ -1,10 +1,21 @@
-from django.db.models import Count, F, Q
+from django.db.models import Q
 
-from apps.core.utils.permission_utils import get_instance_permission_map, get_permission_rules, permission_filter
+from apps.core.exceptions.base_app_exception import BaseAppException
+from apps.core.utils.current_team_scope import (
+    _normalize_organization_ids,
+    assert_unassigned_catalog_access,
+    is_persisted_superuser,
+    missing_organization_q,
+    resolve_assignable_organization_ids,
+    resolve_current_team_data_scope,
+    scope_permission_queryset,
+    validate_assignable_organizations,
+)
+from apps.core.utils.permission_utils import get_instance_permission_map, get_permission_rules
 from apps.core.utils.team_utils import get_current_team
 from apps.core.utils.web_utils import WebUtils
 from apps.node_mgmt.constants.node import NodeConstants
-from apps.node_mgmt.models.sidecar import ChildConfig, CollectorConfiguration, Node
+from apps.node_mgmt.models.sidecar import ChildConfig, CollectorConfiguration, Node, NodeOrganization
 from apps.rpc.system_mgmt import SystemMgmt
 
 
@@ -17,18 +28,12 @@ def normalize_ids(values):
 
 
 def normalize_orgs(values):
-    if not values:
+    if values is None:
         return set()
-    if not isinstance(values, list):
-        values = [values]
-
-    organizations = set()
-    for value in values:
-        try:
-            organizations.add(int(value))
-        except (TypeError, ValueError):
-            continue
-    return organizations
+    try:
+        return set(_normalize_organization_ids(values))
+    except BaseAppException:
+        return set()
 
 
 def get_node_permission(request):
@@ -40,8 +45,8 @@ def get_node_permission(request):
         return {}
 
     try:
-        current_team_int = int(current_team)
-    except (TypeError, ValueError):
+        current_team_int = next(iter(_normalize_organization_ids([current_team])))
+    except BaseAppException:
         return {}
 
     scope_result = SystemMgmt(is_local_client=True).get_authorized_groups_scoped(
@@ -50,11 +55,18 @@ def get_node_permission(request):
             "domain": getattr(user, "domain", "domain.com"),
             "current_team": current_team_int,
             "is_superuser": getattr(user, "is_superuser", False),
+            "app": "node",
         },
         include_children=include_children,
     )
-    authorized_groups = scope_result.get("data", []) if isinstance(scope_result, dict) else []
-    if not authorized_groups:
+    if not isinstance(scope_result, dict) or not scope_result.get("result") or not isinstance(scope_result.get("data"), list):
+        return {}
+
+    try:
+        authorized_groups = _normalize_organization_ids(scope_result["data"])
+    except BaseAppException:
+        return {}
+    if not authorized_groups or current_team_int not in authorized_groups:
         return {}
 
     permission = get_permission_rules(
@@ -76,12 +88,21 @@ def get_request_user(request):
 
 def get_authorized_node_queryset(request, permission=None):
     permission = permission or get_node_permission(request)
-    return permission_filter(
+    scope = resolve_current_team_data_scope(request)
+    return scope_permission_queryset(
         Node,
         permission,
+        scope,
         team_key="nodeorganization__organization__in",
         id_key="id__in",
     )
+
+
+def get_catalog_node_queryset(request, permission=None):
+    permission = permission or get_node_permission(request)
+    if assert_unassigned_catalog_access(request):
+        return Node.objects.filter(missing_organization_q(NodeOrganization, fk_name="node_id"))
+    return get_authorized_node_queryset(request, permission)
 
 
 def get_authorized_collector_configuration_queryset(request, permission=None):
@@ -107,24 +128,36 @@ def get_authorized_child_config_queryset(request, permission=None):
 
 
 def get_mutable_collector_configuration_queryset(request, permission=None):
-    permission = permission or get_node_permission(request)
-    authorized_node_ids = list(get_authorized_node_queryset(request, permission).distinct().values_list("id", flat=True))
+    authorized_configs = get_authorized_collector_configuration_queryset(request, permission)
     username = getattr(get_request_user(request), "username", "")
 
     writable_unbound_ids = []
     if username:
-        writable_unbound_ids = list(CollectorConfiguration.objects.filter(created_by=username, nodes__isnull=True).values_list("id", flat=True))
+        writable_unbound_ids = list(authorized_configs.filter(created_by=username, nodes__isnull=True).values_list("id", flat=True))
 
     writable_bound_ids = []
-    if authorized_node_ids:
-        writable_bound_ids = list(
-            CollectorConfiguration.objects.annotate(
-                total_nodes=Count("nodes", distinct=True),
-                authorized_nodes=Count("nodes", filter=Q(nodes__id__in=authorized_node_ids), distinct=True),
-            )
-            .filter(total_nodes__gt=0, total_nodes=F("authorized_nodes"))
-            .values_list("id", flat=True)
-        )
+    bound_config_ids = list(authorized_configs.filter(nodes__isnull=False).values_list("id", flat=True).distinct())
+    if bound_config_ids:
+        assignable_orgs = set(resolve_assignable_organization_ids(request))
+        impacted_orgs_by_config = {config_id: set() for config_id in bound_config_ids}
+        associated_nodes_by_config = {config_id: set() for config_id in bound_config_ids}
+        assigned_nodes_by_config = {config_id: set() for config_id in bound_config_ids}
+        for config_id, node_id, organization_id in CollectorConfiguration.objects.filter(id__in=bound_config_ids).values_list(
+            "id", "nodes__id", "nodes__nodeorganization__organization"
+        ):
+            if node_id is None:
+                continue
+            associated_nodes_by_config[config_id].add(node_id)
+            if organization_id is not None:
+                assigned_nodes_by_config[config_id].add(node_id)
+                impacted_orgs_by_config[config_id].add(organization_id)
+        writable_bound_ids = [
+            config_id
+            for config_id, impacted_orgs in impacted_orgs_by_config.items()
+            if associated_nodes_by_config[config_id]
+            and associated_nodes_by_config[config_id] == assigned_nodes_by_config[config_id]
+            and impacted_orgs.issubset(assignable_orgs)
+        ]
 
     writable_ids = list(dict.fromkeys([*writable_unbound_ids, *writable_bound_ids]))
     if not writable_ids:
@@ -166,13 +199,35 @@ def authorize_node_ids(request, node_ids, required_permission="Operate"):
     if not normalized_ids:
         return None, WebUtils.response_error(error_message="node_ids is required")
 
-    nodes = list(Node.objects.filter(id__in=normalized_ids).prefetch_related("nodeorganization_set").distinct())
-    node_map = {str(node.id): node for node in nodes}
-    if any(node_id not in node_map for node_id in normalized_ids):
+    existing_node_ids = set(Node.objects.filter(id__in=normalized_ids).values_list("id", flat=True))
+    if any(node_id not in existing_node_ids for node_id in normalized_ids):
         return None, WebUtils.response_error(error_message="node does not exist")
 
     permission = get_node_permission(request)
-    unauthorized_ids = [node_id for node_id in normalized_ids if required_permission not in get_node_permissions(node_map[node_id], permission)]
+    user = get_request_user(request)
+    nodes = list(
+        get_authorized_node_queryset(request, permission=permission).filter(id__in=normalized_ids).prefetch_related("nodeorganization_set").distinct()
+    )
+    node_map = {str(node.id): node for node in nodes}
+    missing_ids = [node_id for node_id in normalized_ids if node_id not in node_map]
+    if missing_ids and is_persisted_superuser(user):
+        extra_nodes = list(
+            Node.objects.filter(id__in=missing_ids)
+            .filter(missing_organization_q(NodeOrganization, fk_name="node_id"))
+            .prefetch_related("nodeorganization_set")
+        )
+        for node in extra_nodes:
+            node_map[str(node.id)] = node
+    if any(node_id not in node_map for node_id in normalized_ids):
+        return None, WebUtils.response_403("User does not have permission to operate this node")
+
+    unauthorized_ids = []
+    for node_id in normalized_ids:
+        node = node_map[node_id]
+        if is_persisted_superuser(user) and not get_node_organizations(node):
+            continue
+        if required_permission not in get_node_permissions(node, permission):
+            unauthorized_ids.append(node_id)
     if unauthorized_ids:
         return None, WebUtils.response_403("User does not have permission to operate this node")
 
@@ -256,25 +311,12 @@ def authorize_mutable_child_config_ids(request, child_config_ids, permission=Non
 
 
 def authorize_target_organizations(request, node, organizations):
-    target_orgs = normalize_orgs(organizations)
-    if not target_orgs:
+    if organizations is None:
         return None
 
-    user = get_request_user(request)
-    if user is None:
-        return WebUtils.response_403("User does not have permission to assign nodes to these organizations")
-
-    if getattr(user, "is_superuser", False):
-        return None
-
-    user_group_list = getattr(user, "group_list", []) or []
-    if not user_group_list:
-        return WebUtils.response_403("User does not have permission to assign nodes to these organizations")
-
-    from apps.system_mgmt.utils.group_utils import GroupUtils
-    allowed_orgs = set(GroupUtils.get_group_with_descendants(user_group_list))
-
-    if not target_orgs.issubset(allowed_orgs):
+    try:
+        validate_assignable_organizations(request, organizations)
+    except BaseAppException:
         return WebUtils.response_403("User does not have permission to assign nodes to these organizations")
 
     return None

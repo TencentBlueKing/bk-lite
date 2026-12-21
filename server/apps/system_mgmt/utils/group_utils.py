@@ -1,40 +1,92 @@
-import logging
-
+from apps.core.utils.request_stages import stage
 from apps.system_mgmt.models import Group
 
-_logger = logging.getLogger("system_mgmt")
+
+def split_group_ids_by_sync_source(group_ids, owner_source_id):
+    """把组织 id 拆成该同步源、无同步源、其他同步源。未知 id 不出现在结果里。"""
+    normalized = []
+    seen = set()
+    for raw_group_id in group_ids or []:
+        try:
+            group_id = int(raw_group_id)
+        except (TypeError, ValueError):
+            continue
+        if group_id in seen:
+            continue
+        seen.add(group_id)
+        normalized.append(group_id)
+    if not normalized:
+        return [], [], []
+
+    source_by_id = dict(Group.objects.filter(id__in=normalized).values_list("id", "sync_source_id"))
+    own_source_ids = []
+    local_ids = []
+    foreign_ids = []
+    for group_id in normalized:
+        if group_id not in source_by_id:
+            continue
+        sync_source_id = source_by_id[group_id]
+        if sync_source_id is None:
+            local_ids.append(group_id)
+        elif owner_source_id is not None and sync_source_id == owner_source_id:
+            own_source_ids.append(group_id)
+        else:
+            foreign_ids.append(group_id)
+    return own_source_ids, local_ids, foreign_ids
 
 
 class GroupUtils(object):
     @staticmethod
-    def get_group_with_descendants(group_ids):
+    def active_queryset(**filters):
+        """正常使用路径的活动组织查询：始终带 is_delete=False。"""
+        return Group.objects.filter(is_delete=False, **filters)
+
+    @staticmethod
+    def builtin_root():
+        """活动内置根组织：parent_id 为 0 且 is_builtin=True。没有则 None。"""
+        return GroupUtils.active_queryset(parent_id=0, is_builtin=True).first()
+
+    @staticmethod
+    def _group_relation_queryset(include_deleted=False):
+        """活动组织投影默认排除归档；归档生命周期显式传 include_deleted=True。"""
+        if include_deleted:
+            return Group.objects.all()
+        return GroupUtils.active_queryset()
+
+    @staticmethod
+    def get_group_with_descendants(group_ids, include_deleted=False):
         """
         获取指定组织及其所有子孙组织的ID列表（内存递归，单次数据库查询）
         :param group_ids: 组织ID或组织ID列表
+        :param include_deleted: 是否包含已归档组织；默认 False（活动投影）
         :return: 包含自身及所有子孙组织的ID列表
         """
-        if isinstance(group_ids, (int, str)):
-            group_ids = [int(group_ids)]
-        else:
-            group_ids = [int(gid) for gid in group_ids]
-        all_groups = Group.objects.values_list("id", "parent_id")
-        children_map = {}
-        for gid, pid in all_groups:
-            if pid is not None:
-                children_map.setdefault(pid, []).append(gid)
+        with stage("tree"):
+            if isinstance(group_ids, (int, str)):
+                group_ids = [int(group_ids)]
+            else:
+                group_ids = [int(gid) for gid in group_ids]
+            all_groups = list(GroupUtils._group_relation_queryset(include_deleted).values_list("id", "parent_id"))
+            active_ids = {gid for gid, _pid in all_groups}
+            children_map = {}
+            for gid, pid in all_groups:
+                if pid is not None:
+                    children_map.setdefault(pid, []).append(gid)
 
-        def collect_descendants(gid, result_set):
-            result_set.add(gid)
-            for child_id in children_map.get(gid, []):
-                collect_descendants(child_id, result_set)
+            def collect_descendants(gid, result_set):
+                if gid not in active_ids:
+                    return
+                result_set.add(gid)
+                for child_id in children_map.get(gid, []):
+                    collect_descendants(child_id, result_set)
 
-        result = set()
-        for gid in group_ids:
-            collect_descendants(gid, result)
-        return list(result)
+            result = set()
+            for gid in group_ids:
+                collect_descendants(gid, result)
+            return list(result)
 
     @staticmethod
-    def get_group_with_descendants_filtered(group_ids, group_list=None):
+    def get_group_with_descendants_filtered(group_ids, group_list=None, include_deleted=False):
         """
         获取指定组织及其所有子孙组织的ID列表，支持权限过滤（单次数据库查询）
 
@@ -43,6 +95,7 @@ class GroupUtils(object):
 
         :param group_ids: 组织ID或组织ID列表
         :param group_list: 用户有权限的组织ID列表，如果为None则不过滤
+        :param include_deleted: 是否包含已归档组织；默认 False（活动投影）
         :return: 包含自身及所有子孙组织的ID列表（已过滤权限）
         """
         if isinstance(group_ids, (int, str)):
@@ -50,9 +103,9 @@ class GroupUtils(object):
         else:
             group_ids = [int(gid) for gid in group_ids]
 
-        # 单次查询获取所有组织的父子关系
-        all_groups = Group.objects.values_list("id", "parent_id")
-        all_groups_list = list(all_groups)  # 强制执行查询
+        # 单次查询获取组织父子关系（默认仅活动组织）
+        all_groups_list = list(GroupUtils._group_relation_queryset(include_deleted).values_list("id", "parent_id"))
+        active_ids = {gid for gid, _pid in all_groups_list}
 
         children_map = {}
         for gid, pid in all_groups_list:
@@ -69,6 +122,8 @@ class GroupUtils(object):
                 allowed_set = set(group_list)
 
         def collect_descendants(gid, result_set):
+            if gid not in active_ids:
+                return
             # 如果有权限过滤，只添加有权限的组织
             if allowed_set is None or gid in allowed_set:
                 result_set.add(gid)
@@ -83,7 +138,7 @@ class GroupUtils(object):
         return list(result)
 
     @staticmethod
-    def get_all_child_groups(group_id, include_self=True, group_list=None):
+    def get_all_child_groups(group_id, include_self=True, group_list=None, include_deleted=False):
         """
         递归获取指定组织的所有子组织ID（仅限用户有权限的组织）
 
@@ -93,14 +148,19 @@ class GroupUtils(object):
         :param group_id: 父组织ID
         :param include_self: 是否包含自身
         :param group_list: 用户有权限的组织ID列表，如果为None则不过滤
+        :param include_deleted: 是否包含已归档组织；默认 False（活动投影）
         :return: 组织ID列表
         """
         group_ids = set()
+        relation_qs = GroupUtils._group_relation_queryset(include_deleted)
         if include_self:
-            group_ids.add(group_id)
+            if relation_qs.filter(id=group_id).exists():
+                group_ids.add(group_id)
+            elif not include_deleted:
+                return []
 
         # 获取直接子组织
-        child_groups = Group.objects.filter(parent_id=group_id).values_list("id", flat=True)
+        child_groups = relation_qs.filter(parent_id=group_id).values_list("id", flat=True)
 
         # 如果提供了 group_list，只保留用户有权限的子组织
         if group_list is not None:
@@ -108,7 +168,7 @@ class GroupUtils(object):
 
         # 递归获取子组织的子组织
         for child_id in child_groups:
-            group_ids.update(GroupUtils.get_all_child_groups(child_id, include_self=True, group_list=group_list))
+            group_ids.update(GroupUtils.get_all_child_groups(child_id, include_self=True, group_list=group_list, include_deleted=include_deleted))
 
         return list(group_ids)
 
@@ -125,6 +185,10 @@ class GroupUtils(object):
         if target_group_id not in user_group_list:
             return []
 
+        # 归档组织不得作为活动授权范围
+        if not GroupUtils.active_queryset(id=target_group_id).exists():
+            return []
+
         # 不包含子组织，仅返回当前组织
         if not include_children:
             return [target_group_id]
@@ -138,21 +202,18 @@ class GroupUtils(object):
     @staticmethod
     def build_group_tree(groups, is_superuser=False, user_groups=None):
         """构建组的树状结构，只展示用户有权限的组及其父级组"""
-        if user_groups is None:
-            user_groups = []
+        with stage("tree"):
+            if user_groups is None:
+                user_groups = []
 
-        # 构建组字典（包含角色信息）
-        group_dict = GroupUtils._build_group_dict(groups, is_superuser, user_groups)
+            group_dict = GroupUtils._build_group_dict(groups, is_superuser, user_groups)
 
-        # 超级用户返回完整树结构
-        if is_superuser:
-            return GroupUtils._assemble_tree(group_dict)
+            if is_superuser:
+                return GroupUtils._assemble_tree(group_dict)
 
-        # 普通用户：获取需要展示的组ID集合（有权限的组及其所有父级）
-        visible_group_ids = GroupUtils._get_visible_groups(group_dict, user_groups)
+            visible_group_ids = GroupUtils._get_visible_groups(group_dict, user_groups)
 
-        # 构建过滤后的树结构
-        return GroupUtils._build_filtered_tree(group_dict, visible_group_ids, user_groups)
+            return GroupUtils._build_filtered_tree(group_dict, visible_group_ids, user_groups)
 
     @staticmethod
     def _build_group_dict(groups, is_superuser=False, user_groups=None):
@@ -180,6 +241,8 @@ class GroupUtils(object):
                 "hasAuth": is_superuser or group.id in user_groups,
                 "role_ids": role_ids,
                 "is_virtual": group.is_virtual,
+                "is_builtin": group.is_builtin,
+                "sync_source": group.sync_source_id,
             }
 
             if hasattr(group, "parent_id") and group.parent_id:

@@ -2,6 +2,33 @@ from typing import Any, Callable, Dict, List, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
+# 分步执行期间由引擎写入 extra_config：为 True 时 AG-UI 不推步内助手正文。
+HIDE_PLANNED_STEP_TEXT_KEY = "opspilot_hide_planned_step_text"
+# PPT 终稿句。一旦写下，流里只放行这句，页面清单不能再进气泡。
+PLANNED_FINAL_TEXT_KEY = "opspilot_planned_final_text"
+# 保活 / 步内隐藏正文：走 CUSTOM，不进 TEXT_MESSAGE_*，前端静默，也不落库。
+STREAM_KEEPALIVE_EVENT_NAME = "stream_keepalive"
+HIDDEN_STEP_TEXT_EVENT_NAME = "planned_step_hidden_text"
+PLANNED_EXECUTION_ACTIVITY_EVENT = "planned_execution_activity"
+JOB_SUBMITTED_EVENT = "job_submitted"
+JOB_TASK_OUTCOME_EVENT = "job_task_outcome"
+JOB_RECEIPT_ANALYSIS_FINAL = "opspilot_job_receipt_analysis_final"
+EPHEMERAL_AGUI_CUSTOM_EVENT_NAMES = frozenset(
+    {
+        STREAM_KEEPALIVE_EVENT_NAME,
+        HIDDEN_STEP_TEXT_EVENT_NAME,
+        PLANNED_EXECUTION_ACTIVITY_EVENT,
+        JOB_SUBMITTED_EVENT,
+    }
+)
+
+
+def is_ephemeral_agui_custom_event(payload) -> bool:
+    """识别仅用于本次连接的 SSE 事件，保存会话时应排除。"""
+    if not isinstance(payload, dict):
+        return False
+    return payload.get("type") == "CUSTOM" and payload.get("name") in EPHEMERAL_AGUI_CUSTOM_EVENT_NAMES
+
 
 class NormalizedToolCall(BaseModel):
     """规范化后的 tool_call 访问器。
@@ -65,9 +92,15 @@ class ExtraConfig(BaseModel):
     enable_rag_source: Optional[bool] = None
     enable_rag_strict_mode: Optional[bool] = None
     matched_skill_packages: List[Any] = Field(default_factory=list)
+    enabled_skill_packages: List[Any] = Field(default_factory=list)
     skill_package_capabilities: List[str] = Field(default_factory=list)
     skill_package_reports: Dict[str, Any] = Field(default_factory=dict)
     skill_package_workflows: Dict[str, Any] = Field(default_factory=dict)
+    skill_id: Optional[Any] = None
+    skill_package_params_overlay: Optional[Dict[str, Any]] = None
+    current_image_data: List[str] = Field(default_factory=list)
+    input_working_tokens: Optional[int] = None
+    context_window_tokens: Optional[int] = None
 
     # 多实例强制选择
     instance_name: Optional[str] = None
@@ -369,6 +402,10 @@ class BasicLLMResponse(BaseModel):
     total_tokens: int = 0
     prompt_tokens: int = 0
     completion_tokens: int = 0
+    llm_call_count: int = 0
+    token_usage_calls: List[Dict[str, Any]] = Field(default_factory=list)
+    finish_reason: Optional[str] = None
+    output_truncated: bool = False
     browser_steps: List[str] = []  # browser_use 步骤信息，格式: ["step1 xxx", "step2 xxx", ..., "最终结果: xxx"]
 
 
@@ -391,6 +428,7 @@ class ToolsServer(BaseModel):
 
 
 class BasicLLMRequest(BaseModel):
+    skip_ssl_verify: bool = False
     openai_api_base: str = "https://api.openai.com"
     openai_api_key: str = ""
     model: str = "gpt-4o"
@@ -400,7 +438,8 @@ class BasicLLMRequest(BaseModel):
     system_message_prompt: str = ""
     enable_suggest: bool = False
     enable_query_rewrite: bool = False
-    temperature: float = 0.7
+    temperature: Optional[float] = 0.7
+    max_output_tokens: int = Field(default=0, description="单次输出 token 上限（0=provider 默认）")
 
     user_message: str = ""
 
@@ -428,6 +467,7 @@ class BasicLLMRequest(BaseModel):
 
     # stopWhen 灵活停止配置
     max_steps: int = Field(default=50, description="最大步数限制（0=不限制，由 recursion_limit 兜底）")
+    max_model_calls: int = Field(default=0, description="单次请求模型调用硬上限（0=不限制）")
     max_tokens_budget: int = Field(default=0, description="累计 token 预算上限（0=不限制）")
     soft_budget_ratio: float = Field(default=0.8, description="软预算比例（0-1），达到时注入 wrap-up 提示；1.0=禁用软预算")
     stop_when_conditions: List[Any] = Field(default_factory=list, description="自定义停止条件列表", exclude=True)
@@ -464,6 +504,6 @@ class BasicLLMRequest(BaseModel):
 
     # 上下文 Compaction 配置
     compaction_enabled: bool = Field(default=True, description="是否启用上下文压缩")
-    compaction_max_token_threshold: int = Field(default=80000, description="触发压缩的 token 阈值")
+    compaction_max_token_threshold: int = Field(default=0, description="触发压缩的 token 阈值；0 表示未注入模型派生值时不按旧 80k 独立上限压缩")
     compaction_keep_recent_messages: int = Field(default=12, description="压缩时保留最近的消息数量")
     compaction_summary_max_tokens: int = Field(default=2000, description="摘要的最大 token 数")

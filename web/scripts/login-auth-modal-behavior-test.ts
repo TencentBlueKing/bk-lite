@@ -2,16 +2,58 @@ import assert from 'node:assert/strict';
 
 import {
   buildLoginAuthBindingPayload,
-  resolveLoginAuthDefaultIcon,
+  getLoginAuthUnavailableEditingInstance,
+  getLoginAuthInstanceNotFoundContent,
   resolveLoginAuthDefaultExternalField,
   resolveLoginAuthProviderKey,
   resolveLoginAuthTemplate,
+  allowsEmptyLoginAuthDefaultGroup,
+  isLoginAuthDefaultGroupLocked,
   shouldShowLoginAuthUnmatchedUserAction,
 } from '../src/app/system-manager/utils/loginAuthFormUtils';
 
+assert.equal(
+  getLoginAuthInstanceNotFoundContent({
+    loading: true,
+    hasAvailableInstances: false,
+    loadingText: '加载中',
+    emptyText: '暂无可用的登录认证集成实例',
+  }),
+  '加载中',
+);
+assert.equal(
+  getLoginAuthInstanceNotFoundContent({
+    loading: false,
+    hasAvailableInstances: false,
+    loadingText: '加载中',
+    emptyText: '暂无可用的登录认证集成实例',
+  }),
+  '暂无可用的登录认证集成实例',
+);
+assert.equal(
+  getLoginAuthInstanceNotFoundContent({
+    loading: false,
+    hasAvailableInstances: true,
+    loadingText: '加载中',
+    emptyText: '暂无可用的登录认证集成实例',
+  }),
+  undefined,
+);
+
 assert.equal(shouldShowLoginAuthUnmatchedUserAction('wechat'), true);
-assert.equal(shouldShowLoginAuthUnmatchedUserAction('feishu'), false);
+assert.equal(shouldShowLoginAuthUnmatchedUserAction('feishu'), true);
+assert.equal(shouldShowLoginAuthUnmatchedUserAction('wecom'), true);
+assert.equal(shouldShowLoginAuthUnmatchedUserAction('blueking'), true);
+assert.equal(shouldShowLoginAuthUnmatchedUserAction('ad'), true);
 assert.equal(shouldShowLoginAuthUnmatchedUserAction('bk_lite_builtin'), false);
+assert.equal(allowsEmptyLoginAuthDefaultGroup('wechat'), true);
+assert.equal(allowsEmptyLoginAuthDefaultGroup('ad'), true);
+assert.equal(allowsEmptyLoginAuthDefaultGroup('bk_lite_builtin'), false);
+assert.equal(isLoginAuthDefaultGroupLocked('wechat'), true);
+assert.equal(isLoginAuthDefaultGroupLocked('feishu'), false);
+assert.equal(isLoginAuthDefaultGroupLocked('wecom'), false);
+assert.equal(isLoginAuthDefaultGroupLocked('blueking'), false);
+assert.equal(isLoginAuthDefaultGroupLocked('ad'), false);
 assert.equal(
   resolveLoginAuthProviderKey(12, [{ id: 12, name: 'WeChat', provider_key: 'wechat', provider_name: 'WeChat' }], {
     id: 1,
@@ -30,9 +72,50 @@ assert.equal(
   }),
   'wechat'
 );
-assert.equal(resolveLoginAuthDefaultIcon('feishu'), 'feishu');
-assert.equal(resolveLoginAuthDefaultIcon('wechat'), 'wechat');
-assert.equal(resolveLoginAuthDefaultIcon('unknown'), '');
+assert.deepEqual(
+  getLoginAuthUnavailableEditingInstance(
+    [{ id: 12, name: 'WeChat', provider_key: 'wechat', provider_name: 'WeChat' }],
+    {
+      id: 1,
+      name: 'Feishu Login',
+      integration_instance: 2,
+      integration_instance_name: 'Feishu SSO',
+      provider_key: 'feishu',
+      icon: '',
+      description: '',
+      order: 1,
+      enabled: true,
+      external_field: '',
+      platform_field: 'email',
+      unmatched_user_action: 'deny',
+      default_group_name: '',
+      dependency_status: { available: false, reason: 'capability_not_ready' },
+    },
+  ),
+  { id: 2, name: 'Feishu SSO', provider_key: 'feishu', provider_name: '' },
+);
+assert.equal(
+  getLoginAuthUnavailableEditingInstance(
+    [{ id: 2, name: 'Feishu SSO', provider_key: 'feishu', provider_name: 'Feishu' }],
+    {
+      id: 1,
+      name: 'Feishu Login',
+      integration_instance: 2,
+      integration_instance_name: 'Feishu SSO',
+      provider_key: 'feishu',
+      icon: '',
+      description: '',
+      order: 1,
+      enabled: true,
+      external_field: '',
+      platform_field: 'email',
+      unmatched_user_action: 'deny',
+      default_group_name: '',
+      dependency_status: { available: true, reason: '' },
+    },
+  ),
+  null,
+);
 assert.equal(
   resolveLoginAuthDefaultExternalField({
     title: 'Login Auth',
@@ -110,7 +193,7 @@ assert.deepEqual(
       external_field: ' openid ',
       platform_field: 'email',
       unmatched_user_action: 'create',
-      default_group_name: '',
+      default_group_id: 9,
       order: 99,
     },
     'wechat',
@@ -123,7 +206,7 @@ assert.deepEqual(
     external_field: 'openid',
     platform_field: 'email',
     unmatched_user_action: 'create',
-    default_group_name: '',
+    default_group_id: null,
   }
 );
 
@@ -138,7 +221,7 @@ assert.deepEqual(
       external_field: ' user_id ',
       platform_field: 'username',
       unmatched_user_action: 'create',
-      default_group_name: '  默认组  ',
+      default_group_id: 4,
       order: 7,
     },
     'feishu',
@@ -150,8 +233,34 @@ assert.deepEqual(
     description: '  desc  ',
     external_field: 'user_id',
     platform_field: 'username',
+    unmatched_user_action: 'create',
+    default_group_id: 4,
+  }
+);
+
+assert.deepEqual(
+  buildLoginAuthBindingPayload(
+    {
+      name: '内置登录',
+      integration_instance: 1,
+      icon: '',
+      description: '',
+      external_field: 'username',
+      platform_field: 'username',
+      unmatched_user_action: 'create',
+      default_group_id: 4,
+    },
+    'bk_lite_builtin',
+  ),
+  {
+    name: '内置登录',
+    integration_instance: 1,
+    icon: '',
+    description: '',
+    external_field: 'username',
+    platform_field: 'username',
     unmatched_user_action: 'deny',
-    default_group_name: '',
+    default_group_id: null,
   }
 );
 

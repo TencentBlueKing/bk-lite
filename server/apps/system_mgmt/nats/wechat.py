@@ -1,14 +1,16 @@
+import uuid
+
 # flake8: noqa
 from .common import *  # noqa: F401,F403
 from .common import _build_jwt_payload
 from .users import set_opspilot_guest_group_default_rule
 
 
-@nats_client.register
 def wechat_user_register(user_id, nick_name):
     with transaction.atomic():
         user, is_first_login = User.objects.select_for_update().get_or_create(
-            username=user_id, defaults={"display_name": nick_name}
+            username=user_id,
+            defaults={"user_id": str(uuid.uuid4()), "display_name": nick_name},
         )
         default_group = Group.objects.filter(name="OpsPilotGuest", parent_id=0).first()
         if not user.group_list and default_group:
@@ -18,7 +20,7 @@ def wechat_user_register(user_id, nick_name):
                 Q(name="normal", app__in=["opspilot", "ops-console"])
                 | Q(
                     name="guest",
-                    app__in=["opspilot", "cmdb", "monitor", "log", "alarm", "node", "mlops", "job"],
+                    app__in=["opspilot", "cmdb", "monitor", "log", "alarm", "node", "mlops", "job", "patch"],
                 )
             ).values_list("id", flat=True)
         )
@@ -26,11 +28,14 @@ def wechat_user_register(user_id, nick_name):
         user.role_list = list(set(default_role))
         user.last_login = timezone.now()
         user.save()
-    try:
         if default_group:
-            set_opspilot_guest_group_default_rule(default_group, user)
-    except Exception:  # noqa
-        pass
+            try:
+                # 规则写入成功时与用户及权限代际一起提交；失败时仅回滚规则写入，
+                # 保留原有的微信注册可用性。
+                with transaction.atomic():
+                    set_opspilot_guest_group_default_rule(default_group, user)
+            except Exception:  # noqa
+                logger.exception("Failed to initialize WeChat user data rules")
     secret_key = os.getenv("SECRET_KEY")
     algorithm = os.getenv("JWT_ALGORITHM", "HS256")
     user_obj = _build_jwt_payload(user.id)
@@ -39,6 +44,7 @@ def wechat_user_register(user_id, nick_name):
         "result": True,
         "data": {
             "id": user.id,
+            "user_id": user.user_id,
             "username": user.username,
             "display_name": user.display_name,
             "is_first_login": is_first_login,
@@ -51,6 +57,8 @@ def wechat_user_register(user_id, nick_name):
 
 @nats_client.register
 def get_wechat_settings():
+    # 遗留微信 LoginModule 配置读取；应迁移至集成中心 WeChat Provider 的
+    # login_auth capability。新链路稳定后移除此兼容入口。
     login_module = LoginModule.objects.filter(source_type="wechat", enabled=True).first()
     if not login_module:
         return {"result": True, "data": {"enabled": False}}

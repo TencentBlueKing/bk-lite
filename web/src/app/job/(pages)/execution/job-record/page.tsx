@@ -2,20 +2,20 @@
 
 import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import {
-  Tag,
   Segmented,
   Button,
   Spin,
-  message,
+  App,
   Input,
   Drawer,
   DatePicker,
   Tabs,
   Table,
-  Empty,
   Modal,
   Alert,
+  Tag,
 } from 'antd';
+import CompactEmptyState from '@/components/compact-empty-state';
 import {
   ArrowLeftOutlined,
   CopyOutlined,
@@ -33,36 +33,53 @@ import {
   StopOutlined,
 } from '@ant-design/icons';
 import CustomTable from '@/components/custom-table';
+import Permission from '@/components/permission';
 import MarkdownRenderer from '@/components/markdown';
+import ExecutionStatusBadge from '@/components/execution-status-badge';
+import { SourcePullResults, SourceWriteDetails } from '@/app/job/components/source-pull-results';
+import OrganizationTags, { getOrganizationColumnWidth } from '@/app/job/components/organization-tags';
+import VersionBadge from '@/components/version-badge';
 import { useTranslation } from '@/utils/i18n';
 import useApiClient from '@/utils/request';
 import { useAuth } from '@/context/auth';
 import useJobApi from '@/app/job/api';
 import { useExecutionStream } from '@/app/job/hooks/useExecutionStream';
 import { JobRecord, JobRecordStatus, JobRecordSource, JobRecordDetail, ExecutionTarget, Playbook, FileTreeNode, PlaybookFilePreview } from '@/app/job/types';
+import { normalizeExecutionTargets } from '@/app/job/utils/execution-targets';
+import {
+  formatExecutionParams,
+  isActiveExecutionStatus,
+  shouldPollExecutionList,
+} from '@/app/job/utils/execution-record';
+import { recordBackHref } from '@/app/job/utils/record-return';
 import { ColumnItem } from '@/types';
-import SearchCombination from '@/components/search-combination';
-import { SearchFilters, FieldConfig } from '@/components/search-combination/types';
+import SearchActionBar from '@/components/search-action-bar';
+import TopSection from '@/components/top-section';
 import { useRouter, useSearchParams } from 'next/navigation';
 import dayjs, { Dayjs } from 'dayjs';
 
 const { RangePicker } = DatePicker;
+type JobRecordTimeRange = 'today' | '7days' | '30days' | 'custom' | 'all';
 const QUICK_EXEC_REPLAY_STORAGE_KEY = 'job.quick-exec.replay';
 const FILE_DIST_REPLAY_STORAGE_KEY = 'job.file-dist.replay';
 
 const JobRecordPage = () => {
   const { t } = useTranslation();
+  const { message, modal } = App.useApp();
   const router = useRouter();
   const searchParams = useSearchParams();
   const recordId = searchParams.get('id');
+  const scheduledTaskQuery = searchParams.get('scheduled_task');
+  const scopedTaskId = scheduledTaskQuery && /^\d+$/.test(scheduledTaskQuery) ? scheduledTaskQuery : '';
+  const taskName = scopedTaskId ? searchParams.get('task_name') || '' : '';
   const { isLoading: isApiReady } = useApiClient();
   const { getJobRecordList, getJobRecordDetail, getPlaybookDetail, previewPlaybookFile, cancelExecution } = useJobApi();
 
   // List state
   const [data, setData] = useState<JobRecord[]>([]);
   const [loading, setLoading] = useState(true);
-  const [searchFilters, setSearchFilters] = useState<SearchFilters>({});
-  const [timeRange, setTimeRange] = useState<'today' | '7days' | '30days' | 'custom'>('today');
+  const [searchKey, setSearchKey] = useState('');
+  const [timeRange, setTimeRange] = useState<JobRecordTimeRange>(scopedTaskId ? 'all' : 'today');
   const [customRange, setCustomRange] = useState<[Dayjs, Dayjs] | null>(null);
   const [pagination, setPagination] = useState({
     current: 1,
@@ -73,19 +90,23 @@ const JobRecordPage = () => {
   // Detail state
   const [detail, setDetail] = useState<JobRecordDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
-  const [selectedTargetId, setSelectedTargetId] = useState<number | null>(null);
+  const [selectedTargetId, setSelectedTargetId] = useState<string | number | null>(null);
   const [logSearch, setLogSearch] = useState('');
   const [autoScroll, setAutoScroll] = useState(false);
   const [scriptDrawerOpen, setScriptDrawerOpen] = useState(false);
+  const [lastDetailRefreshAt, setLastDetailRefreshAt] = useState<number | null>(null);
   const [playbookDrawerOpen, setPlaybookDrawerOpen] = useState(false);
   const [viewingPlaybook, setViewingPlaybook] = useState<Playbook | null>(null);
+  const [viewingPlaybookRevision, setViewingPlaybookRevision] = useState('');
+  const [viewingPlaybookAsOf, setViewingPlaybookAsOf] = useState('');
   const [playbookDetailLoading, setPlaybookDetailLoading] = useState(false);
   const [filePreviewModalOpen, setFilePreviewModalOpen] = useState(false);
   const [filePreviewLoading, setFilePreviewLoading] = useState(false);
   const [filePreviewData, setFilePreviewData] = useState<PlaybookFilePreview | null>(null);
   const [filePreviewError, setFilePreviewError] = useState<string | null>(null);
   const logContainerRef = useRef<HTMLDivElement>(null);
-  const pollingTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const getJobRecordDetailRef = useRef(getJobRecordDetail);
+  getJobRecordDetailRef.current = getJobRecordDetail;
 
   const formatFilterTime = useCallback((value: Dayjs) => value.format('YYYY-MM-DD HH:mm:ss'), []);
 
@@ -115,32 +136,34 @@ const JobRecordPage = () => {
           created_at_after: formatFilterTime(customRange[0].startOf('day')),
           created_at_before: formatFilterTime(customRange[1].endOf('day')),
         };
+      case 'all':
+        return {};
       default:
         return {};
     }
   }, [customRange, formatFilterTime, timeRange]);
 
   const fetchData = useCallback(
-    async (params: { filters?: SearchFilters; current?: number; pageSize?: number } = {}) => {
-      setLoading(true);
+    async (
+      params: { keyword?: string; current?: number; pageSize?: number } = {},
+      silent = false
+    ) => {
+      if (!silent) {
+        setLoading(true);
+      }
       try {
-        const filters = params.filters ?? searchFilters;
+        const keyword = (params.keyword ?? searchKey).trim();
         const timeFilter = getTimeFilter();
         const queryParams: Record<string, unknown> = {
           page: params.current ?? pagination.current,
           page_size: params.pageSize ?? pagination.pageSize,
           ...timeFilter,
         };
-        if (filters && Object.keys(filters).length > 0) {
-          Object.entries(filters).forEach(([field, conditions]) => {
-            conditions.forEach((condition) => {
-              if (condition.lookup_expr === 'in' && Array.isArray(condition.value)) {
-                queryParams[field] = (condition.value as string[]).join(',');
-              } else {
-                queryParams[field] = condition.value;
-              }
-            });
-          });
+        if (keyword) {
+          queryParams.name = keyword;
+        }
+        if (scopedTaskId) {
+          queryParams.scheduled_task = Number(scopedTaskId);
         }
         const res = await getJobRecordList(queryParams as any);
         setData(res.items || res.results || []);
@@ -149,10 +172,12 @@ const JobRecordPage = () => {
           total: res.count || 0,
         }));
       } finally {
-        setLoading(false);
+        if (!silent) {
+          setLoading(false);
+        }
       }
     },
-    [searchFilters, pagination.current, pagination.pageSize, getTimeFilter]
+    [searchKey, pagination.current, pagination.pageSize, getTimeFilter, scopedTaskId]
   );
 
   const fetchDetail = useCallback(async (id: number, silent = false) => {
@@ -160,57 +185,19 @@ const JobRecordPage = () => {
       setDetailLoading(true);
     }
     try {
-      const res = await getJobRecordDetail(id);
-
-      // 兼容 API 返回的 execution_results 字段，映射为 execution_targets
-      if ((!res.execution_targets || res.execution_targets.length === 0) && res.execution_results?.length) {
-        res.execution_targets = res.execution_results.map((result: any, index: number) => ({
-          id: index,
-          target: index,
-          target_key: result.target_key != null ? String(result.target_key) : undefined,
-          target_name: result.name || result.ip,
-          target_ip: result.ip,
-          status: result.status,
-          status_display: result.status,
-          stdout: result.stdout || '',
-          stderr: result.stderr || result.error_message || '',
-          exit_code: result.exit_code,
-          started_at: result.started_at,
-          finished_at: result.finished_at,
-          error_message: result.error_message || '',
-        }));
-      }
-
-      // 任务刚创建时可能还没有 execution_results，但 target_list 已经存在
-      if ((!res.execution_targets || res.execution_targets.length === 0) && res.target_list?.length) {
-        res.execution_targets = res.target_list.map((target: any, index: number) => ({
-          id: Number(target.target_id || target.node_id || index),
-          target: Number(target.target_id || target.node_id || index),
-          target_key: String(target.node_id || target.target_id || index),
-          target_name: target.name || target.ip || `Target ${index + 1}`,
-          target_ip: target.ip || '-',
-          status: res.status,
-          status_display: res.status_display || res.status,
-          stdout: '',
-          stderr: '',
-          exit_code: 0,
-          started_at: res.started_at || null,
-          finished_at: res.finished_at || null,
-          error_message: '',
-        }));
-      }
-
-      setDetail(res);
+      const res = await getJobRecordDetailRef.current(id);
+      setDetail(normalizeExecutionTargets(res));
+      setLastDetailRefreshAt(Date.now());
     } finally {
       if (!silent) {
         setDetailLoading(false);
       }
     }
-  }, [getJobRecordDetail]);
+  }, []);
 
   const handleCancelExecution = useCallback(() => {
     if (!detail) return;
-    Modal.confirm({
+    modal.confirm({
       title: t('job.cancelExecution'),
       content: t('job.cancelExecutionConfirm'),
       okText: t('job.confirm'),
@@ -230,7 +217,7 @@ const JobRecordPage = () => {
         }
       },
     });
-  }, [detail, cancelExecution, fetchDetail, t]);
+  }, [detail, cancelExecution, fetchDetail, modal, t]);
 
   const handleReExecute = useCallback(async () => {
     if (!detail) return;
@@ -240,14 +227,20 @@ const JobRecordPage = () => {
       !!detail.target_path ||
       !!detail.files?.length;
 
-    const mappedHosts = ((detail.target_list as Array<{ target_id?: number; node_id?: string; name?: string; ip?: string; os?: string }> | undefined) || []).map((target) => ({
+    const mappedHosts = ((detail.target_list as Array<{ target_id?: number; node_id?: string; name?: string; ip?: string; os?: string; cloud_region_id?: number }> | undefined) || []).map((target) => ({
       key: String(target.target_id || target.node_id || ''),
       hostName: target.name || '',
       ipAddress: target.ip || '',
       cloudRegion: '-',
+      cloudRegionId: target.cloud_region_id,
       osType: target.os || '-',
       currentDriver: '-',
     }));
+
+    if (detail.playbook && !String(detail.playbook_version || '').trim()) {
+      message.warning(t('job.playbookSnapshotMissing'));
+      return;
+    }
 
     if (isFileDistributionJob) {
       const fileReplayPayload = {
@@ -273,12 +266,15 @@ const JobRecordPage = () => {
       timeout: String(detail.timeout || 600),
       targetSource: (detail as any).target_source === 'node_mgmt' ? 'node_manager' : 'target_manager',
       selectedHosts: mappedHosts,
+      contentSource: detail.script || detail.playbook ? 'template' : 'manual',
       templateType: detail.playbook ? 'playbook' : 'scriptLibrary',
-      scriptId: detail.script,
-      playbookId: detail.playbook,
+      scriptId: detail.script || undefined,
+      playbookId: detail.playbook || undefined,
+      playbookVersion: detail.playbook_version || undefined,
+      playbookAsOf: detail.created_at,
       params: detail.params || {},
       scriptType: detail.script_type,
-      scriptContent: detail.script_content,
+      scriptContent: detail.script || detail.playbook ? undefined : detail.script_content,
     };
 
     if (typeof window !== 'undefined') {
@@ -296,7 +292,7 @@ const JobRecordPage = () => {
     }
 
     router.push('/job/execution/quick-exec?mode=reexecute');
-  }, [detail, router]);
+  }, [detail, message, router, t]);
 
   const handleOpenPlaybook = useCallback(async () => {
     if (!detail?.playbook) {
@@ -305,8 +301,17 @@ const JobRecordPage = () => {
 
     setPlaybookDrawerOpen(true);
     setPlaybookDetailLoading(true);
+    setViewingPlaybookRevision(detail.playbook_version || '');
+    setViewingPlaybookAsOf(detail.created_at || '');
     try {
-      const playbookDetail = await getPlaybookDetail(detail.playbook);
+      if (!detail.playbook_version) {
+        const meta = await getPlaybookDetail(detail.playbook);
+        setViewingPlaybook({ ...meta, file_list: [], readme: '', params: [] });
+        return;
+      }
+      const playbookDetail = await getPlaybookDetail(detail.playbook, {
+        params: { revision: detail.playbook_version, as_of: detail.created_at },
+      });
       setViewingPlaybook(playbookDetail);
     } catch {
       message.error(t('job.loadPlaybookDetailFailed'));
@@ -314,7 +319,7 @@ const JobRecordPage = () => {
     } finally {
       setPlaybookDetailLoading(false);
     }
-  }, [detail?.playbook, getPlaybookDetail, t]);
+  }, [detail?.playbook, detail?.playbook_version, getPlaybookDetail, t]);
 
   useEffect(() => {
     if (!isApiReady) {
@@ -324,7 +329,7 @@ const JobRecordPage = () => {
         fetchData();
       }
     }
-  }, [isApiReady, timeRange, customRange, recordId]);
+  }, [isApiReady, timeRange, customRange, recordId, scopedTaskId]);
 
   useEffect(() => {
     if (!isApiReady && !recordId) {
@@ -332,51 +337,67 @@ const JobRecordPage = () => {
     }
   }, [pagination.current, pagination.pageSize]);
 
-  // Auto-refresh polling for in-progress job details
+  // 列表中只要仍有等待中、执行中或取消中的记录，就静默刷新权威状态。
   useEffect(() => {
-    // Only poll when viewing detail and status is pending or running
-    if (!recordId || !detail?.status) {
+    if (recordId || !shouldPollExecutionList(data)) {
       return;
     }
-    
-    if (detail.status !== 'pending' && detail.status !== 'running') {
-      // Clear any existing timer when status becomes terminal
-      if (pollingTimerRef.current) {
-        clearInterval(pollingTimerRef.current);
-        pollingTimerRef.current = null;
-      }
-      return;
-    }
-    
-    // Start polling every 5 seconds (silent mode - no loading spinner)
-    pollingTimerRef.current = setInterval(() => {
-      fetchDetail(Number(recordId), true);
-    }, 5000);
-    
-    return () => {
-      if (pollingTimerRef.current) {
-        clearInterval(pollingTimerRef.current);
-        pollingTimerRef.current = null;
-      }
-    };
-  }, [detail?.status, recordId, fetchDetail]);
 
-  const handleSearchChange = useCallback((filters: SearchFilters) => {
-    setSearchFilters(filters);
+    const timer = window.setInterval(() => {
+      void fetchData({}, true);
+    }, 5000);
+
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [data, fetchData, recordId]);
+
+  // 详情状态刷新不依赖 SSE 是否有日志；取消中同样属于非终态。
+  useEffect(() => {
+    if (!recordId || !isActiveExecutionStatus(detail?.status)) {
+      return;
+    }
+
+    const timer = window.setInterval(() => {
+      void fetchDetail(Number(recordId), true);
+    }, 5000);
+
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [detail?.status, fetchDetail, recordId]);
+
+  const handleSearch = useCallback((value: string) => {
+    setSearchKey(value);
     setPagination((prev) => ({ ...prev, current: 1 }));
-    fetchData({ filters, current: 1 });
+    fetchData({ keyword: value, current: 1 });
   }, [fetchData]);
 
   const handleTableChange = (pag: any) => {
     setPagination(pag);
   };
 
+  const buildRecordPath = (id?: number) => {
+    const params = new URLSearchParams();
+    if (id) {
+      params.set('id', String(id));
+    }
+    if (scopedTaskId) {
+      params.set('scheduled_task', scopedTaskId);
+      if (taskName) {
+        params.set('task_name', taskName);
+      }
+    }
+    const query = params.toString();
+    return query ? `/job/execution/job-record?${query}` : '/job/execution/job-record';
+  };
+
   const handleViewDetail = (record: JobRecord) => {
-    router.push(`/job/execution/job-record?id=${record.id}`);
+    router.push(buildRecordPath(record.id));
   };
 
   const handleBack = () => {
-    router.push('/job/execution/job-record');
+    router.push(recordBackHref(searchParams.get('from'), buildRecordPath(), scopedTaskId));
   };
 
   const formatDuration = (duration: number | null | undefined): string => {
@@ -390,17 +411,17 @@ const JobRecordPage = () => {
     return `${hours}h ${remainMinutes}m`;
   };
 
-  const getStatusConfig = (status: JobRecordStatus) => {
-    const configs: Record<JobRecordStatus, { color: string; label: string }> = {
-      pending: { color: 'default', label: t('job.statusPending') },
-      running: { color: 'processing', label: t('job.statusRunning') },
-      success: { color: 'success', label: t('job.statusSuccess') },
-      failed: { color: 'error', label: t('job.statusFailed') },
-      timeout: { color: 'error', label: t('job.statusTimeout') },
-      cancelled: { color: 'warning', label: t('job.statusCanceled') },
-      cancelling: { color: 'processing', label: t('job.statusCancelling') },
+  const getStatusLabel = (status: JobRecordStatus | string) => {
+    const labels: Record<JobRecordStatus, string> = {
+      pending: t('job.statusPending'),
+      running: t('job.statusRunning'),
+      success: t('job.statusSuccess'),
+      failed: t('job.statusFailed'),
+      timeout: t('job.statusTimeout'),
+      cancelled: t('job.statusCanceled'),
+      cancelling: t('job.statusCancelling'),
     };
-    return configs[status] || configs.pending;
+    return labels[status as JobRecordStatus] || labels.pending;
   };
 
   const getSourceConfig = (source: JobRecordSource | string | undefined) => {
@@ -411,53 +432,6 @@ const JobRecordPage = () => {
     };
     return configs[source || 'manual'] || configs.manual;
   };
-
-  const fieldConfigs: FieldConfig[] = useMemo(() => [
-    {
-      name: 'name',
-      label: t('job.jobName'),
-      lookup_expr: 'icontains',
-    },
-    {
-      name: 'job_type',
-      label: t('job.jobType'),
-      lookup_expr: 'in',
-      options: [
-        { id: 'script', name: t('job.scriptExecution') },
-        { id: 'playbook', name: t('job.playbook') },
-        { id: 'file', name: t('job.fileDistribution') },
-      ],
-    },
-    {
-      name: 'trigger_source',
-      label: t('job.triggerSource'),
-      lookup_expr: 'in',
-      options: [
-        { id: 'manual', name: t('job.manual') },
-        { id: 'scheduled', name: t('job.scheduled') },
-        { id: 'api', name: t('job.api') },
-      ],
-    },
-    {
-      name: 'status',
-      label: t('job.executionStatus'),
-      lookup_expr: 'in',
-      options: [
-        { id: 'pending', name: t('job.statusPending') },
-        { id: 'running', name: t('job.statusRunning') },
-        { id: 'success', name: t('job.statusSuccess') },
-        { id: 'failed', name: t('job.statusFailed') },
-        { id: 'timeout', name: t('job.statusTimeout') },
-        { id: 'cancelled', name: t('job.statusCanceled') },
-        { id: 'cancelling', name: t('job.statusCancelling') },
-      ],
-    },
-    {
-      name: 'created_by',
-      label: t('job.initiator'),
-      lookup_expr: 'icontains',
-    },
-  ], [t]);
 
   const columns: ColumnItem[] = [
     {
@@ -500,14 +474,20 @@ const JobRecordPage = () => {
       },
     },
     {
+      title: t('job.organization'),
+      dataIndex: 'team_name',
+      key: 'team_name',
+      width: getOrganizationColumnWidth(data),
+      render: (_: unknown, record: JobRecord) => <OrganizationTags names={record.team_name} />,
+    },
+    {
       title: t('job.executionStatus'),
       dataIndex: 'status',
       key: 'status',
       width: 120,
-      render: (value: JobRecordStatus) => {
-        const config = getStatusConfig(value);
-        return <Tag color={config.color}>{config.label}</Tag>;
-      },
+      render: (value: JobRecordStatus) => (
+        <ExecutionStatusBadge status={value} label={getStatusLabel(value)} />
+      ),
     },
     {
       title: t('job.initiator'),
@@ -582,9 +562,9 @@ const JobRecordPage = () => {
     return detail.execution_targets.find(t => t.id === selectedTargetId) || detail.execution_targets[0];
   }, [detail, selectedTargetId]);
 
-  // 实时流式输出：执行中（pending/running）订阅 SSE，按 target 累积 stdout/stderr
+  // 实时流式输出：非终态订阅 SSE，按 target 累积 stdout/stderr
   const authContext = useAuth();
-  const isExecuting = detail?.status === 'pending' || detail?.status === 'running';
+  const isExecuting = isActiveExecutionStatus(detail?.status);
   const { liveOutput, streaming } = useExecutionStream({
     executionId: recordId ? Number(recordId) : null,
     enabled: !!recordId && isExecuting,
@@ -658,14 +638,7 @@ const JobRecordPage = () => {
 
   // Execution parameters text (脚本执行为按顺序拼接的位置参数字符串)
   const executeParamsText = useMemo(() => {
-    const p = detail?.params as unknown;
-    if (p === null || p === undefined || p === '') return '';
-    if (typeof p === 'string') return p;
-    try {
-      return JSON.stringify(p);
-    } catch {
-      return String(p);
-    }
+    return formatExecutionParams(detail?.params);
   }, [detail?.params]);
 
   const handlePreviewPlaybookFile = useCallback(async (filePath: string, parentPaths: string[] = []) => {
@@ -680,7 +653,7 @@ const JobRecordPage = () => {
     setFilePreviewModalOpen(true);
 
     try {
-      const result = await previewPlaybookFile(viewingPlaybook.id, fullPath);
+      const result = await previewPlaybookFile(viewingPlaybook.id, fullPath, viewingPlaybookRevision, viewingPlaybookAsOf);
       setFilePreviewData(result);
     } catch (error: unknown) {
       const err = error as { response?: { data?: { detail?: string }; status?: number } };
@@ -699,7 +672,7 @@ const JobRecordPage = () => {
     } finally {
       setFilePreviewLoading(false);
     }
-  }, [previewPlaybookFile, t, viewingPlaybook]);
+  }, [previewPlaybookFile, t, viewingPlaybook, viewingPlaybookAsOf, viewingPlaybookRevision]);
 
   const renderPlaybookFileTree = useCallback((nodes: FileTreeNode[], depth = 0, parentPaths: string[] = []) => {
     return nodes.map((node, idx) => (
@@ -710,11 +683,11 @@ const JobRecordPage = () => {
         >
           <div className="flex items-center gap-2">
             {node.type === 'directory' ? (
-              <FolderOutlined style={{ color: '#faad14' }} />
+              <FolderOutlined className="text-[#faad14]" />
             ) : (
-              <FileOutlined style={{ color: 'var(--color-text-3)' }} />
+              <FileOutlined className="text-[var(--color-text-3)]" />
             )}
-            <span className="text-sm" style={{ color: 'var(--color-text-1)' }}>
+            <span className="text-sm text-[var(--color-text-1)]">
               {node.name}
             </span>
           </div>
@@ -741,7 +714,7 @@ const JobRecordPage = () => {
       { label: t('job.executionVersion'), value: detail?.playbook ? (detail.playbook_version || '-') : null },
       { label: t('job.playbookName'), value: viewingPlaybook.name },
       { label: t('job.playbookDescription'), value: viewingPlaybook.description || '-' },
-      { label: t('job.currentVersion'), value: viewingPlaybook.version || '-' },
+      { label: t('job.currentVersion'), value: viewingPlaybook.current_revision_label || '--' },
       { label: t('job.recentUpdateTime'), value: viewingPlaybook.updated_at ? dayjs(viewingPlaybook.updated_at).format('YYYY-MM-DD HH:mm:ss') : '-' },
       { label: t('job.uploader'), value: viewingPlaybook.created_by || '-' },
     ].filter((item): item is { label: string; value: string | null } => item.value !== null);
@@ -754,13 +727,10 @@ const JobRecordPage = () => {
           <div className="space-y-4 py-2">
             {basicInfoItems.map((item, idx) => (
               <div key={idx} className="flex">
-                <span
-                  className="w-32 shrink-0 text-sm"
-                  style={{ color: 'var(--color-text-3)' }}
-                >
+                <span className="w-32 shrink-0 text-sm text-[var(--color-text-3)]">
                   {item.label}
                 </span>
-                <span className="text-sm" style={{ color: 'var(--color-text-1)' }}>
+                <span className="text-sm text-[var(--color-text-1)]">
                   {item.value}
                 </span>
               </div>
@@ -802,7 +772,7 @@ const JobRecordPage = () => {
               ]}
             />
           ) : (
-            <Empty description={t('job.noParams')} image={Empty.PRESENTED_IMAGE_SIMPLE} />
+            <CompactEmptyState description={t('job.noParams')} />
           ),
       },
       {
@@ -810,14 +780,11 @@ const JobRecordPage = () => {
         label: t('job.fileListTab'),
         children:
           viewingPlaybook.file_list && viewingPlaybook.file_list.length > 0 ? (
-            <div
-              className="rounded-md border p-2"
-              style={{ borderColor: 'var(--color-border-1)' }}
-            >
+            <div className="rounded-md border border-(--color-border-1) p-2">
               {renderPlaybookFileTree(viewingPlaybook.file_list)}
             </div>
           ) : (
-            <Empty description={t('job.noFiles')} image={Empty.PRESENTED_IMAGE_SIMPLE} />
+            <CompactEmptyState description={t('job.noFiles')} />
           ),
       },
       {
@@ -826,7 +793,7 @@ const JobRecordPage = () => {
         children: viewingPlaybook.readme ? (
           <MarkdownRenderer content={viewingPlaybook.readme} />
         ) : (
-          <Empty description={t('job.noReadme')} image={Empty.PRESENTED_IMAGE_SIMPLE} />
+          <CompactEmptyState description={t('job.noReadme')} />
         ),
       },
     ];
@@ -860,9 +827,9 @@ const JobRecordPage = () => {
 
     // Determine color based on keywords
     let colorClass = 'text-gray-300';
-    if (rest.includes('[SUCCESS]') || rest.includes('[EXIT]') || rest.includes('成功')) {
+    if (rest.includes('[SUCCESS]') || rest.includes('[EXIT]') || /成功|success/i.test(rest)) {
       colorClass = 'text-green-400';
-    } else if (rest.includes('[ERROR]') || rest.includes('[FAIL]') || rest.includes('失败')) {
+    } else if (rest.includes('[ERROR]') || rest.includes('[FAIL]') || /失败|fail/i.test(rest)) {
       colorClass = 'text-red-400';
     } else if (rest.includes('[WARN]') || rest.includes('[WARNING]')) {
       colorClass = 'text-yellow-400';
@@ -898,14 +865,11 @@ const JobRecordPage = () => {
 
     return (
       <div className="w-full h-full flex flex-col overflow-hidden">
+        <p className="mb-2 shrink-0 px-1 text-xs leading-snug text-[var(--color-text-3)]">
+          {t('job.includeSubgroupsPageNote')}
+        </p>
         {/* Header Card */}
-        <div
-          className="mb-4 rounded-lg px-6 py-4 shrink-0"
-          style={{
-            background: 'var(--color-bg-1)',
-            border: '1px solid var(--color-border-1)',
-          }}
-        >
+        <div className="mb-4 shrink-0 rounded-lg border border-(--color-border-1) bg-(--color-bg-1) px-6 py-4">
           {/* Title Row */}
           <div className="flex items-center justify-between mb-4">
             <div className="flex items-center gap-3">
@@ -915,36 +879,38 @@ const JobRecordPage = () => {
                 onClick={handleBack}
                 className="p-1!"
               />
-              <h2
-                className="text-lg font-medium m-0"
-                style={{ color: 'var(--color-text-1)' }}
-              >
+              <h2 className="m-0 text-lg font-medium text-[var(--color-text-1)]">
                 {detail.name}
               </h2>
-              <span className="text-sm" style={{ color: 'var(--color-text-3)' }}>
+              <span className="text-sm text-[var(--color-text-3)]">
                 #{detail.id}
               </span>
-              <Tag color={getStatusConfig(detail.status).color}>
-                {getStatusConfig(detail.status).label}
-              </Tag>
+              <ExecutionStatusBadge
+                status={detail.status}
+                label={getStatusLabel(detail.status)}
+              />
             </div>
             <div className="flex items-center gap-2">
               {['pending', 'running', 'cancelling'].includes(detail.status) && (
-                <Button
-                  danger
-                  icon={<StopOutlined />}
-                  disabled={detail.status === 'cancelling'}
-                  onClick={handleCancelExecution}
-                >
-                  {detail.status === 'cancelling' ? t('job.statusCancelling') : t('job.cancelExecution')}
-                </Button>
+                <Permission requiredPermissions={['Edit']}>
+                  <Button
+                    danger
+                    icon={<StopOutlined />}
+                    disabled={detail.status === 'cancelling'}
+                    onClick={handleCancelExecution}
+                  >
+                    {detail.status === 'cancelling' ? t('job.statusCancelling') : t('job.cancelExecution')}
+                  </Button>
+                </Permission>
               )}
-              <Button
-                icon={<ReloadOutlined />}
-                onClick={handleReExecute}
-              >
-                {t('job.reExecute')}
-              </Button>
+              <Permission requiredPermissions={['Edit']}>
+                <Button
+                  icon={<ReloadOutlined />}
+                  onClick={handleReExecute}
+                >
+                  {t('job.reExecute')}
+                </Button>
+              </Permission>
             </div>
           </div>
 
@@ -962,52 +928,58 @@ const JobRecordPage = () => {
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-6 flex-wrap text-sm">
               <div>
-                <span style={{ color: 'var(--color-text-3)' }}>{t('job.jobType')}</span>
-                <span className="ml-2" style={{ color: 'var(--color-text-1)' }}>
+                <span className="text-[var(--color-text-3)]">{t('job.jobType')}</span>
+                <span className="ml-2 text-[var(--color-text-1)]">
                   {detail.job_type_display}
                 </span>
               </div>
               <div>
-                <span style={{ color: 'var(--color-text-3)' }}>{t('job.triggerSource')}</span>
+                <span className="text-[var(--color-text-3)]">{t('job.triggerSource')}</span>
                 <Tag color={getSourceConfig(detail.trigger_source || detail.source).color} className="ml-2">
                   {detail.trigger_source_display || detail.source_display || '-'}
                 </Tag>
               </div>
+              <div className="flex items-center">
+                <span className="text-[var(--color-text-3)]">{t('job.organization')}</span>
+                <span className="ml-2">
+                  <OrganizationTags names={detail.team_name} />
+                </span>
+              </div>
               <div>
-                <span style={{ color: 'var(--color-text-3)' }}>{t('job.initiator')}</span>
-                <span className="ml-2" style={{ color: 'var(--color-text-1)' }}>
+                <span className="text-[var(--color-text-3)]">{t('job.initiator')}</span>
+                <span className="ml-2 text-[var(--color-text-1)]">
                   {detail.created_by}
                 </span>
               </div>
               <div>
-                <span style={{ color: 'var(--color-text-3)' }}>{t('job.startTime')}</span>
-                <span className="ml-2" style={{ color: 'var(--color-text-1)' }}>
+                <span className="text-[var(--color-text-3)]">{t('job.startTime')}</span>
+                <span className="ml-2 text-[var(--color-text-1)]">
                   {detail.started_at ? dayjs(detail.started_at).format('YYYY-MM-DD HH:mm:ss') : '-'}
                 </span>
               </div>
               <div>
-                <span style={{ color: 'var(--color-text-3)' }}>{t('job.duration')}</span>
-                <span className="ml-2" style={{ color: 'var(--color-text-1)' }}>
+                <span className="text-[var(--color-text-3)]">{t('job.duration')}</span>
+                <span className="ml-2 text-[var(--color-text-1)]">
                   {formatDuration(detail.duration)}
                 </span>
               </div>
               <div>
-                <span style={{ color: 'var(--color-text-3)' }}>{t('job.targetHosts')}</span>
-                <span className="ml-2" style={{ color: 'var(--color-text-1)' }}>
+                <span className="text-[var(--color-text-3)]">{t('job.targetHosts')}</span>
+                <span className="ml-2 text-[var(--color-text-1)]">
                   {detail.total_count || detail.target_count || 0} {t('job.hostsUnit')}
                 </span>
               </div>
               {detail.executor_user && (
                 <div>
-                  <span style={{ color: 'var(--color-text-3)' }}>{t('job.executeUser')}</span>
-                  <span className="ml-2" style={{ color: 'var(--color-text-1)' }}>
+                  <span className="text-[var(--color-text-3)]">{t('job.executeUser')}</span>
+                  <span className="ml-2 text-[var(--color-text-1)]">
                     {detail.executor_user}
                   </span>
                 </div>
               )}
               <div>
-                <span style={{ color: 'var(--color-text-3)' }}>{t('job.timeout')}</span>
-                <span className="ml-2" style={{ color: 'var(--color-text-1)' }}>
+                <span className="text-[var(--color-text-3)]">{t('job.timeout')}</span>
+                <span className="ml-2 text-[var(--color-text-1)]">
                   {detail.timeout || 300}{t('job.seconds')}
                 </span>
               </div>
@@ -1031,19 +1003,14 @@ const JobRecordPage = () => {
         </div>
 
         {/* Main Content: Host List + Log Panel */}
+        <SourcePullResults detail={detail} />
         <div className="flex gap-4 flex-1 min-h-0">
           {/* Left: Target Host List */}
-          <div
-            className="flex w-80 shrink-0 flex-col rounded-lg"
-            style={{
-              background: 'var(--color-bg-1)',
-              border: '1px solid var(--color-border-1)',
-            }}
-          >
+          <div className="flex w-80 shrink-0 flex-col rounded-lg border border-(--color-border-1) bg-(--color-bg-1)">
             {/* Host List Header */}
-            <div className="px-4 py-3 border-b" style={{ borderColor: 'var(--color-border-1)' }}>
+            <div className="border-b border-(--color-border-1) px-4 py-3">
               <div className="flex items-center justify-between">
-                <span className="font-medium" style={{ color: 'var(--color-text-1)' }}>
+                <span className="font-medium text-[var(--color-text-1)]">
                   {t('job.targetHosts')}
                 </span>
                 <div className="flex items-center gap-2 text-sm">
@@ -1066,32 +1033,30 @@ const JobRecordPage = () => {
                 const duration = getTargetDuration(target);
                 return (
                   <div
-                    key={target.id}
-                    className={`cursor-pointer border-b px-4 py-3 transition-colors ${
+                    key={target.target_key || target.id}
+                    className={`cursor-pointer border-b border-(--color-border-1) px-4 py-3 transition-colors ${
                       isSelected ? 'bg-(--color-primary-bg)' : 'hover:bg-(--color-fill-2)'
                     }`}
-                    style={{ borderColor: 'var(--color-border-1)' }}
                     onClick={() => setSelectedTargetId(target.id)}
                   >
                     <div className="flex items-center justify-between">
                       <div>
-                        <div className="font-medium" style={{ color: 'var(--color-text-1)' }}>
+                        <div className="font-medium text-[var(--color-text-1)]">
                           {target.target_name}
                         </div>
-                        <div className="text-xs mt-1" style={{ color: 'var(--color-text-3)' }}>
+                        <div className="mt-1 text-xs text-[var(--color-text-3)]">
                           {target.target_ip}
                         </div>
                       </div>
                       <div className="flex items-center gap-3">
-                        <span className="text-sm" style={{ color: 'var(--color-text-3)' }}>
+                        <span className="text-sm text-[var(--color-text-3)]">
                           {duration !== null ? `${duration}s` : '-'}
                         </span>
-                        <Tag
-                          color={getStatusConfig(target.status).color}
+                        <ExecutionStatusBadge
+                          status={target.status}
+                          label={getStatusLabel(target.status)}
                           className="m-0"
-                        >
-                          {getStatusConfig(target.status).label}
-                        </Tag>
+                        />
                       </div>
                     </div>
                   </div>
@@ -1101,27 +1066,22 @@ const JobRecordPage = () => {
           </div>
 
           {/* Right: Execution Log Panel */}
-          <div
-            className="flex-1 rounded-lg flex flex-col min-w-0"
-            style={{
-              background: 'var(--color-bg-1)',
-              border: '1px solid var(--color-border-1)',
-            }}
-          >
+          <div className="flex min-w-0 flex-1 flex-col rounded-lg border border-(--color-border-1) bg-(--color-bg-1)">
+            <SourceWriteDetails detail={detail} targetKey={selectedTarget?.target_key} />
             {/* Log Header */}
-            <div className="px-4 py-3 border-b flex items-center justify-between" style={{ borderColor: 'var(--color-border-1)' }}>
+            <div className="flex items-center justify-between border-b border-(--color-border-1) px-4 py-3">
               <div className="flex items-center gap-2">
-                <span className="font-medium" style={{ color: 'var(--color-text-1)' }}>
+                <span className="font-medium text-[var(--color-text-1)]">
                   {t('job.executionLog')}
                 </span>
                 {streaming && (
                   <Tag color="processing" className="m-0">
-                    <span className="inline-block w-2 h-2 rounded-full bg-current mr-1 animate-pulse align-middle" />
+                    <span className="inline-block w-2 h-2 rounded-full bg-current mr-1 animate-neutral-pulse align-middle" />
                     {t('job.streamingLive')}
                   </Tag>
                 )}
                 {selectedTarget && (
-                  <span className="text-sm" style={{ color: 'var(--color-text-3)' }}>
+                  <span className="text-sm text-[var(--color-text-3)]">
                     {selectedTarget.target_name} ({selectedTarget.target_ip})
                   </span>
                 )}
@@ -1129,7 +1089,7 @@ const JobRecordPage = () => {
               <div className="flex items-center gap-2">
                 <Input
                   placeholder={t('job.searchLog')}
-                  suffix={<SearchOutlined style={{ color: 'var(--color-text-3)' }} />}
+                  suffix={<SearchOutlined className="text-[var(--color-text-3)]" />}
                   value={logSearch}
                   onChange={(e) => setLogSearch(e.target.value)}
                   className="w-48"
@@ -1160,8 +1120,7 @@ const JobRecordPage = () => {
             {/* Log Content */}
             <div
               ref={logContainerRef}
-              className="flex-1 overflow-auto p-4 font-mono text-sm leading-6"
-              style={{ background: '#1e1e1e' }}
+              className="flex-1 overflow-auto bg-[#1e1e1e] p-4 font-mono text-sm leading-6"
             >
               {filteredLogLines.length > 0 ? (
                 filteredLogLines.map((line) => (
@@ -1174,24 +1133,20 @@ const JobRecordPage = () => {
                   {selectedTarget.stderr}
                 </div>
               ) : (
-                <div className="text-gray-500">{t('common.noData')}</div>
+                <div className="text-gray-500">
+                  {isExecuting ? t('job.waitingForExecutionLog') : t('common.noData')}
+                </div>
               )}
             </div>
 
             {/* Log Footer */}
-            <div
-              className="px-4 py-2 border-t flex items-center justify-between text-xs"
-              style={{
-                borderColor: 'var(--color-border-1)',
-                color: 'var(--color-text-3)',
-              }}
-            >
+            <div className="flex items-center justify-between border-t border-(--color-border-1) px-4 py-2 text-xs text-[var(--color-text-3)]">
               <span>
                 {t('job.totalLines').replace('{count}', String(filteredLogLines.length))}
               </span>
-              {lastLogTime && (
+              {(lastDetailRefreshAt || lastLogTime) && (
                 <span>
-                  {t('job.lastUpdate')}: {dayjs(lastLogTime).format('HH:mm:ss')}
+                  {t('job.lastUpdate')}: {dayjs(lastDetailRefreshAt || lastLogTime).format('HH:mm:ss')}
                 </span>
               )}
             </div>
@@ -1214,41 +1169,32 @@ const JobRecordPage = () => {
             },
           }}
         >
-          <div
-            className="rounded-lg mb-4 shrink-0"
-            style={{
-              background: 'var(--color-bg-1)',
-              border: '1px solid var(--color-border-1)',
-            }}
-          >
-            <div
-              className="px-4 py-3 flex items-center gap-2"
-              style={{ borderBottom: '1px solid var(--color-border-1)' }}
-            >
-              <FileTextOutlined style={{ color: 'var(--color-primary)' }} />
-              <span className="font-medium" style={{ color: 'var(--color-text-1)' }}>
+          <div className="mb-4 shrink-0 rounded-lg border border-(--color-border-1) bg-(--color-bg-1)">
+            <div className="flex items-center gap-2 border-b border-(--color-border-1) px-4 py-3">
+              <FileTextOutlined className="text-[var(--color-primary)]" />
+              <span className="font-medium text-[var(--color-text-1)]">
                 {t('job.scriptInfo')}
               </span>
             </div>
             <div className="p-4">
               <div className="grid grid-cols-2 gap-y-4 text-sm">
                 <div>
-                  <div className="mb-1" style={{ color: 'var(--color-text-3)' }}>{t('job.contentSource')}</div>
-                  <div style={{ color: 'var(--color-text-1)' }}>{t('job.manualInput')}</div>
+                  <div className="mb-1 text-[var(--color-text-3)]">{t('job.contentSource')}</div>
+                  <div className="text-[var(--color-text-1)]">{t('job.manualInput')}</div>
                 </div>
                 <div>
-                  <div className="mb-1" style={{ color: 'var(--color-text-3)' }}>{t('job.scriptLanguage')}</div>
-                  <div style={{ color: 'var(--color-text-1)' }}>
+                  <div className="mb-1 text-[var(--color-text-3)]">{t('job.scriptLanguage')}</div>
+                  <div className="text-[var(--color-text-1)]">
                     {detail.script_type_display || detail.script_type || 'Shell (Bash)'}
                   </div>
                 </div>
                 <div>
-                  <div className="mb-1" style={{ color: 'var(--color-text-3)' }}>{t('job.executeUser')}</div>
-                  <div style={{ color: 'var(--color-text-1)' }}>{t('job.defaultExecuteUser')}</div>
+                  <div className="mb-1 text-[var(--color-text-3)]">{t('job.executeUser')}</div>
+                  <div className="text-[var(--color-text-1)]">{t('job.defaultExecuteUser')}</div>
                 </div>
                 <div>
-                  <div className="mb-1" style={{ color: 'var(--color-text-3)' }}>{t('job.codeLines')}</div>
-                  <div style={{ color: 'var(--color-text-1)' }}>
+                  <div className="mb-1 text-[var(--color-text-3)]">{t('job.codeLines')}</div>
+                  <div className="text-[var(--color-text-1)]">
                     {scriptLineCount} {t('job.lines')}
                   </div>
                 </div>
@@ -1256,20 +1202,11 @@ const JobRecordPage = () => {
             </div>
           </div>
 
-          <div
-            className="rounded-lg overflow-hidden flex-1 min-h-0 flex flex-col"
-            style={{
-              background: 'var(--color-bg-1)',
-              border: '1px solid var(--color-border-1)',
-            }}
-          >
-            <div
-              className="px-4 py-3 flex items-center justify-between shrink-0"
-              style={{ borderBottom: '1px solid var(--color-border-1)' }}
-            >
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-(--color-border-1) bg-(--color-bg-1)">
+            <div className="flex shrink-0 items-center justify-between border-b border-(--color-border-1) px-4 py-3">
               <div className="flex items-center gap-2">
-                <EditOutlined style={{ color: 'var(--color-primary)' }} />
-                <span className="font-medium" style={{ color: 'var(--color-text-1)' }}>
+                <EditOutlined className="text-[var(--color-primary)]" />
+                <span className="font-medium text-[var(--color-text-1)]">
                   {t('job.scriptContent')}
                 </span>
               </div>
@@ -1282,18 +1219,10 @@ const JobRecordPage = () => {
                 {t('common.copy')}
               </Button>
             </div>
-            <pre
-              className="p-0 text-sm overflow-auto font-mono m-0 flex-1 min-h-0"
-              style={{
-                background: '#1e1e1e',
-              }}
-            >
+            <pre className="m-0 min-h-0 flex-1 overflow-auto bg-[#1e1e1e] p-0 font-mono text-sm">
               {detail.script_content?.split('\n').map((line, index) => (
                 <div key={index} className="flex px-4 py-0.5 leading-6">
-                  <span
-                    className="mr-4 w-8 shrink-0 select-none text-right"
-                    style={{ color: '#6e7681' }}
-                  >
+                  <span className="mr-4 w-8 shrink-0 select-none text-right text-[#6e7681]">
                     {index + 1}
                   </span>
                   <code
@@ -1308,32 +1237,20 @@ const JobRecordPage = () => {
           </div>
 
           {/* Execution Parameters */}
-          <div
-            className="rounded-lg overflow-hidden mt-4 shrink-0"
-            style={{
-              background: 'var(--color-bg-1)',
-              border: '1px solid var(--color-border-1)',
-            }}
-          >
-            <div
-              className="px-4 py-3 flex items-center gap-2"
-              style={{ borderBottom: '1px solid var(--color-border-1)' }}
-            >
-              <ProfileOutlined style={{ color: 'var(--color-primary)' }} />
-              <span className="font-medium" style={{ color: 'var(--color-text-1)' }}>
+          <div className="mt-4 shrink-0 overflow-hidden rounded-lg border border-(--color-border-1) bg-(--color-bg-1)">
+            <div className="flex items-center gap-2 border-b border-(--color-border-1) px-4 py-3">
+              <ProfileOutlined className="text-[var(--color-primary)]" />
+              <span className="font-medium text-[var(--color-text-1)]">
                 {t('job.executeParams')}
               </span>
             </div>
             <div className="p-4">
               {executeParamsText ? (
-                <pre
-                  className="m-0 whitespace-pre-wrap break-all font-mono text-sm overflow-auto"
-                  style={{ color: 'var(--color-text-1)', maxHeight: '20vh' }}
-                >
+                <pre className="m-0 max-h-[20vh] overflow-auto break-all font-mono text-sm whitespace-pre-wrap text-[var(--color-text-1)]">
                   {executeParamsText}
                 </pre>
               ) : (
-                <span className="text-sm" style={{ color: 'var(--color-text-3)' }}>
+                <span className="text-sm text-[var(--color-text-3)]">
                   {t('job.noExecuteParams')}
                 </span>
               )}
@@ -1356,7 +1273,7 @@ const JobRecordPage = () => {
             viewingPlaybook ? (
               <div className="flex items-center gap-3">
                 <span>{viewingPlaybook.name}</span>
-                <Tag color="blue">{viewingPlaybook.version || 'v1.0.0'}</Tag>
+                <VersionBadge value={viewingPlaybook.current_revision_label} fallback="--" />
               </div>
             ) : null
           }
@@ -1400,19 +1317,10 @@ const JobRecordPage = () => {
             />
           ) : filePreviewData ? (
             <div>
-              <div className="mb-2 text-xs" style={{ color: 'var(--color-text-3)' }}>
+              <div className="mb-2 text-xs text-[var(--color-text-3)]">
                 {filePreviewData.file_path} ({filePreviewData.file_size} bytes)
               </div>
-              <pre
-                className="overflow-auto rounded p-4 text-sm"
-                style={{
-                  backgroundColor: 'var(--color-bg-1)',
-                  border: '1px solid var(--color-border)',
-                  maxHeight: '60vh',
-                  whiteSpace: 'pre-wrap',
-                  wordBreak: 'break-word',
-                }}
-              >
+              <pre className="max-h-[60vh] overflow-auto rounded border border-(--color-border) bg-(--color-bg-1) p-4 text-sm whitespace-pre-wrap break-words">
                 <code>{filePreviewData.content}</code>
               </pre>
             </div>
@@ -1425,64 +1333,51 @@ const JobRecordPage = () => {
   // Render list view
   return (
     <div className="w-full h-full flex flex-col overflow-hidden">
-      {/* Header */}
-      <div
-        className="mb-4 rounded-lg px-6 py-4 shrink-0"
-        style={{
-          background: 'var(--color-bg-1)',
-          border: '1px solid var(--color-border-1)',
-        }}
-      >
-        <h2
-          className="text-base font-medium m-0 mb-1"
-          style={{ color: 'var(--color-text-1)' }}
-        >
-          {t('job.jobRecord')}
-        </h2>
-        <p className="text-sm m-0" style={{ color: 'var(--color-text-3)' }}>
-          {t('job.jobRecordDesc')}
-        </p>
-      </div>
+      <TopSection
+        title={scopedTaskId ? (taskName || t('job.executionRecords')) : t('job.jobRecord')}
+        content={scopedTaskId ? t('job.scheduledTaskRecordsDesc') : t('job.jobRecordDesc')}
+        className="mb-2 shrink-0"
+      />
+      <p className="mb-4 shrink-0 px-1 text-xs leading-snug text-[var(--color-text-3)]">
+        {t('job.includeSubgroupsPageNote')}
+      </p>
 
       {/* Table Section */}
-      <div
-        className="rounded-lg px-6 py-6 flex-1 min-h-0 flex flex-col"
-        style={{
-          background: 'var(--color-bg-1)',
-          border: '1px solid var(--color-border-1)',
-        }}
-      >
-        {/* Toolbar */}
-        <div className="mb-4 flex items-center justify-between shrink-0">
-          <SearchCombination
-            fieldConfigs={fieldConfigs}
-            onChange={handleSearchChange}
-            fieldWidth={120}
-            selectWidth={300}
-          />
-          <div className="flex items-center gap-3">
-            {timeRange === 'custom' && (
-              <RangePicker
-                value={customRange}
-                onChange={(value) => {
-                  setCustomRange(value ? [value[0] as Dayjs, value[1] as Dayjs] : null);
-                }}
-                allowClear
+      <div className="flex min-h-0 flex-1 flex-col rounded-lg border border-(--color-border-1) bg-(--color-bg-1) px-6 py-6">
+        <SearchActionBar
+          filters={(
+            <>
+              {timeRange === 'custom' && (
+                <RangePicker
+                  value={customRange}
+                  onChange={(value) => {
+                    setCustomRange(value ? [value[0] as Dayjs, value[1] as Dayjs] : null);
+                  }}
+                  allowClear
+                />
+              )}
+              <Segmented
+                className="w-fit"
+                options={[
+                  ...(scopedTaskId ? [{ label: t('job.allRecords'), value: 'all' }] : []),
+                  { label: t('job.today'), value: 'today' },
+                  { label: t('job.last7Days'), value: '7days' },
+                  { label: t('job.last30Days'), value: '30days' },
+                  { label: t('common.timeSelector.custom'), value: 'custom' },
+                ]}
+                value={timeRange}
+                onChange={(value) => setTimeRange(value as JobRecordTimeRange)}
               />
-            )}
-            <Segmented
-              className="w-fit"
-              options={[
-                { label: t('job.today'), value: 'today' },
-                { label: t('job.last7Days'), value: '7days' },
-                { label: t('job.last30Days'), value: '30days' },
-                { label: t('common.timeSelector.custom'), value: 'custom' },
-              ]}
-              value={timeRange}
-              onChange={(value) => setTimeRange(value as 'today' | '7days' | '30days' | 'custom')}
-            />
-          </div>
-        </div>
+            </>
+          )}
+          searchProps={{
+            placeholder: t('common.search'),
+            allowClear: true,
+            value: searchKey,
+            onChange: (event) => setSearchKey(event.target.value),
+            onSearch: handleSearch,
+          }}
+        />
 
         {/* Table */}
         <div className="flex-1 min-h-0">

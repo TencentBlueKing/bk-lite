@@ -2,8 +2,7 @@ from apps.core.logger import celery_logger as logger
 from apps.monitor.constants.database import DatabaseConstants
 from apps.monitor.constants.monitor_object import MonitorObjConstants
 from apps.monitor.models import Metric
-from apps.monitor.models.monitor_object import MonitorObjectOrganizationRule, MonitorInstanceOrganization, MonitorObject, \
-    MonitorInstance
+from apps.monitor.models.monitor_object import MonitorInstance, MonitorInstanceOrganization, MonitorObject, MonitorObjectOrganizationRule
 from apps.monitor.tasks.utils.metric_query import format_to_vm_filter
 from apps.monitor.utils.victoriametrics_api import VictoriaMetricsAPI
 
@@ -15,7 +14,7 @@ class RuleGrouping:
     @staticmethod
     def get_query(rule):
         try:
-            metric = Metric.objects.filter(id=rule["metric_id"]).first()
+            metric = Metric.objects.filter(id=rule["metric_id"]).select_related("monitor_plugin").first()
             if not metric:
                 logger.warning(f"规则中的指标不存在，metric_id: {rule.get('metric_id')}")
                 return None
@@ -28,7 +27,9 @@ class RuleGrouping:
             if vm_filter_str.endswith(","):
                 vm_filter_str = vm_filter_str[:-1]
             query = query.replace("__$labels__", vm_filter_str)
-            return query
+            from apps.monitor.utils.script_series_isolation import isolate_metric_query
+
+            return isolate_metric_query(query, metric)
         except Exception as e:
             logger.error(f"构建查询语句失败，metric_id: {rule.get('metric_id')}, 错误: {e}", exc_info=True)
             return None
@@ -55,7 +56,7 @@ class RuleGrouping:
 
             metrics = VictoriaMetricsAPI().query(query, step="10m")
             for metric_info in metrics.get("data", {}).get("result", []):
-                instance_id = str(tuple([metric_info["metric"].get(i) for i in obj_metric_map["instance_id_keys"]]))
+                instance_id = str(tuple(metric_info["metric"].get(i) for i in obj_metric_map["instance_id_keys"]))
                 if instance_id not in obj_instance_id_set:
                     continue
                 if instance_id:
@@ -105,15 +106,27 @@ class RuleGrouping:
         logger.info(f"规则执行完成 - 成功: {success_count}, 失败: {failed_count}, 生成关联: {len(monitor_inst_asso_set)}")
 
         try:
-            exist_instance_map = {(i.monitor_instance_id, i.organization): i.id for i in MonitorInstanceOrganization.objects.all()}
-            create_asso_set = monitor_inst_asso_set - set(exist_instance_map.keys())
-
-            if create_asso_set:
-                create_objs = [
-                    MonitorInstanceOrganization(monitor_instance_id=asso_tuple[0], organization=asso_tuple[1])
-                    for asso_tuple in create_asso_set
-                ]
-                MonitorInstanceOrganization.objects.bulk_create(create_objs, batch_size=DatabaseConstants.BULK_CREATE_BATCH_SIZE, ignore_conflicts=True)
-                logger.info(f"新增监控实例组织关联: {len(create_objs)}")
+            instance_ids = list({instance_id for instance_id, _organization in monitor_inst_asso_set})
+            existing = set()
+            batch_size = DatabaseConstants.BULK_CREATE_BATCH_SIZE
+            for offset in range(0, len(instance_ids), batch_size):
+                existing.update(
+                    MonitorInstanceOrganization.objects.filter(monitor_instance_id__in=instance_ids[offset : offset + batch_size]).values_list(
+                        "monitor_instance_id", "organization"
+                    )
+                )
+            create_asso_set = monitor_inst_asso_set - existing
+            if not create_asso_set:
+                return
+            create_objs = [
+                MonitorInstanceOrganization(monitor_instance_id=instance_id, organization=organization)
+                for instance_id, organization in create_asso_set
+            ]
+            MonitorInstanceOrganization.objects.bulk_create(
+                create_objs,
+                batch_size=batch_size,
+                ignore_conflicts=True,
+            )
+            logger.info("新增监控实例组织关联: %s", len(create_objs))
         except Exception as e:
             logger.error(f"批量创建监控实例组织关联失败: {e}", exc_info=True)

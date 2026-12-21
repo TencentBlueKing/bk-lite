@@ -38,12 +38,20 @@ class ObjectType(str, Enum):
     ARCHITECTURE = "architecture"
     SCREEN = "screen"
     REPORT = "report"
+    NETWORK_TOPOLOGY = "networkTopology"
     DATASOURCE = "datasource"
     NAMESPACE = "namespace"
 
 
 # 画布类型集合，用于判断对象是否为画布对象
-CANVAS_TYPES = {ObjectType.DASHBOARD, ObjectType.TOPOLOGY, ObjectType.ARCHITECTURE, ObjectType.SCREEN, ObjectType.REPORT}
+CANVAS_TYPES = {
+    ObjectType.DASHBOARD,
+    ObjectType.TOPOLOGY,
+    ObjectType.ARCHITECTURE,
+    ObjectType.SCREEN,
+    ObjectType.REPORT,
+    ObjectType.NETWORK_TOPOLOGY,
+}
 
 # 配置对象类型集合
 CONFIG_TYPES = {ObjectType.DATASOURCE, ObjectType.NAMESPACE}
@@ -61,6 +69,10 @@ class ConflictAction(str, Enum):
     SKIP = "skip"
     OVERWRITE = "overwrite"
     RENAME = "rename"
+    # 同一稳定身份但业务配置不同：沿用目标环境现有配置，不改它的参数。
+    REUSE_TARGET = "reuse_target"
+    # 同一稳定身份但业务配置不同：新建一条用户数据源，只改本次导入的引用。
+    IMPORT_AS_NEW = "import_as_new"
 
 
 class ImportStatus(str, Enum):
@@ -83,14 +95,28 @@ YAML_MAX_SIZE_BYTES = 2 * 1024 * 1024  # 2MB
 # 单次导入最大对象数量限制，超过此限制将拒绝导入
 IMPORT_OBJECT_LIMIT = 200
 
-# YAML schema版本号，用于版本兼容性检查
-YAML_SCHEMA_VERSION = "1.1.0"
+# YAML schema版本号。1.3.0 给数据源增加稳定身份。
+# 导入端继续接受 1.1.0 和 1.2.0。旧包没有身份字段，不能按名称并到已有行。
+YAML_SCHEMA_VERSION = "1.3.0"
+YAML_SUPPORTED_SCHEMA_VERSIONS = frozenset({"1.1.0", "1.2.0", YAML_SCHEMA_VERSION})
 
 
 # ===== 敏感字段配置 =====
 # 需要脱敏处理的敏感字段名列表
 # 导出时这些字段将被替换为脱敏占位符，导入时需补充实际值
 SENSITIVE_FIELDS = frozenset({"password", "secret", "token"})
+
+# 连接器配置允许嵌套自定义 headers/body，敏感键不一定是固定字段名。
+# 与数据源 API 的脱敏口径保持一致，避免 Authorization、api_key 等配置随 YAML 导出。
+SENSITIVE_FIELD_KEYWORDS = ("password", "token", "secret", "authorization", "apikey", "api_key")
+
+
+def is_sensitive_field_name(field: object) -> bool:
+    # Header/config keys commonly use mixed separators (for example X-API-Key).
+    # Strip separators before matching so these variants share one contract.
+    normalized = "".join(char for char in str(field).lower() if char.isalnum())
+    return any(keyword in normalized for keyword in SENSITIVE_FIELD_KEYWORDS)
+
 
 # 敏感字段脱敏后的占位符值
 SENSITIVE_PLACEHOLDER = "******"
@@ -131,6 +157,12 @@ class ImportExportErrorCode:
     IMPORT_DEPENDENCY_MISSING = "OA_IMPORT_DEPENDENCY_MISSING"
     IMPORT_SECRET_REQUIRED = "OA_IMPORT_SECRET_REQUIRED"
     IMPORT_PERMISSION_DENIED = "OA_IMPORT_PERMISSION_DENIED"
+    IMPORT_UPDATE_CANVAS_COUNT = "OA_IMPORT_UPDATE_CANVAS_COUNT"
+    IMPORT_UPDATE_TYPE_MISMATCH = "OA_IMPORT_UPDATE_TYPE_MISMATCH"
+    IMPORT_UPDATE_NAME_TAKEN = "OA_IMPORT_UPDATE_NAME_TAKEN"
+    IMPORT_UPDATE_BUILTIN = "OA_IMPORT_UPDATE_BUILTIN"
+    IMPORT_UPDATE_TARGET_MISSING = "OA_IMPORT_UPDATE_TARGET_MISSING"
+    IMPORT_TRANSFORM_REJECTED = "OA_IMPORT_TRANSFORM_REJECTED"
 
 
 # 错误码对应的默认错误消息
@@ -147,6 +179,12 @@ ERROR_MESSAGES = {
     ImportExportErrorCode.IMPORT_DEPENDENCY_MISSING: "依赖对象缺失",
     ImportExportErrorCode.IMPORT_SECRET_REQUIRED: "新建对象缺少必填敏感字段",
     ImportExportErrorCode.IMPORT_PERMISSION_DENIED: "当前用户没有导入所需权限",
+    ImportExportErrorCode.IMPORT_UPDATE_CANVAS_COUNT: "导入更新要求当前类型画布恰好 1 个",
+    ImportExportErrorCode.IMPORT_UPDATE_TYPE_MISMATCH: "YAML 与当前画布类型不一致",
+    ImportExportErrorCode.IMPORT_UPDATE_NAME_TAKEN: "目标名称已被占用",
+    ImportExportErrorCode.IMPORT_UPDATE_BUILTIN: "内置画布不允许导入更新",
+    ImportExportErrorCode.IMPORT_UPDATE_TARGET_MISSING: "目标画布不存在",
+    ImportExportErrorCode.IMPORT_TRANSFORM_REJECTED: "数据源转换配置不再接受 Python，请改用查询语句",
 }
 
 
@@ -158,6 +196,7 @@ OBJECT_TYPE_TO_SECTION = {
     ObjectType.ARCHITECTURE: "architectures",
     ObjectType.SCREEN: "screens",
     ObjectType.REPORT: "reports",
+    ObjectType.NETWORK_TOPOLOGY: "network_topologies",
     ObjectType.DATASOURCE: "datasources",
     ObjectType.NAMESPACE: "namespaces",
 }
@@ -172,8 +211,10 @@ class ConflictReason:
 
     # 名称冲突：当前组织可访问该记录
     NAME_CONFLICT = "name_conflict"
-    # 无权限冲突：记录存在但当前组织无权访问（只允许重命名）
+    # 无权限冲突：记录存在但当前组织无权访问（只允许重命名或作为新数据源）
     NO_PERMISSION_CONFLICT = "no_permission_conflict"
+    # 稳定身份相同，业务配置不同。不能静默覆盖。
+    IDENTITY_CONFIG_CONFLICT = "identity_config_conflict"
 
 
 # ===== 警告码定义 =====
@@ -181,3 +222,5 @@ class ImportExportWarningCode:
     """导入导出警告码定义"""
 
     SECRET_PLACEHOLDER = "OA_SECRET_PLACEHOLDER"
+    EXCEL_NEEDS_UPLOAD = "OA_EXCEL_NEEDS_UPLOAD"
+    STRING_LIST_MIGRATION = "OA_STRING_LIST_MIGRATION"

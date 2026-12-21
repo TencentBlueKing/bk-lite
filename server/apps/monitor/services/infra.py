@@ -5,6 +5,13 @@ from django.core.cache import cache
 
 from apps.core.exceptions.base_app_exception import BaseAppException
 from apps.core.logger import monitor_logger as logger
+from apps.core.utils.k8s_daemonset_tolerations import (
+    TOLERATIONS_UNSET,
+    apply_tolerations_to_payload,
+    include_stored_tolerations,
+    normalize_k8s_daemonset_tolerations,
+)
+from apps.core.utils.k8s_image_registry import normalize_k8s_image_registry_prefix
 from apps.core.utils.webhook_tls import get_webhook_tls_verify
 from apps.monitor.constants.infra import InfraConstants
 from apps.rpc.node_mgmt import NodeMgmt
@@ -14,7 +21,12 @@ class InfraService:
     """基础设施配置服务 - 代理调用外部 infra API"""
 
     @staticmethod
-    def generate_install_token(cluster_name: str, cloud_region_id: str) -> str:
+    def generate_install_token(
+        cluster_name: str,
+        cloud_region_id: str,
+        image_registry_prefix: str | None = None,
+        tolerations=TOLERATIONS_UNSET,
+    ) -> str:
         """
         生成安装令牌（30分钟有效，最多使用5次）
 
@@ -22,6 +34,8 @@ class InfraService:
         :param cloud_region_id: 云区域 ID
         :return: 限时令牌
         """
+        image_registry_prefix = normalize_k8s_image_registry_prefix(image_registry_prefix)
+
         # 生成限时令牌
         token = str(uuid.uuid4())
         cache_key = f"infra_install_token:{token}"
@@ -30,14 +44,18 @@ class InfraService:
         token_data = {
             "cluster_name": cluster_name,
             "cloud_region_id": cloud_region_id,
+            "image_registry_prefix": image_registry_prefix,
             "usage_count": 0,
             "max_usage": InfraConstants.TOKEN_MAX_USAGE,
         }
+        if tolerations is not TOLERATIONS_UNSET:
+            include_stored_tolerations(token_data, normalize_k8s_daemonset_tolerations(tolerations))
 
         cache.set(cache_key, token_data, timeout=InfraConstants.TOKEN_EXPIRE_TIME)
+        cache.set(f"{cache_key}:usage_count", 0, timeout=InfraConstants.TOKEN_EXPIRE_TIME)
 
         logger.info(
-            f"生成 infra 安装令牌成功: token={token[:8]}***, "
+            f"生成 infra 安装令牌成功: "
             f"cluster={cluster_name}, region={cloud_region_id}, "
             f"有效期={InfraConstants.TOKEN_EXPIRE_TIME}秒, "
             f"最大使用次数={InfraConstants.TOKEN_MAX_USAGE}"
@@ -59,49 +77,57 @@ class InfraService:
             raise BaseAppException("Token is required")
 
         cache_key = f"infra_install_token:{token}"
+        usage_cache_key = f"{cache_key}:usage_count"
         data = cache.get(cache_key)
 
         if not data:
             logger.warning(
-                f"Token 验证失败: token={token[:8]}*** 在缓存中不存在或已过期。"
+                f"Token 验证失败: 缓存中不存在或已过期。"
                 f"可能原因: 1) token 已过期(>{InfraConstants.TOKEN_EXPIRE_TIME}秒) "
                 f"2) 缓存服务重启 3) token 格式错误"
             )
             raise BaseAppException("Invalid or expired token")
 
-        # 检查使用次数
-        usage_count = data.get("usage_count", 0)
         max_usage = data.get("max_usage", InfraConstants.TOKEN_MAX_USAGE)
+        # 旧令牌只有 payload 计数；add 只在计数键缺失时播种，权威次数走 incr。
+        cache.add(usage_cache_key, data.get("usage_count", 0), timeout=InfraConstants.TOKEN_EXPIRE_TIME)
+        try:
+            claimed_usage = cache.incr(usage_cache_key)
+        except ValueError as error:
+            raise BaseAppException("Invalid or expired token") from error
 
-        if usage_count >= max_usage:
-            # 超过最大使用次数，删除令牌
+        if claimed_usage > max_usage:
+            # 保留计数键，避免并发请求重新 add 后再次领取额度。
             cache.delete(cache_key)
             logger.warning(
-                f"Token 已达到最大使用次数: token={token[:8]}***, "
-                f"usage={usage_count}/{max_usage}, cluster={data.get('cluster_name')}"
+                f"Token 已达到最大使用次数: "
+                f"usage={claimed_usage}/{max_usage}, cluster={data.get('cluster_name')}"
             )
             raise BaseAppException(f"Token has exceeded maximum usage limit ({max_usage} times)")
 
-        # 增加使用次数
-        data["usage_count"] = usage_count + 1
-
-        # 更新 cache
-        cache.set(cache_key, data, timeout=InfraConstants.TOKEN_EXPIRE_TIME)
-
         logger.info(
-            f"Token 验证成功: token={token[:8]}***, "
+            f"Token 验证成功: "
             f"cluster={data['cluster_name']}, region={data['cloud_region_id']}, "
-            f"使用次数={data['usage_count']}/{max_usage}, 剩余次数={max_usage - data['usage_count']}"
+            f"使用次数={claimed_usage}/{max_usage}, 剩余次数={max_usage - claimed_usage}"
         )
 
-        return {
+        result = {
             "cluster_name": data["cluster_name"],
             "cloud_region_id": data["cloud_region_id"],
-            "remaining_usage": max_usage - data["usage_count"],
+            "image_registry_prefix": normalize_k8s_image_registry_prefix(data.get("image_registry_prefix")),
+            "remaining_usage": max_usage - claimed_usage,
         }
+        include_stored_tolerations(result, data.get("tolerations"))
+        return result
 
     @staticmethod
-    def render_config_from_cloud_region(cluster_name: str, cloud_region_id: str, config_type: str = "metric") -> str:
+    def render_config_from_cloud_region(
+        cluster_name: str,
+        cloud_region_id: str,
+        config_type: str = "metric",
+        image_registry_prefix: str | None = None,
+        tolerations=TOLERATIONS_UNSET,
+    ) -> str:
         """
         从云区域环境变量获取参数后，调用外部 API 渲染配置
 
@@ -116,27 +142,25 @@ class InfraService:
         env_vars = node_mgmt_rpc.get_cloud_region_envconfig(cloud_region_id)
 
         # 提取必需的环境变量
-        nats_username = env_vars.get('NATS_USERNAME')
-        nats_password = env_vars.get('NATS_PASSWORD')
-        nats_servers = env_vars.get('NATS_SERVERS')
-        nats_tls_ca = env_vars.get('NATS_TLS_CA')
-        webhook_server_url = env_vars.get('WEBHOOK_SERVER_URL')
+        nats_username = env_vars.get("NATS_USERNAME")
+        nats_password = env_vars.get("NATS_PASSWORD")
+        nats_servers = env_vars.get("NATS_SERVERS")
+        nats_tls_ca = env_vars.get("NATS_TLS_CA")
+        webhook_server_url = env_vars.get("WEBHOOK_SERVER_URL")
 
         # 验证必需的环境变量
         missing_vars = []
         if not nats_username:
-            missing_vars.append('NATS_USERNAME')
+            missing_vars.append("NATS_USERNAME")
         if not nats_password:
-            missing_vars.append('NATS_PASSWORD')
+            missing_vars.append("NATS_PASSWORD")
         if not nats_servers:
-            missing_vars.append('NATS_SERVERS')
+            missing_vars.append("NATS_SERVERS")
         if not webhook_server_url:
-            missing_vars.append('WEBHOOK_SERVER_URL')
+            missing_vars.append("WEBHOOK_SERVER_URL")
 
         if missing_vars:
-            raise BaseAppException(
-                f"Missing required environment variables in cloud region {cloud_region_id}: {', '.join(missing_vars)}"
-            )
+            raise BaseAppException(f"Missing required environment variables in cloud region {cloud_region_id}: {', '.join(missing_vars)}")
 
         # 构造请求参数
         params = {
@@ -146,7 +170,12 @@ class InfraService:
             "type": config_type,
             "nats_url": nats_servers,
             "nats_ca": nats_tls_ca,
+            "image_registry_prefix": normalize_k8s_image_registry_prefix(image_registry_prefix),
         }
+        apply_tolerations_to_payload(
+            params,
+            None if tolerations is TOLERATIONS_UNSET else normalize_k8s_daemonset_tolerations(tolerations),
+        )
 
         # 调用外部 webhook API
         return InfraService.render_config_from_api(params, webhook_server_url)
@@ -171,20 +200,18 @@ class InfraService:
             response = requests.post(
                 api_url,
                 json=params,
-                headers={'Content-Type': 'application/json'},
+                headers={"Content-Type": "application/json"},
                 timeout=InfraConstants.REQUEST_TIMEOUT,
                 verify=get_webhook_tls_verify(),
             )
 
             # 检查响应状态
             if response.status_code != 200:
-                raise BaseAppException(
-                    f"Infra API returned status {response.status_code}: {response.text}"
-                )
+                raise BaseAppException(f"Infra API returned status {response.status_code}: {response.text}")
 
             # 解析响应（假设返回的是 {"yaml": "..."} 格式）
             response_data = response.json()
-            yaml_content = response_data.get('yaml')
+            yaml_content = response_data.get("yaml")
 
             if not yaml_content:
                 raise BaseAppException("Invalid response from infra API: missing 'yaml' field")

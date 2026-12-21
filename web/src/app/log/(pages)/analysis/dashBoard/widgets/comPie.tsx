@@ -1,10 +1,12 @@
 import React, { useEffect, useState, useCallback, useRef } from 'react';
 import ReactEcharts from 'echarts-for-react';
 import ChartLegend from '../components/chartLegend';
-import { Spin, Empty } from 'antd';
+import { Spin } from 'antd';
+import ChartEmptyState from '@/components/chart-empty-state';
 import { ChartDataTransformer } from '@/app/log/utils/chartDataTransform';
 import useChartColors from './docker/useChartColors';
 import { createHorizontalBarGradient } from './chartStyle';
+import { useTranslation } from '@/utils/i18n';
 
 const LEGEND_WIDTH_CLASS = 'w-40';
 const LEGEND_WIDTH_PX = 160;
@@ -31,6 +33,8 @@ const OsPie: React.FC<OsPieProps> = ({
   const observerRef = useRef<ResizeObserver | null>(null);
   const colors = useChartColors();
   const chartColors = colors.series;
+  const { t } = useTranslation();
+  const totalLabel = t('log.analysis.total');
 
   const containerCallbackRef = useCallback((node: HTMLDivElement | null) => {
     // 清理旧的 observer
@@ -210,7 +214,7 @@ const OsPie: React.FC<OsPieProps> = ({
               (sum: number, item: any) => sum + item.value,
               0
             );
-            return `{title|总数}\n{value|${total}}`;
+            return `{title|${totalLabel}}\n{value|${total}}`;
           },
           rich: {
             title: {
@@ -255,11 +259,7 @@ const OsPie: React.FC<OsPieProps> = ({
   }
 
   if (!isDataReady || !chartData || chartData.length === 0) {
-    return (
-      <div className="h-full flex flex-col items-center justify-center">
-        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} />
-      </div>
-    );
+    return <ChartEmptyState compact />;
   }
 
   return (

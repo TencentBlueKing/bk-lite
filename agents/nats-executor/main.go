@@ -23,6 +23,7 @@ const version = "3.0.0"
 
 var (
 	subscribeLocalExecutor    = local.SubscribeLocalExecutor
+	subscribeReadProbeLog     = local.SubscribeReadProbeLog
 	subscribeDownloadToLocal  = local.SubscribeDownloadToLocal
 	subscribeUnzipToLocal     = local.SubscribeUnzipToLocal
 	subscribeHealthCheck      = local.SubscribeHealthCheck
@@ -200,6 +201,7 @@ func buildNATSOptions(cfg *Config) ([]nats.Option, error) {
 
 func registerSubscriptions(nc *nats.Conn, instanceID string) {
 	subscribeLocalExecutor(nc, &instanceID)
+	subscribeReadProbeLog(nc, &instanceID)
 	subscribeDownloadToLocal(nc, &instanceID)
 	subscribeUnzipToLocal(nc, &instanceID)
 	subscribeHealthCheck(nc, &instanceID)
@@ -230,6 +232,9 @@ func run(args []string, stdout io.Writer, wait func()) error {
 
 	if cfg.NATSInstanceID == "" || isPlaceholder(cfg.NATSInstanceID) {
 		return fmt.Errorf("invalid NATSInstanceID %q: must be a resolved non-empty value", cfg.NATSInstanceID)
+	}
+	if strings.TrimSpace(cfg.NATSUrls) == "" || isPlaceholder(strings.TrimSpace(cfg.NATSUrls)) {
+		return fmt.Errorf("invalid nats_urls: must be a resolved non-empty value")
 	}
 
 	opts, err := buildNATSOptionsFn(cfg)

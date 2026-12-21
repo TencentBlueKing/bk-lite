@@ -2,8 +2,11 @@
   "collector": "Telegraf",
   "collect_type": "snmp_allot",
   "plugin": "NetworkService Allot SNMP",
-  "plugin_desc": "Allot enterprise service gateway SNMP baseline child template for network-service devices under Allot PEN 2603. This child template relies on the shared SNMP floor for MIB-II uptime and IF-MIB 64-bit HC interface traffic. Current public facts confirm Allot enterprise gateway monitoring and private SNMP MIB identity, but do not prove stable shared CPU, memory, temperature, fan or power-health scalar semantics, so private service, traffic and policy tables are not promoted into shared device-health metrics.",
+  "plugin_desc": "SNMP monitoring template for Allot network service device. It reports uptime, CPU utilization, memory utilization, temperature, disk usage, and interface traffic, for NetEnforcer (enterprise PEN 2603).",
+  "support_collect_detect": true,
   "status_query": "any({instance_type='network_service', collect_type='snmp_allot'}) by (instance_id)",
+  "instance_fact_bindings": [{"fact":"asset.ip","value_type":"ip","resolver":"input","options":{"field":"ip"}}],
+  "instance_summary_columns": [{"fact":"asset.ip","title":"monitor.views.assetIp","order":10}],
   "name": "NetworkService",
   "icon": "mm-network_service_网络服务",
   "type": "Network Device",
@@ -12,6 +15,123 @@
   "instance_id_keys": [
     "instance_id"
   ],
-  "supplementary_indicators": [],
-  "metrics": []
+  "supplementary_indicators": [
+    "snmp_uptime",
+    "device_cpu_usage",
+    "device_memory_usage",
+    "device_temperature_celsius"
+  ],
+  "metrics": [
+    {
+      "metric_group": "Base",
+      "name": "snmp_uptime",
+      "query": "sum(snmp_uptime{instance_type='network_service', collect_type='snmp_allot', __$labels__}/100) by (instance_id)",
+      "display_name": "System Uptime",
+      "data_type": "Number",
+      "unit": "s",
+      "dimensions": [],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "This metric indicates the uptime of the device since the last restart (sysUpTime). By monitoring the uptime, network administrators can understand the stability and reliability of the Allot appliance and identify potential reboot or failure issues."
+    },
+    {
+      "metric_group": "NetworkService",
+      "name": "device_cpu_usage",
+      "query": "avg(device_cpu_usage{instance_type='network_service', collect_type='snmp_allot', __$labels__}) by (instance_id)",
+      "display_name": "CPU Usage",
+      "data_type": "Number",
+      "unit": "percent",
+      "dimensions": [],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "Overall CPU utilization of the Allot appliance, taken from alSensorRawValue rows whose alSensorType is cpu(4), reported directly as a percentage. Sensor indices are discovered by walking the type column."
+    },
+    {
+      "metric_group": "NetworkService",
+      "name": "device_memory_usage",
+      "query": "avg(device_memory_usage{instance_type='network_service', collect_type='snmp_allot', __$labels__}) by (instance_id)",
+      "display_name": "Memory Usage",
+      "data_type": "Number",
+      "unit": "percent",
+      "dimensions": [],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "System memory utilization of the Allot appliance, taken from alSensorRawValue rows whose alSensorType is memory(5), reported directly as a percentage. Sensor indices are discovered by walking the type column."
+    },
+    {
+      "metric_group": "NetworkService",
+      "name": "device_temperature_celsius",
+      "query": "device_temperature_celsius{instance_type='network_service', collect_type='snmp_allot', __$labels__}",
+      "display_name": "Temperature",
+      "data_type": "Number",
+      "unit": "celsius",
+      "dimensions": [
+        {
+          "name": "sensor",
+          "description": "Sensor"
+        }
+      ],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "Temperature reading of the Allot appliance in degrees Celsius, taken from alSensorRawValue rows whose alSensorType is temperature(1)."
+    },
+    {
+      "metric_group": "NetworkService",
+      "name": "device_storage_usage",
+      "query": "device_storage_usage{instance_type='network_service', collect_type='snmp_allot', __$labels__}",
+      "display_name": "Storage Usage",
+      "data_type": "Number",
+      "unit": "percent",
+      "dimensions": [
+        {
+          "name": "sensor",
+          "description": "Sensor"
+        }
+      ],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "Storage utilization of the Allot appliance, taken from alSensorRawValue rows whose alSensorType is storage(6), reported directly as a percentage."
+    },
+    {
+      "metric_group": "Traffic",
+      "name": "interface_ifHCInOctets",
+      "query": "rate(interface_ifHCInOctets{instance_type='network_service', collect_type='snmp_allot', __$labels__}[5m])",
+      "display_name": "Interface Incoming Traffic Rate (HC)",
+      "data_type": "Number",
+      "unit": "byteps",
+      "dimensions": [
+        {
+          "name": "ifDescr",
+          "description": "ifDescr"
+        }
+      ],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "This metric indicates the average rate of bytes received over the past 5 minutes, based on the 64-bit ifHCInOctets counter which does not wrap on high-speed interfaces."
+    },
+    {
+      "metric_group": "Traffic",
+      "name": "interface_ifHCOutOctets",
+      "query": "rate(interface_ifHCOutOctets{instance_type='network_service', collect_type='snmp_allot', __$labels__}[5m])",
+      "display_name": "Interface Outgoing Traffic Rate (HC)",
+      "data_type": "Number",
+      "unit": "byteps",
+      "dimensions": [
+        {
+          "name": "ifDescr",
+          "description": "ifDescr"
+        }
+      ],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "This metric indicates the average rate of bytes sent over the past 5 minutes, based on the 64-bit ifHCOutOctets counter which does not wrap on high-speed interfaces."
+    }
+  ]
 }

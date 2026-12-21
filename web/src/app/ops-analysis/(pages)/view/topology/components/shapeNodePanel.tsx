@@ -14,7 +14,7 @@ import type {
   NodeConfigFormValues,
   TopologyNodeData,
 } from '@/app/ops-analysis/types/topology';
-import { iconList } from '@/app/cmdb/utils/common';
+import { getModelIconUrl, DEFAULT_MODEL_ICON_URL } from '@/app/cmdb/utils/modelIcon';
 import { NODE_DEFAULTS } from '../constants/nodeDefaults';
 import { useTranslation } from '@/utils/i18n';
 import SelectIcon, {
@@ -71,10 +71,10 @@ const ShapeNodePanel: React.FC<NodeConfPanelProps> = ({
   }, [nodeType]);
 
   const getIconUrl = useCallback((iconKey: string) => {
-    const iconItem = iconList.find((item) => item.key === iconKey);
-    return iconItem
-      ? `/assets/icons/${iconItem.url}.svg`
-      : `/assets/icons/cc-default_默认.svg`;
+    if (!iconKey) {
+      return DEFAULT_MODEL_ICON_URL;
+    }
+    return getModelIconUrl({ icn: iconKey, model_id: '' });
   }, []);
 
   const initializeNewNode = useCallback(() => {
@@ -215,7 +215,7 @@ const ShapeNodePanel: React.FC<NodeConfPanelProps> = ({
   const handleSelectIcon = useCallback(() => {
     selectIconRef.current?.showModal({
       title: t('topology.nodeConfig.selectIcon'),
-      defaultIcon: selectedIcon || 'server',
+      defaultIcon: selectedIcon || 'cc-host',
     });
   }, [selectedIcon, t]);
 
@@ -278,15 +278,13 @@ const ShapeNodePanel: React.FC<NodeConfPanelProps> = ({
         </Form.Item>
 
         <Form.Item
-          label=" "
-          colon={false}
           name={logoType === 'default' ? 'logoIcon' : 'logoUrl'}
         >
           {logoType === 'default' ? (
             <div className="flex items-center space-x-3">
               <div
                 onClick={handleSelectIcon}
-                className="w-20 h-20 border-2 border-dashed border-[#d9d9d9] hover:border-[#40a9ff] cursor-pointer flex flex-col items-center justify-center rounded-lg transition-colors duration-200 bg-[#fafafa] hover:bg-[#f0f0f0]"
+                className="flex h-20 w-20 cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed border-[var(--color-border-2)] bg-[var(--color-fill-1)] transition-colors duration-200 hover:border-[var(--color-primary)] hover:bg-[var(--color-fill-2)]"
               >
                 {selectedIcon ? (
                   <img
@@ -296,8 +294,8 @@ const ShapeNodePanel: React.FC<NodeConfPanelProps> = ({
                   />
                 ) : (
                   <>
-                    <AppstoreOutlined className="text-xl text-[#8c8c8c] mb-1" />
-                    <span className="text-xs text-[#8c8c8c]">
+                    <AppstoreOutlined className="mb-1 text-xl text-[var(--color-text-3)]" />
+                    <span className="text-xs text-[var(--color-text-3)]">
                       {t('topology.nodeConfig.selectIcon')}
                     </span>
                   </>
@@ -312,7 +310,7 @@ const ShapeNodePanel: React.FC<NodeConfPanelProps> = ({
                 beforeUpload={handleLogoUpload}
                 disabled={readonly}
               >
-                <div className="w-20 h-20 border-2 border-dashed border-[#d9d9d9] hover:border-[#40a9ff] cursor-pointer flex flex-col items-center justify-center rounded-lg transition-colors duration-200 bg-[#fafafa] hover:bg-[#f0f0f0]">
+                <div className="flex h-20 w-20 cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed border-[var(--color-border-2)] bg-[var(--color-fill-1)] transition-colors duration-200 hover:border-[var(--color-primary)] hover:bg-[var(--color-fill-2)]">
                   {logoPreview ? (
                     <img
                       src={logoPreview}
@@ -321,8 +319,8 @@ const ShapeNodePanel: React.FC<NodeConfPanelProps> = ({
                     />
                   ) : (
                     <>
-                      <UploadOutlined className="text-xl text-[#8c8c8c] mb-1" />
-                      <span className="text-xs text-[#8c8c8c]">
+                      <UploadOutlined className="mb-1 text-xl text-[var(--color-text-3)]" />
+                      <span className="text-xs text-[var(--color-text-3)]">
                         {t('topology.nodeConfig.uploadImage')}
                       </span>
                     </>
@@ -619,7 +617,7 @@ const ShapeNodePanel: React.FC<NodeConfPanelProps> = ({
         </div>
       }
     >
-      <Form form={form} labelCol={{ span: 5 }} layout="horizontal">
+      <Form form={form} layout="vertical">
         {renderBasicSettings}
         {renderStyleConfig}
       </Form>

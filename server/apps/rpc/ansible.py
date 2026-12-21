@@ -1,6 +1,7 @@
 import uuid
 
 from apps.rpc.base import RpcClient
+from apps.rpc.exceptions import RpcPlaybookSourceError, RpcTargetSourceError
 
 
 class AnsibleRpcClient(RpcClient):
@@ -34,6 +35,8 @@ class AnsibleExecutor(object):
         timeout=60,
         stream_log_topic=None,
         execution_id=None,
+        stream_remote_output=False,
+        stream_remote_type=None,
     ):
         """
         执行 ansible ad-hoc。
@@ -73,6 +76,9 @@ class AnsibleExecutor(object):
             - {"namespace":"job","method_name":"ansible_task_callback","instance_id":"server","timeout":10}
         :param task_id: 任务 ID（可选，不传自动生成）
         :param timeout: 执行超时时间（秒）
+        :param stream_remote_output: 脚本是否通过远端日志轮询提供真实增量输出
+        :param stream_remote_type: Windows 文件执行脚本类型，可选 bat/powershell/python；
+            混选 Linux+Windows 的 Python 使用 module=bklite_mixed_python 且同样传 python
         :return: 任务受理结果（accepted + task_id）
 
         多目标机器凭据不一致示例（推荐：inventory_content 按 host 传）：
@@ -96,7 +102,7 @@ class AnsibleExecutor(object):
         """
         if not inventory and not inventory_content:
             if not host_credentials:
-                raise ValueError("inventory or inventory_content or host_credentials is required")
+                raise RpcTargetSourceError
 
         request_data = {
             "inventory": inventory,
@@ -116,6 +122,10 @@ class AnsibleExecutor(object):
             request_data["stream_log_topic"] = stream_log_topic
         if execution_id:
             request_data["execution_id"] = execution_id
+        if stream_remote_output:
+            request_data["stream_remote_output"] = True
+            if stream_remote_type:
+                request_data["stream_remote_type"] = stream_remote_type
         return_data = self.adhoc_client.run(self.instance_id, request_data, _timeout=timeout)
         return return_data
 
@@ -174,10 +184,10 @@ class AnsibleExecutor(object):
         )
         """
         if not playbook_path and not playbook_content and not file_distribution:
-            raise ValueError("playbook_path or playbook_content is required")
+            raise RpcPlaybookSourceError
         if not inventory and not inventory_content:
             if not host_credentials:
-                raise ValueError("inventory or inventory_content or host_credentials is required")
+                raise RpcTargetSourceError
 
         request_data = {
             "playbook_path": playbook_path,

@@ -11,15 +11,23 @@ import requests
 from django.http import JsonResponse
 
 from apps.core.logger import opspilot_logger as logger
+from apps.core.logger import safe_exception_info
 from apps.opspilot.models import Bot, BotWorkFlow
+from apps.opspilot.services.wiki.chat_material_service import WIKI_MATERIAL_ACTOR_KEY, external_actor
 from apps.opspilot.utils.base_chat_flow_utils import BaseChatFlowUtils
 from apps.opspilot.utils.chat_flow_utils.engine.factory import create_chat_flow_engine
+from apps.opspilot.utils.flow_locale import WORKBENCH_DEFAULT_LOCALE
+from nats_client.utils import database_sync_to_async
 
 # 钉钉官方域名白名单
 DINGTALK_ALLOWED_DOMAINS = [
     "oapi.dingtalk.com",
     "api.dingtalk.com",
 ]
+
+# 单进程内每个 Bot 只保留一个活动客户端；当前不保证多进程唯一性。
+_dingtalk_stream_clients: dict[int, object] = {}
+_dingtalk_stream_clients_lock = threading.RLock()
 
 
 def is_valid_dingtalk_url(url: str) -> bool:
@@ -179,6 +187,8 @@ class DingTalkChatFlowUtils(BaseChatFlowUtils):
             "node_id": node_id,
             "channel": "ding_talk",
             "is_third_party": is_third_party,
+            "locale": WORKBENCH_DEFAULT_LOCALE,
+            WIKI_MATERIAL_ACTOR_KEY: external_actor(sender_id),
         }
 
         # 执行ChatFlow
@@ -356,12 +366,24 @@ class DingTalkStreamEventHandler(dingtalk_stream.EventHandler):
 class DingTalkStreamCallbackHandler(dingtalk_stream.CallbackHandler):
     """钉钉Stream模式回调处理器"""
 
-    def __init__(self, bot_id, bot_chat_flow, dingtalk_config):
+    def __init__(self, bot_id, node_id, client_id):
         super().__init__()
         self.bot_id = bot_id
-        self.bot_chat_flow = bot_chat_flow
-        self.dingtalk_config = dingtalk_config
+        self.node_id = node_id
+        self.client_id = client_id
         self.utils = DingTalkChatFlowUtils(bot_id)
+
+    def _execute_online_workflow(self, message, sender_id):
+        workflow = BotWorkFlow.objects.select_related("bot").filter(bot_id=self.bot_id, bot__online=True).first()
+        if workflow is None:
+            return None
+
+        for node in workflow.flow_json.get("nodes", []):
+            if node.get("id") != self.node_id or node.get("type") != "dingtalk":
+                continue
+            if node.get("data", {}).get("config", {}).get("client_id") == self.client_id:
+                return self.utils.execute_chatflow_with_message(workflow, self.node_id, message, sender_id, is_third_party=True)
+        return None
 
     async def process(self, callback):
         """处理钉钉机器人消息回调
@@ -389,15 +411,9 @@ class DingTalkStreamCallbackHandler(dingtalk_stream.CallbackHandler):
                 logger.warning(f"钉钉Stream收到空消息，Bot {self.bot_id}")
                 return dingtalk_stream.AckMessage.STATUS_OK, "OK"
 
-            # 执行ChatFlow
-            node_id = self.dingtalk_config["node_id"]
-            reply_text = self.utils.execute_chatflow_with_message(
-                self.bot_chat_flow,
-                node_id,
-                text_content,
-                sender_id,
-                is_third_party=True,
-            )
+            reply_text = await database_sync_to_async(self._execute_online_workflow, thread_sensitive=False)(text_content, sender_id)
+            if reply_text is None:
+                return dingtalk_stream.AckMessage.STATUS_OK, "OK"
 
             logger.info(f"钉钉Stream处理完成，Bot {self.bot_id}")
 
@@ -413,52 +429,78 @@ class DingTalkStreamCallbackHandler(dingtalk_stream.CallbackHandler):
             return dingtalk_stream.AckMessage.STATUS_SYSTEM_EXCEPTION, str(e)
 
 
-def start_dingtalk_stream_client(bot_id, bot_chat_flow, dingtalk_config):
+def start_dingtalk_stream_client(bot_id, dingtalk_config):
     """启动钉钉Stream客户端（长连接模式）
 
     Args:
         bot_id: Bot ID
-        bot_chat_flow: Bot工作流对象
         dingtalk_config: 钉钉配置字典（需包含client_id和client_secret）
 
     Returns:
         bool: 是否成功启动
     """
+    failed_stage = "read_config"
     try:
         client_id = dingtalk_config.get("client_id")
         client_secret = dingtalk_config.get("client_secret")
 
         if not client_id or not client_secret:
-            logger.error(f"钉钉Stream启动失败：缺少client_id或client_secret，Bot {bot_id}")
+            logger.warning(
+                "event=dingtalk_stream_start_rejected bot_id=%s " "failed_stage=validate_config error_type=missing_credentials",
+                bot_id,
+            )
             return False
 
-        # 创建凭证和客户端
-        credential = dingtalk_stream.Credential(client_id, client_secret)
-        client = dingtalk_stream.DingTalkStreamClient(credential)
+        failed_stage = "acquire_start_lock"
+        with _dingtalk_stream_clients_lock:
+            if bot_id in _dingtalk_stream_clients:
+                logger.debug("event=dingtalk_stream_start_reused bot_id=%s", bot_id)
+                return True
 
-        # 注册事件处理器
-        client.register_all_event_handler(DingTalkStreamEventHandler(bot_id))
+            failed_stage = "build_client"
+            credential = dingtalk_stream.Credential(client_id, client_secret)
+            client = dingtalk_stream.DingTalkStreamClient(credential)
+            client.register_all_event_handler(DingTalkStreamEventHandler(bot_id))
 
-        # 注册回调处理器
-        callback_handler = DingTalkStreamCallbackHandler(bot_id, bot_chat_flow, dingtalk_config)
-        client.register_callback_handler(dingtalk_stream.ChatbotMessage.TOPIC, callback_handler)
+            callback_handler = DingTalkStreamCallbackHandler(bot_id, dingtalk_config["node_id"], client_id)
+            client.register_callback_handler(dingtalk_stream.ChatbotMessage.TOPIC, callback_handler)
 
-        # 在新线程中启动客户端
-        def start_client():
+            def start_client():
+                try:
+                    logger.debug("event=dingtalk_stream_client_starting bot_id=%s", bot_id)
+                    client.start_forever()
+                except Exception as error:
+                    logger.error(
+                        "event=dingtalk_stream_runtime_failed bot_id=%s " "failed_stage=start_forever error_type=%s",
+                        bot_id,
+                        type(error).__name__,
+                        exc_info=safe_exception_info(error),
+                    )
+                finally:
+                    with _dingtalk_stream_clients_lock:
+                        if _dingtalk_stream_clients.get(bot_id) is client:
+                            _dingtalk_stream_clients.pop(bot_id)
+                    logger.info("event=dingtalk_stream_client_exited bot_id=%s", bot_id)
+
+            thread = threading.Thread(target=start_client, daemon=True)
+            _dingtalk_stream_clients[bot_id] = client
+            failed_stage = "thread_start"
             try:
-                logger.info(f"钉钉Stream客户端启动中，Bot {bot_id}")
-                client.start_forever()
-            except Exception as e:
-                logger.error(f"钉钉Stream客户端运行异常，Bot {bot_id}，错误: {str(e)}")
-                logger.exception(e)
+                thread.start()
+            except Exception:
+                if _dingtalk_stream_clients.get(bot_id) is client:
+                    _dingtalk_stream_clients.pop(bot_id)
+                raise
 
-        thread = threading.Thread(target=start_client, daemon=True)
-        thread.start()
-
-        logger.info(f"钉钉Stream客户端已启动，Bot {bot_id}")
+        logger.info("event=dingtalk_stream_start_accepted bot_id=%s", bot_id)
         return True
 
-    except Exception as e:
-        logger.error(f"钉钉Stream客户端启动失败，Bot {bot_id}，错误: {str(e)}")
-        logger.exception(e)
+    except Exception as error:
+        logger.error(
+            "event=dingtalk_stream_start_failed bot_id=%s failed_stage=%s error_type=%s",
+            bot_id,
+            failed_stage,
+            type(error).__name__,
+            exc_info=safe_exception_info(error),
+        )
         return False

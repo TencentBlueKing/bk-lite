@@ -7,19 +7,25 @@ import React, {
   forwardRef,
   useImperativeHandle,
 } from 'react';
-import { Input, Button, Form, message, Select } from 'antd';
-import Image from 'next/image';
+import { Input, Button, Form, message, Radio, Select } from 'antd';
 import OperateModal from '@/components/operate-modal';
 import GroupTreeSelector from '@/components/group-tree-select';
 import SelectIcon from './selectIcon';
-import { getIconUrl } from '@/app/cmdb/utils/common';
+import ModelIcon from '@/app/cmdb/components/model-icon';
 import type { FormInstance } from 'antd';
-import { ModelItem, ModelConfig } from '@/app/cmdb/types/assetManage';
+import {
+  ModelItem,
+  ModelConfig,
+  ModelIconItem,
+} from '@/app/cmdb/types/assetManage';
 import { deepClone } from '@/app/cmdb/utils/common';
 const { Option } = Select;
 import { useTranslation } from '@/utils/i18n';
 import { useModelApi } from '@/app/cmdb/api';
 import { useUserInfoContext } from '@/context/userInfo';
+
+const APP_TOPO_LAYER_RADIO_CLASS =
+  '!me-0 flex min-h-8 min-w-0 items-center';
 
 interface ModelModalProps {
   onSuccess: (info?: unknown) => void;
@@ -43,7 +49,10 @@ const ModelModal = forwardRef<ModelModalRef, ModelModalProps>(
     const [type, setType] = useState<string>('');
     const [confirmLoading, setConfirmLoading] = useState<boolean>(false);
     const [modelInfo, setModelInfo] = useState<any>({});
-    const [modelIcon, setModelIcon] = useState<any>('');
+    const [modelIcon, setModelIcon] = useState<ModelIconItem>({
+      icn: '',
+      model_id: '',
+    });
     const [iconId, setIconId] = useState<any>('');
 
     useEffect(() => {
@@ -55,6 +64,9 @@ const ModelModal = forwardRef<ModelModalRef, ModelModalProps>(
           formData.group = Array.isArray(formData.group)
             ? formData.group
             : [formData.group];
+        }
+        if (type === 'add' && !formData.app_topo_layer) {
+          formData.app_topo_layer = 'none';
         }
         formRef.current?.setFieldsValue(formData);
 
@@ -72,14 +84,14 @@ const ModelModal = forwardRef<ModelModalRef, ModelModalProps>(
         setSubTitle(subTitle);
         setType(type);
         setTitle(title);
-        let icon = getIconUrl({ model_id: '', icn: '' });
-        if (type === 'edit') {
-          icon = getIconUrl({
-            model_id: resolvedForm.model_id,
-            icn: resolvedForm.icn,
-          });
-        }
-        setModelIcon(icon);
+        setModelIcon(
+          type === 'edit'
+            ? {
+              model_id: resolvedForm.model_id,
+              icn: resolvedForm.icn,
+            }
+            : { model_id: '', icn: '' }
+        );
         setIconId(resolvedForm.icn || 'icon-cc-host');
         setModelInfo(resolvedForm);
       },
@@ -99,6 +111,7 @@ const ModelModal = forwardRef<ModelModalRef, ModelModalProps>(
             model_name: params.model_name,
             icn: params.icn,
             group: Array.isArray(params.group) ? params.group : [params.group],
+            app_topo_layer: params.app_topo_layer,
           };
         }
 
@@ -132,15 +145,8 @@ const ModelModal = forwardRef<ModelModalRef, ModelModalProps>(
     };
 
     const onConfirmSelectIcon = (icon: string) => {
-      const objId = icon.replace('cc-', '');
-      const _iconId = 'icon-' + icon;
-      setModelIcon(
-        getIconUrl({
-          icn: _iconId,
-          model_id: objId,
-        })
-      );
-      setIconId(_iconId);
+      setModelIcon({ icn: icon, model_id: modelInfo.model_id });
+      setIconId(icon);
     };
 
     const onSelectIcon = () => {
@@ -158,10 +164,9 @@ const ModelModal = forwardRef<ModelModalRef, ModelModalProps>(
           visible={modelVisible}
           onCancel={handleCancel}
           footer={
-            <div>
+            <div className="flex justify-end gap-2">
               <Button
                 type="primary"
-                className="mr-[10px]"
                 loading={confirmLoading}
                 onClick={handleSubmit}
               >
@@ -173,11 +178,12 @@ const ModelModal = forwardRef<ModelModalRef, ModelModalProps>(
         >
           <div className="flex items-center justify-center flex-col">
             <div
-              className="flex items-center justify-center cursor-pointer w-[80px] h-[80px] rounded-full border-solid border-[1px] border-[var(--color-border)]"
+              className="flex items-center justify-center w-[80px] h-[80px] rounded-full border-solid border-[1px] border-[var(--color-border)] cursor-pointer"
               onClick={onSelectIcon}
             >
-              <Image
-                src={modelIcon}
+              <ModelIcon
+                icon={modelIcon.icn}
+                modelId={modelIcon.model_id}
                 className="block w-auto h-10"
                 alt={t('picture')}
                 width={60}
@@ -191,8 +197,7 @@ const ModelModal = forwardRef<ModelModalRef, ModelModalProps>(
           <Form
             ref={formRef}
             name="basic"
-            labelCol={{ span: 4 }}
-            wrapperCol={{ span: 20 }}
+            layout="vertical"
           >
             <Form.Item<ModelItem>
               label={t('Model.modelGroup')}
@@ -245,7 +250,38 @@ const ModelModal = forwardRef<ModelModalRef, ModelModalProps>(
               name="model_name"
               rules={[{ required: true, message: t('required') }]}
             >
-              <Input placeholder={t('common.inputTip')} />
+              <Input
+                placeholder={t('common.inputTip')}
+              />
+            </Form.Item>
+            <Form.Item<ModelItem>
+              label={t('Model.appTopoLayer')}
+              name="app_topo_layer"
+              rules={[{ required: true, message: t('required') }]}
+            >
+              <Radio.Group className="!grid w-full grid-cols-2 gap-x-8 gap-y-3">
+                <Radio value="system" className={APP_TOPO_LAYER_RADIO_CLASS}>
+                  {t('Model.appTopoLayerSystem')}
+                </Radio>
+                <Radio value="service" className={APP_TOPO_LAYER_RADIO_CLASS}>
+                  {t('Model.appTopoLayerService')}
+                </Radio>
+                <Radio value="host" className={APP_TOPO_LAYER_RADIO_CLASS}>
+                  {t('Model.appTopoLayerHost')}
+                </Radio>
+                <Radio value="appService" className={APP_TOPO_LAYER_RADIO_CLASS}>
+                  {t('Model.appTopoLayerAppService')}
+                </Radio>
+                <Radio
+                  value="infrastructure"
+                  className={APP_TOPO_LAYER_RADIO_CLASS}
+                >
+                  {t('Model.appTopoLayerInfrastructure')}
+                </Radio>
+                <Radio value="none" className={APP_TOPO_LAYER_RADIO_CLASS}>
+                  {t('Model.appTopoLayerNone')}
+                </Radio>
+              </Radio.Group>
             </Form.Item>
           </Form>
         </OperateModal>

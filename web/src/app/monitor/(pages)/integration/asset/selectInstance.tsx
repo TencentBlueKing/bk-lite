@@ -22,6 +22,8 @@ import {
   ObjectItem,
 } from '@/app/monitor/types';
 import { getBaseInstanceColumn } from '@/app/monitor/utils/common';
+import { findByMonitorId } from '@/app/monitor/utils/monitorIds';
+import { getAssetSearchPlaceholderKey } from '@/app/monitor/utils/assetSearchPlaceholder';
 import { CloseOutlined } from '@ant-design/icons';
 import { useLocalizedTime } from '@/hooks/useLocalizedTime';
 
@@ -57,7 +59,8 @@ const SelectInstance = forwardRef<ModalRef, ModalConfig>(
         },
       ];
       const row =
-        objects.find((item: ObjectItem) => item.id === monitorObject) || {};
+        (findByMonitorId(objects as ObjectItem[], monitorObject) ||
+          {}) as ObjectItem;
       return [
         ...getBaseInstanceColumn({
           objects: objects as ObjectItem[],
@@ -169,8 +172,12 @@ const SelectInstance = forwardRef<ModalRef, ModalConfig>(
               <div className="flex items-center justify-between mb-[10px]">
                 <Input
                   allowClear
-                  className="w-[320px]"
-                  placeholder={t('common.searchPlaceHolder')}
+                  className="w-[400px]"
+                  placeholder={t(
+                    getAssetSearchPlaceholderKey(
+                      findByMonitorId(objects as ObjectItem[], monitorObject)
+                    )
+                  )}
                   value={searchText}
                   onChange={(e) => setSearchText(e.target.value)}
                   onPressEnter={() => fetchData()}
@@ -184,7 +191,7 @@ const SelectInstance = forwardRef<ModalRef, ModalConfig>(
                 pagination={pagination}
                 loading={tableLoading}
                 rowKey="instance_id"
-                scroll={{ x: 620, y: 'calc(100vh - 450px)' }}
+                scroll={{ x: 620, y: 'calc(100vh - 431px)' }}
                 onChange={handleTableChange}
               />
             </div>

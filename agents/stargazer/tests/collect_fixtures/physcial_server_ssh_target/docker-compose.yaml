@@ -1,0 +1,15 @@
+services:
+  physcial-server-ssh-target:
+    build: .
+    image: physcial-server-ssh-target:qa
+    secrets: [ssh_password]
+    healthcheck:
+      test: ["CMD", "ssh-keyscan", "-T", "2", "-t", "ed25519", "127.0.0.1"]
+      interval: 2s
+      retries: 15
+networks:
+  default:
+    internal: true
+secrets:
+  ssh_password:
+    file: ${QA_SECRET_FILE:?缺少临时凭据，请使用 run.sh}

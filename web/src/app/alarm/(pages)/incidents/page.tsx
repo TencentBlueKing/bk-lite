@@ -1,28 +1,34 @@
 'use client';
-
+import './register-incidents-pilot';
 import React, { useState, useEffect } from 'react';
+import AlarmStatusText from '@/app/alarm/components/alarm-status-text';
+import EventLevelTag from '@/app/alarm/components/event-level-tag';
 import LevelIcon from '@/app/alarm/components/levelIcon';
-import AlarmFilters from '@/app/alarm/components/alarmFilters';
+import AlarmFilters from '@/app/alarm/components/alarm-filters';
+import ResizableSidebar from '@/components/resizable-sidebar';
 import CustomTable from '@/components/custom-table';
 import alertStyle from './index.module.scss';
 import TimeSelector from '@/components/time-selector';
 import UserAvatar from '@/components/user-avatar';
 import type { ColumnsType } from 'antd/es/table';
 import { useIncidentsApi } from '@/app/alarm/api/incidents';
-import { Input, Button, Tag } from 'antd';
+import { Button } from 'antd';
+import SearchActionBar from '@/components/search-action-bar';
 import { Pagination, TimeSelectorDefaultValue } from '@/app/alarm/types/types';
 import { IncidentTableDataItem } from '@/app/alarm/types/incidents';
 import { FiltersConfig } from '@/app/alarm/types/alarms';
 import { useTranslation } from '@/utils/i18n';
 import { incidentStates } from '@/app/alarm/constants/alarm';
-import { useRouter } from 'next/navigation';
+import { useScreenAwareRouter } from '@/console-layout';
 import { useCommon } from '@/app/alarm/context/common';
+import { toIncidentLevelFilterOptions } from '@/app/alarm/utils/incidentLevelFilters';
+import { getIncidentDetailTriggerCellProps } from '@/app/alarm/utils/incidentTableColumns';
 import { KeepAlive, useActivate } from 'react-activation';
 
 const IncidentsPage: React.FC = () => {
   const { getIncidentList } = useIncidentsApi();
   const { t } = useTranslation();
-  const router = useRouter();
+  const router = useScreenAwareRouter();
   const { levelListIncident, levelMapIncident } = useCommon();
   const [searchText, setSearchText] = useState('');
   const [data, setData] = useState<IncidentTableDataItem[]>([]);
@@ -31,6 +37,8 @@ const IncidentsPage: React.FC = () => {
     level: [],
     state: [],
     alarm_source: [],
+    push_source_ids: [],
+    resource_names: [],
   });
   const [pagination, setPagination] = useState<Pagination>({
     current: 1,
@@ -52,23 +60,30 @@ const IncidentsPage: React.FC = () => {
     fetchIncidentList();
   };
 
+  const onOpenDetail = (record: IncidentTableDataItem) => {
+    router.push(
+      `/alarm/incidents/detail?id=${record.id}&incident_id=${record.incident_id}`
+    );
+  };
+
   const columns: ColumnsType<IncidentTableDataItem> = [
     {
       title: t('alarms.level'),
       dataIndex: 'level',
       key: 'level',
       width: 100,
+      onCell: (record) =>
+        getIncidentDetailTriggerCellProps(record, 'level', onOpenDetail),
       render: (_: any, { level }: IncidentTableDataItem) => {
         const target = levelListIncident.find(
           (item) => item.level_id === Number(level)
         );
         return (
-          <Tag color={levelMapIncident[level || '']}>
-            <div className="flex items-center">
-              <LevelIcon icon={target?.icon || ''} className="mr-1 w-4 h-4" />
-              {target?.level_display_name || '--'}
-            </div>
-          </Tag>
+          <EventLevelTag
+            color={levelMapIncident[level || '']}
+            label={target?.level_display_name || '--'}
+            icon={<LevelIcon icon={target?.icon || ''} className="h-3.5 w-3.5" />}
+          />
         );
       },
     },
@@ -77,12 +92,16 @@ const IncidentsPage: React.FC = () => {
       dataIndex: 'created_at',
       key: 'created_at',
       width: 170,
+      // TODO(timezone): 与全站 convertToLocalizedTime 约定不一致——当前原样显示后端 DRF 输出的用户时区串，
+      // 数值恰好正确，但属隐式依赖。后续统一为 convertToLocalizedTime 以消除约定分裂。
     },
     {
       title: t('alarms.incidentName'),
       dataIndex: 'title',
       key: 'title',
       width: 180,
+      onCell: (record) =>
+        getIncidentDetailTriggerCellProps(record, 'title', onOpenDetail),
     },
     {
       title: t('alarms.source'),
@@ -95,19 +114,27 @@ const IncidentsPage: React.FC = () => {
       dataIndex: 'alert_count',
       key: 'alert_count',
       width: 140,
+      onCell: (record) =>
+        getIncidentDetailTriggerCellProps(record, 'alert_count', onOpenDetail),
     },
     {
       title: t('alarms.state'),
       dataIndex: 'status',
       key: 'status',
       width: 120,
-      render: (val: string) => t(`alarms.${val}`),
+      onCell: (record) =>
+        getIncidentDetailTriggerCellProps(record, 'status', onOpenDetail),
+      render: (val: string) => (
+        <AlarmStatusText quiet status={val} label={val ? t(`alarms.${val}`) : '--'} />
+      ),
     },
     {
       title: t('alarms.duration'),
       dataIndex: 'duration',
       key: 'duration',
       width: 120,
+      onCell: (record) =>
+        getIncidentDetailTriggerCellProps(record, 'duration', onOpenDetail),
     },
     {
       title: t('alarms.assignee'),
@@ -128,14 +155,7 @@ const IncidentsPage: React.FC = () => {
       width: 100,
       render: (_: any, record: IncidentTableDataItem) => (
         <div className="flex items-center">
-          <Button
-            type="link"
-            onClick={() => {
-              router.push(
-                `/alarm/incidents/detail?id=${record.id}&incident_id=${record.incident_id}`
-              );
-            }}
-          >
+          <Button type="link" onClick={() => onOpenDetail(record)}>
             {t('common.detail')}
           </Button>
         </div>
@@ -203,41 +223,53 @@ const IncidentsPage: React.FC = () => {
 
   return (
     <div className={alertStyle.container}>
-      <div className={alertStyle.filters}>
+      <ResizableSidebar
+        storageKey="alarm.filters.width"
+        collapseStorageKey="alarm.filters.collapsed"
+        defaultWidth={210}
+        minWidth={180}
+        maxWidth={420}
+      >
         <AlarmFilters
+          fill
           filterSource={false}
           stateOptions={stateOptions}
+          levelOptions={toIncidentLevelFilterOptions(levelListIncident)}
           filters={filters}
           onFilterChange={onFilterChange}
           clearFilters={clearFilters}
         />
-      </div>
+      </ResizableSidebar>
       <div className={alertStyle.content}>
-        <div className="flex items-center justify-between space-x-2 mb-[16px]">
-          <Input
-            allowClear
-            className="w-[300px]"
-            placeholder={t('common.search')}
-            value={searchText}
-            onChange={(e) => setSearchText(e.target.value)}
-            onPressEnter={handleSearch}
-            onClear={handleSearchClear}
-          />
-          <TimeSelector
-            defaultValue={timeDefaultValue}
-            onlyRefresh
-            onRefresh={handleRefresh}
-          />
-        </div>
+        <SearchActionBar
+          searchProps={{
+            placeholder: t('common.search'),
+            allowClear: true,
+            value: searchText,
+            onChange: (e) => setSearchText(e.target.value),
+            onPressEnter: handleSearch,
+            onSearch: handleSearch,
+            onClear: handleSearchClear,
+          }}
+          actions={(
+            <TimeSelector
+              defaultValue={timeDefaultValue}
+              onlyRefresh
+              onRefresh={handleRefresh}
+            />
+          )}
+        />
+        <div className="min-h-0 flex-1 overflow-hidden">
         <CustomTable
           rowKey="id"
-          scroll={{ y: 'calc(100vh - 280px)', x: 'calc(100vw - 320px)' }}
+          scroll={{ x: 'max-content' }}
           columns={columns}
           dataSource={data}
           pagination={pagination}
           loading={loading}
           onChange={onTableChange}
         />
+        </div>
       </div>
     </div>
   );
@@ -245,7 +277,12 @@ const IncidentsPage: React.FC = () => {
 
 const Incidents = () => {
   return (
-    <KeepAlive id="/alarm/incidents" name="/alarm/incidents">
+    <KeepAlive
+      id="/alarm/incidents"
+      name="/alarm/incidents"
+      wrapperProps={{ className: 'flex h-full min-h-0 w-full flex-1 flex-col' }}
+      contentProps={{ className: 'flex h-full min-h-0 w-full flex-1 flex-col' }}
+    >
       <IncidentsPage />
     </KeepAlive>
   );

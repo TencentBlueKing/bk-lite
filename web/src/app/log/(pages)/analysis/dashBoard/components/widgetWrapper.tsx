@@ -1,8 +1,13 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { Spin } from 'antd';
+import { useTranslation } from '@/utils/i18n';
 import { BaseWidgetProps } from '@/app/log/types/analysis';
 import useSearchApi from '@/app/log/api/search';
 import useApiClient from '@/utils/request';
+import {
+  calculateLogTimeInterval,
+  getDashboardQueryLimit
+} from '../timeRangeUtils';
 import ComPie from '../widgets/comPie';
 import ComLine from '../widgets/comLine';
 import ComBar from '../widgets/comBar';
@@ -126,6 +131,11 @@ import {
   WindowsEventTrend
 } from '../widgets/windowsEvent';
 import { SearchParams } from '@/app/log/types/search';
+import {
+  buildNetworkDashboardMock,
+  isLogAnalysisMockEnabled,
+  isNetworkDashboardChartType
+} from '../networkDashboardMock';
 
 const buildInstanceFilterQuery = (
   queryText: string,
@@ -183,23 +193,6 @@ const buildContainerFilterQuery = (
       : `(${baseFilter}) AND ${containerFilter}`;
 
   return pipeline ? `${mergedFilter} ${pipeline}` : mergedFilter;
-};
-
-// 根据时间跨度计算时间间隔
-const calculateTimeInterval = (startTime: string, endTime: string): string => {
-  const start = new Date(startTime);
-  const end = new Date(endTime);
-  const diffInHours =
-    Math.abs(end.getTime() - start.getTime()) / (1000 * 60 * 60);
-
-  if (diffInHours <= 24) {
-    return '1m';
-  } else if (diffInHours <= 720) {
-    // 720小时 = 30天
-    return '1h';
-  } else {
-    return '1d';
-  }
 };
 
 const componentMap: Record<string, React.ComponentType<any>> = {
@@ -405,7 +398,7 @@ const transformDataByMode = (data: any, config: any) => {
   if (mode === 'rabbitmqRecentEvents') {
     const rows = Array.isArray(data) ? data : [];
     return rows.map((item) => {
-      const message = String(item?.['rabbitmq.log.message'] || item?._msg || '').toLowerCase();
+      const message = String(item?.['rabbitmq.log.message'] || item?.message || '').toLowerCase();
       const keyword =
         (message.includes('access_refused') || message.includes('credential'))
           ? 'auth'
@@ -480,6 +473,7 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
   getLatestTimeRange,
   ...otherProps
 }) => {
+  const { t } = useTranslation();
   const timerRef = useRef<NodeJS.Timeout | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
   const prevAbortControllerRef = useRef<AbortController | null>(null);
@@ -562,10 +556,12 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
   ]);
 
   useEffect(() => {
+    const useNetworkMock =
+      isLogAnalysisMockEnabled() && isNetworkDashboardChartType(chartType);
     if (
       config?.dataSource &&
       !isLoading &&
-      otherConfig.groupIds
+      (useNetworkMock || otherConfig.groupIds)
     ) {
       fetchData();
     }
@@ -602,8 +598,9 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
     const endTime = times[1] ? new Date(times[1]).toISOString() : '';
 
     let query = queryText || '*';
+    let timeInterval = '';
     if (query.includes('${_time}') && startTime && endTime) {
-      const timeInterval = calculateTimeInterval(startTime, endTime);
+      timeInterval = calculateLogTimeInterval(times[0], times[1]);
       query = query.replace(/\$\{_time\}/g, timeInterval);
     }
     query = buildInstanceFilterQuery(query, otherConfig.instanceIds);
@@ -616,9 +613,10 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
       fields_limit: 5,
       log_groups: logGroups,
       query: query,
-      limit: 100
+      limit: getDashboardQueryLimit(queryText)
     };
-    params.step = Math.round((times[1] - times[0]) / 100) + 'ms';
+    params.step =
+      timeInterval || Math.round((times[1] - times[0]) / 100) + 'ms';
     return params;
   };
 
@@ -676,7 +674,10 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
   };
 
   const fetchData = async (silent = false) => {
-    if (!otherConfig?.groupIds?.length) {
+    const useNetworkMock =
+      isLogAnalysisMockEnabled() && isNetworkDashboardChartType(chartType);
+
+    if (!useNetworkMock && !otherConfig?.groupIds?.length) {
       setLoading(false);
       return;
     }
@@ -690,7 +691,9 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
       const times = globalTimeRangeRef.current;
 
       let data: any;
-      if (isMultiQuery) {
+      if (useNetworkMock) {
+        data = buildNetworkDashboardMock(chartType, config, times);
+      } else if (isMultiQuery) {
         data = await fetchMultiQueryData(
           config,
           times,
@@ -716,7 +719,12 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
         try {
           const [prevStart, prevEnd] = getPrevTimeRange(times);
           let prevResult: any;
-          if (isMultiQuery) {
+          if (useNetworkMock) {
+            prevResult = buildNetworkDashboardMock(chartType, config, [
+              prevStart,
+              prevEnd
+            ]);
+          } else if (isMultiQuery) {
             prevResult = await fetchMultiQueryData(
               config,
               [prevStart, prevEnd],
@@ -763,7 +771,11 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
   if (!Component) {
     return (
       <div className="h-full flex items-center justify-center">
-        <div className="text-gray-500">未知的组件类型: {chartType}</div>
+        <div className="text-gray-500">
+          {t('log.analysis.unknownComponent', '未知的组件类型: {chartType}', {
+            chartType: chartType ?? ''
+          })}
+        </div>
       </div>
     );
   }

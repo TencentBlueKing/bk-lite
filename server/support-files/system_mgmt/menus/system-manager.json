@@ -28,15 +28,6 @@
           ]
         },
         {
-          "id": "super_admin",
-          "name": "Super Administrator",
-          "operation": [
-            "View",
-            "Add",
-            "Delete"
-          ]
-        },
-        {
           "id": "login_auth",
           "name": "Login Auth",
           "operation": [
@@ -57,12 +48,12 @@
           ]
         },
         {
-          "id": "security_settings",
-          "name": "Security Settings",
+          "id": "user_fields",
+          "name": "User Fields",
           "operation": [
             "View",
-            "Edit",
             "Add",
+            "Edit",
             "Delete"
           ]
         }
@@ -169,18 +160,58 @@
       ]
     },
     {
-      "name": "Setting",
-      "icon": "settings-fill",
+      "name": "Credential",
       "children": [
         {
-          "id": "api_secret_key",
-          "name": "API Secret Key",
+          "id": "credential",
+          "name": "Credential",
+          "operation": [
+            "View",
+            "Add",
+            "Edit",
+            "Delete"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Security",
+      "children": [
+        {
+          "id": "security_settings",
+          "name": "Security Settings",
+          "operation": [
+            "View",
+            "Edit",
+            "Add",
+            "Delete"
+          ]
+        },
+        {
+          "id": "super_admin",
+          "name": "Super Administrator",
           "operation": [
             "View",
             "Add",
             "Delete"
           ]
         },
+        {
+          "id": "network_white_list",
+          "name": "Network Whitelist",
+          "operation": [
+            "View",
+            "Add",
+            "Edit",
+            "Delete"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Setting",
+      "icon": "settings-fill",
+      "children": [
         {
           "id": "audit_log",
           "name": "Audit Logs",
@@ -196,12 +227,18 @@
           ]
         },
         {
-          "id": "network_white_list",
-          "name": "Network Whitelist",
+          "id": "openapi_docs",
+          "name": "API Documentation",
+          "operation": [
+            "View"
+          ]
+        },
+        {
+          "id": "api_secret_key",
+          "name": "API Token",
           "operation": [
             "View",
             "Add",
-            "Edit",
             "Delete"
           ]
         }
@@ -225,6 +262,10 @@
         "user_group-Edit Group",
         "user_group-Delete Group",
         "user_group-Delete User",
+        "user_fields-View",
+        "user_fields-Add",
+        "user_fields-Edit",
+        "user_fields-Delete",
         "login_auth-View",
         "login_auth-Add",
         "login_auth-Edit",
@@ -236,7 +277,11 @@
         "security_settings-View",
         "security_settings-Add",
         "security_settings-Edit",
-        "security_settings-Delete"
+        "security_settings-Delete",
+        "credential-View",
+        "credential-Add",
+        "credential-Edit",
+        "credential-Delete"
       ]
     },
     {

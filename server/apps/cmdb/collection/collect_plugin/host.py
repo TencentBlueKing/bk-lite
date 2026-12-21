@@ -4,19 +4,28 @@
 # @Author: windyzhao
 import json
 import re
+
 from apps.cmdb.collection.collect_plugin.base import CollectBase
 from apps.cmdb.collection.collect_util import timestamp_gt_one_day_ago
+from apps.cmdb.collection.nic_inventory import is_ingestible_nic, normalize_nic_mac
 from apps.cmdb.collection.plugins import get_collection_plugin
 from apps.cmdb.collection.plugins.base import bind_collection_mapping
 from apps.cmdb.constants.constants import CollectPluginTypes
+from apps.cmdb.services.host_sync_identity import parse_cloud_id
 from apps.core.logger import cmdb_logger as logger
+
 
 class HostCollectMetrics(CollectBase):
     def __init__(self, inst_name, inst_id, task_id, *args, **kwargs):
         super().__init__(inst_name, inst_id, task_id, *args, **kwargs)
-        self.os_type_list = [{"id": "1", "name": "Linux"}, {"id": "2", "name": "Windows"},
-                             {"id": "3", "name": "AIX"},
-                             {"id": "4", "name": "Unix"}, {"id": "other", "name": "Other"}]
+        self.os_type_list = [
+            {"id": "1", "name": "Linux"},
+            {"id": "2", "name": "Windows"},
+            {"id": "3", "name": "AIX"},
+            {"id": "4", "name": "Unix"},
+            {"id": "4", "name": "HP-UX"},
+            {"id": "other", "name": "Other"},
+        ]
         self.server_cpuarch_list = [
             {"name": "x86_64", "id": "x64"},
             {"name": "arm64", "id": "arm64"},
@@ -26,11 +35,35 @@ class HostCollectMetrics(CollectBase):
             {"name": "i586", "id": "x86"},
             {"name": "i686", "id": "x86"},
             {"name": "armv7l", "id": "arm"},
-            {"name": "armv8l", "id": "arm64"}
+            {"name": "armv8l", "id": "arm64"},
         ]
-        self.cup_arch_list = [{"id": "x86", "name": "x86"}, {"id": "x64", "name": "x64"}, {"id": "arm", "name": "ARM"},
-                               {"id": "arm64", "name": "ARM64"}, {"id": "other", "name": "Other"}]
+        self.cup_arch_list = [
+            {"id": "x86", "name": "x86"},
+            {"id": "x64", "name": "x64"},
+            {"id": "arm", "name": "ARM"},
+            {"id": "arm64", "name": "ARM64"},
+            {"id": "other", "name": "Other"},
+        ]
         self.host_proc_map = {}
+        self.host_mount_map = {}
+        self.host_nic_map = {}
+
+    _HOST_TABLES = {
+        "host_proc_usage_info_gauge": {
+            "store": "host_proc_map",
+            "fields": ("pid", "name", "arg", "exe", "cwd", "ports"),
+        },
+        "host_mount_info_gauge": {
+            "store": "host_mount_map",
+            "fields": ("device", "mount", "fstype", "size_gb"),
+            "identity": "mount",
+        },
+        "host_nic_info_gauge": {
+            "store": "host_nic_map",
+            "fields": ("name", "mac", "ip"),
+            "identity": "name",
+        },
+    }
 
     @property
     def _metrics(self):
@@ -50,9 +83,9 @@ class HostCollectMetrics(CollectBase):
         result = [
             {
                 "model_id": self.model_id,
-                "inst_name": data.get('self_device'),
+                "inst_name": data.get("self_device"),
                 "asst_id": "contains",
-                "model_asst_id": f"{self.model_id}_contains_{model_id}"
+                "model_asst_id": f"{self.model_id}_contains_{model_id}",
             }
         ]
         return result
@@ -74,9 +107,12 @@ class HostCollectMetrics(CollectBase):
         return inst_name.split("[", 1)[0].strip()
 
     def set_ip_addr(self, data, *args, **kwargs):
-        host = str(data.get("host") or "").strip()
-        if host:
-            return host
+        if not isinstance(data, dict):
+            data = {}
+        for field in ("host", "ip_addr", "ip"):
+            value = str(data.get(field) or "").strip()
+            if value:
+                return value
 
         instance_id_ip = self._extract_ip_from_instance_id(data.get("instance_id"))
         if instance_id_ip:
@@ -86,23 +122,38 @@ class HostCollectMetrics(CollectBase):
         if inst_name_ip:
             return inst_name_ip
 
-        return host or "unknown"
+        return "unknown"
 
-    def _get_matched_instance_snapshot(self, raw_ip=""):
+    def _find_instance_snapshot_by_ip(self, raw_ip=""):
+        raw_ip = str(raw_ip or "").strip()
+        if not raw_ip or raw_ip == "unknown":
+            return {}
+
         task = self.get_collect_inst()
         instances = task.instances if isinstance(task.instances, list) else []
 
-        if raw_ip:
-            for instance_item in instances:
-                if not isinstance(instance_item, dict):
-                    continue
-                instance_ip = str(instance_item.get("ip_addr") or instance_item.get("host") or "").strip()
-                if not instance_ip:
-                    instance_ip = self._extract_ip_from_inst_name(instance_item.get("inst_name"))
-                if instance_ip == raw_ip:
-                    return instance_item
+        for instance_item in instances:
+            if not isinstance(instance_item, dict):
+                continue
+            instance_ip = str(instance_item.get("ip_addr") or instance_item.get("host") or "").strip()
+            if not instance_ip:
+                instance_ip = self._extract_ip_from_inst_name(instance_item.get("inst_name"))
+            if instance_ip == raw_ip:
+                return instance_item
+        return {}
 
+    def _get_matched_instance_snapshot(self, raw_ip=""):
+        matched = self._find_instance_snapshot_by_ip(raw_ip)
+        if matched:
+            return matched
+        task = self.get_collect_inst()
+        instances = task.instances if isinstance(task.instances, list) else []
         return self._get_default_instance_snapshot(instances)
+
+    def _matched_instance_inst_name(self, data, *args, **kwargs):
+        raw_ip = self.set_ip_addr(data, *args, **kwargs)
+        matched = self._find_instance_snapshot_by_ip(raw_ip)
+        return str(matched.get("inst_name") or "").strip()
 
     def set_cloud(self, data, *args, **kwargs):
         raw_ip = self.set_ip_addr(data, *args, **kwargs)
@@ -114,12 +165,12 @@ class HostCollectMetrics(CollectBase):
         for source in (matched_instance, params, default_instance):
             if not isinstance(source, dict):
                 continue
-            cloud = source.get("cloud")
-            if cloud not in (None, ""):
+            cloud = parse_cloud_id(source.get("cloud"))
+            if cloud is not None:
                 return cloud
-            cloud_id = source.get("cloud_id")
-            if cloud_id not in (None, ""):
-                return cloud_id
+            cloud = parse_cloud_id(source.get("cloud_id"))
+            if cloud is not None:
+                return cloud
 
         return ""
 
@@ -155,6 +206,11 @@ class HostCollectMetrics(CollectBase):
         return {}
 
     def set_display_inst_name(self, data, *args, **kwargs):
+        if not self.inst_name:
+            matched_name = self._matched_instance_inst_name(data, *args, **kwargs)
+            if matched_name:
+                return matched_name
+
         raw_ip = self.set_ip_addr(data, *args, **kwargs)
         if not raw_ip or raw_ip == "unknown":
             return self.inst_name or data.get("host", "unknown")
@@ -168,6 +224,9 @@ class HostCollectMetrics(CollectBase):
         """设置实例名称"""
         if self.inst_name:
             return self.inst_name
+        matched_name = self._matched_instance_inst_name(data, *args, **kwargs)
+        if matched_name:
+            return matched_name
         if data.get("host", ""):
             return data["host"]
         # IP范围采集模式: 从instance_id提取IP
@@ -181,19 +240,43 @@ class HostCollectMetrics(CollectBase):
 
     def set_component_inst_name(self, data, *args, **kwargs):
         """设置实例名称"""
-        if self.inst_name:
-            return self.inst_name
         result_data = data
         self_device = result_data.get("self_device", "")
-        if data['model_id'] == 'nic' and self_device:
+        if data["model_id"] == "nic" and self_device:
             return f"{result_data.get('nic_pci_addr', '')}-{self_device}"
-        elif data['model_id'] == 'disk' and self_device:
+        elif data["model_id"] == "disk" and self_device:
             return f"{result_data.get('disk_name', '')}-{self_device}"
-        elif data['model_id'] == 'memory' and self_device:
+        elif data["model_id"] == "memory" and self_device:
             return f"{result_data.get('mem_locator', '')}-{self_device}"
-        elif data['model_id'] == 'gpu' and self_device:
+        elif data["model_id"] == "gpu" and self_device:
             return f"{result_data.get('gpu_name', '')}-{self_device}"
-        return ""
+        elif data["model_id"] == "storage_controller" and self_device:
+            sc_id = str(result_data.get("sc_id") or "").strip()
+            return f"{sc_id}-{self_device}" if sc_id else ""
+        elif data["model_id"] == "psu" and self_device:
+            psu_name = str(result_data.get("psu_name") or "").strip()
+            return f"{psu_name}-{self_device}" if psu_name else ""
+        # 多资产任务的 self.inst_name 只代表任务中的首个实例；每条硬件指标
+        # 必须优先使用自身携带的 self_device。仅在旧指标缺少归属信息时兼容回退。
+        return self.inst_name or ""
+
+    def set_nic_inst_name(self, data, *args, **kwargs):
+        return normalize_nic_mac(data.get("nic_mac"))
+
+    def set_nic_mac(self, data, *args, **kwargs):
+        return normalize_nic_mac(data.get("nic_mac"))
+
+    def set_nic_asso_instances(self, data, *args, **kwargs):
+        # 与磁盘/内存/GPU 一致，关联目标以当前指标所属设备为准。
+        parent_name = data.get("self_device") or self.inst_name
+        return [
+            {
+                "model_id": self.model_id,
+                "inst_name": parent_name,
+                "asst_id": "contains",
+                "model_asst_id": f"{self.model_id}_contains_nic",
+            }
+        ]
 
     @staticmethod
     def transform_int(data):
@@ -241,6 +324,12 @@ class HostCollectMetrics(CollectBase):
                 return os["id"]
         return "other"
 
+    @staticmethod
+    def set_machine_type(data, *args, **kwargs):
+        from apps.cmdb.collection.host_machine_type import normalize_machine_type
+
+        return normalize_machine_type(data.get("machine_type") if isinstance(data, dict) else None)
+
     def set_serverarch_type(self, data, *args, **kwargs):
         cpu_arch = data.get("cpu_arch", "")
         if not cpu_arch:
@@ -251,26 +340,98 @@ class HostCollectMetrics(CollectBase):
         return "other"
 
     def get_host_proc(self, data, *args, **kwargs):
-        host_key = self.get_host_proc_key(data)
-        return json.dumps(self.host_proc_map.get(host_key, []))
+        return json.dumps(self._rows_for_host("host_proc_map", data))
 
-    @staticmethod
-    def get_host_proc_key(data):
-        return data.get("ip_addr") or data.get("host") or data.get("instance_id") or ""
+    _HOST_IDENTITY_FIELDS = ("ip_addr", "ip", "host", "instance_id")
+
+    @classmethod
+    def host_identity_keys(cls, data, shared_instance_id=""):
+        """进程、挂载、网卡和主机指标用来对上同一台机器的地址键。
+
+        同一采集任务的 instance_id 都是 cmdb_{task_id}。它标识任务，不标识主机。
+        """
+        if not isinstance(data, dict):
+            return []
+        shared = str(shared_instance_id or "").strip()
+        keys = []
+        for field in cls._HOST_IDENTITY_FIELDS:
+            text = str(data.get(field) or "").strip()
+            if field == "instance_id" and shared and text == shared:
+                continue
+            if text and text not in keys:
+                keys.append(text)
+        return keys
+
+    def _host_keys(self, data):
+        return self.host_identity_keys(data, shared_instance_id=getattr(self, "_instance_id", ""))
+
+    @classmethod
+    def get_host_proc_key(cls, data):
+        keys = cls.host_identity_keys(data)
+        return keys[0] if keys else ""
+
+    def _rows_for_host(self, store_name, data, identity=None):
+        seen = set()
+        rows = []
+        store = getattr(self, store_name)
+        for key in self._host_keys(data):
+            for row in store.get(key, []):
+                if identity:
+                    marker = ("id", row.get(identity))
+                else:
+                    marker = (row.get("pid"), row.get("name"), row.get("arg"), row.get("exe"), row.get("cwd"), row.get("ports"))
+                if marker in seen:
+                    continue
+                seen.add(marker)
+                rows.append(row)
+        return rows
+
+    def _table_json(self, store_name, data, identity=None):
+        return json.dumps(self._rows_for_host(store_name, data, identity))
+
+    def _append_table_row(self, spec, data):
+        host_keys = self._host_keys(data)
+        if not host_keys:
+            return
+        row = {}
+        for field in spec["fields"]:
+            value = data.get(field, "")
+            if value is None:
+                value = ""
+            else:
+                value = str(value)
+            if field == "mac" and value:
+                value = self.format_mac(value)
+            row[field] = value
+        identity = spec.get("identity")
+        if identity and not str(row.get(identity) or "").strip():
+            return
+        for host_key in host_keys:
+            bucket = getattr(self, spec["store"]).setdefault(host_key, [])
+            if identity:
+                for existing in bucket:
+                    if existing.get(identity) == row[identity]:
+                        existing.update(row)
+                        break
+                else:
+                    bucket.append(dict(row))
+            else:
+                bucket.append(dict(row))
 
     def add_host_proc(self, data):
-        host_key = self.get_host_proc_key(data)
-        if not host_key:
-            return
-        proc_item = {
-            "pid": data.get("pid", ""),
-            "name": data.get("name", ""),
-            "arg": data.get("arg", ""),
-            "exe": data.get("exe", ""),
-            "cwd": data.get("cwd", ""),
-            "ports": data.get("ports", ""),
-        }
-        self.host_proc_map.setdefault(host_key, []).append(proc_item)
+        self._append_table_row(self._HOST_TABLES["host_proc_usage_info_gauge"], data)
+
+    def get_host_mounts(self, data, *args, **kwargs):
+        return self._table_json("host_mount_map", data, identity="mount")
+
+    def add_host_mount(self, data):
+        self._append_table_row(self._HOST_TABLES["host_mount_info_gauge"], data)
+
+    def get_host_nics(self, data, *args, **kwargs):
+        return self._table_json("host_nic_map", data, identity="name")
+
+    def add_host_nic(self, data):
+        self._append_table_row(self._HOST_TABLES["host_nic_info_gauge"], data)
 
     def format_data(self, data):
         """格式化数据"""
@@ -288,7 +449,7 @@ class HostCollectMetrics(CollectBase):
             # 解析result字段中的JSON数据
             # VictoriaMetrics返回的JSON字符串包含转义字符（如\n），需要先反转义再解析
             result_data = {}
-            if index_data["metric"].get("collect_status", 'failed') == 'failed':
+            if index_data["metric"].get("collect_status", "failed") == "failed":
                 continue
             index_dict = dict(
                 index_key=metric_name,
@@ -296,8 +457,9 @@ class HostCollectMetrics(CollectBase):
                 **index_data["metric"],
                 **result_data,  # 将解析后的JSON数据合并到index_dict中
             )
-            if metric_name == "host_proc_usage_info_gauge":
-                self.add_host_proc(index_dict)
+            table_spec = self._HOST_TABLES.get(metric_name)
+            if table_spec:
+                self._append_table_row(table_spec, index_dict)
                 continue
             self.collection_metrics_dict[metric_name].append(index_dict)
 
@@ -310,17 +472,17 @@ class HostCollectMetrics(CollectBase):
             mapping = self.model_field_mapping.get(model_id, {})
             result = []
             for index_data in metrics:
+                if model_id == "nic" and not is_ingestible_nic(index_data.get("nic_iface"), index_data.get("nic_mac")):
+                    continue
                 data = {}
                 for field, key_or_func in mapping.items():
                     try:
                         if isinstance(key_or_func, tuple):
                             field_name = key_or_func[1]
                             if field_name in index_data:
-                                data[field] = key_or_func[0](
-                                    index_data[field_name])
+                                data[field] = key_or_func[0](index_data[field_name])
                             else:
-                                data[field] = 0 if field in [
-                                    "cpu_core", "memory", "disk"] else ""
+                                data[field] = 0 if field in ["cpu_core", "memory", "disk"] else ""
                         elif callable(key_or_func):
                             try:
                                 data[field] = key_or_func(index_data, model_id=model_id)
@@ -329,9 +491,12 @@ class HostCollectMetrics(CollectBase):
                         else:
                             data[field] = index_data.get(key_or_func, "")
                     except (KeyError, ValueError, TypeError):
-                        data[field] = 0 if field in [
-                            "cpu_core", "memory", "disk"] else ""
+                        data[field] = 0 if field in ["cpu_core", "memory", "disk"] else ""
                 if data:
                     result.append(data)
             self.result[model_id] = result
-        print(json.dumps(self.result, indent=4))
+        logger.debug(
+            "event=host_metrics_formatted model_count=%s item_count=%s",
+            len(self.result),
+            sum(len(items) for items in self.result.values()),
+        )

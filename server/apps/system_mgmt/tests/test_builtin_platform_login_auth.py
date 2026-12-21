@@ -1,13 +1,14 @@
-import pytest
 from unittest.mock import patch
 
+import pytest
+
 from apps.system_mgmt.models import (
+    Group,
     IntegrationInstance,
     IntegrationInstanceStatusChoices,
     LoginAuthBinding,
     LoginAuthBindingPlatformFieldChoices,
     LoginAuthBindingUnmatchedActionChoices,
-    LoginModule,
     User,
 )
 from apps.system_mgmt.providers.runtime import CapabilityExecutionResult
@@ -348,6 +349,7 @@ def test_get_login_auth_bindings_returns_builtin_binding_public_payload():
             "provider_key": "bk_lite_builtin",
             "integration_instance_id": instance.id,
             "integration_instance_name": instance.name,
+            "client_login": {"evidence_modes": []},
         }
     ]
 
@@ -630,6 +632,80 @@ def test_login_with_binding_falls_back_to_ops_pilot_guest_for_wechat(mock_execut
 
 
 @pytest.mark.django_db
+@patch("apps.system_mgmt.nats.login.get_user_login_token")
+@patch("apps.system_mgmt.services.login_auth_binding_service.RuntimeApplicationService.execute")
+def test_login_with_binding_creates_new_user_with_default_role_list_for_wechat(mock_execute, mock_get_token):
+    """微信首次登录创建用户时,必须写入默认 role_list。
+
+    缺少 `normal@ops-console` 会让 verify_token 的菜单汇总为空,
+    导致 opsconsole 在 get_client 返回中消失,用户看不到入口。
+    该断言保护旧 wechat_user_register 路径里写入的默认 role 集合
+    在新 _resolve_platform_user 路径里被等价保留。
+    """
+    from apps.system_mgmt.models import Role
+    from apps.system_mgmt.services.login_auth_binding_service import login_with_binding
+
+    # 预置默认 role(模拟 init_realm_resource 已经跑过)
+    Role.objects.create(name="normal", app="ops-console", menu_list=[])
+    Role.objects.create(name="normal", app="opspilot", menu_list=[])
+    for app_name in ("opspilot", "cmdb", "monitor", "log", "alarm", "node", "mlops", "job"):
+        Role.objects.create(name="guest", app=app_name, menu_list=[])
+
+    instance = IntegrationInstance.objects.create(
+        name="wechat-instance",
+        provider_key="wechat",
+        config={},
+        status=IntegrationInstanceStatusChoices.READY,
+        capability_status={"login_auth": IntegrationInstanceStatusChoices.READY},
+        enabled=True,
+    )
+    binding = LoginAuthBinding.objects.create(
+        name="wechat-binding",
+        integration_instance=instance,
+        enabled=True,
+        external_field="openid",
+        platform_field=LoginAuthBindingPlatformFieldChoices.USERNAME,
+        unmatched_user_action=LoginAuthBindingUnmatchedActionChoices.CREATE,
+        default_group_name="OpsPilotGuest",
+    )
+    mock_execute.return_value = CapabilityExecutionResult.success_result(
+        "wechat login authenticated",
+        payload={
+            "external_user": {
+                "openid": "oxxx-rolemiss",
+                "unionid": "",
+                "nickname": "新用户",
+                "headimgurl": "",
+            }
+        },
+    )
+    mock_get_token.return_value = {
+        "result": True,
+        "data": {"token": "T", "id": 1, "username": "oxxx-rolemiss", "display_name": "新用户"},
+    }
+
+    result = login_with_binding(binding.id, "auth-code")
+
+    assert result["result"] is True
+    new_user = User.objects.get(username="oxxx-rolemiss")
+    expected_app_role_pairs = {
+        ("normal", "ops-console"),
+        ("normal", "opspilot"),
+        ("guest", "opspilot"),
+        ("guest", "cmdb"),
+        ("guest", "monitor"),
+        ("guest", "log"),
+        ("guest", "alarm"),
+        ("guest", "node"),
+        ("guest", "mlops"),
+        ("guest", "job"),
+    }
+    assigned_pairs = set(Role.objects.filter(id__in=new_user.role_list).values_list("name", "app"))
+    missing = expected_app_role_pairs - assigned_pairs
+    assert not missing, f"微信首次登录新用户缺少 role_list 中期望的 (name, app) 对: {missing}; " f"实际写入: {assigned_pairs}"
+
+
+@pytest.mark.django_db
 def test_serializer_allows_wechat_create_with_empty_default_group():
     """WeChat + create + 空 default_group_name 允许通过(后端 fallback 到 OpsPilotGuest)。"""
     from apps.system_mgmt.serializers.login_auth_binding_serializer import LoginAuthBindingSerializer
@@ -642,21 +718,23 @@ def test_serializer_allows_wechat_create_with_empty_default_group():
         capability_status={"login_auth": IntegrationInstanceStatusChoices.READY},
         enabled=True,
     )
-    serializer = LoginAuthBindingSerializer(data={
-        "name": "微信登录",
-        "integration_instance": instance.id,
-        "external_field": "openid",
-        "platform_field": LoginAuthBindingPlatformFieldChoices.USERNAME,
-        "unmatched_user_action": LoginAuthBindingUnmatchedActionChoices.CREATE,
-        "default_group_name": "",
-        "enabled": True,
-    })
+    serializer = LoginAuthBindingSerializer(
+        data={
+            "name": "微信登录",
+            "integration_instance": instance.id,
+            "external_field": "openid",
+            "platform_field": LoginAuthBindingPlatformFieldChoices.USERNAME,
+            "unmatched_user_action": LoginAuthBindingUnmatchedActionChoices.CREATE,
+            "default_group_name": "",
+            "enabled": True,
+        }
+    )
     assert serializer.is_valid(), serializer.errors
 
 
 @pytest.mark.django_db
-def test_serializer_rejects_non_wechat_create_with_empty_default_group():
-    """非 WeChat + create + 空 default_group_name 仍要求必填。"""
+def test_serializer_allows_feishu_create_with_empty_default_group():
+    """飞书创建且默认组织为空时允许保存，运行时进入 OpsPilotGuest。"""
     from apps.system_mgmt.serializers.login_auth_binding_serializer import LoginAuthBindingSerializer
 
     instance = IntegrationInstance.objects.create(
@@ -667,44 +745,67 @@ def test_serializer_rejects_non_wechat_create_with_empty_default_group():
         capability_status={"login_auth": IntegrationInstanceStatusChoices.READY},
         enabled=True,
     )
-    serializer = LoginAuthBindingSerializer(data={
-        "name": "飞书登录",
-        "integration_instance": instance.id,
-        "external_field": "user_id",
-        "platform_field": LoginAuthBindingPlatformFieldChoices.USERNAME,
-        "unmatched_user_action": LoginAuthBindingUnmatchedActionChoices.CREATE,
-        "default_group_name": "",
-        "enabled": True,
-    })
-    assert not serializer.is_valid()
-    assert "default_group_name" in serializer.errors
+    serializer = LoginAuthBindingSerializer(
+        data={
+            "name": "飞书登录",
+            "integration_instance": instance.id,
+            "external_field": "user_id",
+            "platform_field": LoginAuthBindingPlatformFieldChoices.USERNAME,
+            "unmatched_user_action": LoginAuthBindingUnmatchedActionChoices.CREATE,
+            "default_group_name": "",
+            "enabled": True,
+        }
+    )
+    assert serializer.is_valid(), serializer.errors
 
 
 @pytest.mark.django_db
-def test_serializer_rejects_non_wechat_update_clearing_default_group():
-    """非 WeChat create binding 在 update 场景显式提交 default_group_name="" 必须被拒绝。
-
-    旧实现的 `attrs.get(...) or getattr(...)` 会把显式空字符串误回退为旧值,
-    让空值通过校验但仍以 "" 持久化,违反 spec。修复后用 `in` 区分未提交和显式空。
-    """
+def test_serializer_allows_other_provider_create_with_empty_default_group():
     from apps.system_mgmt.serializers.login_auth_binding_serializer import LoginAuthBindingSerializer
 
     instance = IntegrationInstance.objects.create(
-        name="feishu-instance",
-        provider_key="feishu",
+        name="ad-instance",
+        provider_key="ad",
         config={},
         status=IntegrationInstanceStatusChoices.READY,
         capability_status={"login_auth": IntegrationInstanceStatusChoices.READY},
         enabled=True,
     )
+    serializer = LoginAuthBindingSerializer(
+        data={
+            "name": "AD登录",
+            "integration_instance": instance.id,
+            "external_field": "mail",
+            "platform_field": LoginAuthBindingPlatformFieldChoices.EMAIL,
+            "unmatched_user_action": LoginAuthBindingUnmatchedActionChoices.CREATE,
+            "default_group_id": None,
+            "enabled": True,
+        }
+    )
+    assert serializer.is_valid(), serializer.errors
+
+
+@pytest.mark.django_db
+def test_serializer_allows_ad_update_clearing_default_group():
+    from apps.system_mgmt.serializers.login_auth_binding_serializer import LoginAuthBindingSerializer
+
+    instance = IntegrationInstance.objects.create(
+        name="ad-instance",
+        provider_key="ad",
+        config={},
+        status=IntegrationInstanceStatusChoices.READY,
+        capability_status={"login_auth": IntegrationInstanceStatusChoices.READY},
+        enabled=True,
+    )
+    group = Group.objects.create(name="Ops", parent_id=0)
     binding = LoginAuthBinding.objects.create(
-        name="feishu-binding",
+        name="ad-binding",
         integration_instance=instance,
         enabled=True,
-        external_field="user_id",
-        platform_field=LoginAuthBindingPlatformFieldChoices.USERNAME,
+        external_field="mail",
+        platform_field=LoginAuthBindingPlatformFieldChoices.EMAIL,
         unmatched_user_action=LoginAuthBindingUnmatchedActionChoices.CREATE,
-        default_group_name="OpsGuests",
+        default_group_id=group.id,
     )
     serializer = LoginAuthBindingSerializer(
         binding,
@@ -714,10 +815,85 @@ def test_serializer_rejects_non_wechat_update_clearing_default_group():
             "external_field": binding.external_field,
             "platform_field": binding.platform_field,
             "unmatched_user_action": LoginAuthBindingUnmatchedActionChoices.CREATE,
-            "default_group_name": "",  # 显式清空,非 WeChat 应被拒绝
+            "default_group_id": None,
             "enabled": binding.enabled,
         },
         partial=True,
     )
-    assert not serializer.is_valid(), serializer.errors
-    assert "default_group_name" in serializer.errors
+    assert serializer.is_valid(), serializer.errors
+
+
+@pytest.mark.django_db
+def test_serializer_accepts_ad_create_with_default_group_id():
+    from apps.system_mgmt.serializers.login_auth_binding_serializer import LoginAuthBindingSerializer
+
+    instance = IntegrationInstance.objects.create(
+        name="ad-instance",
+        provider_key="ad",
+        config={},
+        status=IntegrationInstanceStatusChoices.READY,
+        capability_status={"login_auth": IntegrationInstanceStatusChoices.READY},
+        enabled=True,
+    )
+    group = Group.objects.create(name="Finance", parent_id=0)
+    serializer = LoginAuthBindingSerializer(
+        data={
+            "name": "AD登录",
+            "integration_instance": instance.id,
+            "external_field": "mail",
+            "platform_field": LoginAuthBindingPlatformFieldChoices.EMAIL,
+            "unmatched_user_action": LoginAuthBindingUnmatchedActionChoices.CREATE,
+            "default_group_id": group.id,
+            "enabled": True,
+        }
+    )
+    assert serializer.is_valid(), serializer.errors
+
+
+@pytest.mark.django_db
+def test_serializer_rejects_deleted_default_group_id():
+    from apps.system_mgmt.serializers.login_auth_binding_serializer import LoginAuthBindingSerializer
+
+    instance = IntegrationInstance.objects.create(
+        name="ad-instance",
+        provider_key="ad",
+        config={},
+        status=IntegrationInstanceStatusChoices.READY,
+        capability_status={"login_auth": IntegrationInstanceStatusChoices.READY},
+        enabled=True,
+    )
+    group = Group.objects.create(name="Archived", parent_id=0, is_delete=True)
+    serializer = LoginAuthBindingSerializer(
+        data={
+            "name": "AD登录",
+            "integration_instance": instance.id,
+            "external_field": "mail",
+            "platform_field": LoginAuthBindingPlatformFieldChoices.EMAIL,
+            "unmatched_user_action": LoginAuthBindingUnmatchedActionChoices.CREATE,
+            "default_group_id": group.id,
+            "enabled": True,
+        }
+    )
+    assert not serializer.is_valid()
+    assert "default_group_id" in serializer.errors
+
+
+@pytest.mark.django_db
+def test_serializer_rejects_builtin_unmatched_create():
+    from apps.system_mgmt.serializers.login_auth_binding_serializer import LoginAuthBindingSerializer
+
+    instance, _binding = create_builtin_platform_login_auth()
+    group = Group.objects.create(name="Ops", parent_id=0)
+    serializer = LoginAuthBindingSerializer(
+        data={
+            "name": "内置创建",
+            "integration_instance": instance.id,
+            "external_field": "username",
+            "platform_field": LoginAuthBindingPlatformFieldChoices.USERNAME,
+            "unmatched_user_action": LoginAuthBindingUnmatchedActionChoices.CREATE,
+            "default_group_id": group.id,
+            "enabled": True,
+        }
+    )
+    assert not serializer.is_valid()
+    assert "unmatched_user_action" in serializer.errors

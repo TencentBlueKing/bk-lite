@@ -1,21 +1,82 @@
 'use client';
 
 import React, {useCallback, useEffect, useState} from 'react';
-import {useRouter} from 'next/navigation';
-import {Button, Dropdown, Form, Input, Menu, message, Modal, Spin} from 'antd';
-import {MoreOutlined, PlusOutlined} from '@ant-design/icons';
+import { useScreenAwareRouter } from '@/console-layout';
+import {Button, Form, Input, Menu, message, Modal} from 'antd';
+import {PlusOutlined} from '@ant-design/icons';
 import PermissionWrapper from '@/components/permission';
 import OperateModal from '@/components/operate-modal';
 import DynamicForm from '@/components/dynamic-form';
-import styles from '@/app/opspilot/styles/common.module.scss';
 import {useTranslation} from '@/utils/i18n';
 import {MemorySpace, useMemoryApi} from '@/app/opspilot/api/memory';
 import {useUserInfoContext} from '@/context/userInfo';
+import UnifiedOpsCard from '@/app/opspilot/components/unified-ops-card';
+import ListPageHeader from '@/components/list-page-header';
+import CardGridSkeleton from '@/components/card-grid-skeleton';
+import { formatRelativeTime, pickEntityTimestamp } from '@/utils/relativeTime';
+import { pickStableIcon } from '@/app/opspilot/utils/pickStableIcon';
 
 const { Search } = Input;
 
+const MEMORY_ICON_POOL = ['jiyi1', 'icon_chaojijiyi'];
+
+interface MemoryCardProps {
+  space: MemorySpace;
+  onOpen: (space: MemorySpace) => void;
+  onEdit: (space: MemorySpace) => void;
+  onDelete: (space: MemorySpace) => void;
+}
+
+const MemoryCard: React.FC<MemoryCardProps> = ({space, onOpen, onEdit, onDelete}) => {
+  const {t} = useTranslation();
+  const isTeamMemory = space.scope === 'team';
+  const name = space.name || '-';
+
+  const menu = (
+    <Menu>
+      <Menu.Item key={`edit-${space.id}`}>
+        <PermissionWrapper requiredPermissions={['Edit']}>
+          <span className="block" onClick={() => onEdit(space)}>
+            {t('common.edit')}
+          </span>
+        </PermissionWrapper>
+      </Menu.Item>
+      <Menu.Item key={`delete-${space.id}`} danger>
+        <PermissionWrapper requiredPermissions={['Delete']}>
+          <span
+            className="block"
+            onClick={() => {
+              Modal.confirm({
+                title: t('memory.deleteConfirm'),
+                content: t('memory.deleteConfirmContent', undefined, { name }),
+                onOk: () => onDelete(space),
+              });
+            }}
+          >
+            {t('common.delete')}
+          </span>
+        </PermissionWrapper>
+      </Menu.Item>
+    </Menu>
+  );
+
+  return (
+    <UnifiedOpsCard
+      name={name}
+      description={space.introduction || '-'}
+      icon={pickStableIcon(space.id, MEMORY_ICON_POOL, name)}
+      updatedAt={formatRelativeTime(pickEntityTimestamp(space), t) || undefined}
+      meta={[`${t('memory.memoryCount')}: ${space.memory_count ?? 0}`]}
+      footer="entity"
+      owner={space.created_by || '--'}
+      team={isTeamMemory ? t('memory.team') : t('memory.personal')}
+      menuOverlay={menu}
+      onClick={() => onOpen(space)}
+    />
+  );
+};
 const MemoryPage = () => {
-  const router = useRouter();
+  const router = useScreenAwareRouter();
   const { t } = useTranslation();
   const { fetchMemorySpaces, createMemorySpace, updateMemorySpace, deleteMemorySpace } = useMemoryApi();
   const { selectedGroup } = useUserInfoContext();
@@ -40,7 +101,6 @@ const MemoryPage = () => {
     } finally {
       setLoading(false);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
@@ -76,19 +136,14 @@ const MemoryPage = () => {
     setIsModalVisible(true);
   };
 
-  const handleDelete = (space: MemorySpace) => {
-    Modal.confirm({
-      title: t('memory.deleteConfirm'),
-      onOk: async () => {
-        try {
-          await deleteMemorySpace(space.id);
-          message.success(t('common.delSuccess'));
-          loadSpaces();
-        } catch {
-          message.error(t('common.delFailed'));
-        }
-      },
-    });
+  const handleDelete = async (space: MemorySpace) => {
+    try {
+      await deleteMemorySpace(space.id);
+      message.success(t('common.delSuccess'));
+      loadSpaces();
+    } catch {
+      message.error(t('common.delFailed'));
+    }
   };
 
   const handleSubmit = async () => {
@@ -111,20 +166,9 @@ const MemoryPage = () => {
     }
   };
 
-  const menu = (space: MemorySpace) => (
-    <Menu className={styles.menuContainer}>
-      <Menu.Item key="edit">
-        <PermissionWrapper requiredPermissions={['Edit']}>
-          <span className="block" onClick={() => handleEdit(space)}>{t('common.edit')}</span>
-        </PermissionWrapper>
-      </Menu.Item>
-      <Menu.Item key="delete">
-        <PermissionWrapper requiredPermissions={['Delete']}>
-          <span className="block" onClick={() => handleDelete(space)}>{t('common.delete')}</span>
-        </PermissionWrapper>
-      </Menu.Item>
-    </Menu>
-  );
+  const handleOpen = (space: MemorySpace) => {
+    router.push(`/opspilot/memory/detail/config?id=${space.id}`);
+  };
 
   const formFields = [
     {
@@ -163,85 +207,43 @@ const MemoryPage = () => {
 
   return (
     <div className="w-full">
-      <div className="flex justify-between items-center mb-4">
-        <div className="flex flex-col">
-          <h2 className="text-lg font-bold text-(--color-text-1)">{t('memory.memoryList')}</h2>
-          <p className="text-sm text-(--color-text-3)">
-            卡片代表一个可被工作流绑定和持续回写的记忆容器。
-          </p>
-        </div>
-        <div className="flex items-center gap-3">
-          <Search
-            placeholder="搜索记忆名称"
-            allowClear
-            onSearch={(value) => setSearchTerm(value)}
-            onChange={(e) => !e.target.value && setSearchTerm('')}
-            style={{ width: 200 }}
-          />
-          <PermissionWrapper requiredPermissions={['Add']}>
-            <Button type="primary" icon={<PlusOutlined />} onClick={handleAdd}>
-              {t('memory.createMemory')}
-            </Button>
-          </PermissionWrapper>
-        </div>
-      </div>
+      <ListPageHeader
+        title={t('memory.pageTitle')}
+        description={t('memory.pageDescription')}
+        actions={
+          <>
+            <Search
+              allowClear
+              enterButton
+              placeholder={`${t('common.search')}...`}
+              onSearch={(value) => setSearchTerm(value)}
+              onChange={(e) => !e.target.value && setSearchTerm('')}
+              className="w-60"
+            />
+            <PermissionWrapper requiredPermissions={['Add']}>
+              <Button type="primary" icon={<PlusOutlined />} onClick={handleAdd}>
+                {t('common.new')}
+              </Button>
+            </PermissionWrapper>
+          </>
+        }
+      />
 
-      <Spin spinning={loading}>
-        <div className="grid grid-cols-4 gap-2.5">
+      {loading ? (
+        <CardGridSkeleton />
+      ) : (
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-5">
           {filteredSpaces.map((space) => (
-            <div
+            <MemoryCard
               key={space.id}
-              className="relative flex flex-col cursor-pointer border border-(--color-border-1) rounded-xl bg-(--color-bg) h-[216px] transition-all duration-200 hover:-translate-y-px hover:shadow-[0_10px_20px_rgba(20,38,70,0.12)] hover:border-(--color-border-2) overflow-hidden"
-              onClick={() => router.push(`/opspilot/memory/detail/config?id=${space.id}`)}
-            >
-              <div
-                className={`relative flex-shrink-0 h-[56px] border-b border-(--color-border-1) ${
-                  space.scope === 'team'
-                    ? 'bg-gradient-to-br from-[#1e4fff] to-[#33a0ff]'
-                    : 'bg-gradient-to-br from-[#d6e1f4] via-[#bed1f1] to-[#95b3ed]'
-                }`}
-              >
-                <span 
-                  className={`absolute left-3 top-3 h-5 px-2 rounded flex items-center text-xs font-medium backdrop-blur-md shadow-none ${
-                    space.scope === 'team'
-                      ? 'text-white bg-white/20'
-                      : 'text-[#5977a5] bg-white/60'
-                  }`}
-                >
-                  {space.scope === 'team' ? t('memory.team') : t('memory.personal')}
-                </span>
-                
-                <div className="absolute right-2 top-2" onClick={(e) => e.stopPropagation()}>
-                  <Dropdown overlay={menu(space)} trigger={['click']} placement="bottomRight">
-                    <div className="w-6 h-6 flex items-center justify-center rounded text-white/80 hover:text-white hover:bg-black/10 transition-colors">
-                      <MoreOutlined className="text-lg" />
-                    </div>
-                  </Dropdown>
-                </div>
-              </div>
-              
-              <div className="flex-1 p-[18px] flex flex-col min-h-0">
-                <div className="flex-1 min-h-0">
-                  <h3 className="text-[15px] font-bold text-(--color-text-1) mb-1.5 truncate">
-                    {space.name}
-                  </h3>
-                  <p className="text-[12px] leading-[1.7] text-(--color-text-3) line-clamp-3">
-                    {space.introduction || '-'}
-                  </p>
-                </div>
-                <div className="mt-3 pt-3 border-t border-(--color-border-1) flex justify-between items-center flex-shrink-0">
-                  <span className="text-[12px] text-(--color-text-4)">
-                    {t('memory.memoryCount')}: {space.memory_count || 0}
-                  </span>
-                  <span className="text-[12px] text-(--color-text-4)">
-                    {space.created_by || '-'}
-                  </span>
-                </div>
-              </div>
-            </div>
+              space={space}
+              onOpen={handleOpen}
+              onEdit={handleEdit}
+              onDelete={handleDelete}
+            />
           ))}
         </div>
-      </Spin>
+      )}
 
       <OperateModal
         title={editingSpace ? t('memory.editSpace') : t('memory.createSpace')}

@@ -4,13 +4,12 @@
 import re
 import uuid
 
-from django.conf import settings
 from django.core.cache import cache
 from rest_framework.exceptions import ValidationError
 
 from apps.cmdb.models.collect_model import CollectModels
-from apps.rpc.stargazer import Stargazer
 from apps.core.utils.team_utils import get_current_team
+from apps.rpc.stargazer import Stargazer
 
 MASKED_PASSWORD = "••••••"
 
@@ -56,11 +55,22 @@ class CollectToolService:
     @staticmethod
     def get_accessible_task(request, task_id: int, operator: str = "View") -> CollectModels:
         from apps.cmdb.permissions.inst_task_permission import InstanceTaskPermission
+        from apps.cmdb.views.collect import CollectModelViewSet
 
         try:
-            instance = CollectModels.objects.get(id=task_id)
+            # 系统采集任务只能由各自的专用编排器维护，不能借采集工具读取快照、
+            # 恢复脱敏凭据或发起脱离配置版本 fencing 的调试执行。
+            instance = CollectModels.objects.filter(is_system=False).get(id=task_id)
         except CollectModels.DoesNotExist:
             raise ValidationError(f"task_id={task_id} 对应任务不存在")
+
+        # 空的任务规则只能放行采集列表已经按当前组织收口的任务，不能跨组织恢复凭据。
+        scoped = CollectModelViewSet().get_queryset_by_permission(
+            request,
+            CollectModels.objects.filter(is_system=False, id=instance.id),
+        )
+        if not scoped.filter(id=instance.id).exists():
+            raise ValidationError("抱歉！您没有访问该采集任务的权限")
 
         permission_checker = InstanceTaskPermission()
         action = "exec_task" if operator == "Operator" else "retrieve"
@@ -188,14 +198,35 @@ class CollectToolService:
             raise ValidationError(f"解析接入点失败: {e}")
 
     @staticmethod
-    def inject_credentials(payload: dict, instance: CollectModels) -> dict:
+    def inject_credentials(payload: dict, instance: CollectModels, actor_context=None) -> dict:
         """
         若 payload 中密码字段为 MASKED_PASSWORD 且 task_id 有效：
         从 CollectModels(id=task_id).decrypt_credentials 取对应字段明文并替换。
         """
-        decrypted = instance.decrypt_credentials or {}
         credential = payload.get("credential", {})
         protocol = payload.get("protocol")
+
+        if credential.get("credential_source") == "vault":
+            from types import SimpleNamespace
+
+            from apps.cmdb.services.collect_vault_resolver import resolve_task_credential_pool
+
+            if not actor_context:
+                raise ValidationError("已有凭据需要当前操作者上下文")
+            candidate = dict(credential)
+            candidate["vault_actor_context"] = actor_context
+            debug_task = SimpleNamespace(
+                model_id="network" if protocol == "snmp" else "physcial_server",
+                driver_type="protocol",
+                params={"collection_protocol": protocol},
+                decrypt_credentials=[candidate],
+            )
+            payload["credential"] = resolve_task_credential_pool(debug_task)[0]
+            return payload
+
+        decrypted = instance.decrypt_credentials or {}
+        if isinstance(decrypted, list):
+            decrypted = decrypted[0] if decrypted else {}
 
         if protocol == "snmp":
             password_fields = SNMP_PASSWORD_FIELDS
@@ -304,6 +335,19 @@ class CollectToolService:
     @staticmethod
     def run_debug_task(debug_id: str, payload: dict, service_name: str, timeout: int) -> dict:
         CollectToolService.save_debug_state(debug_id, "running")
+        actor_context = payload.pop("vault_actor_context", None)
+        if payload.get("credential", {}).get("credential_source") == "vault":
+            try:
+                payload = CollectToolService.inject_credentials(payload, None, actor_context=actor_context)
+            except Exception:
+                result = CollectToolService.build_error_result(
+                    debug_id=debug_id,
+                    payload=payload,
+                    stage="param",
+                    summary="无法使用已有凭据，请确认凭据仍可访问且认证字段完整",
+                )
+                CollectToolService.save_debug_state(debug_id, "error", result)
+                return result
         result = CollectToolService.execute_debug(
             payload=payload,
             service_name=service_name,
@@ -357,7 +401,12 @@ class CollectToolService:
 
     @staticmethod
     def _get_decrypted_credential(instance: CollectModels) -> dict:
-        decrypted_cred = instance.decrypt_credentials or {}
+        decrypted_cred = instance.decrypt_credentials
+        if isinstance(decrypted_cred, list):
+            first = decrypted_cred[0] if decrypted_cred else {}
+            decrypted_cred = first if isinstance(first, dict) else {}
+        elif not decrypted_cred:
+            decrypted_cred = {}
         if not decrypted_cred and isinstance(instance.credential, dict):
             return dict(instance.credential)
         return decrypted_cred

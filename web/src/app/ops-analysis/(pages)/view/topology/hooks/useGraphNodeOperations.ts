@@ -1,18 +1,19 @@
-import { useCallback } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import type { Node, Graph as X6Graph } from '@antv/x6';
 import { v4 as uuidv4 } from 'uuid';
-import { buildDefaultFilterBindings } from '@/app/ops-analysis/utils/widgetDataTransform';
-import { useDataSourceApi } from '@/app/ops-analysis/api/dataSource';
+import { requiredParamsMessage } from '@/app/ops-analysis/utils/requiredParams';
+import { resolveWidgetRequest, resolveEffectiveFilterBindings } from '@/app/ops-analysis/utils/widgetDataTransform';
+import { useDataSourceApi, withRuntimeSourceDataErrorSuppression } from '@/app/ops-analysis/api/dataSource';
 import type { DatasourceItem } from '@/app/ops-analysis/types/dataSource';
 import type {
   FilterValue,
   UnifiedFilterDefinition,
+  WidgetConfig,
 } from '@/app/ops-analysis/types/dashBoard';
 import type {
   NodeStyleConfig,
   NodeConfigFormValues,
   TopologyNodeData,
-  ViewConfigFormValues,
 } from '@/app/ops-analysis/types/topology';
 import {
   extractComparableValue,
@@ -20,16 +21,36 @@ import {
   getChangePercent,
   toComparableNumber,
 } from '@/app/ops-analysis/utils/compareQuery';
+import {
+  readScalarCalc,
+  reduceScalarRecords,
+  scalarCalcFromForm,
+  singleValueSourceReady,
+} from '@/app/ops-analysis/utils/scalarReduction';
 import { useTranslation } from '@/utils/i18n';
-import { buildValueConfig } from '../utils/namespaceUtils';
+import { applyChartDisplay } from '@/app/ops-analysis/utils/chartDisplay';
+import { applyTopNValueConfig, buildValueConfig } from '../utils/namespaceUtils';
 import { createNodeByType, updateNodeAttributes } from '../utils/registerNode';
-import { getColorByThreshold } from '../utils/thresholdUtils';
+import { getColorByThreshold, isFiniteNumber } from '../utils/thresholdUtils';
 import { formatUnit } from '@/app/ops-analysis/utils/unitFormat';
 import { applyValueMapping } from '@/app/ops-analysis/utils/valueMapping';
 import {
   adjustSingleValueNodeSize,
   formatDisplayValue,
 } from '../utils/topologyUtils';
+import { getRequestErrorMessage } from '@/app/ops-analysis/utils/requestError';
+import { isTransportCanceled } from '@/utils/requestCancellation';
+import {
+  beginMappedOwnerRequest,
+  finishMappedOwnerRequest,
+  isStartedOwnerRequest,
+} from '@/app/ops-analysis/utils/canvasRefreshTimer';
+import {
+  clearSingleValueFetchError,
+  resetSingleValueFetchErrorVisual,
+  showSingleValueFetchError,
+  SINGLE_VALUE_ERROR_PLACEHOLDER,
+} from '../utils/singleValueNodeError';
 import { useGraphData } from './useGraphData';
 import type { useTopologyState } from './useTopologyState';
 
@@ -40,12 +61,17 @@ function formatNumericValue(
   conversionFactor?: number,
   decimalPlaces?: number,
 ): string {
-  const numericValue =
-    typeof rawValue === 'string' ? parseFloat(rawValue) : rawValue;
+  const numericValue = toComparableNumber(
+    typeof rawValue === 'number' || typeof rawValue === 'string' ? rawValue : null,
+  );
+
+  if (numericValue === null) {
+    return '--';
+  }
 
   if (typeof numericValue === 'number' && !isNaN(numericValue)) {
-    const factor = conversionFactor !== undefined ? conversionFactor : 1;
-    const places = decimalPlaces !== undefined ? decimalPlaces : 2;
+    const factor = isFiniteNumber(conversionFactor) ? conversionFactor : 1;
+    const places = isFiniteNumber(decimalPlaces) ? decimalPlaces : 2;
     return parseFloat((numericValue * factor).toFixed(places)).toString();
   }
 
@@ -55,12 +81,17 @@ function formatNumericValue(
 function buildCompareSuffix(
   compareLabel: string,
   changePercent: number | null,
+  compareMode: 'percent' | 'value' = 'percent',
+  displayValue?: string,
 ): string {
   if (changePercent === null) {
     return ` (${compareLabel} --)`;
   }
   const arrow = changePercent > 0 ? '↑' : changePercent < 0 ? '↓' : '';
-  return ` (${compareLabel} ${arrow}${Math.abs(changePercent).toFixed(1)}%)`;
+  const amount = compareMode === 'value' && displayValue !== undefined
+    ? displayValue
+    : `${Math.abs(changePercent).toFixed(compareMode === 'value' ? 2 : 1)}${compareMode === 'value' ? '' : '%'}`;
+  return ` (${compareLabel} ${arrow}${amount})`;
 }
 
 function mergeStyleConfig(
@@ -94,6 +125,33 @@ export const useGraphNodeOperations = ({
 }: UseGraphNodeOperationsParams) => {
   const { t } = useTranslation();
   const { getSourceDataByApiId } = useDataSourceApi();
+  const getRuntimeSourceDataByApiId = useMemo(
+    () => withRuntimeSourceDataErrorSuppression(getSourceDataByApiId),
+    [getSourceDataByApiId],
+  );
+  const singleValueFetchGenerationRef = useRef<Map<string, number>>(new Map());
+  const singleValueInflightCountRef = useRef<Map<string, number>>(new Map());
+  const singleValueAbortRef = useRef<Map<string, AbortController>>(new Map());
+  const singleValueAbortLifecycleRef = useRef(0);
+
+  const abortInflightSingleValueRequests = useCallback(() => {
+    singleValueAbortRef.current.forEach((controller) => controller.abort());
+    singleValueAbortRef.current.clear();
+    singleValueFetchGenerationRef.current.forEach((generation, nodeId) => {
+      singleValueFetchGenerationRef.current.set(nodeId, generation + 1);
+    });
+  }, []);
+
+  useEffect(() => {
+    const lifecycle = ++singleValueAbortLifecycleRef.current;
+    return () => {
+      const controllers = Array.from(singleValueAbortRef.current.values());
+      queueMicrotask(() => {
+        if (singleValueAbortLifecycleRef.current !== lifecycle) return;
+        controllers.forEach((controller) => controller.abort());
+      });
+    };
+  }, []);
 
   const startLoadingAnimation = useCallback((node: Node) => {
     const loadingStates = ['○ ○ ○', '● ○ ○', '○ ● ○', '○ ○ ●', '○ ○ ○'];
@@ -124,6 +182,8 @@ export const useGraphNodeOperations = ({
       unifiedFilterValues?: Record<string, FilterValue>,
       filterDefinitions?: UnifiedFilterDefinition[],
       namespaceId?: number,
+      options?: { silent?: boolean },
+      dataSource?: DatasourceItem,
     ) => {
       if (!nodeConfig || !graphInstance || !nodeConfig.id) return;
 
@@ -131,36 +191,56 @@ export const useGraphNodeOperations = ({
       const { valueConfig } = nodeConfig || {};
       if (!node) return;
 
-      if (
-        nodeConfig.type !== 'single-value' ||
-        !valueConfig?.dataSource ||
-        !valueConfig?.selectedFields?.length
-      ) {
+      if (nodeConfig.type !== 'single-value' || !singleValueSourceReady(valueConfig)) {
         return;
       }
 
-      node.setData(
-        { ...node.getData(), isLoading: true, hasError: false },
-        { overwrite: true },
+      const nodeId = nodeConfig.id;
+      const silent = options?.silent === true;
+      const gate = beginMappedOwnerRequest(
+        singleValueFetchGenerationRef.current,
+        singleValueInflightCountRef.current,
+        nodeId,
+        silent,
       );
-      if (node.isNode()) {
-        startLoadingAnimation(node as Node);
+      if (!isStartedOwnerRequest(gate)) {
+        return;
+      }
+      const generation = gate.generation;
+      const isCurrent = () =>
+        singleValueFetchGenerationRef.current.get(nodeId) === generation;
+      singleValueAbortRef.current.get(nodeId)?.abort();
+      const controller = new AbortController();
+      singleValueAbortRef.current.set(nodeId, controller);
+      const previousData = node.getData();
+
+      if (!silent) {
+        node.setData(
+          {
+            ...previousData,
+            isLoading: true,
+            hasError: false,
+            errorMessage: undefined,
+            fetchError: false,
+          },
+          { overwrite: true },
+        );
+        resetSingleValueFetchErrorVisual(node as Node);
+        if (node.isNode()) {
+          startLoadingAnimation(node as Node);
+        }
       }
 
       try {
-        const effectiveFilterBindings =
-          valueConfig.filterBindings ||
-          buildDefaultFilterBindings(
-            valueConfig.dataSourceParams || [],
-            filterDefinitions || [],
-            undefined,
-          );
+        const effectiveFilterBindings = resolveEffectiveFilterBindings(
+          valueConfig.dataSourceParams || [],
+          filterDefinitions || [],
+          valueConfig.filterBindings,
+        );
 
-        const compareResult = await fetchCompareData({
-          dataSourceId: Number(valueConfig.dataSource),
-          getSourceDataByApiId,
+        const request = {
           config: valueConfig,
-          dataSource: { params: valueConfig.dataSourceParams || [] },
+          dataSource: dataSource ?? { params: valueConfig.dataSourceParams || [] },
           extraParams:
             namespaceId !== undefined
               ? { namespace_id: namespaceId }
@@ -168,25 +248,89 @@ export const useGraphNodeOperations = ({
           unifiedFilterValues,
           filterBindings: effectiveFilterBindings,
           filterDefinitions,
+          chartType: valueConfig.chartType || 'single',
+        };
+        const { missing } = resolveWidgetRequest(request);
+        if (missing.length) {
+          showSingleValueFetchError(
+            node as Node, requiredParamsMessage(missing, t, filterDefinitions, effectiveFilterBindings),
+          );
+          return;
+        }
+        const compareResult = await fetchCompareData({
+          ...request,
+          dataSourceId: Number(valueConfig.dataSource),
+          getSourceDataByApiId: (sourceId, params) =>
+            getRuntimeSourceDataByApiId(sourceId, params, controller.signal),
         });
+        if (!isCurrent()) return;
 
         const dataToExtract = compareResult.currentData;
-        if (!dataToExtract) {
+        const scalarCalc = readScalarCalc(valueConfig.scalarCalc);
+        if (dataToExtract == null || (!scalarCalc && !dataToExtract)) {
           throw new Error(t('topology.noData'));
         }
 
-        const field = valueConfig.selectedFields[0];
-        const value = extractComparableValue(dataToExtract, field);
-        const baselineValue = extractComparableValue(
-          compareResult.baselineData,
-          field,
-        );
+        const field = valueConfig.selectedFields?.[0];
+        const reduction = scalarCalc ? reduceScalarRecords(dataToExtract, scalarCalc) : null;
+        if (reduction?.status === 'empty') {
+          throw new Error(t('topology.noData'));
+        }
+        if (reduction?.status === 'uncomputable') {
+          const uncomputableLabel = t('dashboard.noComputableValue');
+          clearSingleValueFetchError(node as Node);
+          node.setData(
+            {
+              ...node.getData(),
+              isLoading: false,
+              hasError: true,
+              fetchError: false,
+              errorMessage: undefined,
+            },
+            { overwrite: true },
+          );
+          node.setAttrByPath('label/text', uncomputableLabel);
+          node.setAttrByPath('label/display', 'block');
+          node.setAttrByPath('errorIcon/display', 'none');
+          if (node.isNode()) {
+            adjustSingleValueNodeSize(node as Node, uncomputableLabel);
+          }
+          return;
+        }
+        const baselineReduction = scalarCalc
+          ? reduceScalarRecords(compareResult.baselineData, scalarCalc)
+          : null;
+        const value = reduction
+          ? reduction.value
+          : extractComparableValue(dataToExtract, field);
+        const baselineValue = baselineReduction
+          ? (baselineReduction.status === 'value' ? baselineReduction.value : null)
+          : extractComparableValue(compareResult.baselineData, field);
         const changePercent = valueConfig.compare
           ? getChangePercent(
             toComparableNumber(value),
             toComparableNumber(baselineValue),
           )
           : null;
+        const currentNumeric = toComparableNumber(value);
+        const baselineNumeric = toComparableNumber(baselineValue);
+        const changeValue = valueConfig.compare
+          && currentNumeric !== null
+          && baselineNumeric !== null
+          ? currentNumeric - baselineNumeric
+          : null;
+        const changeDisplayValue = valueConfig.compareMode === 'value' && changeValue !== null
+          ? valueConfig.unitId
+            ? formatUnit(changeValue, valueConfig.unitId, {
+              decimals: nodeConfig.decimalPlaces,
+              conversionFactor: nodeConfig.conversionFactor,
+            }).text
+            : `${formatNumericValue(
+              changeValue,
+              nodeConfig.conversionFactor,
+              nodeConfig.decimalPlaces,
+            )}${nodeConfig.unit?.trim() ? ` ${nodeConfig.unit}` : ''}`
+          : undefined;
 
         // 值映射优先；其次结构化单位库自动量纲；最后回退到原数值+自由文本单位
         const valueMapping = applyValueMapping(value, valueConfig.valueMappings);
@@ -212,7 +356,9 @@ export const useGraphNodeOperations = ({
         const compareSuffix = valueConfig.compare
           ? buildCompareSuffix(
             t('dashboard.comparePreviousShortLabel'),
-            changePercent,
+            valueConfig.compareMode === 'value' ? changeValue : changePercent,
+            valueConfig.compareMode,
+            changeDisplayValue,
           )
           : '';
         const nodeText = `${displayValue}${compareSuffix}`;
@@ -236,29 +382,78 @@ export const useGraphNodeOperations = ({
           textColor = valueMapping.color;
         }
 
+        clearSingleValueFetchError(node as Node);
         node.setData(
-          { ...node.getData(), isLoading: false, hasError: false },
+          {
+            ...node.getData(),
+            isLoading: false,
+            hasError: false,
+            fetchError: false,
+            errorMessage: undefined,
+          },
           { overwrite: true },
         );
         node.setAttrByPath('label/text', nodeText);
         node.setAttrByPath('label/fill', textColor);
 
         if (node.isNode()) {
-          adjustSingleValueNodeSize(node, nodeText);
+          adjustSingleValueNodeSize(node as Node, nodeText);
         }
       } catch (error) {
+        if (isTransportCanceled(error) || !isCurrent()) return;
         console.error('更新单值节点数据失败:', error);
-        node.setData(
-          { ...node.getData(), isLoading: false, hasError: true },
-          { overwrite: true },
-        );
-        node.setAttrByPath('label/text', '--');
-        if (node.isNode()) {
-          adjustSingleValueNodeSize(node, '--');
+        if (silent) {
+          node.setData(
+            {
+              ...node.getData(),
+              isLoading: false,
+            },
+            { overwrite: true },
+          );
+          return;
         }
+        const noDataLabel = t('topology.noData');
+        if (error instanceof Error && error.message === noDataLabel) {
+          node.setData(
+            {
+              ...node.getData(),
+              isLoading: false,
+              hasError: true,
+              fetchError: false,
+              errorMessage: undefined,
+            },
+            { overwrite: true },
+          );
+          node.setAttrByPath('label/text', SINGLE_VALUE_ERROR_PLACEHOLDER);
+          node.setAttrByPath('label/display', 'block');
+          node.setAttrByPath('errorIcon/display', 'none');
+          if (node.isNode()) {
+            adjustSingleValueNodeSize(node as Node, SINGLE_VALUE_ERROR_PLACEHOLDER);
+          }
+          return;
+        }
+
+        const errorMessage = getRequestErrorMessage(
+          error,
+          t('dashboard.dataFetchFailed'),
+        );
+        showSingleValueFetchError(node as Node, errorMessage);
+        if (node.isNode()) {
+          adjustSingleValueNodeSize(node as Node, SINGLE_VALUE_ERROR_PLACEHOLDER);
+        }
+      } finally {
+        if (singleValueAbortRef.current.get(nodeId) === controller) {
+          singleValueAbortRef.current.delete(nodeId);
+        }
+        finishMappedOwnerRequest(
+          singleValueFetchGenerationRef.current,
+          singleValueInflightCountRef.current,
+          nodeId,
+          generation,
+        );
       }
     },
-    [graphInstance, getSourceDataByApiId, startLoadingAnimation, t],
+    [graphInstance, getRuntimeSourceDataByApiId, startLoadingAnimation, t],
   );
 
   const dataOperations = useGraphData(
@@ -281,16 +476,14 @@ export const useGraphNodeOperations = ({
       if (
         !skipInitialFetch &&
         nodeConfig.type === 'single-value' &&
-        valueConfig?.dataSource &&
-        valueConfig?.selectedFields?.length
+        singleValueSourceReady(valueConfig)
       ) {
         startLoadingAnimation(addedNode);
         updateSingleNodeData({ ...nodeConfig, id: addedNode.id });
       } else if (
         skipInitialFetch &&
         nodeConfig.type === 'single-value' &&
-        valueConfig?.dataSource &&
-        valueConfig?.selectedFields?.length
+        singleValueSourceReady(valueConfig)
       ) {
         startLoadingAnimation(addedNode);
       }
@@ -304,30 +497,67 @@ export const useGraphNodeOperations = ({
     values: NodeConfigFormValues,
   ): TopologyNodeData {
     const { valueConfig, styleConfig } = editingNode || {};
+    const nextValueConfig = {
+      ...valueConfig,
+      compare: values.compare ?? valueConfig?.compare,
+      ...(values.compareMode != null
+        ? { compareMode: values.compareMode }
+        : {}),
+      selectedFields: values.selectedFields || valueConfig?.selectedFields,
+      scalarCalc: scalarCalcFromForm({
+        method: values.scalarCalcMethod,
+        field: (values.selectedFields || valueConfig?.selectedFields)?.[0],
+        timeField: values.scalarCalcTimeField,
+      }),
+      chartType: values.chartType || valueConfig?.chartType,
+      dataSource: values.dataSource || valueConfig?.dataSource,
+      dataSourceParams:
+        values.dataSourceParams || valueConfig?.dataSourceParams,
+      ...(values.filterBindings && Object.keys(values.filterBindings).length > 0
+        ? { filterBindings: values.filterBindings }
+        : {}),
+      nodeGraphIdentityMode:
+        values.nodeGraphIdentityMode ?? valueConfig?.nodeGraphIdentityMode,
+      nodeGraphSourceField:
+        values.nodeGraphSourceField ?? valueConfig?.nodeGraphSourceField,
+      nodeGraphTargetField:
+        values.nodeGraphTargetField ?? valueConfig?.nodeGraphTargetField,
+      nodeGraphValueField:
+        values.nodeGraphValueField ?? valueConfig?.nodeGraphValueField,
+      nodeGraphTargetPortField:
+        values.nodeGraphTargetPortField ?? valueConfig?.nodeGraphTargetPortField,
+      unitId: values.unitId ?? valueConfig?.unitId,
+      valueMappings: values.valueMappings ?? valueConfig?.valueMappings,
+    };
+    applyChartDisplay(
+      nextValueConfig as Record<string, unknown>,
+      nextValueConfig,
+    );
+    if ((values.chartType || valueConfig?.chartType) === 'topN') {
+      delete nextValueConfig.topNLabelField;
+      delete nextValueConfig.topNValueField;
+      delete nextValueConfig.topNScalarFields;
+      delete nextValueConfig.barMode;
+      delete nextValueConfig.barMax;
+      applyTopNValueConfig(nextValueConfig as Record<string, unknown>, values);
+    }
     return {
       id: editingNode.id,
       type: editingNode.type,
       name: values.name,
       unit: values.unit,
-      conversionFactor: values.conversionFactor,
-      decimalPlaces: values.decimalPlaces,
+      conversionFactor: isFiniteNumber(values.conversionFactor)
+        ? values.conversionFactor
+        : undefined,
+      decimalPlaces: isFiniteNumber(values.decimalPlaces)
+        ? values.decimalPlaces
+        : undefined,
       description: values.description,
       position: editingNode.position,
       logoType: values.logoType || editingNode.logoType,
       logoIcon: values.logoIcon || editingNode.logoIcon,
       logoUrl: values.logoUrl || editingNode.logoUrl,
-      valueConfig: {
-        compare: values.compare ?? valueConfig?.compare,
-        selectedFields: values.selectedFields || valueConfig?.selectedFields,
-        chartType: values.chartType || valueConfig?.chartType,
-        dataSource: values.dataSource || valueConfig?.dataSource,
-        dataSourceParams:
-          values.dataSourceParams || valueConfig?.dataSourceParams,
-        topNLabelField: values.topNLabelField ?? valueConfig?.topNLabelField,
-        topNValueField: values.topNValueField ?? valueConfig?.topNValueField,
-        unitId: values.unitId ?? valueConfig?.unitId,
-        valueMappings: values.valueMappings ?? valueConfig?.valueMappings,
-      },
+      valueConfig: nextValueConfig,
       styleConfig: mergeStyleConfig(values, styleConfig, [
         'textColor',
         'fontSize',
@@ -365,8 +595,7 @@ export const useGraphNodeOperations = ({
         updateNodeAttributes(node as Node, updatedConfig);
         if (
           updatedConfig.type === 'single-value' &&
-          updatedConfig.valueConfig?.dataSource &&
-          updatedConfig.valueConfig?.selectedFields?.length
+          singleValueSourceReady(updatedConfig.valueConfig)
         ) {
           node.setData(
             { ...node.getData(), isLoading: true, hasError: false },
@@ -391,7 +620,7 @@ export const useGraphNodeOperations = ({
 
   const handleViewConfigConfirm = useCallback(
     (
-      values: ViewConfigFormValues,
+      values: WidgetConfig,
       unifiedFilterValues?: Record<string, FilterValue>,
       filterDefinitions?: UnifiedFilterDefinition[],
       dataSources?: DatasourceItem[],
@@ -431,7 +660,7 @@ export const useGraphNodeOperations = ({
   );
 
   const handleAddChartNode = useCallback(
-    async (values: ViewConfigFormValues, skipInitialFetch?: boolean) => {
+    async (values: WidgetConfig, skipInitialFetch?: boolean) => {
       if (!graphInstance) {
         return null;
       }
@@ -469,6 +698,7 @@ export const useGraphNodeOperations = ({
         nodeData: TopologyNodeData,
         dataSource?: DatasourceItem,
       ) => boolean,
+      options?: { silent?: boolean },
     ) => {
       if (!graphInstance) return;
 
@@ -477,8 +707,7 @@ export const useGraphNodeOperations = ({
         const nodeData = node.getData();
         if (
           nodeData.type === 'single-value' &&
-          nodeData.valueConfig?.dataSource &&
-          nodeData.valueConfig?.selectedFields?.length
+          singleValueSourceReady(nodeData.valueConfig)
         ) {
           const dataSource = dataSources?.find(
             (source) => source.id === nodeData.valueConfig.dataSource,
@@ -491,6 +720,8 @@ export const useGraphNodeOperations = ({
             unifiedFilterValues,
             filterDefinitions,
             namespaceId,
+            options,
+            dataSource,
           );
         }
       });
@@ -505,6 +736,7 @@ export const useGraphNodeOperations = ({
     handleNodeUpdate,
     handleViewConfigConfirm,
     refreshAllSingleValueNodes,
+    abortInflightSingleValueRequests,
     startLoadingAnimation,
     updateSingleNodeData,
     ...dataOperations,

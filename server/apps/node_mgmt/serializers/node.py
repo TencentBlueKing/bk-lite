@@ -1,7 +1,8 @@
-from rest_framework import serializers
 from django.db.models import Prefetch
-from apps.node_mgmt.models.sidecar import Node
+from rest_framework import serializers
+
 from apps.node_mgmt.models.node_version import NodeComponentVersion
+from apps.node_mgmt.models.sidecar import Node
 
 
 class NodeSerializer(serializers.ModelSerializer):
@@ -23,6 +24,9 @@ class NodeSerializer(serializers.ModelSerializer):
             "install_method",
             "node_type",
             "versions",
+            "cmdb_id",
+            "monitor_id",
+            "push_status",
         ]
 
     @classmethod
@@ -38,7 +42,7 @@ class NodeSerializer(serializers.ModelSerializer):
             "nodeorganization_set",
             Prefetch(
                 "component_versions",
-                queryset=NodeComponentVersion.objects.filter(component_type="controller").order_by("-last_check_at"),
+                queryset=NodeComponentVersion.objects.filter(component_type__in=["controller", "collector"]).order_by("-last_check_at"),
             ),
         )
         return queryset
@@ -48,9 +52,9 @@ class NodeSerializer(serializers.ModelSerializer):
         return [rel.organization for rel in obj.nodeorganization_set.all()]
 
     def get_versions(self, obj):
-        """获取节点关联的控制器版本信息（直接读取已计算好的升级状态）"""
+        """获取节点关联的控制器与采集器版本信息"""
         versions = []
-        component_versions = [v for v in obj.component_versions.all() if v.component_type == "controller"]
+        component_versions = [v for v in obj.component_versions.all() if v.component_type in {"controller", "collector"}]
 
         for version_info in component_versions:
             versions.append(
@@ -76,7 +80,40 @@ class BatchBindingNodeConfigurationSerializer(serializers.Serializer):
 class BatchOperateNodeCollectorSerializer(serializers.Serializer):
     node_ids = serializers.ListField(child=serializers.CharField(), required=True)
     collector_id = serializers.CharField(required=True)
-    operation = serializers.ChoiceField(choices=["start", "restart", "stop"], required=True)
+    operation = serializers.ChoiceField(
+        choices=["start", "restart", "stop", "start_component", "stop_component"],
+        required=True,
+    )
+
+
+class CollectorUninstallSerializer(serializers.Serializer):
+    node_ids = serializers.ListField(child=serializers.CharField(max_length=100), allow_empty=False)
+    collector_id = serializers.CharField(max_length=100)
+
+
+class BatchUpdateNodeOrganizationsSerializer(serializers.Serializer):
+    node_ids = serializers.ListField(
+        child=serializers.CharField(max_length=100),
+        required=True,
+        allow_empty=False,
+        max_length=100,
+    )
+    organizations = serializers.ListField(
+        child=serializers.IntegerField(min_value=1),
+        required=True,
+        allow_empty=False,
+        max_length=100,
+    )
+
+    def validate_node_ids(self, value):
+        if len(value) != len(set(value)):
+            raise serializers.ValidationError("node_ids must not contain duplicates")
+        return value
+
+    def validate_organizations(self, value):
+        if len(value) != len(set(value)):
+            raise serializers.ValidationError("organizations must not contain duplicates")
+        return value
 
 
 class TaskNodesQuerySerializer(serializers.Serializer):
@@ -85,5 +122,13 @@ class TaskNodesQuerySerializer(serializers.Serializer):
     status = serializers.ListField(
         child=serializers.ChoiceField(choices=["waiting", "running", "success", "error"]),
         required=False,
+        allow_empty=False,
+    )
+
+
+class ModulePushSerializer(serializers.Serializer):
+    targets = serializers.ListField(
+        child=serializers.CharField(allow_blank=False),
+        required=True,
         allow_empty=False,
     )

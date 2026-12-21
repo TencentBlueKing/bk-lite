@@ -12,15 +12,16 @@ from apps.alerts.constants import PERMISSION_ALERT, PERMISSION_INCIDENT
 from apps.alerts.constants.constants import LogAction, LogTargetType
 from apps.alerts.filters import IncidentModelFilter
 from apps.alerts.models.models import Alert, Incident
-from apps.alerts.utils.operator_log import record_operator_log
 from apps.alerts.serializers import AlertModelSerializer, IncidentModelSerializer
+from apps.alerts.service.incident_impact_topology import ALERT_PAGE_SIZE, build_incident_impact_topology, list_incident_impact_alerts
 from apps.alerts.service.incident_operator import IncidentOperator
+from apps.alerts.utils.i18n import alerts_message
+from apps.alerts.utils.operator_log import record_operator_log
 from apps.alerts.utils.operator_scope import normalize_usernames
 from apps.alerts.utils.permission_scope import normalize_team_ids
 from apps.core.decorators.api_permission import HasPermission
-from apps.core.logger import alert_logger as logger
-from apps.core.utils.web_utils import WebUtils
 from apps.core.utils.viewset_utils import AuthViewSet
+from apps.core.utils.web_utils import WebUtils
 from apps.system_mgmt.models.user import User
 from config.drf.pagination import CustomPageNumberPagination
 
@@ -50,17 +51,26 @@ class IncidentModelViewSet(AuthViewSet):
         context = super().get_serializer_context()
         request = context.get("request")
         if request is not None:
-            context["allowed_alert_queryset"] = self.get_queryset_by_permission(request, Alert.objects.all(),
-                                                                                permission_key=PERMISSION_ALERT)
+            context["allowed_alert_queryset"] = self.get_queryset_by_permission(request, Alert.objects.all(), permission_key=PERMISSION_ALERT)
         return context
 
     def _get_allowed_alert_ids(self):
         request = getattr(self, "request", None)
         if request is None:
             return set()
-        return set(
-            self.get_queryset_by_permission(request, Alert.objects.all(), permission_key=PERMISSION_ALERT).values_list(
-                "id", flat=True))
+        return set(self.get_queryset_by_permission(request, Alert.objects.all(), permission_key=PERMISSION_ALERT).values_list("id", flat=True))
+
+    def _validate_alert_access(self, alert_ids):
+        unauthorized_alert_ids = set(alert_ids) - self._get_allowed_alert_ids()
+        if not unauthorized_alert_ids:
+            return None
+        return Response(
+            {
+                "detail": alerts_message(getattr(self, "request", None), "error.incident_alert_access_denied"),
+                "unauthorized_alert_ids": sorted(unauthorized_alert_ids),
+            },
+            status=status.HTTP_400_BAD_REQUEST,
+        )
 
     def _get_permission_filtered_queryset(self, request):
         queryset = self.filter_queryset(self.get_queryset())
@@ -202,14 +212,9 @@ class IncidentModelViewSet(AuthViewSet):
         if error_response is not None:
             return error_response
 
-        allowed_alert_ids = self._get_allowed_alert_ids()
-        unauthorized_alert_ids = set(alert_ids) - allowed_alert_ids
-        if unauthorized_alert_ids:
-            alert_titles = Alert.objects.filter(id__in=unauthorized_alert_ids).values_list("title", flat=True)
-            return Response(
-                {"detail": "告警ID列表中包含您没有权限访问的告警。包含：{}".format(list(alert_titles))},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+        access_error = self._validate_alert_access(alert_ids)
+        if access_error is not None:
+            return access_error
 
         data["alert"] = alert_ids
         if not data.get("operator"):
@@ -252,12 +257,9 @@ class IncidentModelViewSet(AuthViewSet):
         if error_response is not None:
             return error_response
         if requested_alert_ids is not None:
-            unauthorized_alert_ids = set(requested_alert_ids) - self._get_allowed_alert_ids()
-            alert_titles = Alert.objects.filter(id__in=unauthorized_alert_ids).values_list("title", flat=True)
-            return Response(
-                {"detail": "告警ID列表中包含您没有权限访问的告警。包含：{}".format(list(alert_titles))},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+            access_error = self._validate_alert_access(requested_alert_ids)
+            if access_error is not None:
+                return access_error
         if "operator" in request.data:
             request.data["operator"] = normalize_usernames(request.data.get("operator"))
         serializer = self.get_serializer(instance, data=request.data, partial=partial)
@@ -325,8 +327,7 @@ class IncidentModelViewSet(AuthViewSet):
             return WebUtils.response_error(error_message="incident_id参数不能为空")
 
         allowed_incident_ids = set(
-            self._get_permission_filtered_queryset(request).filter(incident_id__in=incident_id_list).values_list(
-                "incident_id", flat=True)
+            self._get_permission_filtered_queryset(request).filter(incident_id__in=incident_id_list).values_list("incident_id", flat=True)
         )
         operator = IncidentOperator(
             user=self.request.user.username,
@@ -370,14 +371,9 @@ class IncidentModelViewSet(AuthViewSet):
         if error_response is not None:
             return error_response
 
-        allowed_alert_ids = self._get_allowed_alert_ids()
-        unauthorized_alert_ids = set(alert_ids) - allowed_alert_ids
-        alert_titles = Alert.objects.filter(id__in=unauthorized_alert_ids).values_list("title", flat=True)
-        if unauthorized_alert_ids:
-            return Response(
-                {"detail": "告警ID列表中包含您没有权限访问的告警。包含：{}".format(list(alert_titles))},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+        access_error = self._validate_alert_access(alert_ids)
+        if access_error is not None:
+            return access_error
         already_in_incident = set(instance.alert.values_list("id", flat=True))
         new_alert_ids = set(alert_ids) - already_in_incident
         if new_alert_ids:
@@ -407,14 +403,9 @@ class IncidentModelViewSet(AuthViewSet):
         if error_response is not None:
             return error_response
 
-        allowed_alert_ids = self._get_allowed_alert_ids()
-        unauthorized_alert_ids = set(alert_ids) - allowed_alert_ids
-        alert_titles = Alert.objects.filter(id__in=unauthorized_alert_ids).values_list("title", flat=True)
-        if unauthorized_alert_ids:
-            return Response(
-                {"detail": "告警ID列表中包含您没有权限访问的告警。包含：{}".format(list(alert_titles))},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+        access_error = self._validate_alert_access(alert_ids)
+        if access_error is not None:
+            return access_error
 
         current_alert_ids = set(instance.alert.values_list("id", flat=True))
         to_remove = set(alert_ids) & current_alert_ids
@@ -445,11 +436,12 @@ class IncidentModelViewSet(AuthViewSet):
             return error_response
         queryset = self.get_queryset_by_permission(
             request,
-            Alert.objects.filter(incident=incident).prefetch_related("events__source", "incident_set"),
+            Alert.objects.filter(incident=incident).annotate(event_count_annotated=Count("events", distinct=True)).prefetch_related("incident_set"),
             permission_key=PERMISSION_ALERT,
         ).order_by("-created_at")
 
         from apps.alerts.views import AlertModelViewSet
+
         page = self.paginate_queryset(queryset)
         if page is not None:
             operator_user_map = AlertModelViewSet._build_operator_user_map(page)
@@ -473,3 +465,71 @@ class IncidentModelViewSet(AuthViewSet):
             },
         )
         return Response(serializer.data)
+
+    @HasPermission("Incidents-View")
+    @action(methods=["post"], detail=True, url_path="impact_topology")
+    def impact_topology(self, request, *args, **kwargs):
+        incident, error_response = self._get_authorized_incident(
+            request,
+            check_view_permission=True,
+            denied_message="您没有权限查看此事故",
+        )
+        if error_response is not None:
+            return error_response
+        payload = request.data if isinstance(request.data, dict) else {}
+        if "inst_uuids" in payload and not isinstance(payload.get("inst_uuids"), list):
+            return WebUtils.response_error(error_message=alerts_message(request, "error.impact_topology_inst_uuids_invalid"))
+        requested = payload.get("inst_uuids") if "inst_uuids" in payload else None
+        return WebUtils.response_success(
+            build_incident_impact_topology(
+                request,
+                incident.incident_id,
+                self._impact_topology_alerts(request, incident),
+                requested,
+                visible_alerts=self._visible_current_alerts(request),
+            )
+        )
+
+    @HasPermission("Incidents-View")
+    @action(methods=["post"], detail=True, url_path="impact_topology_alerts")
+    def impact_topology_alerts(self, request, *args, **kwargs):
+        incident, error_response = self._get_authorized_incident(
+            request,
+            check_view_permission=True,
+            denied_message="您没有权限查看此事故",
+        )
+        if error_response is not None:
+            return error_response
+        payload = request.data if isinstance(request.data, dict) else {}
+        page = payload.get("page", 1)
+        if type(page) is not int or page < 1:
+            return WebUtils.response_error(error_message=alerts_message(request, "error.impact_topology_page_invalid"))
+        if "page_size" in payload and payload.get("page_size") != ALERT_PAGE_SIZE:
+            return WebUtils.response_error(error_message=alerts_message(request, "error.impact_topology_page_invalid"))
+        body, status_payload = list_incident_impact_alerts(
+            request,
+            incident.incident_id,
+            self._impact_topology_alerts(request, incident),
+            None,
+            payload.get("inst_uuid"),
+            page,
+            visible_alerts=self._visible_current_alerts(request),
+        )
+        if body is None:
+            message = (status_payload or {}).get("message") or alerts_message(request, "error.impact_topology_node_missing")
+            return WebUtils.response_error(error_message=message)
+        return WebUtils.response_success(body)
+
+    def _visible_current_alerts(self, request):
+        if getattr(request.user, "is_superuser", False):
+            return Alert.objects.all()
+        queryset = self.get_queryset_by_permission(request, Alert.objects.all(), permission_key=PERMISSION_ALERT)
+        if not hasattr(queryset, "filter"):
+            return Alert.objects.none()
+        return queryset
+
+    def _impact_topology_alerts(self, request, incident):
+        queryset = incident.alert.all().order_by("id")
+        if not getattr(request.user, "is_superuser", False):
+            queryset = queryset.filter(id__in=self._get_allowed_alert_ids())
+        return list(queryset)

@@ -5,11 +5,13 @@ import SideMenu from './side-menu';
 import sideMenuStyle from './index.module.scss';
 import Icon from '@/components/icon';
 import { Segmented } from 'antd';
-import { usePathname, useRouter, useSearchParams } from 'next/navigation';
+import { usePathname, useSearchParams } from 'next/navigation';
+import { isScreenModeEnabled, useScreenAwareRouter } from '@/console-layout';
 import { MenuItem } from '@/types/index';
 import { usePermissions } from '@/context/permissions';
 import { isConfigFileSupportedModel } from '@/app/cmdb/constants/configFile';
 import { isIpamModel } from '@/app/cmdb/constants/ipam';
+import { findSectionMenuChildren } from '@/utils/menuHelpers';
 
 export interface WithSideMenuLayoutProps {
   intro?: React.ReactNode;
@@ -44,41 +46,25 @@ const SideMenuLayout: React.FC<WithSideMenuLayoutProps> = ({
   pagePathName,
   onBackButtonClick,
 }) => {
-  const router = useRouter();
+  const router = useScreenAwareRouter();
   const curRouterName = usePathname();
   const searchParams = useSearchParams();
+  const screenMode = isScreenModeEnabled(searchParams);
   const pathname = pagePathName ?? curRouterName;
   const modelId = searchParams.get('model_id');
   const { menus } = usePermissions();
   const [selectedKey, setSelectedKey] = useState<string>(pathname);
   const [menuItems, setMenuItems] = useState<MenuItem[]>([])
 
-  const getMenuItemsForPath = (menus: MenuItem[], currentPath: string): MenuItem[] => {
-    const matchedMenu = menus.find(menu => menu.url && menu.url !== currentPath && currentPath.startsWith(menu.url));
-
-    if (matchedMenu) {
-      if (matchedMenu.children?.length) {
-        const validChildren = matchedMenu.children.filter(m => !m.isNotMenuItem);
-
-        if (validChildren.length > 0) {
-          const childResult = getMenuItemsForPath(validChildren, currentPath);
-          if (childResult.length > 0) {
-            return childResult;
-          }
-        }
-      }
-
-      return matchedMenu.children || [];
-    }
-
-    return [];
-  };
-
-  const updateMenuItems = useMemo(() => getMenuItemsForPath(menus, pathname), [pathname]);
+  const updateMenuItems = useMemo(
+    () => findSectionMenuChildren(menus, pathname),
+    [menus, pathname],
+  );
 
   useEffect(() => {
     setMenuItems(updateMenuItems?.filter(menu => (
       !menu.isNotMenuItem
+      && (menu.name !== 'asset_k8s_resources' || modelId === 'k8s_cluster')
       && (menu.name !== 'asset_config_files' || isConfigFileSupportedModel(modelId))
       && (menu.name !== 'asset_ip_view' || isIpamModel(modelId))
     )));
@@ -110,7 +96,7 @@ const SideMenuLayout: React.FC<WithSideMenuLayoutProps> = ({
             </div>
           )}
           <div className="w-full flex grow flex-1 h-full overflow-hidden">
-            {showSideMenu && menuItems.length > 0 && (
+            {showSideMenu && menuItems.length > 0 && !screenMode && (
               <SideMenu
                 menuItems={menuItems}
                 showBackButton={showBackButton}
@@ -121,13 +107,13 @@ const SideMenuLayout: React.FC<WithSideMenuLayoutProps> = ({
                 {intro}
               </SideMenu>
             )}
-            <section className="flex-1 flex flex-col overflow-hidden">
+            <section className="flex-1 flex flex-col overflow-hidden min-w-0">
               {(intro && topSection) && (
                 <div className={`mb-4 w-full rounded-md ${sideMenuStyle.sectionContainer}`}>
                   {topSection}
                 </div>
               )}
-              <div className={`p-4 flex-1 rounded-md overflow-auto ${sideMenuStyle.sectionContainer} ${sideMenuStyle.sectionContext}`}>
+              <div className={`p-4 flex-1 min-h-0 min-w-0 rounded-md overflow-auto ${sideMenuStyle.sectionContainer} ${sideMenuStyle.sectionContext}`}>
                 {children}
               </div>
             </section>
@@ -135,7 +121,7 @@ const SideMenuLayout: React.FC<WithSideMenuLayoutProps> = ({
         </>
       ) : (
         <div className={`flex flex-col w-full h-full ${sideMenuStyle.segmented}`}>
-          {menuItems.length > 0 ? (
+          {menuItems.length > 0 && !screenMode ? (
             <>
               <Segmented
                 options={menuItems.map(item => ({
@@ -151,12 +137,12 @@ const SideMenuLayout: React.FC<WithSideMenuLayoutProps> = ({
                 value={selectedKey}
                 onChange={handleSegmentChange}
               />
-              <div className="flex-1 pt-4 rounded-md overflow-auto">
+              <div className="flex min-h-0 min-w-0 w-full max-w-full flex-1 flex-col overflow-auto rounded-lg [&>*]:w-full [&>*]:max-w-full [&>*]:min-w-0">
                 {children}
               </div>
             </>
           ) : (
-            <div className="flex-1 pt-4 rounded-md overflow-auto">
+            <div className="flex min-h-0 min-w-0 w-full max-w-full flex-1 flex-col overflow-auto rounded-lg [&>*]:w-full [&>*]:max-w-full [&>*]:min-w-0">
               {children}
             </div>
           )}

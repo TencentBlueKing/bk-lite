@@ -2,21 +2,36 @@
 
 import React, { useMemo } from 'react';
 import WidgetWrapper from '@/app/ops-analysis/components/widgetDataRenderer';
-import type { FilterValue, UnifiedFilterDefinition } from '@/app/ops-analysis/types/dashBoard';
+import type {
+  FilterValue,
+  ScreenLayoutMode,
+  UnifiedFilterDefinition,
+} from '@/app/ops-analysis/types/dashBoard';
+import type { OpsChartThemeMode } from '@/app/ops-analysis/utils/chartTheme';
 import type { DatasourceItem } from '@/app/ops-analysis/types/dataSource';
 import type { ScreenWidgetItem } from '@/app/ops-analysis/types/screen';
+import type { DashboardWidgetRenderResult } from '@/app/ops-analysis/renderContract';
+import type { CanvasRuntimeRefreshCause } from '@/app/ops-analysis/utils/canvasRefreshTimer';
+import { presentScreenRenderContext } from '../utils/metrics';
 import { buildScreenWidgetConfig } from '../utils/widgetConfig';
 import ScreenWidgetFrame from './screenWidgetFrame';
+import { WidgetViewportProvider } from '@/app/ops-analysis/components/widget-viewport';
+import { InteractionMenuScaleProvider } from '@/app/ops-analysis/context/interactionMenuScale';
 
 interface ScreenWidgetRendererProps {
   item: ScreenWidgetItem;
   selected?: boolean;
   editMode?: boolean;
   refreshVersion: number;
+  refreshCause?: CanvasRuntimeRefreshCause;
   screenId?: string | number;
   fitScale: number;
+  scaleX: number;
+  scaleY: number;
   screenDensity: number;
   screenUiScale: number;
+  layoutMode?: ScreenLayoutMode;
+  chartThemeMode: OpsChartThemeMode;
   filterDefinitions?: UnifiedFilterDefinition[];
   unifiedFilterValues?: Record<string, FilterValue>;
   filterSearchVersion?: number;
@@ -25,8 +40,13 @@ interface ScreenWidgetRendererProps {
   dataSourceResolver: (
     dataSource?: string | number,
   ) => DatasourceItem | undefined;
-  onEditConfig?: (item: ScreenWidgetItem) => void;
-  onDelete?: (itemId: string) => void;
+  onRenderStatus?: (result: DashboardWidgetRenderResult) => void;
+  layoutEditable?: boolean;
+  onTopologyLayoutChange?: (
+    next: NonNullable<
+      NonNullable<ScreenWidgetItem['valueConfig']>['networkStatusTopology']
+    >,
+  ) => void;
 }
 
 const ScreenWidgetRenderer: React.FC<ScreenWidgetRendererProps> = ({
@@ -34,58 +54,75 @@ const ScreenWidgetRenderer: React.FC<ScreenWidgetRendererProps> = ({
   selected = false,
   editMode = false,
   refreshVersion,
+  refreshCause = 'manual',
   screenId,
   fitScale,
+  scaleX,
+  scaleY,
   screenDensity,
   screenUiScale,
+  layoutMode = 'designTransform',
+  chartThemeMode,
   filterDefinitions,
   unifiedFilterValues,
   filterSearchVersion = 0,
   namespaceSearchVersion = 0,
   builtinNamespaceId,
   dataSourceResolver,
-  onEditConfig,
-  onDelete,
+  onRenderStatus,
+  layoutEditable,
+  onTopologyLayoutChange,
 }) => {
-  const widgetConfig = useMemo(() => buildScreenWidgetConfig(item), [item]);
-  const screenRenderContext = useMemo(
-    () => ({
-      enabled: true,
-      fitScale,
-      screenDensity,
-      screenUiScale,
-      widgetDensity: screenDensity,
-      widgetUiScale: screenUiScale,
-    }),
-    [fitScale, screenDensity, screenUiScale],
+  const widgetConfig = useMemo(
+    () => buildScreenWidgetConfig(item, chartThemeMode),
+    [chartThemeMode, item],
   );
+  const presented = useMemo(
+    () => presentScreenRenderContext({
+      layoutMode,
+      fitScale,
+      scaleX,
+      scaleY,
+      screenDensity,
+      transformUiScale: screenUiScale,
+    }),
+    [fitScale, layoutMode, scaleX, scaleY, screenDensity, screenUiScale],
+  );
+  const screenRenderContext = presented.context;
   const dataSource = dataSourceResolver(widgetConfig.dataSource);
 
   return (
-    <ScreenWidgetFrame
-      item={item}
-      selected={selected}
-      editMode={editMode}
-      screenDensity={screenDensity}
-      screenUiScale={screenUiScale}
-      onConfigure={() => onEditConfig?.(item)}
-      onDelete={() => onDelete?.(item.id)}
-    >
-      <WidgetWrapper
-        dashboardId={screenId}
-        widgetId={item.id}
-        chartType={item.chartType}
-        config={widgetConfig}
-        dataSource={dataSource}
-        screenRenderContext={screenRenderContext}
-        filterSearchVersion={filterSearchVersion}
-        namespaceSearchVersion={namespaceSearchVersion}
-        reloadVersion={`screen:${refreshVersion}`}
-        unifiedFilterValues={unifiedFilterValues}
-        filterDefinitions={filterDefinitions}
-        builtinNamespaceId={builtinNamespaceId}
-      />
-    </ScreenWidgetFrame>
+    <InteractionMenuScaleProvider context={screenRenderContext}>
+      <WidgetViewportProvider scale={presented.widgetViewportScale}>
+        <ScreenWidgetFrame
+          item={item}
+          selected={selected}
+          editMode={editMode}
+          screenDensity={screenDensity}
+          screenUiScale={screenRenderContext.screenUiScale}
+        >
+          <WidgetWrapper
+            dashboardId={screenId}
+            widgetId={item.id}
+            surface="screen"
+            chartType={item.chartType}
+            config={widgetConfig}
+            dataSource={dataSource}
+            screenRenderContext={screenRenderContext}
+            filterSearchVersion={filterSearchVersion}
+            namespaceSearchVersion={namespaceSearchVersion}
+            reloadVersion={`screen:${refreshVersion}`}
+            refreshCause={refreshCause}
+            unifiedFilterValues={unifiedFilterValues}
+            filterDefinitions={filterDefinitions}
+            builtinNamespaceId={builtinNamespaceId}
+            onRenderStatus={onRenderStatus}
+            layoutEditable={layoutEditable}
+            onTopologyLayoutChange={onTopologyLayoutChange}
+          />
+        </ScreenWidgetFrame>
+      </WidgetViewportProvider>
+    </InteractionMenuScaleProvider>
   );
 };
 

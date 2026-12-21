@@ -14,9 +14,11 @@ import {
 import { Card, Form, Spin, Modal, message } from 'antd';
 import { LevelItem } from '@/app/alarm/types/index';
 import { BRAND } from '@/app/alarm/constants/colors';
+import { channelOptionValue } from '@/app/alarm/utils/channelIdentity';
 import NoDispatchConfigCard from './components/noDispatchConfigCard';
 import LevelManagementPanel from './components/levelManagementPanel';
 import LevelFormModal from './components/levelFormModal';
+import ItsmIntegrationCard from './components/itsmIntegrationCard';
 
 export default function UnallocatedNotificationConfig() {
   const { t } = useTranslation();
@@ -66,7 +68,7 @@ export default function UnallocatedNotificationConfig() {
       setChannelList(data);
       const options: NotifyOption[] = data.map((channel: ChannelItem) => ({
         label: channel.name,
-        value: channel.id.toString(),
+        value: channelOptionValue(channel),
       }));
       setNotifyOptions(options);
     } catch (error) {
@@ -90,7 +92,7 @@ export default function UnallocatedNotificationConfig() {
         const { notify_channel, notify_every, notify_people } = res.value;
 
         const notifyChannelIds = (notify_channel || []).map((ch: any) =>
-          ch.id.toString(),
+          channelOptionValue(ch),
         );
 
         form.setFieldsValue({
@@ -132,7 +134,7 @@ export default function UnallocatedNotificationConfig() {
       const values = await form.validateFields();
 
       const notifyChannels = (values.notify_channel || [])
-        .map((id: string) => channelList.find((ch) => ch.id.toString() === id))
+        .map((id: string) => channelList.find((ch) => channelOptionValue(ch) === id))
         .filter(Boolean);
 
       await updateGlobalConfig(globalConfigId, {
@@ -237,88 +239,97 @@ export default function UnallocatedNotificationConfig() {
   };
 
   return (
-    <Card style={{ height: '100%' }}>
-      <style jsx global>{`
-        .level-table-clean .ant-table,
-        .level-table-clean .ant-table-container {
-          background: transparent;
-        }
+    <div className="flex h-full min-h-0 flex-1 flex-col">
+      <Card
+        className="min-h-0 flex-1 overflow-hidden"
+        styles={{
+          body: { height: '100%', overflow: 'auto' },
+        }}
+      >
+        <style jsx global>{`
+          .level-table-clean .ant-table,
+          .level-table-clean .ant-table-container {
+            background: transparent;
+          }
 
-        .compact-config-form .ant-form-item {
-          margin-bottom: 18px;
-        }
+          .compact-config-form .ant-form-item {
+            margin-bottom: 18px;
+          }
 
-        .compact-config-form .ant-checkbox-group {
-          display: flex;
-          flex-direction: column;
-          gap: 4px;
-        }
+          .compact-config-form .ant-checkbox-group {
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+          }
 
-        .level-table-clean .ant-table-thead > tr > th {
-          background: color-mix(in srgb, var(--color-fill-1) 34%, white);
-          color: var(--color-text-2);
-          font-weight: 500;
-          border-bottom: 1px solid var(--color-border-1);
-          padding-top: 6px;
-          padding-bottom: 6px;
-          font-size: 12px;
-        }
+          .level-table-clean .ant-table-thead > tr > th {
+            background: color-mix(in srgb, var(--color-fill-1) 34%, white);
+            color: var(--color-text-2);
+            font-weight: 500;
+            border-bottom: 1px solid var(--color-border-1);
+            padding-top: 6px;
+            padding-bottom: 6px;
+            font-size: 12px;
+          }
 
-        .level-table-clean .ant-table-tbody > tr > td {
-          border-bottom: 1px solid
-            color-mix(in srgb, var(--color-border-1) 70%, transparent);
-          padding-top: 6px;
-          padding-bottom: 6px;
-          font-size: 12px;
-        }
+          .level-table-clean .ant-table-tbody > tr > td {
+            border-bottom: 1px solid
+              color-mix(in srgb, var(--color-border-1) 70%, transparent);
+            padding-top: 6px;
+            padding-bottom: 6px;
+            font-size: 12px;
+          }
 
-        .level-table-clean .ant-table-tbody > tr:last-child > td {
-          border-bottom: none;
-        }
+          .level-table-clean .ant-table-tbody > tr:last-child > td {
+            border-bottom: none;
+          }
 
-        .level-table-clean .ant-table-cell::before {
-          display: none !important;
-        }
-      `}</style>
-      {loading ? (
-        <div className="flex justify-center pt-[20px] mt-[20vh]">
-          <Spin spinning={loading} />
-        </div>
-      ) : (
-        <div className="h-full">
-          <NoDispatchConfigCard
-            expanded={expanded}
-            activationLoading={activationLoading}
-            editMode={editMode}
-            form={form}
-            config={config}
-            assigneeOptions={assigneeOptions}
-            notifyOptions={notifyOptions}
-            channelLoading={channelLoading}
-            updateLoading={updateLoading}
-            onToggleActivation={handleToggleActivation}
-            onEnterEdit={enterEdit}
-            onCancelEdit={cancelEdit}
-            onConfirmEdit={confirmEdit}
-          />
+          .level-table-clean .ant-table-cell::before {
+            display: none !important;
+          }
+        `}</style>
+        {loading ? (
+          <div className="flex justify-center pt-[20px] mt-[20vh]">
+            <Spin spinning={loading} />
+          </div>
+        ) : (
+          <div className="h-full">
+            <NoDispatchConfigCard
+              expanded={expanded}
+              activationLoading={activationLoading}
+              editMode={editMode}
+              form={form}
+              config={config}
+              assigneeOptions={assigneeOptions}
+              notifyOptions={notifyOptions}
+              channelLoading={channelLoading}
+              updateLoading={updateLoading}
+              onToggleActivation={handleToggleActivation}
+              onEnterEdit={enterEdit}
+              onCancelEdit={cancelEdit}
+              onConfirmEdit={confirmEdit}
+            />
 
-          <LevelManagementPanel
-            levelMeta={levelMeta}
-            onOpenLevelModal={openLevelModal}
-            onDeleteLevel={handleDeleteLevel}
-          />
-        </div>
-      )}
+            <ItsmIntegrationCard users={assigneeOptions} channels={channelList.filter(channel => channel.channel_type !== "im_notification").map(channel => ({ label: channel.name, value: channel.id }))} />
 
-      <LevelFormModal
-        open={levelModalOpen}
-        form={levelForm}
-        editingLevel={editingLevel}
-        currentLevelType={currentLevelType}
-        submitting={levelSubmitLoading}
-        onCancel={closeLevelModal}
-        onSubmit={submitLevel}
-      />
-    </Card>
+            <LevelManagementPanel
+              levelMeta={levelMeta}
+              onOpenLevelModal={openLevelModal}
+              onDeleteLevel={handleDeleteLevel}
+            />
+          </div>
+        )}
+
+        <LevelFormModal
+          open={levelModalOpen}
+          form={levelForm}
+          editingLevel={editingLevel}
+          currentLevelType={currentLevelType}
+          submitting={levelSubmitLoading}
+          onCancel={closeLevelModal}
+          onSubmit={submitLevel}
+        />
+      </Card>
+    </div>
   );
 }

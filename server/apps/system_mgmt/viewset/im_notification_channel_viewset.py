@@ -1,36 +1,27 @@
-from django.db.models import Prefetch, Q
+from django.db import transaction
+from django.db.models.deletion import ProtectedError
 from django.http import JsonResponse
 from rest_framework.decorators import action
 from rest_framework.response import Response
 
 from apps.core.decorators.api_permission import HasPermission
 from apps.core.utils.viewset_utils import MaintainerViewSet
-from apps.system_mgmt.models import IMNotificationChannel, IMNotificationSyncRun
-from apps.system_mgmt.serializers.im_notification_channel_serializer import (
-    IMNotificationChannelSerializer,
-    IMNotificationSyncRunSerializer,
-    IMNotificationUserMappingSerializer,
-)
-from apps.system_mgmt.services.im_notification_service import (
-    create_im_notification_sync_run,
-    send_im_notification,
-    send_im_notification_to_users,
-)
-from apps.system_mgmt.tasks import execute_im_notification_sync_run_task
+from apps.system_mgmt.models import IMAccountAssociation, IMNotificationChannel
+from apps.system_mgmt.serializers.im_notification_channel_serializer import IMNotificationChannelSerializer
+from apps.system_mgmt.services.im_channel_access import can_access_im_channel, filter_accessible_im_channels, get_user_group_ids
+from apps.system_mgmt.services.im_notification_service import send_im_notification, send_im_notification_to_users
 from apps.system_mgmt.utils.operation_log_utils import log_operation
+from apps.system_mgmt.viewset.im_account_association_viewset import optional_instance_id
 from config.drf.pagination import CustomPageNumberPagination
+
+_IM_CHANNEL_IN_USE_FALLBACK = "This IM notification channel is still used by other business configs and cannot be deleted"
+ACCOUNT_ASSOCIATION_OPTION_LIMIT = 500
 
 
 class IMNotificationChannelViewSet(MaintainerViewSet):
     queryset = (
-        IMNotificationChannel.objects.select_related("integration_instance")
-        .prefetch_related(
-            Prefetch(
-                "sync_runs",
-                queryset=IMNotificationSyncRun.objects.order_by("-started_at", "-id")[:1],
-                to_attr="_prefetched_latest_run",
-            )
-        )
+        IMNotificationChannel.objects.select_related("integration_instance", "account_association")
+        .prefetch_related("tags")
         .all()
         .order_by("name", "id")
     )
@@ -39,63 +30,56 @@ class IMNotificationChannelViewSet(MaintainerViewSet):
     ordering = ("-id",)
 
     def _get_user_group_ids(self, user):
-        if getattr(user, "is_superuser", False):
-            return None
-        return {g["id"] for g in getattr(user, "group_list", [])}
+        return get_user_group_ids(user)
 
     def _filter_by_accessible_teams(self, queryset, user):
-        if getattr(user, "is_superuser", False):
-            return queryset
-
-        user_group_ids = self._get_user_group_ids(user)
-        if not user_group_ids:
-            return queryset.none()
-
-        query = Q()
-        for group_id in user_group_ids:
-            query |= Q(team__contains=group_id)
-        return queryset.filter(query)
+        return filter_accessible_im_channels(queryset, user)
 
     def _validate_channel_permission(self, request, channel):
-        if getattr(request.user, "is_superuser", False):
-            return True, None
-
-        user_group_ids = self._get_user_group_ids(request.user)
-        channel_team_ids = set(channel.team or [])
-
-        if not user_group_ids or not user_group_ids.intersection(channel_team_ids):
-            message = (
-                self.loader.get("error.no_permission_access_team", "无权访问该团队数据")
-                if self.loader
-                else "无权访问该团队数据"
-            )
+        if not can_access_im_channel(request.user, channel):
+            message = self.loader.get("error.no_permission_access_team", "无权访问该团队数据") if self.loader else "无权访问该团队数据"
             return False, JsonResponse({"result": False, "message": message}, status=403)
         return True, None
 
-    def _validate_team_in_user_scope(self, request, team_values):
+    def _normalize_team_ids(self, team_values):
+        if isinstance(team_values, (int, str)):
+            team_values = [team_values]
+        if team_values is None:
+            return [], False
+        if not isinstance(team_values, (list, tuple, set)):
+            return [], True
+
+        normalized = []
+        for value in team_values:
+            try:
+                parsed = int(value)
+            except (TypeError, ValueError):
+                return [], True
+            if parsed <= 0:
+                return [], True
+            normalized.append(parsed)
+        return normalized, False
+
+    def _team_required_error(self):
+        message = self.loader.get("error.channel_team_required", "请选择渠道所属组织") if self.loader else "请选择渠道所属组织"
+        return JsonResponse({"result": False, "message": message}, status=400)
+
+    def _validate_team_in_user_scope(self, request, team_values, require_team=False):
+        normalized, has_invalid_team = self._normalize_team_ids(team_values)
+        if has_invalid_team or (require_team and not normalized):
+            return False, self._team_required_error()
+
         if getattr(request.user, "is_superuser", False):
             return True, None
 
         user_group_ids = self._get_user_group_ids(request.user)
         if not user_group_ids:
-            return False, JsonResponse({"result": False, "message": "无权访问该团队数据"}, status=403)
-
-        normalized = []
-        if isinstance(team_values, (int, str)):
-            team_values = [team_values]
-        for value in team_values or []:
-            try:
-                normalized.append(int(value))
-            except (TypeError, ValueError):
-                continue
+            message = self.loader.get("error.no_permission_access_team", "无权访问该团队数据") if self.loader else "无权访问该团队数据"
+            return False, JsonResponse({"result": False, "message": message}, status=403)
 
         invalid = set(normalized) - user_group_ids
         if invalid:
-            message = (
-                self.loader.get("error.no_permission_for_groups", "您没有以下组织的权限")
-                if self.loader
-                else "您没有以下组织的权限"
-            )
+            message = self.loader.get("error.no_permission_for_groups", "您没有以下组织的权限") if self.loader else "您没有以下组织的权限"
             return False, JsonResponse({"result": False, "message": message}, status=403)
         return True, None
 
@@ -123,13 +107,22 @@ class IMNotificationChannelViewSet(MaintainerViewSet):
     @HasPermission("channel_list-Add")
     def create(self, request, *args, **kwargs):
         team_values = request.data.get("team")
-        is_valid, error_response = self._validate_team_in_user_scope(request, team_values)
+        is_valid, error_response = self._validate_team_in_user_scope(request, team_values, require_team=True)
         if not is_valid:
             return error_response
 
         response = super().create(request, *args, **kwargs)
         if response.status_code == 201:
-            log_operation(request, "create", "channel", f"新增IM应用通知: {response.data.get('name', '')}")
+            log_operation(
+                request,
+                "create",
+                "system-manager",
+                f"新增IM应用通知: {response.data.get('name', '')}",
+                target_type="im_notification_channel",
+                target_id=response.data.get("id"),
+                target_name=response.data.get("name", ""),
+                outcome="success",
+            )
         return response
 
     @HasPermission("channel_list-Edit")
@@ -139,14 +132,24 @@ class IMNotificationChannelViewSet(MaintainerViewSet):
         if not is_valid:
             return error_response
 
-        team_values = request.data.get("team") or getattr(obj, "team", None)
-        is_valid, error_response = self._validate_team_in_user_scope(request, team_values)
+        has_team = "team" in request.data
+        team_values = request.data.get("team") if has_team else getattr(obj, "team", None)
+        is_valid, error_response = self._validate_team_in_user_scope(request, team_values, require_team=has_team)
         if not is_valid:
             return error_response
 
-        response = super().update(request, *args, **kwargs)
+        response = super().update(request, *args, partial=True, **kwargs)
         if response.status_code == 200:
-            log_operation(request, "update", "channel", f"编辑IM应用通知: {response.data.get('name', '')}")
+            log_operation(
+                request,
+                "update",
+                "system-manager",
+                f"编辑IM应用通知: {response.data.get('name', '')}",
+                target_type="im_notification_channel",
+                target_id=obj.id,
+                target_name=response.data.get("name", ""),
+                outcome="success",
+            )
         return response
 
     @HasPermission("channel_list-Delete")
@@ -157,55 +160,55 @@ class IMNotificationChannelViewSet(MaintainerViewSet):
             return error_response
 
         channel_name = obj.name
-        obj.delete_sync_periodic_task()
-        response = super().destroy(request, *args, **kwargs)
+        try:
+            with transaction.atomic():
+                response = super().destroy(request, *args, **kwargs)
+        except ProtectedError:
+            loader = self.loader
+            message = loader.get("error.im_channel_in_use", _IM_CHANNEL_IN_USE_FALLBACK) if loader else _IM_CHANNEL_IN_USE_FALLBACK
+            return JsonResponse(
+                {
+                    "result": False,
+                    "code": "IM_CHANNEL_IN_USE",
+                    "message": message,
+                },
+                status=409,
+            )
+
         if response.status_code in (200, 204):
-            log_operation(request, "delete", "channel", f"删除IM应用通知: {channel_name}")
+            log_operation(
+                request,
+                "delete",
+                "system-manager",
+                f"删除IM应用通知: {channel_name}",
+                target_type="im_notification_channel",
+                target_id=obj.id,
+                target_name=channel_name,
+                outcome="success",
+            )
         return response
 
-    @action(methods=["POST"], detail=True)
-    @HasPermission("channel_list-Edit")
-    def sync_mappings(self, request, *args, **kwargs):
-        channel = self.get_object()
-        is_valid, error_response = self._validate_channel_permission(request, channel)
-        if not is_valid:
-            return error_response
-        result = create_im_notification_sync_run(channel.id)
-        if not result.get("result"):
-            return JsonResponse(result, status=400)
-        run_id = result["data"]["run_id"]
-        execute_im_notification_sync_run_task.delay(run_id)
-        return JsonResponse(result, status=200)
-
-    @action(methods=["GET"], detail=True)
+    @action(methods=["GET"], detail=False, url_path="account_association_options")
     @HasPermission("channel_list-View")
-    def mappings(self, request, *args, **kwargs):
-        channel = self.get_object()
-        is_valid, error_response = self._validate_channel_permission(request, channel)
-        if not is_valid:
-            return error_response
-        queryset = channel.user_mappings.all()
-        page = self.paginate_queryset(queryset)
-        if page is not None:
-            serializer = IMNotificationUserMappingSerializer(page, many=True)
-            return self.get_paginated_response(serializer.data)
-        serializer = IMNotificationUserMappingSerializer(queryset, many=True)
-        return Response(serializer.data)
-
-    @action(methods=["GET"], detail=True)
-    @HasPermission("channel_list-View")
-    def records(self, request, *args, **kwargs):
-        channel = self.get_object()
-        is_valid, error_response = self._validate_channel_permission(request, channel)
-        if not is_valid:
-            return error_response
-        queryset = IMNotificationSyncRun.objects.filter(channel=channel).order_by("-started_at", "-id")
-        page = self.paginate_queryset(queryset)
-        if page is not None:
-            serializer = IMNotificationSyncRunSerializer(page, many=True)
-            return self.get_paginated_response(serializer.data)
-        serializer = IMNotificationSyncRunSerializer(queryset, many=True)
-        return Response(serializer.data)
+    def account_association_options(self, request, *args, **kwargs):
+        queryset = IMAccountAssociation.objects.select_related("integration_instance").order_by("name", "id")
+        try:
+            instance_id = optional_instance_id(request.query_params.get("integration_instance_id"))
+        except ValueError:
+            return JsonResponse({"result": False, "message": "Integration instance must be an integer"}, status=400)
+        if instance_id is not None:
+            queryset = queryset.filter(integration_instance_id=instance_id)
+        data = [
+            {
+                "id": item.id,
+                "name": item.name,
+                "integration_instance_id": item.integration_instance_id,
+                "integration_instance_name": item.integration_instance.name,
+                "status": item.status,
+            }
+            for item in queryset[:ACCOUNT_ASSOCIATION_OPTION_LIMIT]
+        ]
+        return JsonResponse({"result": True, "data": data})
 
     @action(methods=["POST"], detail=True)
     @HasPermission("channel_list-Edit")

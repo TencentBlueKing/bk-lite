@@ -100,11 +100,26 @@ base_constant:
   time: 时间
   float: 浮点数
   json: JSON
+skill:
+  default_prompt: |-
+    你是关于专业机器人，请按照以下要求进行回复
+    1、请根据用户的问题，从知识库检索关联的知识进行总结回复
+    2、请根据用户需求，从工具中选取适当的工具进行执行
+    3、回复的语句请保证准确，不要杜撰
+    4、请按照要点有条理的梳理答案
 error:
+  network_whitelist_required: 目标 IP 不在白名单内，请前往系统管理的白名单管理中添加。
+  go_to_network_whitelist: 前往白名单管理
+  connection_target_forbidden: 该目标地址不允许访问。
+  message_required: 请提供消息内容
+  execution_id_required: execution_id 为必填项
+  execution_not_found: 未找到执行记录
+  llm_timeout: 智能体执行超时（>{seconds}s），请稍后重试
+  agent_execution_failed: 智能体执行失败
   no_group_id: 无组 ID
   no_view_permission: 你没有权限查看此实例
   model_in_use: 无法删除，仍被 {count} 个知识图谱引用。
-  vendor_in_use: 无法删除，仍被 {count} 个模型引用。
+  vendor_model_delete_denied: 你没有权限删除此供应商下的部分模型。
   delete_failed: 删除失败
   knowledge_graph_not_completed: 知识图谱未完成
   llm_model_name_exists: 组 {validate_msg} 中已存在同名 LLM 模型。
@@ -116,6 +131,7 @@ error:
   file_import_failed: 文件导入失败。
   bot_quota_exceeded: 机器人数量超过配额限制。
   bot_node_id_required: Bot ID 和 Node ID 为必填项。
+  invalid_is_test: is_test 必须为 true 或 false
   update_failed: 更新失败
   bot_not_online: 没有在线的机器人
   knowledge_graph_training: 知识图谱正在训练，无法删除
@@ -123,6 +139,7 @@ error:
   training_document_no_retrain: 训练文档不可重新训练
   qa_pair_update_failed: 更新 QA 对失败。
   skill_quota_exceeded: 技能数量超过配额限制。
+  run_model_call_limit_range: 每步调用次数须在 1 到 100 之间
   pilot_start_failed: Pilot 启动失败。
   no_delete_permission: 你没有权限删除此实例
   generate_question_failed: 生成问题失败
@@ -183,6 +200,37 @@ error:
   no_bot_stop_permission: 你没有权限停止此机器人
   knowledge_base_training: 知识库正在训练，无法修改。
   knowledge_base_used_by_skills: 该知识库正在被以下技能使用，无法删除：{skill_names}
+  knowledge_base_build_running: 知识库存在运行中的构建任务,请等待完成后再操作
+  knowledge_base_build_running_wait: 知识库存在运行中的构建任务，请等待完成后再操作
+  knowledge_base_build_running_retry: 知识库存在运行中的构建任务，请等待完成后再重试
+  builtin_skill_package_not_deletable: 内置技能包不可删除
+  builtin_tool_not_deletable: 内置工具不可删除
+  system_tags_not_removable: 系统标签不能删除
+  skill_package_zip_required: 请上传技能包 ZIP 文件
+  skill_package_must_be_zip: 技能包必须是 ZIP 文件
+  skill_package_file_missing: 技能包文件不存在
+  skill_package_missing_file: 技能包缺少 {filename}
+  no_embedding_model: 知识库未配置向量模型,无法重建索引
+  material_build_in_progress: 资料正在构建中，请勿重复提交
+  knowledge_base_required: knowledge_base 必填
+  material_ids_required: material_ids 必填
+  material_ids_invalid: material_ids 必须为整数列表
+  material_ids_too_many: 单次最多删除 200 条资料
+  material_not_in_knowledge_base: 资料不存在或不属于当前知识库
+  material_delete_in_progress: 资料正在构建中，请等待完成后再删除
+  material_build_dispatch_failed: 知识构建任务投递失败，请稍后重试
+  material_no_source_file: 该资料没有可下载的原始文件
+  material_source_file_missing: 原始文件不存在
+  object_storage_unavailable: 对象存储不可用，请稍后重试
+  archived_page_not_editable: 已归档知识页面不可编辑,请先恢复
+  page_reindex_requires_active: 只有启用中的知识页面可以重建索引
+  page_reindex_requires_version: 知识页面无当前版本,无法重建索引
+  no_skill_channel_permission: 无权管理该智能体渠道
+  local_memory_no_test: 本地存储无需测试
+  memory_connection_test_unimplemented: 连接测试未实现
+  build_task_dispatch_failed: 构建任务下发失败，请重试
+  knowledge_base_protected: 知识库仍被受保护引用占用，无法删除，请稍后重试或联系管理员
+  knowledge_base_delete_failed: '删除知识库失败: {error}'
   knowledge_base_delete_related_data_failed: 删除关联数据失败，请重试
   crontab_expression_required: crontab 表达式为必填项
   invalid_crontab_expression: '无效的 crontab 表达式：{expression}'
@@ -204,17 +252,174 @@ tools:
   monitor:
     name: 监控
     description: |
-      使用当前用户的监控身份查询 BK-Lite 监控对象、实例、指标和告警。
+      用当前用户身份查询 BK-Lite 监控数据：已纳管对象与实例、指标定义与时序、主机资源快照，以及监控策略产生的活跃告警与告警历史。
+      覆盖主机、Kubernetes、中间件等对象上的 CPU/内存/磁盘/业务等指标。
     tools:
       monitor_list_objects:
-        description: 获取可用的监控对象类型列表。
+        description: 列出已纳管的监控对象类型。
+      monitor_list_object_instances:
+        description: 按对象类型分页列出监控实例（含名称、IP）。每页最多 100 条，keyword 在分页前过滤。
+      monitor_list_object_metrics:
+        description: 列出某对象类型下的指标定义。
+      monitor_list_instance_metrics:
+        description: 列出某实例已采集的指标。
+      monitor_query_metric_data:
+        description: 查询指定指标的时序数据。没写时区的时间按当前用户时区理解；写了 Z 或 ±HH:MM 则按该偏移。省略则查近 1 小时。
+      monitor_summarize_metric_trend:
+        description: 按最近的监控历史估算当前值、每天变化，以及还有几天会到阈值。没到阈值的也会列出。
+      monitor_list_active_alerts:
+        description: 查询监控策略产生的实例活跃告警（监控详情页告警列表，非告警中心工单）。
+      monitor_query_alert_segments:
+        description: 按时间窗查询监控策略告警历史片段。没写时区的时间按当前用户时区理解。
+      monitor_get_host_resource_snapshot:
+        description: 查询主机 CPU/内存/磁盘均值与最高值快照。
+      monitor_get_host_resource_top_by_time:
+        description: 按时间窗查询全量主机 CPU/内存/磁盘使用率排行（Top N）。没写时区的时间按当前用户时区理解。
+      monitor_list_policy_groups:
+        description: 列出当前组织可见的监控策略组。
+      monitor_get_policy_group:
+        description: 查看策略组的规则、检测频率和通知。
+      monitor_list_standalone_policies:
+        description: 列出单策略。策略组里的规则不在其中。
+      monitor_get_standalone_policy:
+        description: 查看一条单策略的告警条件。
+      monitor_get_instance_policy:
+        description: 查看实例所在策略组和覆盖它的单策略。
+      monitor_list_condition_metrics:
+        description: 列出可用来编写告警条件的指标。
+      monitor_preview_policy_change:
+        description: 预览监控策略修改，不保存。
+      monitor_apply_policy_change:
+        description: 按已确认的预览内容保存监控策略修改。
+  mlops:
+    name: MLOps
+    description: |
+      调用已绑定的 MLOps 时序预测服务，或用已绑定的日志聚类发布记录归纳日志。模型不心算外推，也不自己选择未绑定的服务。
+    tools:
+      mlops_predict_timeseries:
+        description: 按未来天数预测已绑定服务上的时序。summary 比较多条序列，trend 只看一条序列的走势。
+      mlops_predict_log_clustering:
+        description: 用已绑定的日志聚类发布记录归纳日志。有 txt 附件时读附件，否则可使用用户原文，再否则在已选择日志工具时查询日志中心。
+  job_mgmt:
+    name: 作业管理
+    description: |
+      用当前用户和当前组织执行脚本库脚本、自定义脚本，并分发本会话暂存的文件。
+      可按脚本、定时任务和时间范围查询历史执行，再按作业号读取脚本输出。也可按 Playbook 包内路径选择脚本。没有输出时给出作业记录链接。文件分发终态只看成功或失败；还在执行时给出作业记录链接，请用户到作业管理查看。
+    tools:
+      job_mgmt_list_scripts:
+        description: 列出当前组织的脚本库脚本，不含脚本正文。即使只有一个也要让用户确认名称和类型。
+      job_mgmt_list_playbook_scripts:
+        description: 按名称或路径列出当前组织的 Playbook 脚本，不含文件内容。
+      job_mgmt_describe_script:
+        description: 查看脚本参数定义。加密默认值保持掩码。
+      job_mgmt_search_targets:
+        description: 按名称或 IP 查找目标。执行时 target_ids 复制返回的 id，不要复制 IP 或名称。
+      job_mgmt_list_targets:
+        description: 按来源分页列出目标。执行时 target_ids 复制返回的 id。下一页把 next_cursor 填进参数 cursor。
+      job_mgmt_run_library:
+        description: 按脚本编号执行脚本库脚本。target_source 填作业管理目标或节点管理目标。target_ids 填查询结果的 id，多个用英文逗号连接；作业管理是数字 id，节点管理是节点主键，不要填 IP。
+      job_mgmt_run_custom:
+        description: 执行经用户确认的自定义脚本，可由智能体生成。script_type 只能是 shell、python、powershell、bat。target_ids 填查询结果的 id，不要填 IP。Linux 只接受 shell 和 python，Windows 只接受 powershell 和 bat。
+      job_mgmt_distribute:
+        description: 分发本会话暂存文件。target_ids 填查询结果的 id，不要填 IP。终态只有成功或失败。未结束时给出作业记录链接，请用户到作业管理查看，不要说成失败。
+      job_mgmt_list_executions:
+        description: 按脚本、定时任务和创建时间分页查询历史作业，返回执行 ID、状态和目标计数。用执行 ID 查询脚本输出。
+      job_mgmt_query:
+        description: 按作业号查询当前组织的作业；未指定时查询本会话最近的作业，不重新提交。
+      job_mgmt_schedule_watch:
+        description: 用户同意后按间隔查看同一个作业号，不重新执行。
+  cmdb:
+    name: CMDB
+    description: |
+      用当前用户身份查询和变更 BK-Lite CMDB 资产：模型、实例增删改查、关联与拓扑、全文检索。权限由服务端校验。
+    tools:
+      cmdb_list_models:
+        description: 列出有权限的 CMDB 模型，不含属性定义。
+      cmdb_get_model_info:
+        description: 按 model_id 获取模型详情。
+      cmdb_list_model_attrs:
+        description: 列出模型属性。
+      cmdb_search_instances:
+        description: 按模型分页查询实例。
+      cmdb_get_instance:
+        description: 按 UUID 获取实例详情。
+      cmdb_get_monitor_ids:
+        description: 按 CMDB 实例 UUID 查询已联动的监控实例 ID。
+      cmdb_create_instance:
+        description: 创建实例。
+      cmdb_update_instance:
+        description: 更新实例。
+      cmdb_batch_update_instances:
+        description: 批量更新实例。
+      cmdb_delete_instance:
+        description: 删除实例。
+      cmdb_batch_delete_instances:
+        description: 批量删除实例。
+      cmdb_topo_search:
+        description: 查询实例拓扑。
+      cmdb_topo_expand:
+        description: 展开实例拓扑。
+      cmdb_list_model_associations:
+        description: 列出模型关联定义。
+      cmdb_list_instance_associations:
+        description: 列出实例关联。
+      cmdb_list_associated_instances:
+        description: 列出关联实例。
+      cmdb_create_instance_association:
+        description: 创建实例关联。
+      cmdb_delete_instance_association:
+        description: 删除实例关联。
+      cmdb_fulltext_search_stats:
+        description: 跨模型全文检索统计。只返回命中总数和各模型条数，不返回实例。
+      cmdb_fulltext_search_by_model:
+        description: 按模型分页全文检索实例。model_id 用统计结果或用户点名的模型，每页最多 100 条。
+  alerts:
+    name: 告警中心
+    description: |
+      用当前用户身份查询统一告警中心的告警列表、详情与关联事件。只读，不支持认领或关闭。
+    tools:
+      alerts_list_alerts:
+        description: 查询告警中心工单列表。status=active 表示未关闭的活动告警。中文正文关键字只使用调用时传入、且原样出现在用户原话里的词。状态、时间和查询口头语不会变成关键字，中英文都一样。问句里的普通英文单词和输出格式也不会变成关键字。可按状态、级别筛选。start、end 按创建时间筛选，不传则不筛选。没写时区按当前用户时区理解。
+      alerts_get_alert_detail:
+        description: 按告警 ID 查询告警详情。
+      alerts_list_alert_events:
+        description: 查询告警关联事件。
+  log:
+    name: 日志中心
+    description: |
+      用当前用户身份查询日志：列出可访问分组，按关键词做结构化检索，复杂场景可用原生 LogsQL。
+    tools:
+      log_list_groups:
+        description: 列出可访问的日志分组。
+      log_search_structured:
+        description: 按正文关键词查询日志。单次最多 100 条，默认 10。中文正文关键字只使用调用时传入、且原样出现在用户原话里的词。状态、时间和查询口头语不会变成关键字，中英文都一样。问句里的普通英文单词和输出格式也不会变成关键字。没写时区的时间按当前用户时区理解，例如 2026-10-22 14:28:00；写了 Z 或 ±HH:MM 则按该偏移。不传则查近 24 小时。
+      log_search_raw:
+        description: 使用原生 LogsQL 查询日志。单次最多 100 条，默认 10。没写时区的时间按当前用户时区理解，例如 2026-10-22 14:28:00；写了 Z 或 ±HH:MM 则按该偏移。不传则查近 24 小时。
+  ops_analysis_dashboard:
+    name: 运营分析仪表盘
+    description: |
+      用当前用户身份检索运营分析数据源，并把校验通过的方案应用到当前仪表盘。
+    tools:
+      search_data_sources:
+        description: 检索当前组织可用于搭建运营分析仪表盘的数据源。返回的 candidates[].id 是唯一合法的 dataSource，fields[].name 是唯一合法字段名，禁止编造。组件标题用 fields[].title，说明用 fields[].description。chart_type 是该数据源允许的图表。一张盘要混用目录里实际支持的类型，不要全部做成 single。概览源最多两个 single 或 gauge，其余改用 pie、topN、line、table 的其他数据源。没有点名地址、SQL、接口或全名时不要调用 resolve_dashboard_data_origin，有候选就调用 prepare_dashboard_proposal。一个能用的都没有时说明没有适配并询问是否新增。用户已经给出地址、SQL 或接口时再调用 resolve_dashboard_data_origin 核对。指定了来源且有多条对得上时，先列出名称和 query，等用户选定，选定前不要写入画布。不要只回复文字，也不要让用户手工添加。
+      prepare_dashboard_proposal:
+        description: 校验并应用运营分析仪表盘方案。通过后页面直接写入当前画布，不要再次调用。proposal.schemaVersion 固定为 "1.0"。layout 是扁平组件数组，禁止 row、children。dataSource 只能填 search_data_sources 返回的数字 id，字段只能填该数据源 fields 里的 name。chartType 必须属于该数据源的 chart_type。single 和 gauge 的 selectedFields 必须有一个字段。pie 填写 dimensionField 与 valueField。画布 12 列，同一行宽度之和不得超过 12。dashboard_id 用 current。用户要求搭建时必须调用本工具，不能只输出文字方案。
+      resolve_dashboard_data_origin:
+        description: 决定仪表盘组件的数据从哪来。能复用已有数据源就复用。模糊搭盘没有定位信息时不要调用本工具，去检索再配置，不要追问类型。给出了地址、SQL 或接口但当前组织没有对应源时，先问是否新增，同意且必填项齐了再确认保存。确认不能代替是否新增。缺什么只问什么，端口不要默认。不新建命名空间，不修改内置数据源。
   attachment_file:
     name: 工作流附件文件
     description: |
-      为工作流执行生成 Markdown、PDF 或 Word 附件文件，并返回可下载链接。
+      生成 TXT、Markdown、PDF、Word、PowerPoint、Excel 或 CSV 附件。仅当用户明确要求生成、导出或写入新文件时使用；询问已有文件内容时不要使用。
     tools:
       generate_attachment_file:
-        description: 生成工作流附件文件，保存到 MinIO 后端存储，并返回下载链接。
+        description: 生成 txt、md、pdf、docx、pptx、xlsx 或 csv 附件并返回下载链接。txt 和 md 用纯文本；pptx 按标题分页；xlsx 和 csv 需要带表头的逗号分隔数据。用户要 PPT 时必须用 pptx，禁止降级成 docx。用户要 txt 时不要改成 md。
+  conversation_skill_package:
+    name: 生成技能包
+    description: |
+      把对话内容或公开 GitHub 仓库做成可执行的技能包。
+    tools:
+      prepare_conversation_skill_package:
+        description: 把对话内容或公开 GitHub 仓库做成可执行的技能包。
   kubernetes:
     name: Kubernetes工具
     description: |
@@ -257,7 +462,7 @@ tools:
          - rollback_deployment: 回滚部署
     tools:
       analyze_deployment_configurations:
-        description: 分析 Deployment 配置的合理性，检查每个 Deployment 的资源配置、探针设置、副本策略等，评估配置是否合理并识别潜在问题。
+        description: 分析 Deployment 配置的合理性，检查每个 Deployment 的资源配置、探针设置、副本策略等，评估配置是否合理并识别潜在问题。用户要求全部/所有工作负载时不要传 name，也不要擅自传未提及的 namespace；name 仅在用户明确点名某个 Deployment 时使用。
       analyze_pod_restart_pattern:
         description: 深度分析Pod重启模式，定位根本原因。分析容器退出码含义、识别CrashLoopBackOff重启模式、关联最近事件，提供针对性修复建议。
       batch_restart_pods:
@@ -300,6 +505,8 @@ tools:
         description: 描述指定的Kubernetes资源，获取资源的详细信息，类似于 kubectl describe
       diagnose_kubernetes_pod_issues:
         description: 深度诊断单个Pod的所有问题 - 一站式故障排查
+      collect_pod_restart_evidence:
+        description: 已知具体Pod时采集重启原因取证包（时钟、lastState、事件、上一轮死前日志），不要用于告警RCA或查看当前日志
       diagnose_pending_pod_issues:
         description: 诊断Pod Pending调度失败的根本原因
       explain_kubernetes_resource:
@@ -312,6 +519,8 @@ tools:
         description: 发现集群中所有失败或异常的Pod
       get_high_restart_kubernetes_pods:
         description: 发现频繁重启的不稳定Pod
+      get_recently_restarted_kubernetes_pods:
+        description: 按最近一次重启时间列出最近重启过的Pod
       get_kubernetes_contexts:
         description: 获取kubectl上下文信息，显示当前可用的上下文和当前活动的上下文
       get_kubernetes_namespaces:
@@ -431,10 +640,10 @@ tools:
       - current_time: 获取当前时间工具
 
       **工具列表：**
-      - get_current_time: 获取当前系统时间，支持指定时区
+      - get_current_time: 获取当前用户时区下的当前时间
     tools:
       get_current_time:
-        description: 这个工具可以用于获取当前时间
+        description: 获取当前用户时区下的当前时间。时区缺失或非法时使用 Asia/Shanghai。当涉及到时间信息，为避免模型的时间信息异常，优先调用 get_current_time 获取当前时间进行推算。
   duckduckgo:
     name: DuckDuckGo搜索
     description: |
@@ -750,39 +959,22 @@ tools:
   python:
     name: Python执行
     description: |
-      Python工具模块
-
-      这个模块包含了所有Python相关的工具函数：
-      - executor: Python代码执行工具
-
-      **主要特性：**
-      - 安全执行Python代码
-      - 支持数据处理和计算
-      - 返回执行结果
-
-      **工具列表：**
-      - python_execute_direct: 直接执行Python代码
+      在 Server 子进程中处理本轮工作区文件、附件和工具结果。支持解析、聚合和生成文件。
+      使用相对路径 large_tool_results/<文件名> 读取完整工具结果。
+      代码拥有 Server 运行用户的系统权限，不提供宿主隔离。目标主机或容器节点操作只走授权作业工具。
     tools:
       python_execute_direct:
-        description: 直接执行Python代码的工具，不允许执行高危的、恶意的代码，支持数据处理和计算并返回执行结果
+        description: 用 Python 处理本轮工作区文件与工具结果，目标主机或容器节点操作只走授权作业工具
   shell:
     name: Shell执行
     description: |
-      Shell工具模块
-
-      在系统shell中执行命令，用于自动化运维、构建、部署、信息获取等场景。
-
-      **安全要求：**
-      1. 不允许执行高危命令（如 rm -rf /, dd, mkfs 等）
-      2. 不允许执行需要交互式输入的命令
-      3. 不允许执行可能泄露敏感信息的命令
-      4. 执行前应明确命令用途与风险
-
-      **工具列表：**
-      - shell_execute: 执行shell命令列表，按顺序执行并返回结果
+      在 Server 子进程中处理本轮工作区文件和工具结果，与 Python 和技能 execute 共享本轮工作目录。
+      使用相对路径 large_tool_results/<文件名> 读取完整工具结果。命令列表在同一个 shell 中依次执行。
+      默认总超时 120 秒，合并输出最多 64 KiB，不支持交互式输入。
+      命令拥有 Server 运行用户的系统权限，不提供宿主隔离。目标主机或容器节点操作只走授权作业工具。
     tools:
       shell_execute:
-        description: 在系统shell中执行命令列表，按顺序执行并返回每个命令的执行结果，包括标准输出、标准错误和退出码
+        description: 用 Shell 处理本轮工作区文件与工具结果，目标主机或容器节点操作只走授权作业工具
   browser_use:
     name: 浏览器自动化
     description: |
@@ -840,21 +1032,42 @@ tools:
       SQL Server 操作工具模块
 
       提供 Microsoft SQL Server 连接管理、结构查看、安全查询与诊断能力，便于 Agent 查看和操作 SQL Server 数据库。
+  activedirectory:
+    name: Active Directory
+    description: |
+      Active Directory 查询工具
+
+      按表查询域中的用户、组、计算机等对象，可查看表结构，并用只读 SQL 检索数据。
+    tools:
+      activedirectory_get_tables:
+        description: 列出可查询的 Active Directory 对象表（如用户、组、计算机），结果为 CSV。
+      activedirectory_get_columns:
+        description: 查看指定表的字段列表与类型说明，结果为 CSV。
+      activedirectory_run_query:
+        description: 对 Active Directory 虚拟表执行只读 SELECT 查询，支持 JOIN、条件筛选与排序，结果为 CSV。一次查询会在内部翻完匹配的 LDAP 页，不需要指定页码。列上的等于、LIKE、AND、OR 会先交给域控筛选，单次查询上限只作用于匹配对象；无法下推的条件才先读到上限再在本地过滤。每个域控按自己配置的条数停止，未配置时为 10000 条，超出时结果会标明已截断。
   elasticsearch:
     name: Elasticsearch
     description: |
       Elasticsearch 操作工具模块
 
       提供 Elasticsearch 连接管理、索引查看与检索查询能力，便于 Agent 查看和操作 Elasticsearch 集群。
-  kubernetes_data_collection:
-    name: Kubernetes 数据采集
-    description: |
-      Kubernetes 数据采集工具模块
-
-      采集 Kubernetes 集群资源、指标与事件，用于巡检、可观测性与分析场景。
   agent_browser:
     name: 智能浏览器
     description: |
       智能浏览器工具模块
 
       提供 Agent 驱动的浏览器自动化能力，用于访问网页并提取信息。
+
+skill_packages:
+  kubernetes-configuration:
+    name: Kubernetes 配置
+    description: |
+      面向 Kubernetes 工作负载部署与治理的场景技能包。
+
+      覆盖 Deployment/StatefulSet、网络策略、RBAC、Helm、排障、GitOps、服务网格与多集群等配置与运维场景。
+  ppt-master:
+    name: PPT Master
+    description: |
+      用于生成和修改可编辑演示文稿的场景技能包。
+
+      按对话产出原生 PPTX，并在同一对话里继续确认方案或改稿。

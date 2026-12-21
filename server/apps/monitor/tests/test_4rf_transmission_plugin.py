@@ -16,6 +16,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+from apps.core.utils.loader import LanguageLoader
+
 SERVER_ROOT = Path(__file__).resolve().parents[3]
 PLUGINS = SERVER_ROOT / "apps" / "monitor" / "support-files" / "plugins" / "Telegraf"
 BRAND_DIR = PLUGINS / "snmp" / "transmission_4rf"
@@ -33,7 +35,12 @@ TEMP_OID = "1.3.6.1.4.1.14817.7.3.1.2.51.8"
 FAN1_OID = "1.3.6.1.4.1.14817.7.3.1.2.21.1"
 FAN2_OID = "1.3.6.1.4.1.14817.7.3.1.2.21.2"
 
-EXPECTED_METRICS = {"device_temperature_celsius", "device_fan_state"}
+EXPECTED_METRICS = {
+    "device_temperature_celsius",
+    "device_fan_state",
+    "device_transmitter_temperature_celsius",
+    "device_power_rail_state",
+}
 ABSENT_METRICS = (
     "snmp_uptime", "interface_ifHCInOctets", "interface_ifHCOutOctets",
     "device_total_incoming_traffic", "device_total_outgoing_traffic",
@@ -69,7 +76,7 @@ def toml_text():
 @pytest.fixture(scope="module")
 def languages():
     return {
-        lang: yaml.safe_load((LANGUAGE_DIR / f"{lang}.yaml").read_text(encoding="utf-8"))
+        lang: LanguageLoader("monitor", lang).translations
         for lang in ("zh-Hans", "en")
     }
 
@@ -113,9 +120,11 @@ def test_ui_is_pure_snmp_form(ui):
 @pytest.mark.unit
 def test_metrics_is_vendor_delta_child(metrics):
     names = {metric["name"] for metric in metrics["metrics"]}
-    assert names == EXPECTED_METRICS
-    assert all(name not in names for name in ABSENT_METRICS)
-    assert sorted(metrics["supplementary_indicators"]) == sorted(EXPECTED_METRICS)
+    floor = {"snmp_uptime", "interface_ifHCInOctets", "interface_ifHCOutOctets"}
+    assert floor <= names
+    assert names - floor == EXPECTED_METRICS | {"device_fan_fan1_state"}
+    assert all(name not in names - floor for name in ABSENT_METRICS)
+    assert set(metrics["supplementary_indicators"]) - {"snmp_uptime"} == EXPECTED_METRICS
 
 
 @pytest.mark.unit
@@ -123,12 +132,16 @@ def test_temperature_and_fan_metric_contract(metrics):
     by_name = {metric["name"]: metric for metric in metrics["metrics"]}
     assert by_name["device_temperature_celsius"]["unit"] == "celsius"
     assert by_name["device_temperature_celsius"]["metric_group"] == "Temperature"
-    assert by_name["device_temperature_celsius"]["query"].startswith("max(")
+    assert by_name["device_temperature_celsius"]["query"] == (
+        f"device_temperature_celsius{{instance_type='transmission', collect_type='{COLLECT_TYPE}', __$labels__}}"
+    )
+    assert [item["name"] for item in by_name["device_temperature_celsius"]["dimensions"]] == ["index"]
     fan = by_name["device_fan_state"]
     assert fan["metric_group"] == "Hardware Status"
     assert fan["data_type"] == "Enum"
     assert {option["id"] for option in json.loads(fan["unit"])} == {1, 2}
-    assert fan["query"].startswith("max(")
+    assert fan["query"] == f"device_fan_state{{instance_type='transmission', collect_type='{COLLECT_TYPE}', __$labels__}}"
+    assert [item["name"] for item in fan["dimensions"]] == ["index"]
 
 
 @pytest.mark.unit

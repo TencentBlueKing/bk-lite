@@ -1,6 +1,7 @@
 import React from 'react';
 import { Menu, Dropdown } from 'antd';
 import { useTranslation } from '@/utils/i18n';
+import { fullscreenPopupContainer } from '@/utils/fullscreenPopupContainer';
 import type { ContextMenuProps } from '@/app/ops-analysis/types/topology';
 import {
   VerticalAlignTopOutlined,
@@ -12,6 +13,7 @@ import {
   SwapOutlined,
   SettingOutlined,
   DeleteOutlined,
+  DownloadOutlined,
   EditOutlined,
   CopyOutlined,
 } from '@ant-design/icons';
@@ -20,6 +22,7 @@ const ContextMenu: React.FC<ContextMenuProps> = ({
   visible,
   position,
   isEditMode = false,
+  showExport = false,
   targetType = 'node',
   onMenuClick,
 }) => {
@@ -44,6 +47,11 @@ const ContextMenu: React.FC<ContextMenuProps> = ({
       <Menu.Item key="copy" icon={<CopyOutlined />}>
         {t('topology.copyNode')}
       </Menu.Item>
+      {showExport && (
+        <Menu.Item key="exportCsv" icon={<DownloadOutlined />}>
+          {t('dashboard.exportCsv')}
+        </Menu.Item>
+      )}
       <Menu.Item key="delete" icon={<DeleteOutlined />}>
         {t('topology.delete')}
       </Menu.Item>
@@ -100,7 +108,7 @@ const ContextMenu: React.FC<ContextMenuProps> = ({
     <Dropdown
       overlay={getMenu()}
       open={visible}
-      getPopupContainer={() => document.body}
+      getPopupContainer={fullscreenPopupContainer}
       overlayStyle={{ zIndex: 1100 }}
     >
       <div

@@ -1,4 +1,6 @@
 # -- coding: utf-8 --
+from django.db.models import Count, F, Q, Window
+from django.db.models.functions import RowNumber
 from django.db.models.query import QuerySet
 from django.utils import timezone
 from rest_framework import serializers
@@ -7,10 +9,49 @@ from rest_framework.fields import empty
 from apps.alerts.constants import PERMISSION_ALERT
 from apps.alerts.constants.constants import AlertStatus, NotifyResultStatus
 from apps.alerts.models.models import Alert
+from apps.alerts.service.source_names import source_names_by_alert
 from apps.alerts.utils.permission_scope import get_authorized_group_ids, normalize_team_ids
 from apps.core.logger import alert_logger as logger
 from apps.core.utils.serializers import AuthSerializer
 from apps.system_mgmt.models.user import User
+
+
+def _isoformat_utc(value):
+    """返回带偏移的 UTC 时刻，展示时区交给前端。"""
+    if value is None:
+        return None
+    if timezone.is_naive(value):
+        value = timezone.make_aware(value, timezone.utc)
+    return value.isoformat()
+
+
+def _format_alert_duration(total_seconds: int) -> str:
+    days = total_seconds // 86400
+    hours = (total_seconds % 86400) // 3600
+    minutes = (total_seconds % 3600) // 60
+    seconds = total_seconds % 60
+
+    result = ""
+    if days > 0:
+        result += f"{days}d "
+    if hours > 0:
+        result += f"{hours}h "
+    if minutes > 0:
+        result += f"{minutes}m "
+    if seconds > 0 or result == "":
+        result += f"{seconds}s"
+    return result
+
+
+class AlertSourceNamesListSerializer(serializers.ListSerializer):
+    def to_representation(self, data):
+        instances = list(data.all() if hasattr(data, "all") else data)
+        self.child.source_names_map = source_names_by_alert([obj.pk for obj in instances], instances[0]._state.db or "default") if instances else {}
+        from apps.alerts.models.itsm import AlertItsmTicket
+
+        linked = AlertItsmTicket.objects.filter(alert_id__in=[obj.pk for obj in instances]).exclude(ticket_id="").exclude(ticket_id__isnull=True)
+        self.child.itsm_linked_ids = set(linked.values_list("alert_id", flat=True))
+        return super().to_representation(instances)
 
 
 class AlertModelSerializer(AuthSerializer):
@@ -31,27 +72,60 @@ class AlertModelSerializer(AuthSerializer):
     updated_at = serializers.DateTimeField(format="%Y-%m-%d %H:%M:%S", read_only=True)
     first_event_time = serializers.DateTimeField(format="%Y-%m-%d %H:%M:%S", read_only=True)
     last_event_time = serializers.DateTimeField(format="%Y-%m-%d %H:%M:%S", read_only=True)
+    closed_at = serializers.DateTimeField(format="%Y-%m-%d %H:%M:%S", read_only=True, allow_null=True)
     incident_name = serializers.SerializerMethodField()
     notify_status = serializers.SerializerMethodField()
+    notify_total = serializers.SerializerMethodField()
+    notify_records = serializers.SerializerMethodField()
+    log_alert_id = serializers.SerializerMethodField()
+    has_itsm_ticket = serializers.SerializerMethodField()
 
     def __init__(self, instance=None, data=empty, **kwargs):
         super().__init__(instance=instance, data=data, **kwargs)
         try:
-            self.alert_notify_result_map = self.set_alert_notify_result_map(instance)
+            (
+                self.alert_notify_result_map,
+                self.alert_notify_total_map,
+                self.alert_notify_records_map,
+            ) = self.set_alert_notification_maps(instance)
         except Exception:
             logger.warning("初始化告警通知结果映射失败", exc_info=True)
             self.alert_notify_result_map = {}
+            self.alert_notify_total_map = {}
+            self.alert_notify_records_map = {}
 
     class Meta:
         model = Alert
+        list_serializer_class = AlertSourceNamesListSerializer
         exclude = ["events"]
         extra_kwargs = {
             # "events": {"write_only": True},  # events 字段只读
             "created_at": {"read_only": True},
             "updated_at": {"read_only": True},
+            "closed_at": {"read_only": True},
+            "monitor_objects": {"read_only": True},
+            "push_source_ids": {"read_only": True},
+            "owners": {"read_only": True},
+            "log_alert_id": {"read_only": True},
             # "operator": {"write_only": True},
             "labels": {"write_only": True},
         }
+
+    def get_has_itsm_ticket(self, obj):
+        linked = getattr(self, "itsm_linked_ids", None)
+        if linked is not None:
+            return obj.pk in linked
+        from apps.alerts.models.itsm import AlertItsmTicket
+
+        return AlertItsmTicket.objects.filter(alert_id=obj.pk).exclude(ticket_id="").exclude(ticket_id__isnull=True).exists()
+
+    def get_source_names(self, obj):
+        names = getattr(self, "source_names_map", None)
+        if names is not None:
+            return names.get(obj.pk, [])
+        if not obj.pk:
+            return []
+        return source_names_by_alert([obj.pk], obj._state.db or "default")[obj.pk]
 
     def validate_team(self, value):
         team_ids = normalize_team_ids(value)
@@ -69,77 +143,107 @@ class AlertModelSerializer(AuthSerializer):
 
     @staticmethod
     def set_alert_notify_result_map(instance):
-        result = {}
+        result_map, _, _ = AlertModelSerializer.set_alert_notification_maps(instance)
+        return result_map
+
+    @staticmethod
+    def set_alert_notification_maps(instance):
+        from apps.alerts.models import NotifyResult
+
         if isinstance(instance, (list, tuple, QuerySet)):
-            from apps.alerts.models import NotifyResult
+            alert_instances = instance
+        elif getattr(instance, "alert_id", None):
+            alert_instances = [instance]
+        else:
+            return {}, {}, {}
 
-            alerts = [item.alert_id for item in instance if getattr(item, "alert_id", None)]
-            if not alerts:
-                return result
+        alert_ids = [item.alert_id for item in alert_instances if getattr(item, "alert_id", None)]
+        if not alert_ids:
+            return {}, {}, {}
 
-            notify_result = NotifyResult.objects.filter(
-                notify_type="alert",
-                notify_object__in=alerts,
-            ).values_list("notify_object", "notify_result")
+        status_map = {}
+        total_map = {}
+        raw_records_map = {}
+        usernames = set()
+        notify_result_filter = NotifyResult.objects.filter(
+            notify_type="alert",
+            notify_object__in=alert_ids,
+        )
 
-            for notify_object, notify_status in notify_result:
-                result.setdefault(notify_object, []).append(notify_status == NotifyResultStatus.SUCCESS)
+        aggregate_rows = notify_result_filter.values("notify_object").annotate(
+            total=Count("id"),
+            success=Count("id", filter=Q(notify_result=NotifyResultStatus.SUCCESS)),
+        )
+        for row in aggregate_rows:
+            notify_object = row["notify_object"]
+            total = row["total"]
+            success = row["success"]
+            total_map[notify_object] = total
+            if success == total:
+                status_map[notify_object] = [True]
+            elif success == 0:
+                status_map[notify_object] = [False]
+            else:
+                status_map[notify_object] = [True, False]
 
-        return result
+        latest_notify_results = (
+            notify_result_filter.annotate(
+                row_number=Window(
+                    expression=RowNumber(),
+                    partition_by=[F("notify_object")],
+                    order_by=[F("notify_time").desc(), F("id").desc()],
+                )
+            )
+            .filter(row_number__lte=5)
+            .order_by("notify_object", "-notify_time", "-id")
+        )
+
+        for notify_result in latest_notify_results:
+            notify_object = notify_result.notify_object
+            records = raw_records_map.setdefault(notify_object, [])
+            records.append(notify_result)
+            usernames.update(str(user) for user in (notify_result.notify_people or []))
+
+        user_map = dict(User.objects.filter(username__in=usernames).values_list("username", "display_name")) if usernames else {}
+        records_map = {}
+        for notify_object, notify_results in raw_records_map.items():
+            records_map[notify_object] = [
+                {
+                    "notify_time": _isoformat_utc(item.notify_time),
+                    "channel": item.notify_channel or "",
+                    "channel_name": item.notify_channel_name or item.notify_channel or "",
+                    "recipients": [
+                        {
+                            "username": str(username),
+                            "display_name": user_map.get(str(username)) or str(username),
+                        }
+                        for username in (item.notify_people or [])
+                    ],
+                    "result": item.notify_result,
+                    "failure_reason": item.failure_reason,
+                }
+                for item in notify_results
+            ]
+
+        return status_map, total_map, records_map
 
     @staticmethod
     def get_duration(obj):
-        """
-        当前时间- 创建时间
-        """
-        if not obj.created_at or obj.status not in AlertStatus.ACTIVATE_STATUS:
+        """初次事件时间到关闭时间；未关闭则到当前时间。"""
+        start_at = getattr(obj, "first_event_time", None) or getattr(obj, "created_at", None)
+        if not start_at:
             return "--"
 
-        # 计算持续时间
-        now = timezone.now()
-        duration = now - obj.created_at
-        total_seconds = int(duration.total_seconds())
+        closed_at = getattr(obj, "closed_at", None)
+        if closed_at:
+            end_at = closed_at
+        elif obj.status in AlertStatus.ACTIVATE_STATUS:
+            end_at = timezone.now()
+        else:
+            return "--"
 
-        # 计算各个时间单位
-        days = total_seconds // 86400
-        hours = (total_seconds % 86400) // 3600
-        minutes = (total_seconds % 3600) // 60
-        seconds = total_seconds % 60
-
-        # 构建格式化字符串
-        result = ""
-        if days > 0:
-            result += f"{days}d "
-        if hours > 0:
-            result += f"{hours}h "
-        if minutes > 0:
-            result += f"{minutes}m "
-        if seconds > 0 or result == "":
-            result += f"{seconds}s"
-
-        return result
-
-    @staticmethod
-    def get_source_names(obj):
-        """
-        Get the names of the sources associated with the alert.
-        通过 Alert -> Events -> AlertSource 获取告警源名称
-        """
-        # 如果使用了注解（推荐）
-        if hasattr(obj, "source_names_annotated") and obj.source_names_annotated:
-            return obj.source_names_annotated
-
-        # fallback: 通过关联查询获取
-        try:
-            # Alert -> Events -> AlertSource
-            source_names = set()  # 使用set去重
-            for event in obj.events.all():
-                if event.source:
-                    source_names.add(event.source.name)
-            return ", ".join(sorted(source_names))
-        except Exception:
-            logger.warning("获取告警源名称失败", exc_info=True)
-            return ""
+        total_seconds = int((end_at - start_at).total_seconds())
+        return _format_alert_duration(max(total_seconds, 0))
 
     @staticmethod
     def get_event_count(obj):
@@ -197,3 +301,20 @@ class AlertModelSerializer(AuthSerializer):
         if any(alert_result):
             return NotifyResultStatus.PARTIAL_SUCCESS
         return NotifyResultStatus.FAILED
+
+    def get_notify_total(self, obj):
+        return self.alert_notify_total_map.get(obj.alert_id, 0)
+
+    def get_notify_records(self, obj):
+        return self.alert_notify_records_map.get(obj.alert_id, [])
+
+    @staticmethod
+    def get_log_alert_id(obj):
+        labels = getattr(obj, "labels", None) or {}
+        if not isinstance(labels, dict):
+            return None
+        value = labels.get("log_alert_id")
+        if value in (None, ""):
+            return None
+        normalized = str(value).strip()
+        return normalized or None

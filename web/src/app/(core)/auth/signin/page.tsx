@@ -1,10 +1,18 @@
-import { getAuthOptions } from "@/constants/authOptions";
+import { authOptions } from "@/constants/authOptions";
 import { getServerSession } from "next-auth";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import SigninClient from "./SigninClient";
-import { buildThirdLoginCallbackUrl, resolveThirdLoginFlag } from "@/utils/authRedirect";
+import {
+  buildThirdLoginCallbackUrl,
+  getLegacyThirdLoginCode,
+  resolveThirdLoginFlag,
+} from "@/utils/authRedirect";
+import { isScreenModeEnabled, withScreenQuery } from "@/console-layout/screenMode";
+import { isBarePortalHomeTarget } from "@/app/ops-analysis/utils/homepageLanding";
 import PopupAuthBridge from "./PopupAuthBridge";
+import LegacyThirdLoginAuthorizeBridge from "./LegacyThirdLoginAuthorizeBridge";
+import PostLoginHomepageRedirect from "./PostLoginHomepageRedirect";
 
 const signinErrors: Record<string | "default", string> = {
   default: "signin.errors.default",
@@ -27,11 +35,11 @@ interface SignInPageProp {
     thirdLogin?: string;
     popup?: string;
     provider?: string;
+    screen?: string;
   }>;
 }
 
 export default async function SigninPage({ searchParams }: SignInPageProp) {
-  const authOptions = await getAuthOptions();
   const session = await getServerSession(authOptions);
   const resolvedSearchParams = await searchParams;
   const requestHeaders = await headers();
@@ -44,6 +52,10 @@ export default async function SigninPage({ searchParams }: SignInPageProp) {
   const thirdLoginFlag = resolveThirdLoginFlag(
     resolvedSearchParams.thirdLogin,
     resolvedSearchParams.third_login,
+  );
+  const thirdLoginCode = getLegacyThirdLoginCode(
+    resolvedSearchParams.callbackUrl,
+    requestOrigin,
   );
   const isPopupMode = resolvedSearchParams.popup === 'true' || resolvedSearchParams.popup === '1';
   const shouldRedirectAuthenticatedUser = Boolean(session?.user?.id);
@@ -67,14 +79,41 @@ export default async function SigninPage({ searchParams }: SignInPageProp) {
       );
     }
 
-    redirect(
+    if (thirdLoginCode) {
+      return (
+        <LegacyThirdLoginAuthorizeBridge
+          callbackUrl={resolvedSearchParams.callbackUrl}
+          thirdLoginCode={thirdLoginCode}
+          token={session.user.token}
+          searchParams={resolvedSearchParams}
+          signinErrors={signinErrors}
+        />
+      );
+    }
+
+    const authenticatedTarget = withScreenQuery(
       buildThirdLoginCallbackUrl(
         resolvedSearchParams.callbackUrl,
         session.user.token,
         thirdLoginFlag,
         requestOrigin,
       ),
+      isScreenModeEnabled(
+        resolvedSearchParams.screen
+          ? new URLSearchParams({ screen: resolvedSearchParams.screen })
+          : '',
+      ),
+      requestOrigin,
     );
+    if (isBarePortalHomeTarget(authenticatedTarget, requestOrigin)) {
+      return (
+        <PostLoginHomepageRedirect
+          targetUrl={authenticatedTarget}
+          token={session.user.token}
+        />
+      );
+    }
+    redirect(authenticatedTarget);
   }
   return <SigninClient searchParams={resolvedSearchParams} signinErrors={signinErrors} />;
 }

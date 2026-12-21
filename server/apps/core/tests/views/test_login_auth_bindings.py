@@ -4,7 +4,7 @@ from unittest.mock import MagicMock, patch
 from urllib.parse import parse_qs, urlparse
 
 import pytest
-from django.test import RequestFactory
+from django.test import RequestFactory, override_settings
 
 
 @pytest.mark.unit
@@ -24,6 +24,24 @@ class TestLoginAuthBindingViews:
         query = parse_qs(parsed.query)
         assert query["status"] == [expected_status]
         assert query["message"] == [expected_message]
+
+    def _make_bound_auth_request(self, status="pending", login_result=None):
+        from apps.core.services import login_auth_request_service as service
+
+        origin_browser_token = service.create_browser_binding_token()
+        other_browser_token = service.create_browser_binding_token()
+        with patch.object(service, "cache", FakeCache()):
+            auth_request = service.create_auth_request(
+                binding_id=5,
+                provider_key="feishu",
+                callback_url="/console",
+                browser_binding_token=origin_browser_token,
+            )
+        auth_request["status"] = status
+        auth_request["auth_request_id"] = "auth-1"
+        if login_result:
+            auth_request["login_result"] = login_result
+        return auth_request, origin_browser_token, other_browser_token
 
     @patch("apps.core.views.index_view.SystemMgmt")
     def test_get_login_auth_bindings_returns_public_payload(self, mock_system_mgmt):
@@ -97,6 +115,45 @@ class TestLoginAuthBindingViews:
         assert data["result"] is True
         assert data["data"]["redirect_url"] == "/console"
         assert response.cookies["bklite_token"].value == "binding-token"
+
+    @patch("apps.core.views.index_view.SystemMgmt")
+    def test_login_with_binding_forwards_jsapi_evidence(self, mock_system_mgmt):
+        from apps.core.views.index_view import login
+
+        mock_system_mgmt.return_value.login_with_binding.return_value = {
+            "result": True,
+            "data": {"username": "feishu-user", "token": "binding-token"},
+        }
+        request = self._make_post_request(
+            {
+                "binding_id": 5,
+                "auth_code": "jsapi-code",
+                "evidence_mode": "jsapi",
+                "jsapi_code_type": "request_access",
+            }
+        )
+        response = login(request)
+
+        assert response.status_code == 200
+        mock_system_mgmt.return_value.login_with_binding.assert_called_once_with(
+            5,
+            "jsapi-code",
+            username="",
+            password="",
+            evidence_mode="jsapi",
+            jsapi_code_type="request_access",
+        )
+        assert "jsapi-code" not in response.content.decode()
+
+    @patch("apps.core.views.index_view.SystemMgmt")
+    def test_login_with_binding_rejects_unknown_evidence_mode(self, mock_system_mgmt):
+        from apps.core.views.index_view import login
+
+        request = self._make_post_request({"binding_id": 5, "auth_code": "jsapi-code", "evidence_mode": "qr"})
+        response = login(request)
+
+        assert json.loads(response.content)["result"] is False
+        mock_system_mgmt.return_value.login_with_binding.assert_not_called()
 
     @patch("apps.core.views.index_view.SystemMgmt")
     def test_login_without_binding_keeps_legacy_password_flow(self, mock_system_mgmt):
@@ -203,11 +260,128 @@ class TestLoginAuthBindingViews:
             "login_url": "https://example.com/sso",
             "expires_at": "2026-06-12T10:00:00+00:00",
         }
+        browser_cookie = response.cookies["bklite_login_auth_browser_auth-1"]
+        assert int(browser_cookie["max-age"]) == 300
+        assert browser_cookie["httponly"] is True
+        assert browser_cookie["samesite"] == "Lax"
+        assert mock_create_auth_request.call_args.kwargs["browser_binding_token"] == browser_cookie.value
+
+    @override_settings(LEGACY_THIRD_LOGIN_ALLOWED_CALLBACK_HOSTS="bklite.ai,bklite.cn")
+    @patch("apps.core.views.index_view.build_login_auth_redirect")
+    @patch("apps.core.views.index_view.create_auth_request")
+    @patch("apps.core.views.index_view._get_login_auth_binding_by_id")
+    def test_start_login_auth_accepts_legacy_external_callback_only_with_third_login_code(
+        self,
+        mock_get_binding,
+        mock_create_auth_request,
+        mock_build_redirect,
+    ):
+        from apps.core.views.index_view import start_login_auth
+
+        binding = MagicMock()
+        binding.id = 5
+        binding.integration_instance.provider_key = "feishu"
+        mock_get_binding.return_value = binding
+        mock_create_auth_request.return_value = {
+            "auth_request_id": "auth-legacy",
+            "poll_token": "poll-legacy",
+            "expires_at": "2026-06-12T10:00:00+00:00",
+        }
+        mock_build_redirect.return_value = MagicMock(
+            success=True,
+            payload={"login_url": "https://example.com/sso"},
+            summary="",
+            to_dict=MagicMock(return_value={"login_url": "https://example.com/sso"}),
+        )
+
+        request = RequestFactory().post(
+            "/api/v1/core/api/start_login_auth/",
+            data=json.dumps(
+                {
+                    "binding_id": 5,
+                    "callback_url": "/",
+                    "legacy_external_callback_url": "https://bklite.ai/playground?third_login_code=legacy-code",
+                    "legacy_third_login_code": "legacy-code",
+                }
+            ),
+            content_type="application/json",
+        )
+
+        response = start_login_auth(request)
+
+        assert response.status_code == 200
+        assert mock_create_auth_request.call_args.kwargs["callback_url"] == "/"
+        assert mock_create_auth_request.call_args.kwargs["legacy_external_callback_url"] == (
+            "https://bklite.ai/playground?third_login_code=legacy-code"
+        )
+        assert mock_create_auth_request.call_args.kwargs["legacy_third_login_code"] == "legacy-code"
+
+    def test_start_login_auth_rejects_external_callback_without_legacy_code(self):
+        from apps.core.views.index_view import start_login_auth
+
+        request = RequestFactory().post(
+            "/api/v1/core/api/start_login_auth/",
+            data=json.dumps(
+                {
+                    "binding_id": 5,
+                    "callback_url": "/",
+                    "legacy_external_callback_url": "https://external.example/playground",
+                }
+            ),
+            content_type="application/json",
+        )
+
+        response = start_login_auth(request)
+
+        assert response.status_code == 400
+        assert json.loads(response.content)["message"] == "legacy_external_callback_url requires third_login_code"
+
+    def test_start_login_auth_rejects_non_whitelisted_legacy_callback(self):
+        from apps.core.views.index_view import start_login_auth
+
+        with override_settings(LEGACY_THIRD_LOGIN_ALLOWED_CALLBACK_HOSTS="bklite.ai,bklite.cn"):
+            request = RequestFactory().post(
+                "/api/v1/core/api/start_login_auth/",
+                data=json.dumps(
+                    {
+                        "binding_id": 5,
+                        "callback_url": "/",
+                        "legacy_external_callback_url": "https://attacker.example/cb?third_login_code=x",
+                        "legacy_third_login_code": "x",
+                    }
+                ),
+                content_type="application/json",
+            )
+            response = start_login_auth(request)
+
+        assert response.status_code == 400
+        assert json.loads(response.content)["message"] == "legacy_external_callback_url is not allowed"
+
+    def test_start_login_auth_rejects_legacy_callback_when_whitelist_empty(self):
+        from apps.core.views.index_view import start_login_auth
+
+        with override_settings(LEGACY_THIRD_LOGIN_ALLOWED_CALLBACK_HOSTS=""):
+            request = RequestFactory().post(
+                "/api/v1/core/api/start_login_auth/",
+                data=json.dumps(
+                    {
+                        "binding_id": 5,
+                        "callback_url": "/",
+                        "legacy_external_callback_url": "https://bklite.ai/playground?third_login_code=legacy-code",
+                        "legacy_third_login_code": "legacy-code",
+                    }
+                ),
+                content_type="application/json",
+            )
+            response = start_login_auth(request)
+
+        assert response.status_code == 400
+        assert json.loads(response.content)["message"] == "legacy_external_callback_url is not allowed"
 
     @patch("apps.core.views.index_view.build_login_auth_redirect")
     @patch("apps.core.views.index_view.create_auth_request")
     @patch("apps.core.views.index_view._get_login_auth_binding_by_id")
-    def test_start_login_auth_drops_invalid_redirect_origin_falls_back_to_request(
+    def test_start_login_auth_uses_redirect_origin_even_when_browser_origin_differs(
         self,
         mock_get_binding,
         mock_create_auth_request,
@@ -248,10 +422,10 @@ class TestLoginAuthBindingViews:
         response = start_login_auth(request)
 
         assert response.status_code == 200
-        assert mock_build_redirect.call_args.kwargs["redirect_uri"] == (
-            "https://internal.example.test/api/v1/core/api/login_auth/callback/"
-        )
-        assert mock_create_auth_request.call_args.kwargs["redirect_origin"] is None
+        # validate_redirect_origin 只校验 URL 格式,跨域不再拦截,
+        # 因此 redirect_origin 原样入 cache 并用于构造 redirect_uri。
+        assert mock_build_redirect.call_args.kwargs["redirect_uri"] == ("https://evil.example/api/v1/core/api/login_auth/callback/")
+        assert mock_create_auth_request.call_args.kwargs["redirect_origin"] == "https://evil.example"
 
     @patch.dict(os.environ, {}, clear=False)
     @patch("apps.core.views.index_view.build_login_auth_redirect")
@@ -299,9 +473,7 @@ class TestLoginAuthBindingViews:
         response = start_login_auth(request)
 
         assert response.status_code == 200
-        assert mock_build_redirect.call_args.kwargs["redirect_uri"] == (
-            "https://other.example/api/v1/core/api/login_auth/callback/"
-        )
+        assert mock_build_redirect.call_args.kwargs["redirect_uri"] == ("https://other.example/api/v1/core/api/login_auth/callback/")
 
     @patch.dict(os.environ, {}, clear=False)
     def test_get_login_auth_callback_uri_falls_back_to_request_origin_when_env_missing(self):
@@ -376,6 +548,114 @@ class TestLoginAuthBindingViews:
         assert data["result"] is True
         assert data["data"]["login_url"] == "https://example.com/feishu"
 
+    @patch("apps.core.views.index_view.build_login_auth_redirect")
+    @patch("apps.core.views.index_view.create_auth_request")
+    @patch("apps.core.views.index_view._get_login_auth_binding_by_id")
+    def test_start_login_auth_stores_in_site_result_path(
+        self,
+        mock_get_binding,
+        mock_create_auth_request,
+        mock_build_redirect,
+    ):
+        from apps.core.views.index_view import start_login_auth
+
+        binding = MagicMock()
+        binding.id = 5
+        binding.integration_instance.provider_key = "feishu"
+        mock_get_binding.return_value = binding
+        mock_create_auth_request.return_value = {
+            "auth_request_id": "auth-1",
+            "poll_token": "poll-1",
+            "expires_at": "2026-06-12T10:00:00+00:00",
+        }
+        mock_build_redirect.return_value = MagicMock(
+            success=True,
+            payload={"authorize_url": "https://example.com/feishu"},
+            summary="",
+            to_dict=MagicMock(return_value={}),
+        )
+
+        request = RequestFactory().post(
+            "/api/v1/core/api/start_login_auth/",
+            data=json.dumps(
+                {
+                    "binding_id": 5,
+                    "callback_url": "/mobile/h5/",
+                    "result_path": "/mobile/h5/auth/external",
+                }
+            ),
+            content_type="application/json",
+        )
+        response = start_login_auth(request)
+
+        assert response.status_code == 200
+        assert mock_create_auth_request.call_args.kwargs["result_path"] == "/mobile/h5/auth/external"
+
+    def test_start_login_auth_rejects_external_result_path(self):
+        from apps.core.views.index_view import start_login_auth
+
+        request = RequestFactory().post(
+            "/api/v1/core/api/start_login_auth/",
+            data=json.dumps({"binding_id": 5, "callback_url": "/", "result_path": "https://attacker.example/phish"}),
+            content_type="application/json",
+        )
+        response = start_login_auth(request)
+
+        assert response.status_code == 400
+        assert json.loads(response.content)["message"] == "result_path must be an in-site relative path"
+
+    @pytest.mark.parametrize("login_channel", ["jsapi", "QR", "snsapi_base", 1, {"channel": "oauth"}])
+    def test_start_login_auth_rejects_unknown_login_channel(self, login_channel):
+        from apps.core.views.index_view import start_login_auth
+
+        request = RequestFactory().post(
+            "/api/v1/core/api/start_login_auth/",
+            data=json.dumps({"binding_id": 5, "callback_url": "/", "login_channel": login_channel}),
+            content_type="application/json",
+        )
+        response = start_login_auth(request)
+
+        assert response.status_code == 400
+        assert json.loads(response.content)["message"] == "login_channel is invalid"
+
+    @patch("apps.core.views.index_view.build_login_auth_redirect")
+    @patch("apps.core.views.index_view.create_auth_request")
+    @patch("apps.core.views.index_view._get_login_auth_binding_by_id")
+    def test_start_login_auth_forwards_oauth_channel_without_changing_the_default(
+        self,
+        mock_get_binding,
+        mock_create_auth_request,
+        mock_build_redirect,
+    ):
+        from apps.core.views.index_view import start_login_auth
+
+        binding = MagicMock()
+        binding.id = 5
+        binding.integration_instance.provider_key = "wecom"
+        mock_get_binding.return_value = binding
+        mock_create_auth_request.return_value = {
+            "auth_request_id": "auth-1",
+            "poll_token": "poll-1",
+            "expires_at": "2026-06-12T10:00:00+00:00",
+        }
+        mock_build_redirect.return_value = MagicMock(
+            success=True,
+            payload={"authorize_url": "https://open.weixin.qq.com/connect/oauth2/authorize"},
+            summary="",
+            to_dict=MagicMock(return_value={}),
+        )
+
+        request = RequestFactory().post(
+            "/api/v1/core/api/start_login_auth/",
+            data=json.dumps({"binding_id": 5, "callback_url": "/mobile/h5/", "login_channel": " oauth "}),
+            content_type="application/json",
+        )
+        response = start_login_auth(request)
+
+        assert response.status_code == 200
+        assert mock_build_redirect.call_args.kwargs["login_channel"] == "oauth"
+        assert mock_create_auth_request.call_args.kwargs["callback_url"] == "/mobile/h5/"
+
     @patch("apps.core.views.index_view.validate_poll_token")
     @patch("apps.core.views.index_view.get_auth_request")
     def test_login_auth_status_requires_matching_poll_token(self, mock_get_auth_request, mock_validate_poll_token):
@@ -390,6 +670,50 @@ class TestLoginAuthBindingViews:
 
         assert response.status_code == 403
         assert data["result"] is False
+
+    @patch("apps.core.views.index_view.get_auth_request")
+    def test_login_auth_status_rejects_different_browser(self, mock_get_auth_request, api_client):
+        auth_request, _origin_browser_token, other_browser_token = self._make_bound_auth_request(
+            status="success",
+            login_result={"username": "user", "token": "login-token"},
+        )
+        mock_get_auth_request.return_value = auth_request
+        api_client.cookies["bklite_login_auth_browser_auth-1"] = other_browser_token
+
+        response = api_client.get(f"/api/v1/core/api/login_auth_requests/auth-1/status?poll_token={auth_request['poll_token']}")
+        data = response.json()
+
+        assert response.status_code == 403
+        assert data == {"result": False, "message": "Invalid browser binding"}
+
+    @patch("apps.core.views.index_view.get_auth_request")
+    def test_login_auth_status_rejects_missing_browser_cookie(self, mock_get_auth_request, api_client):
+        auth_request, _origin_browser_token, _other_browser_token = self._make_bound_auth_request(
+            status="success",
+            login_result={"username": "user", "token": "login-token"},
+        )
+        mock_get_auth_request.return_value = auth_request
+
+        response = api_client.get(f"/api/v1/core/api/login_auth_requests/auth-1/status?poll_token={auth_request['poll_token']}")
+        data = response.json()
+
+        assert response.status_code == 403
+        assert data == {"result": False, "message": "Invalid browser binding"}
+
+    @patch("apps.core.views.index_view.get_auth_request")
+    def test_login_auth_status_keeps_same_browser_success_flow(self, mock_get_auth_request, api_client):
+        auth_request, origin_browser_token, _other_browser_token = self._make_bound_auth_request(
+            status="success",
+            login_result={"username": "user", "token": "login-token"},
+        )
+        mock_get_auth_request.return_value = auth_request
+        api_client.cookies["bklite_login_auth_browser_auth-1"] = origin_browser_token
+
+        response = api_client.get(f"/api/v1/core/api/login_auth_requests/auth-1/status?poll_token={auth_request['poll_token']}")
+        data = response.json()
+
+        assert response.status_code == 200
+        assert data["data"]["login_result"]["token"] == "login-token"
 
     @patch("apps.core.views.index_view.get_auth_request")
     def test_login_auth_status_returns_expired_when_cache_entry_missing(self, mock_get_auth_request):
@@ -423,7 +747,8 @@ class TestLoginAuthBindingViews:
             "binding_id": 5,
             "callback_url": "/console",
         }
-        mock_get_auth_request.return_value = {"auth_request_id": "auth-1", "status": "pending"}
+        auth_request, origin_browser_token, _other_browser_token = self._make_bound_auth_request()
+        mock_get_auth_request.return_value = auth_request
         mock_system_mgmt.return_value.login_with_binding.return_value = {
             "result": True,
             "data": {
@@ -436,6 +761,7 @@ class TestLoginAuthBindingViews:
         }
 
         request = RequestFactory().get("/api/v1/core/api/login_auth/callback/?state=signed&code=auth-code")
+        request.COOKIES["bklite_login_auth_browser_auth-1"] = origin_browser_token
         response = login_auth_callback(request)
 
         mock_update_status.assert_called_once_with(
@@ -455,6 +781,158 @@ class TestLoginAuthBindingViews:
 
     @patch("apps.core.views.index_view.get_auth_request")
     @patch("apps.core.views.index_view.parse_auth_request_state")
+    @patch("apps.core.views.index_view.SystemMgmt")
+    @patch("apps.core.views.index_view.update_auth_request_status")
+    def test_login_auth_callback_redirects_to_stored_result_path(
+        self,
+        mock_update_status,
+        mock_system_mgmt,
+        mock_parse_state,
+        mock_get_auth_request,
+    ):
+        from apps.core.views.index_view import login_auth_callback
+
+        mock_parse_state.return_value = {
+            "auth_request_id": "auth-1",
+            "binding_id": 5,
+            "callback_url": "/mobile/h5/",
+        }
+        auth_request, origin_browser_token, _other_browser_token = self._make_bound_auth_request()
+        auth_request["result_path"] = "/mobile/h5/auth/external"
+        mock_get_auth_request.return_value = auth_request
+        mock_system_mgmt.return_value.login_with_binding.return_value = {
+            "result": True,
+            "data": {"id": 9, "username": "feishu-user", "token": "binding-token"},
+        }
+
+        request = RequestFactory().get("/api/v1/core/api/login_auth/callback/?state=signed&code=auth-code")
+        request.COOKIES["bklite_login_auth_browser_auth-1"] = origin_browser_token
+        response = login_auth_callback(request)
+
+        parsed = urlparse(response["Location"])
+        assert parsed.path == "/mobile/h5/auth/external"
+        assert parse_qs(parsed.query)["status"] == ["success"]
+        mock_update_status.assert_called_once()
+
+    @patch("apps.core.views.index_view.get_auth_request")
+    @patch("apps.core.views.index_view.parse_auth_request_state")
+    @patch("apps.core.views.index_view.SystemMgmt")
+    @patch("apps.core.views.index_view.update_auth_request_status")
+    def test_login_auth_callback_rejects_different_browser_before_provider_exchange(
+        self,
+        mock_update_status,
+        mock_system_mgmt,
+        mock_parse_state,
+        mock_get_auth_request,
+        api_client,
+    ):
+        mock_parse_state.return_value = {
+            "auth_request_id": "auth-1",
+            "binding_id": 5,
+            "callback_url": "/console",
+        }
+        auth_request, _origin_browser_token, other_browser_token = self._make_bound_auth_request()
+        mock_get_auth_request.return_value = auth_request
+        api_client.cookies["bklite_login_auth_browser_auth-1"] = other_browser_token
+
+        response = api_client.get("/api/v1/core/api/login_auth/callback/?state=signed&code=auth-code")
+
+        mock_system_mgmt.return_value.login_with_binding.assert_not_called()
+        mock_update_status.assert_not_called()
+        self._assert_callback_redirect(response, "failed", "认证请求与发起浏览器不匹配，请返回原页面重新发起认证。")
+
+    @override_settings(LEGACY_THIRD_LOGIN_ALLOWED_CALLBACK_HOSTS="bklite.ai,bklite.cn")
+    @patch("apps.core.views.index_view.get_auth_request")
+    @patch("apps.core.views.index_view.parse_auth_request_state")
+    @patch("apps.core.views.index_view.SystemMgmt")
+    @patch("apps.core.views.index_view.update_auth_request_status")
+    def test_login_auth_callback_returns_legacy_redirect_url(
+        self,
+        mock_update_status,
+        mock_system_mgmt,
+        mock_parse_state,
+        mock_get_auth_request,
+    ):
+        from apps.core.views.index_view import login_auth_callback
+
+        mock_parse_state.return_value = {
+            "auth_request_id": "auth-legacy",
+            "binding_id": 5,
+            "callback_url": "/",
+        }
+        auth_request, origin_browser_token, _other_browser_token = self._make_bound_auth_request()
+        auth_request.update(
+            {
+                "auth_request_id": "auth-legacy",
+                "legacy_external_callback_url": "https://bklite.ai/playground?third_login_code=legacy-code",
+                "legacy_third_login_code": "legacy-code",
+            }
+        )
+        mock_get_auth_request.return_value = auth_request
+        mock_system_mgmt.return_value.login_with_binding.return_value = {
+            "result": True,
+            "data": {"id": 9, "username": "legacy-user", "token": "binding-token"},
+        }
+
+        request = RequestFactory().get("/api/v1/core/api/login_auth/callback/?state=signed&code=auth-code")
+        request.COOKIES["bklite_login_auth_browser_auth-legacy"] = origin_browser_token
+        response = login_auth_callback(request)
+
+        assert response.status_code == 302
+        login_result = mock_update_status.call_args.kwargs["login_result"]
+        redirect_url = login_result["legacy_redirect_url"]
+        query = parse_qs(urlparse(redirect_url).query)
+        assert query["third_login_code"] == ["legacy-code"]
+        assert query["bk_lite_code"]
+        assert "token" not in query
+        assert "binding-token" not in redirect_url
+        assert "legacy_external_callback_url" not in login_result
+        assert "legacy_third_login_code" not in login_result
+
+    @override_settings(LEGACY_THIRD_LOGIN_ALLOWED_CALLBACK_HOSTS="bklite.ai,bklite.cn")
+    @patch("apps.core.views.index_view.get_auth_request")
+    @patch("apps.core.views.index_view.parse_auth_request_state")
+    @patch("apps.core.views.index_view.SystemMgmt")
+    @patch("apps.core.views.index_view.update_auth_request_status")
+    def test_login_auth_callback_ignores_cached_non_whitelisted_legacy_url(
+        self,
+        mock_update_status,
+        mock_system_mgmt,
+        mock_parse_state,
+        mock_get_auth_request,
+    ):
+        from apps.core.views.index_view import login_auth_callback
+
+        mock_parse_state.return_value = {
+            "auth_request_id": "auth-legacy-stale",
+            "binding_id": 5,
+            "callback_url": "/",
+        }
+        auth_request, origin_browser_token, _other_browser_token = self._make_bound_auth_request()
+        auth_request.update(
+            {
+                "auth_request_id": "auth-legacy-stale",
+                "legacy_external_callback_url": "https://attacker.example/cb?third_login_code=legacy-code",
+                "legacy_third_login_code": "legacy-code",
+            }
+        )
+        mock_get_auth_request.return_value = auth_request
+        mock_system_mgmt.return_value.login_with_binding.return_value = {
+            "result": True,
+            "data": {"id": 9, "username": "legacy-user", "token": "binding-token"},
+        }
+
+        request = RequestFactory().get("/api/v1/core/api/login_auth/callback/?state=signed&code=auth-code")
+        request.COOKIES["bklite_login_auth_browser_auth-legacy-stale"] = origin_browser_token
+        response = login_auth_callback(request)
+
+        assert response.status_code == 302
+        login_result = mock_update_status.call_args.kwargs["login_result"]
+        assert "legacy_redirect_url" not in login_result
+        assert "legacy_external_callback_url" not in login_result
+
+    @patch("apps.core.views.index_view.get_auth_request")
+    @patch("apps.core.views.index_view.parse_auth_request_state")
     @patch("apps.core.views.index_view.update_auth_request_status")
     def test_login_auth_callback_marks_cancelled_on_access_denied(
         self,
@@ -471,9 +949,7 @@ class TestLoginAuthBindingViews:
         }
         mock_get_auth_request.return_value = {"auth_request_id": "auth-1", "status": "pending"}
 
-        request = RequestFactory().get(
-            "/api/v1/core/api/login_auth/callback/?state=signed&error=access_denied&error_description=user_cancelled"
-        )
+        request = RequestFactory().get("/api/v1/core/api/login_auth/callback/?state=signed&error=access_denied&error_description=user_cancelled")
         response = login_auth_callback(request)
 
         mock_update_status.assert_called_once_with("auth-1", status="cancelled", error_message="user_cancelled")
@@ -497,16 +973,14 @@ class TestLoginAuthBindingViews:
             "binding_id": 5,
             "callback_url": "/console",
         }
-        mock_get_auth_request.return_value = {
-            "auth_request_id": "auth-1",
-            "status": "success",
-            "login_result": {
-                "username": "feishu-user",
-                "token": "binding-token",
-            },
-        }
+        auth_request, origin_browser_token, _other_browser_token = self._make_bound_auth_request(
+            status="success",
+            login_result={"username": "feishu-user", "token": "binding-token"},
+        )
+        mock_get_auth_request.return_value = auth_request
 
         request = RequestFactory().get("/api/v1/core/api/login_auth/callback/?state=signed&code=replayed-code")
+        request.COOKIES["bklite_login_auth_browser_auth-1"] = origin_browser_token
         response = login_auth_callback(request)
 
         mock_system_mgmt.return_value.login_with_binding.assert_not_called()
@@ -689,6 +1163,7 @@ class TestLoginAuthRequestService:
                 binding_id=7,
                 provider_key="feishu",
                 callback_url="/console",
+                browser_binding_token=service.create_browser_binding_token(),
             )
 
         assert auth_request["binding_id"] == 7
@@ -710,6 +1185,7 @@ class TestLoginAuthRequestService:
                 binding_id=8,
                 provider_key="wechat",
                 callback_url="/",
+                browser_binding_token=service.create_browser_binding_token(),
             )
 
         assert service.validate_poll_token(auth_request, auth_request["poll_token"]) is True
@@ -752,6 +1228,7 @@ class TestLoginAuthRequestService:
                 binding_id=9,
                 provider_key="feishu",
                 callback_url="/console",
+                browser_binding_token=service.create_browser_binding_token(),
             )
             updated = service.update_auth_request_status(
                 auth_request["auth_request_id"],
@@ -804,10 +1281,13 @@ class TestLoginAuthRequestService:
         request.META["HTTP_HOST"] = "internal.example.test"
         request.META["HTTP_ORIGIN"] = "https://other.example"
 
-        assert service.get_login_auth_callback_uri(
-            request=request,
-            redirect_origin="https://other.example",
-        ) == "https://other.example/api/v1/core/api/login_auth/callback/"
+        assert (
+            service.get_login_auth_callback_uri(
+                request=request,
+                redirect_origin="https://other.example",
+            )
+            == "https://other.example/api/v1/core/api/login_auth/callback/"
+        )
 
     def test_get_login_auth_callback_uri_returns_empty_when_request_and_origin_missing(self):
         service = _load_login_auth_request_service()
@@ -823,6 +1303,7 @@ class TestLoginAuthRequestService:
                 binding_id=12,
                 provider_key="feishu",
                 callback_url="/console",
+                browser_binding_token=service.create_browser_binding_token(),
                 redirect_origin="http://bk.test:3000",
             )
 
@@ -832,95 +1313,79 @@ class TestLoginAuthRequestService:
             cached = service.get_auth_request(auth_request["auth_request_id"])
             assert cached["redirect_origin"] == "http://bk.test:3000"
 
+    def test_create_auth_request_stores_legacy_external_callback_data(self):
+        service = _load_login_auth_request_service()
+        fake_cache = FakeCache()
+
+        with patch.object(service, "cache", fake_cache):
+            auth_request = service.create_auth_request(
+                binding_id=12,
+                provider_key="feishu",
+                callback_url="/",
+                browser_binding_token=service.create_browser_binding_token(),
+                legacy_external_callback_url="https://bklite.ai/playground?third_login_code=legacy-code",
+                legacy_third_login_code="legacy-code",
+            )
+
+            cached = service.get_auth_request(auth_request["auth_request_id"])
+
+        assert cached["legacy_external_callback_url"] == "https://bklite.ai/playground?third_login_code=legacy-code"
+        assert cached["legacy_third_login_code"] == "legacy-code"
+
 
 class TestValidateRedirectOrigin:
-    """validate_redirect_origin 纯函数同源校验测试。
+    """validate_redirect_origin URL 格式校验测试。
 
-    覆盖 host 与 origin 的各种关系以及 origin 字段合法性。
+    历史上校验 redirect_origin 跟请求 header(HTTP_ORIGIN /
+    X-Forwarded-Host / HTTP_HOST)的一致性。生产环境反代链路会改写
+    Host header(X-Forwarded-Host 通常是反代或上游服务地址),无法
+    还原到用户真实域名。因此简化为只校验 redirect_origin 的 URL
+    格式合法性,跟 request 无关。
     """
 
     def _load_service(self):
         return _load_login_auth_request_service()
 
-    def test_accepts_same_origin_host_and_port(self):
-        service = self._load_service()
-        request = RequestFactory().get("/api/v1/core/api/start_login_auth/")
-        request.META["HTTP_HOST"] = "bk.test:3000"
-
-        assert service.validate_redirect_origin(request, "http://bk.test:3000") is True
-
-    def test_accepts_redirect_origin_matching_browser_origin_when_proxy_host_differs(self):
-        service = self._load_service()
-        request = RequestFactory().get("/api/v1/core/api/start_login_auth/")
-        request.META["HTTP_ORIGIN"] = "https://bklite.canway.net"
-        request.META["HTTP_HOST"] = "internal.example.test"
-
-        assert service.validate_redirect_origin(request, "https://bklite.canway.net") is True
-
     @pytest.mark.parametrize(
-        ("browser_origin", "redirect_origin"),
+        "redirect_origin",
         [
-            ("https://bklite.canway.net:443", "https://bklite.canway.net"),
-            ("https://bklite.canway.net", "https://bklite.canway.net:443"),
+            "http://bk.test",
+            "https://bk.test",
+            "http://bk.test:3000",
+            "https://app.example.com",
+            "http://localhost:3000",
         ],
     )
-    def test_accepts_origin_and_redirect_origin_when_only_default_https_port_differs(
-        self,
-        browser_origin,
-        redirect_origin,
-    ):
+    def test_accepts_well_formed_origin(self, redirect_origin):
         service = self._load_service()
         request = RequestFactory().get("/api/v1/core/api/start_login_auth/")
-        request.META["HTTP_ORIGIN"] = browser_origin
-        request.META["HTTP_HOST"] = "internal.example.test"
 
         assert service.validate_redirect_origin(request, redirect_origin) is True
-
-    def test_accepts_https_origin_via_x_forwarded_host(self):
-        service = self._load_service()
-        request = RequestFactory().get("/api/v1/core/api/start_login_auth/")
-        request.META["HTTP_X_FORWARDED_HOST"] = "bk.test"
-        request.META["HTTP_X_FORWARDED_PROTO"] = "https"
-
-        assert service.validate_redirect_origin(request, "https://bk.test") is True
-
-    def test_rejects_cross_port_between_origin_and_request_host(self):
-        service = self._load_service()
-        request = RequestFactory().get("/api/v1/core/api/start_login_auth/")
-        request.META["HTTP_HOST"] = "bk.test:8011"
-
-        assert service.validate_redirect_origin(request, "http://bk.test:3000") is False
-
-    def test_rejects_cross_host(self):
-        service = self._load_service()
-        request = RequestFactory().get("/api/v1/core/api/start_login_auth/")
-        request.META["HTTP_HOST"] = "a.example"
-
-        assert service.validate_redirect_origin(request, "http://b.example") is False
 
     def test_rejects_origin_with_path(self):
         service = self._load_service()
         request = RequestFactory().get("/api/v1/core/api/start_login_auth/")
-        request.META["HTTP_HOST"] = "bk.test"
 
         assert service.validate_redirect_origin(request, "http://bk.test/console") is False
 
     def test_rejects_origin_with_query(self):
         service = self._load_service()
         request = RequestFactory().get("/api/v1/core/api/start_login_auth/")
-        request.META["HTTP_HOST"] = "bk.test"
 
         assert service.validate_redirect_origin(request, "http://bk.test?x=1") is False
 
     def test_rejects_origin_with_fragment(self):
         service = self._load_service()
         request = RequestFactory().get("/api/v1/core/api/start_login_auth/")
-        request.META["HTTP_HOST"] = "bk.test"
 
         assert service.validate_redirect_origin(request, "http://bk.test#anchor") is False
 
     def test_rejects_non_http_scheme(self):
         service = self._load_service()
+        request = RequestFactory().get("/api/v1/core/api/start_login_auth/")
+
+        assert service.validate_redirect_origin(request, "javascript:alert(1)") is False
+        assert service.validate_redirect_origin(request, "file:///etc/passwd") is False
         request = RequestFactory().get("/api/v1/core/api/start_login_auth/")
         request.META["HTTP_HOST"] = "bk.test"
 

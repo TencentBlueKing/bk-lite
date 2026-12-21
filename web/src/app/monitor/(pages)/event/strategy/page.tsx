@@ -1,6 +1,9 @@
 'use client';
+import './register-strategy-pilot';
 import React, { useEffect, useState, useRef } from 'react';
-import { Spin, Input, Button, message, Switch, Popconfirm } from 'antd';
+import { Button, Checkbox, message, Switch, Popconfirm } from 'antd';
+import { PlusOutlined } from '@ant-design/icons';
+import SearchActionBar from '@/components/search-action-bar';
 import useApiClient from '@/utils/request';
 import useMonitorApi from '@/app/monitor/api';
 import useEventApi from '@/app/monitor/api/event';
@@ -12,31 +15,57 @@ import {
   Pagination,
   ObjectItem,
   ModalRef,
-  TableDataItem
+  TableDataItem,
+  UserItem
 } from '@/app/monitor/types';
 import { SourceFeild } from '@/app/monitor/types/event';
 import CustomTable from '@/components/custom-table';
 import SelectAssets from './selectAssets';
-import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
-import { getRandomColor, findLabelById } from '@/app/monitor/utils/common';
+import UserAvatar from '@/components/user-avatar';
+import { findLabelById } from '@/app/monitor/utils/common';
+import { buildMonitorStrategyDetailUrl } from '@/app/monitor/utils/policyRouteUtils';
 import { useLocalizedTime } from '@/hooks/useLocalizedTime';
-import { PlusOutlined } from '@ant-design/icons';
-import { useRouter, useSearchParams } from 'next/navigation';
+import { useSearchParams } from 'next/navigation';
+import { useScreenAwareRouter } from '@/console-layout';
 import TreeSelector from '@/app/monitor/components/treeSelector';
 import ResizableSidebar from '@/app/monitor/components/resizableSidebar';
 import Permission from '@/components/permission';
 import { cloneDeep } from 'lodash';
+import { useCommon } from '@/app/monitor/context/common';
+import usePermissions from '@/hooks/usePermissions';
+import { userAvatarIdentity } from '@/utils/userDisplay';
+import {
+  getPolicyNameDisambiguation
+} from '@/app/monitor/utils/policyDisplayName';
+import { useMonitorObjectQuery } from '@/app/monitor/hooks/useMonitorObjectQuery';
+import {
+  resolveMonitorObjectQueryId,
+  resolveMonitorObjectTreeKey
+} from '@/app/monitor/utils/monitorObjectQuery';
+import { buildMonitorObjectSidebarTree } from '@/app/monitor/utils/monitorObject';
+import ScanResultDrawer from '@/app/monitor/components/scanResultDrawer';
+import { ScanResultBadge } from '@/app/monitor/utils/scanResult';
+
+const canSelectPolicyForDelete = (record: TableDataItem, canDeletePolicies: boolean) => {
+  if (!canDeletePolicies) return false;
+  const permissions = Array.isArray(record.permission) ? record.permission : ['Operate'];
+  return permissions.includes('Operate');
+};
 
 const Strategy: React.FC = () => {
   const { t } = useTranslation();
   const { isLoading } = useApiClient();
   const { getMonitorObject } = useMonitorApi();
-  const { getMonitorPolicy, patchMonitorPolicy, deleteMonitorPolicy } =
+  const { getMonitorPolicy, patchMonitorPolicy, deleteMonitorPolicy, batchDeleteMonitorPolicy } =
     useEventApi();
+  const { hasPermission } = usePermissions();
+  const canDeletePolicies = hasPermission(['Delete']);
   const searchParams = useSearchParams();
   const { convertToLocalizedTime } = useLocalizedTime();
-  const objId = searchParams.get('objId');
-  const router = useRouter();
+  const commonContext = useCommon();
+  const userList: UserItem[] = commonContext?.userList || [];
+  const router = useScreenAwareRouter();
+  const { syncObjectId } = useMonitorObjectQuery();
   const instRef = useRef<ModalRef>(null);
   const policyAbortControllerRef = useRef<AbortController | null>(null);
   const policyRequestIdRef = useRef<number>(0);
@@ -55,11 +84,35 @@ const Strategy: React.FC = () => {
   const [objectId, setObjectId] = useState<React.Key>('');
   const [objects, setObjects] = useState<ObjectItem[]>([]);
   const [confirmLoading, setConfirmLoading] = useState(false);
+  const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
+  const [problemOnly, setProblemOnly] = useState(false);
+  const [scanPolicy, setScanPolicy] = useState<TableDataItem | null>(null);
   const columns: ColumnItem[] = [
     {
       title: t('common.name'),
       dataIndex: 'name',
-      key: 'name'
+      key: 'name',
+      render: (_, record) => {
+        const monitorObj = objects.find((item) => item.id === record.monitor_object);
+        const enriched = {
+          ...record,
+          monitor_object_display_name: monitorObj?.display_name || monitorObj?.name
+        };
+        const secondary = getPolicyNameDisambiguation(enriched, tableData);
+        return (
+          <div>
+            <div title={String(record.name || '--')}>{record.name || '--'}</div>
+            {secondary ? (
+              <div
+                className="mt-0.5 text-[12px] leading-4 text-[var(--color-text-3)]"
+                title={secondary}
+              >
+                {secondary}
+              </div>
+            ) : null}
+          </div>
+        );
+      }
     },
     {
       title: t('monitor.events.monitoringTarget'),
@@ -85,26 +138,12 @@ const Strategy: React.FC = () => {
       title: t('common.creator'),
       dataIndex: 'created_by',
       key: 'created_by',
-      render: (_, { created_by }) => {
-        return created_by ? (
-          <div className="column-user" title={created_by}>
-            <span
-              className="user-avatar"
-              style={{ background: getRandomColor() }}
-            >
-              {created_by.slice(0, 1).toLocaleUpperCase()}
-            </span>
-            <span className="user-name">
-              <EllipsisWithTooltip
-                className="w-full overflow-hidden text-ellipsis whitespace-nowrap"
-                text={created_by}
-              />
-            </span>
-          </div>
+      render: (_, { created_by }) =>
+        created_by ? (
+          <UserAvatar {...userAvatarIdentity(created_by, userList)} />
         ) : (
           <>--</>
-        );
-      }
+        )
     },
     {
       title: t('common.createTime'),
@@ -121,6 +160,54 @@ const Strategy: React.FC = () => {
       render: (_, { last_run_time }) => (
         <>{last_run_time ? convertToLocalizedTime(last_run_time) : '--'}</>
       )
+    },
+    {
+      title: t('monitor.events.lastScan'),
+      dataIndex: 'last_scan_result',
+      key: 'last_scan_result',
+      width: 220,
+      onCell: () => ({
+        style: { maxWidth: 220, overflow: 'hidden', whiteSpace: 'normal' }
+      }),
+      render: (_, record) => {
+        const detail = record.last_scan_detail;
+        const hasCounts = Boolean(
+          detail &&
+            (detail.covered != null || detail.hit != null || detail.new_alerts != null)
+        );
+        return (
+          <Button
+            type="link"
+            className="!h-auto !w-full !max-w-full !justify-start !whitespace-normal !px-0 text-left"
+            onClick={() => setScanPolicy(record)}
+          >
+            <span className="block max-w-full whitespace-normal text-left leading-5">
+              <ScanResultBadge result={record.last_scan_result} t={t} />
+              {record.last_scan_result === 'locked' && detail?.locked_rounds ? (
+                <span className="block text-[12px] text-[var(--color-text-3)]">
+                  {t('monitor.events.lockedRounds', undefined, {
+                    rounds: Number(detail.locked_rounds)
+                  })}
+                </span>
+              ) : null}
+              {record.last_scan_at || hasCounts ? (
+                <span className="mt-0.5 block whitespace-normal text-[12px] text-[var(--color-text-3)]">
+                  {record.last_scan_at ? convertToLocalizedTime(record.last_scan_at) : '--'}
+                  {hasCounts ? (
+                    <span className="block">
+                      {t('monitor.events.scanCounts', undefined, {
+                        covered: String(detail?.covered ?? '--'),
+                        hit: String(detail?.hit ?? '--'),
+                        alerts: String(detail?.new_alerts ?? '--')
+                      })}
+                    </span>
+                  ) : null}
+                </span>
+              ) : null}
+            </span>
+          </Button>
+        );
+      }
     },
     {
       title: t('monitor.events.effective'),
@@ -203,7 +290,9 @@ const Strategy: React.FC = () => {
 
   const handleObjectChange = async (id: string) => {
     cancelAllRequests();
+    setSelectedRowKeys([]);
     setObjectId(id);
+    syncObjectId(id);
   };
 
   const openInstModal = (row: TableDataItem) => {
@@ -232,12 +321,13 @@ const Strategy: React.FC = () => {
       });
   };
 
-  const getParams = (text?: string) => {
+  const getParams = (text?: string, problems = problemOnly) => {
     return {
       name: text ? '' : searchText,
       page: pagination.current,
       page_size: pagination.pageSize,
-      monitor_object_id: objectId || ''
+      monitor_object_id: objectId || '',
+      ...(problems ? { last_scan_result_in: 'failed,locked,zero_hit,no_instance' } : {})
     };
   };
 
@@ -258,15 +348,17 @@ const Strategy: React.FC = () => {
     setPagination(pagination);
   };
 
-  const getAssetInsts = async (objectId: React.Key, text?: string) => {
+  const getAssetInsts = async (objectId: React.Key, text?: string, problems = problemOnly) => {
     policyAbortControllerRef.current?.abort();
     const abortController = new AbortController();
     policyAbortControllerRef.current = abortController;
     const currentRequestId = ++policyRequestIdRef.current;
     try {
       setTableLoading(true);
-      const params = getParams(text);
-      params.monitor_object_id = objectId;
+      const params = {
+        ...getParams(text, problems),
+        monitor_object_id: String(objectId)
+      };
       const data = await getMonitorPolicy('', params, {
         signal: abortController.signal
       });
@@ -291,7 +383,17 @@ const Strategy: React.FC = () => {
       });
       setObjects(data);
       const _treeData = getTreeData(cloneDeep(data));
-      setDefaultSelectObj(objId ? +objId : data[0]?.id);
+      setDefaultSelectObj(
+        resolveMonitorObjectTreeKey(
+          data,
+          resolveMonitorObjectQueryId({
+            searchParams,
+            objects: data,
+            fallback: data[0]?.id
+          }),
+          data[0]?.id
+        )
+      );
       setTreeData(_treeData);
     } finally {
       setTreeLoading(false);
@@ -299,34 +401,47 @@ const Strategy: React.FC = () => {
   };
 
   const getTreeData = (data: ObjectItem[]): TreeItem[] => {
-    const groupedData = data.reduce(
-      (acc, item) => {
-        if (!acc[item.type]) {
-          acc[item.type] = {
-            title: item.display_type || '--',
-            key: item.type,
-            children: []
-          };
-        }
-        acc[item.type].children.push({
-          title: (item.display_name || '--') + `(${item.policy_count})`,
-          label: item.name || '--',
-          key: item.id,
-          icon: item.icon,
-          children: []
-        });
-        return acc;
-      },
-      {} as Record<string, TreeItem>
-    );
-    return Object.values(groupedData);
+    return buildMonitorObjectSidebarTree(data, (item) => ({
+      title: (item.display_name || '--') + `(${item.policy_count})`,
+      label: item.name || '--',
+      key: item.id,
+      icon: item.icon,
+      children: []
+    }));
   };
 
   const deleteConfirm = async (id: React.Key) => {
     setConfirmLoading(true);
     try {
       await deleteMonitorPolicy(id);
+      setSelectedRowKeys((keys) => keys.filter((key) => String(key) !== String(id)));
       message.success(t('common.successfullyDeleted'));
+      getAssetInsts(objectId);
+    } finally {
+      setConfirmLoading(false);
+    }
+  };
+
+  const deleteSelectedConfirm = async () => {
+    if (selectedRowKeys.length === 0) return;
+    setConfirmLoading(true);
+    try {
+      const result = await batchDeleteMonitorPolicy(selectedRowKeys);
+      const failedCount = Array.isArray(result?.failed_ids) ? result.failed_ids.length : 0;
+      const succeededCount = Array.isArray(result?.succeeded_ids)
+        ? result.succeeded_ids.length
+        : selectedRowKeys.length - failedCount;
+      if (failedCount > 0) {
+        message.warning(
+          t('monitor.events.batchDeletePartial', undefined, {
+            succeeded: succeededCount,
+            failed: failedCount
+          })
+        );
+      } else {
+        message.success(t('common.successfullyDeleted'));
+      }
+      setSelectedRowKeys([]);
       getAssetInsts(objectId);
     } finally {
       setConfirmLoading(false);
@@ -342,22 +457,35 @@ const Strategy: React.FC = () => {
     getAssetInsts(objectId, 'clear');
   };
 
+  const rowSelection = {
+    selectedRowKeys,
+    onChange: (keys: React.Key[]) => {
+      const deletableIds = new Set(
+        tableData
+          .filter((row) => canSelectPolicyForDelete(row, canDeletePolicies))
+          .map((row) => String(row.id))
+      );
+      setSelectedRowKeys(keys.filter((key) => deletableIds.has(String(key))));
+    },
+    getCheckboxProps: (record: TableDataItem) => ({
+      disabled: !canSelectPolicyForDelete(record, canDeletePolicies)
+    })
+  };
+
   const linkToStrategyDetail = (type: string, row = { id: '', name: '' }) => {
     const monitorObjId = objectId as string;
     const monitorName = findLabelById(treeData, monitorObjId) as string;
-    const params = new URLSearchParams({
-      monitorObjId,
-      monitorName,
-      type,
-      id: row.id,
-      name: row.name
-    });
-    const targetUrl = `/monitor/event/strategy/detail?${params.toString()}`;
-    router.push(targetUrl);
+    router.push(
+      buildMonitorStrategyDetailUrl(type, {
+        monitorObjId,
+        monitorName,
+        id: row.id,
+        name: row.name
+      })
+    );
   };
 
   return (
-    <Spin spinning={treeLoading}>
       <div className={assetStyle.asset}>
         <ResizableSidebar collapseStorageKey="monitor.event.strategy.sidebarCollapsed">
           <div className={assetStyle.assetTree}>
@@ -370,36 +498,63 @@ const Strategy: React.FC = () => {
           </div>
         </ResizableSidebar>
         <div className={assetStyle.table}>
-          <div className={assetStyle.search}>
-            <div>
-              <Input
-                className="w-[320px]"
-                placeholder={t('common.searchPlaceHolder')}
-                allowClear
-                onPressEnter={enterText}
-                onClear={clearText}
-                onChange={(e) => setSearchText(e.target.value)}
-              ></Input>
-            </div>
-            <Permission requiredPermissions={['Add']}>
-              <Button
-                type="primary"
-                icon={<PlusOutlined />}
-                onClick={() => linkToStrategyDetail('add')}
-              >
-                {t('common.add')}
-              </Button>
-            </Permission>
+          <SearchActionBar
+            searchProps={{
+              placeholder: t('common.searchPlaceHolder'),
+              allowClear: true,
+              value: searchText,
+              onPressEnter: enterText,
+              onSearch: enterText,
+              onClear: clearText,
+              onChange: (e) => setSearchText(e.target.value),
+            }}
+            actions={(
+              <div className="flex items-center gap-3">
+                <Checkbox
+                  checked={problemOnly}
+                  onChange={(event) => {
+                    setProblemOnly(event.target.checked);
+                    getAssetInsts(objectId, '', event.target.checked);
+                  }}
+                >
+                  {t('monitor.events.scanProblemsOnly')}
+                </Checkbox>
+                <Permission requiredPermissions={['Delete']}>
+                  <Popconfirm
+                    title={t('monitor.events.batchDeleteConfirm', undefined, {
+                      count: selectedRowKeys.length
+                    })}
+                    okText={t('common.confirm')}
+                    cancelText={t('common.cancel')}
+                    okButtonProps={{ loading: confirmLoading }}
+                    onConfirm={deleteSelectedConfirm}
+                    disabled={selectedRowKeys.length === 0}
+                  >
+                    <Button danger disabled={selectedRowKeys.length === 0} loading={confirmLoading}>
+                      {t('common.batchDelete')}
+                    </Button>
+                  </Popconfirm>
+                </Permission>
+                <Permission requiredPermissions={['Add']}>
+                  <Button type="primary" icon={<PlusOutlined />} onClick={() => linkToStrategyDetail('add')}>
+                    {t('common.new')}
+                  </Button>
+                </Permission>
+              </div>
+            )}
+          />
+          <div className="min-h-0 min-w-0 flex-1">
+            <CustomTable
+              scroll={{ x: 'max-content' }}
+              columns={columns}
+              dataSource={tableData}
+              pagination={pagination}
+              loading={tableLoading}
+              rowKey="id"
+              onChange={handleTableChange}
+              rowSelection={rowSelection}
+            ></CustomTable>
           </div>
-          <CustomTable
-            scroll={{ y: 'calc(100vh - 336px)', x: 'calc(100vw - 500px)' }}
-            columns={columns}
-            dataSource={tableData}
-            pagination={pagination}
-            loading={tableLoading}
-            rowKey="id"
-            onChange={handleTableChange}
-          ></CustomTable>
         </div>
         <SelectAssets
           ref={instRef}
@@ -407,8 +562,12 @@ const Strategy: React.FC = () => {
           objects={objects}
           onSuccess={onChooseAssets}
         />
+        <ScanResultDrawer
+          open={Boolean(scanPolicy)}
+          policy={scanPolicy}
+          onClose={() => setScanPolicy(null)}
+        />
       </div>
-    </Spin>
   );
 };
 export default Strategy;

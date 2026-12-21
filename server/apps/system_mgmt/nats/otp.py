@@ -113,8 +113,8 @@ def verify_otp_login(challenge_id, otp_code, client_ip=""):
     user_id = challenge_data.get("user_id")
 
     # Check rate limit
-    is_limited, remaining = check_rate_limit(client_ip, username)
-    if is_limited:
+    ip_limited, _ = check_rate_limit(client_ip, username)
+    if ip_limited:
         return {"result": False, "message": "Too many failed attempts. Please try again later."}
 
     # Get user
@@ -122,11 +122,18 @@ def verify_otp_login(challenge_id, otp_code, client_ip=""):
     if not user:
         return {"result": False, "message": "User not found"}
 
-    if not user.otp_secret:
+    bound_otp_secret = user.otp_secret if user.otp_secret else None
+    pending_otp_secret = challenge_data.get("pending_otp_secret") or None
+    otp_secret = bound_otp_secret or pending_otp_secret
+    if not otp_secret:
         return {"result": False, "message": "OTP not configured for this user"}
 
+    # Reserve before verification so concurrent requests cannot all pass a stale check.
+    if reserve_otp_login_account_attempt(user_id) > RATE_LIMIT_MAX_ATTEMPTS:
+        return {"result": False, "message": "Too many failed attempts. Please try again later."}
+
     # Verify OTP code
-    totp = pyotp.TOTP(user.otp_secret)
+    totp = pyotp.TOTP(otp_secret)
     if not totp.verify(otp_code):
         record_failed_attempt(client_ip, username)
         return {"result": False, "message": "Invalid OTP code"}
@@ -137,6 +144,7 @@ def verify_otp_login(challenge_id, otp_code, client_ip=""):
 
     # Reset rate limit
     reset_rate_limit(client_ip, username)
+    reset_otp_login_account_rate_limit(user_id)
 
     # Issue JWT token
     secret_key = os.getenv("SECRET_KEY")
@@ -145,6 +153,8 @@ def verify_otp_login(challenge_id, otp_code, client_ip=""):
     token = jwt.encode(payload=user_obj, key=secret_key, algorithm=algorithm)
 
     user.last_login = timezone.now()
+    if not bound_otp_secret:
+        user.otp_secret = otp_secret
     user.save()
 
     # Check password expiry reminder (expired users already blocked in login phase)
@@ -178,6 +188,7 @@ def verify_otp_login(challenge_id, otp_code, client_ip=""):
             "username": username,
             "display_name": user.display_name,
             "id": user.id,
+            "user_id": user.user_id,
             "domain": user.domain,
             "locale": user.locale,
             "timezone": user.timezone,

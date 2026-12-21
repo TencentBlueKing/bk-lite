@@ -4,7 +4,7 @@
   "templates": [
     {
       "name": "EtherWAN交换机温度过高",
-      "alert_name": "交换机${resource_name} 温度过高",
+      "alert_name": "交换机${resource_name} 温度过高，当前 ${value}",
       "description": "监控 EtherWAN 设备机箱温度（ewnSensorTempValue，原始值÷10=摄氏度），当超过阈值时触发告警，提示机柜散热故障或风道堵塞，防止热损坏。",
       "metric_name": "device_temperature_celsius",
       "algorithm": "last_over_time",

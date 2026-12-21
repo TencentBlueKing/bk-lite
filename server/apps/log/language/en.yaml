@@ -27,6 +27,10 @@ collect_type:
     file:
       description: Collects log data from files for centralized logging and analysis.
       name: File
+    kafka_subscribe:
+      name: Kafka Log Subscription
+      description: Subscribes to log events from external Kafka topics and forwards
+        them into the log system. This is not Kafka broker log file collection.
   Packetbeat:
     http:
       description: Monitors HTTP traffic to analyze web application performance and
@@ -110,3 +114,163 @@ display_category:
   security:
     name: Security & Audit
     description: System audit, file integrity, security event monitoring
+error:
+  extractor_name_required: Name is required
+  extractor_instance_locked: The collect instance cannot be changed while editing
+  extractor_type_locked: The collect type cannot be changed while editing
+  must_be_list: Must be a list
+  list_items_must_be_int: List items must be integers
+  log_group_rule_object: Log group rule must be an object
+  organization_required: At least one organization is required
+  search_condition_object: Search condition must be an object
+  search_condition_query_required: Search condition must include a query field
+  search_condition_groups_required: Search condition must include a log_groups field
+  log_groups_must_be_list: log_groups must be a list
+  log_groups_missing: "These log groups do not exist: {names}"
+  handler_invalid: Invalid handler identifier
+  handler_required: Specify at least one handler
+  policy_name_exists: A policy with this name already exists in the current scope
+  policy_aggregate_func_unsupported: Unsupported aggregation function
+  policy_numeric_op_only: This function only supports numeric comparison
+  policy_threshold_number: Threshold must be a number
+  policy_threshold_level_invalid: Threshold levels must be warning, error, or critical, unique, and at most 3
+  policy_threshold_required: At least one threshold is required
+  policy_threshold_order: Thresholds must be strictly ordered by level
+  policy_threshold_single: This operator or a non-numeric comparison allows only one threshold
+  policy_level_set_mismatch: When matching all conditions, this level is still incomplete
+  policy_role_invalid: Condition type must be regular or prerequisite
+  policy_guard_not_absolute: A prerequisite can only compare the current value
+  policy_guard_no_ladder: A prerequisite has a single threshold
+  policy_guard_with_or: Matching any condition cannot include a prerequisite. Remove it or switch back to matching all conditions
+  policy_regular_required: At least one regular condition is required
+  policy_compare_invalid: Compare kind or baseline target is invalid
+  policy_compare_func_unsupported: This function does not support that compare kind
+  policy_quantile_invalid: Quantile must be 0.5, 0.9, 0.95, or 0.99
+  policy_ratio_filter_invalid: Ratio filter is invalid
+  policy_field_required: Aggregation field is required
+  policy_trigger_count_range: Consecutive match count must be an integer from 1 to 5
+  policy_recover_after_range: Automatic recovery must be an integer from 1 to 10
+  policy_min_hits_range: Minimum hits must be an integer from 1 to 100000
+  policy_group_by_invalid: Group-by fields are invalid
+  policy_sample_limit_range: Sample size must be an integer from 1 to 10
+  topn_unsupported: This field does not support TopN statistics
+  scan_timeout: This time range has too many logs and the scan timed out. Narrow the time range and try again.
+  time_range_rejected: The time range exceeds the log store limit. Narrow the time range and try again.
+  type_extractor_unsupported: Only syslog and snmp_trap support type-level extractors
+  collect_type_missing: Collect type does not exist
+  instance_rule_limit: "A collect instance can have at most {count} rules"
+  instance_name_duplicate: Duplicate name or order within the instance
+  type_rule_limit: "A collect type can have at most {count} rules"
+  type_name_duplicate: Duplicate name or order within the collect type
+  scope_name_duplicate: Duplicate name within the scope
+  rule_ids_unique: Submit the complete list of rule IDs without duplicates
+  instance_rule_ids_exact: Submit all rule IDs for this instance, and only those IDs
+  type_rule_ids_exact: Submit all rule IDs for this collect type, and only those IDs
+  event_object_required: Event must be a log event object
+  rule_out_of_scope: The rule does not belong to the current scope
+  collect_instance_required: Collect instance is required
+  scope_exclusive: Provide either a collect instance or a collect type, but not both
+  generation_published: The current generation is already published
+  channel_query_failed: Failed to query notification channels
+  collect_config_child_or_base: Provide a child or base configuration
+grok_pattern:
+  WORD:
+    description: A word of letters, digits, or underscores
+  NOTSPACE:
+    description: A run of non-whitespace characters
+  SPACE:
+    description: Whitespace; an empty full match counts as no match
+  DATA:
+    description: Any text, non-greedy; an empty full match counts as no match
+  GREEDYDATA:
+    description: Any text, greedy
+  QUOTEDSTRING:
+    description: A single- or double-quoted string
+  UUID:
+    description: A UUID
+  USERNAME:
+    description: A username
+  EMAILADDRESS:
+    description: An email address
+  INT:
+    description: An integer with an optional sign
+  POSINT:
+    description: A positive integer
+  NONNEGINT:
+    description: A non-negative integer
+  NUMBER:
+    description: An integer or decimal number
+  BASE16NUM:
+    description: A hexadecimal number
+  IPV4:
+    description: An IPv4 address
+  IPV6:
+    description: An IPv6 address
+  IP:
+    description: An IPv4 or IPv6 address
+  HOSTNAME:
+    description: A hostname
+  IPORHOST:
+    description: An IP address or hostname
+  HOSTPORT:
+    description: A host and port
+  MAC:
+    description: A MAC address
+  UNIXPATH:
+    description: A Unix path
+  WINPATH:
+    description: A Windows path
+  PATH:
+    description: A Unix or Windows path
+  URIPROTO:
+    description: A URI scheme
+  URIHOST:
+    description: A URI host with an optional port
+  URIPATH:
+    description: A URI path
+  URIPARAM:
+    description: A URI query string
+  URIPATHPARAM:
+    description: A URI path with an optional query string
+  URI:
+    description: A URI
+  YEAR:
+    description: A four-digit year
+  MONTH:
+    description: An English month name
+  MONTHNUM:
+    description: A month number
+  MONTHDAY:
+    description: A day of the month
+  DAY:
+    description: An English weekday name
+  HOUR:
+    description: An hour
+  MINUTE:
+    description: A minute
+  SECOND:
+    description: A second
+  TIME:
+    description: A time of day
+  DATE:
+    description: A calendar date
+  DATESTAMP:
+    description: A date and time
+  TIMESTAMP_ISO8601:
+    description: An ISO 8601 timestamp with optional fractional seconds
+  HTTPDATE:
+    description: An HTTP date
+  SYSLOGTIMESTAMP:
+    description: A syslog timestamp
+  LOGLEVEL:
+    description: A whole-word log level, including INF, WRN, DBG, and TRC
+  PROG:
+    description: A program name
+  SYSLOGHOST:
+    description: A syslog host
+  COMMONAPACHELOG:
+    description: An Apache common access log line
+  COMBINEDAPACHELOG:
+    description: An Apache combined access log line, including the Nginx default combined format
+  SYSLOGBASE:
+    description: A syslog line header with time, host, program, and an optional process id

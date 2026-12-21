@@ -17,6 +17,7 @@ from apps.alerts.aggregation.processor.instant_dispatcher import (
     InstantStrategyCache,
     _build_fingerprint,
     _bulk_build_instant_alerts,
+    _trigger_dispatch_async,
 )
 from apps.alerts.constants import INSTANT_SYNC_THRESHOLD
 from apps.alerts.constants.constants import AlarmStrategyType, EventAction
@@ -24,10 +25,10 @@ from apps.alerts.models.alert_operator import AlarmStrategy
 from apps.alerts.models.alert_source import AlertSource
 from apps.alerts.models.models import Alert, Event
 
-
 # --------------------------------------------------------------------------
 # fingerprint
 # --------------------------------------------------------------------------
+
 
 def test_fingerprint_format_and_stability():
     fp = _build_fingerprint(7, "EVENT-AB")
@@ -47,6 +48,7 @@ def test_fingerprint_namespace_isolation():
 # --------------------------------------------------------------------------
 # 缓存
 # --------------------------------------------------------------------------
+
 
 @pytest.fixture(autouse=True)
 def _reset_cache(settings):
@@ -92,7 +94,7 @@ def second_instant_strategy(db):
         is_active=True,
         team=[1],
         dispatch_team=[1],
-        match_rules=[[{"key": "service", "operator": "eq", "value": "api"}]],
+        match_rules=[[{"key": "service", "operator": "any_of", "value": ["api"]}]],
         params={"alert_template": {"title": "T", "description": "D"}},
     )
 
@@ -145,13 +147,25 @@ def test_cache_survives_local_memory_reset(instant_strategy, monkeypatch):
 # bulk_build / dispatch 主流程
 # --------------------------------------------------------------------------
 
+
 def _make_event(source, event_id="EVENT-1", title="login fail", level="1", service="api"):
     return Event.objects.create(
-        source=source, raw_data={}, title=title, description="d",
-        level=level, service=service, location="loc",
-        resource_id="r1", resource_name="rn1", resource_type="rt1",
-        item="i1", event_id=event_id, push_source_id="p",
-        start_time=timezone.now(), labels={}, tags={},
+        source=source,
+        raw_data={},
+        title=title,
+        description="d",
+        level=level,
+        service=service,
+        location="loc",
+        resource_id="r1",
+        resource_name="rn1",
+        resource_type="rt1",
+        item="i1",
+        event_id=event_id,
+        push_source_id="p",
+        start_time=timezone.now(),
+        labels={},
+        tags={},
         action=EventAction.CREATED,
     )
 
@@ -171,11 +185,11 @@ def test_no_event_no_alert(instant_strategy):
 @pytest.mark.django_db
 def test_single_hit_creates_one_alert(source, instant_strategy):
     evt = _make_event(source)
-    with mock.patch.object(id_mod, "current_app") as mock_app:
+    with mock.patch("apps.alerts.tasks.deliver_alert_outbox.delay"):
         InstantAlertDispatcher.dispatch([[evt]])
-        # send_task 被调用一次（触发分派）
-        mock_app.send_task.assert_called_once()
-        assert mock_app.send_task.call_args.args[0].endswith("async_auto_assignment_for_alerts")
+    from apps.alerts.models import AlertOutbox
+
+    assert set(AlertOutbox.objects.values_list("kind", flat=True)) == {"auto_assignment", "action"}
     alerts = Alert.objects.all()
     assert alerts.count() == 1
     alert = alerts.first()
@@ -183,8 +197,26 @@ def test_single_hit_creates_one_alert(source, instant_strategy):
     assert alert.level == "1"
     assert alert.rule_id == str(instant_strategy.id)
     assert alert.group_by_field == "instant"
+    from apps.alerts.models import ActiveAlertFingerprint
+
+    assert ActiveAlertFingerprint.objects.get(fingerprint=alert.fingerprint).alert_id == alert.pk
     # M2M 关联
     assert list(alert.events.values_list("event_id", flat=True)) == [evt.event_id]
+
+
+@pytest.mark.django_db(transaction=True)
+def test_instant_created_persists_assignment_and_action_outbox():
+    from apps.alerts.models import AlertOutbox
+
+    with mock.patch("apps.alerts.tasks.deliver_alert_outbox.delay"):
+        _trigger_dispatch_async(["ALERT-INSTANT-1"])
+
+    records = {record.kind: record for record in AlertOutbox.objects.all()}
+    assert records["auto_assignment"].payload == {"alert_ids": ["ALERT-INSTANT-1"]}
+    assert records["action"].payload == {
+        "alert_id": "ALERT-INSTANT-1",
+        "event_name": "created",
+    }
 
 
 @pytest.mark.django_db
@@ -237,10 +269,7 @@ def test_shielded_filter_queries_once(source, instant_strategy):
     ):
         InstantAlertDispatcher.dispatch([[evt]])
 
-    shield_queries = [
-        call for call in event_filter.call_args_list
-        if call.kwargs.get("status") == id_mod.EventStatus.SHIELD
-    ]
+    shield_queries = [call for call in event_filter.call_args_list if call.kwargs.get("status") == id_mod.EventStatus.SHIELD]
     assert len(shield_queries) == 1
 
 
@@ -261,6 +290,7 @@ def test_shielded_event_produces_no_instant_alert(source, instant_strategy):
 # --------------------------------------------------------------------------
 # 同步/异步阈值降级
 # --------------------------------------------------------------------------
+
 
 @pytest.mark.django_db
 def test_async_branch_when_hits_exceed_threshold(source, instant_strategy):
@@ -283,15 +313,45 @@ def test_sync_branch_at_threshold_boundary(source, instant_strategy):
     assert Alert.objects.count() == INSTANT_SYNC_THRESHOLD
 
 
+@pytest.mark.django_db
+def test_ceiling_chunks_do_not_drop_hits(source, instant_strategy, monkeypatch):
+    """触顶只分块，不截断丢弃后续命中。"""
+    monkeypatch.setattr(id_mod, "INSTANT_HIT_CEILING", 2)
+    monkeypatch.setattr(id_mod, "INSTANT_SYNC_THRESHOLD", 1)
+
+    events = [_make_event(source, event_id=f"E-ceil-{i}") for i in range(5)]
+    with mock.patch.object(id_mod, "current_app") as mock_app:
+        InstantAlertDispatcher.dispatch([events])
+        assert mock_app.send_task.call_count == 3
+        enqueued_hits = []
+        for call in mock_app.send_task.call_args_list:
+            payload = call.kwargs["args"][0]
+            enqueued_hits.extend(payload)
+
+    assert len(enqueued_hits) == 5
+    assert {item["event_id"] for item in enqueued_hits} == {f"E-ceil-{i}" for i in range(5)}
+    assert Alert.objects.count() == 0
+
+
+@pytest.mark.django_db
+def test_collect_hit_chunks_splits_at_ceiling(source, instant_strategy, monkeypatch):
+    monkeypatch.setattr(id_mod, "INSTANT_HIT_CEILING", 2)
+    events = [_make_event(source, event_id=f"E-chunk-{i}") for i in range(5)]
+    strategies = InstantStrategyCache.get()
+    chunks = InstantAlertDispatcher._collect_hit_chunks(events, strategies)
+    assert [len(c) for c in chunks] == [2, 2, 1]
+    flat = InstantAlertDispatcher._collect_hits(events, strategies)
+    assert len(flat) == 5
+
+
 # --------------------------------------------------------------------------
 # 异常吞噬：dispatch 永不抛
 # --------------------------------------------------------------------------
 
+
 @pytest.mark.django_db
 def test_dispatch_swallows_internal_exception(source, instant_strategy):
-    with mock.patch.object(
-        InstantAlertDispatcher, "_collect_hits", side_effect=RuntimeError("boom")
-    ):
+    with mock.patch.object(InstantAlertDispatcher, "_collect_hits", side_effect=RuntimeError("boom")):
         # 不应抛出
         InstantAlertDispatcher.dispatch([[_make_event(source)]])
 
@@ -299,6 +359,7 @@ def test_dispatch_swallows_internal_exception(source, instant_strategy):
 # --------------------------------------------------------------------------
 # _bulk_build_instant_alerts 直接调用（Celery 任务路径同样使用）
 # --------------------------------------------------------------------------
+
 
 @pytest.mark.django_db
 def test_bulk_build_returns_created_alert_ids(source, instant_strategy):

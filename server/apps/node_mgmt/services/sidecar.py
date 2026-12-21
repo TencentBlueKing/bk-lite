@@ -1,29 +1,42 @@
 import hashlib
+import ipaddress
 import json
 from datetime import datetime, timezone
 from string import Template
 
 from django.core.cache import cache
 from django.core.serializers.json import DjangoJSONEncoder
+from django.db import transaction
+from django.db.models import Q
 from django.http import HttpResponse
-from apps.core.utils.safe_template import build_sandboxed_env
 
+from apps.core.exceptions.base_app_exception import ValidationAppException
 from apps.core.logger import node_logger as logger
 from apps.core.utils.crypto.aes_crypto import AESCryptor
+from apps.core.utils.safe_template import build_sandboxed_env
 from apps.node_mgmt.constants.collector import CollectorConstants
 from apps.node_mgmt.constants.controller import ControllerConstants
-from apps.node_mgmt.constants.database import DatabaseConstants
+from apps.node_mgmt.constants.database import CloudRegionConstants, DatabaseConstants
 from apps.node_mgmt.constants.installer import InstallerConstants
 from apps.node_mgmt.constants.node import NodeConstants
 from apps.node_mgmt.models.action import CollectorActionTask, CollectorActionTaskNode
+from apps.node_mgmt.models.cloud_region import CloudRegion
 from apps.node_mgmt.models.installer import ControllerTaskNode
-from apps.node_mgmt.models.sidecar import Collector, CollectorConfiguration, Node, NodeCollectorConfiguration, NodeOrganization
+from apps.node_mgmt.models.sidecar import Collector, CollectorConfiguration, CollectorDispatchHold, Node, NodeCollectorConfiguration, NodeOrganization
 from apps.node_mgmt.services.cloudregion import RegionService
-from apps.node_mgmt.services.sidecar_cache import build_configuration_etag_cache_key
+from apps.node_mgmt.services.converge_slot import action_slot_key, claim_converge_slot, install_slot_key, new_claim_token, release_converge_slot
+from apps.node_mgmt.services.node_host_metadata import NodeHostMetadataRenderContext
+from apps.node_mgmt.services.node_identity import assert_cloud_ip_available, nodes_for_cloud_ip
+from apps.node_mgmt.services.sidecar_cache import build_configuration_etag_cache_key, invalidate_node_configuration_etags
 from apps.node_mgmt.tasks.action_task import converge_collector_action_task_for_node
-from apps.node_mgmt.tasks.installer import _matches_install_connectivity_target, converge_controller_install_connectivity_for_node
+from apps.node_mgmt.tasks.installer import (
+    _install_task_node_needs_heartbeat_converge,
+    _matches_install_connectivity_target,
+    converge_controller_install_connectivity_for_node,
+)
 from apps.node_mgmt.utils.architecture import normalize_cpu_architecture
 from apps.node_mgmt.utils.crypto_helper import EncryptedJsonResponse
+from apps.node_mgmt.utils.heartbeat_interval import heartbeat_interval_for
 from apps.node_mgmt.utils.sidecar import format_tags_dynamic
 from apps.node_mgmt.utils.step_tracker import build_step, now_iso, update_step_by_action
 from apps.node_mgmt.utils.task_result_schema import apply_result_envelope, normalize_task_details
@@ -33,6 +46,47 @@ class Sidecar:
     CONVERGE_DEBOUNCE_SECONDS = 5
     CPU_ARCHITECTURE_TAG = "cpu_architecture"
     INSTALL_TASK_NODE_TAG = "install_task_node"
+    SERVER_OWNED_NODE_FIELDS = frozenset(
+        {
+            "id",
+            "name",
+            "cloud_region",
+            "cloud_region_id",
+            "cmdb_id",
+            "monitor_id",
+            "push_status",
+            "created_at",
+            "updated_at",
+            "created_by",
+            "updated_by",
+            "domain",
+            "updated_by_domain",
+        }
+    )
+    CLIENT_REPORTED_NODE_FIELD_TYPES = {
+        "ip": str,
+        "operating_system": str,
+        "cpu_architecture": str,
+        "architecture": str,
+        "collector_configuration_directory": str,
+        "metrics": dict,
+        "status": dict,
+        "tags": list,
+        "log_file_list": list,
+        "install_method": str,
+        "node_type": str,
+    }
+    CLIENT_REPORTED_NODE_FIELDS = frozenset(CLIENT_REPORTED_NODE_FIELD_TYPES)
+    BASE_CONFIG_HEADER = "# ---- BK-Lite collector base configuration (shared by all monitoring templates) ----\n"
+    INSTANCE_CONFIG_HEADER = "# ---- BK-Lite instance collection configurations (per monitoring template) ----\n"
+
+    @classmethod
+    def add_config_section_headers(cls, config_template: str, has_child_configs: bool) -> str:
+        """为最终下发文件标明采集器基础配置与实例采集配置的边界。"""
+        merged_template = f"{cls.BASE_CONFIG_HEADER}{(config_template or '').lstrip()}"
+        if has_child_configs:
+            merged_template += f"\n{cls.INSTANCE_CONFIG_HEADER}"
+        return merged_template
 
     @staticmethod
     def generate_etag(data):
@@ -206,24 +260,50 @@ class Sidecar:
         return True
 
     @staticmethod
-    def trigger_converge_tasks_if_needed(node_id: str, node_ip: str, status_payload: dict):
-        action_running_exists = CollectorActionTaskNode.objects.filter(
-            node_id=node_id,
-            status="running",
-        ).exists()
+    def _enqueue_converge_once(slot_key: str, task, node_id: str) -> None:
+        # 队列里的任务执行时读的是库里的最新状态，同一节点再投一条没有新信息。
+        token = new_claim_token()
+        if not claim_converge_slot(slot_key, token):
+            return
+        try:
+            task.delay(node_id, token)
+        except Exception:
+            release_converge_slot(slot_key, token)
+            raise
 
-        install_running_exists = False
+    @staticmethod
+    def trigger_converge_tasks_if_needed(
+        node_id: str,
+        node_ip: str,
+        status_payload: dict,
+        *,
+        skip_action_converge: bool = False,
+    ):
+        # Sidecar 心跳先上报当前采集器状态，再领取本轮下发的 start/restart/stop。
+        # 领取动作的这次上报仍是动作执行前的状态，不能用来结案。
+        action_running_exists = (
+            False
+            if skip_action_converge
+            else CollectorActionTaskNode.objects.filter(
+                node_id=node_id,
+                status="running",
+            ).exists()
+        )
+
+        target_filter = Q(**{f"result__{InstallerConstants.INSTALL_NODE_ID_KEY}": node_id})
         if node_ip:
-            install_running_exists = any(
-                _matches_install_connectivity_target(task_node, node_id, node_ip)
-                for task_node in ControllerTaskNode.objects.filter(
-                    ip=node_ip,
-                    status="running",
-                    task__type="install",
-                )
+            target_filter |= Q(ip=node_ip)
+        install_needs_converge = any(
+            _install_task_node_needs_heartbeat_converge(task_node)
+            for task_node in ControllerTaskNode.objects.filter(
+                target_filter,
+                status="running",
+                task__type="install",
             )
+            if _matches_install_connectivity_target(task_node, node_id, node_ip)
+        )
 
-        if not action_running_exists and not install_running_exists:
+        if not action_running_exists and not install_needs_converge:
             return
 
         if action_running_exists:
@@ -233,12 +313,20 @@ class Sidecar:
             last_signature = cache.get(signature_cache_key)
             if signature != last_signature or Sidecar._is_debounce_elapsed(debounce_cache_key):
                 cache.set(signature_cache_key, signature, timeout=3600)
-                converge_collector_action_task_for_node.delay(node_id)
+                Sidecar._enqueue_converge_once(
+                    action_slot_key(node_id),
+                    converge_collector_action_task_for_node,
+                    node_id,
+                )
 
-        if install_running_exists:
+        if install_needs_converge:
             debounce_cache_key = f"node_converge_install_debounce_{node_id}"
             if Sidecar._is_debounce_elapsed(debounce_cache_key):
-                converge_controller_install_connectivity_for_node.delay(node_id)
+                Sidecar._enqueue_converge_once(
+                    install_slot_key(node_id),
+                    converge_controller_install_connectivity_for_node,
+                    node_id,
+                )
 
     @staticmethod
     def sync_groups(node_id: str, expected_groups: list):
@@ -250,10 +338,8 @@ class Sidecar:
         :param expected_groups: List of organization IDs the node should belong to
         """
         if not expected_groups:
-            # No groups expected - remove all associations
-            removed_count, _ = NodeOrganization.objects.filter(node_id=node_id).delete()
-            if removed_count > 0:
-                logger.info("Removed all %d organization associations for node %s", removed_count, node_id)
+            # Empty report means this heartbeat did not include organizations.
+            # Keep existing associations instead of wiping the last org.
             return
 
         expected_set = set(expected_groups)
@@ -285,7 +371,7 @@ class Sidecar:
             )
 
     @staticmethod
-    def _fallback_cpu_architecture(node_id: str, request_data: dict) -> str:
+    def _fallback_cpu_architecture(node_id: str, request_data: dict, existing_cpu_architecture: str = "") -> str:
         cpu_architecture = normalize_cpu_architecture(request_data.get("cpu_architecture"))
         if cpu_architecture:
             return cpu_architecture
@@ -303,6 +389,10 @@ class Sidecar:
                 if normalized_tag_arch:
                     return normalized_tag_arch
 
+        existing = normalize_cpu_architecture(existing_cpu_architecture)
+        if existing:
+            return existing
+
         operating_system = str(request_data.get("operating_system", "")).lower()
         node_ip = request_data.get("ip", "")
         if not node_ip or not operating_system:
@@ -318,6 +408,165 @@ class Sidecar:
             return normalize_cpu_architecture(task_node.cpu_architecture)
 
         return ""
+
+    @staticmethod
+    def _node_attr(existing_node, field, default=""):
+        if existing_node is None:
+            return default
+        if isinstance(existing_node, dict):
+            return existing_node.get(field, default)
+        return getattr(existing_node, field, default)
+
+    @staticmethod
+    def _usable_management_ip(raw_ip: str) -> str:
+        candidate = str(raw_ip or "").strip()
+        if not candidate:
+            return ""
+        try:
+            address = ipaddress.ip_address(candidate)
+        except ValueError:
+            return ""
+        if address.is_link_local or address.is_loopback or address.is_unspecified:
+            return ""
+        return candidate
+
+    @staticmethod
+    def _install_target_ip(node_id: str) -> str:
+        task_node = (
+            ControllerTaskNode.objects.filter(
+                **{f"result__{InstallerConstants.INSTALL_NODE_ID_KEY}": node_id},
+                task__type="install",
+            )
+            .exclude(ip="")
+            .order_by("-id")
+            .first()
+        )
+        if not task_node:
+            return ""
+        return Sidecar._usable_management_ip(task_node.ip)
+
+    @staticmethod
+    def _identity_ip_conflicts(existing_node, candidate_ip: str) -> bool:
+        node_id = Sidecar._node_attr(existing_node, "id")
+        cloud_region_id = Sidecar._node_attr(existing_node, "cloud_region_id")
+        if cloud_region_id in (None, ""):
+            return False
+        return any(match.id != node_id for match in nodes_for_cloud_ip(cloud_region_id, candidate_ip))
+
+    @staticmethod
+    def _adopt_existing_identity_ip(existing_node, candidate_ip: str, reported_ip: str, reason: str) -> str:
+        node_id = Sidecar._node_attr(existing_node, "id")
+        existing_ip = str(Sidecar._node_attr(existing_node, "ip") or "")
+        if not candidate_ip or candidate_ip == existing_ip:
+            return existing_ip or candidate_ip
+        if Sidecar._identity_ip_conflicts(existing_node, candidate_ip):
+            logger.warning(
+                "Skip %s IP update for node %s because IP is taken",
+                reason,
+                node_id,
+            )
+            return existing_ip
+        logger.info(
+            "Update node %s IP via %s reported_ip=%s identity_ip=%s",
+            node_id,
+            reason,
+            reported_ip,
+            candidate_ip,
+        )
+        return candidate_ip
+
+    @staticmethod
+    def _resolve_reported_ip(node_id: str, reported_ip: str, existing_node=None) -> str:
+        """Resolve Node.ip from install target, sidecar report, and persisted node type."""
+        install_ip = Sidecar._install_target_ip(node_id)
+        reported = str(reported_ip or "").strip()
+
+        if existing_node is None:
+            if install_ip and install_ip != reported:
+                logger.info(
+                    "Use install target IP for new node %s reported_ip=%s install_ip=%s",
+                    node_id,
+                    reported,
+                    install_ip,
+                )
+            return install_ip or reported
+
+        if Sidecar._node_attr(existing_node, "node_type") == ControllerConstants.NODE_TYPE_CONTAINER:
+            return Sidecar._adopt_existing_identity_ip(existing_node, reported, reported, "container_report")
+
+        existing_ip = str(Sidecar._node_attr(existing_node, "ip") or "")
+        if install_ip:
+            return Sidecar._adopt_existing_identity_ip(existing_node, install_ip, reported, "install_target")
+        return existing_ip or reported
+
+    @staticmethod
+    def _cached_heartbeat_updates(node_id: str, node_details: dict) -> tuple[dict, str, bool]:
+        """Build the bounded metadata update allowed on an ETag cache hit."""
+        request_data = dict(node_details)
+        existing_node = (
+            Node.objects.filter(id=node_id)
+            .values(
+                "id",
+                "ip",
+                "operating_system",
+                "cpu_architecture",
+                "node_type",
+                "cloud_region_id",
+            )
+            .first()
+            or {}
+        )
+        for field in ("ip", "operating_system"):
+            if not request_data.get(field):
+                request_data[field] = existing_node.get(field, "")
+
+        resolved_ip = Sidecar._resolve_reported_ip(
+            node_id,
+            request_data.get("ip", ""),
+            existing_node=existing_node or None,
+        )
+        ip_changed = bool(existing_node) and resolved_ip != existing_node.get("ip", "")
+
+        updates = {
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+            "status": node_details.get("status", {}),
+        }
+        if ip_changed:
+            updates["ip"] = resolved_ip
+        existing_arch = normalize_cpu_architecture(existing_node.get("cpu_architecture", ""))
+        cpu_architecture = Sidecar._fallback_cpu_architecture(
+            node_id,
+            request_data,
+            existing_node.get("cpu_architecture", ""),
+        )
+        if cpu_architecture and cpu_architecture != existing_arch:
+            updates["cpu_architecture"] = cpu_architecture
+
+        return updates, resolved_ip, ip_changed
+
+    @staticmethod
+    def _filter_reported_node_details(node_id: str, node_details: dict) -> dict:
+        """Keep heartbeat input within fields owned by the Sidecar client."""
+        if not isinstance(node_details, dict):
+            raise ValidationAppException("node_details must be an object")
+        invalid_fields = [
+            field
+            for field, value in node_details.items()
+            if field in Sidecar.CLIENT_REPORTED_NODE_FIELD_TYPES and not isinstance(value, Sidecar.CLIENT_REPORTED_NODE_FIELD_TYPES[field])
+        ]
+        if invalid_fields or any(not isinstance(tag, str) for tag in node_details.get("tags", [])):
+            raise ValidationAppException("node_details contains invalid field values")
+        dropped_fields = set(node_details) - Sidecar.CLIENT_REPORTED_NODE_FIELDS
+        if dropped_fields:
+            server_fields = sorted(dropped_fields & Sidecar.SERVER_OWNED_NODE_FIELDS)
+            unknown_field_count = len(dropped_fields - Sidecar.SERVER_OWNED_NODE_FIELDS)
+            logger.warning(
+                "Ignored non-client fields in Sidecar heartbeat node_id=%s server_fields=%s unknown_field_count=%d",
+                node_id,
+                ",".join(server_fields),
+                unknown_field_count,
+            )
+        return {key: value for key, value in node_details.items() if key in Sidecar.CLIENT_REPORTED_NODE_FIELDS}
 
     @staticmethod
     def _default_collector_priority(collector_cpu_architecture: str, node_cpu_architecture: str) -> int:
@@ -342,15 +591,19 @@ class Sidecar:
             return 1
         return 0
 
+    @staticmethod
+    def allowed_collector_architectures(node_cpu_architecture):
+        node_arch = normalize_cpu_architecture(node_cpu_architecture)
+        if node_arch == NodeConstants.ARM64_ARCH:
+            return [NodeConstants.ARM64_ARCH]
+        if node_arch == NodeConstants.X86_64_ARCH:
+            return [NodeConstants.X86_64_ARCH, ""]
+        return ["", NodeConstants.X86_64_ARCH]
+
     @classmethod
     def _get_default_collectors_for_node(cls, node):
         node_arch = normalize_cpu_architecture(getattr(node, "cpu_architecture", ""))
-        if node_arch == NodeConstants.ARM64_ARCH:
-            allowed_architectures = [NodeConstants.ARM64_ARCH]
-        elif node_arch == NodeConstants.X86_64_ARCH:
-            allowed_architectures = [NodeConstants.X86_64_ARCH, ""]
-        else:
-            allowed_architectures = ["", NodeConstants.X86_64_ARCH]
+        allowed_architectures = cls.allowed_collector_architectures(node_arch)
         collector_objs = Collector.objects.filter(
             controller_default_run=True,
             node_operating_system=node.operating_system,
@@ -367,8 +620,90 @@ class Sidecar:
         return {name: collector for name, (_, collector) in selected_collectors.items()}
 
     @staticmethod
+    def _create_sidecar_node(node_id, request_data):
+        """Create a Node only when (cloud_region, ip) is still free."""
+        lookup_cloud_region_id = request_data.get("cloud_region_id") or CloudRegionConstants.DEFAULT_CLOUD_REGION_ID
+        with transaction.atomic():
+            CloudRegion.objects.select_for_update().filter(id=lookup_cloud_region_id).first()
+            locked_self = Node.objects.select_for_update().filter(id=node_id).first()
+            if locked_self:
+                return locked_self, node_id, False
+            assert_cloud_ip_available(
+                lookup_cloud_region_id,
+                request_data.get("ip", ""),
+                lock=True,
+            )
+            return Node.objects.create(**request_data), node_id, True
+
+    @staticmethod
+    def _notify_collectors_node_returned(node):
+        """同一节点 ID 重建后通知监控和日志挂回。与延迟推送一样在事务外，失败不阻断心跳。"""
+        from apps.node_mgmt.services.node_collection_exit import log_collection_exit_failure
+
+        organization_ids = list(NodeOrganization.objects.filter(node_id=node.id).values_list("organization", flat=True))
+        try:
+            from apps.monitor.services.collector_node_exit import MonitorCollectorNodeExit
+
+            host_instance_id = MonitorCollectorNodeExit.on_node_returned(node, organization_ids)
+            if host_instance_id and not str(node.monitor_id or "").strip():
+                Node.objects.filter(id=node.id).filter(Q(monitor_id="") | Q(monitor_id__isnull=True)).update(monitor_id=host_instance_id)
+        except Exception as exc:
+            log_collection_exit_failure(node.id, "monitor_returned", exc)
+        try:
+            from apps.log.services.collector_node_exit import LogCollectorNodeExit
+
+            LogCollectorNodeExit.on_node_returned(node, organization_ids)
+        except Exception as exc:
+            log_collection_exit_failure(node.id, "log_returned", exc)
+
+    @staticmethod
+    def _consume_deferred_module_push(node):
+        """sidecar 首次建节点钩子：按安装勾选补推 CMDB/监控。失败不阻断心跳。"""
+        from apps.node_mgmt.services.module_push import ModulePushService
+
+        try:
+            ModulePushService.consume_deferred_push_for_node(node)
+        except Exception as exc:
+            logger.exception(
+                "[ModulePush] deferred consume failed node_id=%s failed_stage=deferred_consume error_type=%s",
+                getattr(node, "id", None),
+                type(exc).__name__,
+            )
+
+    @staticmethod
+    def _refresh_existing_sidecar_node(node, node_id, request_data):
+        # Existing node organization ownership is managed by the server/UI.
+        # Sidecar may heartbeat with stale group tags before sidecar.yaml is
+        # updated, so do not let those tags roll back user edits.
+        request_data.update(updated_at=datetime.now(timezone.utc).isoformat())
+        node_info = {key: val for key, val in request_data.items() if key not in ("name", "id", "cloud_region_id")}
+        if not node_info.get("cpu_architecture"):
+            node_info.pop("cpu_architecture", None)
+        updated_count = Node.objects.filter(id=node_id).update(**node_info)
+        if updated_count and request_data.get("ip", "") != node.ip:
+            invalidate_node_configuration_etags([node_id])
+
+    @staticmethod
+    def _supplement_held_collector_stops(node_id, node_details):
+        """心跳补一次停止。失败只记日志，不打断这份心跳。"""
+        status_payload = node_details.get("status") if isinstance(node_details, dict) else None
+        try:
+            from apps.node_mgmt.services.collector_dispatch import supplement_held_collector_stops
+
+            supplement_held_collector_stops(node_id, status_payload)
+        except Exception as exc:
+            logger.warning(
+                "held collector stop supplement failed, node_id=%s, failed_stage=supplement_stop, error_type=%s",
+                node_id,
+                type(exc).__name__,
+            )
+
+    @staticmethod
     def update_node_client(request, node_id):
         """更新sidecar客户端信息"""
+
+        node_details = Sidecar._filter_reported_node_details(node_id, request.data.get("node_details", {}))
+        Sidecar._supplement_held_collector_stops(node_id, node_details)
 
         # 获取客户端发送的ETag
         if_none_match = request.headers.get("If-None-Match")
@@ -380,38 +715,42 @@ class Sidecar:
 
         # 如果缓存的ETag存在且与客户端的相同，则返回304 Not Modified
         if cached_etag and cached_etag == if_none_match:
-            # 更新时间, 更新状态
-            node_status = request.data.get("node_details", {}).get("status", {})
-            Node.objects.filter(id=node_id).update(
-                updated_at=datetime.now(timezone.utc).isoformat(),
-                status=node_status,
-            )
-
-            node_ip = request.data.get("node_details", {}).get("ip", "")
-            if not node_ip:
-                node_ip = Node.objects.filter(id=node_id).values_list("ip", flat=True).first()
-            Sidecar.trigger_converge_tasks_if_needed(node_id, node_ip, node_status)
+            updates, node_ip, ip_changed = Sidecar._cached_heartbeat_updates(node_id, node_details)
+            updated_count = Node.objects.filter(id=node_id).update(**updates)
+            if updated_count and ip_changed:
+                invalidate_node_configuration_etags([node_id])
+            Sidecar.trigger_converge_tasks_if_needed(node_id, node_ip, updates["status"])
 
             response = HttpResponse(status=304)
             response["ETag"] = cached_etag
             return response
 
+        if not node_details.get("operating_system"):
+            raise ValidationAppException("node_details.operating_system is required")
+
         # 从请求体中获取数据
         request_data = dict(
             id=node_id,
             name=request.data.get("node_name", ""),
-            **request.data.get("node_details", {}),
+            **node_details,
         )
 
         # 操作系统转小写
         request_data.update(operating_system=request_data["operating_system"].lower())
-        request_data.update(cpu_architecture=Sidecar._fallback_cpu_architecture(node_id, request_data))
-        request_data.pop("architecture", None)
-
-        logger.debug(f"node data: {request_data}")
 
         # 更新或创建 Sidecar 信息
         node = Node.objects.filter(id=node_id).first()
+        request_data.update(ip=Sidecar._resolve_reported_ip(node_id, request_data.get("ip", ""), existing_node=node))
+        request_data.update(
+            cpu_architecture=Sidecar._fallback_cpu_architecture(
+                node_id,
+                request_data,
+                getattr(node, "cpu_architecture", "") if node else "",
+            )
+        )
+        request_data.pop("architecture", None)
+
+        logger.debug("sidecar node update: node_id=%s field_count=%s", node_id, len(request_data))
 
         # 处理标签数据
         allowed_prefixes = [
@@ -430,8 +769,11 @@ class Sidecar:
 
         # 补充云区域关联
         clouds = tags_data.get(ControllerConstants.CLOUD_TAG, [])
-        if clouds:
-            request_data.update(cloud_region_id=int(clouds[0]))
+        if clouds and not node:
+            try:
+                request_data.update(cloud_region_id=int(clouds[0]))
+            except (TypeError, ValueError) as exc:
+                raise ValidationAppException("node_details.tags contains an invalid zone") from exc
 
         # 补充安装方法
         install_methods = tags_data.get(ControllerConstants.INSTALL_METHOD_TAG, [])
@@ -456,29 +798,22 @@ class Sidecar:
         ):
             request_data.update(cpu_architecture=NodeConstants.X86_64_ARCH)
 
+        created = False
+        first_sidecar_contact = bool(node) and not node.status
         if not node:
-            # 创建节点
-            node = Node.objects.create(**request_data)
+            node, node_id, created = Sidecar._create_sidecar_node(node_id, request_data)
+            if created:
+                Sidecar.asso_groups(node_id, tags_data.get(ControllerConstants.GROUP_TAG, []))
+                Sidecar.create_default_config(node, node_types)
+                Sidecar._consume_deferred_module_push(node)
 
-            # 关联组织
-            Sidecar.asso_groups(node_id, tags_data.get(ControllerConstants.GROUP_TAG, []))
+        if not created:
+            if first_sidecar_contact:
+                Sidecar.create_default_config(node, node_types)
+                Sidecar._consume_deferred_module_push(node)
+            Sidecar._refresh_existing_sidecar_node(node, node_id, request_data)
 
-            # 创建默认的配置
-            Sidecar.create_default_config(node, node_types)
-
-        else:
-            # 更新时间
-            request_data.update(updated_at=datetime.now(timezone.utc).isoformat())
-
-            # 更新节点
-            node_info = {key: val for key, val in request_data.items() if key != "name"}
-            if not node_info.get("cpu_architecture"):
-                node_info.pop("cpu_architecture", None)
-            Node.objects.filter(id=node_id).update(**node_info)
-
-            # Existing node organization ownership is managed by the server/UI.
-            # Sidecar may heartbeat with stale group tags before sidecar.yaml is
-            # updated, so do not let those tags roll back user edits.
+        Sidecar._notify_collectors_node_returned(node)
 
         # 预取相关数据，减少查询次数
         new_obj = Node.objects.prefetch_related("action_set", "collectorconfiguration_set").get(id=node_id)
@@ -486,9 +821,9 @@ class Sidecar:
         # 构造响应数据
         response_data = dict(
             configuration={
-                "update_interval": ControllerConstants.DEFAULT_UPDATE_INTERVAL,
+                "update_interval": heartbeat_interval_for(node_id),
                 "send_status": True,
-            },  # 配置信息, DEFAULT_UPDATE_INTERVAL s更新一次
+            },  # 配置信息, 按节点 id 固定在 30 到 39 秒
             configuration_override=True,  # 是否覆盖配置
             actions=[],  # 采集器状态
             assignments=[],  # 采集器配置
@@ -496,7 +831,9 @@ class Sidecar:
 
         # 节点操作信息
         action_obj = new_obj.action_set.first()
+        actions_delivered = False
         if action_obj:
+            actions_delivered = True
             response_data.update(actions=action_obj.action)
 
             for action_item in action_obj.action:
@@ -584,8 +921,9 @@ class Sidecar:
 
             action_obj.delete()
 
-        # 节点配置信息
-        assignments = new_obj.collectorconfiguration_set.all()
+        # 节点配置信息。暂不下发的采集器留在库里，但不进入这份清单。
+        held_collector_ids = set(CollectorDispatchHold.objects.filter(node_id=node_id).values_list("collector_id", flat=True))
+        assignments = [item for item in new_obj.collectorconfiguration_set.all() if item.collector_id not in held_collector_ids]
         if assignments:
             response_data.update(assignments=[{"collector_id": i.collector_id, "configuration_id": i.id} for i in assignments])
 
@@ -596,7 +934,12 @@ class Sidecar:
 
         # 返回响应
         node_status = request_data.get("status", {})
-        Sidecar.trigger_converge_tasks_if_needed(node_id, new_obj.ip, node_status)
+        Sidecar.trigger_converge_tasks_if_needed(
+            node_id,
+            new_obj.ip,
+            node_status,
+            skip_action_converge=actions_delivered,
+        )
         return EncryptedJsonResponse(status=202, data=response_data, headers={"ETag": new_etag}, request=request)
 
     @staticmethod
@@ -610,19 +953,26 @@ class Sidecar:
 
         # 从缓存中获取配置的 ETag
         cache_key = build_configuration_etag_cache_key(node_id, configuration_id)
-        cached_etag = cache.get(cache_key)
+        cached_entry = cache.get(cache_key)
 
-        # 对比客户端的 ETag 和缓存的 ETag
-        if cached_etag and cached_etag == if_none_match:
-            if not Sidecar.configuration_bound_to_node(node_id, configuration_id):
+        # 缓存命中仍校验当前绑定与 Node 主机身份，避免并发旧请求复活旧配置。
+        if isinstance(cached_entry, dict) and if_none_match:
+            node_identity = (
+                NodeCollectorConfiguration.objects.filter(node_id=node_id, collector_config_id=configuration_id)
+                .values_list("node__name", "node__ip")
+                .first()
+            )
+            if node_identity is None:
                 node, error_response = Sidecar.get_node_or_404(request, node_id)
                 if error_response:
                     return error_response
                 return EncryptedJsonResponse(status=404, data={"error": "Configuration not found"}, request=request)
 
-            response = HttpResponse(status=304)
-            response["ETag"] = cached_etag
-            return response
+            current_host_context = NodeHostMetadataRenderContext.build(*node_identity)
+            if current_host_context.matches_cache_entry(cached_entry, if_none_match):
+                response = HttpResponse(status=304)
+                response["ETag"] = cached_entry["etag"]
+                return response
 
         assignment, error_response = Sidecar.get_bound_assignment_or_404(
             request,
@@ -636,9 +986,7 @@ class Sidecar:
 
         node = assignment.node
         configuration = assignment.collector_config
-
-        # 合并子配置内容到模板
-        merged_template = configuration.config_template
+        host_context = NodeHostMetadataRenderContext.build(node.name, node.ip)
 
         collector = configuration.collector
         section_headers = {}
@@ -646,6 +994,11 @@ class Sidecar:
             section_headers = collector.default_config.get("config_section", {})
 
         child_configs = list(configuration.childconfig_set.all())
+        # 合并子配置内容到模板。显式分段避免将采集器的全局监听/处理逻辑误认为某个实例模板。
+        merged_template = Sidecar.add_config_section_headers(
+            configuration.config_template,
+            has_child_configs=bool(child_configs),
+        )
         child_render_variables = Sidecar.collect_child_render_variables(child_configs)
 
         if child_configs and section_headers:
@@ -690,15 +1043,24 @@ class Sidecar:
         if configuration_data.get("env_config"):
             variables.update(configuration_data["env_config"])
         variables.update(child_render_variables)
+        # 子配置里的网卡是用户原样输入；真正下发值只在这里按节点系统决定一次。
+        variables["PACKETBEAT_DEVICE"] = Sidecar.resolve_packetbeat_device(
+            variables.get("PACKETBEAT_DEVICE"),
+            node.operating_system,
+        )
 
         # 渲染配置模板
-        configuration_data["template"] = Sidecar.render_template(configuration_data["template"], variables)
+        configuration_data["template"] = Sidecar.render_template(
+            configuration_data["template"],
+            variables,
+            trusted_reserved_variables=host_context.variables,
+        )
 
         # 生成新的 ETag - 基于实际响应内容
         new_etag = Sidecar.generate_response_etag(configuration_data, request)
 
         # 更新缓存中的 ETag
-        cache.set(cache_key, new_etag, ControllerConstants.E_CACHE_TIMEOUT)
+        cache.set(cache_key, host_context.build_cache_entry(new_etag), ControllerConstants.E_CACHE_TIMEOUT)
 
         # 返回配置信息和新的 ETag
         return EncryptedJsonResponse(configuration_data, headers={"ETag": new_etag}, request=request)
@@ -738,7 +1100,11 @@ class Sidecar:
                     # 对包含password的key进行解密
                     decrypted_env_config[key] = aes_obj.decode(str(value))
                 except Exception as e:
-                    logger.warning(f"Failed to decrypt password field {key}: {e}")
+                    logger.warning(
+                        "Failed to decrypt password field %s: error_type=%s",
+                        key,
+                        type(e).__name__,
+                    )
                     # 如果解密失败，可能是明文存储的，直接使用原值
                     decrypted_env_config[key] = str(value)
             else:
@@ -772,6 +1138,35 @@ class Sidecar:
         )
 
     @staticmethod
+    def default_packetbeat_device(operating_system: str) -> str:
+        """Windows 默认按默认路由选网卡。
+
+        写死索引 0 会落到 WAN Miniport，link type 是 Raw，Packetbeat 8.15 直接退出；
+        默认路由指向的是实际上外网的 Ethernet/Wi-Fi，换网卡、换插口也仍然成立。
+        """
+        return "default_route" if operating_system == "windows" else "any"
+
+    @staticmethod
+    def resolve_packetbeat_device(device, operating_system) -> str:
+        """按节点系统决定 Packetbeat 实际监听的网卡。
+
+        Windows 不接受 any，空值和 any 都会让采集器启动退出，所以回到默认路由所在网卡。
+        其他系统多个网卡折叠成 any，才能采到全部网卡。
+        """
+        normalized_os = str(operating_system or "").strip().lower()
+        is_windows = normalized_os == NodeConstants.WINDOWS_OS
+        raw_device = "" if device is None else str(device)
+        devices = [item.strip() for item in raw_device.split(",") if item.strip()]
+        if is_windows:
+            devices = [item for item in devices if item.lower() != "any"]
+            if devices:
+                return devices[0]
+            return Sidecar.default_packetbeat_device(normalized_os)
+        if len(devices) == 1:
+            return devices[0]
+        return "any" if devices else Sidecar.default_packetbeat_device(normalized_os)
+
+    @staticmethod
     def get_variables(node_obj):
         """获取变量"""
         variables = Sidecar.get_cloud_region_envconfig(node_obj)
@@ -783,7 +1178,7 @@ class Sidecar:
             "node__ip_filter": node_obj.ip.replace(".", "-").replace("*", "-").replace("*", ">"),
             "node__operating_system": node_obj.operating_system,
             "node__collector_configuration_directory": node_obj.collector_configuration_directory,
-            "PACKETBEAT_DEVICE": "0" if node_obj.operating_system == "windows" else "any",
+            "PACKETBEAT_DEVICE": Sidecar.default_packetbeat_device(node_obj.operating_system),
         }
         variables.update(node_dict)
         return variables
@@ -798,7 +1193,7 @@ class Sidecar:
         return variables
 
     @staticmethod
-    def render_template(template_str, variables):
+    def render_template(template_str, variables, *, trusted_reserved_variables=None):
         """
         渲染字符串模板，将 ${变量} 替换为给定的值。
 
@@ -808,6 +1203,10 @@ class Sidecar:
         """
         # 排除password相关的变量渲染，走env_config渲染
         _variables = {k: v for k, v in variables.items() if "password" not in k.lower()}
+        _variables = NodeHostMetadataRenderContext.prepare_template_variables(
+            _variables,
+            trusted_reserved_variables,
+        )
         template_str = template_str.replace("node.", "node__")
         template = Template(template_str)
         return template.safe_substitute(_variables)
@@ -843,7 +1242,7 @@ class Sidecar:
                     add_config = collector_obj.default_config.get("add_config", "")
                     if add_config:
                         config_template = config_template + "\n" + add_config
-                        logger.info(f"Node {node.id} is a container node, appending add_config for {collector_obj.name}")
+                        logger.debug(f"Node {node.id} is a container node, appending add_config for {collector_obj.name}")
 
                 # 渲染模板
                 tpl = build_sandboxed_env().from_string(config_template)
@@ -861,9 +1260,9 @@ class Sidecar:
 
                     if update_fields:
                         existing_pre_configuration.save(update_fields=update_fields)
-                        logger.info(f"Node {node.id} updated default configuration for collector {collector_obj.name}.")
+                        logger.debug(f"Node {node.id} updated default configuration for collector {collector_obj.name}.")
                     else:
-                        logger.info(f"Node {node.id} default configuration for collector {collector_obj.name} is up to date.")
+                        logger.debug(f"Node {node.id} default configuration for collector {collector_obj.name} is up to date.")
                     continue
 
                 # 如果已经存在关联的自定义配置则跳过，避免覆盖用户配置

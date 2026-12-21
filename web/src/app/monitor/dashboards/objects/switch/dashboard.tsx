@@ -7,12 +7,12 @@ import {
   FlexiblePanelSection,
   KpiSection,
   useFilteredChartPanels,
-  useFilteredSummaryCards
-} from '../common/dashboard-components';
+  useFilteredSummaryCards, DashboardSectionLabel } from '../common/dashboard-components';
 import { TrendChartPanel } from '../../shared/widgets';
 import { getBrandLabel } from '@/app/monitor/utils/common';
 import { resolveCapability, isMetricVisible } from '../../shared/capability-matrix';
 import { SWITCH_DASHBOARD_CONFIG } from './config';
+import InterfaceBoard from '../common/interface-board';
 import styles from './index.module.scss';
 
 // 通用交换机始终展示的面板（所有品牌都采集 IF-MIB 接口 / 运行时长 / 流量）
@@ -55,8 +55,8 @@ export default function SwitchDashboardPage() {
     ? (['cpu', 'memory', 'temperature'] as const).some((cap) => resolved.capabilities.has(cap))
     : hasHealthData;
 
-  // 健康场景：运行时长 + CPU/内存/温度 + 入向 = 5 张 + 采集状态卡 = 6（kpiCols=6 正好一行）
-  // 通用场景：运行时长 + 入向 + 出向 = 3 张 + 采集状态卡 = 4
+  // 健康场景：运行时长 + CPU/内存/温度 + 入向 = 5 张 + 采集状态卡 = 6，正好一行。
+  // 通用场景或健康指标尚未到达：运行时长 + 入向 + 出向 + 采集状态 = 4，按实际张数铺满，不留空列。
   const kpiTitles = hasHealthCapability
     ? ['运行时长', ...HEALTH_KPI, '入向总流量']
     : UNIVERSAL_KPI;
@@ -109,20 +109,20 @@ export default function SwitchDashboardPage() {
       styles={styles}
       dashboardContent={
         <>
-          <div className={styles.sectionLabel}>健康概览</div>
-          <KpiSection dashboard={dashboard} summaryCards={summaryCards} kpiCols={6} styles={styles} />
+          <DashboardSectionLabel styles={styles}>健康概览</DashboardSectionLabel>
+          <KpiSection dashboard={dashboard} summaryCards={summaryCards} styles={styles} />
 
           {hasHealthCapability ? (
             <>
               {/* Row 1: CPU&内存 span6 + 收发流量 span6 */}
-              <div className={styles.sectionLabel}>性能趋势</div>
+              <DashboardSectionLabel styles={styles}>性能趋势</DashboardSectionLabel>
               <FlexiblePanelSection styles={styles}>
                 {renderTrend(cpuMemChart, styles.span6)}
                 {renderTrend(trafficChart, styles.span6)}
               </FlexiblePanelSection>
 
               {/* Row 2: 温度 + 风扇状态 + 电源状态 三张折线 span4 */}
-              <div className={styles.sectionLabel}>温度与硬件状态</div>
+              <DashboardSectionLabel styles={styles}>温度与硬件状态</DashboardSectionLabel>
               <FlexiblePanelSection styles={styles}>
                 {renderTrend(tempChart, styles.span4)}
                 {renderTrend(fanChart, styles.span4)}
@@ -132,7 +132,7 @@ export default function SwitchDashboardPage() {
           ) : (
             <>
               {/* 通用交换机：只展示收发流量趋势（接口/流量是所有交换机都有的标准指标） */}
-              <div className={styles.sectionLabel}>流量趋势</div>
+              <DashboardSectionLabel styles={styles}>流量趋势</DashboardSectionLabel>
               <FlexiblePanelSection styles={styles}>
                 {renderTrend(trafficChart, styles.span12)}
               </FlexiblePanelSection>
@@ -140,6 +140,7 @@ export default function SwitchDashboardPage() {
           )}
         </>
       }
+      interfaceContent={<InterfaceBoard dashboard={dashboard} styles={styles} />}
     />
   );
 }

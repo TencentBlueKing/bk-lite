@@ -126,6 +126,115 @@ const ObjectDetection = ({
     imageBlobsRef.current.clear();
   }, []);
 
+  const getObjectTrainDataInfo = useCallback(async () => {
+    // 清理旧的ObjectURL
+    cleanupImageUrls();
+
+    setLoading(true);
+    try {
+      // 1. 获取metadata (不获取train_data，避免大量数据传输)
+      const data = await getTrainDataInfo(fileId, DatasetType.OBJECT_DETECTION, false, true);
+
+      const metadata: ObjectDetectionMetadata = data.metadata || {
+        format: 'YOLO',
+        classes: defaultRectLabels,
+        num_classes: defaultRectLabels.length,
+        num_images: 0,
+        labels: {},
+        statistics: {
+          total_annotations: 0,
+          images_with_annotations: 0,
+          images_without_annotations: 0,
+          class_distribution: {}
+        }
+      };
+
+      // 更新标签列表（从metadata加载）
+      if (metadata.classes && metadata.classes.length > 0) {
+        const loadedLabels = metadata.classes.map((name, index) => ({
+          id: index + 1,
+          name,
+          color: rectLabels[index]?.color || generateUniqueRandomColor()
+        }));
+        setRectLabels(loadedLabels);
+      }
+
+      // 2. 下载ZIP
+      const response = await fetch(
+        `/api/proxy/mlops/object_detection_train_data/${fileId}/download/`,
+        {
+          method: 'GET',
+          headers: {
+            Authorization: `Bearer ${authContext?.token}`,
+          },
+        }
+      );
+
+      if (!response.ok) {
+        throw new Error(`${t('mlops-common.downloadFailed')}: ${response.status}`);
+      }
+
+      const zipBlob = await response.blob();
+
+      // 3. 解压ZIP
+      const zip = await JSZip.loadAsync(zipBlob);
+      const imageFiles: ObjectDetectionTrainData[] = [];
+      const imageExtensions = /\.(jpg|jpeg|png|gif|bmp|webp)$/i;
+
+      let batchIndex = 0;
+      type ZipFile = (typeof zip.files)[string];
+      const entries = Object.entries(zip.files) as Array<
+        [string, ZipFile]
+      >;
+      const totalImages = entries.filter(([name, file]) => !file.dir && imageExtensions.test(name)).length;
+
+      for (const [fileName, file] of entries) {
+        if (file.dir) continue;
+        if (!imageExtensions.test(fileName)) continue;
+
+        const blob = await file.async('blob');
+        const imageUrl = URL.createObjectURL(blob);
+
+        // 保存ObjectURL和Blob
+        imageUrlsRef.current.push(imageUrl);
+        imageBlobsRef.current.set(fileName, blob);
+
+        // 获取图片尺寸
+        const dimensions = await new Promise<{ width: number; height: number }>((resolve) => {
+          const img = new Image();
+          img.onload = () => {
+            resolve({ width: img.width, height: img.height });
+          };
+          img.onerror = () => {
+            resolve({ width: 800, height: 600 }); // 默认尺寸
+          };
+          img.src = imageUrl;
+        });
+
+        imageFiles.push({
+          width: dimensions.width,
+          height: dimensions.height,
+          image_name: fileName,
+          image_url: imageUrl,
+          image_size: blob.size,
+          batch_index: batchIndex++,
+          batch_total: totalImages,
+          content_type: blob.type || 'image/jpeg',
+          type: 'train' // 默认为训练集
+        });
+      }
+
+      setTrainData(imageFiles);
+      setMetadata(metadata);
+
+    } catch (e) {
+      console.error('加载训练数据失败:', e);
+      message.error(t('datasets.loadDataError'));
+    } finally {
+      setLoading(false);
+    }
+  }, [authContext?.token, cleanupImageUrls, fileId, getTrainDataInfo, t]);
+
   // 动态生成config（基于标签状态）
   const buildConfig = useCallback(() => {
     return {
@@ -327,7 +436,7 @@ const ObjectDetection = ({
 
     const currentLabels = getCurrentLabels();
     if (currentLabels.some(label => label.name === value)) {
-      message.warning(t('datasets.labelExists') || '标签已存在');
+      message.warning(t('datasets.labelExists'));
       return;
     }
 
@@ -354,7 +463,7 @@ const ObjectDetection = ({
     const hasUsed = allAnnotations.some(ann => ann.class_name === labelItem?.name);
 
     if (hasUsed) {
-      message.warning(t('datasets.labelInUse') || '该标签已被使用');
+      message.warning(t('datasets.labelInUse'));
       return;
     }
 
@@ -430,7 +539,7 @@ const ObjectDetection = ({
   };
 
 
-  const saveResult = async () => {
+  const saveResult = useCallback(async () => {
     setLoading(true);
     try {
       // 先保存当前图片的标注到 metaData
@@ -518,17 +627,26 @@ const ObjectDetection = ({
       // 调用更新接口
       await updateObjectDetectionTrainData(fileId, formData);
       setIsChange(false);
-      message.success('标注已保存');
+      message.success(t('datasets.saveSuccess'));
 
       // 重新加载数据（确保与后端同步）
       getObjectTrainDataInfo();
     } catch (e) {
       console.error('保存标注失败:', e);
-      message.error('保存失败');
+      message.error(t('datasets.saveError'));
     } finally {
       setLoading(false);
     }
-  };
+  }, [
+    currentSample,
+    fileId,
+    getObjectTrainDataInfo,
+    rectLabels,
+    setIsChange,
+    t,
+    trainData,
+    updateObjectDetectionTrainData,
+  ]);
 
   const onError = useCallback((err: any) => {
     console.error('Error:', err);
@@ -550,113 +668,7 @@ const ObjectDetection = ({
         <ReloadOutlined onClick={() => getObjectTrainDataInfo()} />
       </div>
     )
-  }, [t]);
-
-  const getObjectTrainDataInfo = async () => {
-    // 清理旧的ObjectURL
-    cleanupImageUrls();
-
-    setLoading(true);
-    try {
-      // 1. 获取metadata (不获取train_data，避免大量数据传输)
-      const data = await getTrainDataInfo(fileId, DatasetType.OBJECT_DETECTION, false, true);
-
-      const metadata: ObjectDetectionMetadata = data.metadata || {
-        format: 'YOLO',
-        classes: defaultRectLabels,
-        num_classes: defaultRectLabels.length,
-        num_images: 0,
-        labels: {},
-        statistics: {
-          total_annotations: 0,
-          images_with_annotations: 0,
-          images_without_annotations: 0,
-          class_distribution: {}
-        }
-      };
-
-      // 更新标签列表（从metadata加载）
-      if (metadata.classes && metadata.classes.length > 0) {
-        const loadedLabels = metadata.classes.map((name, index) => ({
-          id: index + 1,
-          name,
-          color: rectLabels[index]?.color || generateUniqueRandomColor()
-        }));
-        setRectLabels(loadedLabels);
-      }
-
-      // 2. 下载ZIP
-      const response = await fetch(
-        `/api/proxy/mlops/object_detection_train_data/${fileId}/download/`,
-        {
-          method: 'GET',
-          headers: {
-            Authorization: `Bearer ${authContext?.token}`,
-          },
-        }
-      );
-
-      if (!response.ok) {
-        throw new Error(`下载失败: ${response.status}`);
-      }
-
-      const zipBlob = await response.blob();
-
-      // 3. 解压ZIP
-      const zip = await JSZip.loadAsync(zipBlob);
-      const imageFiles: ObjectDetectionTrainData[] = [];
-      const imageExtensions = /\.(jpg|jpeg|png|gif|bmp|webp)$/i;
-
-      let batchIndex = 0;
-      const entries = Object.entries(zip.files);
-      const totalImages = entries.filter(([name, file]) => !file.dir && imageExtensions.test(name)).length;
-
-      for (const [fileName, file] of entries) {
-        if (file.dir) continue;
-        if (!imageExtensions.test(fileName)) continue;
-
-        const blob = await file.async('blob');
-        const imageUrl = URL.createObjectURL(blob);
-
-        // 保存ObjectURL和Blob
-        imageUrlsRef.current.push(imageUrl);
-        imageBlobsRef.current.set(fileName, blob);
-
-        // 获取图片尺寸
-        const dimensions = await new Promise<{ width: number; height: number }>((resolve) => {
-          const img = new Image();
-          img.onload = () => {
-            resolve({ width: img.width, height: img.height });
-          };
-          img.onerror = () => {
-            resolve({ width: 800, height: 600 }); // 默认尺寸
-          };
-          img.src = imageUrl;
-        });
-
-        imageFiles.push({
-          width: dimensions.width,
-          height: dimensions.height,
-          image_name: fileName,
-          image_url: imageUrl,
-          image_size: blob.size,
-          batch_index: batchIndex++,
-          batch_total: totalImages,
-          content_type: blob.type || 'image/jpeg',
-          type: 'train' // 默认为训练集
-        });
-      }
-
-      setTrainData(imageFiles);
-      setMetadata(metadata);
-
-    } catch (e) {
-      console.error('加载训练数据失败:', e);
-      message.error('加载失败');
-    } finally {
-      setLoading(false);
-    }
-  };
+  }, [getObjectTrainDataInfo, saveResult, t]);
 
   return (
     <div className={styles.container}>
@@ -682,7 +694,7 @@ const ObjectDetection = ({
 
       {/* 标签管理模态框 */}
       <Modal
-        title={t('datasets.labelManagement') || '标签管理'}
+        title={t('datasets.labelManagement')}
         open={labelModalOpen}
         onCancel={() => setLabelModalOpen(false)}
         footer={null}
@@ -702,7 +714,7 @@ const ObjectDetection = ({
         {/* 搜索和添加 */}
         <div className="flex flex-col gap-2 mb-3 mt-3">
           <Input
-            placeholder={t('common.search') || '搜索'}
+            placeholder={t('common.search')}
             prefix={<SearchOutlined />}
             value={searchValue}
             onChange={(e) => setSearchValue(e.target.value)}
@@ -715,12 +727,12 @@ const ObjectDetection = ({
               icon={<PlusOutlined />}
               onClick={() => setShowAddLabel(true)}
             >
-              {t('datasets.addLabel') || '添加标签'}
+              {t('datasets.addLabel')}
             </Button>
             {showAddLabel && (
               <Input
                 size="small"
-                placeholder={t('datasets.pressEnterToAdd') || '按Enter添加'}
+                placeholder={t('datasets.pressEnterToAdd')}
                 onPressEnter={handleAddLabel}
                 onBlur={() => setShowAddLabel(false)}
                 autoFocus

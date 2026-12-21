@@ -31,18 +31,29 @@ def _prepare_user_rules_query(group_id, username, domain, app, include_children=
     if not user_obj:
         return None, None, None, None, None
 
-    # 获取管理员角色列表
+    # 旧 admin 和当前应用的模块管理员走全权限短路。模块审计员只扩大组织查询范围。
     admin_list = list(Role.objects.filter(name="admin").filter(Q(app="") | Q(app=app)).values_list("id", flat=True))
+    from apps.core.utils.module_scope import EXCLUDED_CLIENTS, MODULE_ADMIN_ROLE, MODULE_AUDITOR_ROLE
+
+    module_auditor_ids = []
+    if app and app not in EXCLUDED_CLIENTS:
+        admin_list.extend(Role.objects.filter(name=MODULE_ADMIN_ROLE, app=app).values_list("id", flat=True))
+        module_auditor_ids = list(Role.objects.filter(name=MODULE_AUDITOR_ROLE, app=app).values_list("id", flat=True))
 
     # 获取用户所有角色（个人角色 + 组角色）
-    all_role_ids = get_user_all_roles(user_obj)
-    is_admin = bool(set(all_role_ids).intersection(admin_list))
+    all_role_ids = set(get_user_all_roles(user_obj))
+    is_admin = bool(all_role_ids.intersection(admin_list))
+    expands_org_scope = is_admin or bool(all_role_ids.intersection(module_auditor_ids))
 
-    # 获取查询的组ID列表（包含子组）
+    # 获取查询的组ID列表（包含子组）。模块角色在选中组织内拥有完整子树；
+    # 普通用户仍需按其持久化组织授权裁剪，避免扩大数据范围。
     query_group_ids = []
     if include_children:
-        # 使用优化后的单次查询方法替代 N+1 的 get_all_child_groups
-        query_group_ids = GroupUtils.get_group_with_descendants_filtered(int(group_id), group_list=user_obj.group_list)
+        if expands_org_scope:
+            query_group_ids = GroupUtils.get_group_with_descendants(int(group_id))
+        else:
+            # 使用优化后的单次查询方法替代 N+1 的 get_all_child_groups
+            query_group_ids = GroupUtils.get_group_with_descendants_filtered(int(group_id), group_list=user_obj.group_list)
 
     query_group_ids.append(int(group_id))
     query_group_ids = list(set(query_group_ids))
@@ -167,13 +178,7 @@ def get_user_rules_by_app(group_id, username, domain, app, module, child_module=
             target_data = find_child_module_data(module_data, child_module)
         else:
             target_data = module_data
-        # 处理规则数据
-        has_all_permission, instance_data = process_rule_data(target_data)
-
-        if has_all_permission:
-            return_data["team"].append(rule.group_rule.group_id)
-        else:
-            return_data["instance"].extend(instance_data)
+        _apply_processed_rule(return_data, rule.group_rule.group_id, target_data)
 
     return return_data
 
@@ -195,16 +200,45 @@ def find_child_module_data(module_data, target_child_module):
 
 
 def process_rule_data(rule_data):
-    """处理规则数据，返回是否为全部权限和具体实例数据"""
+    """Return (append_org_to_team, specific_rows).
+
+    An empty value is unstated and still appends the org. The no-instances
+    marker does not. An all-instances row appends the org and keeps sibling
+    rows. View-only all joins team as well: team has no permission field.
+    """
     if not rule_data:
         return True, []
-    if isinstance(rule_data, list):
-        rule_data = [item for item in rule_data if isinstance(item, dict) and item.get("id") not in ["-1", -1]]
-        ids = [item.get("id") for item in rule_data]
-        has_all_permission = 0 in ids or "0" in ids
-        return has_all_permission, rule_data if not has_all_permission else []
+    if not isinstance(rule_data, list):
+        return True, []
 
-    return True, []
+    all_row = None
+    specifics = []
+    saw_dict = False
+    for item in rule_data:
+        if not isinstance(item, dict):
+            continue
+        saw_dict = True
+        item_id = item.get("id")
+        if item_id in (-1, "-1"):
+            continue
+        if item_id in (0, "0"):
+            all_row = item
+            continue
+        specifics.append(item)
+
+    if not saw_dict:
+        return False, []
+    if all_row is None:
+        return False, specifics
+    return True, specifics
+
+
+def _apply_processed_rule(bucket, group_id, rule_data):
+    append_team, instance_rows = process_rule_data(rule_data)
+    if append_team and group_id not in bucket["team"]:
+        bucket["team"].append(group_id)
+    if instance_rows:
+        bucket["instance"].extend(instance_rows)
 
 
 def _accumulate_rule_result(result, key, rule_data, group_id, all_permission_team):
@@ -216,20 +250,10 @@ def _accumulate_rule_result(result, key, rule_data, group_id, all_permission_tea
     :param group_id: 组 ID
     :param all_permission_team: 全权限团队列表
     """
-    # 初始化结果键
     if key not in result:
         result[key] = {"instance": [], "team": all_permission_team[:]}
 
-    # 处理规则数据
-    has_all_permission, instance_data = process_rule_data(rule_data)
-
-    if has_all_permission:
-        # 如果有全部权限，添加组 ID 到团队列表
-        if group_id not in result[key]["team"]:
-            result[key]["team"].append(group_id)
-    else:
-        # 否则添加实例数据
-        result[key]["instance"].extend(instance_data)
+    _apply_processed_rule(result[key], group_id, rule_data)
 
 
 @nats_client.register
@@ -243,43 +267,43 @@ def delete_rules(group_ids, instance_id, app, module, child_module):
 
         updated_count = 0
         affected_rule_ids = []
-        for rule_obj in rules_queryset:
-            rules_data = rule_obj.rules
+        with transaction.atomic():
+            for rule_obj in rules_queryset:
+                rules_data = rule_obj.rules
 
-            # 如果没有对应的模块，跳过
-            if module not in rules_data:
-                continue
-
-            # 获取目标数据结构
-            if child_module:
-                # 二级模块，如 provider.llm_model
-                if child_module not in rules_data[module]:
+                # 如果没有对应的模块，跳过
+                if module not in rules_data:
                     continue
-                target_list = rules_data[module][child_module]
-            else:
-                # 一级模块，如 skill、bot
-                target_list = rules_data[module]
 
-            # 删除指定 ID 的权限项
-            original_length = len(target_list)
-            if child_module:
-                rules_data[module][child_module] = [item for item in target_list if str(item.get("id")) != str(instance_id)]
-            else:
-                rules_data[module] = [item for item in target_list if str(item.get("id")) != str(instance_id)]
+                # 获取目标数据结构
+                if child_module:
+                    # 二级模块，如 provider.llm_model
+                    if child_module not in rules_data[module]:
+                        continue
+                    target_list = rules_data[module][child_module]
+                else:
+                    # 一级模块，如 skill、bot
+                    target_list = rules_data[module]
 
-            # 如果有删除操作，更新数据库
-            new_length = len(rules_data[module][child_module] if child_module else rules_data[module])
-            if new_length < original_length:
-                rule_obj.rules = rules_data
-                rule_obj.save()
-                updated_count += 1
-                affected_rule_ids.append(rule_obj.id)
+                # 删除指定 ID 的权限项
+                original_length = len(target_list)
+                if child_module:
+                    rules_data[module][child_module] = [item for item in target_list if str(item.get("id")) != str(instance_id)]
+                else:
+                    rules_data[module] = [item for item in target_list if str(item.get("id")) != str(instance_id)]
 
-        # 清除受影响用户的权限缓存
-        if affected_rule_ids:
-            affected_users = list(UserRule.objects.filter(group_rule_id__in=affected_rule_ids).values("username", "domain"))
-            if affected_users:
-                clear_users_permission_cache(affected_users)
+                # 如果有删除操作，更新数据库
+                new_length = len(rules_data[module][child_module] if child_module else rules_data[module])
+                if new_length < original_length:
+                    rule_obj.rules = rules_data
+                    rule_obj.save()
+                    updated_count += 1
+                    affected_rule_ids.append(rule_obj.id)
+
+            if affected_rule_ids:
+                affected_users = list(UserRule.objects.filter(group_rule_id__in=affected_rule_ids).values("username", "domain"))
+                if affected_users:
+                    clear_users_permission_cache(affected_users)
 
         return {
             "result": True,

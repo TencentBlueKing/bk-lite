@@ -1,0 +1,38 @@
+{
+  "object": "Access",
+  "plugin": "Access Intelbras OLT SNMP",
+  "templates": [
+    {
+      "metric_name": "device_cpu_usage",
+      "name": "CPU usage high",
+      "alert_name": "CPU usage high，当前 ${value}",
+      "algorithm": "Threshold",
+      "threshold": 85,
+      "level": "warning"
+    },
+    {
+      "metric_name": "device_memory_usage",
+      "name": "Memory usage high",
+      "alert_name": "Memory usage high，当前 ${value}",
+      "algorithm": "Threshold",
+      "threshold": 85,
+      "level": "warning"
+    },
+    {
+      "metric_name": "device_temperature_switch_celsius",
+      "name": "Switch chipset temperature high",
+      "alert_name": "Switch chipset temperature high，当前 ${value}",
+      "algorithm": "Threshold",
+      "threshold": 70,
+      "level": "warning"
+    },
+    {
+      "metric_name": "device_temperature_gpon_celsius",
+      "name": "GPON chipset temperature high",
+      "alert_name": "GPON chipset temperature high，当前 ${value}",
+      "algorithm": "Threshold",
+      "threshold": 70,
+      "level": "warning"
+    }
+  ]
+}

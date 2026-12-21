@@ -2,8 +2,11 @@
   "collector": "Telegraf",
   "collect_type": "snmp_engenius",
   "plugin": "Wireless EnGenius SNMP",
-  "plugin_desc": "EnGenius 无线设备 SNMP 采集基线模板（接口流量 + 运行时长，Senao 企业号 14125）。采集 IF-MIB 64 位 HC 接口流量计数器（ifHCInOctets/ifHCOutOctets，ifXTable）速率与设备运行时长（sysUpTime）。EnGenius 私有 MIB 以配置为主——ENGENIUS-PRIVATE-MIB 无 CPU/温度/内存对象；仅旧版 mesh 固件的 ENGENIUS-MESH-MIB 暴露空闲内存百分比与字符串型运行时长，且云管 ECW/EWS 机型无该私有树；关联客户端数无标量计数，须对客户端表逐行计数且各列为文本，无法可靠 gauge 化；信道利用率无对象。为跨机型（含云管）稳定可采，CPU/内存/温度/客户端数/信道利用率为 N/A，不伪造。适用品牌型号——EnGenius 企业无线 AP（ECW/EWS 云管系列、ENH/ENS 系列接入点，企业号 14125）及其他遵循 IF-MIB 标准的无线 AP。",
+  "plugin_desc": "SNMP monitoring template for EnGenius wireless device. It reports uptime, CPU utilization, memory utilization, and interface traffic (enterprise PEN 14125).",
+  "support_collect_detect": true,
   "status_query": "any({instance_type='wireless', collect_type='snmp_engenius'}) by (instance_id)",
+  "instance_fact_bindings": [{"fact":"asset.ip","value_type":"ip","resolver":"input","options":{"field":"ip"}}],
+  "instance_summary_columns": [{"fact":"asset.ip","title":"monitor.views.assetIp","order":10}],
   "name": "Wireless",
   "icon": "mm-wireless_无线设备",
   "type": "Network Device",
@@ -14,13 +17,15 @@
   ],
   "supplementary_indicators": [
     "device_total_incoming_traffic",
-    "device_total_outgoing_traffic"
+    "device_total_outgoing_traffic",
+    "device_cpu_usage",
+    "device_memory_usage"
   ],
   "metrics": [
     {
       "metric_group": "Base",
       "name": "snmp_uptime",
-      "query": "sum(snmp_uptime{instance_type='wireless', __$labels__}/100) by (instance_id)",
+      "query": "sum(snmp_uptime{instance_type='wireless', collect_type='snmp_engenius', __$labels__}/100) by (instance_id)",
       "display_name": "System Uptime",
       "data_type": "Number",
       "unit": "s",
@@ -31,9 +36,35 @@
       "description": "This metric indicates the uptime of the wireless device since the last restart, derived from sysUpTime. Monitoring uptime helps administrators understand device stability and identify unexpected reboots."
     },
     {
+      "metric_group": "Wireless",
+      "name": "device_cpu_usage",
+      "query": "max(snmp_device_cpu_usage{instance_type='wireless', collect_type='snmp_engenius', __$labels__}) by (instance_id)",
+      "display_name": "CPU Usage",
+      "data_type": "Number",
+      "unit": "percent",
+      "dimensions": [],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "CPU utilization of the EnGenius wireless device (cpu_loading, scalar OID 1.3.6.1.4.1.14125.9.1.1.9.0, direct GET). The vendor exposes a DisplayString percentage which is parsed to a 0-100 numeric gauge. Empty, non-numeric, or unparseable readings are skipped and not reported as 0%. Sustained high CPU usage can indicate heavy client-association load, control-plane pressure, or RF management overhead affecting roaming and management responsiveness."
+    },
+    {
+      "metric_group": "Wireless",
+      "name": "device_memory_usage",
+      "query": "max(snmp_device_memory_usage{instance_type='wireless', collect_type='snmp_engenius', __$labels__}) by (instance_id)",
+      "display_name": "Memory Usage",
+      "data_type": "Number",
+      "unit": "percent",
+      "dimensions": [],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "Memory utilization of the EnGenius wireless device (mem_usage, scalar OID 1.3.6.1.4.1.14125.9.1.1.10.0, direct GET). The vendor exposes a DisplayString percentage which is parsed to a 0-100 numeric gauge. Empty, non-numeric, or unparseable readings are skipped and not reported as 0%. High memory pressure can cause the access point to drop client associations or restart services, so investigate client counts or abnormal load promptly."
+    },
+    {
       "metric_group": "Traffic",
       "name": "interface_ifHCInOctets",
-      "query": "rate(interface_ifHCInOctets{instance_type='wireless', __$labels__}[5m])",
+      "query": "rate(interface_ifHCInOctets{instance_type='wireless', collect_type='snmp_engenius', __$labels__}[5m])",
       "display_name": "Interface Incoming Traffic Rate",
       "data_type": "Number",
       "unit": "byteps",
@@ -51,7 +82,7 @@
     {
       "metric_group": "Traffic",
       "name": "interface_ifHCOutOctets",
-      "query": "rate(interface_ifHCOutOctets{instance_type='wireless', __$labels__}[5m])",
+      "query": "rate(interface_ifHCOutOctets{instance_type='wireless', collect_type='snmp_engenius', __$labels__}[5m])",
       "display_name": "Interface Outgoing Traffic Rate",
       "data_type": "Number",
       "unit": "byteps",
@@ -69,7 +100,7 @@
     {
       "metric_group": "Traffic",
       "name": "device_total_incoming_traffic",
-      "query": "sum(rate(interface_ifHCInOctets{instance_type='wireless', __$labels__}[5m])) by (instance_id)",
+      "query": "sum(rate(interface_ifHCInOctets{instance_type='wireless', collect_type='snmp_engenius', __$labels__}[5m])) by (instance_id)",
       "display_name": "Device Total Incoming Traffic Rate",
       "data_type": "Number",
       "unit": "byteps",
@@ -82,7 +113,7 @@
     {
       "metric_group": "Traffic",
       "name": "device_total_outgoing_traffic",
-      "query": "sum(rate(interface_ifHCOutOctets{instance_type='wireless', __$labels__}[5m])) by (instance_id)",
+      "query": "sum(rate(interface_ifHCOutOctets{instance_type='wireless', collect_type='snmp_engenius', __$labels__}[5m])) by (instance_id)",
       "display_name": "Device Total Outgoing Traffic Rate",
       "data_type": "Number",
       "unit": "byteps",

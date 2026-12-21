@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { useTranslation } from '@/utils/i18n';
-import { Button, Popconfirm } from 'antd';
+import { Button } from 'antd';
 import {
   CheckCircleOutlined,
   ExclamationCircleOutlined,
@@ -19,6 +19,8 @@ import Permission from '@/components/permission';
 import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
 import PermissionWrapper from '@/components/permission';
 import { OPERATE_SYSTEMS } from '@/app/node-manager/constants/cloudregion';
+import { COLLECTOR_LABEL } from '@/app/node-manager/constants/collector';
+import { HOSTED_COMPONENT_MENU } from '@/app/node-manager/utils/collectorConfig';
 import type { MenuProps } from 'antd';
 interface HookParams {
   checkConfig: (row: TableDataItem) => void;
@@ -57,7 +59,11 @@ const useColumns = ({
         render: (_, { organization }) => (
           <EllipsisWithTooltip
             className="w-full overflow-hidden text-ellipsis whitespace-nowrap"
-            text={showGroupNames(organization)}
+            text={
+              organization?.length
+                ? showGroupNames(organization)
+                : t('common.unassigned')
+            }
           />
         )
       },
@@ -65,7 +71,13 @@ const useColumns = ({
         title: t('node-manager.cloudregion.node.lastReportTime'),
         dataIndex: 'updated_at',
         key: 'updated_at',
-        width: 160,
+        width: 188,
+        onCell: () => ({
+          style: {
+            minWidth: 188,
+            whiteSpace: 'nowrap'
+          }
+        }),
         render: (text: string) => {
           return text ? convertToLocalizedTime(text) : '--';
         }
@@ -89,20 +101,14 @@ const useColumns = ({
               </Button>
             </Permission>
             <Permission requiredPermissions={['Delete']}>
-              <Popconfirm
+              <Button
                 className="ml-[10px]"
-                title={t(`common.prompt`)}
-                description={t(`node-manager.cloudregion.node.deleteNodeTips`)}
-                okText={t('common.confirm')}
-                cancelText={t('common.cancel')}
-                onConfirm={() => {
-                  deleteNode(item);
-                }}
+                type="link"
+                disabled={item.active}
+                onClick={() => deleteNode(item)}
               >
-                <Button type="link" disabled={item.active}>
-                  {t('common.delete')}
-                </Button>
-              </Popconfirm>
+                {t('common.delete')}
+              </Button>
             </Permission>
           </>
         )
@@ -134,161 +140,89 @@ const useTelegrafMap = (): Record<string, Record<string, any>> => {
     () => ({
       1: {
         tagColor: 'default',
-        color: '#b2b5bd',
+        color: 'var(--color-text-3)',
         text: t('node-manager.cloudregion.node.unknown'),
         engText: 'Unknown',
         icon: (
-          <div
-            className="w-6 h-6 rounded-lg flex items-center justify-center"
-            style={{ backgroundColor: 'rgba(178, 181, 189, 0.1)' }}
-          >
-            <ExclamationCircleOutlined
-              style={{
-                color: '#b2b5bd',
-                fontWeight: 'bold',
-                fontSize: '12px'
-              }}
-            />
+          <div className="flex h-6 w-6 items-center justify-center rounded-lg bg-[color-mix(in_srgb,var(--color-text-3)_10%,transparent)]">
+            <ExclamationCircleOutlined className="text-[12px] font-bold text-[var(--color-text-3)]" />
           </div>
         )
       },
       0: {
         tagColor: 'success',
-        color: '#52c41a',
+        color: 'var(--color-success)',
         text: t('node-manager.cloudregion.node.normal'),
         engText: 'Running',
         icon: (
-          <div
-            className="w-6 h-6 rounded-lg flex items-center justify-center"
-            style={{ backgroundColor: 'rgba(82, 196, 26, 0.1)' }}
-          >
-            <CheckCircleOutlined
-              style={{
-                color: '#52c41a',
-                fontWeight: 'bold',
-                fontSize: '12px'
-              }}
-            />
+          <div className="flex h-6 w-6 items-center justify-center rounded-lg bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)]">
+            <CheckCircleOutlined className="text-[12px] font-bold text-[var(--color-success)]" />
           </div>
         )
       },
       2: {
         tagColor: 'error',
-        color: '#ff4d4f',
+        color: 'var(--color-fail)',
         text: t('node-manager.cloudregion.node.error'),
         engText: 'Failed',
         icon: (
-          <div
-            className="w-6 h-6 rounded-lg flex items-center justify-center"
-            style={{ backgroundColor: 'rgba(255, 77, 79, 0.1)' }}
-          >
-            <CloseCircleOutlined
-              style={{
-                color: '#ff4d4f',
-                fontWeight: 'bold',
-                fontSize: '12px'
-              }}
-            />
+          <div className="flex h-6 w-6 items-center justify-center rounded-lg bg-[color-mix(in_srgb,var(--color-fail)_10%,transparent)]">
+            <CloseCircleOutlined className="text-[12px] font-bold text-[var(--color-fail)]" />
           </div>
         )
       },
       3: {
         tagColor: 'warning',
-        color: '#fa8c16',
+        color: 'var(--color-warning)',
         text: t('node-manager.cloudregion.node.stopped'),
         engText: 'Stopped',
         icon: (
-          <div
-            className="w-6 h-6 rounded-lg flex items-center justify-center"
-            style={{ backgroundColor: 'rgba(250, 140, 22, 0.1)' }}
-          >
-            <PauseCircleOutlined
-              style={{
-                color: '#fa8c16',
-                fontWeight: 'bold',
-                fontSize: '12px'
-              }}
-            />
+          <div className="flex h-6 w-6 items-center justify-center rounded-lg bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)]">
+            <PauseCircleOutlined className="text-[12px] font-bold text-[var(--color-warning)]" />
           </div>
         )
       },
       4: {
         tagColor: '',
-        color: '#000000',
+        color: 'var(--color-text-1)',
         text: t('node-manager.cloudregion.node.notStarted'),
         engText: 'Stopped',
         icon: (
-          <div
-            className="w-6 h-6 rounded-lg flex items-center justify-center"
-            style={{ backgroundColor: 'rgba(0, 0, 0, 0.1)' }}
-          >
-            <StopOutlined
-              style={{
-                color: '#000000',
-                fontWeight: 'bold',
-                fontSize: '12px'
-              }}
-            />
+          <div className="flex h-6 w-6 items-center justify-center rounded-lg bg-[color-mix(in_srgb,var(--color-text-1)_10%,transparent)]">
+            <StopOutlined className="text-[12px] font-bold text-[var(--color-text-1)]" />
           </div>
         )
       },
       10: {
         tagColor: 'processing',
-        color: '#1677ff',
+        color: 'var(--color-primary)',
         text: t('node-manager.cloudregion.node.installing'),
         engText: 'Installing',
         icon: (
-          <div
-            className="w-6 h-6 rounded-lg flex items-center justify-center"
-            style={{ backgroundColor: 'rgba(22, 119, 255, 0.1)' }}
-          >
-            <LoadingOutlined
-              style={{
-                color: '#1677ff',
-                fontWeight: 'bold',
-                fontSize: '12px'
-              }}
-            />
+          <div className="flex h-6 w-6 items-center justify-center rounded-lg bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)]">
+            <LoadingOutlined className="text-[12px] font-bold text-[var(--color-primary)]" />
           </div>
         )
       },
       11: {
         tagColor: '',
-        color: '#000000',
+        color: 'var(--color-text-1)',
         text: t('node-manager.cloudregion.node.notStarted'),
         engText: 'Installed',
         icon: (
-          <div
-            className="w-6 h-6 rounded-lg flex items-center justify-center"
-            style={{ backgroundColor: 'rgba(0, 0, 0, 0.1)' }}
-          >
-            <StopOutlined
-              style={{
-                color: '#000000',
-                fontWeight: 'bold',
-                fontSize: '12px'
-              }}
-            />
+          <div className="flex h-6 w-6 items-center justify-center rounded-lg bg-[color-mix(in_srgb,var(--color-text-1)_10%,transparent)]">
+            <StopOutlined className="text-[12px] font-bold text-[var(--color-text-1)]" />
           </div>
         )
       },
       12: {
         tagColor: 'warning',
-        color: '#faad14',
+        color: 'var(--color-warning)',
         text: t('node-manager.cloudregion.node.failInstall'),
         engText: 'Installation failed',
         icon: (
-          <div
-            className="w-6 h-6 rounded-lg flex items-center justify-center"
-            style={{ backgroundColor: 'rgba(250, 173, 20, 0.1)' }}
-          >
-            <WarningOutlined
-              style={{
-                color: '#faad14',
-                fontWeight: 'bold',
-                fontSize: '12px'
-              }}
-            />
+          <div className="flex h-6 w-6 items-center justify-center rounded-lg bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)]">
+            <WarningOutlined className="text-[12px] font-bold text-[var(--color-warning)]" />
           </div>
         )
       }
@@ -350,52 +284,22 @@ const useInstallMap = (): Record<string, Record<string, string>> => {
 const useCollectorItems = (): MenuProps['items'] => {
   const { t } = useTranslation();
   return useMemo(
-    () => [
-      {
-        label: (
-          <PermissionWrapper
-            className="customMenuItem"
-            requiredPermissions={['OperateCollector']}
-          >
-            {t('node-manager.cloudregion.node.installCollector')}
-          </PermissionWrapper>
-        ),
-        key: 'installCollector'
-      },
-      {
-        label: (
-          <PermissionWrapper
-            className="customMenuItem"
-            requiredPermissions={['OperateCollector']}
-          >
-            {t('node-manager.cloudregion.node.startCollector')}
-          </PermissionWrapper>
-        ),
-        key: 'startCollector'
-      },
-      {
-        label: (
-          <PermissionWrapper
-            className="customMenuItem"
-            requiredPermissions={['OperateCollector']}
-          >
-            {t('node-manager.cloudregion.node.restartCollector')}
-          </PermissionWrapper>
-        ),
-        key: 'restartCollector'
-      },
-      {
-        label: (
-          <PermissionWrapper
-            className="customMenuItem"
-            requiredPermissions={['OperateCollector']}
-          >
-            {t('node-manager.cloudregion.node.stopCollector')}
-          </PermissionWrapper>
-        ),
-        key: 'stopCollector'
-      }
-    ],
+    () =>
+      HOSTED_COMPONENT_MENU.map((group) => ({
+        type: 'group' as const,
+        label: t(`node-manager.cloudregion.node.${group.labelKey}`),
+        children: group.items.map((key) => ({
+          key,
+          label: (
+            <PermissionWrapper
+              className="customMenuItem"
+              requiredPermissions={['OperateCollector']}
+            >
+              {t(`node-manager.cloudregion.node.${key}`)}
+            </PermissionWrapper>
+          )
+        }))
+      })),
     [t]
   );
 };
@@ -462,59 +366,111 @@ const useInstallMethodMap = (): Record<string, { text: string }> => {
   );
 };
 
+const buildNodeSearchFieldConfigs = ({
+  t,
+  installMethodMap
+}: {
+  t: (key: string, fallback?: string) => string;
+  installMethodMap: Record<string, { text?: string }>;
+}): FieldConfig[] => {
+  const collectorNames = Array.from(
+    new Set(Object.values(COLLECTOR_LABEL).flat())
+  ).map((name) => ({ id: name, name }));
+
+  return [
+    {
+      name: 'name',
+      label: t('node-manager.cloudregion.node.nodeName'),
+      lookup_expr: 'icontains'
+    },
+    {
+      name: 'ip',
+      label: t('node-manager.cloudregion.node.ip'),
+      lookup_expr: 'icontains'
+    },
+    {
+      name: 'operating_system',
+      label: t('node-manager.cloudregion.node.system'),
+      lookup_expr: 'in',
+      options: OPERATE_SYSTEMS.map((item) => ({
+        id: item.value,
+        name: item.label
+      }))
+    },
+    {
+      name: 'install_method',
+      label: t('node-manager.cloudregion.node.installMethod'),
+      lookup_expr: 'in',
+      options: [
+        { id: 'auto', name: installMethodMap['auto']?.text || 'Auto' },
+        { id: 'manual', name: installMethodMap['manual']?.text || 'Manual' }
+      ]
+    },
+    {
+      name: 'upgradeable',
+      label: t('node-manager.cloudregion.node.controllerUpgradeable'),
+      lookup_expr: 'bool',
+      options: [
+        { id: 'true', name: t('common.yes') },
+        { id: 'false', name: t('common.no') }
+      ]
+    },
+    {
+      name: 'cpu_architecture',
+      label: t('node-manager.cloudregion.node.cpuArchitecture'),
+      lookup_expr: 'in',
+      options: [
+        { id: 'x86_64', name: 'X86_64' },
+        { id: 'arm64', name: 'ARM64' }
+      ]
+    },
+    {
+      name: 'active',
+      label: t('node-manager.cloudregion.node.nodeActive'),
+      lookup_expr: 'in',
+      options: [
+        { id: 'true', name: t('node-manager.cloudregion.node.online') },
+        { id: 'false', name: t('node-manager.cloudregion.node.offline') }
+      ]
+    },
+    {
+      name: 'collector_status',
+      label: t('node-manager.cloudregion.node.collectorStatus'),
+      lookup_expr: 'in',
+      options: [
+        { id: '0', name: t('node-manager.cloudregion.node.normal') },
+        { id: '1', name: t('node-manager.cloudregion.node.unknown') },
+        { id: '2', name: t('node-manager.cloudregion.node.error') },
+        { id: '3', name: t('node-manager.cloudregion.node.stopped') },
+        { id: 'not_started', name: t('node-manager.cloudregion.node.notStarted') },
+        { id: '10', name: t('node-manager.cloudregion.node.installing') },
+        { id: '12', name: t('node-manager.cloudregion.node.failInstall') }
+      ]
+    },
+    {
+      name: 'dispatch_stopped',
+      label: t('node-manager.cloudregion.node.dispatchStopped'),
+      lookup_expr: 'in',
+      options: [
+        { id: 'true', name: t('node-manager.cloudregion.node.yes') },
+        { id: 'false', name: t('node-manager.cloudregion.node.no') }
+      ]
+    },
+    {
+      name: 'collector_name',
+      label: t('node-manager.cloudregion.node.collectorName'),
+      lookup_expr: 'in',
+      options: collectorNames
+    }
+  ];
+};
+
 const useFieldConfigs = (): FieldConfig[] => {
   const { t } = useTranslation();
   const installMethodMap = useInstallMethodMap();
 
   return useMemo(
-    () => [
-      {
-        name: 'name',
-        label: t('node-manager.cloudregion.node.nodeName'),
-        lookup_expr: 'icontains'
-      },
-      {
-        name: 'ip',
-        label: t('node-manager.cloudregion.node.ip'),
-        lookup_expr: 'icontains'
-      },
-      {
-        name: 'operating_system',
-        label: t('node-manager.cloudregion.node.system'),
-        lookup_expr: 'in',
-        options: OPERATE_SYSTEMS.map((item) => ({
-          id: item.value,
-          name: item.label
-        }))
-      },
-      {
-        name: 'install_method',
-        label: t('node-manager.cloudregion.node.installMethod'),
-        lookup_expr: 'in',
-        options: [
-          { id: 'auto', name: installMethodMap['auto']?.text || 'Auto' },
-          { id: 'manual', name: installMethodMap['manual']?.text || 'Manual' }
-        ]
-      },
-      {
-        name: 'upgradeable',
-        label: t('node-manager.cloudregion.node.controllerUpgradeable'),
-        lookup_expr: 'bool',
-        options: [
-          { id: 'true', name: t('common.yes') },
-          { id: 'false', name: t('common.no') }
-        ]
-      },
-      {
-        name: 'cpu_architecture',
-        label: t('node-manager.cloudregion.node.cpuArchitecture'),
-        lookup_expr: 'in',
-        options: [
-          { id: 'x86_64', name: 'X86_64' },
-          { id: 'arm64', name: 'ARM64' }
-        ]
-      }
-    ],
+    () => buildNodeSearchFieldConfigs({ t, installMethodMap }),
     [t, installMethodMap]
   );
 };
@@ -529,5 +485,6 @@ export {
   useCollectorItems,
   useMenuItem,
   useInstallMethodMap,
-  useFieldConfigs
+  useFieldConfigs,
+  buildNodeSearchFieldConfigs
 };

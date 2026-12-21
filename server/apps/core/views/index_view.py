@@ -9,26 +9,58 @@ from django.http import HttpResponseRedirect, JsonResponse
 from django.shortcuts import render
 from rest_framework.decorators import api_view
 
-from apps.core.logger import logger
+from apps.core.logger import logger, safe_exception_call_chain, safe_exception_info
+from apps.core.services.legacy_third_login_service import (
+    GENERIC_EXCHANGE_ERROR,
+    apply_exchange_cors,
+    authorize_legacy_redirect,
+    consume_legacy_third_login_code,
+    extract_bearer_token,
+    is_safe_legacy_external_callback_url,
+    json_error,
+    peek_legacy_third_login_code,
+)
 from apps.core.services.login_auth_request_service import (
+    AUTH_REQUEST_TTL,
+    LOGIN_AUTH_RESULT_PATH,
     build_auth_request_state,
     create_auth_request,
+    create_browser_binding_token,
     get_auth_request,
+    get_login_auth_browser_cookie_name,
     get_login_auth_callback_uri,
     parse_auth_request_state,
     update_auth_request_status,
+    validate_browser_binding,
     validate_poll_token,
     validate_redirect_origin,
 )
+from apps.core.utils.builtin_app_i18n import localized_app_display_name, translate_builtin_app_display_name
 from apps.core.utils.exempt import api_exempt
 from apps.core.utils.loader import LanguageLoader
 from apps.rpc.base import RpcClient
 from apps.rpc.system_mgmt import SystemMgmt
+from apps.system_mgmt.models import User as SystemMgmtUser
 from apps.system_mgmt.models import UserLoginLog
 from apps.system_mgmt.models.login_module import LoginModule
-from apps.system_mgmt.services.login_auth_binding_service import build_login_auth_redirect, get_active_login_auth_bindings
 from apps.system_mgmt.models.system_settings import SystemSettings
-from apps.system_mgmt.utils.login_log_utils import log_user_login_from_request
+from apps.system_mgmt.otp_challenge import verify_challenge
+from apps.system_mgmt.services.login_auth_binding_service import (
+    build_login_auth_redirect,
+    get_active_login_auth_bindings,
+    get_ready_blueking_login_auth_binding,
+)
+from apps.system_mgmt.services.login_auth_binding_service import login_with_binding as execute_login_with_binding
+from apps.system_mgmt.utils.login_log_utils import (
+    LOGIN_METHOD_BUILTIN,
+    log_user_login_from_request,
+    login_data_issued_token,
+    login_data_otp_challenge_id,
+    login_response_issued_token,
+    login_response_otp_challenge_id,
+    remember_otp_challenge_login_method,
+    resolve_binding_login_method,
+)
 
 PORTAL_BRANDING_KEYS = ("portal_name", "portal_logo_url", "portal_favicon_url", "watermark_enabled", "watermark_text")
 LOGIN_AUTH_BINDINGS_RATE_LIMIT = 60
@@ -63,24 +95,37 @@ def _parse_request_data(request):
     return request.POST.dict()
 
 
-def _set_auth_cookie_on_response(response, token):
-    """
-    统一设置认证 cookie。
+def _attach_rotated_token_cookie(response, payload):
+    """自助改密成功后，把换发的登录 JWT 写回当前浏览器会话。"""
+    if not isinstance(payload, dict) or not payload.get("result"):
+        return response
+    data = payload.get("data")
+    token = data.get("token") if isinstance(data, dict) else None
+    if token:
+        _set_auth_cookie_on_response(response, token)
+    return response
 
-    在所有登录入口成功后调用此函数，确保 cookie 设置的一致性。
-    """
-    login_expired_time = 3600 * 24  # default 24h
-    try:
-        setting = SystemSettings.objects.filter(key="login_expired_time").first()
-        if setting:
-            login_expired_time = int(float(setting.value) * 3600)
-    except Exception:
-        pass
+
+def _set_auth_cookie_on_response(response, token):
+    """统一设置认证 cookie。存活时间是控制台凭证的 7 天硬上限。"""
+    from apps.system_mgmt.utils.login_session import CONSOLE_CREDENTIAL_MAX_AGE_SECONDS
 
     response.set_cookie(
         "bklite_token",
         token,
-        max_age=login_expired_time,
+        max_age=CONSOLE_CREDENTIAL_MAX_AGE_SECONDS,
+        path="/",
+        secure=not django_settings.DEBUG,
+        httponly=True,
+        samesite="Lax",
+    )
+
+
+def _set_login_auth_browser_cookie_on_response(response, auth_request_id, browser_binding_token):
+    response.set_cookie(
+        get_login_auth_browser_cookie_name(auth_request_id),
+        browser_binding_token,
+        max_age=AUTH_REQUEST_TTL,
         path="/",
         secure=not django_settings.DEBUG,
         httponly=True,
@@ -111,11 +156,23 @@ def _is_safe_relative_callback_url(callback_url: str) -> bool:
     return not parsed.scheme and not parsed.netloc
 
 
+def _is_safe_legacy_external_callback_url(callback_url: str) -> bool:
+    return is_safe_legacy_external_callback_url(callback_url)
+
+
+def _login_auth_result_path(auth_request) -> str:
+    candidate = str((auth_request or {}).get("result_path") or "")
+    if candidate and _is_safe_relative_callback_url(candidate):
+        return candidate
+    return LOGIN_AUTH_RESULT_PATH
+
+
 def _build_login_auth_result_redirect(
     request,
     status_key: str,
     message: str,
     redirect_origin: str | None = None,
+    result_path: str | None = None,
 ):
     """生成 OAuth callback 完成后的前端结果页重定向。
 
@@ -132,7 +189,8 @@ def _build_login_auth_result_redirect(
             "message": message,
         }
     )
-    path = f"/auth/signin/login-auth-result?{query_string}"
+    path_name = result_path if result_path and _is_safe_relative_callback_url(result_path) else LOGIN_AUTH_RESULT_PATH
+    path = f"{path_name}?{query_string}"
     if redirect_origin:
         return HttpResponseRedirect(f"{redirect_origin.rstrip('/')}{path}")
     return HttpResponseRedirect(path)
@@ -146,8 +204,10 @@ def _get_login_auth_binding_by_id(binding_id: int):
 
 
 def verify_wechat_code(code: str) -> dict:
-    """
-    真实微信 API 验证 code。
+    """遗留 LoginModule 微信认证实现。
+
+    新认证走集成中心 WeChat Provider 的 ``login_auth`` capability；本函数仅
+    为仍在并行期的旧扫码入口兼容保留，新链路稳定后与 ``wechat_login`` 一并移除。
 
     Returns:
         {
@@ -181,7 +241,12 @@ def verify_wechat_code(code: str) -> dict:
         token_data = token_resp.json()
 
         if "errcode" in token_data:
-            logger.warning(f"WeChat token exchange failed: {token_data}")
+            logger.warning(
+                "event=wechat_token_exchange_failed failed_stage=token_exchange " "http_status=%s errcode=%s error_type=%s",
+                token_resp.status_code,
+                token_data.get("errcode"),
+                "wechat_api_error",
+            )
             return {
                 "success": False,
                 "error": token_data.get("errmsg", "Unknown error"),
@@ -197,7 +262,12 @@ def verify_wechat_code(code: str) -> dict:
         userinfo_data = userinfo_resp.json()
 
         if "errcode" in userinfo_data:
-            logger.warning(f"WeChat userinfo fetch failed: {userinfo_data}")
+            logger.warning(
+                "event=wechat_userinfo_fetch_failed failed_stage=userinfo_fetch " "http_status=%s errcode=%s error_type=%s",
+                userinfo_resp.status_code,
+                userinfo_data.get("errcode"),
+                "wechat_api_error",
+            )
             return {
                 "success": False,
                 "error": userinfo_data.get("errmsg", "Unknown error"),
@@ -216,42 +286,42 @@ def verify_wechat_code(code: str) -> dict:
         logger.error("WeChat API timeout")
         return {"success": False, "error": "WeChat API timeout"}
     except Exception as e:
-        logger.exception(f"WeChat verification error: {e}")
+        logger.error(
+            "event=wechat_verification_failed failed_stage=verification error_type=%s call_chain=%s",
+            type(e).__name__,
+            safe_exception_call_chain(e),
+            exc_info=safe_exception_info(e),
+        )
         return {"success": False, "error": str(e)}
 
 
-def _safe_get_user_id_by_username(client, username):
-    """安全获取用户ID"""
+def _safe_get_user_id_by_username(username, domain="domain.com"):
+    """按精确用户名定位系统用户 ID，不走可枚举搜索接口。"""
     try:
-        res = client.search_users({"search": username})
-        users_list = res.get("data", {}).get("users", [])
-
-        if not users_list:
-            return None
-
-        for user in users_list:
-            if user.get("username") == username:
-                return user.get("id")
-
-        return None
-    except Exception as e:
-        logger.error(f"Error searching for user {username}: {e}")
+        user = SystemMgmtUser.objects.filter(username=username, domain=domain).only("id").first()
+        return user.id if user else None
+    except Exception as exc:
+        logger.error(
+            "event=user_id_lookup_failed failed_stage=username_lookup error_type=%s",
+            type(exc).__name__,
+            exc_info=safe_exception_info(exc),
+        )
         return None
 
 
 def _check_first_login(user, default_group):
-    """检查是否为首次登录"""
-    group_list = getattr(user, "group_list", [])
+    """仅当用户恰好属于一个组织且该组织为 default_group 时视为首次登录。
 
-    if not group_list:
-        return True
+    空组织不是首登：初始化接口也要求必须已在 OpsPilotGuest，空组织无法完成向导。
+    """
+    group_list = getattr(user, "group_list", None) or []
 
-    if len(group_list) == 1:
-        first_group = group_list[0]
-        group_name = first_group.get("name") if isinstance(first_group, dict) else str(first_group)
-        return group_name == default_group
+    if len(group_list) != 1:
+        return False
 
-    return False
+    first_group = group_list[0]
+    group_name = first_group.get("name") if isinstance(first_group, dict) else str(first_group)
+    return group_name == default_group
 
 
 def index(request):
@@ -271,9 +341,25 @@ def login(request):
         c_url = data.get("redirect_url", "").strip()  # 获取回调URL
 
         if login_auth_binding_id:
+            evidence_mode = str(data.get("evidence_mode") or "").strip()
+            jsapi_code_type = str(data.get("jsapi_code_type") or "").strip()
+            if evidence_mode not in ("", "oauth", "jsapi") or jsapi_code_type not in ("", "request_access", "request_auth_code"):
+                return JsonResponse({"result": False, "message": "Invalid login evidence"})
             client = SystemMgmt()
-            res = client.login_with_binding(login_auth_binding_id, auth_code, username=username, password=password)
+            login_kwargs = {}
+            if evidence_mode:
+                login_kwargs["evidence_mode"] = evidence_mode
+            if jsapi_code_type:
+                login_kwargs["jsapi_code_type"] = jsapi_code_type
+            res = client.login_with_binding(
+                login_auth_binding_id,
+                auth_code,
+                username=username,
+                password=password,
+                **login_kwargs,
+            )
             log_username = res.get("data", {}).get("username") or username or "unknown"
+            login_method = resolve_binding_login_method(login_auth_binding_id)
             if not res.get("result"):
                 logger.warning(f"Binding login failed for binding: {login_auth_binding_id}")
                 failure_reason = res.get("message", "Login failed")
@@ -283,10 +369,21 @@ def login(request):
                     UserLoginLog.STATUS_FAILED,
                     "domain.com",
                     failure_reason=str(failure_reason),
+                    login_method=login_method,
                 )
             else:
-                logger.info(f"Binding login successful for binding: {login_auth_binding_id}")
-                log_user_login_from_request(request, log_username, UserLoginLog.STATUS_SUCCESS, "domain.com")
+                challenge_id = login_response_otp_challenge_id(res)
+                if challenge_id:
+                    remember_otp_challenge_login_method(challenge_id, login_method)
+                elif login_response_issued_token(res):
+                    logger.info(f"Binding login successful for binding: {login_auth_binding_id}")
+                    log_user_login_from_request(
+                        request,
+                        log_username,
+                        UserLoginLog.STATUS_SUCCESS,
+                        "domain.com",
+                        login_method=login_method,
+                    )
                 if c_url:
                     if "data" not in res:
                         res["data"] = {}
@@ -300,7 +397,15 @@ def login(request):
             # 记录登录失败日志 - 用户名或密码为空
             loader = _get_loader(request)
             msg = loader.get("error.username_password_empty", "Username or password cannot be empty")
-            log_user_login_from_request(request, username or "unknown", UserLoginLog.STATUS_FAILED, domain or "domain.com", failure_reason=msg)
+            empty_method = LOGIN_METHOD_BUILTIN if domain == "domain.com" else ""
+            log_user_login_from_request(
+                request,
+                username or "unknown",
+                UserLoginLog.STATUS_FAILED,
+                domain or "domain.com",
+                failure_reason=msg,
+                login_method=empty_method,
+            )
             return JsonResponse({"result": False, "message": msg})
 
         if domain == "domain.com":
@@ -313,17 +418,34 @@ def login(request):
             # 记录登录失败日志
             logger.warning(f"Login failed for user: {username}")
             failure_reason = res.get("message", "Login failed")
+            log_kwargs = {}
+            if domain == "domain.com":
+                log_kwargs["login_method"] = LOGIN_METHOD_BUILTIN
             log_user_login_from_request(
                 request,
                 username,
                 UserLoginLog.STATUS_FAILED,
                 domain or "domain.com",
                 failure_reason=str(failure_reason),
+                **log_kwargs,
             )
         else:
-            # 记录登录成功日志
-            logger.info(f"Login successful for user: {username}")
-            log_user_login_from_request(request, username, UserLoginLog.STATUS_SUCCESS, domain or "domain.com")
+            if domain == "domain.com":
+                challenge_id = login_response_otp_challenge_id(res)
+                if challenge_id:
+                    remember_otp_challenge_login_method(challenge_id, LOGIN_METHOD_BUILTIN)
+                elif login_response_issued_token(res):
+                    logger.info(f"Login successful for user: {username}")
+                    log_user_login_from_request(
+                        request,
+                        username,
+                        UserLoginLog.STATUS_SUCCESS,
+                        "domain.com",
+                        login_method=LOGIN_METHOD_BUILTIN,
+                    )
+            else:
+                logger.info(f"Login successful for user: {username}")
+                log_user_login_from_request(request, username, UserLoginLog.STATUS_SUCCESS, domain or "domain.com")
 
             # 登录成功时，如果有c_url参数，添加到响应中
             if c_url:
@@ -340,27 +462,41 @@ def login(request):
         return response
     except Exception as e:
         logger.error(f"Login error: {e}")
-        # 记录系统错误导致的登录失败
+        system_message = _get_loader(request).get("error.system_error", "System error occurred")
+        binding_id = locals().get("login_auth_binding_id")
+        domain_value = locals().get("domain", "domain.com")
+        if binding_id:
+            failure_reason = system_message
+            login_method = resolve_binding_login_method(binding_id)
+        elif domain_value == "domain.com":
+            failure_reason = system_message
+            login_method = LOGIN_METHOD_BUILTIN
+        else:
+            failure_reason = f"System error: {str(e)}"
+            login_method = ""
         log_user_login_from_request(
             request,
             username if "username" in locals() else "unknown",
             UserLoginLog.STATUS_FAILED,
-            domain if "domain" in locals() else "domain.com",
-            failure_reason=f"System error: {str(e)}",
+            domain_value or "domain.com",
+            failure_reason=failure_reason,
+            login_method=login_method,
         )
         return JsonResponse(
             {
                 "result": False,
-                "message": _get_loader(request).get("error.system_error", "System error occurred"),
+                "message": system_message,
             }
         )
 
 
 @api_exempt
 def logout(request):
-    """撤销 token 并清除 bklite_token cookie。"""
+    """撤销 token 并清除 bklite_token cookie。白名单主机的浏览器预检与兑换接口使用同一组跨源头。"""
+    if request.method == "OPTIONS":
+        return apply_exchange_cors(request, JsonResponse({"result": True}))
     if request.method != "POST":
-        return JsonResponse({"result": False, "message": "Method not allowed"}, status=405)
+        return apply_exchange_cors(request, JsonResponse({"result": False, "message": "Method not allowed"}, status=405))
     try:
         # Read token from both cookie (HttpOnly) and body (API call from Next.js server-side)
         token = request.COOKIES.get("bklite_token", "")
@@ -373,12 +509,12 @@ def logout(request):
 
         response = JsonResponse({"result": True, "message": "Logout successful"})
         response.delete_cookie("bklite_token", path="/", samesite="Lax")
-        return response
+        return apply_exchange_cors(request, response)
     except Exception as e:
         logger.error(f"Logout error: {e}")
         response = JsonResponse({"result": True, "message": "Logout completed with errors"})
         response.delete_cookie("bklite_token", path="/", samesite="Lax")
-        return response
+        return apply_exchange_cors(request, response)
 
 
 @api_exempt
@@ -389,7 +525,6 @@ def wechat_login(request):
     接收微信授权 code,后端验证后签发 token。
 
     新链路走 WechatLoginAuthAdapter → _resolve_platform_user,
-    详情见 openspec/changes/wechat-login-auth-field-mapping/design.md。
     新链路稳定后移除本入口及 wechat_user_register NATS handler。
 
     Request:
@@ -505,13 +640,25 @@ def get_wechat_settings(request):
 
 @api_exempt
 def get_bk_settings(request):
+    branding = _get_portal_branding_settings()
+    binding = get_ready_blueking_login_auth_binding()
+    if binding is None:
+        return JsonResponse({"result": True, "data": {"bk_login_open": False, **branding}})
+
     bk_token = request.COOKIES.get("bk_token", "")
-    client = SystemMgmt()
-    res = client.verify_bk_token(bk_token)
-    if isinstance(res, dict):
-        res.setdefault("data", {})
-        res["data"].update(_get_portal_branding_settings())
-    return JsonResponse(res)
+    if not bk_token:
+        return JsonResponse({"result": True, "data": {"bk_login_open": True, "user": {}, **branding}})
+
+    res = execute_login_with_binding(binding.id, bk_token=bk_token)
+    if not res.get("result"):
+        return JsonResponse({"result": True, "data": {"bk_login_open": True, "user": {}, **branding}})
+
+    user = res.get("data") or {}
+    response = JsonResponse({"result": True, "data": {"bk_login_open": True, "user": user, **branding}})
+    token = user.get("token")
+    if token:
+        _set_auth_cookie_on_response(response, token)
+    return response
 
 
 def reset_pwd(request):
@@ -548,7 +695,9 @@ def reset_pwd(request):
         if not res.get("result"):
             logger.warning(f"Password reset failed for user: {username}")
 
-        return JsonResponse(res)
+        response = JsonResponse(res)
+        _attach_rotated_token_cookie(response, res)
+        return response
     except Exception as e:
         logger.error(f"Password reset error: {e}")
         return JsonResponse(
@@ -559,14 +708,38 @@ def reset_pwd(request):
         )
 
 
+@api_view(["POST"])
+def login_session_heartbeat(request):
+    token = extract_bearer_token(request)
+    if not token:
+        return JsonResponse({"result": False, "message": "Authentication required"}, status=401)
+    try:
+        from apps.system_mgmt.utils.login_session import TOKEN_USE_CONSOLE, TOKEN_USE_EXTERNAL, decode_claims, refresh_console_activity
+
+        claims = decode_claims(token)
+        if claims.get("token_use") == TOKEN_USE_EXTERNAL:
+            return JsonResponse({"result": False, "message": "Token is invalid"}, status=401)
+        if claims.get("token_use") != TOKEN_USE_CONSOLE:
+            exp = claims.get("exp")
+            if exp is None:
+                return JsonResponse({"result": False, "message": "Token is invalid"}, status=401)
+            return JsonResponse({"result": True, "data": {"idle_deadline": int(exp)}})
+        deadline = refresh_console_activity(claims)
+    except Exception:
+        return JsonResponse({"result": False, "message": "Token is invalid"}, status=401)
+    return JsonResponse({"result": True, "data": {"idle_deadline": deadline}})
+
+
 @api_view(["GET"])
 def login_info(request):
     try:
         # default_group = os.environ.get("TOP_GROUP", "Default")
         is_first_login = _check_first_login(request.user, "OpsPilotGuest")
 
-        client = _create_system_mgmt_client()
-        user_id = _safe_get_user_id_by_username(client, request.user.username)
+        user_id = _safe_get_user_id_by_username(
+            request.user.username,
+            getattr(request.user, "domain", "domain.com"),
+        )
 
         if user_id is None:
             logger.error(f"User not found: {request.user.username}")
@@ -579,14 +752,44 @@ def login_info(request):
                 "username": request.user.username,
                 "display_name": getattr(request.user, "display_name", request.user.username),
                 "is_superuser": getattr(request.user, "is_superuser", False),
+                "is_auditor": bool(getattr(request.user, "is_auditor", False)),
                 "group_list": getattr(request.user, "group_list", []),
                 "roles": getattr(request.user, "roles", []),
                 "is_first_login": is_first_login,
                 "group_tree": getattr(request.user, "group_tree", []),
+                "module_group_tree": getattr(request.user, "module_group_tree", []),
+                "module_admin_apps": getattr(request.user, "module_admin_apps", []),
+                "module_auditor_apps": getattr(request.user, "module_auditor_apps", []),
                 "locale": getattr(request.user, "locale", "zh-CN"),
                 "timezone": getattr(request.user, "timezone", "Asia/Shanghai"),
             },
         }
+        from apps.console_mgmt.services.user_preference import preference_visible, read_active_group_id
+
+        if preference_visible(request):
+            domain = getattr(request.user, "domain", "domain.com")
+            if not isinstance(domain, str) or not domain:
+                domain = "domain.com"
+            try:
+                response_data["data"]["active_group_id"] = read_active_group_id(request.user.username, domain)
+            except Exception as error:
+                logger.error(
+                    "event=read_active_group_failed failed_stage=login_info error_type=%s call_chain=%s",
+                    type(error).__name__,
+                    safe_exception_call_chain(error),
+                    exc_info=safe_exception_info(error),
+                )
+                response_data["data"]["active_group_id"] = None
+
+        token = extract_bearer_token(request)
+        if token:
+            from apps.system_mgmt.utils.login_session import TOKEN_USE_CONSOLE, decode_claims, idle_deadline
+
+            claims = decode_claims(token)
+            if claims.get("token_use") == TOKEN_USE_CONSOLE:
+                deadline = idle_deadline(claims)
+                if deadline is not None:
+                    response_data["data"]["idle_deadline"] = deadline
 
         return JsonResponse(response_data)
     except Exception as e:
@@ -694,20 +897,47 @@ def verify_otp_login(request):
         data = _parse_request_data(request)
         challenge_id = data.get("challenge_id", "").strip()
         otp_code = data.get("otp_code", "").strip()
+        challenge_data = verify_challenge(challenge_id) if challenge_id else None
+        log_username = (challenge_data or {}).get("username") or "unknown"
+        login_method = (challenge_data or {}).get("login_method") or ""
+        loader = _get_loader(request)
 
         if not challenge_id or not otp_code:
-            return JsonResponse(
-                {
-                    "result": False,
-                    "message": _get_loader(request).get("error.otp_challenge_empty", "Challenge ID and OTP code are required"),
-                }
+            msg = loader.get("error.otp_challenge_empty", "Challenge ID and OTP code are required")
+            log_user_login_from_request(
+                request,
+                log_username,
+                UserLoginLog.STATUS_FAILED,
+                failure_reason=msg,
+                login_method=login_method,
+                used_otp=True,
             )
+            return JsonResponse({"result": False, "message": msg})
 
         # Get client IP for rate limiting
         client_ip = _get_client_ip(request)
 
         client = _create_system_mgmt_client()
         res = client.verify_otp_login(challenge_id, otp_code, client_ip)
+        if login_response_issued_token(res):
+            log_username = res.get("data", {}).get("username") or log_username
+            log_user_login_from_request(
+                request,
+                log_username,
+                UserLoginLog.STATUS_SUCCESS,
+                login_method=login_method,
+                used_otp=True,
+            )
+        else:
+            failure_reason = res.get("message", "Login failed")
+            log_user_login_from_request(
+                request,
+                log_username,
+                UserLoginLog.STATUS_FAILED,
+                failure_reason=str(failure_reason),
+                login_method=login_method,
+                used_otp=True,
+            )
 
         response = JsonResponse(res)
 
@@ -721,10 +951,20 @@ def verify_otp_login(request):
         return response
     except Exception as e:
         logger.error(f"OTP login error: {e}")
+        system_message = _get_loader(request).get("error.system_error", "System error occurred")
+        challenge_data = locals().get("challenge_data") or {}
+        log_user_login_from_request(
+            request,
+            challenge_data.get("username") or "unknown",
+            UserLoginLog.STATUS_FAILED,
+            failure_reason=system_message,
+            login_method=challenge_data.get("login_method") or "",
+            used_otp=True,
+        )
         return JsonResponse(
             {
                 "result": False,
-                "message": _get_loader(request).get("error.system_error", "System error occurred"),
+                "message": system_message,
             }
         )
 
@@ -738,6 +978,7 @@ def get_client(request):
             loader = _get_loader(request)
             for i in return_data["data"]:
                 if i.get("is_build_in"):
+                    translate_builtin_app_display_name(i, loader)
                     # 翻译 description（格式为 "app.xxx"）
                     if i.get("description"):
                         i["description"] = loader.get(i["description"], i["description"])
@@ -796,6 +1037,11 @@ def get_client_detail(request):
             desc_key = data.get("description", "")
             translated = loader.get(desc_key) if desc_key else ""
             data["description"] = translated or desc_key
+            data["display_name"] = localized_app_display_name(
+                data.get("name") or "",
+                loader,
+                data.get("display_name"),
+            )
         return JsonResponse(return_data)
     except Exception as e:
         logger.error(f"Error retrieving client detail for {client_name}: {e}")
@@ -812,8 +1058,14 @@ def get_user_menus(request):
 
     if not client_name:
         return JsonResponse({"result": False, "message": "Client name is required"})
-    app_admin = f"{client_name}--admin"
-    is_superuser = request.user.is_superuser or app_admin in request.user.roles
+    from apps.core.utils.module_scope import menu_scope_flags
+
+    is_superuser, is_auditor = menu_scope_flags(
+        getattr(request.user, "roles", []),
+        client_name,
+        platform_admin=bool(request.user.is_superuser),
+        platform_auditor=bool(getattr(request.user, "is_auditor", False)),
+    )
     try:
         client = _create_system_mgmt_client()
         return_data = client.get_user_menus(
@@ -821,6 +1073,7 @@ def get_user_menus(request):
             roles=request.user.role_ids,
             username=request.user.username,
             is_superuser=is_superuser,
+            is_auditor=is_auditor,
         )
         return JsonResponse(return_data)
     except Exception as e:
@@ -890,6 +1143,22 @@ def get_login_auth_bindings(request):
     return response
 
 
+_LOGIN_CHANNELS = frozenset({"qr", "oauth"})
+
+
+def _parse_login_channel(value):
+    if value in (None, ""):
+        return ""
+    if not isinstance(value, str):
+        return None
+    channel = value.strip()
+    if not channel:
+        return ""
+    if channel not in _LOGIN_CHANNELS:
+        return None
+    return channel
+
+
 def _is_login_auth_bindings_rate_limited(request) -> bool:
     client_ip = request.META.get("HTTP_X_FORWARDED_FOR", "").split(",", 1)[0].strip()
     if not client_ip:
@@ -913,11 +1182,23 @@ def start_login_auth(request):
     try:
         data = _parse_request_data(request)
         callback_url = (data.get("callback_url") or "/").strip() or "/"
+        result_path = (data.get("result_path") or "").strip()
         redirect_origin = (data.get("redirect_origin") or "").strip() or None
+        legacy_external_callback_url = (data.get("legacy_external_callback_url") or "").strip() or None
+        legacy_third_login_code = (data.get("legacy_third_login_code") or "").strip() or None
+        login_channel = _parse_login_channel(data.get("login_channel", ""))
         binding_id = data.get("binding_id")
 
+        if login_channel is None:
+            return JsonResponse({"result": False, "message": "login_channel is invalid"}, status=400)
         if not _is_safe_relative_callback_url(callback_url):
             return JsonResponse({"result": False, "message": "callback_url must be an in-site relative path"}, status=400)
+        if result_path and not _is_safe_relative_callback_url(result_path):
+            return JsonResponse({"result": False, "message": "result_path must be an in-site relative path"}, status=400)
+        if legacy_external_callback_url and not legacy_third_login_code:
+            return JsonResponse({"result": False, "message": "legacy_external_callback_url requires third_login_code"}, status=400)
+        if legacy_external_callback_url and not _is_safe_legacy_external_callback_url(legacy_external_callback_url):
+            return JsonResponse({"result": False, "message": "legacy_external_callback_url is not allowed"}, status=400)
         if redirect_origin and not validate_redirect_origin(request, redirect_origin):
             redirect_origin = None
 
@@ -930,22 +1211,29 @@ def start_login_auth(request):
         if not binding:
             return JsonResponse({"result": False, "message": "Login auth binding not found"}, status=404)
 
+        browser_binding_token = create_browser_binding_token()
         auth_request = create_auth_request(
             binding_id=binding.id,
             provider_key=binding.integration_instance.provider_key,
             callback_url=callback_url,
             redirect_origin=redirect_origin,
+            legacy_external_callback_url=legacy_external_callback_url,
+            legacy_third_login_code=legacy_third_login_code,
+            browser_binding_token=browser_binding_token,
+            result_path=result_path or LOGIN_AUTH_RESULT_PATH,
         )
         state = build_auth_request_state(
             auth_request_id=auth_request["auth_request_id"],
             binding_id=binding.id,
             callback_url=callback_url,
         )
-        redirect_result = build_login_auth_redirect(
-            binding,
-            redirect_uri=get_login_auth_callback_uri(request=request, redirect_origin=redirect_origin),
-            state=state,
-        )
+        redirect_kwargs = {
+            "redirect_uri": get_login_auth_callback_uri(request=request, redirect_origin=redirect_origin),
+            "state": state,
+        }
+        if login_channel:
+            redirect_kwargs["login_channel"] = login_channel
+        redirect_result = build_login_auth_redirect(binding, **redirect_kwargs)
         redirect_payload = getattr(redirect_result, "payload", {}) or {}
         redirect_dict = redirect_result.to_dict() if hasattr(redirect_result, "to_dict") else {}
         login_url = (
@@ -963,7 +1251,7 @@ def start_login_auth(request):
                 status=400,
             )
 
-        return JsonResponse(
+        response = JsonResponse(
             {
                 "result": True,
                 "data": {
@@ -975,6 +1263,8 @@ def start_login_auth(request):
                 "message": "",
             }
         )
+        _set_login_auth_browser_cookie_on_response(response, auth_request["auth_request_id"], browser_binding_token)
+        return response
     except Exception as e:
         logger.error(f"Start login auth error: {e}")
         return JsonResponse(
@@ -1008,6 +1298,12 @@ def get_login_auth_request_status(request, auth_request_id):
     if not validate_poll_token(auth_request, poll_token):
         return JsonResponse({"result": False, "message": "Invalid poll token"}, status=403)
 
+    if not validate_browser_binding(
+        auth_request,
+        request.COOKIES.get(get_login_auth_browser_cookie_name(auth_request_id), ""),
+    ):
+        return JsonResponse({"result": False, "message": "Invalid browser binding"}, status=403)
+
     payload = {
         "status": auth_request.get("status", "pending"),
         "error_message": auth_request.get("error_message", ""),
@@ -1020,6 +1316,16 @@ def get_login_auth_request_status(request, auth_request_id):
     return JsonResponse({"result": True, "data": payload, "message": ""})
 
 
+def _log_login_auth_callback_result(request, *, username, status, login_method, failure_reason=""):
+    log_user_login_from_request(
+        request,
+        username or "unknown",
+        status,
+        failure_reason=failure_reason,
+        login_method=login_method,
+    )
+
+
 @api_exempt
 def login_auth_callback(request):
     state = request.GET.get("state", "").strip()
@@ -1029,16 +1335,54 @@ def login_auth_callback(request):
 
     state_payload = parse_auth_request_state(state)
     if not state_payload:
-        return _build_login_auth_result_redirect(request, "failed", "认证状态无效或已过期，请返回原页面重试。")
+        failed_message = "认证状态无效或已过期，请返回原页面重试。"
+        _log_login_auth_callback_result(
+            request,
+            username="unknown",
+            status=UserLoginLog.STATUS_FAILED,
+            login_method="",
+            failure_reason=failed_message,
+        )
+        return _build_login_auth_result_redirect(request, "failed", failed_message)
 
     auth_request_id = state_payload["auth_request_id"]
+    login_method = resolve_binding_login_method(state_payload.get("binding_id"))
     auth_request = get_auth_request(auth_request_id)
     if not auth_request:
-        return _build_login_auth_result_redirect(request, "expired", "认证请求已过期，请返回原页面重新发起认证。")
+        failed_message = "认证请求已过期，请返回原页面重新发起认证。"
+        _log_login_auth_callback_result(
+            request,
+            username="unknown",
+            status=UserLoginLog.STATUS_FAILED,
+            login_method=login_method,
+            failure_reason=failed_message,
+        )
+        return _build_login_auth_result_redirect(request, "expired", failed_message)
 
     # 集中读一次(后续 6 处 status 分支共用);state 解析失败/auth_request 缺失分支
     # 走相对路径,这里 redirect_origin 自然为 None
     redirect_origin = (auth_request or {}).get("redirect_origin") or None
+    result_path = _login_auth_result_path(auth_request)
+
+    if not validate_browser_binding(
+        auth_request,
+        request.COOKIES.get(get_login_auth_browser_cookie_name(auth_request_id), ""),
+    ):
+        failed_message = "认证请求与发起浏览器不匹配，请返回原页面重新发起认证。"
+        _log_login_auth_callback_result(
+            request,
+            username="unknown",
+            status=UserLoginLog.STATUS_FAILED,
+            login_method=login_method,
+            failure_reason=failed_message,
+        )
+        return _build_login_auth_result_redirect(
+            request,
+            "failed",
+            failed_message,
+            redirect_origin=redirect_origin,
+            result_path=result_path,
+        )
 
     current_status = auth_request.get("status", "pending")
     if current_status != "pending":
@@ -1053,39 +1397,197 @@ def login_auth_callback(request):
             current_status,
             terminal_messages.get(current_status, "认证状态已完成，可返回原页面查看结果。"),
             redirect_origin=redirect_origin,
+            result_path=result_path,
         )
 
     if provider_error:
         message = error_description or provider_error
         update_auth_request_status(auth_request_id, status="cancelled", error_message=message)
-        return _build_login_auth_result_redirect(request, "cancelled", "认证已取消，可返回原页面重试。", redirect_origin=redirect_origin)
+        return _build_login_auth_result_redirect(
+            request,
+            "cancelled",
+            "认证已取消，可返回原页面重试。",
+            redirect_origin=redirect_origin,
+            result_path=result_path,
+        )
 
     if not code:
-        update_auth_request_status(auth_request_id, status="failed", error_message="Missing provider code")
-        return _build_login_auth_result_redirect(request, "failed", "认证失败，请返回原页面重试。", redirect_origin=redirect_origin)
+        failed_message = "认证失败，请返回原页面重试。"
+        update_auth_request_status(auth_request_id, status="failed", error_message=failed_message)
+        _log_login_auth_callback_result(
+            request,
+            username="unknown",
+            status=UserLoginLog.STATUS_FAILED,
+            login_method=login_method,
+            failure_reason=failed_message,
+        )
+        return _build_login_auth_result_redirect(
+            request,
+            "failed",
+            failed_message,
+            redirect_origin=redirect_origin,
+            result_path=result_path,
+        )
 
     try:
         client = SystemMgmt()
         result = client.login_with_binding(state_payload["binding_id"], code)
     except Exception as e:
         logger.error(f"Login auth callback error: {e}")
-        update_auth_request_status(auth_request_id, status="failed", error_message=str(e))
-        return _build_login_auth_result_redirect(request, "failed", "认证失败，请返回原页面重试。", redirect_origin=redirect_origin)
+        failed_message = _get_loader(request).get("error.system_error", "System error occurred")
+        update_auth_request_status(auth_request_id, status="failed", error_message=failed_message)
+        _log_login_auth_callback_result(
+            request,
+            username="unknown",
+            status=UserLoginLog.STATUS_FAILED,
+            login_method=login_method,
+            failure_reason=failed_message,
+        )
+        return _build_login_auth_result_redirect(
+            request,
+            "failed",
+            failed_message,
+            redirect_origin=redirect_origin,
+            result_path=result_path,
+        )
 
     if not result.get("result"):
-        error_message = result.get("message", "Login auth callback failed")
+        error_message = str(result.get("message") or "").strip() or "认证失败，请返回原页面重试。"
         update_auth_request_status(auth_request_id, status="failed", error_message=error_message)
-        return _build_login_auth_result_redirect(request, "failed", "认证失败，请返回原页面重试。", redirect_origin=redirect_origin)
+        _log_login_auth_callback_result(
+            request,
+            username="unknown",
+            status=UserLoginLog.STATUS_FAILED,
+            login_method=login_method,
+            failure_reason=error_message,
+        )
+        return _build_login_auth_result_redirect(
+            request,
+            "failed",
+            error_message,
+            redirect_origin=redirect_origin,
+            result_path=result_path,
+        )
 
     login_result = result.get("data", {}) or {}
     login_result.setdefault("redirect_url", state_payload["callback_url"])
+    legacy_external_callback_url = auth_request.get("legacy_external_callback_url") or ""
+    legacy_third_login_code = auth_request.get("legacy_third_login_code") or ""
+    login_token = login_result.get("token") or ""
+    if legacy_external_callback_url and legacy_third_login_code and login_token:
+        if not _is_safe_legacy_external_callback_url(legacy_external_callback_url):
+            logger.info(
+                "event=legacy_third_login_auth_callback result=rejected callback_host=%s",
+                urlparse(legacy_external_callback_url).hostname or "-",
+            )
+        else:
+            legacy_redirect_url = authorize_legacy_redirect(
+                token=login_token,
+                callback_url=legacy_external_callback_url,
+                third_login_code=legacy_third_login_code,
+            )
+            if legacy_redirect_url:
+                login_result["legacy_redirect_url"] = legacy_redirect_url
     update_auth_request_status(
         auth_request_id,
         status="success",
         login_result=login_result,
     )
 
-    response = _build_login_auth_result_redirect(request, "success", "认证已完成，可返回原页面继续。", redirect_origin=redirect_origin)
+    challenge_id = login_data_otp_challenge_id(login_result)
+    if challenge_id:
+        remember_otp_challenge_login_method(challenge_id, login_method)
+    elif login_data_issued_token(login_result):
+        _log_login_auth_callback_result(
+            request,
+            username=login_result.get("username") or "unknown",
+            status=UserLoginLog.STATUS_SUCCESS,
+            login_method=login_method,
+        )
+
+    response = _build_login_auth_result_redirect(
+        request,
+        "success",
+        "认证已完成，可返回原页面继续。",
+        redirect_origin=redirect_origin,
+        result_path=result_path,
+    )
     if login_result.get("token"):
         _set_auth_cookie_on_response(response, login_result["token"])
     return response
+
+
+def legacy_third_login_authorize(request):
+    if request.method != "POST":
+        return json_error("Method not allowed", status=405)
+
+    token = extract_bearer_token(request)
+    if not token:
+        return json_error("Authentication required", status=401)
+
+    try:
+        data = _parse_request_data(request)
+        callback_url = (data.get("callback_url") or "").strip()
+        third_login_code = (data.get("third_login_code") or "").strip()
+        redirect_url = authorize_legacy_redirect(
+            token=token,
+            callback_url=callback_url,
+            third_login_code=third_login_code,
+        )
+        if not redirect_url:
+            return json_error("legacy callback is not allowed", status=400)
+        return JsonResponse({"redirect_url": redirect_url})
+    except Exception as error:
+        logger.error(
+            "event=legacy_third_login_authorize_failed failed_stage=authorize error_type=%s call_chain=%s",
+            type(error).__name__,
+            safe_exception_call_chain(error),
+            exc_info=safe_exception_info(error),
+        )
+        return json_error(_get_loader(request).get("error.system_error", "System error occurred"), status=500)
+
+
+@api_exempt
+def legacy_third_login_exchange(request):
+    if request.method == "OPTIONS":
+        return apply_exchange_cors(request, JsonResponse({"result": True}))
+    if request.method != "POST":
+        return apply_exchange_cors(request, json_error("Method not allowed", status=405))
+
+    try:
+        data = _parse_request_data(request)
+        code = (data.get("code") or "").strip()
+        origin = request.META.get("HTTP_ORIGIN", "")
+        payload = peek_legacy_third_login_code(code, origin)
+        if not payload:
+            return apply_exchange_cors(request, json_error(GENERIC_EXCHANGE_ERROR, status=400))
+        from django.db import InterfaceError, OperationalError
+
+        from apps.system_mgmt.nats.common import _verify_token
+        from apps.system_mgmt.utils.login_session import encode_claims, external_claims
+
+        try:
+            user = _verify_token(payload["token"])
+        except (OperationalError, InterfaceError):
+            raise
+        except Exception:
+            consume_legacy_third_login_code(code, origin)
+            return apply_exchange_cors(request, json_error(GENERIC_EXCHANGE_ERROR, status=400))
+        if not consume_legacy_third_login_code(code, origin):
+            return apply_exchange_cors(request, json_error(GENERIC_EXCHANGE_ERROR, status=400))
+        issued = encode_claims(external_claims(user.id))
+        return apply_exchange_cors(
+            request,
+            JsonResponse({"result": True, "data": {"token": issued}}),
+        )
+    except Exception as error:
+        logger.error(
+            "event=legacy_third_login_exchange_failed failed_stage=exchange error_type=%s call_chain=%s",
+            type(error).__name__,
+            safe_exception_call_chain(error),
+            exc_info=safe_exception_info(error),
+        )
+        return apply_exchange_cors(
+            request,
+            json_error(_get_loader(request).get("error.system_error", "System error occurred"), status=500),
+        )

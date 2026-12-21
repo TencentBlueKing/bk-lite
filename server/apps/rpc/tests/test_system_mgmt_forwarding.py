@@ -5,7 +5,6 @@
 能抓到方法名拼写、参数名/顺序回归。不触达真实 NATS。
 """
 import pydantic.root_model  # noqa
-
 import pytest
 
 from apps.rpc.system_mgmt import SystemMgmt
@@ -73,6 +72,11 @@ def test_get_all_groups_无参(client):
     assert _last(client) == ("get_all_groups", (), {})
 
 
+def test_get_archived_groups_转发分页(client):
+    client.get_archived_groups(page=2, page_size=50)
+    assert _last(client) == ("get_archived_groups", (), {"page": 2, "page_size": 50})
+
+
 def test_get_all_users_无参(client):
     client.get_all_users()
     assert _last(client) == ("get_all_users", (), {})
@@ -98,6 +102,41 @@ def test_get_group_id_转发(client):
     assert _last(client) == ("get_group_id", (), {"group_name": "OpsPilotGuest"})
 
 
+def test_list_credentials_转发(client):
+    ctx = {"username": "a", "current_team": 1}
+    client.list_credentials(ctx, category="database", type="sql", search="db", page=2, page_size=10)
+    assert _last(client) == (
+        "list_credentials",
+        (),
+        {
+            "actor_context": ctx,
+            "category": "database",
+            "type": "sql",
+            "search": "db",
+            "page": 2,
+            "page_size": 10,
+        },
+    )
+
+
+def test_create_and_resolve_credential_转发(client):
+    ctx = {"username": "a", "current_team": 1}
+    client.create_credential(ctx, "db", "sql", 1, {"username": "u"})
+    assert _last(client) == (
+        "create_credential",
+        (),
+        {
+            "actor_context": ctx,
+            "name": "db",
+            "type": "sql",
+            "group_id": 1,
+            "fields": {"username": "u"},
+        },
+    )
+    client.resolve_credential(ctx, "crd-sql-abc")
+    assert _last(client) == ("resolve_credential", (), {"actor_context": ctx, "credential_id": "crd-sql-abc"})
+
+
 def test_get_group_users_默认include_children(client):
     client.get_group_users(5)
     assert _last(client) == ("get_group_users", (), {"group": 5, "include_children": False})
@@ -109,7 +148,7 @@ def test_get_group_users_scoped_转发(client):
     assert _last(client) == (
         "get_group_users_scoped",
         (),
-        {"actor_context": ctx, "group": 3, "include_children": True},
+        {"actor_context": ctx, "group": 3, "include_children": True, "search": ""},
     )
 
 
@@ -187,8 +226,18 @@ def test_save_operation_log_默认detail为None(client):
         "save_operation_log",
         (),
         {
-            "username": "alice", "source_ip": "1.2.3.4", "app": "cmdb", "action_type": "create",
-            "summary": "", "domain": "domain.com", "target_type": "", "target_id": "", "detail": None,
+            "username": "alice",
+            "source_ip": "1.2.3.4",
+            "app": "cmdb",
+            "action_type": "create",
+            "summary": "",
+            "domain": "domain.com",
+            "target_type": "",
+            "target_id": "",
+            "detail": None,
+            "outcome": "",
+            "failure_reason": "",
+            "target_name": "",
         },
     )
 
@@ -212,9 +261,137 @@ def test_search_channel_list_scoped_默认值(client):
     )
 
 
-def test_search_groups_转发query_params(client):
-    client.search_groups({"search": "x"})
-    assert _last(client) == ("search_groups", (), {"query_params": {"search": "x"}})
+def test_search_channel_list_scoped_转发NATS方法过滤(client):
+    ctx = {"user": "a"}
+
+    client.search_channel_list_scoped(
+        ctx,
+        channel_type="nats",
+        teams=[1],
+        channel_method="receive_alert_events",
+    )
+    assert _last(client) == (
+        "search_channel_list_scoped",
+        (),
+        {
+            "actor_context": ctx,
+            "channel_type": "nats",
+            "teams": [1],
+            "include_children": False,
+            "channel_method": "receive_alert_events",
+        },
+    )
+
+
+def test_list_notification_channels_scoped_转发能力目录参数(client):
+    ctx = {"username": "a"}
+    client.list_notification_channels_scoped(ctx, teams=[1], include_children=True)
+    assert _last(client) == (
+        "list_notification_channels_scoped",
+        (),
+        {"actor_context": ctx, "teams": [1], "include_children": True},
+    )
+
+
+def test_search_notification_recipients_scoped_转发组织内用户查询(client):
+    ctx = {"username": "a"}
+    client.search_notification_recipients_scoped(
+        ctx,
+        teams=[1],
+        include_children=True,
+        search="alice",
+        limit=20,
+    )
+    assert _last(client) == (
+        "search_notification_recipients_scoped",
+        (),
+        {
+            "actor_context": ctx,
+            "teams": [1],
+            "include_children": True,
+            "search": "alice",
+            "limit": 20,
+        },
+    )
+
+
+def test_dispatch_notification_转发稳定投递契约(client):
+    client.dispatch_notification(
+        delivery_key="event:1",
+        channel_id=7,
+        organization_ids=[1],
+        recipients=["42"],
+        title="标题",
+        body="正文",
+        event_payload={"event_key": "event"},
+        internal_caller="lite-apm",
+    )
+    method_name, args, kwargs = _last(client)
+    internal_auth = kwargs.pop("internal_auth")
+    assert method_name == "dispatch_notification"
+    assert args == ()
+    assert kwargs == {
+        "delivery_key": "event:1",
+        "channel_id": 7,
+        "organization_ids": [1],
+        "recipients": ["42"],
+        "title": "标题",
+        "body": "正文",
+        "event_payload": {"event_key": "event"},
+        "required_delivery_mode": "",
+        "producer": "lite-apm",
+        "ack_mode": "",
+        "ack_token": "",
+    }
+    assert internal_auth["version"] == "hmac-sha256-v1"
+    assert internal_auth["caller"] == "lite-apm"
+    assert internal_auth["signature"]
+
+
+def test_dispatch_notification_receiver_type_error_does_not_retry(client):
+    class BrokenReceiver:
+        def __init__(self):
+            self.calls = []
+
+        def run(self, method_name, **kwargs):
+            self.calls.append((method_name, kwargs))
+            raise TypeError("unexpected keyword argument raised inside receiver")
+
+    receiver = BrokenReceiver()
+    client.client = receiver
+
+    with pytest.raises(TypeError, match="raised inside receiver"):
+        client.dispatch_notification(
+            delivery_key="event:1",
+            channel_id=7,
+            organization_ids=[1],
+            recipients=[],
+            title="",
+            body="正文",
+            event_payload={"event_key": "event"},
+            producer="lite-monitor",
+            internal_caller="lite-monitor",
+        )
+
+    assert len(receiver.calls) == 1
+
+
+def test_probe_notification_channel_转发渠道探针(client):
+    client.probe_notification_channel(7)
+    assert _last(client) == (
+        "probe_notification_channel",
+        (),
+        {"channel_id": 7, "capability_only": False},
+    )
+
+
+def test_probe_notification_channel_转发纯能力探针(client):
+    client.probe_notification_channel(7, capability_only=True)
+    assert _last(client) == (
+        "probe_notification_channel",
+        (),
+        {"channel_id": 7, "capability_only": True},
+    )
 
 
 def test_search_opspilot_nats_channels_默认值(client):
@@ -224,11 +401,6 @@ def test_search_opspilot_nats_channels_默认值(client):
         (),
         {"teams": None, "bot_id": None, "include_children": False},
     )
-
-
-def test_search_users_转发(client):
-    client.search_users({"page": 1, "page_size": 10})
-    assert _last(client) == ("search_users", (), {"query_params": {"page": 1, "page_size": 10}})
 
 
 def test_send_email_to_receiver_转发(client):
@@ -242,11 +414,28 @@ def test_send_email_to_receiver_转发(client):
 
 def test_send_msg_with_channel_默认attachments为None(client):
     client.send_msg_with_channel(1, "t", "c", [1, 2])
-    assert _last(client) == (
-        "send_msg_with_channel",
-        (),
-        {"channel_id": 1, "title": "t", "content": "c", "receivers": [1, 2], "attachments": None},
-    )
+    method_name, args, kwargs = _last(client)
+    assert method_name == "send_msg_with_channel"
+    assert args == ()
+    assert kwargs == {
+        "channel_id": 1,
+        "title": "t",
+        "content": "c",
+        "receivers": [1, 2],
+        "attachments": None,
+        "internal_auth": None,
+    }
+
+
+def test_send_msg_with_channel_内部caller绑定pusher(client):
+    content = {"pusher": "lite-log", "events": [{"organizations": [1]}]}
+    client.send_msg_with_channel(1, "", content, [], internal_caller="lite-log")
+
+    internal_auth = _last(client)[2]["internal_auth"]
+    assert internal_auth["caller"] == "lite-log"
+
+    with pytest.raises(ValueError, match="match payload pusher"):
+        client.send_msg_with_channel(1, "", content, [], internal_caller="lite-monitor")
 
 
 def test_sync_opspilot_nats_channels_默认timeout(client):

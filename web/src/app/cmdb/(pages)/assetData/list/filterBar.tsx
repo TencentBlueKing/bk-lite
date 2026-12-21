@@ -1,9 +1,10 @@
 "use client";
 
 import React, { useState } from 'react';
-import { Tag, Button, Popover, Form, Input, InputNumber, Select, DatePicker, Checkbox, Space, Modal, message } from 'antd';
-import { FunnelPlotFilled, CloseOutlined, StarOutlined } from '@ant-design/icons';
-import type { AttrFieldType, EnumList } from '@/app/cmdb/types/assetManage';
+import { Tag, Button, Popover, Tooltip, Form, Input, InputNumber, Select, DatePicker, Checkbox, Space, Modal, message } from 'antd';
+import { CloseCircleOutlined, CloseOutlined, StarOutlined, BellOutlined } from '@ant-design/icons';
+import type { AttrFieldType } from '@/app/cmdb/types/assetManage';
+import { displayMappedValue, labelsForField, type FilterGroupNode } from './advancedFilter';
 import dayjs from 'dayjs';
 import customParseFormat from 'dayjs/plugin/customParseFormat';
 import styles from './filterBar.module.scss';
@@ -12,6 +13,14 @@ dayjs.extend(customParseFormat);
 import { useAssetDataStore, type FilterItem } from '@/app/cmdb/store';
 import { useSavedFiltersApi, type SavedFiltersConfigValue, type SavedFilterItem } from '@/app/cmdb/api/userConfig';
 import { getTagOptions } from '@/app/cmdb/utils/fieldUtils';
+import { isCloudRegionAttr, toCloudSelectValue } from '@/app/cmdb/utils/cloudRegion';
+import {
+  applyMultiIpPaste,
+  collectMultiIpSearchNotices,
+  formatMultiIpInputValue,
+  isMultiIpSearchAttr,
+  resolveMultiIpSearch,
+} from './multiIpSearch';
 
 const { RangePicker } = DatePicker;
 
@@ -21,23 +30,29 @@ export interface FilterBarProps {
   attrList?: AttrFieldType[];
   userList?: Array<{ id: string; username: string; display_name?: string }>;
   proxyOptions?: Array<{ proxy_id: string; proxy_name: string }>;
+  groups?: FilterGroupNode[];
   modelId?: string;
   onChange?: (filters: FilterItem[]) => void;
   onFilterChange?: (filters: FilterItem[]) => void;
+  advancedChips?: React.ReactNode;
+  onSubscribe?: () => void;
 }
 
 const FilterBar: React.FC<FilterBarProps> = ({
   attrList = [],
   userList = [],
   proxyOptions = [],
+  groups = [],
   modelId = '',
   onChange,
   onFilterChange,
+  advancedChips,
+  onSubscribe,
 }) => {
   const { t } = useTranslation();
   const queryList = useAssetDataStore((state) => state.query_list);
+  const advancedFilter = useAssetDataStore((state) => state.advanced_filter);
   const remove = useAssetDataStore((state) => state.remove);
-  const clear = useAssetDataStore((state) => state.clear);
   const update = useAssetDataStore((state) => state.update);
   const userConfigs = useAssetDataStore((state) => state.user_configs);
   const updateUserConfig = useAssetDataStore((state) => state.updateUserConfig);
@@ -103,6 +118,7 @@ const FilterBar: React.FC<FilterBarProps> = ({
     const fieldName = fieldInfo?.attr_name || filter.field;
 
     const getOperatorText = (type: string): string => {
+      if (type === 'str[]') return t('FilterBar.exact');
       if (type.includes('*')) return t('FilterBar.fuzzy');
       if (type.includes('=')) return t('FilterBar.exact');
       return '';
@@ -123,40 +139,18 @@ const FilterBar: React.FC<FilterBarProps> = ({
     if (filter.start && filter.end) {
       return `${filter.start} ~ ${filter.end}`;
     }
-    if (Array.isArray(filter.value)) {
-      // 处理 user 类型（type 为 list 且字段类型是 user）
-      const fieldInfo = getFieldInfo(filter.field);
-      if ((filter.type === 'list[]' && fieldInfo?.attr_type === 'user') || filter.type === 'user[]') {
-        const userNames = filter.value
-          .map((userId) => {
-            const user = userList.find((u) => String(u.id) === String(userId));
-            // 筛选条件的user值显示，显示用户名和显示名
-            return `${user?.display_name}(${user?.username})` || String(userId);
-          })
-          .filter(Boolean);
-        return userNames.join(', ');
-      }
-      if (fieldInfo?.attr_type === 'enum' && Array.isArray(fieldInfo?.option)) {
-        const enumOptions = fieldInfo.option as EnumList[];
-        const enumNames = filter.value
-          .map((id) => {
-            const opt = enumOptions.find((o) => o.id === id);
-            return opt?.name || String(id);
-          });
-        return enumNames.join(', ');
-      }
-      return filter.value.join(', ');
-    }
-    if (typeof filter.value === 'boolean') {
+    const fieldInfo = getFieldInfo(filter.field);
+    const field = fieldInfo || (filter.type === 'user[]' ? { attr_id: filter.field, attr_type: 'user' } : undefined);
+    if (typeof filter.value === 'boolean' && field?.attr_type !== 'bool') {
       return filter.value ? t('yes') : t('no');
     }
-    const fieldInfo = getFieldInfo(filter.field);
-    if (fieldInfo?.attr_type === 'enum' && Array.isArray(fieldInfo?.option)) {
-      const enumOptions = fieldInfo.option as EnumList[];
-      const opt = enumOptions.find((o) => o.id === filter.value);
-      return opt?.name || String(filter.value || '');
-    }
-    return String(filter.value || '');
+    return displayMappedValue(filter.value, labelsForField(field, {
+      users: userList,
+      groups,
+      clouds: proxyOptions,
+      boolYes: t('yes'),
+      boolNo: t('no'),
+    }), { decodeTags: field?.attr_type === 'tag' });
   };
 
   // 处理删除单个标签
@@ -172,7 +166,8 @@ const FilterBar: React.FC<FilterBarProps> = ({
   };
 
   const handleClear = () => {
-    const newFilters = clear();
+    const newFilters: FilterItem[] = [];
+    useAssetDataStore.setState({ query_list: newFilters, advanced_filter: null });
     onChange?.(newFilters);
     onFilterChange?.(newFilters);
   };
@@ -208,6 +203,10 @@ const FilterBar: React.FC<FilterBarProps> = ({
           value: Array.isArray(filter.value) ? filter.value : filter.value ? [filter.value] : [],
         });
       }
+    } else if (isCloudRegionAttr(filter.field)) {
+      form.setFieldsValue({
+        value: toCloudSelectValue(filter.value),
+      });
     } else if (fieldType === 'int') {
       form.setFieldsValue({
         value: typeof filter.value === 'number' ? filter.value : Number(filter.value) || 0,
@@ -225,9 +224,10 @@ const FilterBar: React.FC<FilterBarProps> = ({
         value: boolValue,
       });
     } else {
+      const isIpField = isMultiIpSearchAttr(filter.field);
       form.setFieldsValue({
-        value: filter.value,
-        isExact: filter.type.includes('=') && !filter.type.includes('*'),
+        value: isIpField ? formatMultiIpInputValue(filter.value) : filter.value,
+        isExact: filter.type === 'str[]' || (filter.type.includes('=') && !filter.type.includes('*')),
       });
     }
   };
@@ -270,6 +270,9 @@ const FilterBar: React.FC<FilterBarProps> = ({
         // 兼容旧代码：如果原来是 user[]，保持 user[]
         updatedFilter.value = Array.isArray(values.value) ? values.value : [values.value];
         updatedFilter.type = 'user[]';
+      } else if (isCloudRegionAttr(editingFilter?.field)) {
+        updatedFilter.value = Number(values.value);
+        updatedFilter.type = 'int=';
       } else if (fieldType === 'int') {
         updatedFilter.value = Number(values.value) || 0;
         updatedFilter.type = 'int=';
@@ -277,8 +280,24 @@ const FilterBar: React.FC<FilterBarProps> = ({
         updatedFilter.value = Boolean(values.value);
         updatedFilter.type = 'bool=';
       } else if (fieldType === 'str') {
-        updatedFilter.value = String(values.value || '');
-        updatedFilter.type = values.isExact ? 'str=' : 'str*';
+        if (isMultiIpSearchAttr(editingFilter!.field)) {
+          const resolution = resolveMultiIpSearch(
+            editingFilter!.field,
+            values.value,
+            values.isExact || editingFilter?.type === 'str[]',
+          );
+          collectMultiIpSearchNotices(resolution).forEach((notice) => {
+            message.warning(t(notice.id, undefined, notice.values));
+          });
+          if (resolution.action !== 'search') {
+            return;
+          }
+          updatedFilter.type = resolution.condition.type;
+          updatedFilter.value = resolution.condition.value;
+        } else {
+          updatedFilter.value = String(values.value || '');
+          updatedFilter.type = values.isExact ? 'str=' : 'str*';
+        }
       } else if (fieldType === 'tag') {
         updatedFilter.value = Array.isArray(values.value) ? values.value : values.value ? [values.value] : [];
         updatedFilter.type = 'list_any[]';
@@ -314,7 +333,7 @@ const FilterBar: React.FC<FilterBarProps> = ({
   };
 
   const handleOpenSaveModal = () => {
-    if (queryList.length === 0) {
+    if (queryList.length === 0 && !advancedFilter?.conditions?.length) {
       message.warning(t('FilterBar.noFiltersToSave'));
       return;
     }
@@ -335,6 +354,7 @@ const FilterBar: React.FC<FilterBarProps> = ({
         id: `${Date.now()}_${Math.random().toString(36).substring(2, 9)}`,
         name: saveFilterName.trim(),
         filters: queryList,
+        advanced_filter: advancedFilter,
       };
       const updatedFilters = [...currentFilters, newItem];
       const updatedAllFilters: SavedFiltersConfigValue = { ...allSavedFilters, [modelId]: updatedFilters };
@@ -357,14 +377,26 @@ const FilterBar: React.FC<FilterBarProps> = ({
     if (!editingFilter) return null;
     const fieldType = inferFieldType(editingFilter);
     const fieldInfo = getFieldInfo(editingFilter.field);
+    const handleMultiIpPaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
+      e.preventDefault();
+      const input = e.currentTarget;
+      const current = input.value || '';
+      const next = applyMultiIpPaste(
+        current,
+        e.clipboardData.getData('text'),
+        input.selectionStart ?? current.length,
+        input.selectionEnd ?? current.length,
+      );
+      form.setFieldsValue({ value: next });
+    };
 
     // 特殊处理-云区域
-    if (fieldInfo?.attr_id === 'cloud' && proxyOptions.length) {
+    if (isCloudRegionAttr(fieldInfo?.attr_id) && proxyOptions.length) {
       return (
         <Form.Item name="value" rules={[{ required: true, message: t('FilterBar.pleaseSelectValue') }]}>
-          <Select placeholder={t('FilterBar.pleaseSelect')} allowClear showSearch style={{ width: '100%' }}>
+          <Select placeholder={t('FilterBar.pleaseSelect')} allowClear showSearch className="w-full">
             {proxyOptions.map((opt) => (
-              <Select.Option key={opt.proxy_id} value={opt.proxy_id}>
+              <Select.Option key={String(opt.proxy_id)} value={Number(opt.proxy_id)}>
                 {opt.proxy_name}
               </Select.Option>
             ))}
@@ -384,7 +416,7 @@ const FilterBar: React.FC<FilterBarProps> = ({
               placeholder={t('FilterBar.pleaseSelectUser')}
               allowClear
               showSearch
-              style={{ width: '100%' }}
+              className="w-full"
               filterOption={(input, opt: any) => {
                 if (typeof opt?.children?.props?.text === 'string') {
                   return opt?.children?.props?.text
@@ -406,7 +438,7 @@ const FilterBar: React.FC<FilterBarProps> = ({
       case 'user':
         return (
           <Form.Item name="value" rules={[{ required: true, message: t('FilterBar.pleaseSelectUser') }]}>
-            <Select mode="multiple" placeholder={t('FilterBar.pleaseSelectUser')} allowClear showSearch style={{ width: '100%' }}>
+            <Select mode="multiple" placeholder={t('FilterBar.pleaseSelectUser')} allowClear showSearch className="w-full">
               {userList.map((user) => {
                 // 筛选项的修改弹窗
                 return (
@@ -423,7 +455,7 @@ const FilterBar: React.FC<FilterBarProps> = ({
         const enumOpts = Array.isArray(fieldInfo?.option) ? fieldInfo.option : [];
         return (
           <Form.Item name="value" rules={[{ required: true, message: t('FilterBar.pleaseSelectValue') }]}>
-            <Select placeholder={t('FilterBar.pleaseSelect')} allowClear showSearch style={{ width: '100%' }}>
+            <Select placeholder={t('FilterBar.pleaseSelect')} allowClear showSearch className="w-full">
               {enumOpts.map((opt) => (
                 <Select.Option key={opt.id} value={opt.id}>
                   {opt.name}
@@ -435,7 +467,7 @@ const FilterBar: React.FC<FilterBarProps> = ({
       case 'bool':
         return (
           <Form.Item name="value" rules={[{ required: true, message: t('FilterBar.pleaseSelectValue') }]}>
-            <Select placeholder={t('FilterBar.pleaseSelect')} allowClear style={{ width: '100%' }}>
+            <Select placeholder={t('FilterBar.pleaseSelect')} allowClear className="w-full">
               <Select.Option value={true}>{t('yes')}</Select.Option>
               <Select.Option value={false}>{t('no')}</Select.Option>
             </Select>
@@ -447,14 +479,14 @@ const FilterBar: React.FC<FilterBarProps> = ({
             <RangePicker
               showTime={{ format: 'HH:mm' }}
               format="YYYY-MM-DD HH:mm"
-              style={{ width: '100%' }}
+              className="w-full"
             />
           </Form.Item>
         );
       case 'int':
         return (
           <Form.Item name="value" rules={[{ required: true, message: t('FilterBar.pleaseEnterNumber') }]}>
-            <InputNumber style={{ width: '100%' }} placeholder={t('FilterBar.pleaseEnterNumber')} />
+            <InputNumber className="w-full" placeholder={t('FilterBar.pleaseEnterNumber')} />
           </Form.Item>
         );
       case 'str':
@@ -469,26 +501,34 @@ const FilterBar: React.FC<FilterBarProps> = ({
                 placeholder={t('FilterBar.pleaseSelect')}
                 allowClear
                 showSearch
-                style={{ width: '100%' }}
+                className="w-full"
                 options={getTagOptions(fieldInfo)}
               />
             </Form.Item>
           );
         }
         return (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%' }}>
+          <div className="flex w-full items-center gap-2">
             <Form.Item
               name="value"
               rules={[{ required: true, message: t('FilterBar.pleaseEnterValue') }]}
-              style={{ marginBottom: 0, flex: 1 }}
+              className="mb-0! flex-1"
             >
-              <Input placeholder={t('FilterBar.pleaseEnterValue')} allowClear className={styles.filterInput} />
+              <Input
+                placeholder={
+                  isMultiIpSearchAttr(editingFilter.field)
+                    ? t('FilterBar.multiIpPlaceholder')
+                    : t('FilterBar.pleaseEnterValue')
+                }
+                allowClear
+                className={styles.filterInput}
+                onPaste={isMultiIpSearchAttr(editingFilter.field) ? handleMultiIpPaste : undefined}
+              />
             </Form.Item>
             <Form.Item
               name="isExact"
               valuePropName="checked"
-              style={{ marginBottom: 0 }}
-              className={styles.exactMatchCheckbox}
+              className={`mb-0! ${styles.exactMatchCheckbox}`}
             >
               <Checkbox>{t('FilterBar.exactMatch')}</Checkbox>
             </Form.Item>
@@ -497,20 +537,24 @@ const FilterBar: React.FC<FilterBarProps> = ({
     }
   };
 
-  const hasActiveFilters = queryList.length > 0;
+  const hasBasic = queryList.length > 0;
+  const hasAdvanced = Boolean(advancedFilter?.conditions.length);
 
   // 只显示当前激活的筛选条件，不显示收藏的筛选条件
-  if (!hasActiveFilters) return null;
+  if (!hasBasic && !hasAdvanced) return null;
 
   return (
     <>
       <div className={styles.filterBarWrapper}>
-        {hasActiveFilters && (
+        {hasAdvanced && (
           <div className={styles.filterBar}>
-            <div className={styles.header}>
-              <FunnelPlotFilled className={styles.headerIcon} />
-              <span className={styles.headerLabel}>{t('FilterBar.filterItems')}</span>
-            </div>
+            <span className={styles.headerLabel}>{t('FilterBar.advancedItems')}</span>
+            {advancedChips}
+          </div>
+        )}
+        {hasBasic && (
+          <div className={styles.filterBar}>
+            <span className={styles.headerLabel}>{t('FilterBar.filterItems')}</span>
             <div className={styles.tagsContainer}>
               {queryList.map((filter, index) => (
                 <Popover
@@ -524,7 +568,7 @@ const FilterBar: React.FC<FilterBarProps> = ({
                         <Form.Item label={formatFilterLabelForPopover(filter)}>
                           {renderEditInput()}
                         </Form.Item>
-                        <Form.Item style={{ marginBottom: 0, textAlign: 'right' }}>
+                        <Form.Item className="mb-0! text-right">
                           <Space>
                             <span className={styles.actionLinkPrimary} onClick={handleEditConfirm}>
                               {t('common.confirm')}
@@ -553,15 +597,29 @@ const FilterBar: React.FC<FilterBarProps> = ({
                 </Popover>
               ))}
             </div>
-            <Button type="link" onClick={handleClear} className={styles.clearButton}>
-              {t('FilterBar.clearConditions')}
-            </Button>
-            <Button type="link" onClick={handleOpenSaveModal} className={styles.saveButton}>
-              <StarOutlined />
-              {t('FilterBar.saveFilters')}
-            </Button>
           </div>
         )}
+        <div className="flex shrink-0 items-center gap-3">
+          {hasBasic && onSubscribe && (
+            <span className="relative me-1 inline-flex items-center">
+              <Tooltip title={t('FilterBar.subscribeHint')} trigger={['hover', 'focus']}>
+                <Button type="link" onClick={onSubscribe} className={styles.actionButton}>
+                  <BellOutlined aria-hidden="true" />
+                  {t('subscription.subscribe')}
+                </Button>
+              </Tooltip>
+              <span aria-hidden="true" className="absolute -end-2 h-3 w-px bg-[var(--color-border)]" />
+            </span>
+          )}
+          <Button type="link" onClick={handleClear} className={styles.actionButton}>
+            <CloseCircleOutlined aria-hidden="true" />
+            {t('FilterBar.clearConditions')}
+          </Button>
+          <Button type="link" onClick={handleOpenSaveModal} className={styles.actionButton}>
+            <StarOutlined aria-hidden="true" />
+            {t('FilterBar.saveAction')}
+          </Button>
+        </div>
       </div>
 
       <Modal

@@ -1,16 +1,17 @@
 """CMDB FalkorDB 客户端覆盖测试（fake 底层 graph，不连真实服务）。
 
-对照 spec/prd/CMDB·搜索/资产：CQL 构建、属性转义/序列化、查询结果格式化、校验逻辑。
+对照 specs/capabilities/legacy-prd-cmdb-搜索.md：CQL 构建、属性转义/序列化、查询结果格式化、校验逻辑。
 """
 
 import json
 import threading
+from uuid import UUID
 
 import pytest
 
+from apps.cmdb.display_field.cache import ExcludeFieldsCache
 from apps.cmdb.graph.falkordb import FalkorDBClient, FalkorDBConnectionPool
 from apps.core.exceptions.base_app_exception import BaseAppException
-
 
 # --------------------------------------------------------------------------
 # fake graph result
@@ -37,10 +38,12 @@ class FakeGraph:
         self._result = result if result is not None else FakeResultSet([], [])
         self.last_query = None
         self.last_params = None
+        self.calls = []
 
     def query(self, cql, params=None):
         self.last_query = cql
         self.last_params = params
+        self.calls.append((cql, params))
         if callable(self._result):
             return self._result(cql, params)
         return self._result
@@ -80,12 +83,25 @@ def test_format_properties_escapes():
     assert "it\\'s" in out
 
 
-def test_build_exclude_fields_list():
-    assert FalkorDBClient._build_exclude_fields_list([]) == "[]"
-    out = FalkorDBClient._build_exclude_fields_list(["name", "1bad", "org"])
-    # 1bad 不合法被跳过
-    assert "'name'" in out and "'org'" in out
-    assert "1bad" not in out
+def test_fulltext_exclude_clause_scopes_tokens():
+    clause, params = ExcludeFieldsCache.fulltext_exclude_clause(["switch|sn", "bare", "laptop|sn"], parameterized=True)
+    assert "n.model_id + '|' + key" in clause
+    assert "NOT (" in clause
+    assert "IN $fulltext_exclude_tokens" in clause
+    assert "none(" not in clause
+    assert params["fulltext_exclude_tokens"] == ["switch|sn", "laptop|sn"]
+    literal, literal_params = ExcludeFieldsCache.fulltext_exclude_clause(["switch|sn"], parameterized=False)
+    assert literal_params == {}
+    assert "'switch|sn'" in literal
+    assert "bare" not in literal
+    assert "none(" not in literal
+    assert "NOT (" in literal
+
+
+def test_fulltext_exclude_clause_empty_tokens_keeps_membership_check():
+    clause, params = ExcludeFieldsCache.fulltext_exclude_clause([], parameterized=True)
+    assert clause == "NOT ((n.model_id + '|' + key) IN $fulltext_exclude_tokens)"
+    assert params["fulltext_exclude_tokens"] == []
 
 
 def test_format_properties_params():
@@ -108,6 +124,11 @@ def test_check_unique_attr_conflict():
 
 def test_check_unique_attr_ok():
     FalkorDBClient.check_unique_attr({"name": "host2"}, {"name": "名称"}, [{"name": "host1"}])
+
+
+def test_check_unique_attr_cloud_int_matches_legacy_string():
+    with pytest.raises(BaseAppException):
+        FalkorDBClient.check_unique_attr({"cloud": 1}, {"cloud": "云区域"}, [{"cloud": "1"}])
 
 
 def test_check_required_attr_missing():
@@ -159,6 +180,28 @@ def test_format_search_params_str_eq():
     assert "host" in params.values()
 
 
+def test_format_search_params_supports_node_id_cursor():
+    c = _client()
+    cond, params = c.format_search_params([{"field": "id", "type": "id>", "value": 12}])
+    assert "ID(n) >" in cond
+    assert 12 in params.values()
+
+
+def test_format_search_params_bool_false_includes_missing_property():
+    c = _client()
+    cond, params = c.format_search_params([{"field": "auto_collect", "type": "bool", "value": False}])
+    assert cond == "((n.auto_collect = $bool1 OR n.auto_collect IS NULL))"
+    assert False in params.values()
+    assert True not in params.values()
+
+
+def test_format_search_params_bool_true_stays_equality():
+    c = _client()
+    cond, params = c.format_search_params([{"field": "auto_collect", "type": "bool", "value": True}])
+    assert cond == "(n.auto_collect = $bool1)"
+    assert True in params.values()
+
+
 def test_format_final_params_only_permission():
     c = _client()
     assert c.format_final_params([], permission_params="n.org = 1") == "n.org = 1"
@@ -187,11 +230,49 @@ def test_query_entity_returns_formatted_nodes():
     assert "MATCH (n:instance)" in c._graph.last_query
 
 
+def test_format_db_result_reads_list_and_tuple_column_headers():
+    from apps.cmdb.graph.falkordb_format import FormatDBResult
+    from apps.cmdb.services.generic_query_graph import _rows_from_falkor
+
+    listed = FakeResultSet([[1, "value"], [1, "scanned"]], [[32, 4]])
+    assert FormatDBResult(listed).headers == ["value", "scanned"]
+    assert _rows_from_falkor(listed) == [{"value": 32, "scanned": 4}]
+    tuples = FakeResultSet([(1, "value"), (1, "scanned")], [[None, 0]])
+    assert FormatDBResult(tuples).headers == ["value", "scanned"]
+    assert _rows_from_falkor(tuples) == [{"value": None, "scanned": 0}]
+
+
+def test_format_db_result_coerces_legacy_string_cloud():
+    from apps.cmdb.graph.falkordb_format import FormatDBResult
+
+    node = FakeNode(1, ["instance"], {"inst_name": "h", "model_id": "host", "cloud": "1"})
+    formatted = FormatDBResult(FakeResultSet([], []))._format_value(node)
+    assert formatted["cloud"] == 1
+    assert formatted["_id"] == 1
+
+
 def test_query_entity_with_search_params():
     nodes = [FakeNode(1, ["instance"], {"inst_name": "host1"})]
     c = _client(_entity_result(nodes))
     c.query_entity(label="instance", params=[{"field": "inst_name", "type": "str=", "value": "host1"}])
     assert "WHERE" in c._graph.last_query
+
+
+def test_query_entity_can_page_without_count_query():
+    nodes = [FakeNode(1, ["instance"], {"inst_name": "host1"})]
+    c = _client(_entity_result(nodes))
+
+    rows, count = c.query_entity(
+        label="instance",
+        params=[],
+        page={"skip": 0, "limit": 10},
+        include_count=False,
+    )
+
+    assert len(rows) == 1
+    assert count is None
+    assert len(c._graph.calls) == 1
+    assert "SKIP 0 LIMIT 10" in c._graph.calls[0][0]
 
 
 def test_query_entity_invalid_label_raises():
@@ -272,6 +353,19 @@ def test_create_entity_success():
     )
     assert out["_id"] == 7
     assert "CREATE (n:instance)" in c._graph.last_query
+    assert UUID(c._graph.last_params["props"]["inst_uuid"]).version == 4
+
+
+def test_create_entity_skips_uuid_for_non_instance_label():
+    created = FakeNode(7, ["model"], {"model_id": "host"})
+    c = _client(_entity_result([created]))
+    c.create_entity(
+        label="model",
+        properties={"model_id": "host"},
+        check_attr_map={"is_only": {}, "is_required": {}},
+        exist_items=[],
+    )
+    assert "inst_uuid" not in (c._graph.last_params or {}).get("props", {})
 
 
 def test_create_entity_required_missing():
@@ -294,6 +388,79 @@ def test_create_entity_unique_conflict():
             check_attr_map={"is_only": {"inst_name": "名称"}, "is_required": {}},
             exist_items=[{"inst_name": "dup"}],
         )
+
+
+def test_ensure_node_property_index_uses_validated_schema_query():
+    c = _client()
+
+    c.ensure_node_property_index("instance", "inst_uuid")
+
+    assert c._graph.last_query == "CREATE INDEX FOR (n:instance) ON (n.inst_uuid)"
+    assert c._graph.last_params is None
+
+
+def test_ensure_node_property_index_rejects_invalid_field():
+    c = _client()
+
+    with pytest.raises(BaseAppException):
+        c.ensure_node_property_index("instance", "inst_uuid) DELETE n")
+
+    assert c._graph.calls == []
+
+
+def test_ensure_node_property_index_swallows_already_indexed():
+    class AlreadyIndexedGraph(FakeGraph):
+        def query(self, cql, params=None):
+            raise Exception("Attribute 'inst_uuid' is already indexed")
+
+    c = FalkorDBClient()
+    c._client = object()
+    c._graph = AlreadyIndexedGraph()
+
+    assert c.ensure_node_property_index("instance", "inst_uuid") is None
+    assert c._graph is not None
+
+
+def test_create_edge_persists_uuid_endpoints_and_strips_numeric_ids():
+    src_uuid = "123e4567-e89b-42d3-a456-426614174001"
+    dst_uuid = "123e4567-e89b-42d3-a456-426614174002"
+    edge = FakeRelEdge(
+        9,
+        "instance_association",
+        {
+            "model_asst_id": "conn",
+            "src_inst_uuid": src_uuid,
+            "dst_inst_uuid": dst_uuid,
+        },
+    )
+
+    def result(cql, params):
+        if "COUNT(e)" in cql:
+            return FakeResultSet([("count", "count")], [[0]])
+        return FakeResultSet([("edge", "e")], [[edge]])
+
+    c = _client(result)
+    c.create_edge(
+        label="instance_association",
+        a_id=1,
+        a_label="instance",
+        b_id=2,
+        b_label="instance",
+        properties={
+            "model_asst_id": "conn",
+            "src_inst_id": 1,
+            "dst_inst_id": 2,
+            "src_inst_uuid": src_uuid.upper(),
+            "dst_inst_uuid": dst_uuid,
+        },
+        check_asst_key="model_asst_id",
+    )
+
+    props = c._graph.last_params["props"]
+    assert props["src_inst_uuid"] == src_uuid
+    assert props["dst_inst_uuid"] == dst_uuid
+    assert "src_inst_id" not in props
+    assert "dst_inst_id" not in props
 
 
 def test_set_entity_properties_instance():
@@ -345,6 +512,71 @@ def test_batch_update_node_properties_empty_props_raises():
     c = _client()
     with pytest.raises(BaseAppException):
         c.batch_update_node_properties("instance", [1], {})
+
+
+def test_batch_update_node_property_values_uses_one_parameterized_query():
+    c = _client(_entity_result([]))
+    property_values = [
+        {"id": 1, "value": "report"},
+        {"id": 2, "value": "photo"},
+    ]
+
+    updated = c.batch_update_node_property_values(
+        "instance",
+        "doc_display",
+        property_values,
+    )
+
+    assert len(c._graph.calls) == 1
+    assert "UNWIND $property_values AS row" in c._graph.last_query
+    assert "ID(n) = row.id" in c._graph.last_query
+    assert "SET n.doc_display = row.value" in c._graph.last_query
+    assert c._graph.last_params == {"property_values": property_values}
+    assert updated == []
+
+
+def test_batch_update_node_property_values_empty_list_skips_query():
+    c = _client(_entity_result([]))
+
+    assert c.batch_update_node_property_values("instance", "doc_display", []) == []
+    assert c._graph.calls == []
+
+
+def test_batch_set_node_properties_writes_different_values_in_one_query():
+    c = _client(_entity_result([]))
+    rows = [
+        {"id": 11, "properties": {"operator": [4], "operator_display": "李四(lisi)"}},
+        {"id": 12, "properties": {"operator": [4, 5], "operator_display": "李四(lisi), 王五(wangwu)"}},
+    ]
+
+    updated = c.batch_set_node_properties("instance", rows)
+
+    assert len(c._graph.calls) == 1
+    assert "UNWIND $rows AS row" in c._graph.last_query
+    assert "ID(n) = row.id" in c._graph.last_query
+    assert "SET n.operator = row.operator, n.operator_display = row.operator_display" in c._graph.last_query
+    assert c._graph.last_params["rows"][1]["operator"] == [4, 5]
+    assert updated == []
+
+
+def test_batch_set_node_properties_rejects_invalid_field():
+    c = _client(_entity_result([]))
+
+    with pytest.raises(BaseAppException):
+        c.batch_set_node_properties("instance", [{"id": 1, "properties": {"bad-field": [1]}}])
+    assert c._graph.calls == []
+
+
+def test_batch_update_node_property_values_rejects_invalid_field():
+    c = _client(_entity_result([]))
+
+    with pytest.raises(BaseAppException):
+        c.batch_update_node_property_values(
+            "instance",
+            "doc_display) DELETE n",
+            [{"id": 1, "value": "report"}],
+        )
+    assert c._graph.calls == []
 
 
 def test_batch_create_entity_mixed_results():
@@ -410,6 +642,21 @@ def test_query_edge_returns_edges():
     edges = c.query_edge(label="", params=[], return_entity=True)
     assert edges[0]["edge"]["model_asst_id"] == "conn"
     assert edges[0]["src"]["inst_name"] == "h1"
+    assert edges[0]["dst"]["inst_name"] == "s1"
+
+
+def test_query_edge_keeps_src_dst_when_models_are_the_same():
+    edge = FakeEdge(8, {"src_model_id": "host", "dst_model_id": "host", "model_asst_id": "host_run_host"})
+    src = FakeNode(11, ["instance"], {"model_id": "host", "inst_name": "src-host", "inst_uuid": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"})
+    dst = FakeNode(22, ["instance"], {"model_id": "host", "inst_name": "dst-host", "inst_uuid": "ffffffff-bbbb-4ccc-8ddd-eeeeeeeeeeee"})
+    path = FakePath([edge], [src, dst])
+    result = FakeResultSet([("path", "p")], [[path]])
+    c = _client(result)
+    edges = c.query_edge(label="instance_association", params=[], return_entity=True)
+    assert edges[0]["src"]["inst_name"] == "src-host"
+    assert edges[0]["dst"]["inst_name"] == "dst-host"
+    assert edges[0]["src"]["_id"] == 11
+    assert edges[0]["dst"]["_id"] == 22
 
 
 # --------------------------------------------------------------------------
@@ -432,12 +679,13 @@ def test_find_entity_by_id():
 
 def test_create_node_builds_tree():
     c = _client()
-    entity = {"_id": 1, "model_id": "host", "inst_name": "h1"}
-    entities = [entity, {"_id": 2, "model_id": "sw", "inst_name": "s1"}]
+    entity = {"_id": 1, "inst_uuid": "123e4567-e89b-42d3-a456-426614174001", "model_id": "host", "inst_name": "h1"}
+    entities = [entity, {"_id": 2, "inst_uuid": "123e4567-e89b-42d3-a456-426614174002", "model_id": "sw", "inst_name": "s1"}]
     edges = [{"src_inst_id": 1, "dst_inst_id": 2, "model_asst_id": "conn", "asst_id": "a1"}]
     node = c.create_node(entity, edges, entities, entity_is_src=True)
     assert node["_id"] == 1
-    assert node["children"][0]["_id"] == 2
+    assert node["inst_uuid"] == "123e4567-e89b-42d3-a456-426614174001"
+    assert node["children"][0]["inst_uuid"] == "123e4567-e89b-42d3-a456-426614174002"
 
 
 def test_create_node_lite_depth_limit():
@@ -456,10 +704,12 @@ def test_create_node_lite_depth_limit():
 
 
 class FakeRelEdge:
-    def __init__(self, edge_id, relation, properties):
+    def __init__(self, edge_id, relation, properties, src_node=None, dest_node=None):
         self.id = edge_id
         self.relation = relation
         self.properties = properties
+        self.src_node = src_node if src_node is not None else properties.get("src_inst_id", 1)
+        self.dest_node = dest_node if dest_node is not None else properties.get("dst_inst_id", 2)
 
 
 class FakeTopoElement:
@@ -470,14 +720,33 @@ class FakeTopoElement:
 
 def test_format_topo():
     c = _client()
-    n1 = FakeNode(1, ["instance"], {"model_id": "host", "inst_name": "h1"})
-    n2 = FakeNode(2, ["instance"], {"model_id": "sw", "inst_name": "s1"})
-    e = FakeRelEdge(100, "connects", {"src_inst_id": 1, "dst_inst_id": 2, "model_asst_id": "conn", "asst_id": "a1"})
+    n1 = FakeNode(1, ["instance"], {"inst_uuid": "123e4567-e89b-42d3-a456-426614174001", "model_id": "host", "inst_name": "h1"})
+    n2 = FakeNode(2, ["instance"], {"inst_uuid": "123e4567-e89b-42d3-a456-426614174002", "model_id": "sw", "inst_name": "s1"})
+    e = FakeRelEdge(
+        100,
+        "connects",
+        {"src_inst_uuid": n1.properties["inst_uuid"], "dst_inst_uuid": n2.properties["inst_uuid"], "model_asst_id": "conn", "asst_id": "a1"},
+        src_node=1,
+        dest_node=2,
+    )
     element = FakeTopoElement([n1, n2], [e])
     objs = FakeResultSet([("path", "p")], [[element]])
     result = c.format_topo(1, objs, entity_is_src=True)
-    assert result["_id"] == 1
-    assert result["children"][0]["_id"] == 2
+    assert result["inst_uuid"] == "123e4567-e89b-42d3-a456-426614174001"
+    assert result["children"][0]["inst_uuid"] == "123e4567-e89b-42d3-a456-426614174002"
+
+
+@pytest.mark.parametrize("formatter", ["format_topo", "format_topo_lite"])
+def test_format_topo_prefers_graph_connection_endpoints(formatter):
+    c = _client()
+    n1 = FakeNode(1, ["instance"], {"inst_uuid": "123e4567-e89b-42d3-a456-426614174001", "model_id": "host", "inst_name": "h1"})
+    n2 = FakeNode(2, ["instance"], {"inst_uuid": "123e4567-e89b-42d3-a456-426614174002", "model_id": "sw", "inst_name": "s1"})
+    edge = FakeRelEdge(100, "connects", {"model_asst_id": "conn", "asst_id": "a1"}, src_node=1, dest_node=2)
+    objs = FakeResultSet([("path", "p")], [[FakeTopoElement([n1, n2], [edge])]])
+
+    result = getattr(c, formatter)(1, objs, entity_is_src=True)
+
+    assert result["children"][0]["inst_uuid"] == "123e4567-e89b-42d3-a456-426614174002"
 
 
 def test_format_topo_start_not_found():
@@ -488,9 +757,9 @@ def test_format_topo_start_not_found():
 
 def test_query_topo():
     c = _client()
-    n1 = FakeNode(1, ["instance"], {"model_id": "host", "inst_name": "h1"})
-    n2 = FakeNode(2, ["instance"], {"model_id": "sw", "inst_name": "s1"})
-    e = FakeRelEdge(100, "connects", {"src_inst_id": 1, "dst_inst_id": 2, "model_asst_id": "conn", "asst_id": "a1"})
+    n1 = FakeNode(1, ["instance"], {"inst_uuid": "123e4567-e89b-42d3-a456-426614174001", "model_id": "host", "inst_name": "h1"})
+    n2 = FakeNode(2, ["instance"], {"inst_uuid": "123e4567-e89b-42d3-a456-426614174002", "model_id": "sw", "inst_name": "s1"})
+    e = FakeRelEdge(100, "connects", {"model_asst_id": "conn", "asst_id": "a1"}, src_node=1, dest_node=2)
     element = FakeTopoElement([n1, n2], [e])
     c._graph = FakeGraph(FakeResultSet([("path", "p")], [[element]]))
     out = c.query_topo("instance", 1)
@@ -536,32 +805,77 @@ def test_query_entity_by_inst_names_empty():
     assert c.query_entity_by_inst_names(["x"]) == []
 
 
+def test_query_entity_by_inst_uuid():
+    uid = "123e4567-e89b-42d3-a456-426614174001"
+    nodes = [FakeNode(1, ["instance"], {"inst_uuid": uid, "inst_name": "h1"})]
+    c = _client(_entity_result(nodes))
+    out = c.query_entity_by_inst_uuid(uid.upper())
+    assert out["inst_uuid"] == uid
+    assert c._graph.last_params == {"inst_uuid": uid}
+
+
+def test_query_entity_by_inst_uuids_keeps_order():
+    u1 = "123e4567-e89b-42d3-a456-426614174001"
+    u2 = "123e4567-e89b-42d3-a456-426614174002"
+    nodes = [
+        FakeNode(2, ["instance"], {"inst_uuid": u2}),
+        FakeNode(1, ["instance"], {"inst_uuid": u1}),
+    ]
+    c = _client(_entity_result(nodes))
+    out = c.query_entity_by_inst_uuids([u1, u2])
+    assert [item["inst_uuid"] for item in out] == [u1, u2]
+
+
+def test_query_entity_by_inst_uuids_rejects_duplicates():
+    uid = "123e4567-e89b-42d3-a456-426614174001"
+    c = _client()
+    with pytest.raises(BaseAppException, match="不允许重复"):
+        c.query_entity_by_inst_uuids([uid, uid])
+
+
 # --------------------------------------------------------------------------
 # batch_create_entity / batch_create_edge / batch_update_entity_properties
 # --------------------------------------------------------------------------
 
 
 def test_batch_create_edge_mixed():
-    created_edge = FakeNode(1, ["connects"], {})  # edge_to_dict reads .properties via FormatDBResult
+    src_uuid = "123e4567-e89b-42d3-a456-426614174001"
+    dst_uuid = "123e4567-e89b-42d3-a456-426614174002"
 
     def result(cql, params):
         if "COUNT(e)" in cql:
             return FakeResultSet([("count", "count")], [[0]])
-        # create edge returns edge node
-        return FakeResultSet([("edge", "e")], [[FakeRelEdge(1, "connects", {"model_asst_id": "c"})]])
+        return FakeResultSet(
+            [("edge", "e")],
+            [[FakeRelEdge(1, "connects", {"model_asst_id": "c", "src_inst_uuid": src_uuid, "dst_inst_uuid": dst_uuid})]],
+        )
 
-    # edge_to_dict uses entity_to_dict which reads .properties; FakeRelEdge has .properties
     c = _client(result)
-    edges = [{"src_id": 1, "dst_id": 2, "model_asst_id": "c"}]
+    edges = [
+        {
+            "src_id": 1,
+            "dst_id": 2,
+            "model_asst_id": "c",
+            "src_inst_uuid": src_uuid,
+            "dst_inst_uuid": dst_uuid,
+        }
+    ]
     results = c.batch_create_edge("connects", "host", "switch", edges, "model_asst_id")
     assert results[0]["success"] is True
+    props = c._graph.last_params["props"]
+    assert props["src_inst_uuid"] == src_uuid
+    assert "src_inst_id" not in props
 
 
 def test_batch_update_entity_properties():
     updated = FakeNode(1, ["instance"], {"inst_name": "h", "desc": "x"})
     c = _client(_entity_result([updated]))
     out = c.batch_update_entity_properties(
-        label="instance", entity_ids=[1], properties={"desc": "x"}, check_attr_map={}, check=False,
+        label="instance",
+        entity_ids=[1],
+        properties={"desc": "x"},
+        check_attr_map={},
+        check=False,
     )
     assert out["success"] is True
     assert out["data"][0]["_id"] == 1
@@ -602,7 +916,8 @@ def test_entity_count_with_permission_dict():
     result = FakeResultSet([("model_id", "model_id"), ("count", "count")], [["host", 1]])
     c = _client(result)
     out = c.entity_count(
-        "instance", group_by_attr="model_id",
+        "instance",
+        group_by_attr="model_id",
         format_permission_dict={4: [{"field": "inst_name", "type": "str[]", "value": ["h"]}]},
     )
     assert out == {"host": 1}
@@ -617,7 +932,7 @@ def test_entity_count_with_permission_dict():
 def patch_exclude(monkeypatch):
     monkeypatch.setattr(
         "apps.cmdb.graph.falkordb.ExcludeFieldsCache.get_exclude_fields",
-        lambda: ["organization", "_creator"],
+        lambda: ["host|organization", "switch|sn"],
     )
 
 
@@ -628,11 +943,31 @@ def test_full_text(patch_exclude):
     assert out[0]["inst_name"] == "h1"
 
 
-def test_full_text_no_exclude_cache(monkeypatch):
+def test_full_text_merges_permission_params_dict(patch_exclude):
+    c = _client(_entity_result([]))
+    assert (
+        c.full_text(
+            "nginx",
+            permission_params="n.organization IN $list1",
+            inst_name_params="",
+            permission_params_dict={"list1": [1]},
+        )
+        == []
+    )
+    assert "n.organization IN $list1" in c._graph.last_query
+    assert c._graph.last_params["list1"] == [1]
+    assert c._graph.last_params["search_term"] == "nginx"
+    assert "n.model_id + '|' + key" in c._graph.last_query
+    assert "NOT (" in c._graph.last_query
+    assert "IN $fulltext_exclude_tokens" in c._graph.last_query
+    assert "none(" not in c._graph.last_query
+    assert c._graph.last_params["fulltext_exclude_tokens"] == ["host|organization", "switch|sn"]
+
+
+def test_full_text_allows_legitimate_empty_exclude_fields(monkeypatch):
     monkeypatch.setattr("apps.cmdb.graph.falkordb.ExcludeFieldsCache.get_exclude_fields", lambda: [])
-    c = _client()
-    with pytest.raises(BaseAppException):
-        c.full_text("h1")
+    c = _client(_entity_result([]))
+    assert c.full_text("h1") == []
 
 
 def test_full_text_stats(patch_exclude):
@@ -657,6 +992,20 @@ def test_full_text_by_model(patch_exclude):
     assert out["data"][0]["inst_name"] == "h1"
 
 
+def test_full_text_by_model_skips_count_when_disabled(patch_exclude):
+    nodes = [FakeNode(1, ["instance"], {"inst_name": "h1", "model_id": "host"})]
+
+    def result(cql, params):
+        assert "COUNT(n)" not in cql
+        return _entity_result(nodes)
+
+    c = _client(result)
+    out = c.full_text_by_model("h1", "host", page=1, page_size=10, include_count=False)
+    assert "total" not in out
+    assert out["data"][0]["inst_name"] == "h1"
+    assert len(c._graph.calls) == 1
+
+
 def test_full_text_by_model_requires_model_id(patch_exclude):
     c = _client()
     with pytest.raises(BaseAppException):
@@ -667,6 +1016,44 @@ def test_full_text_by_model_bad_page(patch_exclude):
     c = _client()
     with pytest.raises(BaseAppException):
         c.full_text_by_model("h", "host", page=0)
+
+
+def _assert_fulltext_skips_non_scalars(query: str):
+    assert "toString(CASE WHEN typeof(n[key]) IN" in query
+    assert "'String'" in query
+    assert "THEN n[key] ELSE NULL END" in query
+    assert "toString(n[key])" not in query
+
+
+def test_full_text_skips_list_and_map_before_tostring(patch_exclude):
+    c = _client(_entity_result([]))
+    c.full_text("h1")
+    _assert_fulltext_skips_non_scalars(c._graph.last_query)
+
+    c.full_text_stats("h")
+    _assert_fulltext_skips_non_scalars(c._graph.last_query)
+
+    def result(cql, params):
+        if "COUNT(n)" in cql:
+            return FakeResultSet([("total", "total")], [[0]])
+        return _entity_result([])
+
+    paged = _client(result)
+    paged.full_text_by_model("h1", "host")
+    _assert_fulltext_skips_non_scalars(paged._graph.calls[0][0])
+    _assert_fulltext_skips_non_scalars(paged._graph.calls[1][0])
+
+
+def test_full_text_skips_non_scalars_when_not_parameterized(patch_exclude):
+    c = _client(_entity_result([]))
+    c.ENABLE_PARAMETERIZATION = False
+    c.full_text("h1", case_sensitive=True)
+    _assert_fulltext_skips_non_scalars(c._graph.last_query)
+    assert "CONTAINS 'h1'" in c._graph.last_query
+
+    c.full_text_stats("h", case_sensitive=True)
+    _assert_fulltext_skips_non_scalars(c._graph.last_query)
+    assert "= 'h'" in c._graph.last_query
 
 
 # --------------------------------------------------------------------------
@@ -718,10 +1105,8 @@ def test_connection_pool_singleton_under_concurrency(monkeypatch):
     # 恢复原始状态
     FalkorDBConnectionPool._instance = original_instance
 
-    unique_instances = set(id(i) for i in instances)
-    assert len(unique_instances) == 1, (
-        f"预期单例，但并发创建出 {len(unique_instances)} 个不同实例（连接泄漏）"
-    )
+    unique_instances = {id(i) for i in instances}
+    assert len(unique_instances) == 1, f"预期单例，但并发创建出 {len(unique_instances)} 个不同实例（连接泄漏）"
 
 
 def test_connection_pool_initialize_called_once_under_concurrency(monkeypatch):
@@ -731,6 +1116,7 @@ def test_connection_pool_initialize_called_once_under_concurrency(monkeypatch):
     revert _initialize 双检锁后此测试将断言 connection_count > 1，即验证了修复点。
     """
     import time
+
     from apps.cmdb.graph import falkordb as falkordb_module
 
     pool = FalkorDBConnectionPool()
@@ -774,9 +1160,7 @@ def test_connection_pool_initialize_called_once_under_concurrency(monkeypatch):
     pool._client = original_client
     pool._graph = original_graph
 
-    assert connection_count[0] == 1, (
-        f"FalkorDB 连接应只被创建 1 次，实际创建了 {connection_count[0]} 次（出现连接泄漏）"
-    )
+    assert connection_count[0] == 1, f"FalkorDB 连接应只被创建 1 次，实际创建了 {connection_count[0]} 次（出现连接泄漏）"
 
 
 def test_connection_pool_reinitializes_when_handles_missing(monkeypatch):
@@ -834,6 +1218,9 @@ def test_execute_query_invalidates_pool_after_graph_error(monkeypatch):
             raise ConnectionError("connection closed")
 
     class FakeFalkorDB:
+        def __init__(self, *args, **kwargs):
+            pass
+
         def select_graph(self, name):
             return FakeGraph(FakeResultSet([], []))
 
@@ -902,3 +1289,29 @@ def test_format_properties_set_valid_key_passes():
     out = c.format_properties_set({"inst_name": "host2", "count": 3})
     assert "n.inst_name='host2'" in out
     assert "n.count=3" in out
+
+
+@pytest.mark.parametrize("rows,deleted", [([[7]], True), ([], False)])
+def test_conditional_delete_guards_identity_owner_and_heartbeat(rows, deleted):
+    c = _client(FakeResultSet([("scalar", "deleted_id")], rows))
+    instance = {"_id": 7, "model_id": "vmware_vm", "inst_uuid": "stable-id", "collect_task": "42", "collect_time": "2026-08-24T04:00:00+00:00"}
+    assert c.delete_entity_if_unchanged("instance", instance) is deleted
+    assert c._graph.last_params == {"id": 7, **{key: value for key, value in instance.items() if key != "_id"}}
+    for field in ("model_id", "inst_uuid", "collect_task", "collect_time"):
+        assert f"n.{field} = ${field}" in c._graph.last_query
+    assert "DETACH DELETE n RETURN deleted_id" in c._graph.last_query
+    assert "n._collect_sources IS NULL" in c._graph.last_query
+
+
+def test_conditional_set_matches_collect_sources():
+    c = _client(FakeResultSet([("node", "n")], []))
+    c.set_entity_properties_if_sources(
+        "instance",
+        [7],
+        {"port": "3306", "_collect_sources": "{}"},
+        {"editable": {"port": "端口", "_collect_sources": "来源"}, "is_only": {}, "is_required": {}},
+        [],
+        expected_sources='{"fields":{}}',
+    )
+    assert "n._collect_sources = $expected_collect_sources" in c._graph.last_query
+    assert c._graph.last_params["expected_collect_sources"] == '{"fields":{}}'

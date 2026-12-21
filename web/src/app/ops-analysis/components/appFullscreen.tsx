@@ -1,8 +1,9 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { FullscreenExitOutlined } from '@ant-design/icons';
-import { Button, Tooltip } from 'antd';
+import { useCallback, useEffect, useState } from 'react';
 
-import { useTranslation } from '@/utils/i18n';
+import { setAppViewFullscreenActive } from '@/components/app-view-fullscreen';
+
+export { AppViewFullscreenExit } from '@/components/app-view-fullscreen';
+export type { AppViewFullscreenExitProps } from '@/components/app-view-fullscreen';
 
 export const useAppViewFullscreen = () => {
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -16,7 +17,12 @@ export const useAppViewFullscreen = () => {
   }, []);
 
   useEffect(() => {
+    if (typeof document === 'undefined') {
+      return;
+    }
+
     if (!isFullscreen) {
+      setAppViewFullscreenActive(false);
       return;
     }
 
@@ -25,6 +31,7 @@ export const useAppViewFullscreen = () => {
 
     document.body.style.overflow = 'hidden';
     document.documentElement.style.overflow = 'hidden';
+    setAppViewFullscreenActive(true);
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
@@ -39,6 +46,7 @@ export const useAppViewFullscreen = () => {
       document.body.style.overflow = previousBodyOverflow;
       document.documentElement.style.overflow = previousHtmlOverflow;
       document.removeEventListener('keydown', handleKeyDown);
+      setAppViewFullscreenActive(false);
     };
   }, [isFullscreen]);
 
@@ -49,34 +57,3 @@ export const useAppViewFullscreen = () => {
   };
 };
 
-interface AppViewFullscreenExitProps {
-  visible: boolean;
-  onExit: () => void;
-  className?: string;
-}
-
-export const AppViewFullscreenExit: React.FC<AppViewFullscreenExitProps> = ({
-  visible,
-  onExit,
-  className,
-}) => {
-  const { t } = useTranslation();
-
-  if (!visible) {
-    return null;
-  }
-
-  return (
-    <div className={className || 'absolute right-4 top-3 z-30'}>
-      <Tooltip title={t('common.exitFullscreen')}>
-        <Button
-          type="default"
-          shape="circle"
-          aria-label={t('common.exitFullscreen')}
-          icon={<FullscreenExitOutlined style={{ fontSize: 16 }} />}
-          onClick={onExit}
-        />
-      </Tooltip>
-    </div>
-  );
-};

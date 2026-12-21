@@ -62,6 +62,27 @@ class TestPolicySourceCleanup:
         assert result["disabled_count"] == 1
         assert policy.id in result["disabled_policy_ids"]
 
+    def test_auto_disabled_policy_stops_beat_dispatch(self):
+        from django_celery_beat.models import CrontabSchedule, PeriodicTask
+
+        obj = _make_obj()
+        gone = _make_policy(obj, {"type": "instance", "values": ["('h1',)"]})
+        kept = _make_policy(obj, {"type": "instance", "values": ["('h1',)", "('h2',)"]})
+        crontab = CrontabSchedule.objects.create(minute="*/5")
+        for policy in (gone, kept):
+            PeriodicTask.objects.create(
+                name=f"scan_policy_task_{policy.id}",
+                task="apps.monitor.tasks.monitor_policy.scan_policy_task",
+                args=f"[{policy.id}]",
+                crontab=crontab,
+                enabled=True,
+            )
+
+        PolicySourceCleanupService.cleanup_by_instance_ids(["('h1',)"])
+
+        assert PeriodicTask.objects.get(name=f"scan_policy_task_{gone.id}").enabled is False
+        assert PeriodicTask.objects.get(name=f"scan_policy_task_{kept.id}").enabled is True
+
     def test_untouched_policy_not_updated(self):
         obj = _make_obj()
         policy = _make_policy(obj, {"type": "instance", "values": ["('keep',)"]})
@@ -93,14 +114,22 @@ class TestPolicyService:
         PolicyService.import_monitor_policy(data)
         data["templates"] = [{"name": "b"}, {"name": "c"}]
         PolicyService.import_monitor_policy(data)
-        assert PolicyTemplate.objects.filter(monitor_object__name="ImpObj2").count() == 1
+        assert PolicyTemplate.objects.filter(monitor_object__name="ImpObj2").count() == 2
         templates = PolicyService.get_policy_templates("ImpObj2")
         assert {t["name"] for t in templates} == {"b", "c"}
 
     def test_get_template_monitor_objects(self):
         obj = MonitorObject.objects.create(name="ImpObj3", level="base")
         plugin = MonitorPlugin.objects.create(name="ImpPlugin3", collector="Telegraf")
-        PolicyTemplate.objects.create(monitor_object=obj, plugin=plugin, templates=[])
+        PolicyTemplate.objects.create(
+            key="builtin:test",
+            scope_key="builtin",
+            template_type="builtin",
+            monitor_object=obj,
+            plugin=plugin,
+            name="test",
+            config={},
+        )
         assert obj.id in PolicyService.get_policy_templates_monitor_object()
 
 

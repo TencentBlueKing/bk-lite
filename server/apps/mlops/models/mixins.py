@@ -28,6 +28,16 @@ class TrainDataFileCleanupMixin:
 
     # Subclasses can override this to use a different file field name
     _file_field_name = "train_data"
+    _loaded_file_path_missing = object()
+
+    @classmethod
+    def from_db(cls, db, field_names, values):
+        instance = super().from_db(db, field_names, values)
+        file_field_name = cls._file_field_name
+        if file_field_name in field_names:
+            file_value = getattr(instance, file_field_name)
+            instance._loaded_file_path = file_value.name if file_value else None
+        return instance
 
     def save(self, *args, **kwargs):
         """
@@ -36,48 +46,131 @@ class TrainDataFileCleanupMixin:
         This method:
         1. Detects if we're updating an existing record (pk exists)
         2. Compares old and new file paths
-        3. Deletes the old file from storage if path changed
-        4. Calls the parent save() method
+        3. Saves the database record while holding a row lock
+        4. Deletes the old file after the surrounding transaction commits
         """
-        from django.db import transaction
-        from apps.core.logger import mlops_logger as logger
+        from django.db import router, transaction
+        from apps.mlops.services.train_data_file_cleanup import (
+            _assert_file_reference_available,
+            _lock_file_reference_guards,
+            _mark_file_reference_active,
+        )
 
         file_field_name = self._file_field_name
+        file_field = self._meta.get_field(file_field_name)
+        update_fields = kwargs.get("update_fields")
+        using = kwargs.get("using") or router.db_for_write(
+            self.__class__, instance=self
+        )
 
-        # Only perform cleanup on updates (not on new records)
-        if self.pk:
-            with transaction.atomic():
-                try:
-                    # Use select_for_update to prevent race conditions
-                    old_instance = self.__class__.objects.select_for_update().get(
-                        pk=self.pk
+        # New records and partial saves that exclude the file keep normal Model.save semantics.
+        if not self.pk:
+            with transaction.atomic(using=using):
+                file_value = getattr(self, file_field_name)
+                candidate_path = self._file_reference_lock_path(
+                    file_field,
+                    file_value,
+                )
+                guards = _lock_file_reference_guards(
+                    paths=[candidate_path],
+                    using=using,
+                )
+                _assert_file_reference_available(
+                    field_file=file_value,
+                    guard=guards.get(candidate_path),
+                    using=using,
+                )
+                super().save(*args, **kwargs)
+                file_value = getattr(self, file_field_name)
+                actual_path = file_value.name if file_value else None
+                _mark_file_reference_active(
+                    path=actual_path,
+                    using=using,
+                    guards=guards,
+                )
+                self._loaded_file_path = actual_path
+            return
+        if update_fields is not None and file_field_name not in update_fields:
+            super().save(*args, **kwargs)
+            return
+
+        with transaction.atomic(using=using):
+            try:
+                old_instance = (
+                    self.__class__.objects.using(using)
+                    .select_for_update()
+                    .get(pk=self.pk)
+                )
+                old_file = getattr(old_instance, file_field_name)
+                old_path = old_file.name if old_file else None
+            except self.__class__.DoesNotExist:
+                old_file = None
+                old_path = None
+
+            new_file = getattr(self, file_field_name)
+            new_path = new_file.name if new_file else None
+            loaded_path = getattr(
+                self, "_loaded_file_path", self._loaded_file_path_missing
+            )
+
+            # A stale instance that did not change the file must not overwrite a
+            # replacement committed by another request.
+            if (
+                loaded_path is not self._loaded_file_path_missing
+                and new_path == loaded_path
+                and old_path != loaded_path
+            ):
+                setattr(self, file_field_name, old_file)
+                new_file = getattr(self, file_field_name)
+                new_path = old_path
+
+            candidate_path = self._file_reference_lock_path(
+                file_field,
+                new_file,
+            )
+            guards = _lock_file_reference_guards(
+                paths=[old_path, candidate_path],
+                using=using,
+            )
+            _assert_file_reference_available(
+                field_file=new_file,
+                guard=guards.get(candidate_path),
+                using=using,
+            )
+            super().save(*args, **kwargs)
+            new_file = getattr(self, file_field_name)
+            new_path = new_file.name if new_file else None
+            _mark_file_reference_active(
+                path=new_path,
+                using=using,
+                guards=guards,
+            )
+            self._loaded_file_path = new_path
+
+            if old_path and old_path != new_path:
+                cleanup_kwargs = {
+                    "model_label": self.__class__._meta.label,
+                    "instance_pk": self.pk,
+                    "file_field_name": file_field_name,
+                    "old_path": old_path,
+                    "using": using,
+                }
+
+                def delete_old_file():
+                    from apps.mlops.services.train_data_file_cleanup import (
+                        delete_train_data_file_with_retry,
                     )
-                    old_file = getattr(old_instance, file_field_name)
-                    new_file = getattr(self, file_field_name)
 
-                    # Extract file paths (handle FieldFile objects and None)
-                    old_path = old_file.name if old_file else None
-                    new_path = new_file.name if new_file else None
+                    delete_train_data_file_with_retry(**cleanup_kwargs)
 
-                    # Delete old file if it exists and path has changed (including when cleared)
-                    if old_path and old_path != new_path:
-                        try:
-                            old_file.delete(save=False)
-                            logger.info(
-                                f"Deleted old {file_field_name} file for {self.__class__.__name__} {self.pk}: "
-                                f"old={old_path}, new={new_path or 'None'}"
-                            )
-                        except Exception as delete_err:
-                            logger.warning(
-                                f"Failed to delete old file '{old_path}': {delete_err}"
-                            )
+                transaction.on_commit(delete_old_file, using=using)
 
-                except self.__class__.DoesNotExist:
-                    pass
-                except Exception as e:
-                    logger.warning(f"Failed to check old {file_field_name} file: {e}")
-
-        super().save(*args, **kwargs)
+    def _file_reference_lock_path(self, file_field, field_file):
+        if not field_file:
+            return None
+        if field_file._committed:
+            return field_file.name
+        return file_field.generate_filename(self, field_file.name)
 
 
 class TrainJobConfigSyncMixin:
@@ -128,64 +221,122 @@ class TrainJobConfigSyncMixin:
         Raises:
             ConfigSyncError: If MinIO sync fails, the entire save is rolled back.
         """
-        from django.db import transaction
+        from django.db import router, transaction
+
         from apps.core.logger import mlops_logger as logger
+        from apps.mlops.utils.i18n import mlops_message_for_active_language
 
         # If only updating non-config fields, skip file sync
         update_fields = kwargs.get("update_fields")
 
-        if update_fields and not any(
-            field in self._config_related_fields for field in update_fields
-        ):
+        if update_fields and not any(field in self._config_related_fields for field in update_fields):
             super().save(*args, **kwargs)
             return
 
+        using = kwargs.get("using") or router.db_for_write(self.__class__, instance=self)
+        old_file_name = None
+        uploaded_file_name = None
+
         # Wrap in transaction so DB changes roll back if MinIO sync fails
-        with transaction.atomic():
+        with transaction.atomic(using=using):
+            if self.pk:
+                try:
+                    persisted = (
+                        self.__class__.objects.select_for_update()
+                        .only("config_url")
+                        .using(using)
+                        .get(pk=self.pk)
+                    )
+                except self.__class__.DoesNotExist:
+                    pass
+                else:
+                    old_file_name = persisted.config_url.name if persisted.config_url else None
+
             # 1. Save to database first to get pk
             super().save(*args, **kwargs)
 
             # 2. Sync file to MinIO based on pk
             config_updated = False
 
-            if self.hyperopt_config:
-                # Has config → complete and upload to MinIO
-                # Raises ConfigSyncError on failure → transaction rolls back
-                self._sync_config_to_minio()
-                config_updated = True
-            elif self.config_url:
-                # Config is empty → delete MinIO file
-                # Failure propagates → transaction rolls back
-                self.config_url.delete(save=False)
-                logger.info(
-                    f"Deleted config file (empty config) for TrainJob {self.pk}"
-                )
-                self.config_url = None
-                config_updated = True
+            try:
+                if self.hyperopt_config:
+                    # Has config → complete and upload to MinIO
+                    # Raises ConfigSyncError on failure → transaction rolls back
+                    self._sync_config_to_minio()
+                    uploaded_file_name = self.config_url.name
+                    config_updated = True
+                elif self.config_url:
+                    # Config is empty → clear the database pointer first. The old
+                    # object is deleted only after the outermost transaction commits.
+                    self.config_url = None
+                    config_updated = True
 
-            # 3. If config_url changed, update database (use queryset.update to avoid recursive save)
-            if config_updated:
-                self.__class__.objects.filter(pk=self.pk).update(
-                    config_url=self.config_url
+                # 3. If config_url changed, update database (use queryset.update to avoid recursive save)
+                if config_updated:
+                    updated = (
+                        self.__class__.objects.filter(pk=self.pk)
+                        .using(using)
+                        .update(config_url=self.config_url)
+                    )
+                    if updated != 1:
+                        raise ConfigSyncError(
+                            mlops_message_for_active_language(
+                                "error.train_job_config_pointer_update_failed",
+                                pk=self.pk,
+                            )
+                        )
+            except Exception:
+                if uploaded_file_name and uploaded_file_name != old_file_name:
+                    try:
+                        self._meta.get_field("config_url").storage.delete(uploaded_file_name)
+                        logger.info(f"Deleted unreferenced config upload after database failure for TrainJob {self.pk}: {uploaded_file_name}")
+                    except Exception as cleanup_error:
+                        logger.warning(f"Failed to delete unreferenced config upload '{uploaded_file_name}': {cleanup_error}")
+                self.config_url = old_file_name
+                raise
+
+            new_file_name = self.config_url.name if self.config_url else None
+            if old_file_name and old_file_name != new_file_name:
+                self._delete_config_file_on_commit(
+                    file_name=old_file_name,
+                    using=using,
                 )
+
+    def _delete_config_file_on_commit(self, *, file_name, using):
+        """Delete an obsolete config only after the outer DB transaction commits."""
+        from django.db import transaction
+
+        from apps.core.logger import mlops_logger as logger
+
+        storage = self._meta.get_field("config_url").storage
+        train_job_pk = self.pk
+
+        def delete_old_file():
+            try:
+                storage.delete(file_name)
+                logger.info(f"Deleted old config file after commit for TrainJob {train_job_pk}: {file_name}")
+            except Exception as cleanup_error:
+                logger.warning(f"Failed to delete old config file '{file_name}': {cleanup_error}")
+
+        transaction.on_commit(delete_old_file, using=using)
 
     def _sync_config_to_minio(self):
         """Sync hyperopt_config to MinIO (auto-complete model and mlflow config).
 
-        Upload new config file first, then clean up old file. This ordering
-        ensures that if the upload fails, the old file is still intact and
-        the transaction rollback leaves everything consistent.
+        Upload a new config file without deleting the previous object. The
+        caller updates the database pointer and schedules old-object deletion
+        after the outermost database transaction commits.
 
         Raises:
             ConfigSyncError: If the new config file cannot be uploaded.
         """
-        from django.core.files.base import ContentFile
         import json
         import uuid
-        from apps.core.logger import mlops_logger as logger
 
-        # Capture old file path before overwriting
-        old_file_name = self.config_url.name if self.config_url else None
+        from django.core.files.base import ContentFile
+
+        from apps.core.logger import mlops_logger as logger
+        from apps.mlops.utils.i18n import mlops_message_for_active_language
 
         # Build and upload new config file — failure MUST propagate
         try:
@@ -203,25 +354,18 @@ class TrainJobConfigSyncMixin:
         except Exception as e:
             logger.error(f"Failed to sync config to MinIO: {e}", exc_info=True)
             raise ConfigSyncError(
-                f"训练配置同步到 MinIO 失败，数据库变更已回滚: {e}"
+                mlops_message_for_active_language(
+                    "error.train_job_config_minio_sync_failed",
+                    detail=e,
+                )
             ) from e
-
-        # Clean up old file after successful upload (best-effort)
-        if old_file_name and old_file_name != self.config_url.name:
-            try:
-                self.config_url.storage.delete(old_file_name)
-                logger.info(
-                    f"Deleted old config file for TrainJob {self.pk}: {old_file_name}"
-                )
-            except Exception as e:
-                logger.warning(
-                    f"Failed to delete old config file '{old_file_name}': {e}"
-                )
 
     def _build_complete_config(self):
         """Build complete config file (add model, mlflow, and max_evals sections)."""
+        import copy
+
         # Base config (from frontend)
-        config = dict(self.hyperopt_config) if self.hyperopt_config else {}
+        config = copy.deepcopy(self.hyperopt_config) if self.hyperopt_config else {}
 
         # Generate model identifier: {prefix}_{algorithm}_{id} (pk exists at this point)
         model_identifier = f"{self._model_prefix}_{self.algorithm}_{self.pk}"

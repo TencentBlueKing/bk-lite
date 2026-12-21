@@ -13,6 +13,7 @@ error:
   insufficient_permissions: 权限不足
   token_validation_failed: 令牌验证失败
   please_provide_token: 请提供令牌
+  password_changed_relogin: 密码已变更，请使用新密码重新登录。
   auth_failed: 认证失败
   user_does_not_exist: 用户不存在
   not_authorized: 未授权
@@ -22,6 +23,28 @@ error:
   user_id_empty: user_id 不能为空
   username_empty: 用户名不能为空
   otp_empty: 用户名或 OTP 验证码不能为空
+  api_token_update_not_supported: API 令牌不支持修改
+  invalid_current_team: current_team cookie 无效
+  no_permission_access_team: 无权访问该团队数据
+  code_empty: 验证码不能为空
+
+# 内置应用展示名（Console 卡片 / 左上角应用列表）
+app_name:
+  monitor: 监控中心
+  log: 日志中心
+  cmdb: CMDB
+  alarm: 告警中心
+  job: 作业管理
+  ops-analysis: 运营分析
+  ops-console: 控制台
+  system-manager: 系统管理
+  node: 节点管理
+  opspilot: OpsPilot
+  mlops: MLOps
+  patch: 补丁管理
+  apm: APM
+  playground: Playground
+  workflow: 编排中心
 
 # 应用描述 (内置应用)
 app:
@@ -37,6 +60,8 @@ app:
   node: 用于集中管理各个云区域下的节点，为各个节点安装各类探针，以便进行监控数据、配置信息、日志等信息的采集
   ops-console: 统一运维控制台，用于管理和监控所有运维活动
   job: 快速创建并执行作业，统一管理脚本执行、文件分发和定时任务
+  patch: 集中管理系统补丁，支持补丁扫描、安装与补丁库维护，帮助持续降低安全风险。
+  workflow: 通过可视化流程设计、自动化执行、人工审批与运行追踪，统一编排跨系统运维任务。
 
 # 标签翻译 (内置应用标签)
 tag:
@@ -88,3 +113,12 @@ tag:
   script_management: 脚本管理
   file_distribution: 文件分发
   scheduled_task: 定时任务
+  # patch
+  patch_scan: 补丁扫描
+  patch_install: 补丁安装
+  patch_library: 补丁库
+  # workflow
+  workflow_design: 流程设计
+  workflow_execution: 流程执行
+  automation: 自动化
+  approval: 人工审批

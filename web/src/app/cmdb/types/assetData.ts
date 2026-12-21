@@ -15,7 +15,7 @@ export interface TopoData {
 }
   
 export interface NodeData {
-  _id: number;
+  inst_uuid: string;
   model_id: string;
   inst_name: string;
   asst_id?: string;
@@ -60,6 +60,7 @@ export interface AssoListProps {
   userList: UserItem[];
   modelList: ModelItem[]; 
   assoTypeList: AssoTypeItem[];
+  onExpandStateChange?: (allExpanded: boolean) => void;
 }
 
 export interface SelectInstanceProps {
@@ -74,12 +75,12 @@ export interface AssoTopoProps {
   modelList: ModelItem[];
   assoTypeList: AssoTypeItem[];
   modelId: string;
-  instId: string;
+  instUuid: string;
 }
 
 export interface TopoDataProps {
   modelId: string;
-  instId: string;
+  instUuid: string;
   topoData: TopoData;
   modelList: ModelItem[];
   assoTypeList: AssoTypeItem[];
@@ -95,6 +96,14 @@ export interface SearchFilterProps {
   userList: UserItem[];
   showExactSearch?: boolean;
   modelId?: string;
+  displayFieldKeys?: string[];
+  /** 列表工具条空间不够时，搜索和筛选控件在最小/最大宽度之间伸缩。 */
+  allowShrink?: boolean;
+  /**
+   * 为 false 时，字段选择和精确匹配只留在本组件，不读写列表 store。
+   * 关联弹窗使用，避免和列表头对写 searchAttr。
+   */
+  syncSearchAttr?: boolean;
   onSearch: (condition: FilterItem | null, value: any) => void;
   onChange?: (filters: FilterItem[]) => void;
   onFilterChange?: (filters: FilterItem[]) => void;
@@ -106,6 +115,9 @@ export interface RelationItem extends AssoFieldType {
 }
 
 export interface ExportModalProps {
+  canSubmit: boolean;
+  onSubmitStart?: () => void;
+  onSubmitted: (task: import('./transfer').TransferTask) => void;
   userList: any[];
   models: ModelItem[];
   assoTypes: AssoTypeItem[];
@@ -117,7 +129,12 @@ export interface ExportModalConfig {
   columns: ColumnItem[];
   selectedKeys: string[];
   exportType: 'selected' | 'currentPage' | 'all';
+  /** 导出全部时的列表总数；已选择和当前页用 selectedKeys / tableData 计数。 */
+  total?: number;
   tableData?: any[];
+  queryList?: any[];
+  advancedFilter?: { logic: 'AND' | 'OR'; conditions: any[] } | null;
+  relationFilters?: { model_asst_id: string; inst_uuids: string[] }[];
 }
 
 export interface ExportModalRef {
@@ -134,6 +151,10 @@ export interface NetworkTopoNode {
 
 export interface NetworkTopoLink {
   relationship_id: string;
+  /** 端口 connect 边端点 UUID；删除关联时必需 */
+  src_inst_uuid?: string;
+  dst_inst_uuid?: string;
+  model_asst_id?: string;
   source_device: string;
   source_inst_name: string;
   target_device: string;
@@ -142,7 +163,7 @@ export interface NetworkTopoLink {
 }
 
 export interface NetworkTopoData {
-  center: NetworkTopoNode;
+  center?: NetworkTopoNode;
   nodes: NetworkTopoNode[];
   links: NetworkTopoLink[];
   truncated?: boolean;

@@ -3,7 +3,7 @@
     {
       "title": "用户管理",
       "icon": "yonghu1",
-      "name": "structure",
+      "name": "Organization",
       "url": "/system-manager/user",
       "children": [
         {
@@ -13,18 +13,6 @@
           "url": "/system-manager/user/structure"
         },
         {
-          "title": "超级管理员",
-          "icon": "chaojiguanliyuan",
-          "name": "super_admin",
-          "url": "/system-manager/user/adminstrator"
-        },
-        {
-          "title": "安全策略",
-          "icon": "shezhi",
-          "name": "security_settings",
-          "url": "/system-manager/user/security-settings"
-        },
-        {
           "title": "登录认证",
           "icon": "renzhengyuanguanli",
           "name": "login_auth",
@@ -32,9 +20,15 @@
         },
         {
           "title": "用户同步",
-          "icon": "yonghu1",
+          "icon": "tongbuyonghu",
           "name": "user_sync",
           "url": "/system-manager/user/user-sync"
+        },
+        {
+          "title": "用户字段",
+          "icon": "shezhi",
+          "name": "user_fields",
+          "url": "/system-manager/user/fields"
         }
       ]
     },
@@ -96,7 +90,7 @@
     },
     {
       "title": "集成中心",
-      "icon": "guanli",
+      "icon": "waibuxitongguanli",
       "name": "integration_center",
       "url": "/system-manager/integration-center",
       "children": [
@@ -108,17 +102,43 @@
       ]
     },
     {
-      "title": "平台设置",
+      "title": "凭据管理",
+      "icon": "key",
+      "name": "credential",
+      "url": "/system-manager/credential"
+    },
+    {
+      "title": "安全管理",
+      "icon": "guanlipingju",
+      "name": "Security",
+      "url": "/system-manager/user/security-settings",
+      "children": [
+        {
+          "title": "安全策略",
+          "icon": "shezhi",
+          "name": "security_settings",
+          "url": "/system-manager/user/security-settings"
+        },
+        {
+          "title": "超级管理员",
+          "icon": "chaojiguanliyuan",
+          "name": "super_admin",
+          "url": "/system-manager/user/adminstrator"
+        },
+        {
+          "title": "网络白名单",
+          "url": "/system-manager/settings/network-whitelist",
+          "icon": "whitelist",
+          "name": "network_white_list"
+        }
+      ]
+    },
+    {
+      "title": "平台管理",
       "icon": "settings-fill",
       "url": "/system-manager/settings",
       "name": "Setting",
       "children": [
-        {
-          "title": "密钥",
-          "url": "/system-manager/settings/key",
-          "icon": "key",
-          "name": "api_secret_key"
-        },
         {
           "title": "审计日志",
           "url": "/system-manager/settings/audit-log",
@@ -132,10 +152,16 @@
           "name": "error_logs"
         },
         {
-          "title": "白名单",
-          "url": "/system-manager/settings/network-whitelist",
-          "icon": "Firewall",
-          "name": "network_white_list"
+          "title": "API 文档",
+          "url": "/system-manager/settings/openapi-docs",
+          "icon": "wendang1",
+          "name": "openapi_docs"
+        },
+        {
+          "title": "API 令牌",
+          "url": "/system-manager/settings/key",
+          "icon": "key",
+          "name": "api_secret_key"
         }
       ]
     }
@@ -144,7 +170,7 @@
     {
       "title": "User Management",
       "icon": "yonghu1",
-      "name": "organization",
+      "name": "Organization",
       "url": "/system-manager/user",
       "children": [
         {
@@ -154,18 +180,6 @@
           "url": "/system-manager/user/structure"
         },
         {
-          "title": "Super Administrator",
-          "icon": "chaojiguanliyuan",
-          "name": "super_admin",
-          "url": "/system-manager/user/adminstrator"
-        },
-        {
-          "title": "Security Settings",
-          "icon": "shezhi",
-          "name": "security_settings",
-          "url": "/system-manager/user/security-settings"
-        },
-        {
           "title": "Login Auth",
           "icon": "renzhengyuanguanli",
           "name": "login_auth",
@@ -173,9 +187,15 @@
         },
         {
           "title": "User Sync",
-          "icon": "yonghu1",
+          "icon": "tongbuyonghu",
           "name": "user_sync",
           "url": "/system-manager/user/user-sync"
+        },
+        {
+          "title": "User Fields",
+          "icon": "shezhi",
+          "name": "user_fields",
+          "url": "/system-manager/user/fields"
         }
       ]
     },
@@ -223,19 +243,21 @@
           "title": "Settings",
           "icon": "shezhi",
           "name": "channel_setting",
-          "url": "/system-manager/channel/detail/settings"
+          "url": "/system-manager/channel/detail/settings",
+          "isNotMenuItem": true
         },
         {
           "title": "IM Notification",
           "icon": "qiwei2",
           "name": "im_notification",
-          "url": "/system-manager/channel/im-notification"
+          "url": "/system-manager/channel/im-notification",
+          "isNotMenuItem": true
         }
       ]
     },
     {
       "title": "Integration Center",
-      "icon": "guanli",
+      "icon": "waibuxitongguanli",
       "name": "integration_center",
       "url": "/system-manager/integration-center",
       "children": [
@@ -247,17 +269,43 @@
       ]
     },
     {
-      "title": "Platform Settings",
+      "title": "Credential Management",
+      "icon": "key",
+      "name": "credential",
+      "url": "/system-manager/credential"
+    },
+    {
+      "title": "Security",
+      "icon": "guanlipingju",
+      "name": "Security",
+      "url": "/system-manager/user/security-settings",
+      "children": [
+        {
+          "title": "Security Settings",
+          "icon": "shezhi",
+          "name": "security_settings",
+          "url": "/system-manager/user/security-settings"
+        },
+        {
+          "title": "Super Administrator",
+          "icon": "chaojiguanliyuan",
+          "name": "super_admin",
+          "url": "/system-manager/user/adminstrator"
+        },
+        {
+          "title": "Network Whitelist",
+          "url": "/system-manager/settings/network-whitelist",
+          "icon": "whitelist",
+          "name": "network_white_list"
+        }
+      ]
+    },
+    {
+      "title": "Platform Management",
       "icon": "settings-fill",
       "url": "/system-manager/settings",
       "name": "Setting",
       "children": [
-        {
-          "title": "API Secret Keys",
-          "url": "/system-manager/settings/key",
-          "icon": "key",
-          "name": "api_secret_key"
-        },
         {
           "title": "Audit Logs",
           "url": "/system-manager/settings/audit-log",
@@ -271,10 +319,16 @@
           "name": "error_logs"
         },
         {
-          "title": "Network Whitelist",
-          "url": "/system-manager/settings/network-whitelist",
-          "icon": "Firewall",
-          "name": "network_white_list"
+          "title": "API Documentation",
+          "url": "/system-manager/settings/openapi-docs",
+          "icon": "wendang1",
+          "name": "openapi_docs"
+        },
+        {
+          "title": "API Token",
+          "url": "/system-manager/settings/key",
+          "icon": "key",
+          "name": "api_secret_key"
         }
       ]
     }

@@ -8,8 +8,10 @@ export interface ApplicationResourceNode {
   id: string;
   name: string;
   model_id: string;
+  model_name?: string;
   hop: number;
   category: string;
+  app_topo_layer?: string;
 }
 
 export interface ApplicationResourceLink {
@@ -46,6 +48,7 @@ export interface ApplicationResourceInstanceColumn {
 
 export interface ApplicationResourceInstanceGroup {
   model_id: string;
+  model_name?: string;
   columns: string[];
   column_defs: ApplicationResourceInstanceColumn[];
   count: number;

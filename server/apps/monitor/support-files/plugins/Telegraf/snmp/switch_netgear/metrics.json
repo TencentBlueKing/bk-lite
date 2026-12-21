@@ -2,8 +2,11 @@
   "collector": "Telegraf",
   "collect_type": "snmp_netgear",
   "plugin": "Switch Netgear SNMP",
-  "plugin_desc": "Netgear (FASTPATH)-specific SNMP collection for switches. In addition to standard IF-MIB interface metrics, it collects Netgear FASTPATH-BOXSERVICES private OIDs for device health: CPU utilization, system memory (total/free), temperature sensors, fan and power-supply status. Memory utilization is computed as (total - free) / total; fan and power-supply states are natively 1=normal. Supported brands/models — NETGEAR smart / managed switches (GS/M series, etc.).",
+  "plugin_desc": "SNMP monitoring template for Netgear switch. It reports uptime, CPU utilization, memory utilization, temperature, fan, power supply status, and interface traffic (enterprise PEN 4526).",
+  "support_collect_detect": true,
   "status_query": "any({instance_type='switch', collect_type='snmp_netgear'}) by (instance_id)",
+  "instance_fact_bindings": [{"fact":"asset.ip","value_type":"ip","resolver":"input","options":{"field":"ip"}}],
+  "instance_summary_columns": [{"fact":"asset.ip","title":"monitor.views.assetIp","order":10}],
   "name": "Switch",
   "icon": "mm-switch_交换机",
   "type": "Network Device",
@@ -13,6 +16,7 @@
     "instance_id"
   ],
   "supplementary_indicators": [
+    "snmp_uptime",
     "device_cpu_usage",
     "device_memory_usage"
   ],
@@ -20,7 +24,7 @@
     {
       "metric_group": "CPU",
       "name": "device_cpu_usage",
-      "query": "device_cpu_usage{instance_type='switch', __$labels__}",
+      "query": "snmp_device_cpu_usage{instance_type='switch', collect_type='snmp_netgear', __$labels__}",
       "display_name": "CPU Utilization",
       "data_type": "Number",
       "unit": "percent",
@@ -28,12 +32,12 @@
       "instance_id_keys": [
         "instance_id"
       ],
-      "description": "This metric reports the CPU utilization of the Netgear (FASTPATH) device control plane, normalized to a 0-100 percentage. Sustained high CPU usage can indicate control-plane overload, routing instability, or attack traffic, and may lead to slow management response or packet processing delays."
+      "description": "This metric reports the CPU utilization of the Netgear (FASTPATH) device control plane as a 0-100 percentage. The SNMP object is a DisplayString (5/60/300 Secs text); Telegraf parses the 60-second (or 5-second) window and skips the sample when parsing fails instead of reporting 0. Sustained high CPU usage can indicate control-plane overload, routing instability, or attack traffic, and may lead to slow management response or packet processing delays."
     },
     {
       "metric_group": "Memory",
       "name": "device_memory_free",
-      "query": "device_memory_free{instance_type='switch', __$labels__}",
+      "query": "snmp_device_memory_free{instance_type='switch', collect_type='snmp_netgear', __$labels__} * 1024",
       "display_name": "Memory Free",
       "data_type": "Number",
       "unit": "bytes",
@@ -41,12 +45,12 @@
       "instance_id_keys": [
         "instance_id"
       ],
-      "description": "This metric reports the number of free bytes available in the Netgear (FASTPATH) system memory. Together with the total size it determines overall memory utilization; a persistently low free value indicates memory pressure."
+      "description": "This metric reports the number of free bytes in the Netgear (FASTPATH) system memory (agentSwitchCpuProcessMemFree, a scalar GET with instance .0, reported in KBytes and scaled to bytes). Together with the total size it determines overall memory utilization; a persistently low free value indicates memory pressure."
     },
     {
       "metric_group": "Memory",
       "name": "device_memory_total",
-      "query": "device_memory_total{instance_type='switch', __$labels__}",
+      "query": "snmp_device_memory_total{instance_type='switch', collect_type='snmp_netgear', __$labels__} * 1024",
       "display_name": "Memory Total",
       "data_type": "Number",
       "unit": "bytes",
@@ -54,12 +58,12 @@
       "instance_id_keys": [
         "instance_id"
       ],
-      "description": "This metric reports the total size in bytes of the Netgear (FASTPATH) system memory. Together with the free bytes it determines overall memory utilization."
+      "description": "This metric reports the total size in bytes of the Netgear (FASTPATH) system memory (agentSwitchCpuProcessMemAvailable, a scalar GET with instance .0, reported in KBytes and scaled to bytes). Together with the free bytes it determines overall memory utilization."
     },
     {
       "metric_group": "Memory",
       "name": "device_memory_usage",
-      "query": "(sum(device_memory_total{instance_type='switch', __$labels__}) by (instance_id) - sum(device_memory_free{instance_type='switch', __$labels__}) by (instance_id)) / sum(device_memory_total{instance_type='switch', __$labels__}) by (instance_id) * 100",
+      "query": "(sum(snmp_device_memory_total{instance_type='switch', collect_type='snmp_netgear', __$labels__}) by (instance_id) - sum(snmp_device_memory_free{instance_type='switch', collect_type='snmp_netgear', __$labels__}) by (instance_id)) / sum(snmp_device_memory_total{instance_type='switch', collect_type='snmp_netgear', __$labels__}) by (instance_id) * 100",
       "display_name": "Memory Utilization",
       "data_type": "Number",
       "unit": "percent",
@@ -72,11 +76,16 @@
     {
       "metric_group": "Temperature",
       "name": "device_temperature_celsius",
-      "query": "device_temperature_celsius{instance_type='switch', __$labels__}",
+      "query": "device_temperature_celsius{instance_type='switch', collect_type='snmp_netgear', __$labels__}",
       "display_name": "Temperature",
       "data_type": "Number",
       "unit": "celsius",
-      "dimensions": [],
+      "dimensions": [
+        {
+          "name": "index",
+          "description": "SNMP table row index"
+        }
+      ],
       "instance_id_keys": [
         "instance_id"
       ],
@@ -85,33 +94,43 @@
     {
       "metric_group": "Hardware Status",
       "name": "device_fan_state",
-      "query": "device_fan_state{instance_type='switch', __$labels__}",
+      "query": "device_fan_state{instance_type='switch', collect_type='snmp_netgear', __$labels__}",
       "display_name": "Fan Status",
       "data_type": "Enum",
       "unit": "[{\"name\":\"normal\",\"id\":1,\"color\":\"#1ac44a\"},{\"name\":\"warning\",\"id\":2,\"color\":\"#faad14\"},{\"name\":\"critical\",\"id\":3,\"color\":\"#ff4d4f\"},{\"name\":\"shutdown\",\"id\":4,\"color\":\"#ff4d4f\"},{\"name\":\"notPresent\",\"id\":5,\"color\":\"#d9d9d9\"},{\"name\":\"notFunctioning\",\"id\":6,\"color\":\"#ff4d4f\"}]",
-      "dimensions": [],
+      "dimensions": [
+        {
+          "name": "index",
+          "description": "SNMP table row index"
+        }
+      ],
       "instance_id_keys": [
         "instance_id"
       ],
-      "description": "This metric reports the operational state of each Netgear (FASTPATH) cooling fan (boxServicesFanItemState), where 1 means operational/normal and any other value indicates an abnormal/fault state. A non-normal state indicates a cooling fault that can quickly lead to overheating and should be investigated immediately."
+      "description": "This metric reports the operational state of each Netgear (FASTPATH) cooling fan (boxServicesFanItemState). Native code 2 (operational) is remapped to 1 (normal); any other native code including 1 (notpresent) is remapped to 2 (abnormal). A non-normal state indicates a cooling fault that can quickly lead to overheating and should be investigated immediately."
     },
     {
       "metric_group": "Hardware Status",
       "name": "device_psu_state",
-      "query": "device_psu_state{instance_type='switch', __$labels__}",
+      "query": "device_psu_state{instance_type='switch', collect_type='snmp_netgear', __$labels__}",
       "display_name": "Power Supply Status",
       "data_type": "Enum",
       "unit": "[{\"name\":\"normal\",\"id\":1,\"color\":\"#1ac44a\"},{\"name\":\"warning\",\"id\":2,\"color\":\"#faad14\"},{\"name\":\"critical\",\"id\":3,\"color\":\"#ff4d4f\"},{\"name\":\"shutdown\",\"id\":4,\"color\":\"#ff4d4f\"},{\"name\":\"notPresent\",\"id\":5,\"color\":\"#d9d9d9\"},{\"name\":\"notFunctioning\",\"id\":6,\"color\":\"#ff4d4f\"}]",
-      "dimensions": [],
+      "dimensions": [
+        {
+          "name": "index",
+          "description": "SNMP table row index"
+        }
+      ],
       "instance_id_keys": [
         "instance_id"
       ],
-      "description": "This metric reports the operational state of each Netgear (FASTPATH) power supply unit (boxServicesPowSupplyItemState), where 1 means operational/normal and any other value indicates an abnormal/fault state. A non-normal state signals a power redundancy or hardware fault and must be remediated promptly."
+      "description": "This metric reports the operational state of each Netgear (FASTPATH) power supply unit (boxServicesPowSupplyItemState). Native code 2 (operational) is remapped to 1 (normal); any other native code including 1 (notpresent) is remapped to 2 (abnormal). A non-normal state signals a power redundancy or hardware fault and must be remediated promptly."
     },
     {
       "metric_group": "Traffic",
       "name": "interface_ifHCInOctets",
-      "query": "rate(interface_ifHCInOctets{instance_type='switch', __$labels__}[5m])",
+      "query": "rate(interface_ifHCInOctets{instance_type='switch', collect_type='snmp_netgear', __$labels__}[5m])",
       "display_name": "Interface Incoming Traffic Rate",
       "data_type": "Number",
       "unit": "byteps",
@@ -129,7 +148,7 @@
     {
       "metric_group": "Traffic",
       "name": "interface_ifHCOutOctets",
-      "query": "rate(interface_ifHCOutOctets{instance_type='switch', __$labels__}[5m])",
+      "query": "rate(interface_ifHCOutOctets{instance_type='switch', collect_type='snmp_netgear', __$labels__}[5m])",
       "display_name": "Interface Outgoing Traffic Rate",
       "data_type": "Number",
       "unit": "byteps",
@@ -143,6 +162,19 @@
         "instance_id"
       ],
       "description": "This metric calculates the average rate of bytes sent over the past 5 minutes, measured in bytes per second, from the 64-bit IF-MIB ifHCOutOctets counter (ifXTable). The 64-bit counter avoids the rapid wrap of the 32-bit ifOutOctets on high-speed switch ports, keeping the rate accurate."
+    },
+    {
+      "metric_group": "Base",
+      "name": "snmp_uptime",
+      "query": "sum(snmp_uptime{instance_type='switch', collect_type='snmp_netgear', __$labels__}/100) by (instance_id)",
+      "display_name": "System Uptime",
+      "data_type": "Number",
+      "unit": "s",
+      "dimensions": [],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "This metric indicates the uptime of the device since the last restart. By monitoring the uptime, network administrators can understand the stability and reliability of the device and identify potential reboot or failure issues."
     }
   ]
 }

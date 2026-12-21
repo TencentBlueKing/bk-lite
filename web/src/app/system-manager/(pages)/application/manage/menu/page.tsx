@@ -2,22 +2,25 @@
 
 import React, { useEffect, useMemo, useCallback } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
-import { Button, Input, Tag, Spin, Dropdown, Form, Modal } from 'antd';
-import { PlusOutlined, MoreOutlined } from '@ant-design/icons';
+import { Button, Form, Tag, message } from 'antd';
+import SearchActionBar from '@/components/search-action-bar';
+import { PlusOutlined } from '@ant-design/icons';
 import { useTranslation } from '@/utils/i18n';
 import type { CustomMenu } from '@/app/system-manager/types/menu';
 import PermissionWrapper from '@/components/permission';
+import MoreActionsDropdown from '@/components/more-actions-dropdown';
+import type { MoreActionsDropdownItem } from '@/components/more-actions-dropdown';
 import OperateModal from '@/components/operate-modal';
 import DynamicForm from '@/components/dynamic-form';
 import CustomTable from '@/components/custom-table';
+import SystemManagerFillTable from '@/app/system-manager/components/system-manager-fill-table';
 import styles from '@/app/system-manager/styles/common.module.scss';
 import {
   useCustomMenuList,
   useCustomMenuActions,
   useCustomMenuModal,
 } from '@/app/system-manager/hooks/useCustomMenuPage';
-
-const { Search } = Input;
+import { customMenuLacksLandablePage } from '@/app/system-manager/utils/landableMenu';
 
 const CustomMenuPage = () => {
   const { t } = useTranslation();
@@ -61,7 +64,7 @@ const CustomMenuPage = () => {
         placeholder: `${t('common.inputMsg')}${t('system.menu.name')}`,
         rules: [
           { required: true, message: `${t('common.inputMsg')}${t('system.menu.name')}` },
-          { max: 100, message: 'Max length 100' },
+          { max: 100, message: t('system.menu.nameMaxLength') },
         ],
       },
     ],
@@ -114,7 +117,13 @@ const CustomMenuPage = () => {
             {
               key: 'toggle',
               label: record.is_enabled ? t('system.menu.disable') : t('system.menu.enable'),
-              onClick: () => handleToggleStatus(record),
+              onClick: () => {
+                if (!record.is_enabled && !record.is_build_in && customMenuLacksLandablePage(record)) {
+                  message.error(t('system.menu.menuItemsRequired'));
+                  return;
+                }
+                handleToggleStatus(record);
+              },
               permission: 'Edit',
             },
             {
@@ -145,7 +154,21 @@ const CustomMenuPage = () => {
           ];
 
           const directOps = operations.slice(0, 3);
-          const dropdownOps = operations.slice(3);
+          const moreOps: MoreActionsDropdownItem[] = operations.slice(3).map((op) => ({
+            key: op.key,
+            label: op.label,
+            danger: op.danger,
+            disabled: op.disabled,
+            permission: op.permission,
+            onClick: op.onClick,
+            confirm: op.key === 'delete'
+              ? {
+                title: t('common.delConfirm'),
+                okText: t('common.confirm'),
+                cancelText: t('common.cancel'),
+              }
+              : undefined,
+          }));
 
           return (
             <div className="flex space-x-1">
@@ -162,35 +185,13 @@ const CustomMenuPage = () => {
                 </PermissionWrapper>
               ))}
 
-              {dropdownOps.length > 0 && (
-                <PermissionWrapper requiredPermissions={['Delete']}>
-                  <Dropdown
-                    menu={{
-                      items: dropdownOps.map((op) => ({
-                        key: op.key,
-                        label: op.label,
-                        danger: op.danger,
-                        disabled: op.disabled,
-                      })),
-                      onClick: ({ key }) => {
-                        const op = dropdownOps.find((o) => o.key === key);
-                        if (op?.key === 'delete') {
-                          Modal.confirm({
-                            title: t('common.delConfirm'),
-                            okText: t('common.confirm'),
-                            cancelText: t('common.cancel'),
-                            onOk: () => op.onClick(),
-                          });
-                        } else {
-                          op?.onClick();
-                        }
-                      },
-                    }}
-                  >
-                    <Button type="link" icon={<MoreOutlined />} />
-                  </Dropdown>
-                </PermissionWrapper>
-              )}
+              {moreOps.length > 0 ? (
+                <MoreActionsDropdown
+                  items={moreOps}
+                  buttonType="link"
+                  buttonSize="middle"
+                />
+              ) : null}
             </div>
           );
         },
@@ -200,21 +201,20 @@ const CustomMenuPage = () => {
   );
 
   return (
-    <div className="w-full bg-[var(--color-bg)] rounded-md h-full p-4">
-      <div className="flex justify-end gap-2 mb-4">
-        <Search
-          allowClear
-          enterButton
-          className="w-60"
-          onSearch={handleSearch}
-          placeholder={t('system.menu.search')}
-        />
-        <PermissionWrapper requiredPermissions={['Add']}>
-          <Button type="primary" icon={<PlusOutlined />} onClick={openModal}>
-            {t('common.add')}
-          </Button>
-        </PermissionWrapper>
-      </div>
+    <div className="flex h-full min-h-0 w-full flex-col rounded-md bg-[var(--color-bg)] p-4">
+      <SearchActionBar
+        searchProps={{
+          placeholder: t('system.menu.search'),
+          onSearch: handleSearch,
+        }}
+        actions={(
+          <PermissionWrapper requiredPermissions={['Add']}>
+            <Button type="primary" icon={<PlusOutlined />} onClick={openModal}>
+              {t('common.new')}
+            </Button>
+          </PermissionWrapper>
+        )}
+      />
 
       <OperateModal
         title={t('common.add')}
@@ -237,8 +237,9 @@ const CustomMenuPage = () => {
         <DynamicForm form={menuForm} fields={getFormFields} />
       </OperateModal>
 
-      <Spin spinning={loading}>
+      <SystemManagerFillTable>
         <CustomTable
+          loading={loading}
           columns={columns}
           dataSource={dataList}
           rowKey="id"
@@ -248,18 +249,17 @@ const CustomMenuPage = () => {
             total: pagination.total,
             onChange: (page: number) => loadMenus(page, searchTerm),
             showSizeChanger: true,
-            pageSizeOptions: ['10', '20', '50'],
+            pageSizeOptions: ['10', '20', '50', '100'],
             onShowSizeChange: (_: number, size: number) => {
               setPagination((prev) => ({ ...prev, pageSize: size }));
               loadMenus(1, searchTerm);
             },
           }}
-          scroll={{ x: 1200, y: 'calc(100vh - 365px)' }}
           locale={{
             emptyText: t('system.menu.noData'),
           }}
         />
-      </Spin>
+      </SystemManagerFillTable>
     </div>
   );
 };

@@ -1,20 +1,19 @@
 import importlib
 import json
-import os
 import types
+import uuid
 from datetime import timedelta
 from unittest.mock import patch
 
 import pytest
 from django.contrib.auth.hashers import make_password
-from django.db import connection
-from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework.test import APIRequestFactory, force_authenticate
 
 from apps.system_mgmt.models import (
     Channel,
     Group,
+    GroupDataRule,
     IntegrationInstance,
     IntegrationInstanceStatusChoices,
     OperationLog,
@@ -25,7 +24,7 @@ from apps.system_mgmt.models import (
     UserSyncSource,
 )
 from apps.system_mgmt.models.channel import ChannelChoices
-from apps.system_mgmt.nats_api import get_all_users, login
+from apps.system_mgmt.nats_api import get_all_users
 from apps.system_mgmt.serializers.user_serializer import UserSerializer
 from apps.system_mgmt.tasks import check_password_expiry_and_notify
 
@@ -91,7 +90,6 @@ def test_system_mgmt_urls_loads_enterprise_urlpatterns_indirectly_without_hardco
     assert "enterprise_urls" in reloaded_urls.__dict__
 
 
-
 @pytest.mark.django_db
 # 验证系统设置接口会补齐并返回敏感信息保护的默认配置项。
 def test_system_settings_get_sys_set_includes_sensitive_info_defaults():
@@ -145,6 +143,7 @@ def test_user_viewset_create_user_accepts_valid_phone_and_rejects_invalid_phone(
         valid_request,
         user=_build_authenticated_request_user(
             username="creator-admin",
+            locale="zh-Hans",
             permission={"system-manager": {"user_group-Add User"}},
         ),
     )
@@ -175,6 +174,7 @@ def test_user_viewset_create_user_accepts_valid_phone_and_rejects_invalid_phone(
         invalid_request,
         user=_build_authenticated_request_user(
             username="creator-admin",
+            locale="zh-Hans",
             permission={"system-manager": {"user_group-Add User"}},
         ),
     )
@@ -231,6 +231,7 @@ def test_user_viewset_update_user_rejects_invalid_phone():
         request,
         user=_build_authenticated_request_user(
             username="editor-admin",
+            locale="zh-Hans",
             permission={"system-manager": {"user_group-Edit User"}},
         ),
     )
@@ -239,7 +240,7 @@ def test_user_viewset_update_user_rejects_invalid_phone():
     payload = json.loads(response.content)
     user.refresh_from_db()
 
-    assert response.status_code == 200
+    assert response.status_code == 400
     assert payload == {"result": False, "message": "手机号格式不正确"}
     assert user.phone == "13800000000"
 
@@ -303,6 +304,7 @@ def test_user_viewset_update_user_keeps_existing_sensitive_fields_when_omitted()
 
 @pytest.mark.django_db
 def test_user_viewset_delete_user_allows_manual_user():
+    from apps.core.utils.permission_cache import get_user_permission_version
     from apps.system_mgmt.viewset.user_viewset import UserViewSet
 
     group = Group.objects.create(name="group-for-delete-manual")
@@ -313,7 +315,15 @@ def test_user_viewset_delete_user_allows_manual_user():
         password=make_password("password123"),
         group_list=[group.id],
     )
-    UserRule.objects.create(username=user.username, domain=user.domain, group_rule_id=1)
+    group_rule = GroupDataRule.objects.create(
+        name="delete-manual-rule",
+        group_id=group.id,
+        group_name=group.name,
+        rules={},
+        app="system_mgmt",
+    )
+    UserRule.objects.create(username=user.username, domain=user.domain, group_rule=group_rule)
+    initial_version = get_user_permission_version(user.username, user.domain)
 
     factory = APIRequestFactory()
     view = UserViewSet.as_view({"post": "delete_user"})
@@ -338,6 +348,11 @@ def test_user_viewset_delete_user_allows_manual_user():
     assert response.status_code == 200
     assert payload == {"result": True}
     assert User.objects.filter(id=user.id).exists() is False
+    assert get_user_permission_version(user.username, user.domain) > initial_version
+    log = OperationLog.objects.get(action_type="delete", target_type="user")
+    assert log.outcome == "success"
+    assert log.failure_reason == ""
+    assert log.target_name == user.username
 
 
 @pytest.mark.django_db
@@ -398,6 +413,10 @@ def test_user_viewset_delete_user_rejects_synced_user():
         "message": "Synced users cannot be deleted directly. Please delete them from the user sync source.",
     }
     assert User.objects.filter(id=user.id).exists() is True
+    log = OperationLog.objects.get(action_type="delete", target_type="user")
+    assert log.outcome == "failure"
+    assert log.failure_reason == payload["message"]
+    assert log.target_name == user.username
 
 
 @pytest.mark.django_db
@@ -466,6 +485,10 @@ def test_user_viewset_delete_user_rejects_mixed_batch_when_any_user_is_synced():
     }
     assert User.objects.filter(id=manual_user.id).exists() is True
     assert User.objects.filter(id=synced_user.id).exists() is True
+    log = OperationLog.objects.get(action_type="delete", target_type="user")
+    assert log.outcome == "failure"
+    assert log.failure_reason == payload["message"]
+    assert set(log.target_name.split(", ")) == {manual_user.username, synced_user.username}
 
 
 @pytest.mark.django_db
@@ -620,6 +643,7 @@ def test_user_viewset_search_user_list_includes_sync_source_identifier():
         business_config={},
         schedule_config={},
     )
+    group = Group.objects.create(name="group-for-sync-source-list")
     synced_user = User.objects.create(
         username="sync-source-user",
         display_name="同步源用户",
@@ -627,6 +651,7 @@ def test_user_viewset_search_user_list_includes_sync_source_identifier():
         phone="13800001234",
         password=make_password("password123"),
         locale="zh-Hans",
+        group_list=[group.id],
         sync_source=source,
     )
 
@@ -639,6 +664,7 @@ def test_user_viewset_search_user_list_includes_sync_source_identifier():
             username="viewer-sync-source",
             is_superuser=False,
             permission={"system-manager": {"user_group-View"}},
+            group_list=[{"id": group.id}],
         ),
     )
 
@@ -651,6 +677,7 @@ def test_user_viewset_search_user_list_includes_sync_source_identifier():
 
 
 @pytest.mark.django_db
+@requires_enterprise_mask
 # 验证用户详情查询会按授权粒度只放行对应敏感类型的明文，其他类型继续脱敏。
 def test_user_viewset_get_user_detail_only_reveals_authorized_sensitive_type():
     from apps.system_mgmt.models import Group
@@ -700,8 +727,8 @@ def test_user_viewset_get_user_detail_only_reveals_authorized_sensitive_type():
 
 
 @pytest.mark.django_db
-# 验证 get_all_users 这类机器消费路径在保护开启后仍返回原始邮箱和手机号。
-def test_nats_get_all_users_keeps_raw_sensitive_fields_when_protection_enabled():
+# 验证 get_all_users 只返回 alerts/cmdb 需要的目录字段，不回传邮箱/手机号等敏感列。
+def test_nats_get_all_users_omits_sensitive_fields_when_protection_enabled():
     _set_sensitive_info_settings(enabled=True)
     target_user = User.objects.create(
         username="nats_raw_user",
@@ -710,14 +737,18 @@ def test_nats_get_all_users_keeps_raw_sensitive_fields_when_protection_enabled()
         phone="13800004444",
         password=make_password("password123"),
         locale="zh-Hans",
+        role_list=[9],
     )
 
     result = get_all_users()
 
     assert result["result"] is True
     returned_user = next(item for item in result["data"] if item["username"] == target_user.username)
-    assert returned_user["email"] == "natsraw@example.com"
-    assert returned_user["phone"] == "13800004444"
+    assert returned_user == {
+        "id": target_user.id,
+        "username": "nats_raw_user",
+        "display_name": "NATS 原值用户",
+    }
 
 
 @pytest.mark.django_db
@@ -775,6 +806,7 @@ def test_user_serializer_exposes_derived_status_with_priority_order():
     now = timezone.now()
     users = [
         User(
+            user_id=str(uuid.uuid4()),
             username="disabled-user",
             display_name="禁用用户",
             email="disabled@example.com",
@@ -786,6 +818,7 @@ def test_user_serializer_exposes_derived_status_with_priority_order():
             password_last_modified=now - timedelta(days=400),
         ),
         User(
+            user_id=str(uuid.uuid4()),
             username="locked-user",
             display_name="锁定用户",
             email="locked@example.com",
@@ -797,6 +830,7 @@ def test_user_serializer_exposes_derived_status_with_priority_order():
             password_last_modified=now - timedelta(days=400),
         ),
         User(
+            user_id=str(uuid.uuid4()),
             username="expired-user",
             display_name="过期用户",
             email="expired@example.com",
@@ -808,6 +842,7 @@ def test_user_serializer_exposes_derived_status_with_priority_order():
             password_last_modified=now - timedelta(days=400),
         ),
         User(
+            user_id=str(uuid.uuid4()),
             username="normal-user",
             display_name="正常用户",
             email="normal@example.com",
@@ -841,6 +876,7 @@ def test_user_serializer_treats_missing_password_time_and_non_positive_validity_
     now = timezone.now()
     users = [
         User(
+            user_id=str(uuid.uuid4()),
             username="permanent-user",
             display_name="永久有效用户",
             email="permanent@example.com",
@@ -852,6 +888,7 @@ def test_user_serializer_treats_missing_password_time_and_non_positive_validity_
             password_last_modified=now - timedelta(days=400),
         ),
         User(
+            user_id=str(uuid.uuid4()),
             username="missing-password-time-user",
             display_name="缺少密码时间用户",
             email="missing@example.com",
@@ -1014,3 +1051,32 @@ def test_user_viewset_change_status_unlock_clears_lock_state_only_for_locked_use
             "update_fields": ["account_locked_until", "password_error_count"],
         }
     ]
+
+
+@pytest.mark.django_db
+def test_create_authorization_writes_operation_log_as_system_manager(api_client, authenticated_user):
+    pytest.importorskip("apps.system_mgmt.enterprise.viewset.sensitive_info_authorization_viewset")
+    authenticated_user.is_superuser = True
+    authenticated_user.permission = {"system-manager": {"sensitive_info-Add", "sensitive_info-Delete"}}
+    authenticated_user.save(update_fields=["is_superuser"])
+
+    created = api_client.post(
+        "/api/v1/system_mgmt/sensitive_info_authorization/",
+        {
+            "username": "audit-sensitive",
+            "domain": "domain.com",
+            "sensitive_types": ["email"],
+        },
+        format="json",
+    )
+
+    assert created.status_code == 201, created.content
+    log = OperationLog.objects.get(summary__startswith="新增敏感信息授权: audit-sensitive@")
+    assert log.app == "system-manager"
+    assert log.action_type == "create"
+    assert log.outcome == "success"
+
+    deleted = api_client.delete(f"/api/v1/system_mgmt/sensitive_info_authorization/{created.data['id']}/")
+    assert deleted.status_code == 200, deleted.content
+    deleted_log = OperationLog.objects.get(summary__startswith="删除敏感信息授权: audit-sensitive@")
+    assert deleted_log.outcome == "success"

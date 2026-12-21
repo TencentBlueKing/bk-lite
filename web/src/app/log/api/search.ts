@@ -15,8 +15,8 @@ const useSearchApi = () => {
     return await post(`/log/search/search/`, data, config);
   };
 
-  const getHits = async (data: SearchParams) => {
-    return await post(`/log/search/hits/`, data);
+  const getHits = async (data: SearchParams, config?: AxiosRequestConfig) => {
+    return await post(`/log/search/hits/`, data, config);
   };
 
   const getLogTail = async (params = {}) => {
@@ -38,7 +38,7 @@ const useSearchApi = () => {
   };
 
   const delLogCondition = async (id: React.Key) => {
-    return await del(`/log/search_conditions/${id}/`);
+    return await del(`/log/search_conditions/${String(id)}/`);
   };
 
   return {

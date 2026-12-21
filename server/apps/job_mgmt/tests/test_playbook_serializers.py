@@ -3,6 +3,7 @@
 import io
 import tarfile
 import zipfile
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -61,6 +62,29 @@ class TestArchiveParsing:
         names = {p["name"] for p in params}
         assert "k" in names and "nested" in names
 
+    def test_extract_params_reads_trailing_comment_as_description(self):
+        content = ('message: "Hello from playbook template"  # 发送给目标的问候语\n' 'text: "abcd"  # 示例文本\n').encode()
+        params = {p["name"]: p for p in pb._extract_params_from_yaml(content)}
+        assert params["message"]["default"] == "Hello from playbook template"
+        assert params["message"]["description"] == "发送给目标的问候语"
+        assert params["text"]["description"] == "示例文本"
+
+    def test_extract_params_ignores_preceding_line_comment(self):
+        content = "# 发送给目标的问候语\nmessage: Hello\n".encode()
+        params = {p["name"]: p for p in pb._extract_params_from_yaml(content)}
+        assert params["message"]["description"] == ""
+
+    def test_extract_params_ignores_hash_inside_quoted_value(self):
+        content = b'message: "hello # not comment"  # real desc\n'
+        params = {p["name"]: p for p in pb._extract_params_from_yaml(content)}
+        assert params["message"]["default"] == "hello # not comment"
+        assert params["message"]["description"] == "real desc"
+
+    def test_extract_params_ignores_indented_child_trailing_comment(self):
+        content = b"nested:\n  x: 1  # child desc\n"
+        params = {p["name"]: p for p in pb._extract_params_from_yaml(content)}
+        assert params["nested"]["description"] == ""
+
     def test_extract_params_non_dict_returns_empty(self):
         assert pb._extract_params_from_yaml(b"- 1\n- 2\n") == []
 
@@ -99,8 +123,34 @@ class TestValidateFile:
 
 
 def _patch_storage_save():
-    storage = Playbook._meta.get_field("file").storage
-    return patch.object(storage, "save", return_value="playbooks/pb.zip")
+    from contextlib import contextmanager
+
+    from django.core.files.storage import InMemoryStorage
+
+    from apps.job_mgmt.models import PlaybookRevision
+
+    @contextmanager
+    def _storage():
+        storage = InMemoryStorage()
+        with (
+            patch.object(Playbook._meta.get_field("file"), "storage", storage),
+            patch.object(PlaybookRevision._meta.get_field("file"), "storage", storage),
+        ):
+            yield storage
+
+    return _storage()
+
+
+class TestPlaybookReadSerializers:
+    def test_list_and_detail_include_team_ids_for_edit_form(self):
+        playbook = Playbook.objects.create(name="pb", version="v1.0.0", team=[1])
+        request = SimpleNamespace(user=SimpleNamespace(group_list=[{"id": 1, "name": "Default"}]))
+
+        list_data = pb.PlaybookListSerializer(playbook, context={"request": request}).data
+        detail_data = pb.PlaybookDetailSerializer(playbook).data
+
+        assert list_data["team"] == [1]
+        assert detail_data["team"] == [1]
 
 
 class TestCreateAndUpgrade:

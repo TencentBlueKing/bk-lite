@@ -4,12 +4,10 @@
 MLflow 客户端 / mlflow 模块为真实外部边界，统一打桩；其余命名构造、
 指标过滤与排序、版本映射、URI 解析、错误重抛等真实逻辑全部断言。
 """
-import pydantic.root_model  # noqa
-
-from io import BytesIO
-from types import SimpleNamespace
 import zipfile
+from types import SimpleNamespace
 
+import pydantic.root_model  # noqa
 import pytest
 
 from apps.mlops.utils import mlflow_service as ms
@@ -73,6 +71,29 @@ def test_get_experiment_runs_returns_search_result(mocker):
     assert ms.get_experiment_runs("e1") is sentinel
     assert search.call_args.kwargs["experiment_ids"] == ["e1"]
     assert search.call_args.kwargs["order_by"] == ["start_time DESC"]
+    assert search.call_args.kwargs["max_results"] == 1000
+
+
+def test_get_experiment_runs_forwards_explicit_max_results(mocker):
+    mocker.patch("apps.mlops.utils.mlflow_service.mlflow.set_tracking_uri")
+    search = mocker.patch("apps.mlops.utils.mlflow_service.mlflow.search_runs", return_value=object())
+
+    ms.get_experiment_runs("e1", max_results=3)
+
+    assert search.call_args.kwargs["max_results"] == 3
+
+
+def test_run_belongs_to_experiment_does_not_scan_all_runs(mocker):
+    from mlflow.entities import LifecycleStage
+
+    run = SimpleNamespace(info=SimpleNamespace(experiment_id="e1", lifecycle_stage=LifecycleStage.ACTIVE))
+    client = SimpleNamespace(get_run=mocker.Mock(return_value=run))
+    search = mocker.patch("apps.mlops.utils.mlflow_service.mlflow.search_runs")
+    mocker.patch("apps.mlops.utils.mlflow_service.get_mlflow_client", return_value=client)
+
+    assert ms.run_belongs_to_experiment("e1", "r1") is True
+    search.assert_not_called()
+    client.get_run.assert_called_once_with("r1")
 
 
 def test_get_experiment_runs_reraises(mocker):
@@ -262,7 +283,7 @@ def test_resolve_model_uri_latest_raises_value_error_when_no_versions(mocker):
     client = SimpleNamespace(search_model_versions=lambda **kw: [])
     mocker.patch("apps.mlops.utils.mlflow_service.get_mlflow_client", return_value=client)
 
-    with pytest.raises(ValueError, match="模型不存在或无可用版本"):
+    with pytest.raises(ValueError, match="error.model_not_available"):
         ms.resolve_model_uri("MyModel", version="latest")
 
 
@@ -278,14 +299,16 @@ def test_download_model_artifact_zips_directory(tmp_path, mocker):
     client = SimpleNamespace(download_artifacts=lambda run_id, artifact_path, dst_path: str(model_dir))
     mocker.patch("apps.mlops.utils.mlflow_service.get_mlflow_client", return_value=client)
 
-    buffer = ms.download_model_artifact("r1", "model")
-
-    assert isinstance(buffer, BytesIO)
-    with zipfile.ZipFile(buffer) as zf:
-        names = set(zf.namelist())
-    # 相对父目录归档，含目录前缀
-    assert "model/model.pkl" in names
-    assert "model/MLmodel" in names
+    archive = ms.download_model_artifact("r1", "model")
+    try:
+        assert archive.fileno() >= 0
+        with zipfile.ZipFile(archive) as zf:
+            names = set(zf.namelist())
+        # 相对父目录归档，含目录前缀
+        assert "model/model.pkl" in names
+        assert "model/MLmodel" in names
+    finally:
+        archive.close()
 
 
 def test_download_model_artifact_zips_single_file(tmp_path, mocker):
@@ -295,12 +318,14 @@ def test_download_model_artifact_zips_single_file(tmp_path, mocker):
     client = SimpleNamespace(download_artifacts=lambda run_id, artifact_path, dst_path: str(single))
     mocker.patch("apps.mlops.utils.mlflow_service.get_mlflow_client", return_value=client)
 
-    buffer = ms.download_model_artifact("r1", "model.pkl")
-
-    with zipfile.ZipFile(buffer) as zf:
-        names = zf.namelist()
-    # 单文件场景：仅以文件名归档
-    assert names == ["model.pkl"]
+    archive = ms.download_model_artifact("r1", "model.pkl")
+    try:
+        with zipfile.ZipFile(archive) as zf:
+            names = zf.namelist()
+        # 单文件场景：仅以文件名归档
+        assert names == ["model.pkl"]
+    finally:
+        archive.close()
 
 
 def test_download_model_artifact_missing_path_raises(mocker):

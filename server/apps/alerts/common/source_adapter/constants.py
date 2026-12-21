@@ -5,6 +5,8 @@
 
 from copy import deepcopy
 
+from apps.alerts.common.source_adapter.cloud_guide import cloud_request_examples, stored_webhook_url
+
 DEFAULT_SOURCE_CONFIG = {
     "url": "/api/v1/alerts/api/receiver_data/",
     "headers": {"SECRET": "your_source_secret"},
@@ -43,9 +45,9 @@ DEFAULT_SOURCE_CONFIG = {
         "Python": """
         import requests
         import json
-        
+
         url = "{url}/api/v1/alerts/api/receiver_data/"
-        
+
         payload = json.dumps({
            "source_id": "restful",
            "events": [
@@ -75,9 +77,9 @@ DEFAULT_SOURCE_CONFIG = {
            'SECRET': '{SECRET}',
            'Content-Type': 'application/json'
         }
-        
+
         response = requests.request("POST", url, headers=headers, data=payload)
-        
+
         print(response.text)
 
         """,
@@ -111,6 +113,7 @@ DEFAULT_SOURCE_CONFIG = {
         "service": "service",
         "tags": "tags",
         "location": "location",
+        "assignee": "assignee",
     },
     "event_fields_desc_mapping": {
         "title": "事件标题 | 类型: string | 必填: 是",
@@ -120,7 +123,7 @@ DEFAULT_SOURCE_CONFIG = {
         "value": "事件值 | 类型: float | 必填: 否",
         "start_time": "事件开始时间 | 类型: string(时间戳) | 必填: 否(默认当前时间) | 格式: 秒级(10位)或毫秒级(13位)",
         "end_time": "事件结束时间 | 类型: string(时间戳) | 必填: 否 | 格式: 秒级(10位)或毫秒级(13位)",
-        "action": "事件动作 | 类型: string | 必填: 否(默认created) | 可选值: created-创建, closed-关闭, recovery-恢复",
+        "action": "事件动作 | 类型: string | 必填: 否(默认created) | 可选值: created-创建, closed-关闭, recovery-恢复；recovered 作为 recovery 的接入别名",
         "external_id": "外部事件ID(指纹) | 类型: string | 必填: 否(不传则自动生成) | 说明: 用于事件恢复关联",
         "push_source_id": "事件来源 | 类型: string | 必填: 否(默认default) | 说明: 标记事件由哪个上游系统或模块推送, 例如zabbix, prometheus等",
         "service": "所属服务 | 类型: string | 必填: 否",
@@ -131,15 +134,36 @@ DEFAULT_SOURCE_CONFIG = {
         "resource_id": "资源ID | 类型: string | 必填: 否",
         "resource_name": "资源名称 | 类型: string | 必填: 否",
         "resource_type": "资源类型 | 类型: string | 必填: 否",
+        "assignee": "事件责任人 | 类型: array[string] | 必填: 否 | 说明: 用户名列表，最多20个；丰富到责任人时会被替换",
     },
 }
+
+
+def build_nats_source_config():
+    """为 NATS 告警源追加内部监控身份快照字段。"""
+    config = deepcopy(DEFAULT_SOURCE_CONFIG)
+    config["event_fields_mapping"].update(
+        {
+            "monitor_id": "monitor_id",
+            "cmdb_id": "cmdb_id",
+            "node_id": "node_id",
+        }
+    )
+    config["event_fields_desc_mapping"].update(
+        {
+            "monitor_id": "监控实例ID快照 | 类型: string | 必填: 否",
+            "cmdb_id": "CMDB实例ID快照 | 类型: string | 必填: 否",
+            "node_id": "节点ID快照 | 类型: string | 必填: 否",
+        }
+    )
+    return config
 
 
 def build_prometheus_source_config(source_id):
     config = deepcopy(DEFAULT_SOURCE_CONFIG)
     config.update(
         {
-  "url": f"/api/v1/alerts/api/source/{source_id}/webhook/",
+            "url": f"/api/v1/alerts/api/source/{source_id}/webhook/",
             "headers": {"SECRET": "your_source_secret"},
             "params": {
                 "receiver": "bk-lite-prometheus",
@@ -216,7 +240,7 @@ def build_zabbix_source_config(source_id):
     config = deepcopy(DEFAULT_SOURCE_CONFIG)
     config.update(
         {
-  "url": f"/api/v1/alerts/api/source/{source_id}/webhook/",
+            "url": f"/api/v1/alerts/api/source/{source_id}/webhook/",
             "headers": {"SECRET": "your_source_secret"},
             "params": {
                 "Subject": "Zabbix CPU High",
@@ -277,4 +301,29 @@ def build_zabbix_source_config(source_id):
             "recovery_policy": "problem_id_match",
         }
     )
+    return config
+
+
+def build_cloud_source_config(source_id, report_catalog, query_secret=False):
+    """云事件源沿用同名字段映射。示例是云厂商原始 JSON，不是通用 REST 包裹。"""
+    config = deepcopy(DEFAULT_SOURCE_CONFIG)
+    config["url"] = f"/api/v1/alerts/api/source/{source_id}/webhook/"
+    placeholder = "{{TEAM_SECRET}}"
+    webhook_url = stored_webhook_url(source_id)
+    query_url = f"{webhook_url}?secret={placeholder}" if query_secret else None
+    config["headers"] = {"SECRET": placeholder}
+    config["method"] = "POST"
+    config["content_type"] = "application/json"
+    config["params"] = {}
+    built = cloud_request_examples(source_id, webhook_url, placeholder, query_url)
+    config["examples"] = {"CURL": built["CURL"], "Python": built["Python"]}
+    config["description"] = "云资源变化事件。正文是云厂商原始 JSON，一个对象是一条事件。不要包成 source_id 和 events。"
+    mapping = dict(config["event_fields_mapping"])
+    mapping["cmdb_id"] = "cmdb_id"
+    config["event_fields_mapping"] = mapping
+    desc = dict(config["event_fields_desc_mapping"])
+    desc["action"] = "事件动作 | created-发生, recovery-恢复, record-记录。record 是无状态，不建告警"
+    desc["cmdb_id"] = "CMDB 实例 UUID | 组织内 resource_id 恰好一台时写入，否则留空"
+    desc["report_catalog"] = report_catalog
+    config["event_fields_desc_mapping"] = desc
     return config

@@ -7,25 +7,23 @@ import { IntegrationLogInstance } from '@/app/log/types/integration';
 import GroupTreeSelector from '@/components/group-tree-select';
 import { cloneDeep } from 'lodash';
 import { v4 as uuidv4 } from 'uuid';
+import {
+  buildSelectedNodeIdSet,
+  filterAvailableNodes
+} from './filterAvailableNodes';
 const useCommonColumns = () => {
   const { t } = useTranslation();
 
   return {
     getCommonColumns: (config: {
       nodeList: TableDataItem[];
-      dataSource: TableDataItem[];
+      dataSource: IntegrationLogInstance[];
       initTableItems: IntegrationLogInstance;
-      onTableDataChange: (data: TableDataItem[]) => void;
+      onTableDataChange: (data: IntegrationLogInstance[]) => void;
     }) => {
-      const getFilterNodes = (id: string) => {
-        const nodeIds = config.dataSource
-          .map((item) => item.node_ids)
-          .filter((item) => item !== id);
-        const _nodeList = config.nodeList.filter(
-          (item) => !nodeIds.includes(item.id as string)
-        );
-        return _nodeList;
-      };
+      const selectedNodeIds = buildSelectedNodeIdSet(config.dataSource);
+      const getFilterNodes = (id: string) =>
+        filterAvailableNodes(config.nodeList, selectedNodeIds, id);
 
       const handleFilterNodeChange = (val: string, index: number) => {
         const _dataSource = cloneDeep(config.dataSource);
@@ -123,9 +121,7 @@ const useCommonColumns = () => {
           render: (_: unknown, record: TableDataItem, index: number) => {
             const errorMsg = record.node_ids_error;
             return (
-              <div
-                style={{ display: 'flex', alignItems: 'center', gap: '8px' }}
-              >
+              <div className="flex items-center gap-2">
                 <Select
                   showSearch
                   value={record.node_ids}
@@ -140,13 +136,11 @@ const useCommonColumns = () => {
                     label: `${item.name}（${item.ip}）`
                   }))}
                   status={errorMsg ? 'error' : ''}
-                  style={{ flex: 1 }}
+                  className="flex-1"
                 />
                 {errorMsg && (
                   <Tooltip title={errorMsg}>
-                    <ExclamationCircleFilled
-                      style={{ color: 'var(--color-fail)', fontSize: '14px' }}
-                    />
+                    <ExclamationCircleFilled className="text-sm text-[var(--color-fail)]" />
                   </Tooltip>
                 )}
               </div>
@@ -161,9 +155,7 @@ const useCommonColumns = () => {
           render: (_: unknown, record: TableDataItem, index: number) => {
             const errorMsg = record.instance_name_error;
             return (
-              <div
-                style={{ display: 'flex', alignItems: 'center', gap: '8px' }}
-              >
+              <div className="flex items-center gap-2">
                 <Input
                   value={record.instance_name}
                   onChange={(e) =>
@@ -173,13 +165,11 @@ const useCommonColumns = () => {
                     })
                   }
                   status={errorMsg ? 'error' : ''}
-                  style={{ flex: 1 }}
+                  className="flex-1"
                 />
                 {errorMsg && (
                   <Tooltip title={errorMsg}>
-                    <ExclamationCircleFilled
-                      style={{ color: 'var(--color-fail)', fontSize: '14px' }}
-                    />
+                    <ExclamationCircleFilled className="text-sm text-[var(--color-fail)]" />
                   </Tooltip>
                 )}
               </div>
@@ -190,10 +180,7 @@ const useCommonColumns = () => {
           title: (
             <Tooltip title={t('log.integration.belongingGroupTips')}>
               {
-                <span
-                  className="pb-[2px]"
-                  style={{ borderBottom: '1px dashed var(--color-border-4)' }}
-                >
+                <span className="border-b border-dashed border-[var(--color-border-4)] pb-[2px]">
                   {t('common.belongingGroup')}
                 </span>
               }
@@ -205,20 +192,12 @@ const useCommonColumns = () => {
           render: (_: unknown, record: TableDataItem, index: number) => {
             const errorMsg = record.group_ids_error;
             return (
-              <div
-                style={{ display: 'flex', alignItems: 'center', gap: '8px' }}
-              >
+              <div className="flex items-center gap-2">
                 <div
-                  style={{
-                    flex: 1,
-                    ...(errorMsg
-                      ? ({
-                        '--group-border-color': 'var(--color-fail)'
-                      } as React.CSSProperties)
-                      : {})
-                  }}
                   className={
-                    errorMsg ? '[&>div>div]:!border-[var(--color-fail)]' : ''
+                    errorMsg
+                      ? 'flex-1 [&>div>div]:!border-[var(--color-fail)]'
+                      : 'flex-1'
                   }
                 >
                   <GroupTreeSelector
@@ -230,9 +209,7 @@ const useCommonColumns = () => {
                 </div>
                 {errorMsg && (
                   <Tooltip title={errorMsg}>
-                    <ExclamationCircleFilled
-                      style={{ color: 'var(--color-fail)', fontSize: '14px' }}
-                    />
+                    <ExclamationCircleFilled className="text-sm text-[var(--color-fail)]" />
                   </Tooltip>
                 )}
               </div>

@@ -1,9 +1,13 @@
 'use client';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { DashboardSectionLabel } from '../common/dashboard-components';
 import type { Dayjs } from 'dayjs';
-import { useRouter, useSearchParams } from 'next/navigation';
+import { useSearchParams } from 'next/navigation';
+import { Button } from 'antd';
 import { DatabaseOutlined, CloudServerOutlined, AppstoreOutlined, DeploymentUnitOutlined, PartitionOutlined, ReloadOutlined } from '@ant-design/icons';
+import { applyScreenAwareHref, useScreenAwareRouter } from '@/console-layout';
+import { useTranslation } from '@/utils/i18n';
 import useViewApi from '@/app/monitor/api/view';
 import useMonitorApi from '@/app/monitor/api';
 import MetricViews from '@/app/monitor/components/metric-views';
@@ -16,15 +20,22 @@ import {
   mergeChartSeries,
   getCollectionStatus,
   buildCollectionStatusTimeline,
+  formatCollectionStatusTimelineHint,
+  resolveCollectionStatusRange,
+  freezeTimeValues,
   buildInstanceDisplayName,
   buildInstanceSearchTokens,
   normalizeDisplayText,
   isOpaqueIdentifier,
   resolveDashboardInstanceIdentity,
+  resolveDashboardInstanceIdValues,
+  encodeInstanceIdValuesParam,
+  isInstanceOptionForIdentity,
   formatMetricValue,
   buildPreviousPeriodTimeValues,
   getPeriodCompare,
-  useLoadSequence
+  useLoadSequence,
+  fetchDashboardInstancePages
 } from '../../shared/utils';
 import {
   StatCard,
@@ -43,14 +54,14 @@ import {
   QUERY_CONCURRENCY,
   TREND_METRICS,
   TOP_N,
+  NS_TOP_N,
   HEALTH_GREEN,
   HEALTH_AMBER,
   HEALTH_RED,
   NEUTRAL_BLUE,
   NEUTRAL_INK,
   RING_REST,
-  RING_DONE,
-  NS_LABEL
+  RING_DONE
 } from './queries';
 import {
   DashboardDisplayMode,
@@ -59,6 +70,7 @@ import {
 } from '../../shared/utils/display-mode-route';
 import {
   latestScalar,
+  latestScalarOrNull,
   seriesLatestByLabel,
   phaseCount,
   saturationColor,
@@ -66,6 +78,13 @@ import {
   coresDisplay,
   bytesDisplay
 } from './parse';
+import {
+  K8S_VIEW_NODE_MEM_ORDERING,
+  K8S_VIEW_POD_CPU_ORDERING,
+  K8S_VIEW_POD_MEM_ORDERING,
+  buildK8sClusterViewListHref,
+  resolveMonitorObjectIdByName
+} from './view-list-link';
 import styles from './index.module.scss';
 
 interface InstanceOption {
@@ -98,22 +117,17 @@ const sumSeries = (arrs: ChartData[][]): ChartData[] => {
   return Array.from(byTime.values()).sort((a, b) => Number(a.time) - Number(b.time));
 };
 
-// 字节类指标(内存)需禁用服务端单位自动换算:服务端会把 bytes 缩放成 GiB,
-// 前端 bytesDisplay 会再格式化一次,不禁用则双重换算导致数值小约 1e9 倍。
-const RAW_VALUE_METRICS = new Set([
-  'prometheus_remote_write_container_memory_working_set_bytes',
-  'prometheus_remote_write_kube_node_status_allocatable',
-  'prometheus_remote_write_kube_pod_container_resource_requests'
-]);
-
 export default function K8sClusterDashboardPage() {
-  const router = useRouter();
+  const router = useScreenAwareRouter();
+  const { t } = useTranslation();
   const searchParams = useSearchParams();
   const { getInstanceQuery } = useViewApi();
   const monitorApi = useMonitorApi();
   const getInstanceListRef = useRef(monitorApi.getInstanceList);
+  const getMonitorObjectRef = useRef(monitorApi.getMonitorObject);
   useEffect(() => {
     getInstanceListRef.current = monitorApi.getInstanceList;
+    getMonitorObjectRef.current = monitorApi.getMonitorObject;
   });
 
   const monitorObjectId = searchParams.get('monitorObjId') || '';
@@ -140,8 +154,13 @@ export default function K8sClusterDashboardPage() {
   const [loading, setLoading] = useState(true);
   const [raw, setRaw] = useState<RawMap>({});
   const [previousRaw, setPreviousRaw] = useState<RawMap>({});
+  const [queryTimeRange, setQueryTimeRange] = useState<{ startMs: number; endMs: number } | null>(null);
   const [instanceOptions, setInstanceOptions] = useState<InstanceOption[]>([]);
   const [instanceLoading, setInstanceLoading] = useState(false);
+  const [viewObjectIds, setViewObjectIds] = useState<{ pod: string; node: string }>({
+    pod: '',
+    node: ''
+  });
   const [metricsRefreshSignal, setMetricsRefreshSignal] = useState(0);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const loadSequence = useLoadSequence();
@@ -166,7 +185,10 @@ export default function K8sClusterDashboardPage() {
     (async () => {
       try {
         setInstanceLoading(true);
-        const data = await getInstanceListRef.current(monitorObjectId, { page_size: -1 });
+        const data = await fetchDashboardInstancePages(
+          getInstanceListRef.current,
+          monitorObjectId
+        );
         if (!active) return;
         const map = new Map<string, InstanceOption>();
         (data?.results || []).forEach((item: any) => {
@@ -176,7 +198,7 @@ export default function K8sClusterDashboardPage() {
           map.set(value, {
             label,
             value,
-            instanceIdValues: Array.isArray(item.instance_id_values) && item.instance_id_values.length ? item.instance_id_values : [value],
+            instanceIdValues: resolveDashboardInstanceIdValues(item),
             searchTokens: buildInstanceSearchTokens(item, label),
             interval: Number(item.interval) || undefined
           });
@@ -193,7 +215,28 @@ export default function K8sClusterDashboardPage() {
     };
   }, [monitorObjectId]);
 
-  const currentOption = instanceOptions.find((o) => o.value === String(instanceId));
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const data = await getMonitorObjectRef.current({ include_invisible: true });
+        if (!active) return;
+        const pod = resolveMonitorObjectIdByName(data, 'Pod');
+        const node = resolveMonitorObjectIdByName(data, 'Node');
+        setViewObjectIds((prev) => ({
+          pod: pod || prev.pod,
+          node: node || prev.node
+        }));
+      } catch {
+        // 保留上次解析到的对象 id，「更多」不会因一次失败永久消失。
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const currentOption = instanceOptions.find((o) => isInstanceOptionForIdentity(o, instanceId, idValues));
   const currentInstanceInterval = currentOption?.interval;
 
   // 数据加载:hero 先到,面板后到
@@ -201,7 +244,18 @@ export default function K8sClusterDashboardPage() {
     runWithConcurrency(keys, QUERY_CONCURRENCY, async (key) => {
       const q = QUERIES[key];
       try {
-        const result = await getInstanceQuery(buildSearchParams(q.query, q.unit, idValues, instanceIdKeys, tv, RAW_VALUE_METRICS, undefined, currentInstanceInterval));
+        // 前端按声明单位(bytes/counts/percent)格式化，必须关掉服务端自动换算。
+        const result = await getInstanceQuery(buildSearchParams(
+          q.query,
+          q.unit,
+          idValues,
+          instanceIdKeys,
+          tv,
+          undefined,
+          false,
+          currentInstanceInterval,
+          { monitorObjectId, instanceId },
+        ));
         return [key, result] as const;
       } catch {
         return [key, null] as const;
@@ -211,15 +265,18 @@ export default function K8sClusterDashboardPage() {
   const loadAll = async (silent = false) => {
     const seq = loadSequence.begin();
     if (!silent) setLoading(true);
-    const heroResults = await runGroup(QUERY_GROUPS.hero, timeValues);
+    const frozenTimeValues = freezeTimeValues(timeValues);
+    const frozenRange = resolveCollectionStatusRange(frozenTimeValues);
+    if (frozenRange) setQueryTimeRange(frozenRange);
+    const heroResults = await runGroup(QUERY_GROUPS.hero, frozenTimeValues);
     if (!loadSequence.isCurrent(seq)) return;
     setRaw((prev) => (silent ? { ...prev, ...Object.fromEntries(heroResults) } : Object.fromEntries(heroResults)));
     if (!silent) setLoading(false);
-    runGroup(QUERY_GROUPS.panels, timeValues).then((panelResults) => {
+    runGroup(QUERY_GROUPS.panels, frozenTimeValues).then((panelResults) => {
       if (loadSequence.isCurrent(seq)) setRaw((prev) => ({ ...prev, ...Object.fromEntries(panelResults) }));
     });
     // KPI 卡「较上一周期」对比:取上一周期同样窗口的计数。
-    const prevTv = buildPreviousPeriodTimeValues(timeValues);
+    const prevTv = buildPreviousPeriodTimeValues(frozenTimeValues);
     runGroup(KPI_COMPARE_KEYS, prevTv).then((prevResults) => {
       if (loadSequence.isCurrent(seq)) setPreviousRaw(Object.fromEntries(prevResults));
     });
@@ -236,7 +293,6 @@ export default function K8sClusterDashboardPage() {
       return;
     }
     loadAll();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentInstanceInterval, idValuesKey, timeValues, displayMode]);
 
   useEffect(() => {
@@ -250,7 +306,6 @@ export default function K8sClusterDashboardPage() {
     return () => {
       if (timerRef.current) clearInterval(timerRef.current);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [frequence, timeValues, idValuesKey, displayMode]);
 
   // ── 派生数据 ──
@@ -285,7 +340,18 @@ export default function K8sClusterDashboardPage() {
     );
   }, [raw.collection, instanceId, resolvedInstanceName, idValues, instanceIdKeys]);
   const collectionStatus = getCollectionStatus(collectionMetric, objectFallbackName);
-  const collectionTimeline = buildCollectionStatusTimeline(collectionMetric.loadState, collectionMetric.viewData);
+  const collectionStatusRange = queryTimeRange ?? resolveCollectionStatusRange(timeValues);
+  const collectionTimeline = buildCollectionStatusTimeline(
+    collectionMetric.loadState,
+    collectionMetric.viewData,
+    collectionStatusRange?.startMs ?? Date.now() - 15 * 60_000,
+    collectionStatusRange?.endMs ?? Date.now(),
+    undefined,
+    currentInstanceInterval ? currentInstanceInterval * 1000 : undefined
+  );
+  const collectionStatusTimelineHint = collectionStatusRange
+    ? formatCollectionStatusTimelineHint(collectionStatusRange.startMs, collectionStatusRange.endMs)
+    : undefined;
 
   // 趋势数据
   const trend = useMemo(() => {
@@ -371,7 +437,8 @@ export default function K8sClusterDashboardPage() {
   // 工作负载可用度条
   const workloadBars = useMemo(() => {
     const mk = (label: string, key: string, color: string) => {
-      const v = latestScalar(raw[key]);
+      const v = latestScalarOrNull(raw[key]);
+      if (v === null) return { label, value: 0, display: '--', color, max: 100 };
       return { label, value: v, display: pct(v), color, max: 100 };
     };
     return [
@@ -423,7 +490,10 @@ export default function K8sClusterDashboardPage() {
   // 资源消耗 Top-N
   const topPodCpuBars = useMemo(() => buildTopBars(raw.topPodCpu, 'pod', '#9254de', coresDisplay), [raw.topPodCpu]);
   const topPodMemBars = useMemo(() => buildTopBars(raw.topPodMem, 'pod', '#13c2c2', bytesDisplay), [raw.topPodMem]);
-  const topNsMemBars = useMemo(() => buildTopBars(raw.topNsMem, NS_LABEL, '#13c2c2', bytesDisplay), [raw.topNsMem]);
+  const topNsMemBars = useMemo(
+    () => buildTopBars(raw.topNsMem, ['namespace', 'container_label_io_kubernetes_pod_namespace'], '#13c2c2', bytesDisplay, NS_TOP_N),
+    [raw.topNsMem]
+  );
 
   // ── 事件 ──
   const onTimeChange = (vals: number[], originValue: number | null) => {
@@ -441,11 +511,14 @@ export default function K8sClusterDashboardPage() {
     const opt = instanceOptions.find((o) => o.value === value);
     const params = new URLSearchParams(Array.from(searchParams.entries()));
     params.set('instance_id', value);
-    params.set('instance_id_values', (opt?.instanceIdValues || [value]).join(','));
+    params.set('instance_id_values', encodeInstanceIdValuesParam(
+      opt?.instanceIdValues?.length
+        ? opt.instanceIdValues
+        : resolveDashboardInstanceIdValues({ instance_id: value }),
+    ));
     params.set('instance_name', opt?.label || value);
     router.push(`?${params.toString()}`);
   };
-  const goBack = () => router.back();
   const onRefresh = () => {
     if (displayMode === 'dashboard') {
       loadAll();
@@ -456,10 +529,34 @@ export default function K8sClusterDashboardPage() {
 
   const guide = (label: string, detail: string) => [{ label, detail }];
 
+  const clusterFilterId = idValues[0] || String(instanceId || '');
+  const moreHref = (objectId: string, ordering?: string) =>
+    buildK8sClusterViewListHref({
+      objectId,
+      clusterInstanceId: clusterFilterId,
+      ordering
+    });
+  const podCpuMoreHref = moreHref(viewObjectIds.pod, K8S_VIEW_POD_CPU_ORDERING);
+  const podMemMoreHref = moreHref(viewObjectIds.pod, K8S_VIEW_POD_MEM_ORDERING);
+  const podRestartMoreHref = moreHref(viewObjectIds.pod);
+  const nodeMemMoreHref = moreHref(viewObjectIds.node, K8S_VIEW_NODE_MEM_ORDERING);
+  const renderMore = (href: string | null) =>
+    href ? (
+      <Button
+        type="link"
+        size="small"
+        className="shrink-0 px-0"
+        href={applyScreenAwareHref(href, searchParams)}
+      >
+        {t('common.more')}
+      </Button>
+    ) : null;
+
   return (
     <div className={styles.page}>
       <div className={styles.shell}>
-        <div className={styles.pageHeader}>
+        <div className={styles.unifiedShell} data-dashboard-shell="unified">
+          <div className={styles.pageIntro}>
           <DashboardPageHeader
             title={displayMode === 'metrics' ? `${objectFallbackName} 全量指标` : 'K8s 集群监控仪表盘'}
             displayMode={displayMode}
@@ -468,10 +565,11 @@ export default function K8sClusterDashboardPage() {
             onTimeChange={onTimeChange}
             onFrequenceChange={setFrequence}
             onRefresh={onRefresh}
-            onBack={goBack}
             showTimeSelector={false}
             styles={styles}
           />
+          </div>
+          <div className={styles.unifiedHostBar}>
           <DashboardInstanceCard
             instanceName={resolvedInstanceName}
             metaItems={['VMAgent', 'k8s'].map((item, i) => (
@@ -488,8 +586,10 @@ export default function K8sClusterDashboardPage() {
             timeSelectorProps={{ timeDefaultValue, onTimeChange, onFrequenceChange: setFrequence, onRefresh }}
             styles={styles}
           />
+          </div>
         </div>
 
+        <div className={styles.unifiedBelow}>
         {displayMode === 'metrics' ? (
           <div className={styles.metricsMode}>
             <div className={`${styles.panel} ${styles.fullPanel}`}>
@@ -521,13 +621,14 @@ export default function K8sClusterDashboardPage() {
         ) : (
           <>
             {/* Tier 1 · 概览:6 张等宽卡(采集状态 + 5 KPI),全 span2(=12) */}
-            <div className={styles.sectionLabel}>概览</div>
+            <DashboardSectionLabel styles={styles}>健康概览</DashboardSectionLabel>
             <section className={styles.dashboardSection}>
               <div className={styles.sectionGrid}>
                 <CollectionStatusCard
                   status={collectionStatus}
                   timeline={collectionTimeline}
-                  guideItems={guide('采集状态', '集群监控采集是否正常。')}
+                  timelineHint={collectionStatusTimelineHint}
+                  guideItems={guide('采集状态', '集群监控采集是否正常。时间线覆盖当前时间窗并均分为 18 段；绿=该段有采集，灰=该段无数据，红=查询异常。')}
                   className={styles.span2}
                   styles={styles}
                 />
@@ -552,7 +653,7 @@ export default function K8sClusterDashboardPage() {
             </section>
 
         {/* Tier 2 · 健康构成:三环统一 span4 */}
-        <div className={styles.sectionLabel}>健康构成</div>
+        <DashboardSectionLabel styles={styles}>健康构成</DashboardSectionLabel>
         <section className={styles.dashboardSection}>
           <div className={styles.sectionGrid}>
             <RingChartPanel
@@ -589,7 +690,7 @@ export default function K8sClusterDashboardPage() {
         </section>
 
         {/* Tier 3 · 资源水位:趋势(span8)+ 容量配比(span4) */}
-        <div className={styles.sectionLabel}>资源水位</div>
+        <DashboardSectionLabel styles={styles}>资源水位</DashboardSectionLabel>
         <section className={styles.dashboardSection}>
           <div className={styles.sectionGrid}>
             <TrendChartPanel
@@ -617,7 +718,7 @@ export default function K8sClusterDashboardPage() {
         </section>
 
         {/* Tier 4 · 热点排行:Pod 三个维度拆成 3 张独立小卡,其余各占 span4 */}
-        <div className={styles.sectionLabel}>热点排行</div>
+        <DashboardSectionLabel styles={styles}>热点排行</DashboardSectionLabel>
         <section className={styles.dashboardSection}>
           <div className={styles.sectionGrid}>
             <HorizontalBarPanel
@@ -625,6 +726,7 @@ export default function K8sClusterDashboardPage() {
               subtitle="核数 · 5m"
               guide={guide('Top Pod · CPU', 'CPU 消耗最高的 Pod。')}
               items={topPodCpuBars}
+              headerAction={renderMore(podCpuMoreHref)}
               tiered
               className={styles.span4}
               styles={styles}
@@ -633,6 +735,7 @@ export default function K8sClusterDashboardPage() {
               title="Top Pod · 内存"
               guide={guide('Top Pod · 内存', '内存占用最高的 Pod。')}
               items={topPodMemBars}
+              headerAction={renderMore(podMemMoreHref)}
               tiered
               className={styles.span4}
               styles={styles}
@@ -642,6 +745,7 @@ export default function K8sClusterDashboardPage() {
               subtitle="近 1h"
               guide={guide('重启 Top Pod', '近 1 小时容器重启次数最多的 Pod。')}
               items={restartBars}
+              headerAction={renderMore(podRestartMoreHref)}
               tiered
               className={styles.span4}
               styles={styles}
@@ -654,6 +758,7 @@ export default function K8sClusterDashboardPage() {
                   title="节点内存 Top"
                   guide={guide('节点内存 Top', '内存使用率最高的节点。')}
                   items={nodeMemBars}
+                  headerAction={renderMore(nodeMemMoreHref)}
                   tiered
                   className={styles.span4}
                   styles={styles}
@@ -663,6 +768,7 @@ export default function K8sClusterDashboardPage() {
                   guide={guide('Top 命名空间 · 内存', '内存占用最高的命名空间。')}
                   items={topNsMemBars}
                   tiered
+                  isEmpty={topNsMemBars.length === 0}
                   className={styles.span4}
                   styles={styles}
                 />
@@ -670,6 +776,7 @@ export default function K8sClusterDashboardPage() {
                   title="工作负载可用度"
                   guide={guide('工作负载可用度', '各类工作负载可用副本占期望副本的比例。')}
                   items={workloadBars}
+                  isEmpty={workloadBars.every((item) => item.display === '--')}
                   className={styles.span4}
                   styles={styles}
                 />
@@ -677,6 +784,7 @@ export default function K8sClusterDashboardPage() {
             </section>
           </>
         )}
+        </div>
       </div>
     </div>
   );

@@ -9,8 +9,33 @@ import type { OriginalGroup } from '@/app/system-manager/types/group';
 export interface ExtendedTreeDataNode extends TreeDataNode {
   hasAuth?: boolean;
   isVirtual?: boolean;
+  isBuiltin?: boolean;
   roleIds?: number[];
+  syncSource?: number | null;
+  parentId?: number;
   children?: ExtendedTreeDataNode[];
+}
+
+/**
+ * Convert API group response to tree data nodes
+ */
+/**
+ * Convert page organization tree nodes for GroupTreeSelect.
+ */
+export function toGroupTreeSelectNodes(nodes: ExtendedTreeDataNode[]): Array<{
+  key: number;
+  value: number;
+  title: string;
+  disabled: boolean;
+  children?: ReturnType<typeof toGroupTreeSelectNodes>;
+}> {
+  return nodes.map((node) => ({
+    key: Number(node.key),
+    value: Number(node.key),
+    title: String(node.title ?? ''),
+    disabled: node.hasAuth === false,
+    children: node.children?.length ? toGroupTreeSelectNodes(node.children) : undefined,
+  }));
 }
 
 /**
@@ -24,7 +49,10 @@ export function convertGroupsToTreeData(groups: OriginalGroup[]): ExtendedTreeDa
       title: group.name,
       hasAuth: group.hasAuth,
       isVirtual: currentIsVirtual,
+      isBuiltin: group.is_builtin === true,
       roleIds: group.role_ids || [],
+      syncSource: group.sync_source ?? null,
+      parentId: (group as OriginalGroup & { parentId?: number }).parentId,
       children: group.subGroups ? convertGroupsToTreeData(group.subGroups) : [],
     };
   });
@@ -57,6 +85,31 @@ export function findNodeByKey(tree: ExtendedTreeDataNode[], key: React.Key): Ext
   return undefined;
 }
 
+/** 目标节点的上级路径。根节点或找不到时返回空字符串。 */
+export function groupAncestorPath(tree: ExtendedTreeDataNode[], key: React.Key): string {
+  const trail = findNameTrail(tree, key);
+  if (!trail || trail.length <= 1) {
+    return '';
+  }
+  return trail.slice(0, -1).join(' / ');
+}
+
+function findNameTrail(tree: ExtendedTreeDataNode[], key: React.Key, trail: string[] = []): string[] | null {
+  for (const node of tree) {
+    const next = [...trail, String(node.title ?? '')];
+    if (String(node.key) === String(key)) {
+      return next;
+    }
+    if (node.children?.length) {
+      const found = findNameTrail(node.children, key, next);
+      if (found) {
+        return found;
+      }
+    }
+  }
+  return null;
+}
+
 /**
  * Filter tree data by search query (recursive)
  */
@@ -77,4 +130,16 @@ export function filterTreeBySearch(data: ExtendedTreeDataNode[], searchQuery: st
  */
 export function hasChildren(node: ExtendedTreeDataNode): boolean {
   return !!(node.children && node.children.length > 0);
+}
+
+export function collectExpandableKeys(nodes: ExtendedTreeDataNode[]): React.Key[] {
+  const keys: React.Key[] = [];
+  for (const node of nodes) {
+    if (!hasChildren(node)) {
+      continue;
+    }
+    keys.push(node.key as React.Key);
+    keys.push(...collectExpandableKeys(node.children || []));
+  }
+  return keys;
 }

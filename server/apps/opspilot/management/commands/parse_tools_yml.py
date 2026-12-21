@@ -10,6 +10,7 @@ from django.core.management import BaseCommand, CommandError
 
 from apps.opspilot.metis.llm.tools.tools_loader import ToolsLoader
 from apps.opspilot.models import SkillTools
+from apps.opspilot.services.asset_tags import system_tags_for_tool
 
 
 class Command(BaseCommand):
@@ -148,7 +149,7 @@ class Command(BaseCommand):
                     "description": toolkit_description,
                     "params": params_data,
                     "tools": tools,
-                    "tags": ["other"],
+                    "system_tags": system_tags_for_tool(toolkit_id),
                 },
             )
             if not skill_tool.team:
@@ -161,6 +162,11 @@ class Command(BaseCommand):
             else:
                 updated_count += 1
                 self.stdout.write(self.style.WARNING(f"↻ 更新工具集: {toolkit_name} ({toolkit_id})"))
+
+        hidden_names = ToolsLoader.CATALOG_HIDDEN_TOOL_NAMES | ToolsLoader.RETIRED_BUILTIN_TOOL_NAMES
+        removed, _details = SkillTools.objects.filter(is_build_in=True, name__in=hidden_names).delete()
+        if removed:
+            self.stdout.write(self.style.WARNING(f"已从工具目录移除 {removed} 个不展示的内置工具"))
 
         # 显示统计信息
         self.stdout.write(self.style.SUCCESS(f"\n完成！创建 {created_count} 个，更新 {updated_count} 个工具集"))

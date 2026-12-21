@@ -1,12 +1,9 @@
 """CMDB 查询条件格式化覆盖测试。
 
-对照 spec/prd/CMDB·搜索：查询参数按类型(str/int/list/id/time/bool)编译为 Cypher 条件片段。
+对照 specs/capabilities/legacy-prd-cmdb-搜索.md：查询参数按类型(str/int/list/id/time/bool)编译为 Cypher 条件片段。
 """
 
-import pytest
-
 from apps.cmdb.graph import format_type as ft
-
 
 # --------------------------------------------------------------------------
 # 直接拼接版本（FORMAT_TYPE）
@@ -15,6 +12,24 @@ from apps.cmdb.graph import format_type as ft
 
 def test_format_bool():
     assert ft.format_bool({"field": "active", "value": True}) == "n.active = True"
+
+
+def test_format_bool_false_includes_missing_property():
+    assert ft.format_bool({"field": "auto_collect", "value": False}) == "(n.auto_collect = False OR n.auto_collect IS NULL)"
+
+
+def test_format_bool_params_false_includes_missing_property():
+    collector = ft.ParameterCollector()
+    out = ft.format_bool_params({"field": "auto_collect", "value": False}, collector)
+    assert out == "(n.auto_collect = $bool1 OR n.auto_collect IS NULL)"
+    assert collector.get_params() == {"bool1": False}
+
+
+def test_format_bool_params_true_stays_equality():
+    collector = ft.ParameterCollector()
+    out = ft.format_bool_params({"field": "auto_collect", "value": True}, collector)
+    assert out == "n.auto_collect = $bool1"
+    assert collector.get_params() == {"bool1": True}
 
 
 def test_format_time():
@@ -56,6 +71,12 @@ def test_format_list_any():
     assert ft.format_list_any({"field": "tags", "value": []}) == "false"
 
 
+def test_format_list_none():
+    assert ft.format_list_none({"field": "tags", "value": ["a", "b"]}) == "(NOT ('a' IN n.tags) AND NOT ('b' IN n.tags))"
+    collector = ft.ParameterCollector()
+    assert ft.format_list_none_params({"field": "tags", "value": ["a"]}, collector).startswith("NONE(")
+
+
 def test_format_id_eq_in():
     assert ft.format_id_eq({"value": 115}) == "ID(n) = 115"
     assert ft.format_id_in({"value": [115, 116]}) == "ID(n) IN [115, 116]"
@@ -70,8 +91,25 @@ def test_compile_tag_exact_match_query():
 
 
 def test_format_type_map_complete():
-    expected = {"bool", "time", "str=", "str<>", "str*", "str[]", "user[]",
-                "int=", "int>", "int<", "int<>", "int[]", "id=", "id[]", "list[]", "list_any[]"}
+    expected = {
+        "bool",
+        "time",
+        "str=",
+        "str<>",
+        "str*",
+        "str[]",
+        "user[]",
+        "int=",
+        "int>",
+        "int<",
+        "int<>",
+        "int[]",
+        "id=",
+        "id[]",
+        "list[]",
+        "list_any[]",
+        "list_none[]",
+    }
     assert expected <= set(ft.FORMAT_TYPE.keys())
 
 
@@ -105,10 +143,29 @@ def test_format_int_eq_params():
     assert 5 in c.get_params().values()
 
 
-def test_format_list_in_params():
+def test_format_list_in_params(monkeypatch):
+    monkeypatch.setenv("FALKORDB_HOST", "localhost")
     c = ft.ParameterCollector()
     out = ft.format_list_in_params({"field": "tags", "value": [1, 2]}, c)
     assert "n.tags" in out
+    assert "CASE typeof(n.tags) WHEN 'List' THEN n.tags ELSE [n.tags] END" in out
+
+
+def test_format_list_in_params_neo4j(monkeypatch):
+    monkeypatch.setenv("FALKORDB_HOST", "")
+    c = ft.ParameterCollector()
+    out = ft.format_list_in_params({"field": "tags", "value": [1, 2]}, c)
+    assert "typeof" not in out
+    assert "CASE WHEN n.tags IS NULL THEN [] ELSE n.tags END" in out
+
+
+def test_format_list_any_params_accepts_string_or_list_field(monkeypatch):
+    monkeypatch.setenv("FALKORDB_HOST", "localhost")
+    c = ft.ParameterCollector()
+    out = ft.format_list_any_params({"field": "tag", "value": ["env:test"]}, c)
+    assert out.startswith("ANY(")
+    assert "CASE typeof(n.tag) WHEN 'List' THEN n.tag ELSE [n.tag] END" in out
+    assert ["env:test"] in c.get_params().values()
 
 
 def test_format_id_eq_params():
@@ -119,3 +176,39 @@ def test_format_id_eq_params():
 
 def test_format_type_params_map_complete():
     assert set(ft.FORMAT_TYPE_PARAMS.keys()) == set(ft.FORMAT_TYPE.keys())
+
+
+def test_cloud_id_eq_matches_int_and_legacy_string():
+    assert ft.format_int_eq({"field": "cloud", "value": 1}) == "(n.cloud = 1 OR n.cloud = '1')"
+    assert ft.format_str_eq({"field": "cloud", "value": "2"}) == "(n.cloud = 2 OR n.cloud = '2')"
+    assert ft.format_str_eq({"field": "cloud_id", "value": "3"}) == "(n.cloud_id = 3 OR n.cloud_id = '3')"
+    assert ft.format_str_eq({"field": "name", "value": "host"}) == "n.name = 'host'"
+
+
+def test_cloud_id_eq_params_matches_int_and_legacy_string():
+    collector = ft.ParameterCollector()
+    out = ft.format_int_eq_params({"field": "cloud", "value": 1}, collector)
+    params = collector.get_params()
+    assert "n.cloud = $" in out and " OR " in out
+    assert 1 in params.values()
+    assert "1" in params.values()
+
+    collector = ft.ParameterCollector()
+    out = ft.format_str_eq_params({"field": "cloud", "value": "7"}, collector)
+    params = collector.get_params()
+    assert "n.cloud = $" in out and " OR " in out
+    assert 7 in params.values()
+    assert "7" in params.values()
+
+
+def test_coerce_cloud_id_properties_normalizes_numeric_strings():
+    props = {"cloud": "1", "cloud_id": "8", "inst_name": "h"}
+    assert ft.coerce_cloud_id_properties(props) == {"cloud": 1, "cloud_id": 8, "inst_name": "h"}
+    assert ft.coerce_cloud_id_properties({"inst_name": "h"}) == {"inst_name": "h"}
+
+
+def test_attr_values_equal_cloud_int_matches_legacy_string():
+    assert ft.attr_values_equal("cloud", 1, "1") is True
+    assert ft.attr_values_equal("cloud_id", "8", 8) is True
+    assert ft.attr_values_equal("cloud", 1, "2") is False
+    assert ft.attr_values_equal("inst_name", "1", 1) is False

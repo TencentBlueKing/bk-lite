@@ -1,136 +1,94 @@
-import React, {ReactNode, useCallback, useEffect, useMemo, useRef, useState} from 'react';
-import {Button, ButtonProps, Flex, Image, message as antMessage, Popconfirm, Tooltip, Upload} from 'antd';
-import {FullscreenExitOutlined, FullscreenOutlined, PictureOutlined, SendOutlined} from '@ant-design/icons';
-import type {UploadFile} from 'antd/es/upload/interface';
-import {Bubble, Sender} from '@ant-design/x';
-import DOMPurify from 'dompurify';
-import Icon from '@/components/icon';
+import { findRegenerationMessage } from '@bk-lite/chat-content/regeneration';
+import { deriveChatTurnStatus } from '@bk-lite/chat-content/core';
+import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {Image, Input, message as antMessage, Modal, Popconfirm, Tooltip, Upload} from 'antd';
+import {DeleteOutlined, DownloadOutlined, FullscreenExitOutlined, FullscreenOutlined, LoadingOutlined, PaperClipOutlined, SendOutlined} from '@ant-design/icons';
+import { ChatContentProvider, ChatTurnStatus, ExecutionPlanPanel, normalizeThinkingText, renderChatMarkdown, sanitizeChatHtml as sanitizeHtml } from '@bk-lite/chat-content/ui';
+import '@bk-lite/chat-content/style.css';
+import useApiClient from '@/utils/request';
+import { useWikiApi } from '@/app/opspilot/api/wiki';
 import {useTranslation} from '@/utils/i18n';
-import MarkdownIt from 'markdown-it';
-import hljs from 'highlight.js';
-import 'highlight.js/styles/atom-one-dark.css';
 import styles from '../custom-chat/index.module.scss';
 import MessageActions from '../custom-chat/actions';
 import PermissionWrapper from '@/components/permission';
 import BrowserStepProgress from './BrowserStepProgress';
 import AgentStepProgress from './AgentStepProgress';
+import ToolCallGroup from './ToolCallGroup';
+import { isActivePlannedExecutionStatus } from './PlannedExecutionStatus';
 import WikiCitations from './WikiCitations';
 import ApprovalCard from './ApprovalCard';
+import WikiMaterialWriteCard from './WikiMaterialWriteCard';
 import UserChoiceCard from './UserChoiceCard';
-import {postUserChoice} from './submitUserChoice';
+import { applyAnsweredUserChoices, dropTextAfterSkillPackageConfirm, pendingUserChoice, stripChoicePromptFromContent } from './userChoiceOptions';
 import DiffReportCard from './DiffReportCard';
 import ConfigAnalysisReportCard from './ConfigAnalysisReportCard';
 import ReportDownloadCard from './ReportDownloadCard';
 import RepairCommandsCard from './RepairCommandsCard';
 import SkillView from './SkillView';
-import { hydrateGeneratedFileLinks } from './downloadUrl';
-import {CustomChatMessage} from '@/app/opspilot/types/global';
+import { hydrateGeneratedFileLinks, isRenderableReportDownload, rewriteAttachmentDownloadMentions } from './downloadUrl';
+import {CustomChatMessage, type UserChoiceRequest} from '@/app/opspilot/types/global';
 import {useSession} from 'next-auth/react';
 import {useAuth} from '@/context/auth';
 import {CustomChatSSEProps, GuideParseResult} from '@/app/opspilot/types/chat';
 import {useSSEStream} from './hooks/useSSEStream';
 import {useSendMessage} from './hooks/useSendMessage';
-import {initToolCallTooltips} from './toolCallRenderer';
+import {initToolCallTooltips, setToolCallRendererLocale} from './toolCallRenderer';
+import { setOpspilotModuleLocale } from './i18n';
+import { getStoredLocale } from '@/utils/userPreferences';
+import { stripPlannedExecutionDumps } from './plannedExecutionPayload';
 
-const normalizeThinkingText = (value?: string) => {
-  if (!value) return '';
+export function isNearChatBottom(
+  node: { scrollTop: number; scrollHeight: number; clientHeight: number },
+  threshold = 80,
+) {
+  return node.scrollHeight - node.scrollTop - node.clientHeight <= threshold;
+}
+import ContextUsageRing from './ContextUsageRing';
+import SessionFileBar from './SessionFileBar';
+import { collectSessionFiles } from './sessionFiles';
+import type { LlmContextUsage } from './llmContextUsage';
+import { useImeEnterGuard } from '@/app/opspilot/utils/imeKeyboard';
+import {
+  CHAT_ATTACHMENT_ACCEPT,
+  ChatAttachmentMeta,
+  clientFileError,
+  downloadChatAttachmentBlob,
+  fetchChatAttachmentStatus,
+  isImageMime,
+  listJobDistributeFiles,
+  uploadChatAttachment,
+  uploadJobDistributeFile,
+} from './chatAttachments';
+import DistributeFileButton from './DistributeFileButton';
+import StagedDistributeFiles from './StagedDistributeFiles';
 
-  return value
-    .replace(/<\/?think>/gi, '')
-    .replace(/^\s+/, '')
-    .replace(/\s+$/, '');
-};
-
-const ThinkingPanel: React.FC<{ thinking?: string; isThinking?: boolean }> = ({ thinking, isThinking }) => {
-  const [expanded, setExpanded] = useState(Boolean(isThinking));
-  const previousThinkingRef = useRef(Boolean(isThinking));
-
-  useEffect(() => {
-    if (isThinking) {
-      setExpanded(true);
-    } else if (previousThinkingRef.current) {
-      setExpanded(false);
-    }
-
-    previousThinkingRef.current = Boolean(isThinking);
-  }, [isThinking]);
-
-  const normalizedThinking = normalizeThinkingText(thinking);
-
-  if (!normalizedThinking && !isThinking) {
-    return null;
-  }
-
-  const statusText = isThinking ? '思考中' : '已完成思考';
-
-  return (
-    <div className={`${styles.thinkingPanel} ${isThinking ? styles.thinkingPanelActive : styles.thinkingPanelDone}`}>
-      <button
-        type="button"
-        className={styles.thinkingToggle}
-        onClick={() => setExpanded(prev => !prev)}
-      >
-        <span className={styles.thinkingMeta}>
-          <span className={`${styles.thinkingBadge} ${isThinking ? styles.thinkingBadgeActive : styles.thinkingBadgeDone}`}>
-            <span className={styles.thinkingBadgeDot} />
-            {statusText}
-          </span>
-        </span>
-        <span className={styles.thinkingAside}>
-          {isThinking && <span className={styles.thinkingDots}><span /><span /><span /></span>}
-          <span className={`${styles.thinkingIconButton} ${expanded ? styles.thinkingIconButtonExpanded : ''}`}>
-            <span className={`${styles.thinkingArrow} ${expanded ? styles.thinkingArrowExpanded : ''}`}>⌟</span>
-          </span>
-        </span>
-      </button>
-      {expanded && (
-        <div className={styles.thinkingBody}>
-          {normalizedThinking ? (
-            <div className={styles.thinkingText}>{normalizedThinking}</div>
-          ) : (
-            <div className={styles.thinkingPlaceholder}>正在整理思路...</div>
-          )}
-        </div>
-      )}
-    </div>
-  );
-};
-
-const md = new MarkdownIt({
-  html: true, // Enable raw HTML (sanitized by DOMPurify)
-  highlight: function (str: string, lang: string) {
-    if (lang && hljs.getLanguage(lang)) {
-      try {
-        return hljs.highlight(str, { language: lang }).value;
-      } catch {}
-    }
-    return '';
-  },
-});
-
-// Sanitize HTML to prevent XSS and CSS injection.
-// SECURITY: 'style' tag (block CSS) is intentionally excluded: allowing it
-// enables CSS injection via LLM prompt injection.
-// Inline style attributes are kept because guide/reference link renderers use them.
-const sanitizeHtml = (html: string): string => {
-  return DOMPurify.sanitize(html, {
-    ALLOWED_TAGS: ['p', 'br', 'strong', 'em', 'u', 'code', 'pre', 'span', 'div', 'a', 'ul', 'ol', 'li', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'blockquote', 'table', 'thead', 'tbody', 'tr', 'th', 'td', 'img', 'svg', 'use', 'button'],
-    ALLOWED_ATTR: ['class', 'style', 'href', 'target', 'rel', 'data-ref-number', 'data-chunk-id', 'data-knowledge-id', 'data-chunk-type', 'data-content', 'data-suggestion', 'data-expanded', 'data-tool-id', 'src', 'alt', 'width', 'height', 'aria-hidden'],
-    ALLOW_DATA_ATTR: false,
-  });
-};
+const messageActionsClass = `max-h-0 overflow-hidden pointer-events-none opacity-0 transition-opacity motion-reduce:transition-none
+  group-hover:mt-1 group-hover:max-h-none group-hover:overflow-visible group-hover:pointer-events-auto group-hover:opacity-100
+  group-focus-within:mt-1 group-focus-within:max-h-none group-focus-within:overflow-visible group-focus-within:pointer-events-auto group-focus-within:opacity-100
+  [@media(hover:none)]:mt-1 [@media(hover:none)]:max-h-none [@media(hover:none)]:overflow-visible [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100`;
 
 const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
   handleSendMessage,
   initialMessages = [],
+  startAtTop = false,
   mode = 'chat',
   guide,
   useAGUIProtocol = false,
   showHeader = true,
   requirePermission = true,
-  removePendingBotMessageOnCancel = false
+  removePendingBotMessageOnCancel = false,
+  conversationHistoryEnabled = true,
+  initialContextUsage = null,
+  onConversationCleared,
+  distributeFilesEnabled = false,
+  distributeSessionId,
+  onDistributeReady,
+  userTextLimit,
 }) => {
-  const { t } = useTranslation();
+  const { t, locale } = useTranslation();
+  const { post } = useApiClient();
+  const { fetchPage, fetchMaterialInfo } = useWikiApi();
+  const imeEnterGuard = useImeEnterGuard();
 
   let session = null;
   try {
@@ -141,56 +99,111 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
   }
 
   const authContext = useAuth();
-  const token = (session?.user as any)?.token || authContext?.token || null;
+  const token = authContext?.token || (session?.user as any)?.token || null;
 
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [value, setValue] = useState('');
   const [loading, setLoading] = useState(false);
-  const [imageList, setImageList] = useState<UploadFile[]>([]);
+  const [drafts, setDrafts] = useState<Array<ChatAttachmentMeta & { localId: string; file?: File }>>([]);
+  const [stagedDistributeFiles, setStagedDistributeFiles] = useState<Array<{ id: number; name: string; size: number }>>([]);
+  const [stagedListVersion, setStagedListVersion] = useState(0);
+  const draftPreviewUrls = useRef(new Set<string>());
+  useEffect(() => {
+    const owned = draftPreviewUrls.current;
+    return () => {
+      owned.forEach((url) => URL.revokeObjectURL(url));
+      owned.clear();
+    };
+  }, []);
+  const releaseDraftPreview = useCallback((url?: string) => {
+    if (url && draftPreviewUrls.current.delete(url)) {
+      URL.revokeObjectURL(url);
+    }
+  }, []);
+  const [markdownPreview, setMarkdownPreview] = useState<{ src: string; alt: string } | null>(null);
   const [messages, setMessages] = useState<CustomChatMessage[]>(
     initialMessages.length ? initialMessages : []
   );
+  const [contextUsage, setContextUsage] = useState<LlmContextUsage | null>(
+    conversationHistoryEnabled ? initialContextUsage : null
+  );
   const currentBotMessageRef = useRef<CustomChatMessage | null>(null);
   const chatContentRef = useRef<HTMLDivElement>(null);
+  const scrollAnimationFrameRef = useRef<number | null>(null);
+  const followOutputRef = useRef(true);
+  const submittingJobRef = useRef(false);
+  const [planReveal, setPlanReveal] = useState<{ messageId: string; request: number }>();
 
-  // 监听 initialMessages 变化
+  // 仅在父级提供历史消息时同步；空数组不得把正在流式的会话清空
   useEffect(() => {
-    setMessages(initialMessages.length ? initialMessages : []);
+    if (initialMessages.length) {
+      setMessages(initialMessages);
+    }
   }, [initialMessages]);
 
-  // 初始化工具调用事件处理
+  // 初始化工具调用事件处理；渲染器与协议处理器不在 React 树内，需同步当前语言
   useEffect(() => {
+    const locale = getStoredLocale() === 'en' ? 'en' : 'zh';
+    setToolCallRendererLocale(locale);
+    setOpspilotModuleLocale(locale);
     initToolCallTooltips();
   }, []);
 
   // Auto scroll
   const scrollToBottom = useCallback(() => {
-    if (chatContentRef.current) {
-      chatContentRef.current.scrollTo({
-        top: chatContentRef.current.scrollHeight,
-        behavior: 'smooth'
-      });
+    const node = chatContentRef.current;
+    if (!node || !followOutputRef.current) {
+      return;
     }
+    node.scrollTo({
+      top: node.scrollHeight,
+      behavior: 'auto'
+    });
   }, []);
 
-  useEffect(() => {
-    if (messages.length > 0) {
-      requestAnimationFrame(() => {
-        scrollToBottom();
-      });
+  const handleChatScroll = useCallback(() => {
+    const node = chatContentRef.current;
+    if (!node) {
+      return;
     }
-  }, [messages, scrollToBottom]);
+    followOutputRef.current = isNearChatBottom(node);
+  }, []);
+
+  const scheduleScrollToBottom = useCallback(() => {
+    if (scrollAnimationFrameRef.current !== null) {
+      cancelAnimationFrame(scrollAnimationFrameRef.current);
+    }
+
+    scrollAnimationFrameRef.current = requestAnimationFrame(() => {
+      scrollAnimationFrameRef.current = null;
+      scrollToBottom();
+    });
+  }, [scrollToBottom]);
+
+  useEffect(() => {
+    if (messages.length > 0 && !startAtTop) {
+      scheduleScrollToBottom();
+    }
+  }, [messages, scheduleScrollToBottom, startAtTop]);
+
+  useEffect(() => {
+    return () => {
+      if (scrollAnimationFrameRef.current !== null) {
+        cancelAnimationFrame(scrollAnimationFrameRef.current);
+      }
+    };
+  }, []);
 
   const updateMessages = useCallback(
     (newMessages: CustomChatMessage[] | ((prev: CustomChatMessage[]) => CustomChatMessage[])) => {
       setMessages(prevMessages => {
         const updatedMessages =
           typeof newMessages === 'function' ? newMessages(prevMessages) : newMessages;
-        setTimeout(() => scrollToBottom(), 50);
         return updatedMessages;
       });
+      scheduleScrollToBottom();
     },
-    [scrollToBottom]
+    [scheduleScrollToBottom]
   );
 
   // 使用自定义 Hooks
@@ -200,7 +213,36 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
       return;
     }
 
-    updateMessages(prevMessages => prevMessages.filter(msg => msg.id !== currentBotMessage.id));
+    // 只删尚未产出可见内容的占位气泡；已有正文/工具/卡片时保留，避免「问着问着内容没了」
+    updateMessages(prevMessages => {
+      const target = prevMessages.find(msg => msg.id === currentBotMessage.id);
+      if (!target) {
+        return prevMessages;
+      }
+      const hasVisibleContent = Boolean(
+        target.content ||
+        target.thinking ||
+        target.isThinking ||
+        (target.toolCalls && target.toolCalls.length > 0) ||
+        (target.userChoiceRequests && target.userChoiceRequests.length > 0) ||
+        (target.approvalRequests && target.approvalRequests.length > 0) ||
+        (target.wikiMaterialWrites && target.wikiMaterialWrites.length > 0) ||
+        (target.configDiffReports && target.configDiffReports.length > 0) ||
+        (target.configAnalysisReports && target.configAnalysisReports.length > 0) ||
+        (target.reportFileDownloads && target.reportFileDownloads.length > 0) ||
+        (target.repairCommands && target.repairCommands.length > 0) ||
+        (target.plannedExecutionSteps && target.plannedExecutionSteps.length > 0) ||
+        target.jobOutputs?.length ||
+        target.jobSubmitted ||
+        target.jobFollowupFailures?.length ||
+        target.jobTaskOutcome ||
+        (target.browserStepsHistory && target.browserStepsHistory.steps.length > 0)
+      );
+      if (hasVisibleContent) {
+        return prevMessages;
+      }
+      return prevMessages.filter(msg => msg.id !== currentBotMessage.id);
+    });
     currentBotMessageRef.current = null;
   }, [updateMessages]);
 
@@ -211,6 +253,7 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
     setLoading,
     t,
     onCancelCleanup: removePendingBotMessageOnCancel ? removeCurrentPendingBotMessage : undefined,
+    onContextUsage: setContextUsage,
   });
 
   const { sendMessage } = useSendMessage({
@@ -225,16 +268,57 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
     t
   });
 
-  const pendingChoice = useMemo(() => {
-    for (let i = messages.length - 1; i >= 0; i--) {
-      const requests = messages[i].userChoiceRequests;
-      if (requests?.length) {
-        const pending = requests.find(request => request.status === 'pending');
-        if (pending) return pending;
-      }
-    }
-    return null;
-  }, [messages]);
+  const lastMessage = messages[messages.length - 1];
+  const pendingChoice = lastMessage?.role === 'bot' ? pendingUserChoice(lastMessage.userChoiceRequests) : undefined;
+  const statusMessage = lastMessage?.role === 'bot' && (!loading || lastMessage.id === currentBotMessageRef.current?.id) ? lastMessage : undefined;
+  const activeChoice = statusMessage ? pendingChoice : undefined;
+  const activeApproval = statusMessage?.approvalRequests?.find(request => request.status === 'pending');
+  const statusTools = statusMessage?.toolCalls || [];
+  const currentTool = [...statusTools].reverse().find(tool => tool.status === 'calling')?.name;
+  const turnStatus = deriveChatTurnStatus({
+    active: loading,
+    waitingForConfirmation: Boolean(activeChoice || activeApproval),
+    waitingForTarget: activeChoice?.purpose === 'job_target',
+    submittedConfirmation: loading && submittingJobRef.current,
+    startedAt: currentBotMessageRef.current?.createAt ? Date.parse(currentBotMessageRef.current.createAt) : undefined,
+    plannedExecutionStatus: statusMessage?.plannedExecutionStatus ?? undefined,
+    plannedExecutionActivity: statusMessage?.plannedExecutionActivity,
+    currentTool,
+    isThinking: statusMessage?.isThinking,
+    isAnalyzingResult: Boolean(statusTools.length && !currentTool && !statusMessage?.content?.trim()),
+    jobSubmitted: statusMessage?.jobSubmitted,
+    jobOutputs: statusMessage?.jobOutputs,
+    jobOutcome: statusMessage?.jobTaskOutcome,
+    hasUnconfirmedOutcome: statusMessage?.plannedExecutionSteps?.some(step => step.status === 'unconfirmed'),
+  });
+  const hasTurnProcess = Boolean(statusMessage && (
+    statusTools.length || statusMessage.plannedExecutionSteps?.length || statusMessage.plannedExecutionActivity ||
+    statusMessage.plannedExecutionStatus || statusMessage.jobOutputs?.length || statusMessage.jobSubmitted ||
+    statusMessage.thinking || statusMessage.isThinking || statusMessage.jobTaskOutcome
+  ));
+  const findTurnElement = (messageId: string) =>
+    Array.from(chatContentRef.current?.querySelectorAll<HTMLElement>('[data-chat-turn-message]') || [])
+      .find(element => element.dataset.chatTurnMessage === messageId);
+
+  const viewTurnProcess = () => {
+    if (!statusMessage) return;
+    const toggle = findTurnElement(statusMessage.id)?.querySelector<HTMLElement>('[data-execution-plan-toggle]');
+    followOutputRef.current = false;
+    setPlanReveal(previous => ({ messageId: statusMessage.id, request: (previous?.request || 0) + 1 }));
+    toggle?.focus({ preventScroll: true });
+    toggle?.scrollIntoView?.({ block: 'nearest' });
+  };
+  const viewTurnConfirmation = () => {
+    if (!statusMessage) return;
+    const requestId = activeChoice?.choice_id ?? activeApproval?.tool_call_id;
+    if (!requestId) return;
+    const card = Array.from(findTurnElement(statusMessage.id)?.querySelectorAll<HTMLElement>('[data-chat-confirmation-id]') || [])
+      .find(element => element.dataset.chatConfirmationId === requestId);
+    card?.focus({ preventScroll: true });
+    card?.scrollIntoView?.({ block: 'nearest' });
+  };
+
+  const displayMessages = useMemo(() => applyAnsweredUserChoices(messages), [messages]);
 
   // Parse guide with proper HTML escaping
   const parseGuideItems = useCallback((guideText: string): GuideParseResult => {
@@ -258,13 +342,10 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
         .replace(/'/g, '&#39;');
     };
 
-    const processedText = escapeHtml(guideText).replace(/\n/g, '<br>');
-    const renderedHtml = processedText.replace(/\[([^\]]+)\]/g, (match, content) => {
-      const escapedContent = escapeHtml(content);
-      return `<span class="guide-clickable-item" data-content="${escapedContent}" style="color: #1890ff; cursor: pointer; font-weight: 600; margin: 0 2px;">${escapedContent}</span>`;
-    });
+    // 纯文本引导语（去掉 [问题] 标签）
+    const pureIntro = escapeHtml(guideText.replace(/\[([^\]]+)\]/g, '').trim()).replace(/\n/g, '<br>');
 
-    return { text: guideText, items, renderedHtml: sanitizeHtml(renderedHtml) };
+    return { text: guideText, items, renderedHtml: pureIntro };
   }, []);
 
   // Parse links with proper HTML escaping
@@ -328,24 +409,26 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
   // Handle clicks
   const handleGuideClick = useCallback(
     (event: React.MouseEvent<HTMLDivElement>) => {
+      if (mode !== 'chat') return;
       const target = event.target as HTMLElement;
       if (target.classList.contains('guide-clickable-item')) {
         const content = target.getAttribute('data-content');
         if (content) sendMessage(content);
       }
     },
-    [sendMessage]
+    [mode, sendMessage]
   );
 
   const handleSuggestionClick = useCallback(
     (event: React.MouseEvent<HTMLDivElement>) => {
+      if (mode !== 'chat') return;
       const target = event.target as HTMLElement;
       if (target.classList.contains('suggestion-button')) {
         const suggestionText = target.getAttribute('data-suggestion');
         if (suggestionText) sendMessage(suggestionText);
       }
     },
-    [sendMessage]
+    [mode, sendMessage]
   );
 
   // 处理工具调用组的展开/折叠
@@ -402,73 +485,249 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
     []
   );
 
+  const handleMarkdownBodyClick = useCallback(
+    (event: React.MouseEvent<HTMLDivElement>) => {
+      const target = event.target;
+      if (target instanceof HTMLImageElement || (target instanceof HTMLElement && target.tagName === 'IMG')) {
+        const image = target as HTMLImageElement;
+        const src = image.currentSrc || image.getAttribute('src') || image.src;
+        if (src) {
+          event.preventDefault();
+          event.stopPropagation();
+          setMarkdownPreview({ src, alt: image.alt || '' });
+          return;
+        }
+      }
+      handleToolCallClick(event);
+      handleSuggestionClick(event);
+    },
+    [handleSuggestionClick, handleToolCallClick]
+  );
+
   const handleFullscreenToggle = () => setIsFullscreen(!isFullscreen);
 
   const handleClearMessages = () => {
     stopSSEConnection();
     updateMessages([]);
     currentBotMessageRef.current = null;
+    setContextUsage(null);
+    onConversationCleared?.();
   };
 
-  const handleSend = useCallback(
-    async (msg: string, images?: UploadFile[]) => {
-      if (pendingChoice && msg.trim() && token) {
-        const answer = msg.trim();
-        try {
-          await postUserChoice(token, {
-            execution_id: pendingChoice.execution_id,
-            node_id: pendingChoice.node_id,
-            choice_id: pendingChoice.choice_id,
-            selected: [answer],
-          });
-          updateMessages(prev => prev.map(message => {
-            if (!message.userChoiceRequests) return message;
-            return {
-              ...message,
-              userChoiceRequests: message.userChoiceRequests.map(request =>
-                request.choice_id === pendingChoice.choice_id
-                  ? { ...request, status: 'submitted' as const, selected: [answer] }
-                  : request
-              ),
-            };
-          }));
-        } catch {
-          antMessage.error(t('chat.choiceSubmitFailed'));
+  const attachmentPreviews = useRef(new Map<number, { url?: string }>());
+
+  useEffect(() => {
+    const previews = attachmentPreviews.current;
+    return () => {
+      previews.forEach(({ url }) => {
+        if (url) URL.revokeObjectURL(url);
+      });
+      previews.clear();
+    };
+  }, []);
+
+  useEffect(() => {
+    const previews = attachmentPreviews.current;
+    const visibleIds = new Set(messages.flatMap((msg) => (
+      (msg.attachments || []).filter((item) => isImageMime(item.mime)).map((item) => item.id)
+    )));
+    previews.forEach(({ url }, id) => {
+      if (!visibleIds.has(id)) {
+        if (url) URL.revokeObjectURL(url);
+        previews.delete(id);
+      }
+    });
+    if (!token) return;
+    const applyPreview = (id: number, previewUrl: string) => {
+      updateMessages((prev) => prev.map((item) => ({
+        ...item,
+        attachments: item.attachments?.map((current) => (
+          current.id === id ? { ...current, previewUrl } : current
+        )),
+      })));
+    };
+    messages.forEach((msg) => {
+      (msg.attachments || []).forEach((attachment) => {
+        if (!isImageMime(attachment.mime) || attachment.previewUrl) {
+          return;
         }
+        const existing = previews.get(attachment.id);
+        if (existing) {
+          if (existing.url) applyPreview(attachment.id, existing.url);
+          return;
+        }
+        const preview: { url?: string } = {};
+        previews.set(attachment.id, preview);
+        downloadChatAttachmentBlob(attachment.id, token)
+          .then((blob) => {
+            if (previews.get(attachment.id) !== preview) return;
+            const previewUrl = URL.createObjectURL(blob);
+            preview.url = previewUrl;
+            applyPreview(attachment.id, previewUrl);
+          })
+          .catch(() => undefined);
+      });
+    });
+  }, [messages, token, updateMessages]);
+
+  useEffect(() => {
+    if (!conversationHistoryEnabled) {
+      setContextUsage(null);
+      return;
+    }
+    setContextUsage(initialContextUsage ?? null);
+  }, [conversationHistoryEnabled, initialContextUsage]);
+
+  const hasPendingDraft = drafts.some((item) => item.status === 'pending');
+  const readyDrafts = drafts.filter((item) => item.status === 'ready' && item.id);
+  const overUserTextLimit = userTextLimit != null && Array.from(value).length > userTextLimit;
+
+  const handleSend = useCallback(
+    async (msg: string, attachments?: ChatAttachmentMeta[], choice?: { choiceId?: string; optionKey?: string; selectedKeys?: string[] }) => {
+      if (mode === 'display' || (choice?.choiceId && choice.choiceId !== pendingChoice?.choice_id)) return false;
+      if (userTextLimit != null && Array.from(msg).length > userTextLimit) return false;
+      const ready = (attachments || []).filter((item) => item.status === 'ready' && item.id);
+      if ((msg.trim() || ready.length > 0) && !loading && token && !hasPendingDraft) {
+        followOutputRef.current = true;
+        currentBotMessageRef.current = null;
+        submittingJobRef.current = Boolean(
+          pendingChoice?.purpose === 'job_confirmation' && choice?.optionKey &&
+          choice.optionKey === pendingChoice.options[0]?.key
+        );
+        const files = ready.map((item) => ({
+          id: item.id,
+          name: item.name,
+          mime: item.mime,
+          size: item.size,
+          status: item.status,
+        }));
+        const reply = choice || (pendingChoice ? { replyToChoiceId: pendingChoice.choice_id } : undefined);
+        try {
+          if (reply) return await sendMessage(msg, messages, files, reply);
+          return await sendMessage(msg, messages, files);
+        } finally {
+          submittingJobRef.current = false;
+        }
+      }
+      return false;
+    },
+    [hasPendingDraft, loading, token, sendMessage, messages, mode, pendingChoice, userTextLimit]
+  );
+
+  useEffect(() => {
+    const pending = drafts.filter((item) => item.status === 'pending' && item.id);
+    if (!pending.length || !token) {
+      return undefined;
+    }
+    const timer = window.setInterval(() => {
+      pending.forEach((item) => {
+        fetchChatAttachmentStatus(item.id, token)
+          .then((next) => {
+            setDrafts((current) => current.map((draft) => (
+              draft.id === item.id ? { ...draft, status: next.status, failure_reason: next.failure_reason } : draft
+            )));
+          })
+          .catch(() => undefined);
+      });
+    }, 1500);
+    return () => window.clearInterval(timer);
+  }, [drafts, token]);
+
+  const enqueueFile = useCallback(async (file: File) => {
+    const error = clientFileError(file, drafts.length);
+    if (error) {
+      antMessage.error(error);
+      return;
+    }
+    const localId = `${file.name}-${Date.now()}`;
+    const previewUrl = isImageMime(file.type) ? URL.createObjectURL(file) : undefined;
+    if (previewUrl) draftPreviewUrls.current.add(previewUrl);
+    setDrafts((current) => [...current, {
+      localId,
+      id: 0,
+      name: file.name,
+      mime: file.type || 'application/octet-stream',
+      size: file.size,
+      status: 'pending',
+      previewUrl,
+      file,
+    }]);
+    try {
+      const uploaded = await uploadChatAttachment(file, token);
+      setDrafts((current) => current.map((draft) => (
+        draft.localId === localId ? { ...draft, ...uploaded, previewUrl: draft.previewUrl } : draft
+      )));
+    } catch (uploadError) {
+      setDrafts((current) => current.map((draft) => (
+        draft.localId === localId ? { ...draft, status: 'failed', failure_reason: uploadError instanceof Error ? uploadError.message : '上传失败' } : draft
+      )));
+    }
+  }, [drafts.length, token]);
+
+  useEffect(() => {
+    setStagedDistributeFiles([]);
+  }, [distributeFilesEnabled, distributeSessionId]);
+
+  useEffect(() => {
+    if (!distributeFilesEnabled || !distributeSessionId) {
+      return;
+    }
+    let cancelled = false;
+    listJobDistributeFiles(token, distributeSessionId)
+      .then((files) => {
+        if (!cancelled) {
+          setStagedDistributeFiles(files);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [distributeFilesEnabled, distributeSessionId, stagedListVersion, token]);
+
+  const stageDistributeFile = useCallback(async (file: File, distributeNow: boolean) => {
+    if (!distributeSessionId) {
+      antMessage.error(t('chat.distributeNeedSession', '请先开始会话'));
+      return;
+    }
+    try {
+      const uploaded = await uploadJobDistributeFile(file, token, distributeSessionId);
+      setStagedDistributeFiles((current) => (
+        current.some((item) => item.id === uploaded.id) ? current : [...current, uploaded]
+      ));
+      setStagedListVersion((version) => version + 1);
+      if (!distributeNow) {
+        antMessage.success(t('chat.distributeStaged', '已暂存，之后在本会话说明要分发即可'));
         return;
       }
-
-      if ((msg.trim() || (images && images.length > 0)) && !loading && token) {
-        currentBotMessageRef.current = null;
-
-        // Convert images to base64
-        let imageData: any[] | undefined;
-        if (images && images.length > 0) {
-          imageData = await Promise.all(
-            images.map(async (file) => {
-              if (file.originFileObj) {
-                const base64 = await new Promise<string>((resolve) => {
-                  const reader = new FileReader();
-                  reader.onloadend = () => resolve(reader.result as string);
-                  reader.readAsDataURL(file.originFileObj as File);
-                });
-                return {
-                  id: file.uid,
-                  url: base64,
-                  name: file.name,
-                  status: 'done'
-                };
-              }
-              return null;
-            })
-          ).then(results => results.filter(Boolean));
-        }
-
-        await sendMessage(msg, messages, imageData);
+      if (!token || loading) {
+        antMessage.success(t('chat.distributeStaged', '已暂存，之后在本会话说明要分发即可'));
+        return;
       }
-    },
-    [pendingChoice, loading, token, sendMessage, messages, updateMessages, t]
-  );
+      onDistributeReady?.([uploaded.id]);
+      // 确认框会等到 onOk 结束。对话一发出就返回，不要把整段执行留在弹窗后面。
+      void sendMessage(`请分发文件 ${uploaded.name}`);
+    } catch (uploadError) {
+      antMessage.error(uploadError instanceof Error ? uploadError.message : t('chat.distributeFailed', '分发文件暂存失败'));
+    }
+  }, [distributeSessionId, loading, onDistributeReady, sendMessage, t, token]);
+
+  const askDistributeFile = useCallback((file: File) => {
+    // 技能测试和 Web 发布共用。平台发布的对应实现是 webchat DistributeAskDialog。
+    Modal.confirm({
+      title: t('chat.distributeAsk', '是否现在分发'),
+      content: file.name,
+      okText: t('chat.distributeNow', '现在分发'),
+      cancelText: t('chat.distributeLater', '先暂存'),
+      width: 416,
+      centered: false,
+      icon: undefined,
+      okButtonProps: { danger: false },
+      maskClosable: false,
+      onOk: () => stageDistributeFile(file, true),
+      onCancel: () => stageDistributeFile(file, false),
+    });
+  }, [stageDistributeFile, t]);
 
   const handleCopyMessage = (content: string) => {
     // 移除 HTML 标签，保留纯文本
@@ -505,11 +764,14 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
   };
 
   const handleRegenerateMessage = useCallback(
-    async () => {
-      const lastUserMessage = messages.filter(msg => msg.role === 'user').pop();
-      if (lastUserMessage && token) {
-        await sendMessage(lastUserMessage.content, messages);
-      }
+    async (id: string) => {
+      if (!token) return;
+
+      const userMessage = findRegenerationMessage(messages, id);
+      if (!userMessage) return;
+      followOutputRef.current = true;
+      // 保留全部对话记录，仅用被点击消息对应的问题重新生成（在末尾追加新答案）
+      await sendMessage(userMessage.content, messages, userMessage.attachments);
     },
     [messages, token, sendMessage]
   );
@@ -524,46 +786,72 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
     }));
   }, [updateMessages]);
 
-  const handleUserChoiceSubmit = useCallback((choiceId: string, status: 'submitted' | 'timeout', selected: string[]) => {
-    updateMessages(prev => prev.map(msg => {
-      if (!msg.userChoiceRequests) return msg;
-      const updated = msg.userChoiceRequests.map(req =>
-        req.choice_id === choiceId ? { ...req, status, selected } : req
-      );
-      return { ...msg, userChoiceRequests: updated };
-    }));
-  }, [updateMessages]);
-
   const renderContent = (msg: CustomChatMessage) => {
-    const { content, images, browserStepsHistory, thinking, isThinking, approvalRequests, userChoiceRequests, configDiffReports, configAnalysisReports, reportFileDownloads, repairCommands, agentStepProgress, skillViews } = msg;
+    const { content, browserStepsHistory, thinking, isThinking, approvalRequests, userChoiceRequests, configDiffReports, configAnalysisReports, reportFileDownloads, repairCommands, agentStepProgress, skillViews, plannedExecutionSteps, plannedExecutionStatus, toolCalls, isStreamingTools, wikiMaterialWrites } = msg;
+    const renderChoice = (request: UserChoiceRequest) => {
+      const inactive = mode === 'display' || !token || hasPendingDraft
+        || msg.id !== lastMessage?.id || request.choice_id !== pendingChoice?.choice_id;
+      return (
+        <div key={request.choice_id} data-chat-confirmation-id={request.choice_id} tabIndex={-1}>
+          <UserChoiceCard
+            request={request}
+            token={token || ''}
+            onSendMessage={(text, choice) => handleSend(text, undefined, choice)}
+            readOnly={inactive}
+            locked={!inactive && loading}
+          />
+        </div>
+      );
+    };
+    const renderApproval = (request: NonNullable<CustomChatMessage['approvalRequests']>[number]) => (
+      <div key={request.tool_call_id} data-chat-confirmation-id={request.tool_call_id} tabIndex={-1}>
+        <ApprovalCard
+          request={request}
+          token={token || ''}
+          onDecision={handleApprovalDecision}
+          readOnly={mode === 'display'}
+        />
+      </div>
+    );
     const visibleReportFileDownloads = Array.isArray(reportFileDownloads)
-      ? reportFileDownloads.filter(download => Boolean(download.content_base64))
+      ? reportFileDownloads.filter(isRenderableReportDownload)
       : [];
 
-    let replacedContent = parseReferenceLinks(content || '');
+    const isCurrentTurn = msg.id === currentBotMessageRef.current?.id;
+    const isStreaming = Boolean(isStreamingTools || (loading && isCurrentTurn));
+    const waitingForConfirmation = mode !== 'display' && msg.id === lastMessage?.id &&
+      Boolean(pendingChoice || approvalRequests?.some(request => request.status === 'pending'));
+    const phase = plannedExecutionStatus?.phase;
+    const planning = isStreaming && (phase === 'planning' || phase === 'replanning') ? phase : undefined;
+    const browserProgress = browserStepsHistory?.steps.length ? browserStepsHistory : undefined;
+    const activity = isStreaming && !waitingForConfirmation ? msg.plannedExecutionActivity : undefined;
+    const hasProgress = Boolean(agentStepProgress?.length || browserProgress);
+
+    let replacedContent = parseReferenceLinks(stripPlannedExecutionDumps(content || ''));
+    replacedContent = stripChoicePromptFromContent(replacedContent, userChoiceRequests);
+    replacedContent = dropTextAfterSkillPackageConfirm(replacedContent, userChoiceRequests);
     replacedContent = parseSuggestionLinks(replacedContent);
+    replacedContent = rewriteAttachmentDownloadMentions(replacedContent, reportFileDownloads);
 
     // Split content at placeholder markers and render components inline
     const renderContentWithInlineComponents = () => {
-      if (!content) return null;
-
-      // Check if content has inline markers
+      // 规划执行时正文常为空，仍要渲染 userChoice / approval 卡片
       const markerPattern = /<!--(CONFIG_DIFF|CONFIG_ANALYSIS|USER_CHOICE):([^>]+)-->/g;
       const hasMarkers = markerPattern.test(replacedContent);
 
       if (!hasMarkers) {
-        // No markers — render as single block with fallback positions
-        const html = sanitizeHtml(hydrateGeneratedFileLinks(sanitizeHtml(md.render(replacedContent)), reportFileDownloads));
+        const html = replacedContent.trim()
+          ? sanitizeHtml(hydrateGeneratedFileLinks(sanitizeHtml(renderChatMarkdown(replacedContent, true)), reportFileDownloads))
+          : '';
         return (
           <>
-            <div
-              dangerouslySetInnerHTML={{ __html: html }}
-              className={styles.markdownBody}
-              onClick={e => {
-                handleToolCallClick(e);
-                handleSuggestionClick(e);
-              }}
-            />
+            {html ? (
+              <div
+                dangerouslySetInnerHTML={{ __html: html }}
+                className="chat-markdown"
+                onClick={handleMarkdownBodyClick}
+              />
+            ) : null}
             {Array.isArray(configDiffReports) && configDiffReports.length > 0 && (
               <div className="mt-2">
                 {[...configDiffReports].sort((a, b) => (a.received_at || 0) - (b.received_at || 0)).map(report => (
@@ -594,26 +882,25 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
             )}
             {Array.isArray(approvalRequests) && approvalRequests.length > 0 && (
               <div className="mt-2">
-                {approvalRequests.map(req => (
-                  <ApprovalCard
-                    key={req.tool_call_id}
-                    request={req}
-                    token={token || ''}
-                    onDecision={handleApprovalDecision}
+                {approvalRequests.map(renderApproval)}
+              </div>
+            )}
+            {Array.isArray(wikiMaterialWrites) && wikiMaterialWrites.length > 0 && (
+              <div className="mt-2">
+                {wikiMaterialWrites.map(item => (
+                  <WikiMaterialWriteCard
+                    key={item.material_id}
+                    materialId={item.material_id}
+                    phase={item.phase}
+                    summary={item.summary}
+                    readOnly={mode === 'display'}
                   />
                 ))}
               </div>
             )}
             {Array.isArray(userChoiceRequests) && userChoiceRequests.length > 0 && (
               <div className="mt-2">
-                {userChoiceRequests.map(req => (
-                  <UserChoiceCard
-                    key={req.choice_id}
-                    request={req}
-                    token={token || ''}
-                    onSubmit={handleUserChoiceSubmit}
-                  />
-                ))}
+                {userChoiceRequests.map(renderChoice)}
               </div>
             )}
           </>
@@ -638,16 +925,13 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
       for (let i = 0; i < segments.length; i++) {
         const segment = segments[i].trim();
         if (segment) {
-          const segHtml = sanitizeHtml(hydrateGeneratedFileLinks(sanitizeHtml(md.render(segment)), reportFileDownloads));
+          const segHtml = sanitizeHtml(hydrateGeneratedFileLinks(sanitizeHtml(renderChatMarkdown(segment, true)), reportFileDownloads));
           elements.push(
             <div
               key={`seg-${i}`}
               dangerouslySetInnerHTML={{ __html: segHtml }}
-              className={styles.markdownBody}
-              onClick={e => {
-                handleToolCallClick(e);
-                handleSuggestionClick(e);
-              }}
+              className="chat-markdown"
+              onClick={handleMarkdownBodyClick}
             />
           );
         }
@@ -670,14 +954,7 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
             const req = userChoiceRequests?.find(r => r.choice_id === marker.id);
             if (req) {
               renderedChoiceIds.add(marker.id);
-              elements.push(
-                <UserChoiceCard
-                  key={`choice-${marker.id}`}
-                  request={req}
-                  token={token || ''}
-                  onSubmit={handleUserChoiceSubmit}
-                />
-              );
+              elements.push(renderChoice(req));
             }
           }
         }
@@ -729,12 +1006,20 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
       if (Array.isArray(approvalRequests) && approvalRequests.length > 0) {
         elements.push(
           <div key="approvals" className="mt-2">
-            {approvalRequests.map(req => (
-              <ApprovalCard
-                key={req.tool_call_id}
-                request={req}
-                token={token || ''}
-                onDecision={handleApprovalDecision}
+            {approvalRequests.map(renderApproval)}
+          </div>
+        );
+      }
+      if (Array.isArray(wikiMaterialWrites) && wikiMaterialWrites.length > 0) {
+        elements.push(
+          <div key="wiki-material-writes" className="mt-2">
+            {wikiMaterialWrites.map(item => (
+              <WikiMaterialWriteCard
+                key={item.material_id}
+                materialId={item.material_id}
+                phase={item.phase}
+                summary={item.summary}
+                readOnly={mode === 'display'}
               />
             ))}
           </div>
@@ -743,14 +1028,7 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
       if (remainingChoices.length > 0) {
         elements.push(
           <div key="remaining-choices" className="mt-2">
-            {remainingChoices.map(req => (
-              <UserChoiceCard
-                key={req.choice_id}
-                request={req}
-                token={token || ''}
-                onSubmit={handleUserChoiceSubmit}
-              />
-            ))}
+            {remainingChoices.map(renderChoice)}
           </div>
         );
       }
@@ -760,192 +1038,286 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
 
     return (
       <>
-        {images && images.length > 0 && (
-          <div className="flex flex-wrap gap-2 mb-2">
-            <Image.PreviewGroup>
-              {images.map((img) => (
-                <Image
-                  key={img.id}
-                  src={img.url}
-                  alt={img.name || 'image'}
-                  width={120}
-                  height={120}
-                  className="rounded object-cover"
-                />
-              ))}
-            </Image.PreviewGroup>
+        {Array.isArray(msg.attachments) && msg.attachments.length > 0 && (
+          <div className="mb-2 flex flex-wrap gap-2">
+            {msg.attachments.map((item) => (
+              isImageMime(item.mime) && item.previewUrl ? (
+                <img key={item.id} src={item.previewUrl} alt={item.name} className="h-[120px] w-[120px] rounded object-cover" />
+              ) : (
+                <button
+                  key={item.id}
+                  type="button"
+                  title={t('chat.downloadFile', '点击下载')}
+                  className="group inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--color-border-1)] bg-[var(--color-bg)] px-3 py-1.5 text-xs text-[var(--color-text-1)] shadow-xs transition-all hover:border-[var(--color-primary)] hover:bg-[var(--color-primary-bg)] hover:text-[var(--color-primary)]"
+                  onClick={() => {
+                    downloadChatAttachmentBlob(item.id, token)
+                      .then((blob) => {
+                        const url = URL.createObjectURL(blob);
+                        const link = document.createElement('a');
+                        link.href = url;
+                        link.download = item.name;
+                        link.click();
+                        URL.revokeObjectURL(url);
+                      })
+                      .catch(() => antMessage.error(t('chat.downloadFailed', '下载失败')));
+                  }}
+                >
+                  <span>{item.name}</span>
+                  <DownloadOutlined className="text-[11px] opacity-0 transition-opacity group-hover:opacity-100" />
+                </button>
+              )
+            ))}
           </div>
         )}
-        <ThinkingPanel thinking={thinking} isThinking={isThinking} />
+        <ExecutionPlanPanel
+          steps={plannedExecutionSteps}
+          tools={toolCalls}
+          renderTools={(calls, streaming) => <ToolCallGroup toolCalls={calls} isStreaming={streaming} />}
+          analysis={thinking}
+          isAnalyzing={Boolean(isStreaming && isThinking)}
+          isStreaming={isStreaming}
+          waitingForConfirmation={waitingForConfirmation}
+          planning={planning}
+          activity={activity}
+          outputs={msg.jobOutputs}
+          failures={msg.jobFollowupFailures}
+          outcome={msg.jobTaskOutcome}
+          jobSubmitted={msg.jobSubmitted}
+          revealRequest={planReveal?.messageId === msg.id ? planReveal.request : undefined}
+        >
+          {hasProgress && (
+            <>
+              {!!agentStepProgress?.length && <AgentStepProgress steps={agentStepProgress} />}
+              {browserProgress && <BrowserStepProgress history={browserProgress} />}
+            </>
+          )}
+        </ExecutionPlanPanel>
         <SkillView items={skillViews} />
-        {Array.isArray(agentStepProgress) && agentStepProgress.length > 0 && (
-          <AgentStepProgress steps={agentStepProgress} />
-        )}
-        {browserStepsHistory && browserStepsHistory.steps.length > 0 && (
-          <BrowserStepProgress history={browserStepsHistory} />
-        )}
         {renderContentWithInlineComponents()}
-        {!!msg.wikiCitations?.length && <WikiCitations citations={msg.wikiCitations} content={msg.content} />}
+        {!!msg.wikiCitations?.length && <WikiCitations citations={msg.wikiCitations} content={replacedContent} />}
       </>
     );
   };
 
-  const renderSend = (props: ButtonProps & { ignoreLoading?: boolean; placeholder?: string } = {}) => {
-    const { ignoreLoading, placeholder, ...btnProps } = props;
+  const renderSend = (props: { ignoreLoading?: boolean; placeholder?: string } = {}) => {
+    const { ignoreLoading, placeholder } = props;
 
-    const uploadButton = (
-      <Upload
-        accept="image/*"
-        fileList={[]}
-        beforeUpload={(file) => {
-          const isImage = file.type.startsWith('image/');
-          if (!isImage) {
-            antMessage.error(t('chat.onlyImageAllowed') || '只能上传图片文件');
-            return Upload.LIST_IGNORE;
-          }
-          const isLt5M = file.size / 1024 / 1024 < 5;
-          if (!isLt5M) {
-            antMessage.error(t('chat.imageTooLarge') || '图片大小不能超过 5MB');
-            return Upload.LIST_IGNORE;
-          }
-          setImageList(prev => [...prev, {
-            uid: file.uid,
-            name: file.name,
-            status: 'done',
-            originFileObj: file
-          } as any]);
-          return Upload.LIST_IGNORE;
-        }}
-        showUploadList={false}
-      >
-        <Button
-          type="text"
-          icon={<PictureOutlined />}
-          disabled={loading}
-          title={t('chat.uploadImage') || '上传图片'}
-        />
-      </Upload>
-    );
-
-    const senderComponent = (
-      <div className="relative">
-        {imageList.length > 0 && (
-          <div className="flex flex-wrap gap-2 mb-2 p-2 bg-gray-50 rounded">
-            {imageList.map((file) => {
-              const previewUrl = file.originFileObj && typeof window !== 'undefined'
-                ? URL.createObjectURL(file.originFileObj)
-                : '';
-
-              return (
-                <div key={file.uid} className="relative group">
-                  {previewUrl && (
-                    <img
-                      src={previewUrl}
-                      alt={file.name}
-                      className="w-16 h-16 object-cover rounded"
-                    />
-                  )}
-                  <Button
-                    type="text"
-                    danger
-                    size="small"
-                    className="absolute top-0 right-0 opacity-0 group-hover:opacity-100 transition-opacity"
-                    onClick={() => setImageList(imageList.filter(item => item.uid !== file.uid))}
-                  >
-                    ×
-                  </Button>
-                </div>
-              );
-            })}
+    const composerComponent = (
+      <div className="relative rounded-xl border border-[var(--color-border-1)] bg-[var(--color-bg)] transition-all focus-within:border-[var(--color-primary)] focus-within:ring-2 focus-within:ring-[var(--color-primary-bg-active)]">
+        {distributeFilesEnabled ? (
+          <StagedDistributeFiles
+            files={stagedDistributeFiles}
+            label={t('chat.stagedDistributeFiles', '待分发文件')}
+          />
+        ) : null}
+        {drafts.length > 0 && (
+          <div className="flex flex-wrap gap-2 p-2.5 pb-0">
+            {drafts.map((draft) => (
+              <div key={draft.localId} className="flex items-center gap-1 rounded-md border border-[var(--color-border-1)] px-2 py-1 text-xs" data-testid="attachment-chip">
+                {draft.status === 'pending' ? <LoadingOutlined spin /> : null}
+                {draft.previewUrl ? <img src={draft.previewUrl} alt={draft.name} className="h-8 w-8 rounded object-cover" /> : null}
+                <span className={draft.status === 'failed' ? 'text-[var(--color-fail)]' : 'text-[var(--color-text-2)]'}>
+                  {draft.name}
+                  {draft.status === 'pending' ? ` · ${t('chat.fileParsing', '文件解析中')}` : ''}
+                  {draft.status === 'failed' ? ` · ${draft.failure_reason || t('chat.fileFailed', '解析失败')}` : ''}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    releaseDraftPreview(draft.previewUrl);
+                    setDrafts((current) => current.filter((item) => item.localId !== draft.localId));
+                  }}
+                  aria-label={t('chat.deleteImage', '删除图片')}
+                >
+                  ×
+                </button>
+              </div>
+            ))}
           </div>
         )}
-        <Sender
-          className={styles.sender}
-          value={value}
-          onChange={setValue}
-          loading={loading && !pendingChoice}
-          onSubmit={(msg: string) => {
-            setValue('');
-            const currentImages = [...imageList];
-            setImageList([]);
-            handleSend(msg, currentImages);
-          }}
-          placeholder={pendingChoice ? (t('chat.replyToPendingChoice') || '回复上面的问题...') : placeholder}
-          onCancel={stopSSEConnection}
-          prefix={uploadButton}
-          onPaste={(event: React.ClipboardEvent) => {
-            const items = event.clipboardData?.items;
-            if (!items) return;
 
-            for (let i = 0; i < items.length; i++) {
-              const item = items[i];
-              if (item.type.startsWith('image/')) {
-                event.preventDefault();
-                const file = item.getAsFile();
-                if (file) {
-                  const isLt5M = file.size / 1024 / 1024 < 5;
-                  if (!isLt5M) {
-                    antMessage.error(t('chat.imageTooLarge') || '图片大小不能超过 5MB');
-                    continue;
-                  }
-                  setImageList(prev => [...prev, {
-                    uid: `paste-${Date.now()}-${i}`,
-                    name: file.name || `pasted-image-${Date.now()}.png`,
-                    status: 'done',
-                    originFileObj: file
-                  } as any]);
-                }
+        <div className="px-3 pt-2.5">
+          <Input.TextArea
+            value={value}
+            onChange={(e) => setValue(e.target.value)}
+            placeholder={pendingChoice ? t('chat.replyToPendingChoice', '回复上面的问题...') : (placeholder || t('chat.inputPlaceholder', '请输入消息...'))}
+            autoSize={{ minRows: 2, maxRows: 6 }}
+            bordered={false}
+            className="!p-0 text-[13px] leading-relaxed resize-none bg-transparent placeholder:text-[var(--color-text-4)] focus:shadow-none"
+            onCompositionStart={imeEnterGuard.onCompositionStart}
+            onCompositionEnd={imeEnterGuard.onCompositionEnd}
+            onKeyDown={(e) => {
+              if (!imeEnterGuard.handleEnterKey(e)) {
+                return;
               }
-            }
-          }}
-          actions={(
-            _: any,
-            info: {
-              components: {
-                SendButton: React.ComponentType<ButtonProps>;
-                LoadingButton: React.ComponentType<ButtonProps>;
-              };
-            }
-          ) => {
-            const { SendButton, LoadingButton } = info.components;
-            if (!ignoreLoading && loading && !pendingChoice) {
-              return (
-                <Tooltip title={t('chat.clickCancel')}>
-                  <LoadingButton />
-                </Tooltip>
-              );
-            }
-            let node: ReactNode = <SendButton {...btnProps} />;
-            if (!ignoreLoading) {
-              node = (
-                <Tooltip title={value || imageList.length > 0 ? `${t('chat.send')}\u21B5` : t('chat.inputMessage')}>
-                  {node}
-                </Tooltip>
-              );
-            }
-            return node;
-          }}
-        />
+              if ((value.trim() || readyDrafts.length > 0) && !loading && !hasPendingDraft && !overUserTextLimit) {
+                const currentDrafts = [...readyDrafts];
+                drafts.forEach((draft) => {
+                  releaseDraftPreview(draft.previewUrl);
+                });
+                setDrafts([]);
+                setValue('');
+                handleSend(value, currentDrafts);
+              }
+            }}
+            onPaste={(event: React.ClipboardEvent) => {
+              const items = event.clipboardData?.items;
+              if (!items) return;
+              for (let i = 0; i < items.length; i++) {
+                const file = items[i].getAsFile();
+                if (!file) continue;
+                event.preventDefault();
+                void enqueueFile(file);
+              }
+            }}
+          />
+        </div>
+
+        <div className="flex items-center justify-between px-3 pb-2 pt-1 border-t border-[var(--color-fill-2)]/60 mt-1">
+          <div className="flex items-center gap-1.5">
+            <Upload
+              accept={CHAT_ATTACHMENT_ACCEPT}
+              fileList={[]}
+              beforeUpload={(file) => {
+                void enqueueFile(file);
+                return Upload.LIST_IGNORE;
+              }}
+              showUploadList={false}
+            >
+              <Tooltip title={t('chat.uploadFile', '上传文件')}>
+                <button
+                  type="button"
+                  disabled={loading}
+                  className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--color-text-3)] hover:bg-[var(--color-fill-2)] hover:text-[var(--color-text-1)] transition-colors disabled:opacity-40"
+                  aria-label={t('chat.uploadFile', '上传文件')}
+                >
+                  <PaperClipOutlined className="text-sm" />
+                </button>
+              </Tooltip>
+            </Upload>
+
+            <DistributeFileButton
+              enabled={distributeFilesEnabled}
+              disabled={loading}
+              label={t('chat.distributeFile', '分发文件')}
+              onFile={askDistributeFile}
+            />
+
+            <Popconfirm
+              title={t('chat.clearConfirm')}
+              okButtonProps={{ danger: true }}
+              onConfirm={handleClearMessages}
+              okText={t('chat.clear')}
+              cancelText={t('common.cancel')}
+              getPopupContainer={(trigger) => trigger.parentElement || document.body}
+            >
+              <Tooltip title={t('chat.clear', '清除对话')}>
+                <button
+                  type="button"
+                  className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--color-text-3)] hover:bg-[var(--color-fail)]/10 hover:text-[var(--color-fail)] transition-colors"
+                  aria-label={t('chat.clearChat', '清空对话')}
+                >
+                  <DeleteOutlined className="text-sm" />
+                </button>
+              </Tooltip>
+            </Popconfirm>
+
+            {conversationHistoryEnabled ? (
+              <div className="ml-1 flex items-center">
+                <ContextUsageRing usage={contextUsage} />
+              </div>
+            ) : null}
+          </div>
+
+          <div className="flex items-center gap-2.5">
+            <span className="hidden select-none text-[11px] text-[var(--color-text-4)] sm:inline">
+              {t('chat.enterHint', 'Enter 发送 · Shift+Enter 换行')}
+            </span>
+
+            {loading && !ignoreLoading ? (
+              <Tooltip title={t('chat.clickCancel', '点击以取消')}>
+                <button
+                  type="button"
+                  onClick={stopSSEConnection}
+                  className="flex h-7 w-7 items-center justify-center rounded-full bg-red-500 text-white shadow-xs hover:bg-red-600 active:scale-95 transition-all cursor-pointer"
+                  aria-label={t('chat.stopGenerating', '停止生成')}
+                >
+                  <span className="h-2.5 w-2.5 rounded-xs bg-white" />
+                </button>
+              </Tooltip>
+            ) : (
+              <Tooltip title={hasPendingDraft ? t('chat.fileParsing', '文件解析中') : (value.trim() || readyDrafts.length > 0 ? `${t('chat.send')} ↵` : t('chat.inputMessage'))}>
+                <button
+                  type="button"
+                  disabled={hasPendingDraft || overUserTextLimit || (!value.trim() && readyDrafts.length === 0)}
+                  onClick={() => {
+                    if (hasPendingDraft || overUserTextLimit) return;
+                    if (value.trim() || readyDrafts.length > 0) {
+                      const currentDrafts = [...readyDrafts];
+                      drafts.forEach((draft) => {
+                        releaseDraftPreview(draft.previewUrl);
+                      });
+                      setDrafts([]);
+                      setValue('');
+                      handleSend(value, currentDrafts);
+                    }
+                  }}
+                  className={`flex h-7 w-7 items-center justify-center rounded-full shadow-xs transition-all ${
+                    (!hasPendingDraft && !overUserTextLimit && (value.trim() || readyDrafts.length > 0))
+                      ? 'bg-[var(--color-primary)] text-white hover:scale-105 active:scale-95 cursor-pointer'
+                      : 'bg-[var(--color-fill-2)] text-[var(--color-text-4)] cursor-not-allowed'
+                  }`}
+                  aria-label={t('chat.sendMessage', '发送消息')}
+                >
+                  <SendOutlined className="text-xs" />
+                </button>
+              </Tooltip>
+            )}
+          </div>
+        </div>
       </div>
     );
 
     return requirePermission ? (
       <PermissionWrapper requiredPermissions={['Test']}>
-        {senderComponent}
+        {composerComponent}
       </PermissionWrapper>
-    ) : senderComponent;
+    ) : composerComponent;
   };
 
+  const stopSSEConnectionRef = useRef(stopSSEConnection);
+  stopSSEConnectionRef.current = stopSSEConnection;
+
+  // 仅在真正卸载时中断；勿把 stopSSEConnection 放进依赖，避免 identity 变化误清会话
   useEffect(() => {
     return () => {
-      stopSSEConnection();
+      stopSSEConnectionRef.current();
     };
-  }, [stopSSEConnection]);
+  }, []);
 
   const guideData = parseGuideItems(guide || '');
 
   return (
+    <ChatContentProvider value={{ locale, translate: t, post, submitApproval: async body => { await post('/opspilot/bot_mgmt/submit_approval/', body); }, loadCitation: async citation => {
+      if (citation.kind.includes('material')) { const info = await fetchMaterialInfo(citation.id); return info.parsed_markdown || info.original || info.ai_summary || ''; }
+      return (await fetchPage(citation.id)).body || '';
+    } }}>
     <div className={`rounded-lg h-full ${isFullscreen ? styles.fullscreen : ''}`}>
+      {markdownPreview ? <span data-testid="markdown-preview-open" hidden>{markdownPreview.src}</span> : null}
+      <Image
+        alt={markdownPreview?.alt || ''}
+        src={markdownPreview?.src}
+        wrapperStyle={{ display: 'none' }}
+        preview={{
+          visible: Boolean(markdownPreview),
+          src: markdownPreview?.src,
+          onVisibleChange: (visible) => {
+            if (!visible) setMarkdownPreview(null);
+          },
+          getContainer: () => document.body,
+          zIndex: 10000,
+        }}
+      />
       {mode === 'chat' && showHeader && (
         <div className="flex justify-between items-center mb-3">
           <h2 className="text-base font-semibold">{t('chat.test')}</h2>
@@ -957,87 +1329,118 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
         </div>
       )}
       <div
-        className={`flex flex-col rounded-lg p-4 h-full overflow-hidden ${styles.chatContainer}`}
+        className={`flex flex-col rounded-lg ${mode === 'display' ? 'px-0 py-2' : 'p-4'} h-full overflow-hidden ${styles.chatContainer}`}
         style={{
           height: isFullscreen ? 'calc(100vh - 70px)' : mode === 'chat' ? (showHeader ? 'calc(100% - 40px)' : '100%') : '100%'
         }}
       >
-        <div ref={chatContentRef} className="flex-1 chat-content-wrapper overflow-y-auto overflow-x-hidden pb-4">
-          {guide && guideData.renderedHtml && (
-            <div className="mb-4 flex items-start gap-3" onClick={handleGuideClick}>
-              <div className="flex-shrink-0 mt-1">
-                <Icon type="jiqiren3" className={styles.guideAvatar} />
-              </div>
-              <div
-                dangerouslySetInnerHTML={{ __html: guideData.renderedHtml }}
-                className={`${styles.markdownBody} flex-1 p-3 bg-[var(--color-bg)] rounded-lg`}
-              />
+        <div
+          ref={chatContentRef}
+          onScroll={handleChatScroll}
+          className={`flex-1 chat-content-wrapper overflow-y-auto overflow-x-hidden pb-4 ${mode === 'display' ? 'px-6' : ''}`}
+        >
+          {guide && (guideData.renderedHtml || guideData.items.length > 0) && (
+            <div className="mb-4 space-y-2.5" onClick={handleGuideClick}>
+              {guideData.renderedHtml && (
+                <div
+                  dangerouslySetInnerHTML={{ __html: sanitizeHtml(guideData.renderedHtml) }}
+                  className="text-[13px] leading-relaxed text-[var(--color-text-1)]"
+                />
+              )}
+              {guideData.items.length > 0 && (
+                <div className="flex flex-wrap gap-2 pt-1">
+                  {guideData.items.map((item, idx) => (
+                    <button
+                      key={idx}
+                      type="button"
+                      onClick={() => handleSend(item, [])}
+                      className="inline-flex items-center gap-1.5 rounded-md bg-[var(--color-fill-1)]/70 hover:bg-[var(--color-fill-2)] hover:text-[var(--color-primary)] px-3 py-1.5 text-xs text-[var(--color-text-2)] font-normal transition-all cursor-pointer group active:scale-95"
+                    >
+                      <svg
+                        className="w-3.5 h-3.5 text-[var(--color-text-3)] group-hover:text-[var(--color-primary)] transition-colors"
+                        fill="none"
+                        viewBox="0 0 24 24"
+                        stroke="currentColor"
+                      >
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M13 10V3L4 14h7v7l9-11h-7z" />
+                      </svg>
+                      <span>{item}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           )}
-          <Flex gap="small" vertical>
-            {messages.map(msg => {
+          <div className="flex flex-col gap-3">
+            {displayMessages.map(msg => {
+              const isUser = msg.role === 'user';
               const hasBrowserSteps = msg.browserStepsHistory && msg.browserStepsHistory.steps.length > 0;
               const hasThinking = Boolean(normalizeThinkingText(msg.thinking)) || Boolean(msg.isThinking);
-              const isEmptyMessage = !msg.content && !hasBrowserSteps && !hasThinking;
+              const hasPlanStatus = isActivePlannedExecutionStatus(msg.plannedExecutionStatus?.phase);
+              const hasPlanSteps = Array.isArray(msg.plannedExecutionSteps) && msg.plannedExecutionSteps.length > 0;
+              const hasJobDetails = Boolean(msg.jobOutputs?.length || msg.jobFollowupFailures?.length || msg.jobTaskOutcome || msg.jobSubmitted);
+              const isEmptyMessage = !msg.content && !hasBrowserSteps && !hasThinking && !hasPlanStatus && !hasPlanSteps &&
+                !hasJobDetails && !msg.toolCalls?.length && !msg.agentStepProgress?.length &&
+                !msg.approvalRequests?.length && !msg.userChoiceRequests?.length;
               const isCurrentBotLoading = loading && currentBotMessageRef.current?.id === msg.id;
+
+              if (isUser) {
+                return (
+                  <div key={msg.id} className="group flex flex-col items-end w-full">
+                    <div className={`${styles.userMessageBubble}`}>
+                      {renderContent(msg)}
+                    </div>
+                    {mode === 'chat' && (
+                      <div className={messageActionsClass}>
+                        <MessageActions
+                          message={msg}
+                          onCopy={handleCopyMessage}
+                          onRegenerate={handleRegenerateMessage}
+                          onDelete={handleDeleteMessage}
+                        />
+                      </div>
+                    )}
+                  </div>
+                );
+              }
+
               return (
-                <Bubble
-                  key={msg.id}
-                  className={styles.bubbleWrapper}
-                  placement={msg.role === 'user' ? 'end' : 'start'}
-                  loading={isEmptyMessage && isCurrentBotLoading}
-                  content={renderContent(msg)}
-                  avatar={{
-                    icon: (
-                      <Icon
-                        type={msg.role === 'user' ? 'yonghu' : 'jiqiren3'}
-                        className={styles.avatar}
-                      />
-                    )
-                  }}
-                  footer={
-                    isCurrentBotLoading ? null : (
+                <div key={msg.id} data-chat-turn-message={msg.id} className="group flex flex-col items-start w-full text-[13px] leading-relaxed text-[var(--color-text-1)]">
+                  <div className="w-full">
+                    {(!isEmptyMessage || !isCurrentBotLoading) && renderContent(msg)}
+                  </div>
+                  {!isCurrentBotLoading && mode === 'chat' && (
+                    <div className={messageActionsClass}>
                       <MessageActions
                         message={msg}
                         onCopy={handleCopyMessage}
                         onRegenerate={handleRegenerateMessage}
                         onDelete={handleDeleteMessage}
                       />
-                    )
-                  }
-                />
+                    </div>
+                  )}
+                </div>
               );
             })}
-          </Flex>
+          </div>
         </div>
 
         {mode === 'chat' && (
-          <div className="flex-shrink-0">
-            <div className="flex justify-end pb-2">
-              <Popconfirm
-                title={t('chat.clearConfirm')}
-                okButtonProps={{ danger: true }}
-                onConfirm={handleClearMessages}
-                okText={t('chat.clear')}
-                cancelText={t('common.cancel')}
-                getPopupContainer={(trigger) => trigger.parentElement || document.body}
-              >
-                <Button type="text" className="mr-2" icon={<Icon type="shanchu" className="text-2xl" />} />
-              </Popconfirm>
-            </div>
-            <Flex vertical gap="middle">
-              {renderSend({
-                variant: 'text',
-                placeholder: `${t('chat.inputPlaceholder')}`,
-                color: 'primary',
-                icon: <SendOutlined />,
-                shape: 'default',
-              })}
-            </Flex>
+          <div className="flex-shrink-0 pt-2">
+            <SessionFileBar files={collectSessionFiles(messages)} />
+            <ChatTurnStatus
+              state={turnStatus}
+              onViewProcess={hasTurnProcess ? viewTurnProcess : undefined}
+              onViewConfirmation={activeChoice || activeApproval ? viewTurnConfirmation : undefined}
+            />
+            {renderSend({
+              placeholder: t('chat.inputPlaceholder'),
+            })}
           </div>
         )}
       </div>
     </div>
+    </ChatContentProvider>
   );
 };
 

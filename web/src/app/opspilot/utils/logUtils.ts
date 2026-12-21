@@ -106,6 +106,10 @@ export const createConversation = async (data: any): Promise<CustomChatMessage[]
       approvalRequests?: any;
       repairCommands?: any;
       reportFileDownloads?: any;
+      plannedExecutionSteps?: any;
+      jobOutputs?: CustomChatMessage['jobOutputs'];
+      jobFollowupFailures?: CustomChatMessage['jobFollowupFailures'];
+      jobTaskOutcome?: CustomChatMessage['jobTaskOutcome'];
       toolCalls?: any;
     } = {
       content: rawContent,
@@ -129,6 +133,10 @@ export const createConversation = async (data: any): Promise<CustomChatMessage[]
         approvalRequests: parsed.approvalRequests,
         repairCommands: parsed.repairCommands,
         reportFileDownloads: parsed.reportFileDownloads,
+        plannedExecutionSteps: parsed.plannedExecutionSteps,
+        jobOutputs: parsed.jobOutputs,
+        jobFollowupFailures: parsed.jobFollowupFailures,
+        jobTaskOutcome: parsed.jobTaskOutcome,
         toolCalls: parsed.toolCalls
       };
     } else if (shouldProcessOpenAI) {
@@ -153,7 +161,12 @@ export const createConversation = async (data: any): Promise<CustomChatMessage[]
       approvalRequests: processed.approvalRequests,
       repairCommands: processed.repairCommands,
       reportFileDownloads: processed.reportFileDownloads,
+      plannedExecutionSteps: processed.plannedExecutionSteps,
+      jobOutputs: processed.jobOutputs,
+      jobFollowupFailures: processed.jobFollowupFailures,
+      jobTaskOutcome: processed.jobTaskOutcome,
       toolCalls: processed.toolCalls,
+      isStreamingTools: false,
     } as CustomChatMessage;
   }));
 };

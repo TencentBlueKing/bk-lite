@@ -1,7 +1,18 @@
 'use client';
+import './register-template-pilot';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Checkbox, Empty, Input, message, Spin, Tag } from 'antd';
-import { SearchOutlined } from '@ant-design/icons';
+import { Button, Checkbox, Dropdown, Form, Input, message, Modal, Tag, Tooltip, Upload } from 'antd';
+import CompactEmptyState from '@/components/compact-empty-state';
+import SearchActionBar from '@/components/search-action-bar';
+import CardGridSkeleton from '@/components/card-grid-skeleton';
+import SourceOriginBadge from '@/components/source-origin-badge';
+import {
+  CaretRightOutlined,
+  DeleteOutlined,
+  DownloadOutlined,
+  DownOutlined,
+  UploadOutlined,
+} from '@ant-design/icons';
 import useApiClient from '@/utils/request';
 import useMonitorApi from '@/app/monitor/api';
 import useEventApi from '@/app/monitor/api/event';
@@ -9,28 +20,48 @@ import templateStyle from './index.module.scss';
 import { TreeItem, TableDataItem, ObjectItem } from '@/app/monitor/types';
 import { findLabelById, getIconByObjectName } from '@/app/monitor/utils/common';
 import { OBJECT_DEFAULT_ICON } from '@/app/monitor/constants';
-import { useSearchParams } from 'next/navigation';
+import { useSearchParams, useRouter } from 'next/navigation';
 import TreeSelector from '@/app/monitor/components/treeSelector';
+import { useMonitorObjectQuery } from '@/app/monitor/hooks/useMonitorObjectQuery';
+import {
+  resolveMonitorObjectQueryId,
+  resolveMonitorObjectTreeKey
+} from '@/app/monitor/utils/monitorObjectQuery';
+import { buildMonitorObjectSidebarTree } from '@/app/monitor/utils/monitorObject';
 import ResizableSidebar from '@/app/monitor/components/resizableSidebar';
 import { cloneDeep } from 'lodash';
 import BulkApplyModal from './bulkApplyModal';
+import { buildMonitorStrategyDetailUrl } from '@/app/monitor/utils/policyRouteUtils';
 import {
   clearTemplateSelection,
+  containsBuiltinTemplate,
+  formatTemplateListName,
   getTemplateKey,
+  getTemplateMetricName,
   groupPolicyTemplates,
   PolicyTemplateItem,
+  resolveTemplateDuration,
   selectTemplateGroup,
   toggleTemplateSelection
 } from './templateBulkUtils';
+import { resolveTemplateQueryCondition } from '../strategy/detail/formulaExpressionUtils';
 
 const MAX_VISIBLE_SELECTED_TEMPLATE_TAGS = 4;
 
 const Template: React.FC = () => {
-  const { isLoading } = useApiClient();
+  const { isLoading, post } = useApiClient();
   const { getMonitorObject } = useMonitorApi();
-  const { getPolicyTemplate, getTemplateObjects } = useEventApi();
+  const {
+    getPolicyTemplate,
+    getTemplateObjects,
+    importPolicyTemplates,
+    exportPolicyTemplates,
+    bulkDeletePolicyTemplates,
+    savePolicyTemplate,
+  } = useEventApi();
   const searchParams = useSearchParams();
-  const objId = searchParams.get('objId');
+  const router = useRouter();
+  const { syncObjectId } = useMonitorObjectQuery();
   const templateAbortControllerRef = useRef<AbortController | null>(null);
   const templateRequestIdRef = useRef<number>(0);
   const [tableLoading, setTableLoading] = useState<boolean>(false);
@@ -41,8 +72,14 @@ const Template: React.FC = () => {
   const [objectId, setObjectId] = useState<React.Key>('');
   const [objects, setObjects] = useState<ObjectItem[]>([]);
   const [selectedTemplateKeys, setSelectedTemplateKeys] = useState<string[]>([]);
+  const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set());
   const [searchKeyword, setSearchKeyword] = useState('');
   const [bulkModalVisible, setBulkModalVisible] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const [batchOperating, setBatchOperating] = useState(false);
+  const [cloneTarget, setCloneTarget] = useState<PolicyTemplateItem | null>(null);
+  const [cloneSaving, setCloneSaving] = useState(false);
+  const [cloneForm] = Form.useForm<{ name: string; description?: string }>();
 
   const filteredTableData = useMemo(() => {
     const keyword = searchKeyword.trim().toLowerCase();
@@ -79,7 +116,7 @@ const Template: React.FC = () => {
   const selectedTemplateTags = useMemo(() => {
     return selectedTemplates.map((item) => ({
       key: getTemplateKey(item),
-      label: item.name || item.metric_name || '--'
+      label: formatTemplateListName(item, selectedTemplates)
     }));
   }, [selectedTemplates]);
 
@@ -115,8 +152,22 @@ const Template: React.FC = () => {
   const handleObjectChange = async (id: string) => {
     cancelAllRequests();
     setObjectId(id);
+    syncObjectId(id);
     setSelectedTemplateKeys(clearTemplateSelection());
+    setCollapsedGroups(new Set());
     setSearchKeyword('');
+  };
+
+  const toggleGroupCollapsed = (groupName: string) => {
+    setCollapsedGroups((prev) => {
+      const next = new Set(prev);
+      if (next.has(groupName)) {
+        next.delete(groupName);
+      } else {
+        next.add(groupName);
+      }
+      return next;
+    });
   };
 
   const getAssetInsts = async (objectId: React.Key) => {
@@ -143,6 +194,7 @@ const Template: React.FC = () => {
       }));
       setTableData(list);
       setSelectedTemplateKeys(clearTemplateSelection());
+      setCollapsedGroups(new Set());
     } finally {
       if (currentRequestId === templateRequestIdRef.current) {
         setTableLoading(false);
@@ -160,7 +212,17 @@ const Template: React.FC = () => {
         setObjects(monitorObjects);
         const _treeData = getTreeData(cloneDeep(monitorObjects));
         const defaulltId = (_treeData[0]?.children || [])[0]?.key;
-        setDefaultSelectObj(objId ? +objId : defaulltId);
+        setDefaultSelectObj(
+          resolveMonitorObjectTreeKey(
+            monitorObjects,
+            resolveMonitorObjectQueryId({
+              searchParams,
+              objects: monitorObjects,
+              fallback: defaulltId
+            }),
+            defaulltId
+          )
+        );
         setTreeData(_treeData);
       })
       .finally(() => {
@@ -169,27 +231,13 @@ const Template: React.FC = () => {
   };
 
   const getTreeData = (data: ObjectItem[]): TreeItem[] => {
-    const groupedData = data.reduce(
-      (acc, item) => {
-        if (!acc[item.type]) {
-          acc[item.type] = {
-            title: item.display_type || '--',
-            key: item.type,
-            children: []
-          };
-        }
-        acc[item.type].children.push({
-          title: item.display_name || '--',
-          label: item.name || '--',
-          key: item.id,
-          icon: item.icon,
-          children: []
-        });
-        return acc;
-      },
-      {} as Record<string, TreeItem>
-    );
-    return Object.values(groupedData);
+    return buildMonitorObjectSidebarTree(data, (item) => ({
+      title: item.display_name || '--',
+      label: item.name || '--',
+      key: item.id,
+      icon: item.icon,
+      children: []
+    }));
   };
 
   const handleApply = () => {
@@ -197,21 +245,173 @@ const Template: React.FC = () => {
       message.warning('请先选择策略模版');
       return;
     }
-    setBulkModalVisible(true);
+    const templateIds = selectedTemplates
+      .map((item) => item.id)
+      .filter((item) => item !== undefined && item !== null);
+    void post('/monitor/api/policy_group/create_from_templates/', {
+      template_ids: templateIds,
+      name: '新建策略组',
+    })
+      .then(() => {
+        message.success('已创建策略组。实例尚未加入');
+        setSelectedTemplateKeys(clearTemplateSelection());
+      })
+      .catch((error: { message?: string }) => {
+        message.error(error?.message || '创建策略组失败');
+      });
+  };
+
+  const refreshTemplates = () => {
+    if (objectId) void getAssetInsts(objectId);
+  };
+
+  const handleImport = async (file: File, overwrite = false) => {
+    try {
+      setImporting(true);
+      const result = await importPolicyTemplates(file, overwrite);
+      if (result.requires_overwrite) {
+        Modal.confirm({
+          title: '覆盖重复模版？',
+          content: `检测到 ${result.conflicts.length} 个重复的自定义模版，继续导入将覆盖当前项目中的配置，内置模版不会受影响。覆盖后将同步已从这些模板下发的策略。`,
+          okText: '覆盖导入',
+          cancelText: '取消',
+          onOk: () => handleImport(file, true),
+        });
+        return;
+      }
+      message.success(`成功导入 ${result.imported_count} 个模版`);
+      setSelectedTemplateKeys(clearTemplateSelection());
+      refreshTemplates();
+    } finally {
+      setImporting(false);
+    }
+  };
+
+  const handleExport = async () => {
+    if (!selectedTemplateKeys.length) return;
+    try {
+      setBatchOperating(true);
+      const blob = await exportPolicyTemplates(selectedTemplateKeys);
+      const url = URL.createObjectURL(blob as Blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'monitor-policy-templates.zip';
+      link.click();
+      URL.revokeObjectURL(url);
+    } finally {
+      setBatchOperating(false);
+    }
+  };
+
+  const containsBuiltin = containsBuiltinTemplate(selectedTemplates);
+
+  const handleEditTemplate = (
+    item: PolicyTemplateItem,
+    event: React.MouseEvent
+  ) => {
+    event.stopPropagation();
+    event.preventDefault();
+    if (item.template_type !== 'custom') {
+      message.warning('内置模版不可编辑');
+      return;
+    }
+    const monitorName = findLabelById(treeData, objectId as string);
+    router.push(
+      buildMonitorStrategyDetailUrl('editTemplate', {
+        monitorObjId: objectId as string | number,
+        monitorName: String(monitorName || ''),
+        id: getTemplateKey(item),
+        name: String(item.name || ''),
+        templateKey: getTemplateKey(item),
+      })
+    );
+  };
+
+  const handleOpenClone = (
+    item: PolicyTemplateItem,
+    event: React.MouseEvent
+  ) => {
+    event.stopPropagation();
+    event.preventDefault();
+    const sourceName = String(item.name || '').trim() || '模版';
+    cloneForm.setFieldsValue({
+      name: `${sourceName}-副本`,
+      description: item.description === '--' ? '' : String(item.description || ''),
+    });
+    setCloneTarget(item);
+  };
+
+  const handleCloneTemplate = async () => {
+    if (!cloneTarget) return;
+    const values = await cloneForm.validateFields();
+    const name = String(values.name || '').trim();
+    if (!name) return;
+    try {
+      setCloneSaving(true);
+      await savePolicyTemplate({
+        monitor_object: cloneTarget.monitor_object_id || objectId,
+        plugin: cloneTarget.plugin_id,
+        name,
+        description: String(values.description || ''),
+        config: {
+          ...cloneTarget,
+          schedule: resolveTemplateDuration(cloneTarget.schedule),
+          period: resolveTemplateDuration(cloneTarget.period),
+          query_condition: resolveTemplateQueryCondition(cloneTarget),
+        },
+      });
+      message.success('模版克隆成功');
+      setCloneTarget(null);
+      cloneForm.resetFields();
+      refreshTemplates();
+    } finally {
+      setCloneSaving(false);
+    }
+  };
+
+  const handleDelete = () => {
+    if (!selectedTemplateKeys.length || containsBuiltin) return;
+    Modal.confirm({
+      title: `删除选中的 ${selectedTemplateKeys.length} 个模版？`,
+      content: '删除后无法恢复。',
+      okText: '删除',
+      okButtonProps: { danger: true },
+      cancelText: '取消',
+      onOk: async () => {
+        try {
+          setBatchOperating(true);
+          await bulkDeletePolicyTemplates(selectedTemplateKeys);
+          message.success('模版删除成功');
+          setSelectedTemplateKeys(clearTemplateSelection());
+          refreshTemplates();
+        } finally {
+          setBatchOperating(false);
+        }
+      },
+    });
   };
 
   const renderTemplateCard = (item: PolicyTemplateItem) => {
     const key = getTemplateKey(item);
     const selected = selectedTemplateKeys.includes(key);
     const icon = item.icon || OBJECT_DEFAULT_ICON;
+    const metricName = getTemplateMetricName(item);
+    const isCustom = item.template_type === 'custom';
     return (
-      <button
+      <div
         key={key}
-        type="button"
+        role="button"
+        tabIndex={0}
         className={`${templateStyle.templateCard} ${selected ? templateStyle.templateCardSelected : ''}`}
         aria-pressed={selected}
         onClick={() => {
           setSelectedTemplateKeys((prev) => toggleTemplateSelection(prev, item));
+        }}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault();
+            setSelectedTemplateKeys((prev) => toggleTemplateSelection(prev, item));
+          }
         }}
       >
         <Checkbox checked={selected} className={templateStyle.cardCheckbox} />
@@ -226,17 +426,47 @@ const Template: React.FC = () => {
           />
         </div>
         <div className={templateStyle.cardBody}>
-          <div className={templateStyle.cardTitle} title={item.name || '--'}>
-            {item.name || '--'}
+          <div className={templateStyle.cardTitle}>
+            <Tooltip title={item.name || '--'} mouseEnterDelay={0.3}>
+              <span className={templateStyle.cardTitleInner}>
+                <span className={templateStyle.cardTitleText}>{item.name || '--'}</span>
+                <SourceOriginBadge
+                  className="shrink-0"
+                  kind={isCustom ? 'custom' : 'builtin'}
+                />
+              </span>
+            </Tooltip>
           </div>
-          <Tag className={templateStyle.cardTag}>
-            {item.template_group || item.plugin_display_name || item.plugin_name || '--'}
-          </Tag>
+          {metricName ? (
+            <div className={templateStyle.cardMetric} title={metricName}>
+              {metricName}
+            </div>
+          ) : null}
           <div className={templateStyle.cardDescription} title={item.description || '--'}>
             {item.description || '--'}
           </div>
+          <div className="mt-2 flex items-center gap-1">
+            {isCustom ? (
+              <Button
+                type="link"
+                size="small"
+                className="h-auto p-0 text-xs leading-[18px]"
+                onClick={(event) => handleEditTemplate(item, event)}
+              >
+                编辑
+              </Button>
+            ) : null}
+            <Button
+              type="link"
+              size="small"
+              className="h-auto p-0 text-xs leading-[18px]"
+              onClick={(event) => handleOpenClone(item, event)}
+            >
+              克隆
+            </Button>
+          </div>
         </div>
-      </button>
+      </div>
     );
   };
 
@@ -254,19 +484,56 @@ const Template: React.FC = () => {
       </ResizableSidebar>
 
       <div className={templateStyle.table}>
-        <div className={templateStyle.toolbar}>
-          <Input
-            allowClear
-            suffix={<SearchOutlined />}
-            placeholder="搜索模版名称、指标或描述"
-            value={searchKeyword}
-            onChange={(event) => setSearchKeyword(event.target.value)}
-          />
-        </div>
+        <SearchActionBar
+          searchProps={{
+            allowClear: true,
+            placeholder: '搜索模版名称、指标或描述',
+            value: searchKeyword,
+            onChange: (event) => setSearchKeyword(event.target.value),
+          }}
+          actions={(
+            <div className="flex items-center gap-2">
+              <Upload
+                accept=".zip,application/zip"
+                showUploadList={false}
+                beforeUpload={(file) => {
+                  void handleImport(file as File);
+                  return Upload.LIST_IGNORE;
+                }}
+              >
+                <Button icon={<UploadOutlined />} loading={importing}>导入</Button>
+              </Upload>
+              <Dropdown
+                menu={{
+                  items: [
+                    {
+                      key: 'export',
+                      label: '批量导出',
+                      icon: <DownloadOutlined />,
+                      disabled: !selectedTemplateKeys.length,
+                      onClick: () => void handleExport(),
+                    },
+                    {
+                      key: 'delete',
+                      label: containsBuiltin ? '批量删除（内置模版不可删除）' : '批量删除',
+                      icon: <DeleteOutlined />,
+                      danger: true,
+                      disabled: !selectedTemplateKeys.length || containsBuiltin,
+                      onClick: handleDelete,
+                    },
+                  ],
+                }}
+              >
+                <Button loading={batchOperating}>批量操作 <DownOutlined /></Button>
+              </Dropdown>
+            </div>
+          )}
+        />
 
-        <Spin spinning={tableLoading}>
-          {templateGroups.length ? (
-            <div className={templateStyle.groupList}>
+        {tableLoading && !templateGroups.length ? (
+          <CardGridSkeleton className="grid-cols-1 sm:grid-cols-2 lg:grid-cols-3" />
+        ) : templateGroups.length ? (
+          <div className={templateStyle.groupList}>
               {templateGroups.map((group) => {
                 const allChecked =
                   group.templates.length > 0 &&
@@ -274,10 +541,26 @@ const Template: React.FC = () => {
                 const indeterminate =
                   group.selectedCount > 0 &&
                   group.selectedCount < group.templates.length;
+                const collapsed = collapsedGroups.has(group.name);
                 return (
                   <section key={group.name} className={templateStyle.templateGroup}>
                     <div className={templateStyle.groupHeader}>
-                      <div>
+                      <div className="flex min-w-0 items-center gap-2">
+                        <Tooltip title={collapsed ? '展开分组' : '收起分组'} mouseEnterDelay={0.3}>
+                          <button
+                            type="button"
+                            className={templateStyle.groupCollapseBtn}
+                            aria-expanded={!collapsed}
+                            aria-label={collapsed ? '展开分组' : '收起分组'}
+                            onClick={() => toggleGroupCollapsed(group.name)}
+                          >
+                            <CaretRightOutlined
+                              className={`${templateStyle.groupCollapseIcon} ${
+                                collapsed ? '' : templateStyle.groupCollapseIconExpanded
+                              }`}
+                            />
+                          </button>
+                        </Tooltip>
                         <span className={templateStyle.groupName}>{group.name}</span>
                         <span className={templateStyle.groupCount}>
                           {group.templates.length} 个模版
@@ -304,17 +587,18 @@ const Template: React.FC = () => {
                         </Checkbox>
                       </div>
                     </div>
-                    <div className={templateStyle.cardGrid}>
-                      {group.templates.map(renderTemplateCard)}
-                    </div>
+                    {!collapsed && (
+                      <div className={templateStyle.cardGrid}>
+                        {group.templates.map(renderTemplateCard)}
+                      </div>
+                    )}
                   </section>
                 );
               })}
-            </div>
-          ) : (
-            <Empty description={tableLoading ? '加载中' : '暂无策略模版'} />
-          )}
-        </Spin>
+          </div>
+        ) : (
+          <CompactEmptyState description="暂无策略模版" />
+        )}
 
         {selectedTemplates.length > 0 && (
           <div className={templateStyle.bulkBar}>
@@ -349,7 +633,7 @@ const Template: React.FC = () => {
                 清空
               </Button>
               <Button type="primary" onClick={handleApply}>
-                应用
+                创建策略组
               </Button>
             </div>
           </div>
@@ -359,10 +643,40 @@ const Template: React.FC = () => {
       <BulkApplyModal
         visible={bulkModalVisible}
         monitorObjectId={objectId as string | number}
+        monitorName={
+          objects.find((item) => String(item.id) === String(objectId))?.name
+        }
         selectedTemplates={selectedTemplates}
         onClose={() => setBulkModalVisible(false)}
         onSuccess={() => setSelectedTemplateKeys(clearTemplateSelection())}
       />
+      <Modal
+        title="克隆策略模版"
+        open={Boolean(cloneTarget)}
+        onCancel={() => {
+          if (cloneSaving) return;
+          setCloneTarget(null);
+          cloneForm.resetFields();
+        }}
+        onOk={() => void handleCloneTemplate()}
+        confirmLoading={cloneSaving}
+        okText="克隆"
+        cancelText="取消"
+        destroyOnHidden
+      >
+        <Form form={cloneForm} layout="vertical">
+          <Form.Item
+            name="name"
+            label="模版名称"
+            rules={[{ required: true, message: '请输入模版名称' }]}
+          >
+            <Input maxLength={100} />
+          </Form.Item>
+          <Form.Item name="description" label="描述">
+            <Input.TextArea rows={3} maxLength={500} />
+          </Form.Item>
+        </Form>
+      </Modal>
     </div>
   );
 };

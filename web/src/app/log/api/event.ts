@@ -20,7 +20,7 @@ const useLogEventApi = () => {
     } = {},
     config?: AxiosRequestConfig
   ) => {
-    return await get(`/log/policy/${id}`, {
+    return await get(`/log/policy/${String(id)}`, {
       params,
       ...config,
     });
@@ -28,6 +28,10 @@ const useLogEventApi = () => {
 
   const createPolicy = async (data: StrategyFields) => {
     return await post('/log/policy/', data);
+  };
+
+  const dryRunPolicy = async (data: StrategyFields) => {
+    return await post('/log/policy/dry_run/', data);
   };
 
   const patchPolicy = async (data: StrategyFields) => {
@@ -41,7 +45,7 @@ const useLogEventApi = () => {
   };
 
   const deletePolicy = async (id: React.Key) => {
-    return await del(`/log/policy/${id}/`);
+    return await del(`/log/policy/${String(id)}/`);
   };
 
   const getLogAlert = async (
@@ -56,7 +60,25 @@ const useLogEventApi = () => {
 
   const patchLogAlert = async (data: LogAlertParams) => {
     const { id, ...rest } = data;
-    return await patch(`/log/alert/${id}/`, rest);
+    return await patch(`/log/alert/${String(id)}/`, rest);
+  };
+
+  const claimLogAlert = async (id: React.Key) => {
+    return await post(`/log/alert/${String(id)}/claim/`);
+  };
+
+  const assignLogAlert = async (
+    id: React.Key,
+    handlers: Array<string | number>
+  ) => {
+    return await post(`/log/alert/${String(id)}/assign/`, { handlers });
+  };
+
+  const reassignLogAlert = async (
+    id: React.Key,
+    handlers: Array<string | number>
+  ) => {
+    return await post(`/log/alert/${String(id)}/reassign/`, { handlers });
   };
 
   const geEventList = async (
@@ -87,6 +109,10 @@ const useLogEventApi = () => {
     });
   };
 
+  const getAlertSnapshots = async (alertId: React.Key) => {
+    return await get(`/log/alert/snapshots/${String(alertId)}/`);
+  };
+
   const getLogAlertStats = async (
     params: LogAlertParams = {},
     config?: AxiosRequestConfig
@@ -99,6 +125,7 @@ const useLogEventApi = () => {
 
   return {
     createPolicy,
+    dryRunPolicy,
     getPolicy,
     getSystemChannelList,
     patchPolicy,
@@ -107,9 +134,13 @@ const useLogEventApi = () => {
     getLogAlert,
     getLogAlertStats,
     patchLogAlert,
+    claimLogAlert,
+    assignLogAlert,
+    reassignLogAlert,
     geEventList,
     getEventRaw,
     getEventRawData,
+    getAlertSnapshots,
   };
 };
 

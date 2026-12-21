@@ -1,12 +1,13 @@
 'use client';
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { Input, message, Spin, Modal, Select, Space } from 'antd';
+import { Button, Input, message, Spin, Modal, Select, Space } from 'antd';
+import { PlusOutlined } from '@ant-design/icons';
 import useApiClient from '@/utils/request';
 import { useTranslation } from '@/utils/i18n';
-import Icon from '@/components/icon';
-import styles from '@/app/opspilot/styles/common.module.scss';
 import PermissionWrapper from '@/components/permission';
+import ListPageHeader from '@/components/list-page-header';
+import CardGridSkeleton from '@/components/card-grid-skeleton';
 
 const { Search } = Input;
 
@@ -23,9 +24,13 @@ interface EntityListProps<T> {
   itemTypeSingle: string;
   typeConfig?: TypeConfig;
   beforeDelete?: (item: T, deleteCallback: () => void) => void;
-  onCreateFromTemplate?: (itemType: string) => void;
   onTogglePin?: (item: T) => Promise<void>;
   pageSize?: number;
+  pageTitle?: string;
+  pageDescription?: string;
+  afterHeader?: React.ReactNode;
+  headerExtra?: React.ReactNode;
+  onExport?: (item: T) => void;
 }
 
 interface ApiResponse<T> {
@@ -41,9 +46,13 @@ const EntityList = <T,>({
   itemTypeSingle,
   typeConfig,
   beforeDelete,
-  onCreateFromTemplate,
   onTogglePin,
-  pageSize = 20
+  pageSize = 20,
+  pageTitle,
+  pageDescription,
+  afterHeader,
+  headerExtra,
+  onExport,
 }: EntityListProps<T>) => {
   const { t } = useTranslation();
   const { get, post, patch, del } = useApiClient();
@@ -69,26 +78,6 @@ const EntityList = <T,>({
 
   const getTypeConfig = (): TypeConfig => {
     if (typeConfig) return typeConfig;
-    if (itemTypeSingle === 'skill') {
-      return {
-        options: [
-          { key: 2, title: t('skill.form.qaTag') },
-          { key: 1, title: t('skill.form.toolsTag') },
-          { key: 3, title: t('skill.form.planTag') },
-          { key: 4, title: t('skill.form.complexTag') }
-        ],
-        searchField: 'skill_type'
-      };
-    } else if (itemTypeSingle === 'studio') {
-      return {
-        options: [
-          { key: 1, title: t('studio.pilot') },
-          { key: 2, title: t('studio.lobeChat') },
-          { key: 3, title: t('studio.chatflow') }
-        ],
-        searchField: 'bot_type'
-      };
-    }
     return { options: [], searchField: '' };
   };
 
@@ -255,6 +244,8 @@ const EntityList = <T,>({
       handleDelete(item);
     } else if (action === 'pin') {
       handleTogglePin(item);
+    } else if (action === 'export') {
+      onExport?.(item);
     }
   };
 
@@ -269,26 +260,88 @@ const EntityList = <T,>({
     }
   };
 
-  const handleCreateFromTemplate = () => {
-    if (onCreateFromTemplate) {
-      onCreateFromTemplate(itemTypeSingle);
-    }
+  const openCreateBlank = () => {
+    setIsModalVisible(true);
+    setEditingItem(null);
   };
+
+  const createAction = (
+    <PermissionWrapper requiredPermissions={['Add']}>
+      <Button type="primary" icon={<PlusOutlined />} onClick={openCreateBlank}>
+        {t('common.new')}
+      </Button>
+    </PermissionWrapper>
+  );
 
   return (
     <div className="w-full h-full">
-      <div className="flex justify-end mb-4">
-        {itemTypeSingle === 'skill' ? (
-          <Space.Compact>
-            <Select
-              mode="multiple"
-              allowClear
-              placeholder={t('common.select')}
-              className="w-40"
-              onChange={handleTypeChange}
-              options={currentTypeOptions.map(option => ({ value: option.key, label: option.title }))}
-              maxTagCount="responsive"
-            />
+      {pageTitle ? (
+        <ListPageHeader
+          title={pageTitle}
+          description={pageDescription}
+          actions={
+            <>
+              {currentTypeOptions.length > 0 ? (
+                <Space.Compact>
+                  <Select
+                    mode="multiple"
+                    allowClear
+                    placeholder={t('common.select')}
+                    className="w-40"
+                    onChange={handleTypeChange}
+                    options={currentTypeOptions.map((option) => ({
+                      value: option.key,
+                      label: option.title,
+                    }))}
+                    maxTagCount="responsive"
+                  />
+                  <Search
+                    allowClear
+                    enterButton
+                    placeholder={`${t('common.search')}...`}
+                    className="w-60"
+                    onSearch={handleSearch}
+                  />
+                </Space.Compact>
+              ) : (
+                <Search
+                  allowClear
+                  enterButton
+                  placeholder={`${t('common.search')}...`}
+                  className="w-60"
+                  onSearch={handleSearch}
+                />
+              )}
+              {headerExtra}
+              {createAction}
+            </>
+          }
+        />
+      ) : (
+        <div className="mb-4 flex flex-wrap items-center justify-end gap-2">
+          {currentTypeOptions.length > 0 ? (
+            <Space.Compact>
+              <Select
+                mode="multiple"
+                allowClear
+                placeholder={t('common.select')}
+                className="w-40"
+                onChange={handleTypeChange}
+                options={currentTypeOptions.map((option) => ({
+                  value: option.key,
+                  label: option.title,
+                }))}
+                maxTagCount="responsive"
+              />
+              <Search
+                allowClear
+                enterButton
+                placeholder={`${t('common.search')}...`}
+                className="w-60"
+                onSearch={handleSearch}
+              />
+            </Space.Compact>
+          ) : (
             <Search
               allowClear
               enterButton
@@ -296,79 +349,31 @@ const EntityList = <T,>({
               className="w-60"
               onSearch={handleSearch}
             />
-          </Space.Compact>
-        ) : (
-          <Search
-            allowClear
-            enterButton
-            placeholder={`${t('common.search')}...`}
-            className="w-60"
-            onSearch={handleSearch}
-          />
-        )}
-      </div>
-      <Spin spinning={loading}>
-        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-5 gap-4">
-          {itemTypeSingle === 'skill' ? (
-            <PermissionWrapper
-              requiredPermissions={['Add']}
-              className={`shadow-md p-4 rounded-xl flex items-center justify-center cursor-pointer ${styles.addNew}`}
-            >
-              <div className="w-full h-full flex flex-col items-center justify-center min-h-37.5 pl-10">
-                <div
-                  className="w-full flex items-center justify-start cursor-pointer hover:text-(--color-primary)"
-                  onClick={() => { setIsModalVisible(true); setEditingItem(null); }}
-                >
-                  <div className="flex items-start mb-4">
-                    <Icon type="xinzeng1" className="text-xl mr-2" />
-                    <div className="text-left">{t('skill.createBlankAgent')}</div>
-                  </div>
-                </div>
-                <div
-                  className="w-full flex items-center justify-start cursor-pointer hover:text-(--color-primary)"
-                  onClick={handleCreateFromTemplate}
-                >
-                  <div className="flex items-start">
-                    <Icon type="chuangjianpushu-xianxing" className="text-xl mr-2" />
-                    <div className="text-left">{t('skill.createFromTemplate')}</div>
-                  </div>
-                </div>
-              </div>
-            </PermissionWrapper>
-          ) : (
-            <PermissionWrapper
-              requiredPermissions={['Add']}
-              className={`shadow-md p-4 rounded-xl flex items-center justify-center cursor-pointer ${styles.addNew}`}
-            >
-              <div
-                className="w-full h-full flex items-center justify-center min-h-37.5"
-                onClick={() => { setIsModalVisible(true); setEditingItem(null); }}
-              >
-                <div className="text-center">
-                  <div className='2xl'>+</div>
-                  <div className="mt-2">{t('common.addNew')}</div>
-                </div>
-              </div>
-            </PermissionWrapper>
           )}
-          {items.map((item, index) => (
-            <CardComponent
-              key={(item as any).id || index}
-              {...item}
-              index={index}
-              onMenuClick={handleMenuClick}
-            />
-          ))}
+          {headerExtra}
+          {createAction}
         </div>
-        <div ref={loadMoreRef} className="w-full h-6 flex items-center justify-center">
-          {loadingMore && <Spin size="small" />}
-          {/* {!hasMore && items.length > 0 && (
-            <div className="text-gray-500 text-xs py-4">
-              {t('common.noMoreData')} (共 {totalCount} 条)
-            </div>
-          )} */}
-        </div>
-      </Spin>
+      )}
+      {afterHeader}
+      {loading ? (
+        <CardGridSkeleton />
+      ) : (
+        <>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-5">
+            {items.map((item, index) => (
+              <CardComponent
+                key={(item as any).id || index}
+                {...item}
+                index={index}
+                onMenuClick={handleMenuClick}
+              />
+            ))}
+          </div>
+          <div ref={loadMoreRef} className="flex h-6 w-full items-center justify-center">
+            {loadingMore && <Spin size="small" />}
+          </div>
+        </>
+      )}
       <ModifyModalComponent
         visible={isModalVisible}
         onCancel={() => setIsModalVisible(false)}

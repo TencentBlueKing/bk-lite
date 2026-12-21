@@ -7,10 +7,55 @@ import type {
   BusinessTemplate,
   ProviderManifest,
 } from '@/app/system-manager/types/integration-center';
-import { resolveIntegrationProviderIcon } from '@/app/system-manager/utils/integrationCenter';
+
+export function isBuiltinLoginAuthBinding(providerKey?: string | null): boolean {
+  return providerKey === 'bk_lite_builtin';
+}
+
+export function allowsEmptyLoginAuthDefaultGroup(providerKey?: string | null): boolean {
+  return Boolean(providerKey) && !isBuiltinLoginAuthBinding(providerKey);
+}
+
+export function isLoginAuthDefaultGroupLocked(providerKey?: string | null): boolean {
+  return providerKey === 'wechat';
+}
 
 export function shouldShowLoginAuthUnmatchedUserAction(providerKey?: string | null): boolean {
-  return providerKey === 'wechat';
+  return Boolean(providerKey) && !isBuiltinLoginAuthBinding(providerKey);
+}
+
+export function getLoginAuthInstanceNotFoundContent({
+  loading,
+  hasAvailableInstances,
+  loadingText,
+  emptyText,
+}: {
+  loading: boolean;
+  hasAvailableInstances: boolean;
+  loadingText: string;
+  emptyText: string;
+}): string | undefined {
+  if (loading) {
+    return loadingText;
+  }
+
+  return hasAvailableInstances ? undefined : emptyText;
+}
+
+export function getLoginAuthUnavailableEditingInstance(
+  availableInstances: AvailableInstance[],
+  editingBinding: LoginAuthBinding | null,
+): AvailableInstance | null {
+  if (!editingBinding || availableInstances.some((item) => item.id === editingBinding.integration_instance)) {
+    return null;
+  }
+
+  return {
+    id: editingBinding.integration_instance,
+    name: editingBinding.integration_instance_name,
+    provider_key: editingBinding.provider_key || '',
+    provider_name: '',
+  };
 }
 
 export function resolveLoginAuthProviderKey(
@@ -28,15 +73,6 @@ export function resolveLoginAuthProviderKey(
   }
 
   return editingBinding?.provider_key || '';
-}
-
-export function resolveLoginAuthDefaultIcon(providerKey?: string | null): string {
-  if (!providerKey) {
-    return '';
-  }
-
-  const icon = resolveIntegrationProviderIcon(providerKey);
-  return icon === 'jicheng' ? '' : icon;
 }
 
 export function resolveLoginAuthTemplate(
@@ -75,7 +111,7 @@ export function buildLoginAuthBindingPayload(
     external_field: string;
     platform_field: LoginAuthBindingPayload['platform_field'];
     unmatched_user_action?: LoginAuthBindingPayload['unmatched_user_action'];
-    default_group_name?: string;
+    default_group_id?: number | null;
   },
   providerKey: string,
 ): Omit<LoginAuthBindingPayload, 'order'> {
@@ -92,17 +128,17 @@ export function buildLoginAuthBindingPayload(
     return {
       ...basePayload,
       unmatched_user_action: 'deny',
-      default_group_name: '',
+      default_group_id: null,
     };
   }
 
   const unmatchedAction = values.unmatched_user_action || 'deny';
-  // WeChat provider: create 时允许 default_group_name 为空,后端 fallback 到 OpsPilotGuest
-  // 非 WeChat provider: create 时必须有 default_group_name(由 modal 必填校验保证)
+  const defaultGroupId = isLoginAuthDefaultGroupLocked(providerKey)
+    ? null
+    : (values.default_group_id || null);
   return {
     ...basePayload,
     unmatched_user_action: unmatchedAction,
-    default_group_name:
-      unmatchedAction === 'create' ? values.default_group_name?.trim() || '' : '',
+    default_group_id: unmatchedAction === 'create' ? defaultGroupId : null,
   };
 }

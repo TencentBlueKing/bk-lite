@@ -1,20 +1,21 @@
 import { HEALTH_GREEN, HEALTH_AMBER, HEALTH_RED, SATURATION_WARN, SATURATION_CRIT } from './queries';
-import { formatMetricValue } from '../../shared/utils';
+import { formatMetricValue, latestFiniteValue } from '../../shared/utils';
 import { TOP_N } from './queries';
 
-type QueryResult = { data?: { result?: Array<{ metric?: Record<string, string>; values?: Array<[number, string]> }> } } | null;
+type QueryResult = { data?: { result?: Array<{ metric?: Record<string, string>; values?: Array<[number, string | number | null]> }> } } | null;
 
-const lastValue = (values?: Array<[number, string]>): number => {
-  if (!values || values.length === 0) return 0;
-  const v = Number(values[values.length - 1][1]);
-  return Number.isFinite(v) ? v : 0;
-};
-
-/** 取单序列结果的最新标量(无数据 → 0)。 */
+/** 取单序列结果的最新标量(无数据 → 0)。KPI 计数用；百分比条请用 latestScalarOrNull。 */
 export const latestScalar = (result: QueryResult): number => {
   const series = result?.data?.result;
   if (!series || series.length === 0) return 0;
-  return lastValue(series[0].values);
+  return latestFiniteValue(series[0].values);
+};
+
+/** 无序列时返回 null，避免把查空画成 0%。 */
+export const latestScalarOrNull = (result: QueryResult): number | null => {
+  const series = result?.data?.result;
+  if (!series || series.length === 0) return null;
+  return latestFiniteValue(series[0].values);
 };
 
 /**
@@ -31,7 +32,7 @@ export const seriesLatestByLabel = (
   return series
     .map((s) => {
       const picked = candidates.map((l) => s.metric?.[l]).find((v) => v !== undefined && v !== '');
-      return { label: String(picked ?? ''), value: lastValue(s.values) };
+      return { label: String(picked ?? ''), value: latestFiniteValue(s.values) };
     })
     .filter((item) => item.label !== '');
 };
@@ -57,14 +58,15 @@ export const bytesDisplay = (n: number): string => {
 
 export interface TopBarItem { label: string; value: number; display: string; color: string; max: number; rank: number }
 
-/** 由 topk 结果按某 label 构建排行 bar items(降序、取前 TOP_N、max 取本卡最大值)。 */
+/** 由 topk 结果按某 label 构建排行 bar items(降序、取前 limit、max 取本卡最大值)。 */
 export const buildTopBars = (
   result: Parameters<typeof seriesLatestByLabel>[0],
-  label: string,
+  label: string | string[],
   color: string,
-  format: (n: number) => string
+  format: (n: number) => string,
+  limit = TOP_N
 ): TopBarItem[] => {
-  const rows = seriesLatestByLabel(result, label).sort((a, b) => b.value - a.value).slice(0, TOP_N);
+  const rows = seriesLatestByLabel(result, label).sort((a, b) => b.value - a.value).slice(0, limit);
   // max 仅用于条宽归一化:取本卡最大值;只有当最大值为 0 时才回退到 1,避免把 <1 的值(如 0.3 核)压成极短条。
   const peak = rows.length ? Math.max(...rows.map((r) => r.value)) : 0;
   const max = peak > 0 ? peak : 1;

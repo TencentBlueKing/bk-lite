@@ -14,6 +14,7 @@ requires-python = ">=3.12"
 dependencies = [
     "pyarmor==9.0.7",
     "sanic==24.6.0",
+    "tracerite==1.1.3",
     "sanic-ext==23.12.0",
     "prometheus_client==0.21.1",
     "pyarmor==9.0.7",
@@ -27,18 +28,28 @@ dependencies = [
     "xmltodict==0.13.0",
     "boto3>=1.35.0",
     "PyMySQL==1.1.1",
+    "aiomysql>=0.2.0",
     "oracledb==3.3.0",
     "pyodbc==5.2.0",
+    "aioodbc>=0.5.0",
     "paramiko==3.5.0",
-    "netmiko==4.5.0",
+    "confluent-kafka[avro]==2.15.0",
+    # 2026.10.3 起 scrapli 2.0 删除 AsyncScrapli。网络配置采集仍调用 1.x 接口，不能随 >= 浮到新版本。
+    "scrapli[asyncssh]==2026.2.20",
+    "scrapli-community>=2025.1.30",
     "pyghmi>=1.6.5",
     "impacket>=0.12.0",
     "pytz==2025.2",
-    "arq>=0.26.0",
     "redis>=5.0.0",
     "influxdb-client>=1.49.0",
     "psycopg2==2.9.11",
+    "psycopg[binary]>=3.2.0",
+    "httpx>=0.28.1",
+    "pycryptodome>=3.23.0",
     "icmplib>=3.0.4",
+    # 2026-07-07 Gap-1 预存在修复:tests/collect_fixtures/{cli,docker_lifecycle,run_collector}.py 都 import docker,
+    # 没声明 SDK 会让 cli 单测在收集阶段 ModuleNotFoundError。详见 test_docker_sdk_smoke.py。
+    "docker>=7.0.0",
 ]
 
 [project.optional-dependencies]
@@ -47,6 +58,7 @@ dev = [
 ]
 
 aliyun = [
+    "six==1.17.0",
     "aliyun-python-sdk-cms==7.0.3",
     "aliyun-python-sdk-ecs==4.24.8",
     "aliyun-python-sdk-ram==2.0.7",
@@ -77,6 +89,7 @@ aliyun = [
     "aliyun-python-sdk-rds==2.5.11",
     "oss2==2.18.3",
     "alibabacloud-gateway-oss == 0.0.9",
+    "alibabacloud-polardb20170801==5.6.1",
 ]
 
 qcloud = [
@@ -134,4 +147,7 @@ snmp = [
 dev = [
     "pytest>=9.1.1",
     "pytest-asyncio>=0.26.0",
+    # 2026-07-07 Phase 2:pytest-xdist 加速 91s → 46s(2x,8 核 auto worker 数)
+    # 单测用例多,IO 重的 ssh/docker SDK 测试受益;CI 上可显著缩短反馈时间
+    "pytest-xdist>=3.8.0",
 ]

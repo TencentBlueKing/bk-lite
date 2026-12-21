@@ -13,7 +13,13 @@ import { useInstanceApi, useCollectApi, useModelApi } from '@/app/cmdb/api';
 import styles from '../index.module.scss';
 import CustomTable from '@/components/custom-table';
 import IpRangeInput from '@/app/cmdb/components/ipInput';
-import { useCommon } from '@/app/cmdb/context/common';
+import {
+  IP_RANGE_CYCLE_HINT_THRESHOLD,
+  ipRangeSize,
+  isIpRangeOrderValid,
+  isIpRangeWithinLimit,
+} from '@/app/cmdb/components/ipInput/ipRangeLimits';
+import { useCmdbUserList } from '@/app/cmdb/context/common';
 import { FieldModalRef } from '@/app/cmdb/types/assetManage';
 import { useTranslation } from '@/utils/i18n';
 import useUnsavedConfirm from '@/hooks/useUnsavedConfirm';
@@ -21,6 +27,20 @@ import { ModelItem } from '@/app/cmdb/types/autoDiscovery';
 import GroupTreeSelector from '@/components/group-tree-select';
 import { useAssetManageStore } from '@/app/cmdb/store';
 import { useUserInfoContext } from '@/context/userInfo';
+import {
+  CmdbInstanceOption,
+  toCmdbInstanceOptions,
+} from '@/app/cmdb/utils/instanceOption';
+import { buildHostCloudQueryList } from '@/app/cmdb/utils/cloudRegion';
+import {
+  DEFAULT_INST_PAGE_SIZE,
+  mergeInstSelection,
+  resolveSelectedAssetTableScroll,
+  resolveDirectAssetModelId,
+  resolveInstFetchModelId,
+  resolveInstPaginationChange,
+  restoreInstDrawerSelection,
+} from './instAssetPicker';
 
 import {
   CYCLE_OPTIONS,
@@ -28,6 +48,20 @@ import {
   createTaskValidationRules,
   isSupportedNetworkConfigBrand,
 } from '@/app/cmdb/constants/professCollection';
+import { customScriptHostOsQuery } from './hostOsQuery';
+import {
+  buildHostPickerQuery,
+  formatHostOsType,
+  HOST_OS_OPTIONS,
+  type HostPickerFilter,
+} from './hostPickerFilter';
+import {
+  NETWORK_COLLECTION_ASSET_MODELS,
+  DEFAULT_NETWORK_ASSET_TAB,
+  findDuplicateNetworkAssetIp,
+  mergeVisibleNetworkAssetSelection,
+  selectedKeysForNetworkAssetTab,
+} from '../utils/networkAssetSelection';
 
 // 需要IP选择的任务类型
 const IP_SELECTION_TASK_TYPES = [
@@ -63,6 +97,9 @@ const ACCESS_POINT_TASK_TYPES = [
   'ipmi',
   'ip', // IP 发现：由接入点直连目标网段执行探测（规格 §13.1）
 ];
+const LONG_TOOLTIP_OVERLAY_STYLE = {
+  maxWidth: 'min(520px, calc(100vw - 48px))',
+};
 
 import {
   CaretRightOutlined,
@@ -83,38 +120,51 @@ import {
   Select,
   Dropdown,
   Drawer,
+  Alert,
+  Switch,
+  message,
+  Tabs,
 } from 'antd';
 
+export type CollectionTargetSource = 'ip' | 'asset' | 'host';
+const MAX_HOST_DISCOVERY_TARGETS = 2048;
+
 interface TableItem {
-  _id?: string;
+  inst_uuid?: string;
   model_id?: string;
   model_name?: string;
+  ip_addr?: string;
+  cloud?: number | string;
 }
 
 interface BaseTaskFormProps {
   children?: React.ReactNode;
   nodeId?: string;
   showAdvanced?: boolean;
+  showTimeout?: boolean;
+  showIpPrecheck?: boolean;
   modelItem: ModelItem;
   submitLoading?: boolean;
   instPlaceholder?: string;
   assetOptionLabel?: string;
   timeoutProps?: {
     min?: number;
-    defaultValue?: number;
+    max?: number;
     addonAfter?: string;
+    tooltip?: React.ReactNode;
   };
   onClose: () => void;
   onTest?: () => void;
   submitText?: string;
+  singleInstanceOnly?: boolean;
 }
 
 export interface BaseTaskRef {
-  instOptions: { label: string; value: string;[key: string]: any }[];
+  instOptions: CmdbInstanceOption[];
   accessPoints: { label: string; value: string;[key: string]: any }[];
   selectedData: TableItem[];
   ipRange: string[];
-  collectionType: string;
+  collectionType: CollectionTargetSource;
   organization: number[];
   initCollectionType: (value: any, type: string) => void;
 }
@@ -124,12 +174,13 @@ const BaseTaskForm = forwardRef<BaseTaskRef, BaseTaskFormProps>(
     {
       children,
       showAdvanced = true,
+      showTimeout = true,
+      showIpPrecheck = true,
       nodeId,
       submitLoading,
       modelItem,
       timeoutProps = {
-        min: 0,
-        defaultValue: 600,
+        max: 86400,
         addonAfter: '',
       },
       instPlaceholder,
@@ -137,15 +188,23 @@ const BaseTaskForm = forwardRef<BaseTaskRef, BaseTaskFormProps>(
       onClose,
       onTest,
       submitText,
+      singleInstanceOnly = false,
     },
     ref
   ) => {
     const editingId = useAssetManageStore((state) => state.editingId);
+    const copyTaskData = useAssetManageStore((state) => state.copyTaskData);
     const scan_cycle_type = useAssetManageStore((state) => state.scan_cycle_type);
     const { model_id: modelId, task_type: taskType, target_model_id: targetModelId } = modelItem;
+    const isCustomScriptTask = taskType === 'custom_script';
     const isNetworkConfigFileTask = modelId === 'network_config_file';
-    const instanceModelId = targetModelId || modelId;
-    const normalizedTaskType = taskType || nodeId || '';
+    const directAssetModelId = resolveDirectAssetModelId(modelId);
+    const instanceModelId = directAssetModelId || targetModelId || modelId;
+    const previousInstanceModelIdRef = useRef(instanceModelId);
+    const normalizedTaskType = isCustomScriptTask ? 'host' : (taskType || nodeId || '');
+    const isNetworkCollectionAssetTask =
+      modelId === 'network' && normalizedTaskType === 'snmp';
+    const timeoutMin = timeoutProps.min ?? (normalizedTaskType === 'snmp' ? 30 : 1);
     const { t } = useTranslation();
     const guardClose = useUnsavedConfirm();
     const instanceApi = useInstanceApi();
@@ -153,16 +212,13 @@ const BaseTaskForm = forwardRef<BaseTaskRef, BaseTaskFormProps>(
     const modelApi = useModelApi();
     const form = Form.useFormInstance();
     const fieldRef = useRef<FieldModalRef>(null);
-    const commonContext = useCommon();
+    const ignoreNetworkAssetSelectRef = useRef(false);
+    const userList = useCmdbUserList();
     const { selectedGroup } = useUserInfoContext();
-    const users = useRef(commonContext?.userList || []);
-    const userList = users.current;
     const [instOptLoading, setOptLoading] = useState(false);
-    const [instOptions, setOptions] = useState<
-      { label: string; value: string }[]
-    >([]);
+    const [instOptions, setOptions] = useState<CmdbInstanceOption[]>([]);
     const [ipRange, setIpRange] = useState<string[]>([]);
-    const [collectionType, setCollectionType] = useState('ip');
+    const [collectionType, setCollectionType] = useState<CollectionTargetSource>('ip');
     const [selectedData, setSelectedData] = useState<TableItem[]>([]);
     const [accessPoints, setAccessPoints] = useState<
       { label: string; value: string; [key: string]: any }[]
@@ -170,6 +226,9 @@ const BaseTaskForm = forwardRef<BaseTaskRef, BaseTaskFormProps>(
     const [accessPointLoading, setAccessPointLoading] = useState(false);
     const [instVisible, setInstVisible] = useState(false);
     const [relateType, setRelateType] = useState('');
+    const [assetTabModelId, setAssetTabModelId] = useState<string>(
+      DEFAULT_NETWORK_ASSET_TAB
+    );
     const [selectedRows, setSelectedRows] = useState<any[]>([]);
     const [selectedKeys, setSelectedKeys] = useState<React.Key[]>([]);
     const [displaySelectedKeys, setDisplaySelectedKeys] = useState<React.Key[]>(
@@ -178,15 +237,21 @@ const BaseTaskForm = forwardRef<BaseTaskRef, BaseTaskFormProps>(
     const [instData, setInstData] = useState<any[]>([]);
     const [instLoading, setInstLoading] = useState(false);
     const [ipRangeOrg, setIpRangeOrg] = useState<number[]>([]);
-    const [selectedInstIds, setSelectedInstIds] = useState<number[]>([]);
+    const [selectedInstUuids, setSelectedInstUuids] = useState<string[]>([]);
     const cleanupStrategyValue = Form.useWatch('cleanupStrategy', form);
+    const enabledValue = Form.useWatch('enabled', form);
+    const copyEnabledApplied = useRef(false);
     const accessPointId = Form.useWatch('accessPointId', form);
     const organizationValue = Form.useWatch('organization', form);
     const [instPagination, setInstPagination] = useState({
       current: 1,
-      pageSize: 10,
+      pageSize: DEFAULT_INST_PAGE_SIZE,
       total: 0,
     });
+    const [hostNameKeyword, setHostNameKeyword] = useState('');
+    const [hostIpKeyword, setHostIpKeyword] = useState('');
+    const [hostOsKeyword, setHostOsKeyword] = useState<string | undefined>();
+    const hostPickerFilterRef = useRef<HostPickerFilter>({});
     const dropdownItems = {
       items: getNetworkDeviceOptions(t),
     };
@@ -205,25 +270,34 @@ const BaseTaskForm = forwardRef<BaseTaskRef, BaseTaskFormProps>(
       return current.every((item, index) => item === next[index]);
     };
 
-    const supportsIpSelection = IP_SELECTION_TASK_TYPES.includes(
-      normalizedTaskType
-    );
-    const supportsAssetOnlySelection = ASSET_ONLY_SELECTION_TASK_TYPES.includes(
-      normalizedTaskType
-    );
+    const isSslCerTask = modelId === 'ssl_cer';
+    const isHypervHostTask = modelId === 'hyperv_host';
+    const supportsIpSelection =
+      isHypervHostTask ||
+      (!singleInstanceOnly &&
+        !isSslCerTask &&
+        IP_SELECTION_TASK_TYPES.includes(normalizedTaskType));
+    const supportsAssetOnlySelection =
+      ASSET_ONLY_SELECTION_TASK_TYPES.includes(normalizedTaskType) ||
+      isSslCerTask;
 
-    const requiresSingleInstanceSelect = SINGLE_INSTANCE_SELECT_TASK_TYPES.includes(
-      normalizedTaskType
-    );
+    const requiresSingleInstanceSelect =
+      !isHypervHostTask &&
+      (singleInstanceOnly ||
+        SINGLE_INSTANCE_SELECT_TASK_TYPES.includes(normalizedTaskType));
     const requiresAccessPointSelect = ACCESS_POINT_TASK_TYPES.includes(
       normalizedTaskType
     );
 
-    const isCommonSelectInstTask = COMMON_SELECT_INST_TASK_TYPES.includes(
-      normalizedTaskType
+    const isCommonSelectInstTask = (
+      COMMON_SELECT_INST_TASK_TYPES.includes(normalizedTaskType) ||
+      directAssetModelId !== null ||
+      isHypervHostTask
     ) && !isNetworkConfigFileTask;
     const isHostTask = normalizedTaskType === 'host';
-    const isHostAssetMode = isHostTask && collectionType === 'asset';
+    const isHostDiscovery = collectionType === 'host';
+    const isHostAssetMode = (isHostTask && collectionType === 'asset') || isHostDiscovery;
+    const selectionModelId = isHostDiscovery || isCustomScriptTask ? 'host' : instanceModelId;
     const selectedAccessPoint = accessPoints.find(
       (item: any) => item.value === accessPointId,
     );
@@ -235,14 +309,17 @@ const BaseTaskForm = forwardRef<BaseTaskRef, BaseTaskFormProps>(
     );
     const canSelectHostAssets =
       !isHostAssetMode ||
-      (hasSelectedAccessPoint && hasSelectedAccessPointCloudRegion);
+      (hasSelectedAccessPoint && hasSelectedAccessPointCloudRegion &&
+        (!isHostDiscovery || normalizeOrganizationValue(organizationValue).length > 0));
     const hostAssetSelectTooltip = !isHostAssetMode
       ? undefined
       : !hasSelectedAccessPoint
-        ? t('Collection.hostAssetSelectionNeedsProxy')
+        ? t(isHostDiscovery ? 'Collection.hostDiscoveryNeedsProxy' : 'Collection.hostAssetSelectionNeedsProxy')
         : !hasSelectedAccessPointCloudRegion
           ? t('Collection.proxyCloudUnavailable')
-          : undefined;
+          : isHostDiscovery && !normalizeOrganizationValue(organizationValue).length
+            ? t('Collection.hostDiscoveryNeedsOrganization')
+            : undefined;
 
     useEffect(() => {
       const orgArray = normalizeOrganizationValue(organizationValue);
@@ -250,6 +327,14 @@ const BaseTaskForm = forwardRef<BaseTaskRef, BaseTaskFormProps>(
         setIpRangeOrg(orgArray);
       }
     }, [organizationValue, ipRangeOrg, normalizeOrganizationValue]);
+
+    useEffect(() => {
+      if (!copyTaskData || copyEnabledApplied.current || enabledValue !== false) {
+        return;
+      }
+      copyEnabledApplied.current = true;
+      form.setFieldValue('enabled', true);
+    }, [copyTaskData, enabledValue, form]);
 
     useEffect(() => {
       if (editingId || !selectedGroup?.id) {
@@ -288,6 +373,7 @@ const BaseTaskForm = forwardRef<BaseTaskRef, BaseTaskFormProps>(
       setInstData([]);
       setInstVisible(false);
       form.setFieldValue('assetInst', []);
+      setAssetTabModelId(DEFAULT_NETWORK_ASSET_TAB);
       resetInstPagination();
     };
 
@@ -297,20 +383,10 @@ const BaseTaskForm = forwardRef<BaseTaskRef, BaseTaskFormProps>(
     };
 
     const getHostCloudQueryList = () => {
-      if (!isHostTask || !hasSelectedAccessPointCloudRegion) {
+      if ((!isHostTask && !isHostDiscovery) || !hasSelectedAccessPointCloudRegion) {
         return [];
       }
-
-      const rawCloudRegion = selectedAccessPointCloudRegion;
-      const cloudRegionString = String(rawCloudRegion).trim();
-
-      return [
-        {
-          field: 'cloud',
-          type: 'str=',
-          value: cloudRegionString,
-        },
-      ];
+      return buildHostCloudQueryList(selectedAccessPointCloudRegion);
     };
 
     useEffect(() => {
@@ -320,7 +396,33 @@ const BaseTaskForm = forwardRef<BaseTaskRef, BaseTaskFormProps>(
       setCollectionType('asset');
     }, [supportsAssetOnlySelection]);
 
+    const hostCloudColumn = {
+      title: t('Collection.hostDiscoveryCloud'), dataIndex: 'cloud', key: 'cloud',
+      render: (value: number | string) => String(value ?? '--'),
+    };
+    const hostOsColumn = {
+      title: t('Collection.hostOsType'),
+      dataIndex: 'os_type',
+      key: 'os_type',
+      render: (value: unknown) => formatHostOsType(value),
+    };
+    const resolveDrawerModelId = () => {
+      if (isNetworkCollectionAssetTask) {
+        return assetTabModelId;
+      }
+      if (isHostDiscovery) {
+        return selectionModelId;
+      }
+      return resolveInstFetchModelId({
+        isCommonSelectInstTask,
+        instanceModelId,
+        collectionModelId: modelId,
+        relateType,
+      });
+    };
+    const showHostPickerFilters = resolveDrawerModelId() === 'host';
     const instColumns = [
+      ...(isHostDiscovery ? [hostCloudColumn] : []),
       {
         title: t('Collection.instanceName'),
         dataIndex: 'inst_name',
@@ -333,17 +435,20 @@ const BaseTaskForm = forwardRef<BaseTaskRef, BaseTaskFormProps>(
         key: 'ip_addr',
         render: (text: any) => text || '--',
       },
+      ...(showHostPickerFilters ? [hostOsColumn] : []),
+      ...(isNetworkCollectionAssetTask
+        ? [
+          {
+            title: t('Collection.objectType'),
+            dataIndex: 'model_id',
+            key: 'model_id',
+            render: (modelKey: string) =>
+              dropdownItems.items.find((item) => item.key === modelKey)
+                ?.label || modelKey || '--',
+          },
+        ]
+        : []),
     ];
-
-    useEffect(() => {
-      if (selectedData.length && instData.length) {
-        const selectedInsts = instData.filter((item) =>
-          selectedData.some((d) => d._id === item._id)
-        );
-        setSelectedRows(selectedInsts);
-        setSelectedKeys(selectedInsts.map((item) => item._id));
-      }
-    }, [selectedData, instData]);
 
     useEffect(() => {
       if (cleanupStrategyValue === 'after_expiration') {
@@ -354,32 +459,67 @@ const BaseTaskForm = forwardRef<BaseTaskRef, BaseTaskFormProps>(
       }
     }, [cleanupStrategyValue, form]);
 
-    const fetchInstData = async (modelId: string, page = 1, pageSize = 10) => {
+    const seedDrawerSelection = () => {
+      const restored = restoreInstDrawerSelection(selectedData);
+      setSelectedKeys(restored.selectedKeys);
+      setSelectedRows(restored.selectedRows);
+    };
+
+    const fetchInstData = async (
+      fetchModelId: string,
+      page = 1,
+      pageSize = instPagination.pageSize
+    ) => {
       try {
-        if (isHostTask && !hasSelectedAccessPointCloudRegion) {
+        if ((isHostTask || isHostDiscovery) && !hasSelectedAccessPointCloudRegion) {
           setInstData([]);
           resetInstPagination();
           return;
         }
 
         setInstLoading(true);
+        setInstPagination((prev) => ({
+          ...prev,
+          current: page,
+          pageSize,
+        }));
         const params: any = {
-          model_id: modelId,
+          model_id: fetchModelId,
           page,
           page_size: pageSize,
         };
 
-        if (isHostTask) {
+        if (isHostTask || isHostDiscovery) {
           params.query_list = getHostCloudQueryList();
+          if (isHostDiscovery) {
+            params.query_list.push({ field: 'organization', type: 'list[]', value: normalizeOrganizationValue(organizationValue) });
+          }
+        }
+        if (isCustomScriptTask && fetchModelId === 'host') {
+          const osQuery = customScriptHostOsQuery(modelItem.os_type);
+          if (osQuery) {
+            params.query_list = [...(params.query_list || []), osQuery];
+          }
+        }
+        if (fetchModelId === 'host') {
+          params.query_list = buildHostPickerQuery(params.query_list, hostPickerFilterRef.current);
+          if (hostPickerFilterRef.current.instName?.trim() || hostPickerFilterRef.current.ip?.trim()) {
+            params.case_sensitive = false;
+          }
         }
 
         const res = await instanceApi.searchInstances(params);
-        setInstData(res.insts || []);
-        setInstPagination((prev) => ({
-          ...prev,
+        setInstData(
+          (res.insts || []).map((item: TableItem) => ({
+            ...item,
+            model_id: item.model_id || fetchModelId,
+          }))
+        );
+        setInstPagination({
           current: page,
+          pageSize,
           total: res.count || 0,
-        }));
+        });
       } catch (error) {
         console.error('Failed to fetch instances:', error);
       } finally {
@@ -387,27 +527,60 @@ const BaseTaskForm = forwardRef<BaseTaskRef, BaseTaskFormProps>(
       }
     };
 
+    const clearHostPickerFilter = () => {
+      setHostNameKeyword('');
+      setHostIpKeyword('');
+      setHostOsKeyword(undefined);
+      hostPickerFilterRef.current = {};
+    };
+
+    const searchHostPicker = (patch: HostPickerFilter = {}) => {
+      const next = {
+        instName: patch.instName ?? hostNameKeyword,
+        ip: patch.ip ?? hostIpKeyword,
+        osType: 'osType' in patch ? patch.osType : hostOsKeyword,
+      };
+      hostPickerFilterRef.current = next;
+      fetchInstData(resolveDrawerModelId(), 1, instPagination.pageSize);
+    };
+
     const handleOpenDrawer = () => {
       if (isHostAssetMode && !canSelectHostAssets) {
         return;
       }
 
+      if (isHostDiscovery) {
+        setSelectedRows(selectedData);
+        setSelectedKeys(selectedData.map((row) => row.inst_uuid as string));
+      } else {
+        seedDrawerSelection();
+      }
+      clearHostPickerFilter();
       setInstVisible(true);
+      if (isNetworkCollectionAssetTask) {
+        fetchInstData(assetTabModelId, 1, instPagination.pageSize);
+        return;
+      }
       if (isCommonSelectInstTask) {
-        fetchInstData(instanceModelId);
+        fetchInstData(selectionModelId, 1, instPagination.pageSize);
       }
     };
 
-    const handleCollectionTypeChange = (nextType: 'ip' | 'asset') => {
+    const handleNetworkAssetTabChange = (key: string) => {
+      ignoreNetworkAssetSelectRef.current = true;
+      setAssetTabModelId(key);
+      fetchInstData(key, 1, instPagination.pageSize).finally(() => {
+        ignoreNetworkAssetSelectRef.current = false;
+      });
+    };
+
+    const handleCollectionTypeChange = (nextType: CollectionTargetSource) => {
       if (nextType === collectionType) {
         return;
       }
 
-      if (nextType === 'ip') {
-        clearAssetSelection();
-      } else {
-        clearIpRangeSelection();
-      }
+      clearAssetSelection();
+      clearIpRangeSelection();
 
       setCollectionType(nextType);
     };
@@ -415,24 +588,47 @@ const BaseTaskForm = forwardRef<BaseTaskRef, BaseTaskFormProps>(
     const handleAccessPointChange = (value: string) => {
       if (isHostAssetMode && accessPointId !== value) {
         clearAssetSelection();
+        if (isHostDiscovery) message.info(t('Collection.hostDiscoverySelectionReset'));
       }
     };
 
     const handleMenuClick = ({ key }: { key: string }) => {
       setRelateType(key);
+      clearHostPickerFilter();
+      seedDrawerSelection();
       setInstVisible(true);
-      fetchInstData(key);
+      fetchInstData(key, 1, instPagination.pageSize);
     };
 
     const handleRowSelect = (
       selectedRowKeys: React.Key[],
-      selectedRows: any[]
+      checkedRows: TableItem[]
     ) => {
+      if (isHostDiscovery || isNetworkCollectionAssetTask) {
+        if (isNetworkCollectionAssetTask && ignoreNetworkAssetSelectRef.current) {
+          return;
+        }
+        const merged = mergeVisibleNetworkAssetSelection({
+          previouslySelected: selectedRows,
+          visibleInstUuids: instData.map((row) => row.inst_uuid),
+          checkedRows,
+        });
+        setSelectedKeys(merged.map((row) => row.inst_uuid));
+        setSelectedRows(merged);
+        return;
+      }
       setSelectedKeys(selectedRowKeys);
-      setSelectedRows(selectedRows);
+      setSelectedRows((prev) =>
+        mergeInstSelection({
+          currentPageRows: instData,
+          selectedRowKeys,
+          previousSelectedRows: prev,
+        })
+      );
     };
 
     const getNetworkConfigDisabledReason = (record: any) => {
+      if (isHostDiscovery && !record?.ip_addr) return t('Collection.hostDiscoveryMissingIp');
       if (!isNetworkConfigFileTask) {
         return '';
       }
@@ -452,14 +648,32 @@ const BaseTaskForm = forwardRef<BaseTaskRef, BaseTaskFormProps>(
     };
 
     const handleDrawerConfirm = () => {
+      const nextSelected = selectedRows.map((item) => item);
+      if (isHostDiscovery && nextSelected.length > MAX_HOST_DISCOVERY_TARGETS) {
+        message.error(t('Collection.hostDiscoveryLimit'));
+        return;
+      }
+      const duplicateIp = (isNetworkCollectionAssetTask || isHostDiscovery)
+        ? findDuplicateNetworkAssetIp(nextSelected)
+        : null;
+      if (duplicateIp) {
+        message.error(
+          t(
+            'Collection.duplicateManageIp',
+            '同一任务中管理 IP 不能重复：{ip}',
+            { ip: duplicateIp }
+          )
+        );
+        return;
+      }
       setInstVisible(false);
-      setSelectedData(selectedRows.map((item) => item));
-      form.setFieldValue('assetInst', selectedRows);
+      setSelectedData(nextSelected);
+      form.setFieldValue('assetInst', nextSelected);
     };
 
     const handleDeleteRow = (record: TableItem) => {
       const newSelectedData = selectedData.filter(
-        (item: any) => item._id !== record._id
+        (item) => item.inst_uuid !== record.inst_uuid
       );
       setSelectedData(newSelectedData);
       form.setFieldValue('assetInst', newSelectedData);
@@ -470,7 +684,7 @@ const BaseTaskForm = forwardRef<BaseTaskRef, BaseTaskFormProps>(
         return;
       }
       const newSelectedData = selectedData.filter(
-        (item: any) => !displaySelectedKeys.includes(item._id)
+        (item) => !displaySelectedKeys.includes(item.inst_uuid)
       );
       setSelectedData(newSelectedData);
       form.setFieldValue('assetInst', newSelectedData);
@@ -478,12 +692,28 @@ const BaseTaskForm = forwardRef<BaseTaskRef, BaseTaskFormProps>(
     };
 
     const assetColumns = [
+      ...(isHostDiscovery ? [
+        { title: t('Collection.manageIp'), dataIndex: 'ip_addr', key: 'ip_addr' }, hostCloudColumn,
+      ] : []),
       {
         title: t('name'),
         dataIndex: 'inst_name',
         key: 'inst_name',
         render: (text: any, record: any) => record.inst_name || '--',
       },
+      ...(isNetworkCollectionAssetTask
+        ? [
+          {
+            title: t('Collection.objectType'),
+            dataIndex: 'model_id',
+            key: 'model_id',
+            render: (modelKey: string) =>
+              dropdownItems.items.find((item) => item.key === modelKey)
+                ?.label || modelKey || '--',
+          },
+        ]
+        : []),
+      ...((isHostTask || isHostDiscovery) ? [hostOsColumn] : []),
       {
         title: t('common.actions'),
         key: 'action',
@@ -507,10 +737,20 @@ const BaseTaskForm = forwardRef<BaseTaskRef, BaseTaskFormProps>(
     );
 
     useEffect(() => {
+      if (previousInstanceModelIdRef.current === instanceModelId) {
+        return;
+      }
+      previousInstanceModelIdRef.current = instanceModelId;
+      form.setFieldValue('instUuid', undefined);
+      setOptions([]);
+      setSelectedInstUuids([]);
+    }, [form, instanceModelId]);
+
+    useEffect(() => {
       const init = async () => {
         if (requiresSingleInstanceSelect) {
           const selectedIds = (await fetchSelectedInstances()) || [];
-          setSelectedInstIds(selectedIds);
+          setSelectedInstUuids(selectedIds);
           fetchOptions(selectedIds);
         }
 
@@ -537,23 +777,22 @@ const BaseTaskForm = forwardRef<BaseTaskRef, BaseTaskFormProps>(
       }
     };
 
-    const fetchOptions = async (instIds: number[] = []) => {
+    const fetchOptions = async (instUuids: string[] = []) => {
       try {
         setOptLoading(true);
         const data = await instanceApi.searchInstances({
           model_id: instanceModelId,
           page: 1,
-          page_size: 10000,
+          page_size: 20,
+          query_list: [],
         });
-        const currentInstId = form.getFieldValue('instId');
+        const currentInstUuid = form.getFieldValue('instUuid');
         setOptions(
-          data.insts.map((item: any) => ({
-            label: item.inst_name,
-            value: item._id,
-            origin: item,
-            disabled: (instIds.length ? instIds : selectedInstIds)
-              .filter((id) => id !== currentInstId)
-              .includes(item._id),
+          toCmdbInstanceOptions(data.insts || []).map((option) => ({
+            ...option,
+            disabled: (instUuids.length ? instUuids : selectedInstUuids)
+              .filter((instUuid) => instUuid !== currentInstUuid)
+              .includes(option.value),
           }))
         );
       } catch (error) {
@@ -568,7 +807,7 @@ const BaseTaskForm = forwardRef<BaseTaskRef, BaseTaskFormProps>(
         setAccessPointLoading(true);
         const res = await collectApi.getCollectNodes({
           page: 1,
-          page_size: 10000,
+          page_size: 20,
           name: '',
         });
         setAccessPoints(
@@ -589,7 +828,7 @@ const BaseTaskForm = forwardRef<BaseTaskRef, BaseTaskFormProps>(
 
     const showFieldModal = async () => {
       try {
-        const attrList = await modelApi.getModelAttrList(modelId);
+        const attrList = await modelApi.getModelAttrList(instanceModelId);
         // API 返回扁平数组，需要转换为分组结构
         const groupMap = new Map<string, any[]>();
         (attrList || []).forEach((attr: any) => {
@@ -638,7 +877,7 @@ const BaseTaskForm = forwardRef<BaseTaskRef, BaseTaskFormProps>(
         setSelectedData(value || []);
         form.setFieldValue('assetInst', value || []);
       }
-      setCollectionType(type);
+      setCollectionType(type as CollectionTargetSource);
     };
 
     useImperativeHandle(ref, () => ({
@@ -665,6 +904,23 @@ const BaseTaskForm = forwardRef<BaseTaskRef, BaseTaskFormProps>(
               rules={rules.taskName}
             >
               <Input placeholder={t('common.inputTip')} />
+            </Form.Item>
+
+            <Form.Item
+              label={
+                <span>
+                  {t('Collection.taskEnabled')}
+                  <Tooltip title={t('Collection.taskEnabledHint')}>
+                    <QuestionCircleOutlined className="ml-1 text-[var(--color-text-4)]" />
+                  </Tooltip>
+                </span>
+              }
+              name="enabled"
+              valuePropName="checked"
+              initialValue={true}
+              getValueProps={(value) => ({ checked: value !== false })}
+            >
+              <Switch />
             </Form.Item>
 
             {/* 扫描周期 */}
@@ -753,6 +1009,10 @@ const BaseTaskForm = forwardRef<BaseTaskRef, BaseTaskFormProps>(
                     : value
                       ? [value]
                       : [];
+                  if (isHostDiscovery && !isSameOrganizationValue(ipRangeOrg, orgArray)) {
+                    clearAssetSelection();
+                    message.info(t('Collection.hostDiscoverySelectionReset'));
+                  }
                   setIpRangeOrg(orgArray);
                   form.setFieldValue('organization', orgArray);
                 }}
@@ -763,22 +1023,31 @@ const BaseTaskForm = forwardRef<BaseTaskRef, BaseTaskFormProps>(
             {/* 接入点 */}
             {requiresAccessPointSelect && (
               <Form.Item
-                label={t('Collection.accessPoint')}
+                label={
+                  <span>
+                    {t('Collection.accessPoint')}
+                    <Tooltip
+                      overlayStyle={LONG_TOOLTIP_OVERLAY_STYLE}
+                      title={
+                        <span>
+                          {t('Collection.accessPointHelp')}
+                          <a
+                            className="ml-2 text-[var(--color-primary)] hover:text-[var(--color-primary)]"
+                            href="/node-manager/cloudregion"
+                            target="_blank"
+                            rel="noreferrer"
+                          >
+                            {t('Collection.accessPointLink')}
+                          </a>
+                        </span>
+                      }
+                    >
+                      <QuestionCircleOutlined className="ml-1 cursor-help text-[var(--color-text-4)]" />
+                    </Tooltip>
+                  </span>
+                }
                 name="accessPointId"
                 required
-                extra={
-                  <div className="text-xs leading-5">
-                    <span>{t('Collection.accessPointHelp')}</span>
-                    <a
-                      className="ml-2 text-blue-500 hover:text-blue-600"
-                      href="/node-manager/cloudregion"
-                      target="_blank"
-                      rel="noreferrer"
-                    >
-                      {t('Collection.accessPointLink')}
-                    </a>
-                  </div>
-                }
                 rules={[
                   {
                     required: true,
@@ -799,7 +1068,7 @@ const BaseTaskForm = forwardRef<BaseTaskRef, BaseTaskFormProps>(
             {requiresSingleInstanceSelect && (
               <Form.Item label={instPlaceholder} required>
                 <Space>
-                  <Form.Item name="instId" rules={rules.instId} noStyle>
+                  <Form.Item name="instUuid" rules={rules.instUuid} noStyle>
                     <Select
                       style={{ width: '400px' }}
                       placeholder={t('common.selectTip')}
@@ -832,9 +1101,18 @@ const BaseTaskForm = forwardRef<BaseTaskRef, BaseTaskFormProps>(
                     onChange={(e) => handleCollectionTypeChange(e.target.value)}
                   >
                     <Radio value="ip">{t('Collection.chooseIp')}</Radio>
-                    <Radio value="asset">
-                      {assetOptionLabel || t('Collection.chooseAsset')}
-                    </Radio>
+                    {isHypervHostTask ? (
+                      <Radio value="host">{t('Collection.chooseHost')}</Radio>
+                    ) : isCustomScriptTask ? (
+                      <Radio value="asset">{t('Collection.chooseHost')}</Radio>
+                    ) : (
+                      <>
+                        <Radio value="asset">
+                          {assetOptionLabel || t('Collection.chooseAsset')}
+                        </Radio>
+                        {modelItem.supports_host_discovery && <Radio value="host">{t('Collection.chooseHost')}</Radio>}
+                      </>
+                    )}
                   </Radio.Group>
                 ) : null}
 
@@ -864,17 +1142,15 @@ const BaseTaskForm = forwardRef<BaseTaskRef, BaseTaskFormProps>(
                               );
                             }
 
-                            const ipToNumber = (ip: string) =>
-                              ip
-                                .split('.')
-                                .reduce(
-                                  (acc, curr) => acc * 256 + Number(curr),
-                                  0,
-                                );
-
-                            if (ipToNumber(value[0]) > ipToNumber(value[1])) {
+                            if (!isIpRangeOrderValid(value[0], value[1])) {
                               return Promise.reject(
                                 new Error(t('Collection.ipRangeOrderInvalid')),
+                              );
+                            }
+
+                            if (!isIpRangeWithinLimit(value[0], value[1])) {
+                              return Promise.reject(
+                                new Error(t('Collection.ipRangeTooLarge')),
                               );
                             }
 
@@ -885,20 +1161,39 @@ const BaseTaskForm = forwardRef<BaseTaskRef, BaseTaskFormProps>(
                     >
                       <IpRangeInput value={ipRange} onChange={onIpChange} />
                     </Form.Item>
+                    {ipRangeSize(ipRange?.[0], ipRange?.[1]) >
+                      IP_RANGE_CYCLE_HINT_THRESHOLD && (
+                      <Form.Item
+                        labelCol={{ span: 0 }}
+                        wrapperCol={{ span: 24 }}
+                        className={styles.ipRangeCycleHintItem}
+                      >
+                        <Alert
+                          type="warning"
+                          showIcon
+                          className={styles.formFieldHint}
+                          message={t('Collection.ipRangeCycleHint')}
+                        />
+                      </Form.Item>
+                    )}
                   </>
                 ) : (
                   /* 选择资产 */
                   <Form.Item
                     name="assetInst"
-                    label={instPlaceholder}
+                    label={isHostDiscovery || isCustomScriptTask ? t('Collection.chooseHost') : instPlaceholder}
+                    extra={isHostDiscovery ? t('Collection.hostDiscoveryTip', '', { plugin: modelItem.name || modelId }) : undefined}
                     required
                     rules={rules.assetInst}
                     trigger="onChange"
                   >
                     <div>
                       <Space>
-                        {isCommonSelectInstTask ? (
-                          <Tooltip title={hostAssetSelectTooltip}>
+                        {isCommonSelectInstTask || isNetworkCollectionAssetTask ? (
+                          <Tooltip
+                            overlayStyle={LONG_TOOLTIP_OVERLAY_STYLE}
+                            title={hostAssetSelectTooltip}
+                          >
                             <span>
                               <Button
                                 type="primary"
@@ -936,7 +1231,8 @@ const BaseTaskForm = forwardRef<BaseTaskRef, BaseTaskFormProps>(
                         pagination={false}
                         className="mt-4"
                         size="middle"
-                        rowKey="_id"
+                        rowKey="inst_uuid"
+                        scroll={resolveSelectedAssetTableScroll(selectedData.length)}
                         rowSelection={{
                           selectedRowKeys: displaySelectedKeys,
                           onChange: (selectedRowKeys) => {
@@ -971,12 +1267,13 @@ const BaseTaskForm = forwardRef<BaseTaskRef, BaseTaskFormProps>(
                 }
                 key="advanced"
               >
+                {showTimeout && (
                 <Form.Item
                   label={
                     <span>
                       {t('Collection.timeout')}
-                      <Tooltip title={t('Collection.timeoutTooltip')}>
-                        <QuestionCircleOutlined className="ml-1 text-gray-400" />
+                      <Tooltip title={timeoutProps.tooltip ?? t('Collection.timeoutTooltip')}>
+                        <QuestionCircleOutlined className="ml-1 text-[var(--color-text-4)]" />
                       </Tooltip>
                     </span>
                   }
@@ -985,10 +1282,29 @@ const BaseTaskForm = forwardRef<BaseTaskRef, BaseTaskFormProps>(
                 >
                   <InputNumber
                     className="w-40"
-                    min={timeoutProps.min}
+                    min={timeoutMin}
+                    max={timeoutProps.max ?? 86400}
                     addonAfter={timeoutProps.addonAfter}
                   />
                 </Form.Item>
+                )}
+                {showIpPrecheck && (
+                <Form.Item
+                  label={
+                    <span>
+                      {t('Collection.ipPrecheck')}
+                      <Tooltip title={t('Collection.ipPrecheckTooltip')}>
+                        <QuestionCircleOutlined className="ml-1 text-[var(--color-text-4)]" />
+                      </Tooltip>
+                    </span>
+                  }
+                  name="ip_precheck"
+                  valuePropName="checked"
+                  initialValue={false}
+                >
+                  <Switch />
+                </Form.Item>
+                )}
                 <Form.Item
                   label={t('Collection.cleanupStrategy')}
                   name="cleanupStrategy"
@@ -1000,10 +1316,10 @@ const BaseTaskForm = forwardRef<BaseTaskRef, BaseTaskFormProps>(
                         <Radio value="immediately">
                           {t('Collection.immediately')}
                         </Radio>
-                        <div className="text-xs text-gray-400 ml-6 mt-1">
+                        <div className="text-xs text-[var(--color-text-4)] ml-6 mt-1">
                           {t('Collection.immediatelyDesc')}
                         </div>
-                        <div className="text-xs text-gray-400 ml-6">
+                        <div className="text-xs text-[var(--color-text-4)] ml-6">
                           {t('Collection.immediatelyTip')}
                         </div>
                       </div>
@@ -1013,7 +1329,7 @@ const BaseTaskForm = forwardRef<BaseTaskRef, BaseTaskFormProps>(
                         </Radio>
                         {cleanupStrategyValue === 'after_expiration' && (
                           <div className="ml-6 mt-1 flex items-center gap-1">
-                            <span className="text-sm text-gray-600 flex-shrink-0">
+                            <span className="text-sm text-[var(--color-text-2)] flex-shrink-0">
                               {t('Collection.afterExpirationPrefix')}
                             </span>
                             <Form.Item
@@ -1039,12 +1355,12 @@ const BaseTaskForm = forwardRef<BaseTaskRef, BaseTaskFormProps>(
                             >
                               <InputNumber min={1} max={365} className="w-20" />
                             </Form.Item>
-                            <span className="text-sm text-gray-600 flex-shrink-0">
+                            <span className="text-sm text-[var(--color-text-2)] flex-shrink-0">
                               {t('Collection.afterExpirationSuffix')}
                             </span>
                           </div>
                         )}
-                        <div className="text-xs text-gray-400 ml-6 mt-1">
+                        <div className="text-xs text-[var(--color-text-4)] ml-6 mt-1">
                           {t('Collection.afterExpirationTip')}
                         </div>
                       </div>
@@ -1052,10 +1368,10 @@ const BaseTaskForm = forwardRef<BaseTaskRef, BaseTaskFormProps>(
                         <Radio value="no_cleanup">
                           {t('Collection.doNotClean')}
                         </Radio>
-                        <div className="text-xs text-gray-400 ml-6 mt-1">
+                        <div className="text-xs text-[var(--color-text-4)] ml-6 mt-1">
                           {t('Collection.doNotCleanDesc')}
                         </div>
-                        <div className="text-xs text-gray-400 ml-6">
+                        <div className="text-xs text-[var(--color-text-4)] ml-6">
                           {t('Collection.doNotCleanTip')}
                         </div>
                       </div>
@@ -1088,13 +1404,33 @@ const BaseTaskForm = forwardRef<BaseTaskRef, BaseTaskFormProps>(
 
         <Drawer
           title={
-            isCommonSelectInstTask
+            isHostDiscovery ? t('Collection.chooseHost') : isCommonSelectInstTask || isNetworkCollectionAssetTask
               ? t('Collection.chooseAsset')
               : `选择${dropdownItems.items.find((item) => item.key === relateType)?.label || '资产'}`
           }
-          width={620}
+          extra={
+            isNetworkCollectionAssetTask ? (
+              <span className="text-sm text-[var(--color-text-2)]">
+                {t(
+                  'Collection.selectedAssetCount',
+                  '已选 {count} 项',
+                  { count: selectedRows.length }
+                )}
+              </span>
+            ) : null
+          }
+          width={720}
           open={instVisible}
           maskClosable={false}
+          styles={{
+            body: {
+              display: 'flex',
+              flexDirection: 'column',
+              overflow: 'hidden',
+              height: '100%',
+              minHeight: 0,
+            },
+          }}
           onClose={() => guardClose(selectedRows.length > 0, handleDrawerClose)}
           footer={
             <div style={{ textAlign: 'left' }}>
@@ -1113,32 +1449,97 @@ const BaseTaskForm = forwardRef<BaseTaskRef, BaseTaskFormProps>(
             </div>
           }
         >
-          <CustomTable
-            columns={instColumns}
-            dataSource={instData}
-            size="middle"
-            loading={instLoading}
-            rowKey="_id"
-            scroll={{ y: 'calc(100vh - 280px)' }}
-            pagination={{
-              ...instPagination,
-              onChange: (page, pageSize) =>
-                fetchInstData(
-                  isCommonSelectInstTask ? modelId : relateType,
-                  page,
-                  pageSize,
-                ),
-            }}
-            rowSelection={{
-              type: 'checkbox',
-              selectedRowKeys: selectedKeys,
-              onChange: handleRowSelect,
-              getCheckboxProps: (record: any) => ({
-                disabled: Boolean(getNetworkConfigDisabledReason(record)),
-                title: getNetworkConfigDisabledReason(record),
-              }),
-            }}
-          />
+          {isNetworkCollectionAssetTask ? (
+            <Tabs
+              size="small"
+              className="mb-3 shrink-0"
+              activeKey={assetTabModelId}
+              onChange={handleNetworkAssetTabChange}
+              items={NETWORK_COLLECTION_ASSET_MODELS.map((modelKey) => ({
+                key: modelKey,
+                label:
+                  dropdownItems.items.find((item) => item.key === modelKey)
+                    ?.label || modelKey,
+              }))}
+            />
+          ) : null}
+          {showHostPickerFilters ? (
+            <div className="mb-3 flex shrink-0 flex-wrap items-center gap-2">
+              <Input
+                allowClear
+                className="w-40"
+                placeholder={t('Collection.instanceName')}
+                value={hostNameKeyword}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  setHostNameKeyword(value);
+                  if (!value) {
+                    searchHostPicker({ instName: '' });
+                  }
+                }}
+                onPressEnter={() => searchHostPicker()}
+              />
+              <Input
+                allowClear
+                className="w-40"
+                placeholder={t('Collection.manageIp')}
+                value={hostIpKeyword}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  setHostIpKeyword(value);
+                  if (!value) {
+                    searchHostPicker({ ip: '' });
+                  }
+                }}
+                onPressEnter={() => searchHostPicker()}
+              />
+              <Select
+                allowClear
+                className="w-36"
+                placeholder={t('Collection.hostOsType')}
+                aria-label={t('Collection.hostOsType')}
+                options={HOST_OS_OPTIONS}
+                value={hostOsKeyword}
+                onChange={(value) => {
+                  setHostOsKeyword(value);
+                  searchHostPicker({ osType: value });
+                }}
+              />
+              <Button onClick={() => searchHostPicker()}>{t('common.search')}</Button>
+            </div>
+          ) : null}
+          <div className="min-h-0 flex-1 overflow-hidden">
+            <CustomTable
+              columns={instColumns}
+              dataSource={instData}
+              size="middle"
+              loading={instLoading}
+              rowKey="inst_uuid"
+              pagination={{
+                ...instPagination,
+                onChange: (page, pageSize) => {
+                  const next = resolveInstPaginationChange({
+                    currentPageSize: instPagination.pageSize,
+                    nextPage: page,
+                    nextPageSize: pageSize,
+                  });
+                  fetchInstData(resolveDrawerModelId(), next.page, next.pageSize);
+                },
+              }}
+              rowSelection={{
+                type: 'checkbox',
+                selectedRowKeys: isNetworkCollectionAssetTask
+                  ? selectedKeysForNetworkAssetTab(selectedRows, assetTabModelId)
+                  : selectedKeys,
+                preserveSelectedRowKeys: true,
+                onChange: handleRowSelect,
+                getCheckboxProps: (record: any) => ({
+                  disabled: Boolean(getNetworkConfigDisabledReason(record)),
+                  title: getNetworkConfigDisabledReason(record),
+                }),
+              }}
+            />
+          </div>
         </Drawer>
       </>
     );

@@ -10,6 +10,7 @@
 认证方式：通过 API Token（由 APISecretMiddleware 验证）
 """
 
+from django.db import transaction
 from rest_framework import status
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
@@ -19,6 +20,7 @@ from apps.core.exceptions.base_app_exception import UnauthorizedException
 from apps.core.logger import operation_analysis_logger as logger
 from apps.core.utils.open_base import OpenAPIViewSet
 from apps.operation_analysis.constants.import_export import ObjectType
+from apps.operation_analysis.schemas.import_export_schema import ImportExportValidationError
 from apps.operation_analysis.serializers.import_export_serializers import (
     ExportRequestSerializer,
     ImportPrecheckRequestSerializer,
@@ -28,6 +30,7 @@ from apps.operation_analysis.services.import_export.authorization_service import
 from apps.operation_analysis.services.import_export.export_service import ExportService
 from apps.operation_analysis.services.import_export.import_service import ImportService
 from apps.operation_analysis.services.import_export.precheck_service import PrecheckService
+from apps.operation_analysis.services.user_messages import oa_message
 
 
 class OpenImportExportViewSet(OpenAPIViewSet):
@@ -47,7 +50,7 @@ class OpenImportExportViewSet(OpenAPIViewSet):
     def _check_api_auth(self, request):
         if not getattr(request, "api_pass", False):
             logger.warning("Open API request rejected: missing or invalid API token, path=%s", request.path)
-            raise UnauthorizedException("缺少有效的 API Token，请在请求头中提供有效的认证信息")
+            raise UnauthorizedException(oa_message("messages.api_token_missing", "缺少有效的 API Token，请在请求头中提供有效的认证信息"))
 
     def _get_groups_from_request(self, request) -> list[int]:
         user = getattr(request, "user", None)
@@ -76,7 +79,7 @@ class OpenImportExportViewSet(OpenAPIViewSet):
     def _require_groups(self, request) -> list[int]:
         groups = self._get_groups_from_request(request)
         if not groups:
-            raise ValidationError("无法从API Token上下文解析有效的组织信息")
+            raise ValidationError(oa_message("messages.token_org_unresolved", "无法从API Token上下文解析有效的组织信息"))
         return groups
 
     def _get_username_from_request(self, request) -> str:
@@ -102,7 +105,14 @@ class OpenImportExportViewSet(OpenAPIViewSet):
         if model is not None:
             qs = model.objects.filter(id__in=object_ids)
             if current_team is not None:
-                qs = qs.filter(groups__contains=current_team)
+                from django.db.models import Q
+
+                from apps.operation_analysis.common.datasource_visibility import expand_datasource_org_query
+
+                org_query = Q(groups__contains=current_team)
+                if object_type == ObjectType.DATASOURCE.value:
+                    org_query = expand_datasource_org_query(org_query, include_all_builtins=False)
+                qs = qs.filter(org_query)
             return list(qs.values_list("id", flat=True))
 
         if object_type == ObjectType.NAMESPACE.value:
@@ -159,26 +169,42 @@ class OpenImportExportViewSet(OpenAPIViewSet):
         groups = self._require_groups(request)
         organization_id = groups[0]
 
-        filtered_ids = ImportExportAuthorizationService.filter_export_object_ids(
-            request,
-            object_type,
-            object_ids,
-            current_team=organization_id,
-        )
+        try:
+            return self._export_authorized(request, scope, object_type, object_ids, organization_id)
+        except ImportExportValidationError as exc:
+            return Response({"result": False, "message": exc.message, "code": exc.code}, status=status.HTTP_400_BAD_REQUEST)
 
-        logger.info(
-            "Open API export request: object_type=%s, object_ids=%s, organization_id=%s",
-            object_type,
-            object_ids,
-            organization_id,
-        )
+    def _export_authorized(self, request, scope, object_type, object_ids, organization_id):
+        with transaction.atomic():
+            filtered_ids = ImportExportAuthorizationService.filter_export_object_ids(
+                request,
+                object_type,
+                object_ids,
+                current_team=organization_id,
+                allow_partial=ImportExportAuthorizationService.is_legacy_export_dependency_permission_mode(),
+            )
+            authorized_dependencies = ImportExportAuthorizationService.validate_export_dependencies(
+                request,
+                scope,
+                object_type,
+                filtered_ids,
+                current_team=organization_id,
+            )
 
-        result = ExportService.export_objects(
-            scope_type=scope,
-            object_type=object_type,
-            object_ids=filtered_ids,
-            organization_id=organization_id,
-        )
+            logger.info(
+                "Open API export request: object_type=%s, object_ids=%s, organization_id=%s",
+                object_type,
+                object_ids,
+                organization_id,
+            )
+
+            result = ExportService.export_objects(
+                scope_type=scope,
+                object_type=object_type,
+                object_ids=filtered_ids,
+                organization_id=organization_id,
+                authorized_dependencies=authorized_dependencies,
+            )
 
         return Response(result, status=status.HTTP_200_OK)
 
@@ -371,7 +397,7 @@ class OpenImportExportViewSet(OpenAPIViewSet):
                 {
                     "success": False,
                     "errors": precheck_result["errors"],
-                    "message": "预检失败，无法执行导入",
+                    "message": oa_message("messages.precheck_failed", "预检失败，无法执行导入"),
                 },
                 status=status.HTTP_400_BAD_REQUEST,
             )
@@ -388,7 +414,7 @@ class OpenImportExportViewSet(OpenAPIViewSet):
                 {
                     "success": False,
                     "errors": precheck_result["errors"],
-                    "message": "预检失败，无法执行导入",
+                    "message": oa_message("messages.precheck_failed", "预检失败，无法执行导入"),
                 },
                 status=status.HTTP_400_BAD_REQUEST,
             )
@@ -404,7 +430,7 @@ class OpenImportExportViewSet(OpenAPIViewSet):
                 {
                     "success": False,
                     "errors": invalid_decisions,
-                    "message": "冲突决策无效",
+                    "message": oa_message("messages.conflict_decision_invalid", "冲突决策无效"),
                 },
                 status=status.HTTP_400_BAD_REQUEST,
             )
@@ -432,6 +458,8 @@ class OpenImportExportViewSet(OpenAPIViewSet):
             created_by=username,
             updated_by=username,
             groups=groups,
+            current_team=current_team,
+            is_superuser=bool(getattr(request.user, "is_superuser", False)),
         )
 
         result = import_service.execute()

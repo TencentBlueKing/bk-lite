@@ -2,8 +2,11 @@
   "collector": "Telegraf",
   "collect_type": "snmp_relianoid",
   "plugin": "Loadbalance RELIANOID SNMP",
-  "plugin_desc": "RELIANOID load balancer SNMP child template (enterprise 61269). The currently verified profile is a clean baseline built on standard MIB-II and IF-MIB ifXTable; no stable vendor-specific scalar device-health gauges are confirmed for CPU, memory, temperature, fan, power state or current connections. This child therefore declares no vendor-specific metric deltas in metrics.json. The shared Loadbalance SNMP floor supplies uptime, IF-MIB interface metrics and aggregate traffic through the generic snmp/loadbalance metric model while this plugin provides the RELIANOID collect_type, UI and Telegraf child template. Supported brands/models — RELIANOID ADC and load-balancing appliances.",
+  "plugin_desc": "SNMP monitoring template for RELIANOID load balancer. It reports uptime, CPU utilization, memory utilization, and interface traffic, for RELIANOID ADC (enterprise PEN 61269).",
+  "support_collect_detect": true,
   "status_query": "any({instance_type='loadbalance', collect_type='snmp_relianoid'}) by (instance_id)",
+  "instance_fact_bindings": [{"fact":"asset.ip","value_type":"ip","resolver":"input","options":{"field":"ip"}}],
+  "instance_summary_columns": [{"fact":"asset.ip","title":"monitor.views.assetIp","order":10}],
   "name": "Loadbalance",
   "icon": "mm-loadbalance_负载均衡",
   "type": "Network Device",
@@ -12,6 +15,164 @@
   "instance_id_keys": [
     "instance_id"
   ],
-  "supplementary_indicators": [],
-  "metrics": []
+  "supplementary_indicators": [
+    "snmp_uptime",
+    "device_cpu_usage",
+    "device_memory_usage"
+  ],
+  "metrics": [
+    {
+      "metric_group": "Base",
+      "name": "snmp_uptime",
+      "query": "sum(snmp_uptime{instance_type='loadbalance', collect_type='snmp_relianoid', __$labels__}/100) by (instance_id)",
+      "display_name": "System Uptime",
+      "data_type": "Number",
+      "unit": "s",
+      "dimensions": [],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "This metric indicates the uptime of the device since the last restart. By monitoring the uptime, network administrators can understand the stability and reliability of the device and identify potential reboot or failure issues."
+    },
+    {
+      "metric_group": "Loadbalance",
+      "name": "device_cpu_usage",
+      "query": "max(snmp_device_cpu_usage{instance_type='loadbalance', collect_type='snmp_relianoid', __$labels__}) by (instance_id)",
+      "display_name": "CPU Usage",
+      "data_type": "Number",
+      "unit": "percent",
+      "dimensions": [],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "Overall CPU utilization of the RELIANOID load balancer from UCD-SNMP ssCpuIdle (100 minus idle), falling back to ssCpuUser plus ssCpuSystem when idle is absent; computed at collection time from the .0 scalars."
+    },
+    {
+      "metric_group": "Loadbalance",
+      "name": "device_memory_total",
+      "query": "max(snmp_device_memory_total{instance_type='loadbalance', collect_type='snmp_relianoid', __$labels__}) by (instance_id)",
+      "display_name": "Total Memory",
+      "data_type": "Number",
+      "unit": "bytes",
+      "dimensions": [],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "Total real memory of the RELIANOID load balancer (UCD-SNMP memTotalReal, reported in kB and converted to bytes at collection time)."
+    },
+    {
+      "metric_group": "Loadbalance",
+      "name": "device_memory_free",
+      "query": "max(snmp_device_memory_free{instance_type='loadbalance', collect_type='snmp_relianoid', __$labels__}) by (instance_id)",
+      "display_name": "Free Memory",
+      "data_type": "Number",
+      "unit": "bytes",
+      "dimensions": [],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "Free real memory of the RELIANOID load balancer (UCD-SNMP memAvailReal, reported in kB and converted to bytes at collection time)."
+    },
+    {
+      "metric_group": "Loadbalance",
+      "name": "device_memory_used",
+      "query": "max(snmp_device_memory_used{instance_type='loadbalance', collect_type='snmp_relianoid', __$labels__}) by (instance_id)",
+      "display_name": "Used Memory",
+      "data_type": "Number",
+      "unit": "bytes",
+      "dimensions": [],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "Used real memory of the RELIANOID load balancer, derived at collection time as memTotalReal minus memAvailReal, in bytes."
+    },
+    {
+      "metric_group": "Loadbalance",
+      "name": "device_memory_usage",
+      "query": "max(snmp_device_memory_usage{instance_type='loadbalance', collect_type='snmp_relianoid', __$labels__}) by (instance_id)",
+      "display_name": "Memory Usage",
+      "data_type": "Number",
+      "unit": "percent",
+      "dimensions": [],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "Real memory utilization of the RELIANOID load balancer."
+    },
+    {
+      "metric_group": "Loadbalance",
+      "name": "device_load1",
+      "query": "max(snmp_device_load1{instance_type='loadbalance', collect_type='snmp_relianoid', __$labels__}) by (instance_id)",
+      "display_name": "Load Average (1m)",
+      "data_type": "Number",
+      "unit": "none",
+      "dimensions": [],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "Optional 1-minute load average of the RELIANOID load balancer (UCD-SNMP laLoad.1)."
+    },
+    {
+      "metric_group": "Loadbalance",
+      "name": "device_load5",
+      "query": "max(snmp_device_load5{instance_type='loadbalance', collect_type='snmp_relianoid', __$labels__}) by (instance_id)",
+      "display_name": "Load Average (5m)",
+      "data_type": "Number",
+      "unit": "none",
+      "dimensions": [],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "Optional 5-minute load average of the RELIANOID load balancer (UCD-SNMP laLoad.2)."
+    },
+    {
+      "metric_group": "Loadbalance",
+      "name": "device_load15",
+      "query": "max(snmp_device_load15{instance_type='loadbalance', collect_type='snmp_relianoid', __$labels__}) by (instance_id)",
+      "display_name": "Load Average (15m)",
+      "data_type": "Number",
+      "unit": "none",
+      "dimensions": [],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "Optional 15-minute load average of the RELIANOID load balancer (UCD-SNMP laLoad.3)."
+    },
+    {
+      "metric_group": "Traffic",
+      "name": "interface_ifHCInOctets",
+      "query": "rate(interface_ifHCInOctets{instance_type='loadbalance', collect_type='snmp_relianoid', __$labels__}[5m])",
+      "display_name": "Interface Incoming Traffic Rate (HC)",
+      "data_type": "Number",
+      "unit": "byteps",
+      "dimensions": [
+        {
+          "name": "ifDescr",
+          "description": "ifDescr"
+        }
+      ],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "This metric indicates the average rate of bytes received over the past 5 minutes, based on the 64-bit ifHCInOctets counter which does not wrap on high-speed interfaces."
+    },
+    {
+      "metric_group": "Traffic",
+      "name": "interface_ifHCOutOctets",
+      "query": "rate(interface_ifHCOutOctets{instance_type='loadbalance', collect_type='snmp_relianoid', __$labels__}[5m])",
+      "display_name": "Interface Outgoing Traffic Rate (HC)",
+      "data_type": "Number",
+      "unit": "byteps",
+      "dimensions": [
+        {
+          "name": "ifDescr",
+          "description": "ifDescr"
+        }
+      ],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "This metric indicates the average rate of bytes sent over the past 5 minutes, based on the 64-bit ifHCInOctets counter which does not wrap on high-speed interfaces."
+    }
+  ]
 }

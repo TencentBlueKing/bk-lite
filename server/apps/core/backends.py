@@ -6,7 +6,7 @@ import pytz
 from django.contrib.auth.backends import ModelBackend
 from django.core.cache import cache
 from django.core.exceptions import MultipleObjectsReturned, ObjectDoesNotExist
-from django.db import IntegrityError
+from django.db import IntegrityError, InterfaceError, OperationalError
 from django.utils import timezone as django_timezone
 from django.utils import translation
 
@@ -14,15 +14,31 @@ from apps.base.models import User, UserAPISecret
 from apps.core.constants import VERIFY_TOKEN_USER_NOT_FOUND_CODE, VERIFY_TOKEN_USER_NOT_FOUND_MESSAGE
 from apps.core.logger import logger
 from apps.core.utils.custom_error import DoesNotExist
+from apps.core.utils.permission_cache import API_TOKEN_PERMISSION_CACHE_PREFIX, get_user_permission_version, register_api_token_permission_cache_key
 from apps.rpc.system_mgmt import SystemMgmt
-from apps.system_mgmt.models import Group, Menu, Role
+from apps.system_mgmt.models import Menu, Role
 from apps.system_mgmt.models import User as SystemUser
+from apps.system_mgmt.services.platform_roles import is_platform_admin, is_platform_auditor, view_permission_map
+from apps.system_mgmt.services.user_access import is_account_expired
+from apps.system_mgmt.utils.group_utils import GroupUtils
 
 # 常量定义
 DEFAULT_LOCALE = "en"
 CHINESE_LOCALE_MAPPING = {"zh-CN": "zh-Hans"}
 COOKIE_CURRENT_TEAM = "current_team"
 CLIENT_ID_ENV_KEY = "CLIENT_ID"
+
+
+def _normalize_group_ids(group_ids) -> Set[int]:
+    normalized: Set[int] = set()
+    for group_id in group_ids or []:
+        if isinstance(group_id, dict):
+            group_id = group_id.get("id")
+        if type(group_id) is int and group_id > 0:
+            normalized.add(group_id)
+        elif type(group_id) is str and re.fullmatch(r"[1-9][0-9]*", group_id):
+            normalized.add(int(group_id))
+    return normalized
 
 
 def _collect_ancestor_group_ids(seed_ids: List) -> Set[int]:
@@ -33,26 +49,25 @@ def _collect_ancestor_group_ids(seed_ids: List) -> Set[int]:
     返回的集合可用于后续有针对性地加载完整 Group 对象。
 
     算法与 system_mgmt/nats_api.py 中的 _collect_ancestor_group_ids 保持一致。
+    默认只投影活动组织；归档节点不进入祖先链。
     """
     if not seed_ids:
         return set()
-    # 一次轻量查询：只取 (id, parent_id, allow_inherit_roles)，不加载角色关联
-    all_meta = {
-        row[0]: (row[1], row[2])
-        for row in Group.objects.values_list("id", "parent_id", "allow_inherit_roles")
-    }
+    # 一次轻量查询：只取活动组织的 (id, parent_id, allow_inherit_roles)
+    all_meta = {row[0]: (row[1], row[2]) for row in GroupUtils.active_queryset().values_list("id", "parent_id", "allow_inherit_roles")}
     result: Set[int] = set()
     stack = list(seed_ids)
     while stack:
         gid = stack.pop()
         if gid in result:
             continue
-        result.add(gid)
         meta = all_meta.get(gid)
-        if meta:
-            parent_id, _allow_inherit = meta
-            if parent_id and parent_id not in result:
-                stack.append(parent_id)
+        if not meta:
+            continue
+        result.add(gid)
+        parent_id, _allow_inherit = meta
+        if parent_id and parent_id not in result:
+            stack.append(parent_id)
     return result
 
 
@@ -61,7 +76,7 @@ class APISecretAuthBackend(ModelBackend):
 
     # 缓存配置：默认 600s，可通过 API_TOKEN_PERMISSION_CACHE_TTL 环境变量覆盖
     PERMISSION_CACHE_TTL = int(os.getenv("API_TOKEN_PERMISSION_CACHE_TTL", "600"))
-    PERMISSION_CACHE_KEY_PREFIX = "api_token_permissions"
+    PERMISSION_CACHE_KEY_PREFIX = API_TOKEN_PERMISSION_CACHE_PREFIX
 
     def authenticate(self, request=None, username=None, password=None, api_token=None, **kwargs) -> Optional[User]:
         """使用API token进行用户认证"""
@@ -74,10 +89,43 @@ class APISecretAuthBackend(ModelBackend):
             if user_secret is None:
                 return None
             user = User._default_manager.get(username=user_secret.username, domain=user_secret.domain)
-            user.group_list = [user_secret.team]
+            if not user.is_active:
+                logger.warning(
+                    "API token base user is inactive: %s@%s",
+                    user_secret.username,
+                    user_secret.domain,
+                )
+                return None
+            if not SystemUser.objects.filter(
+                username=user_secret.username,
+                domain=user_secret.domain,
+                disabled=False,
+            ).exists():
+                logger.warning(
+                    "API token system user is missing or disabled: %s@%s",
+                    user_secret.username,
+                    user_secret.domain,
+                )
+                return None
+            system_user = (
+                SystemUser.objects.filter(
+                    username=user_secret.username,
+                    domain=user_secret.domain,
+                )
+                .only("account_expires_at")
+                .first()
+            )
+            if system_user is not None and is_account_expired(system_user):
+                return None
+            user.group_list = []
+            user._api_secret_team_scope = True
+            user._api_secret_team = user_secret.team
+            user._api_secret_id = user_secret.pk
+            user._api_secret_name = user_secret.name or ""
 
             # 填充用户权限信息
             self._populate_user_permissions(user, user_secret.team)
+            user._api_secret_scope = user_secret.scope
 
             return user
 
@@ -93,9 +141,11 @@ class APISecretAuthBackend(ModelBackend):
                 logger.error(f"API token authentication failed: {e}")
             return None
 
-    def _get_permission_cache_key(self, username: str, domain: str, team: int) -> str:
+    def _get_permission_cache_key(self, username: str, domain: str, team: int, permission_version: int = None) -> str:
         """生成权限缓存 key"""
-        return f"{self.PERMISSION_CACHE_KEY_PREFIX}:{username}:{domain}:{team}"
+        if permission_version is None:
+            permission_version = get_user_permission_version(username, domain)
+        return f"{self.PERMISSION_CACHE_KEY_PREFIX}:{username}:{domain}:v{permission_version}:{team}"
 
     def _populate_user_permissions(self, user: User, team: int) -> None:
         """
@@ -106,13 +156,22 @@ class APISecretAuthBackend(ModelBackend):
         """
         try:
             # 尝试从缓存获取
-            cache_key = self._get_permission_cache_key(user.username, user.domain, team)
+            permission_version = get_user_permission_version(user.username, user.domain)
+            cache_key = self._get_permission_cache_key(user.username, user.domain, team, permission_version)
             cached = cache.get(cache_key)
-            if cached:
+            cache_snapshot_complete = not getattr(user, "_api_secret_team_scope", False) or "group_list" in (cached or {})
+            if cached and cache_snapshot_complete:
+                if get_user_permission_version(user.username, user.domain) != permission_version:
+                    raise RuntimeError("Permission version changed while reading API token snapshot")
                 user.roles = cached.get("roles", [])
-                user.permission = {k: set(v) for k, v in cached.get("permission", {}).items()}
+                from apps.core.utils.license_capacity import filter_permission_map
+
+                stored = cached.get("permission", {})
+                user.permission = filter_permission_map({key: set(value) for key, value in stored.items()})
                 user.is_superuser = cached.get("is_superuser", False)
+                user.is_auditor = cached.get("is_auditor", False)
                 user.role_ids = cached.get("role_ids", [])
+                user.group_list = cached.get("group_list", user.group_list)
                 return
 
             # 获取用户所有角色
@@ -122,12 +181,13 @@ class APISecretAuthBackend(ModelBackend):
             role_list = Role.objects.filter(id__in=all_role_ids)
             role_names = [f"{role.app}--{role.name}" if role.app else role.name for role in role_list]
 
-            # 判断是否超级用户
-            is_superuser = "admin" in role_names or "system-manager--admin" in role_names
+            is_superuser = is_platform_admin(role_names)
+            is_auditor = (not is_superuser) and is_platform_auditor(role_names)
 
-            # 获取权限（菜单）
             permission: Dict[str, Set[str]] = {}
-            if not is_superuser:
+            if is_auditor:
+                permission = {app: set(names) for app, names in view_permission_map().items()}
+            elif not is_superuser:
                 menu_list = role_list.values_list("menu_list", flat=True)
                 menu_ids: List[int] = []
                 for i in menu_list:
@@ -136,24 +196,50 @@ class APISecretAuthBackend(ModelBackend):
                 menu_data = Menu.objects.filter(id__in=list(set(menu_ids))).values_list("app", "name")
                 for app, name in menu_data:
                     permission.setdefault(app, set()).add(name)
+                from apps.core.utils.module_scope import module_apps_from_roles, overlay_module_permissions
+
+                admin_apps, auditor_apps = module_apps_from_roles(role_list)
+                permission = {app: set(names) for app, names in overlay_module_permissions(permission, admin_apps, auditor_apps).items()}
 
             # 设置到用户对象
             user.roles = role_names
             user.permission = permission
             user.is_superuser = is_superuser
+            user.is_auditor = is_auditor
             user.role_ids = list(all_role_ids)
 
-            # 缓存结果
+            try:
+                register_api_token_permission_cache_key(
+                    user.username,
+                    user.domain,
+                    cache_key,
+                    self.PERMISSION_CACHE_TTL,
+                )
+            except Exception as e:
+                # 索引仅用于回收旧条目；权限代际保证旧快照不可达。
+                logger.warning(
+                    "Failed to register API token permission cache key for %s@%s: %s",
+                    user.username,
+                    user.domain,
+                    e,
+                )
             cache.set(
                 cache_key,
                 {
                     "roles": role_names,
                     "permission": {k: list(v) for k, v in permission.items()},
                     "is_superuser": is_superuser,
+                    "is_auditor": is_auditor,
                     "role_ids": list(all_role_ids),
+                    "group_list": user.group_list,
                 },
                 self.PERMISSION_CACHE_TTL,
             )
+            from apps.core.utils.license_capacity import filter_permission_map
+
+            user.permission = filter_permission_map(permission)
+            if get_user_permission_version(user.username, user.domain) != permission_version:
+                raise RuntimeError("Permission version changed while calculating API token permissions")
 
         except Exception as e:
             logger.error(f"Failed to populate user permissions for {user.username}@{user.domain}: {e}")
@@ -161,7 +247,10 @@ class APISecretAuthBackend(ModelBackend):
             user.roles = []
             user.permission = {}
             user.is_superuser = False
+            user.is_auditor = False
             user.role_ids = []
+            if getattr(user, "_api_secret_team_scope", False):
+                user.group_list = []
 
     def _get_user_all_roles(self, user: User) -> Set[int]:
         """
@@ -181,6 +270,11 @@ class APISecretAuthBackend(ModelBackend):
 
         group_role_ids: Set[int] = set()
         user_groups = user.group_list or []
+        if getattr(user, "_api_secret_team_scope", False):
+            system_group_ids = _normalize_group_ids(sys_user.group_list if sys_user else [])
+            requested_group_ids = _normalize_group_ids([getattr(user, "_api_secret_team", None)])
+            user_groups = list(requested_group_ids & system_group_ids)
+            user.group_list = user_groups
 
         if user_groups:
             # 两步有界查询，避免全表 prefetch（修复 thundering herd）：
@@ -188,10 +282,7 @@ class APISecretAuthBackend(ModelBackend):
             # 2. 按 ID 集合有界加载含角色关联的 Group 对象
             seed_ids = [gid.get("id") if isinstance(gid, dict) else gid for gid in user_groups if gid]
             ancestor_ids = _collect_ancestor_group_ids(seed_ids)
-            all_groups = {
-                g.id: g
-                for g in Group.objects.prefetch_related("roles").filter(id__in=ancestor_ids)
-            }
+            all_groups = {g.id: g for g in GroupUtils.active_queryset(id__in=ancestor_ids).prefetch_related("roles")}
             visited: Set[int] = set()
 
             def collect_roles(group_id: int) -> None:
@@ -229,7 +320,7 @@ class AuthBackend(ModelBackend):
             return None
 
         try:
-            result = self._verify_token_with_system_mgmt(token)
+            result = self._verify_token_with_system_mgmt(token, request)
             if not result:
                 return None
 
@@ -243,13 +334,13 @@ class AuthBackend(ModelBackend):
 
             return self.set_user_info(request, user_info, rules)
 
-        except DoesNotExist:
+        except (DoesNotExist, OperationalError, InterfaceError):
             raise
         except Exception as e:
             logger.error(f"Token authentication failed: {e}")
             return None
 
-    def _verify_token_with_system_mgmt(self, token: str) -> Optional[Dict[str, Any]]:
+    def _verify_token_with_system_mgmt(self, token: str, request=None) -> Optional[Dict[str, Any]]:
         """使用SystemMgmt验证token"""
         try:
             client = SystemMgmt()
@@ -263,11 +354,13 @@ class AuthBackend(ModelBackend):
                 if error_code == VERIFY_TOKEN_USER_NOT_FOUND_CODE or error_message == VERIFY_TOKEN_USER_NOT_FOUND_MESSAGE:
                     raise DoesNotExist(error_message)
             if not result.get("result"):
+                if request is not None and result.get("error_code") == "PASSWORD_CHANGED":
+                    request.auth_error_code = "PASSWORD_CHANGED"
                 return None
 
             return result
 
-        except DoesNotExist:
+        except (DoesNotExist, OperationalError, InterfaceError):
             raise
         except Exception as e:
             logger.error(f"Token verification failed: {e}")
@@ -316,6 +409,8 @@ class AuthBackend(ModelBackend):
             if not isinstance(rules, dict):
                 return {}
             return rules or {}
+        except (OperationalError, InterfaceError):
+            raise
         except Exception as e:
             logger.error(f"Failed to get user rules for {username}: {e}")
             return {}
@@ -327,6 +422,7 @@ class AuthBackend(ModelBackend):
         "console_mgmt": "ops-console",
         "operation_analysis": "ops-analysis",
         "job_mgmt": "job",
+        "patch_mgmt": "patch",
     }
 
     # 匹配 /api/v1/<app_name>/ 格式的路径（锚定起始 /）
@@ -403,20 +499,34 @@ class AuthBackend(ModelBackend):
             if user.roles != new_roles:
                 user.roles = new_roles
                 update_fields.append("roles")
-            if user.locale != new_locale:
+            # 不强制从 token 覆盖 user.locale(用户可自行在设置中切换,避免每次登录
+            # 把 LOCALE=en 切换后的状态强制重置回 zh-Hans)。仅新建用户采用 token 的 locale。
+            if created and user.locale != new_locale:
                 user.locale = new_locale
                 update_fields.append("locale")
             if created or update_fields:
                 user.save(update_fields=update_fields if not created else None)
             # 设置运行时属性（不持久化到 DB）
+            # locale 必须跟 verify_token 带回的账号语言，否则 CMDB 等按 request.user.locale
+            # 覆盖展示名的接口会一直用 AUTH_USER_MODEL 默认的 zh-CN，英文界面仍返回中文内置名。
+            user.locale = user_info.get("locale") or user.locale
             user.timezone = user_info.get("timezone", "Asia/Shanghai")
             user.rules = rules
-            user.permission = {key: set(value) for key, value in user_info.get("permission", {}).items()}
+            from apps.core.utils.license_capacity import filter_permission_map
+
+            stored = user_info.get("permission", {})
+            user.permission = filter_permission_map({key: set(value) for key, value in stored.items()})
             user.role_ids = user_info.get("role_ids", [])
             user.display_name = user_info.get("display_name", "")
             user.group_tree = user_info.get("group_tree", [])
+            user.module_group_tree = user_info.get("module_group_tree", [])
+            user.module_admin_apps = user_info.get("module_admin_apps", [])
+            user.module_auditor_apps = user_info.get("module_auditor_apps", [])
+            user.is_auditor = bool(user_info.get("is_auditor")) and not is_superuser
             return user
 
+        except (OperationalError, InterfaceError):
+            raise
         except MultipleObjectsReturned:
             domain = user_info.get("domain", "domain.com")
             logger.error("Duplicate users detected for token owner: %s@%s", username, domain)

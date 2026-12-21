@@ -4,10 +4,11 @@ import React, { useState, useEffect, useRef } from 'react';
 import styles from './index.module.scss';
 import type { Dayjs } from 'dayjs';
 import CustomTable from '@/components/custom-table';
-import Introduction from '@/app/alarm/components/introduction';
+import TopSection from '@/components/top-section';
+import SearchActionBar from '@/components/search-action-bar';
 import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
 import { useSettingApi } from '@/app/alarm/api/settings';
-import { Input, Select, DatePicker, message } from 'antd';
+import { Select, DatePicker, message } from 'antd';
 import { useTranslation } from '@/utils/i18n';
 import { useCommon } from '@/app/alarm/context/common';
 import { UserItem, AlarmLogItem } from '@/app/alarm/types/types';
@@ -83,12 +84,8 @@ const OperationLog: React.FC = () => {
         operator: allParams.operator,
         action: allParams.type,
         overview: allParams.message,
-        created_at_after: allParams.dateRange?.[0]?.format(
-          'YYYY-MM-DD HH:mm:ss'
-        ),
-        created_at_before: allParams.dateRange?.[1]?.format(
-          'YYYY-MM-DD HH:mm:ss'
-        ),
+        created_at_after: allParams.dateRange?.[0]?.toISOString(),
+        created_at_before: allParams.dateRange?.[1]?.toISOString(),
       };
       const data: any = await getLogList(queryParams);
       setDataList((data.items as AlarmLogItem[]) || []);
@@ -162,6 +159,8 @@ const OperationLog: React.FC = () => {
         dataIndex: 'created_at',
         key: 'created_at',
         width: 200,
+        // TODO(timezone): 与全站 convertToLocalizedTime 约定不一致——当前原样显示后端 DRF 输出的用户时区串，
+        // 数值恰好正确，但属隐式依赖。后续统一为 convertToLocalizedTime 以消除约定分裂。
       },
       {
         title: t('OperationLog.summary'),
@@ -173,23 +172,21 @@ const OperationLog: React.FC = () => {
   };
 
   return (
-    <div className={styles.container}>
-      <Introduction
+    <div className={`${styles.container} flex min-h-0 flex-1 flex-col`}>
+      <TopSection
+        className="mb-4"
         title={t('OperationLog.title')}
-        message={t('OperationLog.description')}
+        content={t('OperationLog.description')}
       />
-      <div className={styles.content}>
-        <div className={`${styles.filterWrapper} mb-[20px]`}>
-          <div className="flex items-center gap-4">
-            <div className="flex items-center">
-              <label className="mr-2 whitespace-nowrap">
-                {t('OperationLog.operator')}:
-              </label>
+      <div className={`${styles.content} flex min-h-0 flex-1 flex-col`}>
+        <SearchActionBar
+          filters={(
+            <>
               <Select
                 allowClear
                 showSearch
-                style={{ width: 180 }}
-                placeholder={t('common.selectTip')}
+                className="w-[180px]"
+                placeholder={t('OperationLog.operator')}
                 options={operators}
                 value={filters.operator}
                 onChange={(value) => handleFilterChange('operator', value)}
@@ -202,57 +199,43 @@ const OperationLog: React.FC = () => {
                   return true;
                 }}
               />
-            </div>
-            <div className="flex items-center">
-              <label className="mr-2 whitespace-nowrap">
-                {t('OperationLog.operationType')}:
-              </label>
               <Select
-                style={{ width: 160 }}
-                placeholder={t('common.selectTip')}
+                className="w-40"
+                placeholder={t('OperationLog.operationType')}
                 options={operationTypes}
                 value={filters.type}
                 onChange={(value) => handleFilterChange('type', value)}
                 allowClear
               />
-            </div>
-            <div className="flex items-center">
-              <label className="mr-2 whitespace-nowrap">
-                {t('OperationLog.summary')}:
-              </label>
-              <Input
-                style={{ width: 220 }}
-                placeholder={t('common.inputTip')}
-                value={inputValue}
-                onChange={handleInputChange}
-                onPressEnter={handleInputSearch}
-                onClear={handleInputClear}
-                allowClear
-              />
-            </div>
-            <div className="flex items-center">
-              <label className="mr-2 whitespace-nowrap">
-                {t('OperationLog.timeRange')}:
-              </label>
               <DatePicker.RangePicker
-                style={{ width: 380 }}
+                className="w-[380px]"
                 showTime
                 value={filters.dateRange}
                 onChange={(dates) => handleFilterChange('dateRange', dates)}
               />
-            </div>
-          </div>
-        </div>
-        <CustomTable
-          size="middle"
-          rowKey="id"
-          loading={tableLoading}
-          columns={columns}
-          dataSource={dataList}
-          pagination={pagination}
-          onChange={handleTableChange}
-          scroll={{ y: 'calc(100vh - 470px)' }}
+            </>
+          )}
+          searchProps={{
+            placeholder: t('OperationLog.summary'),
+            allowClear: true,
+            value: inputValue,
+            onChange: handleInputChange,
+            onPressEnter: handleInputSearch,
+            onSearch: handleInputSearch,
+            onClear: handleInputClear,
+          }}
         />
+        <div className="min-h-0 flex-1 overflow-hidden">
+          <CustomTable
+            size="middle"
+            rowKey="id"
+            loading={tableLoading}
+            columns={columns}
+            dataSource={dataList}
+            pagination={pagination}
+            onChange={handleTableChange}
+          />
+        </div>
       </div>
     </div>
   );

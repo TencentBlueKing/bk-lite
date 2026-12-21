@@ -8,7 +8,17 @@ import type {
 const BUILTIN_PROVIDER_KEY = 'bk_lite_builtin';
 const BINDING_PASSWORD_PROVIDER_KEYS = new Set(['ad']);
 
-export function resolveInitialBindingId(bindings: LoginAuthBindingItem[]): number | null {
+export function resolveInitialBindingId(
+  bindings: LoginAuthBindingItem[],
+  preferredProviderKey?: string | null,
+): number | null {
+  const preferred = preferredProviderKey?.trim().toLowerCase();
+  if (preferred) {
+    const matched = bindings.find((binding) => binding.provider_key.trim().toLowerCase() === preferred);
+    if (matched) {
+      return matched.id;
+    }
+  }
   return bindings[0]?.id ?? null;
 }
 
@@ -85,5 +95,17 @@ export function isBindingSelectionLocked(args: {
     || args.viewState === 'starting'
     || args.viewState === 'waiting'
     || args.viewState === 'syncing-session'
+  );
+}
+
+export function shouldShowBindingsSelector(args: {
+  authStep: 'login' | 'reset-password' | 'otp-verification';
+  bindingsLoadState: LoginAuthBindingsLoadState;
+  bindingsCount: number;
+}): boolean {
+  return (
+    args.authStep === 'login'
+    && args.bindingsLoadState === 'bindings-ready'
+    && args.bindingsCount > 1
   );
 }

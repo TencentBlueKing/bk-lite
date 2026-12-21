@@ -1,7 +1,9 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { toSafeRelativeCallbackUrl } from "@/utils/authRedirect";
+import { gmFetch } from "@/utils/gmTransport";
+import { replaceSigninProviderParam, toSafeRelativeCallbackUrl } from "@/utils/authRedirect";
+import { createLoginAuthRequestGuard } from "./loginAuthRequestGuard";
 import {
   resolveBindingsLoadState,
   resolveInitialBindingId,
@@ -31,6 +33,9 @@ interface LoginAuthValidationMessages {
 interface UseLoginAuthValidationOptions {
   enabled: boolean;
   callbackUrl: string;
+  legacyThirdLoginCode?: string;
+  preferredProviderKey?: string | null;
+  followUrlProvider?: boolean;
   onOtpRequired: (loginResult: LoginAuthLoginResult) => void;
   messages: LoginAuthValidationMessages;
   onSessionSync: (loginResult: LoginAuthLoginResult) => Promise<boolean>;
@@ -53,6 +58,9 @@ function isTokenReadyResult(loginResult?: LoginAuthLoginResult): boolean {
 export function useLoginAuthValidation({
   enabled,
   callbackUrl,
+  legacyThirdLoginCode,
+  preferredProviderKey,
+  followUrlProvider = false,
   messages,
   onOtpRequired,
   onSessionSync,
@@ -62,13 +70,31 @@ export function useLoginAuthValidation({
   const [isLoadingBindings, setIsLoadingBindings] = useState(false);
   const [viewState, setViewState] = useState<LoginAuthValidationViewState>("idle");
   const [errorMessage, setErrorMessage] = useState("");
-  const [selectedBindingId, setSelectedBindingId] = useState<number | null>(null);
+  const [urlProvider, setUrlProvider] = useState<string | null>(preferredProviderKey ?? null);
+  const [manualBindingId, setManualBindingId] = useState<number | null>(null);
   const [activeBindingId, setActiveBindingId] = useState<number | null>(null);
   const [activeBindingName, setActiveBindingName] = useState("");
   const [activeRequest, setActiveRequest] = useState<ActiveRequestMeta | null>(null);
   const pollingTimerRef = useRef<number | null>(null);
   const pollingInFlightRef = useRef(false);
+  const [requestGuard] = useState(createLoginAuthRequestGuard);
+  const selectedBindingId = followUrlProvider
+    ? resolveInitialBindingId(bindings, urlProvider)
+    : (manualBindingId ?? resolveInitialBindingId(bindings));
   const selectedBinding = resolveSelectedBinding(bindings, selectedBindingId);
+
+  useEffect(() => {
+    if (!followUrlProvider) {
+      return;
+    }
+
+    const syncFromUrl = () => {
+      setUrlProvider(new URLSearchParams(window.location.search).get('provider'));
+    };
+
+    window.addEventListener('popstate', syncFromUrl);
+    return () => window.removeEventListener('popstate', syncFromUrl);
+  }, [followUrlProvider]);
 
   const stopPolling = () => {
     if (pollingTimerRef.current !== null) {
@@ -100,7 +126,7 @@ export function useLoginAuthValidation({
     setErrorMessage("");
 
     try {
-      const response = await fetch("/api/proxy/core/api/get_login_auth_bindings/", {
+      const response = await gmFetch("/api/proxy/core/api/get_login_auth_bindings/", {
         method: "GET",
         headers: {
           "Content-Type": "application/json",
@@ -116,19 +142,12 @@ export function useLoginAuthValidation({
       const nextBindings = responseData.data as LoginAuthBindingItem[];
       setBindings(nextBindings);
       setBindingsLoadState(resolveBindingsLoadState(nextBindings, false));
-      setSelectedBindingId((current) => {
-        if (current && nextBindings.some((binding) => binding.id === current)) {
-          return current;
-        }
-
-        return resolveInitialBindingId(nextBindings);
-      });
     } catch (error) {
       console.error("Failed to fetch login auth bindings:", error);
       setBindings([]);
       setBindingsLoadState("bindings-error");
       setErrorMessage(messages.loadMethodsFailed);
-      setSelectedBindingId(null);
+      setManualBindingId(null);
     } finally {
       setIsLoadingBindings(false);
     }
@@ -146,13 +165,20 @@ export function useLoginAuthValidation({
     void loadBindings();
   }, [enabled]);
 
-  useEffect(() => () => {
-    if (pollingTimerRef.current !== null) {
-      window.clearInterval(pollingTimerRef.current);
-    }
-  }, []);
+  useEffect(() => {
+    return () => {
+      requestGuard.invalidate();
+      if (pollingTimerRef.current !== null) {
+        window.clearInterval(pollingTimerRef.current);
+      }
+    };
+  }, [requestGuard]);
 
-  const resolveTerminalStatus = async (statusData: LoginAuthStatusResponseData) => {
+  const resolveTerminalStatus = async (statusData: LoginAuthStatusResponseData, generation: number) => {
+    if (!requestGuard.shouldContinue(generation)) {
+      return;
+    }
+
     const status = statusData.status;
 
     if (status === "expired" || status === "failed" || status === "cancelled") {
@@ -176,6 +202,9 @@ export function useLoginAuthValidation({
 
     const loginResult = statusData.login_result;
     if (isOtpChallengeResult(loginResult)) {
+      if (!requestGuard.shouldContinue(generation)) {
+        return;
+      }
       onOtpRequired(loginResult as LoginAuthLoginResult);
       return;
     }
@@ -185,20 +214,26 @@ export function useLoginAuthValidation({
       return;
     }
 
+    if (!requestGuard.shouldContinue(generation)) {
+      return;
+    }
     const synced = await onSessionSync(loginResult as LoginAuthLoginResult);
+    if (!requestGuard.shouldContinue(generation)) {
+      return;
+    }
     if (!synced) {
       resetSelectionState("failed", messages.syncFailed);
     }
   };
 
-  const pollStatus = async (requestMeta: ActiveRequestMeta) => {
+  const pollStatus = async (requestMeta: ActiveRequestMeta, generation: number) => {
     if (pollingInFlightRef.current) {
       return;
     }
 
     pollingInFlightRef.current = true;
     try {
-      const response = await fetch(
+      const response = await gmFetch(
         `/api/proxy/core/api/login_auth_requests/${requestMeta.authRequestId}/status?poll_token=${encodeURIComponent(requestMeta.pollToken)}`,
         {
           method: "GET",
@@ -210,6 +245,9 @@ export function useLoginAuthValidation({
         },
       );
       const responseData = await response.json();
+      if (!requestGuard.shouldContinue(generation)) {
+        return;
+      }
 
       if (!response.ok || !responseData?.result) {
         stopPolling();
@@ -223,8 +261,11 @@ export function useLoginAuthValidation({
       }
 
       stopPolling();
-      await resolveTerminalStatus(statusData);
+      await resolveTerminalStatus(statusData, generation);
     } catch (error) {
+      if (!requestGuard.shouldContinue(generation)) {
+        return;
+      }
       console.error("Failed to poll login auth status:", error);
       resetSelectionState("failed", messages.queryStatusFailed);
     } finally {
@@ -237,21 +278,40 @@ export function useLoginAuthValidation({
       return;
     }
 
-    setSelectedBindingId(bindingId);
+    const binding = bindings.find((item) => item.id === bindingId);
+    if (!binding) {
+      return;
+    }
+
+    if (followUrlProvider) {
+      const nextSearch = replaceSigninProviderParam(window.location.search, binding.provider_key);
+      window.history.replaceState(window.history.state, '', `${window.location.pathname}${nextSearch}${window.location.hash}`);
+      setUrlProvider(binding.provider_key);
+    } else {
+      setManualBindingId(binding.id);
+    }
     setErrorMessage("");
   };
 
   const startLoginAuth = async (binding: LoginAuthBindingItem) => {
     stopPolling();
+    requestGuard.invalidate();
+    const generation = requestGuard.begin();
     setErrorMessage("");
-    setSelectedBindingId(binding.id);
+    if (followUrlProvider) {
+      const nextSearch = replaceSigninProviderParam(window.location.search, binding.provider_key);
+      window.history.replaceState(window.history.state, '', `${window.location.pathname}${nextSearch}${window.location.hash}`);
+      setUrlProvider(binding.provider_key);
+    } else {
+      setManualBindingId(binding.id);
+    }
     setActiveBindingId(binding.id);
     setActiveBindingName(binding.name);
     setViewState("starting");
 
     try {
       const safeCallbackUrl = toSafeRelativeCallbackUrl(callbackUrl);
-      const response = await fetch("/api/proxy/core/api/start_login_auth/", {
+      const response = await gmFetch("/api/proxy/core/api/start_login_auth/", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -261,9 +321,18 @@ export function useLoginAuthValidation({
           binding_id: binding.id,
           callback_url: safeCallbackUrl,
           redirect_origin: window.location.origin,
+          ...(legacyThirdLoginCode
+            ? {
+              legacy_external_callback_url: callbackUrl,
+              legacy_third_login_code: legacyThirdLoginCode,
+            }
+            : {}),
         }),
       });
       const responseData = await response.json();
+      if (!requestGuard.shouldContinue(generation)) {
+        return;
+      }
 
       if (!response.ok || !responseData?.result) {
         resetSelectionState("failed", responseData?.message || messages.startFailed);
@@ -271,6 +340,9 @@ export function useLoginAuthValidation({
       }
 
       const startData = responseData.data as StartLoginAuthResponseData;
+      if (!requestGuard.shouldContinue(generation)) {
+        return;
+      }
       const openedWindow = window.open(startData.login_url, "_blank");
       if (!openedWindow) {
         resetSelectionState("failed", messages.popupBlocked);
@@ -287,11 +359,17 @@ export function useLoginAuthValidation({
       setActiveRequest(nextRequest);
       setViewState("waiting");
 
-      void pollStatus(nextRequest);
+      void pollStatus(nextRequest, generation);
+      if (!requestGuard.shouldContinue(generation)) {
+        return;
+      }
       pollingTimerRef.current = window.setInterval(() => {
-        void pollStatus(nextRequest);
+        void pollStatus(nextRequest, generation);
       }, 3000);
     } catch (error) {
+      if (!requestGuard.shouldContinue(generation)) {
+        return;
+      }
       console.error("Failed to start login auth:", error);
       resetSelectionState("failed", messages.startFailed);
     }

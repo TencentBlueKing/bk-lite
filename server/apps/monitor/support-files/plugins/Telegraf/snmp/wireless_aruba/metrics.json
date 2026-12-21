@@ -1,0 +1,144 @@
+{
+  "collector": "Telegraf",
+  "collect_type": "snmp_aruba_wireless",
+  "plugin": "Wireless Aruba SNMP",
+  "plugin_desc": "SNMP monitoring template for Aruba AOS (ArubaOS) mobility controllers (enterprise PEN 14823). It reports uptime, CPU utilization, memory utilization, controller temperature, fan and power-supply state, interface traffic, and AP / station counts.",
+  "support_collect_detect": true,
+  "status_query": "any({instance_type='wireless', collect_type='snmp_aruba_wireless'}) by (instance_id)",
+  "instance_fact_bindings": [{"fact":"asset.ip","value_type":"ip","resolver":"input","options":{"field":"ip"}}],
+  "instance_summary_columns": [{"fact":"asset.ip","title":"monitor.views.assetIp","order":10}],
+  "name": "Wireless",
+  "icon": "mm-wireless_无线设备",
+  "type": "Network Device",
+  "description": "",
+  "default_metric": "any({instance_type='wireless'}) by (instance_id)",
+  "instance_id_keys": [
+    "instance_id"
+  ],
+  "supplementary_indicators": [
+    "snmp_uptime",
+    "device_cpu_usage",
+    "device_memory_usage",
+    "device_temperature_celsius",
+    "wireless_ap_count",
+    "wireless_station_count",
+    "aruba_fan_state",
+    "aruba_psu_state"
+  ],
+  "metrics": [
+    {
+      "metric_group": "Base",
+      "name": "snmp_uptime",
+      "query": "sum(snmp_uptime{instance_type='wireless', collect_type='snmp_aruba_wireless', __$labels__}/100) by (instance_id)",
+      "display_name": "System Uptime",
+      "data_type": "Number",
+      "unit": "s",
+      "dimensions": [],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "This metric indicates the uptime of the Aruba AOS wireless controller since the last restart, derived from sysUpTime. Monitoring uptime helps administrators understand device stability and identify unexpected reboots."
+    },
+    {
+      "metric_group": "CPU",
+      "name": "device_cpu_usage",
+      "query": "snmp_device_cpu_usage{instance_type='wireless', collect_type='snmp_aruba_wireless', __$labels__}",
+      "display_name": "CPU Utilization",
+      "data_type": "Number",
+      "unit": "percent",
+      "dimensions": [],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "CPU utilization of the Aruba AOS wireless controller (WLSX-SYSTEMEXT-MIB wlsxSysExtCpuUsedPercent), reported directly as a 0-100 percentage. Sustained high CPU usage can indicate heavy AP or station management load affecting roaming and management responsiveness."
+    },
+    {
+      "metric_group": "Memory",
+      "name": "device_memory_usage",
+      "query": "snmp_device_memory_usage{instance_type='wireless', collect_type='snmp_aruba_wireless', __$labels__}",
+      "display_name": "Memory Utilization",
+      "data_type": "Number",
+      "unit": "percent",
+      "dimensions": [],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "Memory utilization of the Aruba AOS wireless controller (WLSX-SYSTEMEXT-MIB wlsxSysExtMemoryUsedPercent), reported directly as a 0-100 percentage. High memory pressure can cause the controller to drop station associations or delay AP joins."
+    },
+    {
+      "metric_group": "Temperature",
+      "name": "device_temperature_celsius",
+      "query": "snmp_device_temperature_celsius{instance_type='wireless', collect_type='snmp_aruba_wireless', __$labels__}",
+      "display_name": "Temperature",
+      "data_type": "Number",
+      "unit": "celsius",
+      "dimensions": [],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "Internal temperature of the Aruba AOS wireless controller in degrees Celsius (WLSX-SYSTEMEXT-MIB wlsxSysExtInternalTemparature; MIB spelling Temparature). Abnormally high values may indicate cooling failure or excessive ambient heat."
+    },
+    {
+      "metric_group": "Wireless",
+      "name": "wireless_ap_count",
+      "query": "snmp_wireless_ap_count{instance_type='wireless', collect_type='snmp_aruba_wireless', __$labels__}",
+      "display_name": "Access Point Count",
+      "data_type": "Number",
+      "unit": "counts",
+      "dimensions": [],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "Total number of access points on this Aruba AOS wireless controller (WLSX-SWITCH-MIB wlsxSwitchTotalNumAccessPoints). A sudden drop can indicate AP connectivity loss or a controller failover."
+    },
+    {
+      "metric_group": "Wireless",
+      "name": "wireless_station_count",
+      "query": "snmp_wireless_station_count{instance_type='wireless', collect_type='snmp_aruba_wireless', __$labels__}",
+      "display_name": "Associated Station Count",
+      "data_type": "Number",
+      "unit": "counts",
+      "dimensions": [],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "Number of wireless stations currently associated through this Aruba AOS wireless controller (WLSX-SWITCH-MIB wlsxSwitchTotalNumStationsAssociated). Rapid growth can correlate with CPU and memory pressure on the controller."
+    },
+    {
+      "metric_group": "Hardware Status",
+      "name": "aruba_fan_state",
+      "query": "aruba_fan_state{instance_type='wireless', collect_type='snmp_aruba_wireless', __$labels__}",
+      "display_name": "Fan State",
+      "data_type": "Enum",
+      "unit": "[{\"name\":\"正常\",\"id\":1,\"color\":\"#1ac44a\"},{\"name\":\"异常\",\"id\":2,\"color\":\"#ff4d4f\"}]",
+      "dimensions": [
+        {
+          "name": "index",
+          "description": "sysExtFanIndex"
+        }
+      ],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "Fan operational state of the Aruba AOS mobility controller (WLSX-SYSTEMEXT-MIB sysExtFanStatus, ArubaActiveState). active(1) maps to 1=normal and inactive(2) maps to 2=abnormal; any other value is dropped. Indexed by sysExtFanIndex (controllers may start at 0)."
+    },
+    {
+      "metric_group": "Hardware Status",
+      "name": "aruba_psu_state",
+      "query": "aruba_psu_state{instance_type='wireless', collect_type='snmp_aruba_wireless', __$labels__}",
+      "display_name": "Power Supply State",
+      "data_type": "Enum",
+      "unit": "[{\"name\":\"正常\",\"id\":1,\"color\":\"#1ac44a\"},{\"name\":\"异常\",\"id\":2,\"color\":\"#ff4d4f\"}]",
+      "dimensions": [
+        {
+          "name": "index",
+          "description": "sysExtPowerSupplyIndex"
+        }
+      ],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "Power-supply operational state of the Aruba AOS mobility controller (WLSX-SYSTEMEXT-MIB sysExtPowerSupplyStatus, ArubaActiveState). active(1) maps to 1=normal and inactive(2) maps to 2=abnormal; any other value is dropped. Indexed by sysExtPowerSupplyIndex."
+    }
+  ]
+}

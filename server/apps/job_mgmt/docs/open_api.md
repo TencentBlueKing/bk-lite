@@ -8,26 +8,43 @@
 |------|------|------|------|
 | 查询节点列表 | NATS `bklite.node_list` | 无 | 同步，分页返回节点 |
 | 查询目标列表 | NATS `bklite.job_target_list` | 无 | 同步，分页返回目标 |
+| 查询目标列表 v2 | OpenAPI `POST /openapi/v1/job-mgmt/targets-v2` | Authorization Bearer | 同步，有上界键集分页 |
+| 作业列表 | NATS `bklite.job_list` | 无 | 同步，返回脚本库与 Playbook 及参数定义 |
+| 作业列表 | REST `GET /api/v1/job_mgmt/api/open/job_list` | Api-Authorization | 同步，执行前获取作业背景信息 |
+| 脚本库列表（推荐） | OpenAPI `POST /openapi/v1/job-mgmt/scripts` | Authorization Bearer | 同步，分页返回当前组织脚本库（不含内容） |
 | 脚本执行 | NATS `bklite.job_script_execute` | 无 | 异步，返回 task_id |
+| 脚本执行 | REST `POST /api/v1/job_mgmt/api/open/script_execute` | Api-Authorization | 异步，返回 task_id |
+| 脚本执行（推荐） | OpenAPI `POST /openapi/v1/job-mgmt/script-execute` | Authorization Bearer | 异步，团队由 Secret 绑定；可传 `script_id` |
+| 脚本执行（异步回调） | OpenAPI `POST /openapi/v1/job-mgmt/script-execute-async` | Authorization Bearer | 异步提交，完成后经网关回调；可传 `script_id` |
+| 批量查询状态 | REST `POST /api/v1/job_mgmt/api/open/job_status` | Api-Authorization | 同步，按 task_ids 查询状态 |
+| 批量查询状态（推荐） | OpenAPI `POST /openapi/v1/job-mgmt/job-status` | Authorization Bearer | 同步，跨组织按不存在返回 |
+| 查询作业详情 | REST `GET /api/v1/job_mgmt/api/open/job_detail/{task_id}` | Api-Authorization | 同步，返回执行详情与状态 |
+| 查询作业详情（推荐） | OpenAPI `GET /openapi/v1/job-mgmt/job-detail` | Authorization Bearer | 同步，task_id 走 query；跨组织按不存在返回 |
 | 文件上传 | REST `POST /api/v1/job_mgmt/api/open/upload_file` | Api-Authorization | 同步，返回 file_id + file_key |
 | 文件删除 | REST `DELETE /api/v1/job_mgmt/api/open/delete_file` | Api-Authorization | 同步，删除文件 |
-| 文件分发 | NATS `bklite.job_file_distribute` | 无 | 异步，返回 task_id |
+| 文件分发（推荐） | OpenAPI `POST /openapi/v1/job-mgmt/file-distribute` | Authorization Bearer | 异步，团队由 Secret 绑定 |
+| 文件分发（旧版） | NATS `bklite.job_file_distribute` | 无 | 迁移兼容，异步返回 task_id |
 | 批量查询状态 | NATS `bklite.job_status_batch_query` | 无 | 同步 |
 | 查询作业详情 | NATS `bklite.job_detail_query` | 无 | 同步 |
 
 ## 鉴权说明
 
 ### NATS 接口
-无需鉴权，信任内网 NATS 通道。NATS subject 前缀由 `NATS_NAMESPACE` 配置决定（默认 `bklite`）。
+NATS subject 前缀由 `NATS_NAMESPACE` 配置决定（默认 `bklite`）。
 
-### REST 文件上传接口
+旧版 `job_file_distribute` 暂时保留供存量调用迁移和紧急回滚；新接入必须使用统一 OpenAPI 网关。
+listener subject 日志用于流量计数，NATS 连接审计用于识别存量调用方；已知调用全部迁移且观测窗口归零后，设
+`JOB_FILE_DISTRIBUTE_NATS_ENABLED=0` 拒绝旧入口。若新路径异常，置回 `1` 即可回滚，不回滚已签发 Secret 和网关审计。
+NATS 旧入口仍按现有契约信任内网通道，请求自报 `team` 不是可信身份。
+
+### REST 接口
 使用 `UserAPISecret` 的 `api_secret` 作为 token：
 
 ```
 Api-Authorization: <api_secret>
 ```
 
-`api_secret` 可在系统管理中创建，绑定特定用户和团队。
+`api_secret` 可在系统管理中创建，绑定特定用户和团队。作业列表、脚本执行与状态查询的团队以 Secret 绑定为准，请求体中的 `team` 会被忽略；跨团队任务按不存在处理。
 
 ---
 
@@ -46,20 +63,158 @@ Api-Authorization: <api_secret>
        │─────────────────────────────────────────────────────▶│
        │◀─────────────────── { task_id } ─────────────────────│
        │                                                      │
-       │  3. NATS: bklite.job_file_distribute                 │
-       │     { file_keys: [file_key], ... }                   │
+       │  3. POST /openapi/v1/job-mgmt/file-distribute        │
+       │     Authorization: Bearer + { file_keys, ... }       │
        │─────────────────────────────────────────────────────▶│
        │◀─────────────────── { task_id } ─────────────────────│
        │                                                      │
        │          ... 等待执行 ...                             │
        │                                                      │
-       │  4. HTTP POST callback_url (server → 第三方)          │
+       │  4. NATS: bklite.job_detail_query (查询结果)           │
        │◀─────────────── { task_id, status } ─────────────────│
        │                                                      │
-       │  5. NATS: bklite.job_detail_query (可选，获取详情)     │
+       │  5. 未完成时可按 task_id 重复查询                │
        │─────────────────────────────────────────────────────▶│
        │◀─────────── { execution_results, ... } ──────────────│
 ```
+
+---
+
+## REST 作业列表、执行与状态查询
+
+与文件上传/删除相同：`Api-Authorization` 鉴权，路径挂在 `/api/v1/job_mgmt/api/open/` 下。请求体与对应 NATS 接口一致；`team` 由 Secret 绑定团队写入，调用方传入的 `team` 无效。
+
+### 查询作业列表
+
+**REST**: `GET /api/v1/job_mgmt/api/open/job_list`
+
+返回当前团队脚本库与 Playbook 的作业信息及参数定义，供执行前获取背景信息。不含脚本内容 / Playbook 文件。加密参数的 `default` 以 `******` 返回。
+
+Query：
+
+| 字段 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| name | string | 否 | 按名称模糊搜索 |
+| page | int | 否 | 页码，默认 1 |
+| page_size | int | 否 | 每页数量，默认 20，最大 100 |
+
+成功返回：
+
+```json
+{
+  "scripts": {
+    "count": 1,
+    "items": [
+      {
+        "id": 12,
+        "job_type": "script",
+        "name": "补丁安装",
+        "description": "安装安全补丁",
+        "script_type": "shell",
+        "params": [
+          {"name": "pkg", "label": "包名", "description": "rpm", "default": "openssl", "is_encrypted": false}
+        ],
+        "timeout": 120,
+        "is_built_in": false
+      }
+    ]
+  },
+  "playbooks": {
+    "count": 1,
+    "items": [
+      {
+        "id": 3,
+        "job_type": "playbook",
+        "name": "nginx-deploy",
+        "description": "部署 nginx",
+        "version": "v1.0.0",
+        "params": [{"name": "port", "default": "80", "description": "监听端口"}]
+      }
+    ]
+  }
+}
+```
+
+### 脚本库列表（OpenAPI，供 ITSM 等第三方下拉）
+
+**OpenAPI**: `POST /openapi/v1/job-mgmt/scripts`
+
+返回当前授权组织的脚本库作业（不含脚本内容）。`id` 为字符串，执行时作为 `script_id` 回传。组织口径：API 令牌绑定组织精确匹配，不级联子组织。
+
+Request:
+
+```json
+{
+  "name": "",
+  "page": 1,
+  "page_size": 20
+}
+```
+
+| 字段 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| name | string | 否 | 按名称模糊搜索 |
+| page | int | 否 | 页码，默认 1 |
+| page_size | int | 否 | 每页数量，默认 20，最大 100（越限钳制） |
+
+成功 `data`：
+
+```json
+{
+  "count": 3,
+  "items": [
+    {
+      "id": "1",
+      "name": "打印测试",
+      "description": "ITSM 联调：打印固定文本",
+      "script_type": "shell",
+      "timeout": 60,
+      "is_built_in": false
+    }
+  ]
+}
+```
+
+ITSM 动作选项路径：网关成功响应是 `{result, data}` 信封，下拉 `output_template.arr` 必须为 `data.items`，`key=id`，`name=name`。
+
+### 脚本执行
+
+**REST**: `POST /api/v1/job_mgmt/api/open/script_execute`
+
+请求字段见下方 NATS `job_script_execute`。成功返回 `{"task_id": 123}`。
+
+**OpenAPI**: `POST /openapi/v1/job-mgmt/script-execute`  
+**OpenAPI 异步回调**: `POST /openapi/v1/job-mgmt/script-execute-async`
+
+两种互斥入口：
+
+- 内联：`name` + `script_type` + `script_content`
+- 脚本库：`script_id`（服务端按授权组织解析内容；调用方传入的脚本正文不生效）
+
+异步回调接口额外需要网关注入的 `callback_context`；ITSM `BKLITE_GATEWAY` 在 `is_callback=true` 时自动填充。成功首次受理返回 `{"accepted": true, "execution_id": "<task_id>"}`。
+
+回调是系统间私有 HTTP POST，经统一网关回 ITSM。网关对外部服务条目里的 `callback_paths` 放行，不查 API Key，也不另配共享密钥。Docker Compose 未配环境变量时的缺省值：
+
+- `OPENAPI_PUBLIC_ORIGIN`：`DEFAULT_ZONE_VAR_NODE_SERVER_URL` 的 origin（`https://<HOST_IP>`）
+- `OPENAPI_CALLBACK_INTERNAL_BASE`：`https://traefik`（Traefik 只开 websecure；`TRAEFIK_WEB_PORT` 非 443 时带端口）
+
+HTTPS 默认校验证书。Compose 打到内部 Traefik 自签证书时自动跳过校验；需要 CA 或强制开关时再设 `OPENAPI_CALLBACK_SSL_VERIFY`。K8s 再显式设回写变量即可。
+
+### 批量查询作业状态
+
+**REST**: `POST /api/v1/job_mgmt/api/open/job_status`
+
+```json
+{"task_ids": [123, 456]}
+```
+
+最多 100 个 ID。当前团队任务返回状态计数；其他团队或缺失返回 `{"task_id": ..., "status": "not_found"}`。
+
+### 查询作业详情
+
+**REST**: `GET /api/v1/job_mgmt/api/open/job_detail/{task_id}`
+
+返回字段见下方 NATS `job_detail_query`。跨团队与不存在统一 404。
 
 ---
 
@@ -160,6 +315,80 @@ Api-Authorization: <api_secret>
 }
 ```
 
+> 兼容说明：该 v1 入口保留 `page_size=-1` 的“返回全部”语义。新调用方应优先使用下方 v2，避免单次返回无上界。
+
+---
+
+### 2.1 查询目标列表 v2（推荐）
+
+**OpenAPI**: `POST /openapi/v1/job-mgmt/targets-v2`
+
+v2 由统一网关验证 Bearer 凭据、审计请求并注入不可伪造的授权团队，业务层在数据库内过滤目标，再使用按 `target_id` 降序的键集分页。调用方不得提交 `team`、`caller_token` 或其他身份字段。每页最多返回 100 条，不支持 `page_size=-1`。部署可用 `JOB_TARGET_LIST_V2_MAX_PAGE_SIZE` 在 1-100 内下调上限；非法值或超过 100 时恢复为 100。
+
+v2 默认关闭。滚动发布时，须先完成新版本部署并确认旧进程全部退出，再运行 `python manage.py reconcile_target_team_memberships --apply`，随后运行同命令的 `--check` 模式确认零漂移，最后设置 `JOB_TARGET_LIST_V2_ENABLED=true` 并滚动重启。未完成校验前不得启用，以避免迁移回填期间的旧进程写入造成授权投影漂移。回滚时先将该开关恢复为 `false` 并确认所有实例停止接收 v2 请求，再回滚应用；投影表是可重建数据，不影响保留的 v1 读路径。若必须回退 migration，仅在 v2 已停用且旧版本已全部恢复后执行反向迁移；重新发布时再次按上述顺序回填与校验。
+
+**Request:**
+```json
+{
+  "name": "web",
+  "ip": "10.0",
+  "os_type": "linux",
+  "page_size": 20,
+  "cursor": 1234
+}
+```
+
+| 字段 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| name | string | 否 | 按名称模糊搜索 |
+| ip | string | 否 | 按 IP 模糊搜索 |
+| os_type | string | 否 | `linux` 或 `windows` |
+| page_size | int | 否 | 每页最大返回数量，默认 20，范围 1-100 |
+| cursor | int | 否 | 上一页返回的 `next_cursor`；首页不传 |
+
+**Response:**
+```json
+{
+  "result": true,
+  "data": {
+    "items": [],
+    "next_cursor": 1200,
+    "has_more": true
+  }
+}
+```
+
+`has_more=false` 时 `next_cursor` 为 `null`。v2 不返回需要扫描全部命中记录的精确总数。
+
+键集分页在固定筛选条件下不会重复返回同一目标，但不是一致性快照：翻页期间新增的目标可能不进入本轮后续页，删除、团队权限或筛选字段变化可能导致跳项。
+
+---
+
+### 2.2 查询作业列表
+
+**NATS Subject**: `bklite.job_list`
+
+返回当前团队脚本库与 Playbook 的作业信息及参数定义。不含脚本内容 / Playbook 文件。加密参数的 `default` 以 `******` 返回。
+
+**Request:**
+```json
+{
+  "team": [1],
+  "name": "补丁",
+  "page": 1,
+  "page_size": 20
+}
+```
+
+| 字段 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| team | array | 是 | 团队 ID 列表 |
+| name | string | 否 | 按名称模糊搜索 |
+| page | int | 否 | 页码，默认 1 |
+| page_size | int | 否 | 每页数量，默认 20，最大 100 |
+
+响应字段与 REST `GET /api/v1/job_mgmt/api/open/job_list` 相同。
+
 ---
 
 ### 3. 脚本执行
@@ -216,6 +445,8 @@ Api-Authorization: <api_secret>
 > | python | `sys.argv[1]` | `sys.argv[2]` |
 > | powershell | `$args[0]` | `$args[1]` |
 > | bat | `%1` | `%2` |
+>
+> Bat 按 `params` 数组顺序取值。含空格的路径或空字符串会带外层引号传递，用 `%~1`、`%~2` 读取去掉外层引号的值。可选参数传 `""` 时仍占一个位置。Bat 参数值内的双引号、ASCII 控制字符及无法通过 Windows 接收的 Unicode 字符会导致作业失败；启动命令还受 `cmd.exe` 的 8191 个 UTF-16 码元长度限制。
 
 **完整调用示例：**
 
@@ -295,7 +526,7 @@ Api-Authorization: <api_secret>
     {"node_id": "node-win002", "name": "win-file-01", "ip": "10.0.3.51", "os": "windows", "cloud_region_id": "region-sh"}
   ],
   "script_type": "bat",
-  "script_content": "@echo off\nset src=%1\nset dest=%2\nxcopy \"%src%\" \"%dest%\" /E /I /Y\necho Backup completed from %src% to %dest%",
+  "script_content": "@echo off\nset \"src=%~1\"\nset \"dest=%~2\"\nxcopy \"%src%\" \"%dest%\" /E /I /Y\necho Backup completed from %src% to %dest%",
   "params": [{"name": "src", "value": "D:\\app\\data"}, {"name": "dest", "value": "E:\\backup\\app_data"}],
   "timeout": 600,
   "team": [2],
@@ -378,7 +609,7 @@ Content-Type: application/json
 | files[].file_id | int | 是 | 上传接口返回的 file_id |
 | files[].file_key | string | 是 | 上传接口返回的 file_key |
 
-> ⚠️ **安全校验**：`file_id` 和 `file_key` 必须同时匹配才能删除，防止猜测 ID 或 key 进行越权删除。
+> ⚠️ **安全校验**：`file_id`、`file_key` 和 API Secret 绑定的团队必须同时匹配才能删除。跨团队文件与不存在文件返回相同结果，防止枚举其他团队的文件。
 
 **Response (成功):**
 ```json
@@ -396,7 +627,12 @@ Content-Type: application/json
 
 ### 6. 文件分发
 
-**NATS Subject**: `bklite.job_file_distribute`
+**OpenAPI Endpoint（推荐）**: `POST /openapi/v1/job-mgmt/file-distribute`
+
+**鉴权**: `Authorization: Bearer <api_secret>`
+
+服务端使用 API Secret 绑定的唯一活动团队执行。请求 schema 不接受 `team`，也不接受调用方控制的
+`callback_url` / `callback_subject`；结果通过作业状态查询获取。网关审计记录凭据主体、团队、路径与结果。
 
 **Request:**
 ```json
@@ -405,13 +641,11 @@ Content-Type: application/json
   "file_keys": ["job-files/2026/04/30/abc123.rpm"],
   "target_source": "node_mgmt",
   "target_list": [
-    {"node_id": "xxx", "name": "web-01", "ip": "1.2.3.4", "os": "linux", "cloud_region_id": "region-1"}
+    {"node_id": "xxx", "name": "web-01", "ip": "1.2.3.4", "os": "linux"}
   ],
   "target_path": "/tmp/patches/",
   "overwrite_strategy": "overwrite",
-  "timeout": 600,
-  "team": [1],
-  "callback_url": "http://patch-mgmt:8080/api/callback/task_done"
+  "timeout": 600
 }
 ```
 
@@ -426,8 +660,7 @@ Content-Type: application/json
 | target_path | string | 是 | 目标机器上的存放路径 |
 | overwrite_strategy | string | 否 | `overwrite`（默认）或 `skip` |
 | timeout | int | 否 | 超时秒数，默认 600 |
-| team | array | 是 | 团队 ID 列表 |
-| callback_url | string | 否 | 任务完成回调地址 |
+> ⚠️ **团队隔离**：网关接口仅允许分发 API Secret 绑定活动团队的文件与目标。跨团队、无归属、不存在或格式非法的输入都会在创建作业和派发 Celery 任务前被拒绝。
 
 **Response:** 同脚本执行
 

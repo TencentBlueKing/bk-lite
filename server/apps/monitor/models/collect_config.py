@@ -15,8 +15,39 @@ class CollectConfig(TimeInfo, MaintainerInfo):
     config_type = models.CharField(max_length=50, verbose_name="配置类型")
     file_type = models.CharField(max_length=50, verbose_name="文件类型")
     is_child = models.BooleanField(default=True, verbose_name="是否子配置")
+    applied_content_sha256 = models.CharField(
+        max_length=64,
+        blank=True,
+        default="",
+        db_index=True,
+        verbose_name="已应用插件内容指纹",
+    )
+    applied_rendered_sha256 = models.CharField(
+        max_length=64,
+        blank=True,
+        default="",
+        verbose_name="上次模板渲染内容哈希",
+    )
+    applied_pack_version = models.CharField(
+        max_length=100,
+        blank=True,
+        default="",
+        verbose_name="已应用的探针包版本",
+    )
+    content_hand_edited = models.BooleanField(default=False, verbose_name="采集配置已被手改")
+    vault_credential_id = models.CharField(max_length=128, default="", db_index=True, verbose_name="凭据仓库 ID")
+    vault_variant = models.CharField(max_length=32, default="", verbose_name="凭据分支")
+    vault_actor_context = models.JSONField(default=dict, verbose_name="凭据绑定人")
+    vault_credential_name = models.CharField(max_length=128, default="", verbose_name="凭据名称快照")
+    vault_applied_version = models.PositiveIntegerField(default=0, verbose_name="已下发凭据版本")
+    vault_sync_error = models.CharField(max_length=32, default="", verbose_name="凭据同步错误码")
+    vault_synced_at = models.DateTimeField(null=True, blank=True, verbose_name="凭据下发时间")
+    executor_node_removed = models.BooleanField(default=False, verbose_name="采集节点已删除")
+    executor_node_id = models.CharField(max_length=100, blank=True, default="", db_index=True, verbose_name="已删除的采集节点ID")
+    executor_node_name = models.CharField(max_length=100, blank=True, default="", verbose_name="已删除的采集节点名称")
 
     class Meta:
         verbose_name = "采集配置"
         verbose_name_plural = "采集配置"
-        unique_together = ("monitor_instance", "collector", "collect_type", "config_type")
+        # 脚本采集按插件分开。同一实例可以挂多份脚本，同一插件仍只保留一份。
+        unique_together = ("monitor_instance", "collector", "collect_type", "config_type", "monitor_plugin")

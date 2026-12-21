@@ -1,0 +1,593 @@
+"""脚本采集 child 模板：inputs.bklite_script 之后强制覆盖平台保留标签。"""
+
+import copy
+import re
+
+from django.db import transaction
+
+from apps.core.exceptions.base_app_exception import BaseAppException, ValidationAppException
+from apps.monitor.models import MonitorPlugin, MonitorPluginConfigTemplate, MonitorPluginUITemplate
+from apps.monitor.models.monitor_metrics import Metric, MetricGroup
+from apps.monitor.utils.instance_id_keys import resolve_metric_instance_id_keys
+from apps.monitor.utils.plugin_controller import Controller
+
+SCRIPT_COLLECT_TYPE = "script"
+SCRIPT_CONFIG_TYPE = "script"
+# 本期脚本采集只挂单键 instance_id 对象，不再限定操作系统分类。
+SCRIPT_COLLECT_OBJECT_TYPE_ERROR = "这类对象暂不支持添加脚本采集。"
+
+
+def is_script_collect_type(collect_type) -> bool:
+    return str(collect_type or "").casefold() == SCRIPT_COLLECT_TYPE
+
+
+def is_script_collect_allowed_object(monitor_object) -> bool:
+    """创建脚本采集模板时，只允许单键 instance_id 对象。"""
+    from apps.monitor.services.script_attach import is_single_key_instance_object
+
+    return is_single_key_instance_object(monitor_object)
+
+
+# 平台保留标签。stdout / [inputs.bklite_script.tags] 不得作为最终来源。
+RESERVED_SCRIPT_TAG_KEYS = (
+    "instance_id",
+    "instance_type",
+    "collect_type",
+    "config_type",
+    "plugin_id",
+    "agent_id",
+    "config_id",
+    "script",
+)
+# 指标 ID 黑名单：保留标签 + config_id。不得并入 RESERVED_SCRIPT_TAG_KEYS（TOML 锁依赖该元组）。
+RESERVED_SCRIPT_METRIC_NAMES = RESERVED_SCRIPT_TAG_KEYS + ("config_id",)
+RESERVED_SCRIPT_METRIC_PREFIX = "bklite_script_"
+RESERVED_SCRIPT_METRIC_NAME_ERROR = "指标 ID 与保留字段冲突，请更换"
+SCRIPT_SELF_MONITOR_METRIC_NAMES = frozenset(
+    {
+        "up",
+        "duration",
+        "duration_ms",
+        "duration_seconds",
+        "exit_code",
+        "run_duration",
+        "bklite_script",
+    }
+)
+SCRIPT_SELF_MONITOR_METRIC_DELETE_ERROR = "脚本自监控指标禁止删除"
+
+
+def is_reserved_script_metric_name(name) -> bool:
+    """指标 ID 不得占用平台保留标签名、config_id 或 bklite_script_ 前缀。"""
+    text = str(name or "").strip()
+    if not text:
+        return False
+    lower = text.casefold()
+    if lower in {key.casefold() for key in RESERVED_SCRIPT_METRIC_NAMES}:
+        return True
+    return lower.startswith(RESERVED_SCRIPT_METRIC_PREFIX)
+
+
+def is_script_self_monitor_metric_name(name, collect_type=None) -> bool:
+    """脚本健康/自监控指标不可删：bklite_script_*，以及脚本插件下的 up / duration / exit_code。"""
+    lower = str(name or "").strip().casefold()
+    if not lower:
+        return False
+    if lower.startswith(RESERVED_SCRIPT_METRIC_PREFIX) or lower.startswith("bklite_script."):
+        return True
+    if is_script_collect_type(collect_type) and lower in SCRIPT_SELF_MONITOR_METRIC_NAMES:
+        return True
+    return False
+
+
+# 业务指标不下发 name_prefix，入库使用脚本 stdout 短名（不含 bklite_script_{id}_）。
+# Telegraf 1.32 的 tagpass 跨 key 是 OR。collect_type=script 是每份脚本共有的，
+# 写进 tagpass 会让后一份锁改写先一份的 instance_id / plugin_id / config_id。
+# tagpass 只保留本 child 独有的 config_id。starlark 落笔前再核对 config_id 与
+# collect_type，对不上就原样返回，避免同一节点上的多份脚本互相覆盖。
+# 插件契约：script 为脚本正文（可从旧字段 command 迁入）；data_format /
+# command / commands / script_file 不下发。interval 由平台传秒，模板拼 "Ns"。
+# timeout 不下发，由采集器按 interval-1s 推导。
+# run_as 仅在 Linux 填写了执行用户时渲染。留空不写该键，按采集进程用户（当前为 root）运行。
+# 平台不创建账号。用户不存在或无权只让该条脚本失败，不在下发前拒绝整份配置。
+# run_dir 未手写时按 config_id 生成各自目录。采集端已有该字段，重新下发后多份脚本不再共用同一把文件锁。
+SCRIPT_MIN_INTERVAL_SECONDS = 10
+SCRIPT_INTERVAL_MIN_ERROR = "脚本采集间隔不能小于 10 秒"
+SCRIPT_DETECT_TIMEOUT_MARGIN = 10
+DEFAULT_SCRIPT_CHILD_TEMPLATE = """[[inputs.bklite_script]]
+    interval = "{{ interval }}s"
+    interpreter = "{{ interpreter | default('/bin/sh', true) }}"
+    script = "{{ script }}"
+    {% if script_env %}script_env = "{{ script_env }}"{% endif %}
+    {% if params %}params = {{ params | to_toml_str_array }}{% endif %}
+    {% if environment %}environment = {{ environment | to_toml_str_array }}{% endif %}
+    {% if run_as %}run_as = "{{ run_as }}"{% endif %}
+    {% if script_name %}script_name = "{{ script_name }}"{% endif %}
+    {% if run_dir %}run_dir = "{{ run_dir }}"{% endif %}
+    [inputs.bklite_script.tags]
+        instance_id = "{{ instance_id }}"
+        instance_type = "{{ instance_type }}"
+        collect_type = "script"
+        config_type = "script"
+        plugin_id = "{{ plugin_id }}"
+        config_id = "{{ config_id }}"
+
+[[processors.starlark]]
+    source = '''
+def apply(metric):
+    conflicts = []
+    instance_id = ""
+    instance_type = ""
+    collect_type = ""
+    config_type = ""
+    plugin_id = ""
+    agent_id = ""
+    config_id = ""
+    script = ""
+    for k in metric.tags:
+        if k == "instance_id":
+            instance_id = metric.tags[k]
+        elif k == "instance_type":
+            instance_type = metric.tags[k]
+        elif k == "collect_type":
+            collect_type = metric.tags[k]
+        elif k == "config_type":
+            config_type = metric.tags[k]
+        elif k == "plugin_id":
+            plugin_id = metric.tags[k]
+        elif k == "agent_id":
+            agent_id = metric.tags[k]
+        elif k == "config_id":
+            config_id = metric.tags[k]
+        elif k == "script":
+            script = metric.tags[k]
+        elif k.startswith("bklite_script_"):
+            conflicts.append(k)
+    if config_id == "" or config_id != reserved_config_id or collect_type != reserved_collect_type:
+        return metric
+    name = metric.name
+    if name.startswith("prometheus_"):
+        trimmed = name[len("prometheus_"):]
+        if trimmed != "":
+            metric.name = trimmed
+    if instance_id != "" and instance_id != reserved_instance_id:
+        conflicts.append("instance_id")
+    if instance_type != "" and instance_type != reserved_instance_type:
+        conflicts.append("instance_type")
+    if collect_type != "" and collect_type != reserved_collect_type:
+        conflicts.append("collect_type")
+    if config_type != "" and config_type != reserved_config_type:
+        conflicts.append("config_type")
+    if plugin_id != "" and plugin_id != reserved_plugin_id:
+        conflicts.append("plugin_id")
+    if agent_id != "" and agent_id != reserved_agent_id:
+        conflicts.append("agent_id")
+    if config_id != "" and config_id != reserved_config_id:
+        conflicts.append("config_id")
+    if script != "" and script != reserved_script:
+        conflicts.append("script")
+    metric.tags["instance_id"] = reserved_instance_id
+    metric.tags["instance_type"] = reserved_instance_type
+    metric.tags["collect_type"] = reserved_collect_type
+    metric.tags["config_type"] = reserved_config_type
+    metric.tags["plugin_id"] = reserved_plugin_id
+    metric.tags["agent_id"] = reserved_agent_id
+    metric.tags["config_id"] = reserved_config_id
+    metric.tags["script"] = reserved_script
+    if len(conflicts) > 0:
+        metric.tags["bklite_script_reserved_keys"] = ",".join(conflicts)
+    return metric
+'''
+
+    [processors.starlark.constants]
+        reserved_instance_id = "{{ instance_id }}"
+        reserved_instance_type = "{{ instance_type }}"
+        reserved_collect_type = "script"
+        reserved_config_type = "script"
+        reserved_plugin_id = "{{ plugin_id }}"
+        reserved_agent_id = "${node.ip}-${node.cloud_region}"
+        reserved_config_id = "{{ config_id }}"
+        reserved_script = "default"
+
+    [processors.starlark.tagpass]
+        config_id = ["{{ config_id }}"]
+"""
+
+
+DEFAULT_SCRIPT_UI_TEMPLATE = {
+    "object_name": "",
+    "instance_type": "",
+    "collect_type": SCRIPT_COLLECT_TYPE,
+    "config_type": [SCRIPT_CONFIG_TYPE],
+    "collector": "Telegraf",
+    "support_collect_detect": True,
+    "instance_id": "",
+    "form_fields": [
+        {
+            "name": "script_os",
+            "label": "操作系统",
+            "label_en": "Operating System",
+            "type": "segmented",
+            "required": True,
+            "default_value": "linux",
+            "description": "决定解释器白名单与执行用户。Windows 以服务账号运行。",
+            "description_en": "Selects the interpreter whitelist and run-as behavior. Windows uses the service account.",
+            "options": [
+                {"label": "Linux", "value": "linux"},
+                {"label": "Windows", "value": "windows"},
+            ],
+            "transform_on_edit": {
+                "origin_path": "child.content.config.script_os",
+                "to_api": {},
+            },
+        },
+        {
+            "name": "interpreter",
+            "label": "解释器",
+            "label_en": "Interpreter",
+            "type": "select",
+            "required": True,
+            "default_value": "/bin/sh",
+            "description": "按操作系统从白名单选择解释器",
+            "description_en": "Interpreter from the operating-system whitelist",
+            "options": [
+                {"label": "/bin/sh", "value": "/bin/sh"},
+                {"label": "/bin/bash", "value": "/bin/bash"},
+                {"label": "/usr/bin/python3", "value": "/usr/bin/python3"},
+            ],
+            "widget_props": {
+                "placeholder": "选择解释器",
+            },
+            "transform_on_edit": {
+                "origin_path": "child.content.config.interpreter",
+                "to_api": {},
+            },
+        },
+        {
+            "name": "run_as",
+            "label": "执行用户",
+            "label_en": "Run As",
+            "type": "input",
+            "required": False,
+            "description": "填写采集端已有用户。",
+            "description_en": "Enter an existing user on the collector.",
+            "tooltip": ("留空则跟随采集进程的用户运行，一般为 root。" "填写后按采集端已有用户运行，平台不会创建账号。" "用户不存在或没有权限时，仅这条脚本失败。"),
+            "tooltip_en": (
+                "Leave empty to run as the collector process user, typically root. "
+                "A specified value runs as that existing user on the collector. "
+                "The platform does not create accounts. "
+                "If the user does not exist or lacks permission, only this script fails."
+            ),
+            "widget_props": {
+                "placeholder": "留空按采集进程运行",
+                "placeholder_en": "Empty runs as the collector process",
+            },
+            "transform_on_edit": {
+                "origin_path": "child.content.config.run_as",
+                "to_api": {},
+            },
+        },
+        {
+            "name": "script",
+            "label": "脚本内容",
+            "label_en": "Script Body",
+            "type": "textarea",
+            "required": True,
+            "description": "监控采集执行的脚本正文",
+            "description_en": "Script body to execute for collection",
+            "widget_props": {
+                "placeholder": "粘贴或输入脚本内容",
+                "rows": 6,
+            },
+            "transform_on_edit": {
+                "origin_path": "child.content.config.script",
+                "to_api": {},
+            },
+        },
+        {
+            "name": "interval",
+            "label": "采集间隔",
+            "label_en": "Interval",
+            "type": "inputNumber",
+            "required": True,
+            "default_value": 60,
+            "description": "监控数据的采集时间间隔（单位：秒，最低 10 秒）",
+            "description_en": "Collection interval in seconds (min 10s)",
+            "widget_props": {
+                "min": 10,
+                "precision": 0,
+                "placeholder": "间隔",
+                "placeholder_en": "Interval",
+                "addonAfter": "s",
+            },
+            "transform_on_edit": {
+                "origin_path": "child.content.config.interval",
+                "to_form": {"regex": r"^(\d+)s$"},
+                "to_api": {"suffix": "s"},
+            },
+        },
+        {
+            "name": "environment",
+            "label": "环境变量",
+            "label_en": "Environment",
+            "type": "key_value_list",
+            "required": False,
+            "description": "脚本运行时的环境变量（KEY=VALUE）",
+            "description_en": "Environment variables for the script (KEY=VALUE)",
+            "transform_on_create": {
+                "type": "key_value_env_array",
+            },
+            "transform_on_edit": {
+                "origin_path": "child.content.config.environment",
+                "to_form": {"type": "key_value_list"},
+                "to_api": {"type": "key_value_env_array"},
+            },
+        },
+        {
+            "name": "params",
+            "label": "脚本参数",
+            "label_en": "Script Parameters",
+            "type": "input",
+            "required": False,
+            "description": "脚本命令行参数，多个参数用逗号分隔",
+            "description_en": "Script command-line parameters, comma separated",
+            "widget_props": {
+                "placeholder": "arg1, arg2",
+            },
+            "transform_on_create": {
+                "split": ",",
+            },
+            "transform_on_edit": {
+                "origin_path": "child.content.config.params",
+                "to_api": {"split": ","},
+            },
+        },
+    ],
+    "table_columns": [
+        {
+            "name": "node_ids",
+            "label": "节点",
+            "label_en": "Node",
+            "type": "select",
+            "required": True,
+            "widget_props": {"placeholder": "请选择节点", "placeholder_en": "Select node"},
+            "enable_row_filter": False,
+        },
+        {
+            "name": "attach_instance_id",
+            "label": "选择实例",
+            "label_en": "Instance",
+            "type": "select",
+            "required": True,
+            "options_key": "attach_instance_option",
+            "description": "脚本会添加到所选实例上，不会另外新建实例。",
+            "description_en": "The script is added to the selected instance. A new instance is not created.",
+            "tooltip": "脚本挂在已有实例上，作为该实例的一种采集。",
+            "tooltip_en": "The script is one of the collections on an existing instance.",
+            "widget_props": {"placeholder": "请选择实例", "placeholder_en": "Select an instance"},
+            "change_handler": {"type": "script_attach", "target_field": "instance_id"},
+        },
+    ],
+    "extra_edit_fields": {},
+}
+
+
+SCRIPT_HEALTH_METRICS = [
+    {
+        "name": "bklite_script_up",
+        "display_name": "脚本运行状态",
+        "query": "bklite_script_up{__$labels__}",
+        "unit": "",
+        "data_type": "Number",
+        "description": "脚本采集执行状态（1=正常，0=异常）",
+        "sort_order": 0,
+    },
+    {
+        "name": "bklite_script_duration_seconds",
+        "display_name": "脚本执行耗时",
+        "query": "bklite_script_duration_seconds{__$labels__}",
+        "unit": "s",
+        "data_type": "Number",
+        "description": "脚本单次执行耗时（秒）",
+        "sort_order": 1,
+    },
+    {
+        "name": "bklite_script_exit_code",
+        "display_name": "脚本退出码",
+        "query": "bklite_script_exit_code{__$labels__}",
+        "unit": "",
+        "data_type": "Number",
+        "description": "脚本执行进程退出码（0 表示成功）",
+        "sort_order": 2,
+    },
+]
+
+
+def parse_script_duration_seconds(value):
+    if value is None or value is False or value == "":
+        return None
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    text = str(value).strip()
+    if not text:
+        return None
+    if text.endswith("s") and text[:-1].lstrip("-").isdigit():
+        return int(text[:-1])
+    if text.lstrip("-").isdigit():
+        return int(text)
+    try:
+        return int(float(text))
+    except (TypeError, ValueError):
+        return None
+
+
+def default_script_timeout_seconds(interval_seconds: int) -> int:
+    return max(1, int(interval_seconds) - 1)
+
+
+def assert_script_interval(interval):
+    interval_seconds = parse_script_duration_seconds(interval)
+    if interval_seconds is None or interval_seconds < SCRIPT_MIN_INTERVAL_SECONDS:
+        raise ValidationAppException(SCRIPT_INTERVAL_MIN_ERROR)
+    return interval_seconds
+
+
+_RUN_DIR_UNSAFE = re.compile(r"[^A-Za-z0-9_-]")
+
+
+def script_isolated_run_dir(context) -> str:
+    """每份配置一个目录。调用方已经写了 run_dir 时原样保留。"""
+    if not isinstance(context, dict):
+        return ""
+    raw = str(context.get("run_dir") or "").strip()
+    if raw:
+        return raw
+    safe = _RUN_DIR_UNSAFE.sub("_", str(context.get("config_id") or "").strip()).strip("_")
+    if not safe:
+        return ""
+    if script_run_as_targets_windows(context):
+        return f"C:/ProgramData/bklite_script-{safe}"
+    return f"/tmp/bklite_script-{safe}"
+
+
+def script_run_as_targets_windows(context) -> bool:
+    """与表单一致：显式 script_os 优先；缺省时才看节点操作系统。未知目标按 Linux。"""
+    script_os = str((context or {}).get("script_os") or "").strip().lower()
+    if script_os == "windows":
+        return True
+    if script_os == "linux":
+        return False
+    return str((context or {}).get("operating_system") or "").strip().lower() == "windows"
+
+
+def normalize_script_run_as(context) -> None:
+    """调试与正式采集使用同一执行用户。
+
+    Windows 省略 run_as，仍由服务账号执行。
+    Linux 空白则删除 run_as，按采集进程用户运行；非空（含 root / UID 0）原样下发。
+    不在这里校验用户是否存在，避免一条脚本挡住整次下发或整台采集进程。
+    """
+    if not isinstance(context, dict):
+        return
+    if script_run_as_targets_windows(context):
+        context.pop("run_as", None)
+        return
+    raw = context.get("run_as")
+    if raw is None:
+        return
+    text = str(raw).strip()
+    if not text:
+        context.pop("run_as", None)
+        return
+    context["run_as"] = text
+
+
+def prepare_script_child_content_for_save(content):
+    """编辑保存：校验间隔，去掉 timeout，由采集器按 interval-1s 推导。"""
+    if not isinstance(content, dict):
+        return content
+    prepared = copy.deepcopy(content)
+    config = prepared.get("config") if isinstance(prepared.get("config"), dict) else {}
+    assert_script_interval(config.get("interval"))
+    config.pop("timeout", None)
+    normalize_script_run_as(config)
+    prepared["config"] = config
+    return prepared
+
+
+def _child_render_context(context: dict) -> dict:
+    """渲染键以 script 为准；仅当 script 为空时把旧字段 command 迁入 script。"""
+    render_context = dict(context)
+    if not str(render_context.get("script") or "").strip():
+        command = render_context.get("command")
+        if command not in (None, ""):
+            render_context["script"] = command
+    interval_seconds = parse_script_duration_seconds(render_context.get("interval"))
+    if interval_seconds is not None:
+        render_context["interval"] = interval_seconds
+    render_context.pop("timeout", None)
+    normalize_script_run_as(render_context)
+    run_dir = script_isolated_run_dir(render_context)
+    if run_dir:
+        render_context["run_dir"] = run_dir
+    return render_context
+
+
+class CustomScriptPluginService:
+    @staticmethod
+    def child_template() -> str:
+        return DEFAULT_SCRIPT_CHILD_TEMPLATE
+
+    @staticmethod
+    def render_child_template(context: dict) -> str:
+        return Controller({}).render_template(
+            DEFAULT_SCRIPT_CHILD_TEMPLATE,
+            _child_render_context(context),
+            escape_toml_strings=True,
+        )
+
+    @staticmethod
+    def initialize_templates(plugin: MonitorPlugin):
+        monitor_object = plugin.monitor_object.all().order_by("id").first()
+        if monitor_object is None:
+            raise BaseAppException("自定义脚本模板必须绑定一个监控对象")
+
+        ui_template = copy.deepcopy(DEFAULT_SCRIPT_UI_TEMPLATE)
+        ui_template["object_name"] = monitor_object.name
+        ui_template["instance_type"] = monitor_object.name
+
+        with transaction.atomic():
+            child_template, _ = MonitorPluginConfigTemplate.objects.update_or_create(
+                plugin=plugin,
+                type=SCRIPT_CONFIG_TYPE,
+                config_type="child",
+                file_type="toml",
+                defaults={"content": DEFAULT_SCRIPT_CHILD_TEMPLATE},
+            )
+            if child_template.content != DEFAULT_SCRIPT_CHILD_TEMPLATE:
+                child_template.content = DEFAULT_SCRIPT_CHILD_TEMPLATE
+                child_template.save(update_fields=["content", "updated_at"])
+            MonitorPluginUITemplate.objects.update_or_create(
+                plugin=plugin,
+                defaults={"content": ui_template},
+            )
+
+            metric_group, _ = MetricGroup.objects.get_or_create(
+                monitor_object=monitor_object,
+                monitor_plugin=plugin,
+                name="Base",
+                defaults={
+                    "description": "基础指标",
+                    "is_pre": False,
+                    "sort_order": 0,
+                },
+            )
+
+            instance_id_keys = resolve_metric_instance_id_keys(
+                [],
+                monitor_object.instance_id_keys,
+                strict=False,
+            ) or ["instance_id"]
+
+            for item in SCRIPT_HEALTH_METRICS:
+                Metric.objects.update_or_create(
+                    monitor_object=monitor_object,
+                    monitor_plugin=plugin,
+                    name=item["name"],
+                    defaults={
+                        "metric_group": metric_group,
+                        "display_name": item["display_name"],
+                        "query": item["query"],
+                        "unit": item["unit"],
+                        "data_type": item["data_type"],
+                        "description": item["description"],
+                        "dimensions": [],
+                        "instance_id_keys": instance_id_keys,
+                        "is_pre": False,
+                        "sort_order": item.get("sort_order", 0),
+                    },
+                )

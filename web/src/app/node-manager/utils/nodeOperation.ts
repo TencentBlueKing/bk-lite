@@ -1,4 +1,5 @@
 import type { TableDataItem } from '../types';
+import { EXECUTOR_TYPE_TAG } from './collectorConfig';
 
 export type CollectorOperationSelection =
   | {
@@ -21,11 +22,63 @@ export const isControllerOperationDisabled = (selectedNodes: TableDataItem[]) =>
   const operatingSystems = selectedNodes.map((node) => node.operating_system);
   const uniqueOS = [...new Set(operatingSystems)];
 
-  return uniqueOS.length !== 1 || operatingSystems.includes('windows');
+  return uniqueOS.length !== 1;
 };
+
+export const buildControllerUninstallRow = (node: TableDataItem) => {
+  const isWindows = node.operating_system === 'windows';
+  const nodeId = node.id ?? node.key;
+  return {
+    id: nodeId,
+    node_id: nodeId,
+    os: node.operating_system,
+    ip: node.ip,
+    port: isWindows ? 5986 : 22,
+    username: isWindows ? 'Administrator' : 'root',
+    auth_type: 'password',
+    password: '',
+    private_key: '',
+    key_file_name: undefined,
+    winrm_scheme: 'https',
+    winrm_transport: 'ntlm',
+    winrm_cert_validation: false
+  };
+};
+
+export const buildControllerUninstallRequestNode = (row: TableDataItem) => ({
+  node_id: row.node_id ?? row.id,
+  os: row.os,
+  ip: row.ip,
+  port: row.port,
+  username: row.username,
+  password: row.private_key ? '' : row.password,
+  private_key: row.os === 'windows' ? '' : row.private_key || '',
+  winrm_scheme: row.winrm_scheme || 'https',
+  winrm_transport: row.winrm_transport || 'ntlm',
+  winrm_cert_validation: row.winrm_cert_validation ?? false
+});
+
+export const applyControllerUninstallCertificateValidation = (
+  rows: TableDataItem[],
+  enabled: boolean
+) => rows.map((row) => ({ ...row, winrm_cert_validation: enabled }));
 
 const normalizeText = (value: unknown) => {
   return typeof value === 'string' ? value.trim() : '';
+};
+
+const CPU_ARCHITECTURE_ALIASES: Record<string, string> = {
+  x86_64: 'x86_64',
+  amd64: 'x86_64',
+  arm64: 'arm64',
+  aarch64: 'arm64'
+};
+
+export const normalizeCollectorCpuArchitecture = (value: unknown) => {
+  const normalized = String(value ?? '')
+    .trim()
+    .toLowerCase();
+  return CPU_ARCHITECTURE_ALIASES[normalized] || '';
 };
 
 export const getCollectorOperationSelection = (
@@ -39,7 +92,7 @@ export const getCollectorOperationSelection = (
     normalizeText(node.operating_system)
   );
   const cpuArchitectures = selectedNodes.map((node) =>
-    normalizeText(node.cpu_architecture)
+    normalizeCollectorCpuArchitecture(node.cpu_architecture)
   );
   const uniqueOS = [...new Set(operatingSystems)];
   const uniqueArchitectures = [...new Set(cpuArchitectures)];
@@ -61,6 +114,37 @@ export const getCollectorOperationSelection = (
   };
 };
 
+const CLICKABLE_COLLECTOR_BLOCK_REASONS = new Set<
+  Extract<CollectorOperationSelection, { disabled: true }>['reason']
+>([
+  'unknown_architecture',
+  'mixed_operating_system',
+  'mixed_cpu_architecture'
+]);
+
+export const isCollectorOperationMenuDisabled = (
+  selection: CollectorOperationSelection
+) => {
+  if (!selection.disabled) return false;
+  return !CLICKABLE_COLLECTOR_BLOCK_REASONS.has(selection.reason);
+};
+
+const COLLECTOR_OPERATION_BLOCKED_MESSAGE_KEYS = {
+  mixed_operating_system:
+    'node-manager.cloudregion.node.collectorOperationMixedOperatingSystem',
+  mixed_cpu_architecture:
+    'node-manager.cloudregion.node.collectorOperationMixedCpuArchitecture',
+  unknown_architecture:
+    'node-manager.cloudregion.node.collectorOperationUnknownArchitecture'
+} as const;
+
+export const collectorOperationBlockedMessageKey = (
+  selection: CollectorOperationSelection
+) => {
+  if (!selection.disabled || selection.reason === 'no_selection') return '';
+  return COLLECTOR_OPERATION_BLOCKED_MESSAGE_KEYS[selection.reason];
+};
+
 export const buildCollectorOperationListParams = ({
   operatingSystem,
   cpuArchitecture,
@@ -79,7 +163,7 @@ export const buildCollectorOperationListParams = ({
     cpu_architecture: cpuArchitecture
   };
 
-  if (typeTag) {
+  if (typeTag && typeTag !== EXECUTOR_TYPE_TAG) {
     params.tags = typeTag;
   }
 

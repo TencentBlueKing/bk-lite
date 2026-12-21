@@ -8,7 +8,18 @@ from apps.core.views.user_group import UserGroupViewSet
 admin.site.site_title = "Opspilot Admin"
 admin.site.site_header = admin.site.site_title
 public_router = routers.DefaultRouter()
+
+
+def _gm_transport_public_routes():
+    try:
+        from apps.core.enterprise.gm_transport_view import gm_transport_public
+    except ImportError:
+        return []
+    return [re_path(r"api/gm_transport_public/?$", gm_transport_public)]
+
+
 urlpatterns = [
+    *_gm_transport_public_routes(),
     re_path(r"api/login/", index_view.login),
     re_path(r"api/verify_otp_login/", index_view.verify_otp_login),
     re_path(r"api/wechat_login/", index_view.wechat_login),
@@ -23,6 +34,9 @@ urlpatterns = [
     re_path(r"api/verify_otp_code/", index_view.verify_otp_code),
     re_path(r"api/reset_pwd/", index_view.reset_pwd),
     re_path(r"api/login_info/", index_view.login_info),
+    re_path(r"api/login_session_heartbeat/", index_view.login_session_heartbeat),
+    re_path(r"api/legacy_third_login/authorize/", index_view.legacy_third_login_authorize),
+    re_path(r"api/legacy_third_login/exchange/", index_view.legacy_third_login_exchange),
     re_path(r"api/get_client/", index_view.get_client),
     re_path(r"api/get_my_client/", index_view.get_my_client),
     re_path(r"api/get_client_detail/", index_view.get_client_detail),

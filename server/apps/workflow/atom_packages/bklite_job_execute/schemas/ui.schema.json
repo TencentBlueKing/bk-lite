@@ -1,0 +1,5 @@
+{
+  "script_content": {"ui:widget": "code", "ui:language": "sh", "ui:help": "可从左侧拖入上游字段，绑定执行参数并插入当前语言的取参表达式。"},
+  "execution_param_bindings": {"ui:help": "可手填或拖入上游字段，每项占一个位置。对象和数组以 JSON 文本传入。"},
+  "timeout_seconds": {"ui:help": "单次作业超时，默认 600 秒。"}
+}

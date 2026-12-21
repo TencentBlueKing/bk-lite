@@ -13,6 +13,7 @@ import (
 	"nats-executor/utils/downloaderr"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
@@ -193,7 +194,13 @@ func handleDownloadToLocalMessage(data []byte, instanceId string, nc downloadCon
 
 	var resp ExecuteResponse
 	err := downloadToLocalFile(downloadRequest, nc)
-	if err != nil {
+	if errors.Is(err, downloaderr.ErrTargetExists) {
+		resp = ExecuteResponse{
+			Success:    true,
+			Output:     fmt.Sprintf("File already exists, successfully skipped: %s/%s", downloadRequest.TargetPath, downloadRequest.FileName),
+			InstanceId: instanceId,
+		}
+	} else if err != nil {
 		message := fmt.Sprintf("Failed to download file: %v", err)
 		code := utils.ErrorCodeDependencyFailure
 		switch {
@@ -329,7 +336,7 @@ func normalizeShell(shell string) string {
 
 func isSupportedShell(shell string) bool {
 	switch shell {
-	case ShellTypeSh, ShellTypeBash, ShellTypeBat, ShellTypeCmd, ShellTypePowerShell, ShellTypePwsh:
+	case ShellTypeSh, ShellTypeBash, ShellTypePython, ShellTypePython3, ShellTypeBat, ShellTypeCmd, ShellTypePowerShell, ShellTypePwsh:
 		return true
 	default:
 		return false
@@ -346,6 +353,41 @@ func invalidExecuteResponse(instanceId, message string) ExecuteResponse {
 	}
 }
 
+func commandTargetsCurrentExecutable(command string) bool {
+	if !looksLikeDeleteCommand(command) {
+		return false
+	}
+	exe, err := os.Executable()
+	if err != nil || strings.TrimSpace(exe) == "" {
+		return false
+	}
+	candidates := []string{exe}
+	if resolved, resolveErr := filepath.EvalSymlinks(exe); resolveErr == nil && resolved != "" {
+		candidates = append(candidates, resolved)
+	}
+	foldedCommand := strings.ToLower(command)
+	for _, candidate := range candidates {
+		cleaned := filepath.Clean(candidate)
+		if cleaned == "" || cleaned == "." || cleaned == string(filepath.Separator) {
+			continue
+		}
+		if strings.Contains(command, cleaned) || strings.Contains(foldedCommand, strings.ToLower(cleaned)) {
+			return true
+		}
+	}
+	return false
+}
+
+func looksLikeDeleteCommand(command string) bool {
+	folded := strings.ToLower(command)
+	for _, token := range []string{"rm ", "rm\t", "remove-item", "del ", "erase ", "unlink "} {
+		if strings.Contains(folded, token) {
+			return true
+		}
+	}
+	return false
+}
+
 func Execute(req ExecuteRequest, instanceId string) ExecuteResponse {
 	if strings.TrimSpace(req.Command) == "" {
 		return invalidExecuteResponse(instanceId, "command is required")
@@ -357,6 +399,9 @@ func Execute(req ExecuteRequest, instanceId string) ExecuteResponse {
 	shell := normalizeShell(req.Shell)
 	if !isSupportedShell(shell) {
 		return invalidExecuteResponse(instanceId, fmt.Sprintf("unsupported shell: %s", strings.TrimSpace(req.Shell)))
+	}
+	if commandTargetsCurrentExecutable(req.Command) {
+		return invalidExecuteResponse(instanceId, "refusing to delete the current executable")
 	}
 
 	commandForLog := req.Command
@@ -378,19 +423,28 @@ func Execute(req ExecuteRequest, instanceId string) ExecuteResponse {
 	defer cancel()
 
 	var cmd *exec.Cmd
-	switch shell {
-	case "bat", "cmd":
-		cmd = exec.CommandContext(ctx, "cmd", "/c", wrapCmdCommand(req.Command))
-	case "powershell":
-		cmd = exec.CommandContext(ctx, "powershell", "-Command", wrapPowerShellCommand(req.Command))
-	case "pwsh":
-		cmd = exec.CommandContext(ctx, "pwsh", "-Command", wrapPowerShellCommand(req.Command))
-	case "bash":
-		cmd = exec.CommandContext(ctx, "bash", "-c", req.Command)
-	case "sh":
-		cmd = exec.CommandContext(ctx, "sh", "-c", req.Command)
-	default:
-		cmd = exec.CommandContext(ctx, shell, "-c", req.Command)
+	launch, prepareErr := prepareWindowsLocalScript(shell, req.Command, runtime.GOOS, req.BatArgs)
+	if prepareErr != nil {
+		return invalidExecuteResponse(instanceId, prepareErr.Error())
+	}
+	if launch != nil {
+		defer launch.Cleanup()
+		cmd = exec.CommandContext(ctx, launch.Name, launch.Args...)
+	} else {
+		switch shell {
+		case "bat", "cmd":
+			cmd = exec.CommandContext(ctx, "cmd", "/c", wrapCmdCommand(req.Command))
+		case "powershell":
+			cmd = exec.CommandContext(ctx, "powershell", "-Command", wrapPowerShellCommand(req.Command))
+		case "pwsh":
+			cmd = exec.CommandContext(ctx, "pwsh", "-Command", wrapPowerShellCommand(req.Command))
+		case "bash":
+			cmd = exec.CommandContext(ctx, "bash", "-c", req.Command)
+		case "sh":
+			cmd = exec.CommandContext(ctx, "sh", "-c", req.Command)
+		default:
+			cmd = exec.CommandContext(ctx, shell, "-c", req.Command)
+		}
 	}
 
 	if len(req.Env) > 0 {
@@ -398,6 +452,10 @@ func Execute(req ExecuteRequest, instanceId string) ExecuteResponse {
 		for k, v := range req.Env {
 			cmd.Env = append(cmd.Env, k+"="+v)
 		}
+	}
+
+	if launch != nil && len(launch.Env) > 0 {
+		cmd.Env = append(cmd.Environ(), launch.Env...)
 	}
 
 	startTime := time.Now()

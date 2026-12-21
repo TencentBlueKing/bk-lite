@@ -26,7 +26,7 @@ export const DASHBOARD_METRICS: MongoMetricConfig[] = [
     description: '当前仍可使用的连接槽位数量。',
     unit: 'counts',
     query: 'mongodb_connections_available{__$labels__}',
-    color: '#9aa9bf'
+    color: '#8a5cff'
   },
   {
     name: 'mongodb_open_connections',
@@ -41,7 +41,7 @@ export const DASHBOARD_METRICS: MongoMetricConfig[] = [
     display_name: '命令吞吐',
     description: 'MongoDB 每秒处理命令的速率。',
     unit: 'cps',
-    query: 'rate(mongodb_commands{__$labels__}[5m])',
+    query: 'rate(mongodb_commands{__$labels__}[__$window__])',
     color: '#2f6bff'
   },
   {
@@ -49,7 +49,7 @@ export const DASHBOARD_METRICS: MongoMetricConfig[] = [
     display_name: '查询吞吐',
     description: 'MongoDB 每秒查询请求的速率。',
     unit: 'cps',
-    query: 'rate(mongodb_queries{__$labels__}[5m])',
+    query: 'rate(mongodb_queries{__$labels__}[__$window__])',
     color: '#13c2c2'
   },
   {
@@ -58,31 +58,31 @@ export const DASHBOARD_METRICS: MongoMetricConfig[] = [
     description: 'MongoDB 每秒插入、更新、删除操作的总速率。',
     unit: 'cps',
     query:
-      'rate(mongodb_inserts{__$labels__}[5m]) + rate(mongodb_updates{__$labels__}[5m]) + rate(mongodb_deletes{__$labels__}[5m])',
+      'rate(mongodb_inserts{__$labels__}[__$window__]) + rate(mongodb_updates{__$labels__}[__$window__]) + rate(mongodb_deletes{__$labels__}[__$window__])',
     color: '#ff9f43'
   },
   {
     name: 'mongodb_latency_reads_avg',
     display_name: '读延迟',
     description: 'MongoDB 读请求的平均响应延迟。',
-    unit: 'ns',
-    query: 'rate(mongodb_latency_reads{__$labels__}[5m])/clamp_min(rate(mongodb_latency_reads_count{__$labels__}[5m]), 1e-6)',
+    unit: 'ms',
+    query: 'rate(mongodb_latency_reads{__$labels__}[__$window__])/clamp_min(rate(mongodb_latency_reads_count{__$labels__}[__$window__]), 1e-6) / 1e6',
     color: '#27c274'
   },
   {
     name: 'mongodb_latency_commands_avg',
     display_name: '命令延迟',
     description: 'MongoDB 命令请求的平均响应延迟。',
-    unit: 'ns',
-    query: 'rate(mongodb_latency_commands{__$labels__}[5m])/clamp_min(rate(mongodb_latency_commands_count{__$labels__}[5m]), 1e-6)',
-    color: '#faad14'
+    unit: 'ms',
+    query: 'rate(mongodb_latency_commands{__$labels__}[__$window__])/clamp_min(rate(mongodb_latency_commands_count{__$labels__}[__$window__]), 1e-6) / 1e6',
+    color: '#8a5cff'
   },
   {
     name: 'mongodb_page_faults_rate',
     display_name: '缺页频率',
     description: '缺页中断的发生速率，通常反映内存压力或工作集不匹配。',
     unit: 'cps',
-    query: 'rate(mongodb_page_faults{__$labels__}[5m])',
+    query: 'rate(mongodb_page_faults{__$labels__}[__$window__])',
     color: '#ff4d4f'
   },
   {
@@ -188,7 +188,7 @@ export const DASHBOARD_METRICS: MongoMetricConfig[] = [
     display_name: '网络入流量',
     description: 'MongoDB 接收网络数据的速率。',
     unit: 'byteps',
-    query: 'rate(mongodb_net_in_bytes_count{__$labels__}[5m])',
+    query: 'rate(mongodb_net_in_bytes_count{__$labels__}[__$window__])',
     color: '#2f6bff'
   },
   {
@@ -196,7 +196,7 @@ export const DASHBOARD_METRICS: MongoMetricConfig[] = [
     display_name: '网络出流量',
     description: 'MongoDB 返回网络数据的速率。',
     unit: 'byteps',
-    query: 'rate(mongodb_net_out_bytes_count{__$labels__}[5m])',
+    query: 'rate(mongodb_net_out_bytes_count{__$labels__}[__$window__])',
     color: '#27c274'
   },
   {
@@ -218,42 +218,42 @@ export const DASHBOARD_METRICS: MongoMetricConfig[] = [
 ];
 
 export const DEFAULT_METRIC_COLORS = [
-  '#2f6bff',
-  '#27c274',
-  '#ff9f43',
-  '#ff4d4f',
-  '#13c2c2',
-  '#5b8ff9',
-  '#9aa9bf',
-  '#faad14'
+  '#2563EB',
+  '#10B981',
+  '#F97316',
+  '#EF4444',
+  '#06B6D4',
+  '#6366F1',
+  '#94A3B8',
+  '#F59E0B'
 ];
 
 export const TREND_LEGENDS: Record<string, TrendLegendItem[]> = {
   throughput: [
-    { label: '命令吞吐', color: '#2f6bff', primary: true },
-    { label: '查询吞吐', color: '#13c2c2' },
-    { label: '写入吞吐', color: '#ff9f43' }
+    { label: '命令吞吐', color: '#2563EB', primary: true },
+    { label: '查询吞吐', color: '#06B6D4' },
+    { label: '写入吞吐', color: '#F97316' }
   ],
   latency: [
-    { label: '读延迟', color: '#27c274', primary: true },
-    { label: '命令延迟', color: '#faad14' }
+    { label: '读延迟', color: '#10B981', primary: true },
+    { label: '命令延迟', color: '#6366F1' }
   ],
   queue: [
-    { label: '活跃读', color: '#2f6bff', primary: true },
-    { label: '活跃写', color: '#27c274' },
-    { label: '排队读', color: '#5b8ff9' },
-    { label: '排队写', color: '#ff9f43' }
+    { label: '活跃读', color: '#2563EB', primary: true },
+    { label: '活跃写', color: '#10B981' },
+    { label: '排队读', color: '#6366F1' },
+    { label: '排队写', color: '#F97316' }
   ],
   cache: [
-    { label: '缓存已用', color: '#2f6bff', primary: true },
-    { label: '缓存上限', color: '#9aa9bf', dashed: true }
+    { label: '缓存已用', color: '#2563EB', primary: true },
+    { label: '缓存上限', color: '#94A3B8', dashed: true }
   ],
   memory: [
-    { label: '常驻内存', color: '#27c274', primary: true },
-    { label: '虚拟内存', color: '#9aa9bf' }
+    { label: '常驻内存', color: '#10B981', primary: true },
+    { label: '虚拟内存', color: '#94A3B8' }
   ],
   network: [
-    { label: '入流量', color: '#2f6bff', primary: true },
-    { label: '出流量', color: '#27c274' }
+    { label: '入流量', color: '#2563EB', primary: true },
+    { label: '出流量', color: '#10B981' }
   ]
 };

@@ -13,6 +13,9 @@ export const useGraphOperations = (
   minimapContainerRef?: React.RefObject<HTMLDivElement | null>,
   onNodeRemoved?: () => void,
   isZoomLocked = false,
+  setSingleValueFetchErrorTooltip?: (
+    tooltip: import('../components/singleValueFetchErrorTooltip').SingleValueFetchErrorTooltipState | null,
+  ) => void,
 ) => {
   const isZoomLockedRef = useRef(isZoomLocked);
 
@@ -73,9 +76,9 @@ export const useGraphOperations = (
     minimapContainerRef,
     state,
     history,
-    selectedCells,
     onNodeRemoved,
     isZoomLockedRef,
+    setSingleValueFetchErrorTooltip,
   });
 
   const zoomIn = useCallback(() => {
@@ -177,7 +180,10 @@ export const useGraphOperations = (
     handleSaveTopology: nodeOperations.handleSaveTopology,
     handleLoadTopology: nodeOperations.handleLoadTopology,
     loadTopologyData: nodeOperations.loadTopologyData,
+    serializeTopologyData: nodeOperations.serializeTopologyData,
     loadChartNodeData: nodeOperations.loadChartNodeData,
     refreshAllChartNodes: nodeOperations.refreshAllChartNodes,
+    abortInflightChartRequests: nodeOperations.abortInflightChartRequests,
+    abortInflightSingleValueRequests: nodeOperations.abortInflightSingleValueRequests,
   };
 };

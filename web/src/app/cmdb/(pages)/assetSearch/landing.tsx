@@ -2,11 +2,12 @@
 
 import React from 'react';
 import {
+  ApartmentOutlined,
   AppstoreOutlined,
   ArrowRightOutlined,
   ClearOutlined,
-  MoreOutlined,
   ReloadOutlined,
+  RightOutlined,
   SearchOutlined,
   StarFilled,
   StarOutlined,
@@ -15,7 +16,6 @@ import {
   Button,
   Card,
   Checkbox,
-  Dropdown,
   Empty,
   Input,
   List,
@@ -26,7 +26,6 @@ import {
   Tooltip,
 } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
-import type { MenuProps } from 'antd';
 
 import { useTranslation } from '@/utils/i18n';
 import {
@@ -34,7 +33,11 @@ import {
   type ChangeOperationTone,
 } from '@/app/cmdb/utils/assetSearchDisplay';
 import type { RecentChangeFilter } from '@/app/cmdb/utils/assetSearchLandingData';
+import CompactEmptyState from '@/components/compact-empty-state';
 import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
+import MoreActionsDropdown from '@/components/more-actions-dropdown';
+import type { MoreActionsDropdownItem } from '@/components/more-actions-dropdown';
+import ModelIcon from '@/app/cmdb/components/model-icon';
 import assetSearchStyle from './index.module.scss';
 
 export interface QuickTagItem {
@@ -57,14 +60,13 @@ export interface RecentChangeItem {
 
 export interface FollowedAssetViewItem {
   key: string;
-  inst_id: string | number;
+  inst_uuid: string;
   model_id: string;
   model_name: string;
   inst_name: string;
   classification_id?: string;
   icn?: string;
   organization?: string;
-  icon?: string;
   followed?: boolean;
 }
 
@@ -75,7 +77,7 @@ export interface CategoryEntryItem {
   count: number;
   target_model_id?: string;
   target_classification_id?: string;
-  icon?: string;
+  target_icn?: string;
 }
 
 export interface AssetSearchLandingProps {
@@ -172,26 +174,18 @@ const AssetSearchLanding: React.FC<AssetSearchLandingProps> = ({
     { label: t('AssetSearch.changeFilters.highRisk'), value: 'highRisk' },
   ];
 
-  const getFollowedAssetMenu = (item: FollowedAssetViewItem): MenuProps => ({
-    items: [
-      {
-        key: 'detail',
-        label: t('AssetSearch.viewDetail'),
-      },
-      {
-        key: 'toggleFollow',
-        label: item.followed === false ? t('AssetSearch.follow') : t('AssetSearch.unfollow'),
-      },
-    ],
-    onClick: ({ key, domEvent }) => {
-      domEvent.stopPropagation();
-      if (key === 'detail') {
-        onOpenAsset(item);
-        return;
-      }
-      onToggleFollow(item);
+  const getFollowedAssetItems = (item: FollowedAssetViewItem): MoreActionsDropdownItem[] => [
+    {
+      key: 'detail',
+      label: t('AssetSearch.viewDetail'),
+      onClick: () => onOpenAsset(item),
     },
-  });
+    {
+      key: 'toggleFollow',
+      label: item.followed === false ? t('AssetSearch.follow') : t('AssetSearch.unfollow'),
+      onClick: () => onToggleFollow(item),
+    },
+  ];
 
   React.useEffect(() => {
     if (recentChangeListRef.current) {
@@ -233,9 +227,11 @@ const AssetSearchLanding: React.FC<AssetSearchLandingProps> = ({
       dataIndex: 'typeLabel',
       key: 'typeLabel',
       width: 114,
+      className: assetSearchStyle.typeCell,
+      ellipsis: { showTitle: false },
       render: (value: string) => (
         <span className={assetSearchStyle.typePill} style={getStableTypeStyle(value)}>
-          {value}
+          <EllipsisWithTooltip text={value} className={assetSearchStyle.typePillText} />
         </span>
       ),
     },
@@ -260,19 +256,25 @@ const AssetSearchLanding: React.FC<AssetSearchLandingProps> = ({
         <div className={assetSearchStyle.heroContent}>
           <h1>{t('AssetSearch.heroTitle')}</h1>
           <div className={assetSearchStyle.heroSearchRow}>
-            <Input.Search
+            <Input
               size="large"
               allowClear
               value={searchText}
+              className={assetSearchStyle.heroSearch}
               placeholder={t('AssetSearch.heroPlaceholder')}
-              enterButton={(
-                <span className={assetSearchStyle.searchButtonLabel}>
-                  <SearchOutlined />
+              prefix={<SearchOutlined className={assetSearchStyle.searchPrefix} />}
+              suffix={(
+                <Button
+                  type="primary"
+                  autoInsertSpace={false}
+                  className={assetSearchStyle.searchSubmit}
+                  onClick={onSearch}
+                >
                   {t('common.search')}
-                </span>
+                </Button>
               )}
               onChange={(event) => onSearchTextChange(event.target.value)}
-              onSearch={onSearch}
+              onPressEnter={onSearch}
             />
             <Checkbox
               checked={caseSensitive}
@@ -290,6 +292,7 @@ const AssetSearchLanding: React.FC<AssetSearchLandingProps> = ({
                   {visibleHistoryList.map((item, index) => (
                     <Tag
                       key={`${item}-${index}`}
+                      className={assetSearchStyle.historyTag}
                       closable
                       onClose={(event) => {
                         event.preventDefault();
@@ -301,8 +304,9 @@ const AssetSearchLanding: React.FC<AssetSearchLandingProps> = ({
                     </Tag>
                   ))}
                   <Button
-                    type="link"
+                    type="text"
                     size="small"
+                    className={assetSearchStyle.clearHistory}
                     icon={<ClearOutlined />}
                     onClick={onClearHistories}
                   >
@@ -315,7 +319,11 @@ const AssetSearchLanding: React.FC<AssetSearchLandingProps> = ({
               <span>{t('AssetSearch.commonTags')}:</span>
               <Space size={[8, 8]} wrap>
                 {quickTags.map((item) => (
-                  <Tag key={item.key} onClick={() => onQuickTagClick(item)}>
+                  <Tag
+                    key={item.key}
+                    className={assetSearchStyle.quickTag}
+                    onClick={() => onQuickTagClick(item)}
+                  >
                     {item.label}
                   </Tag>
                 ))}
@@ -347,7 +355,7 @@ const AssetSearchLanding: React.FC<AssetSearchLandingProps> = ({
           )}
           className={`${assetSearchStyle.panel} ${assetSearchStyle.changesPanel}`}
           extra={(
-            <Space size={10}>
+            <div className={assetSearchStyle.panelActions}>
               <Tooltip title={t('AssetSearch.refresh')}>
                 <Button
                   type="text"
@@ -357,16 +365,18 @@ const AssetSearchLanding: React.FC<AssetSearchLandingProps> = ({
                   onClick={onRefreshRecentChanges}
                 />
               </Tooltip>
+              <span className={assetSearchStyle.panelActionDivider} aria-hidden="true" />
               <Button
                 type="link"
                 size="small"
-                icon={<ArrowRightOutlined />}
+                className={assetSearchStyle.viewAllButton}
+                icon={<RightOutlined />}
                 iconPosition="end"
                 onClick={onViewAllChanges}
               >
                 {t('AssetSearch.viewAll')}
               </Button>
-            </Space>
+            </div>
           )}
         >
           <div
@@ -452,24 +462,28 @@ const AssetSearchLanding: React.FC<AssetSearchLandingProps> = ({
                       }}
                     />
                   </Tooltip>,
-                  <Dropdown
+                  <MoreActionsDropdown
                     key="more"
-                    trigger={['click']}
-                    menu={getFollowedAssetMenu(item)}
-                  >
-                    <Button
-                      type="text"
-                      size="small"
-                      icon={<MoreOutlined />}
-                      onClick={(event) => event.stopPropagation()}
-                    />
-                  </Dropdown>,
+                    items={getFollowedAssetItems(item)}
+                    trigger={['hover']}
+                    stopPropagation
+                  />,
                 ]}
                 onClick={() => onOpenAsset(item)}
               >
                 <div className={assetSearchStyle.followedAssetRow}>
                   <span className={assetSearchStyle.assetIcon}>
-                    {item.icon ? <img src={item.icon} alt="" /> : <AppstoreOutlined />}
+                    {item.model_id ? (
+                      <ModelIcon
+                        icon={item.icn}
+                        modelId={item.model_id}
+                        alt=""
+                        width={32}
+                        height={32}
+                      />
+                    ) : (
+                      <AppstoreOutlined />
+                    )}
                   </span>
                   <span className={assetSearchStyle.followedAssetIdentity}>
                     <span className={assetSearchStyle.followedAssetName}>
@@ -479,10 +493,14 @@ const AssetSearchLanding: React.FC<AssetSearchLandingProps> = ({
                       className={assetSearchStyle.assetModelPill}
                       style={getStableTypeStyle(item.model_name)}
                     >
-                      {item.model_name}
+                      <EllipsisWithTooltip
+                        text={item.model_name}
+                        className={assetSearchStyle.assetModelPillText}
+                      />
                     </span>
                     <span className={assetSearchStyle.followedAssetOrg}>
-                      {item.organization || '--'}
+                      {item.organization ? <ApartmentOutlined aria-hidden /> : null}
+                      <span>{item.organization || '--'}</span>
                     </span>
                   </span>
                 </div>
@@ -506,7 +524,17 @@ const AssetSearchLanding: React.FC<AssetSearchLandingProps> = ({
                 onClick={() => onOpenCategory(item)}
               >
                 <span className={assetSearchStyle.categoryIcon}>
-                  {item.icon ? <img src={item.icon} alt="" /> : <AppstoreOutlined />}
+                  {item.target_model_id ? (
+                    <ModelIcon
+                      icon={item.target_icn}
+                      modelId={item.target_model_id}
+                      alt=""
+                      width={36}
+                      height={36}
+                    />
+                  ) : (
+                    <AppstoreOutlined />
+                  )}
                 </span>
                 <span>
                   <strong>{item.title}</strong>
@@ -517,7 +545,7 @@ const AssetSearchLanding: React.FC<AssetSearchLandingProps> = ({
             ))}
           </div>
         ) : (
-          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} />
+          <CompactEmptyState description={t('common.noData')} />
         )}
       </Card>
     </div>

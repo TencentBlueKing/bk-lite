@@ -8,9 +8,19 @@ import React, {
   useEffect,
   useCallback
 } from 'react';
-import { Input, Button, Select, message, Spin, Tag, Popover, Empty } from 'antd';
+import {
+  Input,
+  Button,
+  Select,
+  message,
+  Spin,
+  Tag,
+  Popover,
+  Tooltip
+} from 'antd';
 import { PlusOutlined, CloseOutlined, HolderOutlined } from '@ant-design/icons';
 import OperateModal from '@/components/operate-modal';
+import CompactEmptyState from '@/components/compact-empty-state';
 import { ModalRef, ModalConfig } from '@/app/monitor/types';
 import {
   MonitorObjectItem,
@@ -20,6 +30,7 @@ import {
 } from './types';
 import { useTranslation } from '@/utils/i18n';
 import useObjectApi from './api';
+import { invalidateMonitorObjectsCache } from '@/app/monitor/utils/monitorObjectCache';
 
 interface DisplayFieldsModalProps {
   onSuccess?: () => void;
@@ -54,6 +65,12 @@ const DisplayFieldsModal = forwardRef<ModalRef, DisplayFieldsModalProps>(
     const dirtyRef = useRef<Set<number>>(new Set());
     const [pluginsMap, setPluginsMap] = useState<Record<number, PluginOption[]>>({});
     const [metricsMap, setMetricsMap] = useState<Record<string, MetricOption[]>>({});
+    const [metricSearchOptionsMap, setMetricSearchOptionsMap] = useState<
+      Record<string, MetricOption[]>
+    >({});
+    const [selectedMetricOptionsMap, setSelectedMetricOptionsMap] = useState<
+      Record<string, MetricOption>
+    >({});
     const [fieldPicker, setFieldPicker] = useState<{
       visible: boolean;
       loading: boolean;
@@ -68,22 +85,53 @@ const DisplayFieldsModal = forwardRef<ModalRef, DisplayFieldsModalProps>(
       bindIdx: -1
     });
     const dragIndexRef = useRef<number | null>(null);
+    const columnsMapRef = useRef<Record<number, DisplayColumn[]>>({});
+    const activeIdRef = useRef<number | null>(null);
     // 镜像 pluginsMap，供 loadNodeOptions 同步读取已加载状态（避免在 setState updater 内做副作用）
     const pluginsMapRef = useRef<Record<number, PluginOption[]>>({});
     // 正在请求中的指标 key，避免预热与下拉懒加载并发重复请求同一插件
     const inflightMetricsRef = useRef<Set<string>>(new Set());
+    const sessionAbortRef = useRef<AbortController | null>(null);
+    const metricSearchTimerRef = useRef<Record<string, ReturnType<typeof setTimeout>>>(
+      {}
+    );
+    const metricSearchGenerationRef = useRef<Record<string, number>>({});
+
+    const abortSession = () => {
+      sessionAbortRef.current?.abort();
+      sessionAbortRef.current = null;
+      Object.values(metricSearchTimerRef.current).forEach((timer) => clearTimeout(timer));
+      metricSearchTimerRef.current = {};
+      inflightMetricsRef.current = new Set();
+    };
+
+    useEffect(() => () => {
+      abortSession();
+    }, []);
 
     useEffect(() => {
       pluginsMapRef.current = pluginsMap;
     }, [pluginsMap]);
 
+    useEffect(() => {
+      columnsMapRef.current = columnsMap;
+    }, [columnsMap]);
+
+    useEffect(() => {
+      activeIdRef.current = activeId;
+    }, [activeId]);
+
     const loadNodeOptions = useCallback(
-      async (node: ConfigObjectNode) => {
+      async (node: ConfigObjectNode, signal?: AbortSignal) => {
         if (pluginsMapRef.current[node.id]) return;
         try {
-          const plugins = await getObjectPlugins(node.id);
+          const plugins = await getObjectPlugins(node.id, signal);
+          if (signal?.aborted) return;
           setPluginsMap((p) => ({ ...p, [node.id]: plugins || [] }));
-        } catch {
+        } catch (error: unknown) {
+          if ((error as { name?: string } | null)?.name === 'AbortError' || signal?.aborted) {
+            return;
+          }
           message.error(t('common.operationFailed'));
         }
       },
@@ -93,6 +141,9 @@ const DisplayFieldsModal = forwardRef<ModalRef, DisplayFieldsModalProps>(
     useImperativeHandle(ref, () => ({
       showModal: async ({ form }: ModalConfig) => {
         const obj = form as MonitorObjectItem;
+        abortSession();
+        const sessionAbort = new AbortController();
+        sessionAbortRef.current = sessionAbort;
         setVisible(true);
         setLoading(true);
         dirtyRef.current = new Set();
@@ -101,6 +152,8 @@ const DisplayFieldsModal = forwardRef<ModalRef, DisplayFieldsModalProps>(
         setColumnsMap({});
         setPluginsMap({});
         setMetricsMap({});
+        setMetricSearchOptionsMap({});
+        setSelectedMetricOptionsMap({});
         setFieldPicker({
           visible: false,
           loading: false,
@@ -112,7 +165,7 @@ const DisplayFieldsModal = forwardRef<ModalRef, DisplayFieldsModalProps>(
           `${t('monitor.object.displayFieldsConfig')} - ${obj.display_name || obj.name}`
         );
         try {
-          const baseDetail = await getObjectDetail(obj.id);
+          const baseDetail = await getObjectDetail(obj.id, sessionAbort.signal);
           const baseNode: ConfigObjectNode = {
             id: obj.id,
             name: baseDetail.name,
@@ -124,7 +177,7 @@ const DisplayFieldsModal = forwardRef<ModalRef, DisplayFieldsModalProps>(
           };
           const allNodes: ConfigObjectNode[] = [baseNode];
           if ((obj.children_count ?? 0) > 0) {
-            const children = await getObjectChildrenRaw(obj.id);
+            const children = await getObjectChildrenRaw(obj.id, sessionAbort.signal);
             for (const child of children) {
               allNodes.push({
                 id: child.id,
@@ -138,13 +191,20 @@ const DisplayFieldsModal = forwardRef<ModalRef, DisplayFieldsModalProps>(
             }
           }
           setNodes(allNodes);
+          columnsMapRef.current = initColumns;
           setColumnsMap(initColumns);
+          activeIdRef.current = obj.id;
           setActiveId(obj.id);
-          await loadNodeOptions(baseNode);
-        } catch {
+          await loadNodeOptions(baseNode, sessionAbort.signal);
+        } catch (error: unknown) {
+          if ((error as { name?: string } | null)?.name === 'AbortError' || sessionAbort.signal.aborted) {
+            return;
+          }
           message.error(t('common.operationFailed'));
         } finally {
-          setLoading(false);
+          if (!sessionAbort.signal.aborted) {
+            setLoading(false);
+          }
         }
       }
     }));
@@ -152,51 +212,66 @@ const DisplayFieldsModal = forwardRef<ModalRef, DisplayFieldsModalProps>(
     useEffect(() => {
       if (activeId != null) {
         const node = nodes.find((n) => n.id === activeId);
-        if (node) loadNodeOptions(node);
+        if (node) loadNodeOptions(node, sessionAbortRef.current?.signal);
       }
     }, [activeId, nodes, loadNodeOptions]);
 
     const currentColumns = activeId != null ? columnsMap[activeId] || [] : [];
     const currentPlugins = activeId != null ? pluginsMap[activeId] || [] : [];
 
-    const setCurrentColumns = (cols: DisplayColumn[]) => {
-      if (activeId == null) return;
-      dirtyRef.current.add(activeId);
-      setColumnsMap((prev) => ({ ...prev, [activeId]: cols }));
+    const setCurrentColumns = (
+      cols:
+        | DisplayColumn[]
+        | ((prev: DisplayColumn[]) => DisplayColumn[])
+    ) => {
+      const targetId = activeIdRef.current;
+      if (targetId == null) return;
+      dirtyRef.current.add(targetId);
+      setColumnsMap((prev) => {
+        const current = prev[targetId] || [];
+        const nextCols = typeof cols === 'function' ? cols(current) : cols;
+        const next = { ...prev, [targetId]: nextCols };
+        columnsMapRef.current = next;
+        return next;
+      });
     };
 
     const addColumn = (type: DisplayColumn['type'] = 'metric') => {
-      setCurrentColumns([
-        ...currentColumns,
+      setCurrentColumns((cols) => [
+        ...cols,
         {
           name:
             type === 'field'
               ? t('monitor.object.newFieldDisplayColumn')
               : t('monitor.object.newDisplayColumn'),
           ...(type === 'field' ? { type: 'field' } : {}),
-          sort_order: currentColumns.length,
+          sort_order: cols.length,
           metrics: []
         }
       ]);
     };
 
     const removeColumn = (idx: number) => {
-      setCurrentColumns(
-        currentColumns
-          .filter((_, i) => i !== idx)
-          .map((c, i) => ({ ...c, sort_order: i }))
+      setCurrentColumns((cols) =>
+        cols.filter((_, i) => i !== idx).map((c, i) => ({ ...c, sort_order: i }))
       );
     };
 
     const updateColumnName = (idx: number, name: string) => {
-      setCurrentColumns(
-        currentColumns.map((c, i) => (i === idx ? { ...c, name } : c))
+      setCurrentColumns((cols) =>
+        cols.map((c, i) => (i === idx ? { ...c, name } : c))
+      );
+    };
+
+    const updateColumnVariableId = (idx: number, variableId: string) => {
+      setCurrentColumns((cols) =>
+        cols.map((c, i) => (i === idx ? { ...c, variable_id: variableId } : c))
       );
     };
 
     const addBinding = (colIdx: number) => {
-      setCurrentColumns(
-        currentColumns.map((c, i) =>
+      setCurrentColumns((cols) =>
+        cols.map((c, i) =>
           i === colIdx
             ? {
               ...c,
@@ -213,8 +288,8 @@ const DisplayFieldsModal = forwardRef<ModalRef, DisplayFieldsModalProps>(
     };
 
     const removeBinding = (colIdx: number, bindIdx: number) => {
-      setCurrentColumns(
-        currentColumns.map((c, i) =>
+      setCurrentColumns((cols) =>
+        cols.map((c, i) =>
           i === colIdx
             ? { ...c, metrics: c.metrics.filter((_, b) => b !== bindIdx) }
             : c
@@ -224,19 +299,53 @@ const DisplayFieldsModal = forwardRef<ModalRef, DisplayFieldsModalProps>(
 
     const metricsKey = (objId: number, plugin: string) => `${objId}|${plugin}`;
 
-    const ensureMetrics = async (plugin: string) => {
+    const ensureMetrics = async (plugin: string, signal?: AbortSignal) => {
       if (activeId == null || !plugin) return [];
       const key = metricsKey(activeId, plugin);
       if (metricsMap[key]) return metricsMap[key];
       if (inflightMetricsRef.current.has(key)) return [];
       const pluginOpt = currentPlugins.find((p) => p.name === plugin);
       if (!pluginOpt) return [];
+      const requestSignal = signal ?? sessionAbortRef.current?.signal;
+      if (requestSignal?.aborted) return [];
       inflightMetricsRef.current.add(key);
       try {
-        const metrics = await getObjectMetrics(activeId, pluginOpt.id);
-        setMetricsMap((prev) => ({ ...prev, [key]: metrics || [] }));
-        return metrics || [];
-      } catch {
+        const boundMetricNames = currentColumns
+          .flatMap((column) => column.metrics)
+          .filter((binding) => binding.plugin === plugin && binding.metric)
+          .map((binding) => binding.metric);
+        const uniqueBoundMetricNames = [...new Set(boundMetricNames)];
+        const boundMetricNameChunks = Array.from(
+          { length: Math.ceil(uniqueBoundMetricNames.length / 100) },
+          (_, index) => uniqueBoundMetricNames.slice(index * 100, (index + 1) * 100)
+        );
+        // 串行拉目录，避免交换机等对象一开弹窗对全部品牌并行打满连接。
+        const firstPage = await getObjectMetrics(activeId, pluginOpt.id, {
+          signal: requestSignal
+        });
+        if (requestSignal?.aborted) return [];
+        const selectedPages = [];
+        for (const names of boundMetricNameChunks) {
+          if (requestSignal?.aborted) return [];
+          selectedPages.push(
+            await getObjectMetrics(activeId, pluginOpt.id, {
+              name_in: names.join(','),
+              signal: requestSignal
+            })
+          );
+        }
+        const metrics = [...firstPage.items];
+        selectedPages.flatMap((page) => page.items).forEach((metric) => {
+          if (!metrics.some((item) => item.id === metric.id)) {
+            metrics.push(metric);
+          }
+        });
+        setMetricsMap((prev) => ({ ...prev, [key]: metrics }));
+        return metrics;
+      } catch (error: unknown) {
+        if ((error as { name?: string } | null)?.name === 'AbortError' || requestSignal?.aborted) {
+          return [];
+        }
         message.error(t('common.operationFailed'));
         return [];
       } finally {
@@ -244,17 +353,34 @@ const DisplayFieldsModal = forwardRef<ModalRef, DisplayFieldsModalProps>(
       }
     };
 
-    // 预热已绑定指标的插件选项：否则初次渲染时 Select 的 value（指标原始名）在空 options
-    // 里匹配不到对应项，antd 会回退显示原始名（英文），点开下拉懒加载后才变成中文展示名。
+    // 预热已绑定指标：串行排队，点开下拉仍可懒加载。关弹窗 abort。
     useEffect(() => {
       if (activeId == null || currentPlugins.length === 0) return;
-      const boundPlugins = new Set(
-        currentColumns
-          .flatMap((c) => c.metrics)
-          .map((m) => m.plugin)
-          .filter(Boolean)
-      );
-      boundPlugins.forEach((plugin) => ensureMetrics(plugin));
+      const abort = new AbortController();
+      const onSessionAbort = () => abort.abort();
+      sessionAbortRef.current?.signal.addEventListener('abort', onSessionAbort);
+      if (sessionAbortRef.current?.signal.aborted) {
+        abort.abort();
+      }
+      const boundPlugins = [
+        ...new Set(
+          currentColumns
+            .flatMap((c) => c.metrics)
+            .map((m) => m.plugin)
+            .filter(Boolean)
+        )
+      ];
+      const warmup = async () => {
+        for (const plugin of boundPlugins) {
+          if (abort.signal.aborted) return;
+          await ensureMetrics(plugin, abort.signal);
+        }
+      };
+      void warmup();
+      return () => {
+        abort.abort();
+        sessionAbortRef.current?.signal.removeEventListener('abort', onSessionAbort);
+      };
       // ensureMetrics 依赖随渲染重建，且内部已用 metricsMap/inflight 双重去重，无需纳入依赖
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [activeId, currentPlugins, currentColumns]);
@@ -264,8 +390,8 @@ const DisplayFieldsModal = forwardRef<ModalRef, DisplayFieldsModalProps>(
       bindIdx: number,
       plugin: string
     ) => {
-      setCurrentColumns(
-        currentColumns.map((c, i) =>
+      setCurrentColumns((cols) =>
+        cols.map((c, i) =>
           i === colIdx
             ? {
               ...c,
@@ -288,8 +414,22 @@ const DisplayFieldsModal = forwardRef<ModalRef, DisplayFieldsModalProps>(
       bindIdx: number,
       metric: string
     ) => {
-      setCurrentColumns(
-        currentColumns.map((c, i) =>
+      const binding = currentColumns[colIdx]?.metrics[bindIdx];
+      if (activeId != null && binding?.plugin) {
+        const key = metricsKey(activeId, binding.plugin);
+        const searchKey = `${key}|${colIdx}|${bindIdx}`;
+        const selected = (metricSearchOptionsMap[searchKey] || []).find(
+          (item) => item.name === metric
+        );
+        if (selected) {
+          setSelectedMetricOptionsMap((prev) => ({
+            ...prev,
+            [searchKey]: selected
+          }));
+        }
+      }
+      setCurrentColumns((cols) =>
+        cols.map((c, i) =>
           i === colIdx
             ? {
               ...c,
@@ -304,13 +444,51 @@ const DisplayFieldsModal = forwardRef<ModalRef, DisplayFieldsModalProps>(
       );
     };
 
+    const searchMetricOptions = (
+      plugin: string,
+      colIdx: number,
+      bindIdx: number,
+      keyword: string
+    ) => {
+      if (activeId == null || !plugin) return;
+      const pluginOpt = currentPlugins.find((item) => item.name === plugin);
+      if (!pluginOpt) return;
+      const searchKey = `${metricsKey(activeId, plugin)}|${colIdx}|${bindIdx}`;
+      const generation = (metricSearchGenerationRef.current[searchKey] || 0) + 1;
+      metricSearchGenerationRef.current[searchKey] = generation;
+      const previousTimer = metricSearchTimerRef.current[searchKey];
+      if (previousTimer) clearTimeout(previousTimer);
+      if (!keyword.trim()) {
+        setMetricSearchOptionsMap((prev) => {
+          const next = { ...prev };
+          delete next[searchKey];
+          return next;
+        });
+        return;
+      }
+      metricSearchTimerRef.current[searchKey] = setTimeout(async () => {
+        try {
+          const { items } = await getObjectMetrics(activeId, pluginOpt.id, {
+            keyword: keyword.trim(),
+            signal: sessionAbortRef.current?.signal
+          });
+          if (metricSearchGenerationRef.current[searchKey] !== generation) return;
+          setMetricSearchOptionsMap((prev) => ({ ...prev, [searchKey]: items }));
+        } catch (error: unknown) {
+          if ((error as { name?: string } | null)?.name === 'AbortError') return;
+          if (metricSearchGenerationRef.current[searchKey] !== generation) return;
+          setMetricSearchOptionsMap((prev) => ({ ...prev, [searchKey]: [] }));
+        }
+      }, 300);
+    };
+
     const updateBindingField = (
       colIdx: number,
       bindIdx: number,
       field: string
     ) => {
-      setCurrentColumns(
-        currentColumns.map((c, i) =>
+      setCurrentColumns((cols) =>
+        cols.map((c, i) =>
           i === colIdx
             ? {
               ...c,
@@ -323,8 +501,12 @@ const DisplayFieldsModal = forwardRef<ModalRef, DisplayFieldsModalProps>(
       );
     };
 
-    const findMetricOption = (plugin: string, metric: string) =>
-      metricsOptions(plugin).find((m) => m.name === metric);
+    const findMetricOption = (
+      plugin: string,
+      metric: string,
+      colIdx?: number,
+      bindIdx?: number
+    ) => metricsOptions(plugin, colIdx, bindIdx).find((m) => m.name === metric);
 
     const openFieldPicker = async (colIdx: number, bindIdx: number) => {
       const binding = currentColumns[colIdx]?.metrics[bindIdx];
@@ -335,7 +517,7 @@ const DisplayFieldsModal = forwardRef<ModalRef, DisplayFieldsModalProps>(
       const metrics = await ensureMetrics(binding.plugin);
       const metricOpt =
         metrics.find((m) => m.name === binding.metric) ||
-        findMetricOption(binding.plugin, binding.metric);
+        findMetricOption(binding.plugin, binding.metric, colIdx, bindIdx);
       if (!metricOpt) {
         message.warning(t('monitor.object.selectMetricFirst'));
         return;
@@ -348,7 +530,10 @@ const DisplayFieldsModal = forwardRef<ModalRef, DisplayFieldsModalProps>(
         bindIdx
       });
       try {
-        const fields = await getMetricVmFields(metricOpt.id);
+        const fields = await getMetricVmFields(
+          metricOpt.id,
+          sessionAbortRef.current?.signal
+        );
         setFieldPicker((prev) => ({
           ...prev,
           loading: false,
@@ -376,7 +561,7 @@ const DisplayFieldsModal = forwardRef<ModalRef, DisplayFieldsModalProps>(
                   type="button"
                   className={`block min-h-8 w-full rounded px-3 text-left text-sm leading-8 hover:bg-[var(--color-fill-1)] ${
                     selectedField === field
-                      ? 'bg-[#e6f4ff] text-[#1677ff]'
+                      ? 'bg-[var(--color-primary-bg-active)] text-[var(--color-primary)]'
                       : 'text-[var(--color-text-1)]'
                   }`}
                   onClick={() => selectField(field)}
@@ -386,7 +571,7 @@ const DisplayFieldsModal = forwardRef<ModalRef, DisplayFieldsModalProps>(
               ))}
             </div>
           ) : (
-            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} />
+            <CompactEmptyState description={t('common.noData')} />
           )}
         </Spin>
       </div>
@@ -400,15 +585,20 @@ const DisplayFieldsModal = forwardRef<ModalRef, DisplayFieldsModalProps>(
       const from = dragIndexRef.current;
       dragIndexRef.current = null;
       if (from == null || from === idx) return;
-      const next = [...currentColumns];
-      const [moved] = next.splice(from, 1);
-      next.splice(idx, 0, moved);
-      setCurrentColumns(next.map((c, i) => ({ ...c, sort_order: i })));
+      setCurrentColumns((cols) => {
+        const next = [...cols];
+        const [moved] = next.splice(from, 1);
+        next.splice(idx, 0, moved);
+        return next.map((c, i) => ({ ...c, sort_order: i }));
+      });
     };
 
     const handleCancel = () => {
+      abortSession();
       setVisible(false);
       setNodes([]);
+      columnsMapRef.current = {};
+      activeIdRef.current = null;
       setColumnsMap({});
       setActiveId(null);
       dirtyRef.current = new Set();
@@ -417,9 +607,15 @@ const DisplayFieldsModal = forwardRef<ModalRef, DisplayFieldsModalProps>(
     const handleSubmit = async () => {
       setConfirmLoading(true);
       try {
-        for (const id of Array.from(dirtyRef.current)) {
-          await saveDisplayFields(id, columnsMap[id] || []);
+        const currentId = activeIdRef.current;
+        if (currentId != null) {
+          dirtyRef.current.add(currentId);
         }
+        const latest = columnsMapRef.current;
+        for (const id of Array.from(dirtyRef.current)) {
+          await saveDisplayFields(id, latest[id] || []);
+        }
+        invalidateMonitorObjectsCache();
         message.success(t('common.updateSuccess'));
         handleCancel();
         onSuccess?.();
@@ -432,8 +628,19 @@ const DisplayFieldsModal = forwardRef<ModalRef, DisplayFieldsModalProps>(
 
     const showTree = nodes.length > 1;
 
-    const metricsOptions = (plugin: string) =>
-      activeId != null ? metricsMap[metricsKey(activeId, plugin)] || [] : [];
+    const metricsOptions = (plugin: string, colIdx?: number, bindIdx?: number) => {
+      if (activeId == null) return [];
+      const key = metricsKey(activeId, plugin);
+      if (colIdx != null && bindIdx != null) {
+        const bindingKey = `${key}|${colIdx}|${bindIdx}`;
+        const options = metricSearchOptionsMap[bindingKey] || metricsMap[key] || [];
+        const selected = selectedMetricOptionsMap[bindingKey];
+        return selected && !options.some((item) => item.id === selected.id)
+          ? [...options, selected]
+          : options;
+      }
+      return metricsMap[key] || [];
+    };
 
     return (
       <OperateModal
@@ -459,28 +666,40 @@ const DisplayFieldsModal = forwardRef<ModalRef, DisplayFieldsModalProps>(
         <Spin spinning={loading}>
           <div className="flex gap-4 min-h-[420px]">
             {showTree && (
-              <div className="w-[180px] border-r border-[var(--color-border-2)] pr-3">
+              <div className="w-[220px] border-r border-[var(--color-border-2)] pr-3">
                 <div className="text-xs text-[var(--color-text-3)] mb-2">
                   {t('monitor.object.configObject')}
                 </div>
-                {nodes.map((node) => (
-                  <div
-                    key={node.id}
-                    className={`flex items-center justify-between px-2 py-1.5 rounded cursor-pointer mb-1 ${
-                      activeId === node.id
-                        ? 'bg-[#e6f4ff] text-[#1890ff]'
-                        : 'hover:bg-[var(--color-fill-1)]'
-                    }`}
-                    onClick={() => setActiveId(node.id)}
-                  >
-                    <span className="truncate">{node.display_name}</span>
-                    <Tag color={node.isBase ? 'blue' : 'default'}>
-                      {node.isBase
-                        ? t('monitor.object.baseObject')
-                        : t('monitor.object.childObject')}
-                    </Tag>
-                  </div>
-                ))}
+                {nodes.map((node) => {
+                  const label = node.display_name || node.name;
+                  const tip =
+                    node.name && node.name !== label
+                      ? `${label} (${node.name})`
+                      : label;
+                  return (
+                    <div
+                      key={node.id}
+                      className={`flex items-center gap-1 px-2 py-1.5 rounded cursor-pointer mb-1 ${
+                        activeId === node.id
+                          ? 'bg-[var(--color-primary-bg-active)] text-[var(--color-primary)]'
+                          : 'hover:bg-[var(--color-fill-1)]'
+                      }`}
+                      onClick={() => setActiveId(node.id)}
+                    >
+                      <Tooltip title={tip}>
+                        <span className="min-w-0 flex-1 truncate">{label}</span>
+                      </Tooltip>
+                      <Tag
+                        className="shrink-0 m-0"
+                        color={node.isBase ? 'blue' : 'default'}
+                      >
+                        {node.isBase
+                          ? t('monitor.object.baseObject')
+                          : t('monitor.object.childObject')}
+                      </Tag>
+                    </div>
+                  );
+                })}
               </div>
             )}
             <div className="flex-1">
@@ -511,6 +730,19 @@ const DisplayFieldsModal = forwardRef<ModalRef, DisplayFieldsModalProps>(
                       )}
                       onChange={(e) => updateColumnName(colIdx, e.target.value)}
                     />
+                    <Input
+                      className="w-[160px]"
+                      value={col.variable_id || ''}
+                      placeholder={t('monitor.object.variableIdPlaceholder')}
+                      onChange={(e) =>
+                        updateColumnVariableId(colIdx, e.target.value)
+                      }
+                    />
+                    {col.variable_id ? (
+                      <span className="font-mono text-xs text-[var(--color-text-3)]">
+                        {`\${${col.variable_id}}`}
+                      </span>
+                    ) : null}
                     <Button
                       type="text"
                       danger
@@ -540,17 +772,24 @@ const DisplayFieldsModal = forwardRef<ModalRef, DisplayFieldsModalProps>(
                       <Select
                         className="flex-1"
                         showSearch
-                        optionFilterProp="label"
+                        filterOption={false}
                         value={binding.metric || undefined}
                         placeholder={t('monitor.object.selectMetric')}
                         disabled={!binding.plugin}
-                        onDropdownVisibleChange={(open) =>
-                          open && ensureMetrics(binding.plugin)
-                        }
-                        options={metricsOptions(binding.plugin).map((m) => ({
+                        options={metricsOptions(binding.plugin, colIdx, bindIdx).map((m) => ({
                           label: m.display_name || m.name,
                           value: m.name
                         }))}
+                        onSearch={(value) =>
+                          searchMetricOptions(binding.plugin, colIdx, bindIdx, value)
+                        }
+                        onDropdownVisibleChange={(open) => {
+                          if (open) {
+                            ensureMetrics(binding.plugin);
+                          } else {
+                            searchMetricOptions(binding.plugin, colIdx, bindIdx, '');
+                          }
+                        }}
                         onChange={(v) =>
                           updateBindingMetric(colIdx, bindIdx, v)
                         }

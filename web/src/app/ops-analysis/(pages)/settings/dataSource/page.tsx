@@ -3,16 +3,31 @@
 import React, { useState, useEffect } from 'react';
 import type { TablePaginationConfig } from 'antd/es/table';
 import OperateModal from './operateModal';
-import CustomTable from '@/components/custom-table';
 import PermissionWrapper from '@/components/permission';
-import { Button, Input, Card, message, Modal, Space } from 'antd';
-import { UploadOutlined } from '@ant-design/icons';
+import { Button, message, Modal, Select, Space, Tag } from 'antd';
+import { PlusOutlined, UploadOutlined } from '@ant-design/icons';
+import OpsAnalysisSettingsListShell from '@/app/ops-analysis/components/ops-analysis-settings-list-shell';
 import { useTranslation } from '@/utils/i18n';
-import { DatasourceItem } from '@/app/ops-analysis/types/dataSource';
+import {
+  DatasourceItem,
+  type DataSourceSourceType,
+} from '@/app/ops-analysis/types/dataSource';
 import { useDataSourceApi } from '@/app/ops-analysis/api/dataSource';
 import { useImportExportApi } from '@/app/ops-analysis/api/importExport';
 import { ImportModal } from '@/app/ops-analysis/components/importExport';
 import { useLocalizedTime } from '@/hooks/useLocalizedTime';
+import { useUserInfoContext } from '@/context/userInfo';
+import {
+  canEditBuiltinDatasourceGroups,
+  isBuiltinDatasource,
+  SOURCE_TYPE_ELASTICSEARCH,
+  SOURCE_TYPE_EXCEL,
+  SOURCE_TYPE_MYSQL,
+  SOURCE_TYPE_NATS,
+  SOURCE_TYPE_POSTGRESQL,
+  SOURCE_TYPE_PROMETHEUS,
+  SOURCE_TYPE_REST_API,
+} from './operateModalUtils';
 
 const getRestPath = (url?: string) => {
   if (!url) return '';
@@ -25,16 +40,21 @@ const getRestPath = (url?: string) => {
   }
 };
 
+const ALL_SOURCE_TYPES = '';
+
 const Datasource: React.FC = () => {
   const { t } = useTranslation();
+  const { isSuperUser } = useUserInfoContext();
   const { convertToLocalizedTime } = useLocalizedTime();
   const { getDataSourceList, deleteDataSource } = useDataSourceApi();
   const { exportObjects, downloadYaml } = useImportExportApi();
   const [searchKey, setSearchKey] = useState('');
   const [searchValue, setSearchValue] = useState('');
+  const [sourceTypeFilter, setSourceTypeFilter] = useState(ALL_SOURCE_TYPES);
   const [filteredList, setFilteredList] = useState<DatasourceItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [modalVisible, setModalVisible] = useState(false);
+  const [modalMode, setModalMode] = useState<'add' | 'edit' | 'view'>('add');
   const [currentRow, setCurrentRow] = useState<DatasourceItem | undefined>();
   const [importModalVisible, setImportModalVisible] = useState(false);
   const [exportLoading, setExportLoading] = useState<number | null>(null);
@@ -44,10 +64,34 @@ const Datasource: React.FC = () => {
     pageSize: 20,
   });
 
+  const sourceTypeLabels: Record<DataSourceSourceType, string> = {
+    nats: t('dataSource.sourceTypes.nats'),
+    mysql: t('dataSource.sourceTypes.mysql'),
+    postgresql: t('dataSource.sourceTypes.postgresql'),
+    rest_api: t('dataSource.sourceTypes.restApi'),
+    excel: t('dataSource.sourceTypes.excel'),
+    prometheus: t('dataSource.sourceTypes.prometheus'),
+    elasticsearch: t('dataSource.sourceTypes.elasticsearch'),
+  };
+
+  const sourceTypeFilterOptions: Array<{
+    value: string;
+    label: string;
+  }> = [
+    { value: SOURCE_TYPE_NATS, label: sourceTypeLabels.nats },
+    { value: SOURCE_TYPE_REST_API, label: sourceTypeLabels.rest_api },
+    { value: SOURCE_TYPE_POSTGRESQL, label: sourceTypeLabels.postgresql },
+    { value: SOURCE_TYPE_MYSQL, label: sourceTypeLabels.mysql },
+    { value: SOURCE_TYPE_EXCEL, label: sourceTypeLabels.excel },
+    { value: SOURCE_TYPE_PROMETHEUS, label: sourceTypeLabels.prometheus },
+    { value: SOURCE_TYPE_ELASTICSEARCH, label: sourceTypeLabels.elasticsearch },
+  ];
+
   // 获取数据源列表
   const fetchDataSources = async (
     searchKeyParam?: string,
-    paginationParam?: { current?: number; pageSize?: number }
+    paginationParam?: { current?: number; pageSize?: number },
+    sourceTypeParam?: string
   ) => {
     try {
       setLoading(true);
@@ -60,6 +104,11 @@ const Datasource: React.FC = () => {
         searchKeyParam !== undefined ? searchKeyParam : searchKey;
       if (currentSearchKey && currentSearchKey.trim()) {
         params.search = currentSearchKey.trim();
+      }
+      const currentSourceType =
+        sourceTypeParam !== undefined ? sourceTypeParam : sourceTypeFilter;
+      if (currentSourceType) {
+        params.source_type = currentSourceType;
       }
       const { items, count } = await getDataSourceList(params);
       if (items && Array.isArray(items)) {
@@ -89,11 +138,21 @@ const Datasource: React.FC = () => {
     setSearchValue(key);
     const newPagination = { current: 1, pageSize: pagination.pageSize };
     setPagination((prev) => ({ ...prev, current: 1 }));
-    fetchDataSources(key, newPagination);
+    fetchDataSources(key, newPagination, sourceTypeFilter);
   };
 
-  const handleEdit = (type: 'add' | 'edit', row?: DatasourceItem) => {
-    if (type === 'edit' && row) {
+  const handleSourceTypeFilter = (type?: string | null) => {
+    const nextType = !type || type === 'all' ? ALL_SOURCE_TYPES : type;
+    if (nextType === sourceTypeFilter) return;
+    setSourceTypeFilter(nextType);
+    const newPagination = { current: 1, pageSize: pagination.pageSize };
+    setPagination((prev) => ({ ...prev, current: 1 }));
+    fetchDataSources(searchKey, newPagination, nextType);
+  };
+
+  const handleEdit = (type: 'add' | 'edit' | 'view', row?: DatasourceItem) => {
+    setModalMode(type);
+    if (type !== 'add' && row) {
       setCurrentRow(row);
     } else {
       setCurrentRow(undefined);
@@ -112,7 +171,7 @@ const Datasource: React.FC = () => {
       onOk: async () => {
         try {
           await deleteDataSource(row.id);
-          message.success(t('successfullyDeleted'));
+          message.success(t('opsAnalysis.successfullyDeleted'));
 
           if (pagination.current > 1 && filteredList.length === 1) {
             setPagination((prev) => ({ ...prev, current: prev.current - 1 }));
@@ -161,14 +220,6 @@ const Datasource: React.FC = () => {
     fetchDataSources(undefined, newPagination);
   };
 
-  const sourceTypeLabels: Record<string, string> = {
-    nats: t('dataSource.sourceTypes.nats'),
-    mysql: 'MySQL',
-    postgresql: 'PostgreSQL',
-    rest_api: 'REST API',
-    excel: 'Excel',
-  };
-
   const renderSourceObject = (_: unknown, row: DatasourceItem) => {
     const sourceType = row.source_type || 'nats';
     const connectionConfig = row.connection_config || {};
@@ -200,17 +251,54 @@ const Datasource: React.FC = () => {
       return connectionConfig.filename || t('dataSource.excelImportedData');
     }
 
+    if (sourceType === 'prometheus') {
+      return connectionConfig.url || '-';
+    }
+
+    if (sourceType === 'elasticsearch') {
+      const index = row.connection_overrides?.index || connectionConfig.index;
+      return index || t('dataSource.queryDsl');
+    }
+
     return '-';
   };
 
   const columns = [
-    { title: t('dataSource.name'), dataIndex: 'name', key: 'name', width: 150 },
+    {
+      title: t('dataSource.name'),
+      dataIndex: 'name',
+      key: 'name',
+      width: 180,
+      render: (name: string, row: DatasourceItem) => (
+        <Space size={6}>
+          <span>{name}</span>
+          {isBuiltinDatasource(row) ? (
+            <Tag
+              bordered={false}
+              style={{
+                marginInlineEnd: 0,
+                paddingInline: 6,
+                borderRadius: 4,
+                background: 'var(--color-fill-2)',
+                color: 'var(--color-text-3)',
+                fontSize: 12,
+                fontWeight: 400,
+                lineHeight: '18px',
+              }}
+            >
+              {t('common.builtIn')}
+            </Tag>
+          ) : null}
+        </Space>
+      ),
+    },
     {
       title: t('dataSource.sourceType'),
       dataIndex: 'source_type',
       key: 'source_type',
-      width: 140,
-      render: (value: string) => sourceTypeLabels[value || 'nats'] || value || '-',
+      width: 100,
+      render: (value: DataSourceSourceType | string) =>
+        sourceTypeLabels[(value || 'nats') as DataSourceSourceType] || value || '-',
     },
     {
       title: t('dataSource.sourceObject'),
@@ -223,31 +311,55 @@ const Datasource: React.FC = () => {
       title: t('dataSource.describe'),
       dataIndex: 'desc',
       key: 'desc',
-      width: 200,
+      width: 256,
     },
     {
       title: t('dataSource.createdTime'),
       dataIndex: 'created_at',
       key: 'created_at',
-      width: 180,
+      width: 164,
       render: (text: string) => (text ? convertToLocalizedTime(text) : '-'),
     },
     {
       title: t('common.actions'),
       key: 'operation',
-      width: 150,
+      width: 190,
       fixed: 'right' as const,
       render: (_: unknown, row: DatasourceItem) => (
         <div className="space-x-4">
-          <PermissionWrapper requiredPermissions={['Edit']}>
-            <Button
-              type="link"
-              size="small"
-              onClick={() => handleEdit('edit', row)}
-            >
-              {t('common.edit')}
-            </Button>
-          </PermissionWrapper>
+          {isBuiltinDatasource(row) ? (
+            canEditBuiltinDatasourceGroups(isSuperUser, row) ? (
+              <PermissionWrapper requiredPermissions={['Edit']}>
+                <Button
+                  type="link"
+                  size="small"
+                  onClick={() => handleEdit('edit', row)}
+                >
+                  {t('common.edit')}
+                </Button>
+              </PermissionWrapper>
+            ) : (
+              <PermissionWrapper requiredPermissions={['View']}>
+                <Button
+                  type="link"
+                  size="small"
+                  onClick={() => handleEdit('view', row)}
+                >
+                  {t('common.view')}
+                </Button>
+              </PermissionWrapper>
+            )
+          ) : (
+            <PermissionWrapper requiredPermissions={['Edit']}>
+              <Button
+                type="link"
+                size="small"
+                onClick={() => handleEdit('edit', row)}
+              >
+                {t('common.edit')}
+              </Button>
+            </PermissionWrapper>
+          )}
           <PermissionWrapper requiredPermissions={['View']}>
             <Button
               type="link"
@@ -258,98 +370,87 @@ const Datasource: React.FC = () => {
               {t('common.export')}
             </Button>
           </PermissionWrapper>
-          <PermissionWrapper requiredPermissions={['Delete']}>
-            <Button type="link" size="small" danger onClick={() => handleDelete(row)}>
-              {t('common.delete')}
-            </Button>
-          </PermissionWrapper>
+          {!isBuiltinDatasource(row) ? (
+            <PermissionWrapper requiredPermissions={['Delete']}>
+              <Button type="link" size="small" danger onClick={() => handleDelete(row)}>
+                {t('common.delete')}
+              </Button>
+            </PermissionWrapper>
+          ) : null}
         </div>
       ),
     },
   ];
 
   return (
-    <div className="flex flex-col w-full h-full bg-[var(--color-bg-1)]">
-      <Card
-        style={{
-          borderRadius: 0,
-          marginBottom: '16px',
-          paddingLeft: '12px',
-          borderLeftWidth: '0px',
-          borderTopWidth: '0px',
-        }}
-        styles={{
-          body: { padding: '16px' },
-        }}
-      >
-        <p className="font-extrabold text-base mb-2">
-          {t('dataSource.introTitle')}
-        </p>
-        <p className="text-sm text-[var(--color-text-2)]">
-          {t('dataSource.introMsg')}
-        </p>
-      </Card>
-      <div className="px-6 pb-0">
-        <div className="flex justify-between mb-[20px]">
-          <div className="flex items-center">
-            <Input
-              allowClear
-              value={searchValue}
-              placeholder={t('common.search')}
-              style={{ width: 250 }}
-              onChange={(e) => setSearchValue(e.target.value)}
-              onPressEnter={(e) => handleFilter(e.currentTarget.value)}
-              onClear={() => {
-                setSearchValue('');
-                handleFilter('');
-              }}
-            />
-          </div>
-          <Space>
-            <PermissionWrapper requiredPermissions={['Add']}>
-              <Button
-                icon={<UploadOutlined />}
-                onClick={() => setImportModalVisible(true)}
-              >
-                {t('common.import')}
-              </Button>
-            </PermissionWrapper>
-            <PermissionWrapper requiredPermissions={['Add']}>
-              <Button type="primary" onClick={() => handleEdit('add')}>
-                {t('common.addNew')}
-              </Button>
-            </PermissionWrapper>
-          </Space>
-        </div>
-        <CustomTable
-          size="middle"
-          rowKey="id"
-          columns={columns}
-          loading={loading}
-          dataSource={filteredList}
-          pagination={pagination}
-          onChange={handleTableChange}
-          scroll={{ y: 'calc(100vh - 430px)' }}
+    <OpsAnalysisSettingsListShell
+      introTitle={t('dataSource.introTitle')}
+      introDescription={t('dataSource.introMsg')}
+      searchValue={searchValue}
+      searchPlaceholder={t('dataSource.searchPlaceholder')}
+      onSearchValueChange={setSearchValue}
+      onSearch={(value) => handleFilter(value)}
+      onSearchClear={() => handleFilter('')}
+      filters={(
+        <Select
+          allowClear
+          placeholder={t('dataSource.sourceType')}
+          value={sourceTypeFilter || undefined}
+          onChange={(value) => handleSourceTypeFilter(value)}
+          options={sourceTypeFilterOptions}
+          className="w-[160px]"
         />
-        <OperateModal
-          open={modalVisible}
-          currentRow={currentRow}
-          onClose={() => setModalVisible(false)}
-          onSuccess={async () => {
-            setModalVisible(false);
-            fetchDataSources();
-          }}
-        />
-        <ImportModal
-          visible={importModalVisible}
-          onCancel={() => setImportModalVisible(false)}
-          targetDirectoryId={null}
-          onSuccess={() => {
-            fetchDataSources();
-          }}
-        />
-      </div>
-    </div>
+      )}
+      actions={(
+        <Space>
+          <PermissionWrapper requiredPermissions={['Add']}>
+            <Button
+              icon={<UploadOutlined />}
+              onClick={() => setImportModalVisible(true)}
+            >
+              {t('common.import')}
+            </Button>
+          </PermissionWrapper>
+          <PermissionWrapper requiredPermissions={['Add']}>
+            <Button
+              type="primary"
+              icon={<PlusOutlined />}
+              onClick={() => handleEdit('add')}
+            >
+              {t('common.new')}
+            </Button>
+          </PermissionWrapper>
+        </Space>
+      )}
+      columns={columns}
+      dataSource={filteredList}
+      rowKey="id"
+      pagination={pagination}
+      tableLoading={loading}
+      tableProps={{ onChange: handleTableChange }}
+      modal={(
+        <>
+          <OperateModal
+            open={modalVisible}
+            mode={modalMode}
+            currentRow={currentRow}
+            onClose={() => setModalVisible(false)}
+            onSuccess={async () => {
+              setModalVisible(false);
+              fetchDataSources();
+            }}
+          />
+          <ImportModal
+            visible={importModalVisible}
+            onCancel={() => setImportModalVisible(false)}
+            targetDirectoryId={null}
+            onSuccess={() => {
+              fetchDataSources();
+            }}
+          />
+        </>
+      )}
+    />
   );
 };
 

@@ -5,10 +5,12 @@ import OperateModal from './components/operateModal';
 import AlertListDrawer from './components/alertListDrawer';
 import CustomTable from '@/components/custom-table';
 import PermissionWrapper from '@/components/permission';
-import Introduction from '@/app/alarm/components/introduction';
+import TopSection from '@/components/top-section';
+import SearchActionBar from '@/components/search-action-bar';
 import { CorrelationRule } from '@/app/alarm/types/settings';
 import { useSettingApi } from '@/app/alarm/api/settings';
-import { Button, Input, Modal, message } from 'antd';
+import { Button, Modal, message } from 'antd';
+import { PlusOutlined } from '@ant-design/icons';
 import { useTranslation } from '@/utils/i18n';
 import { useLocalizedTime } from '@/hooks/useLocalizedTime';
 
@@ -214,31 +216,32 @@ const CorrelationRulesPage: React.FC = () => {
   ], [t, handleEdit, handleDelete, convertToLocalizedTime]);
 
   return (
-    <>
-      <Introduction
+    <div className="flex h-full min-h-0 w-full flex-1 flex-col">
+      <TopSection
+        className="mb-4"
         title={t('settings.correlationRules')}
-        message={t('settings.correlationRulesMessage')}
+        content={t('settings.correlationRulesMessage')}
       />
-      <div className="p-4 pt-0 bg-[var(--color-bg-1)] rounded-lg shadow">
-        <div>
-          <div className="nav-box flex justify-between mb-[14px]">
-            <div className="flex items-center">
-              <Input
-                allowClear
-                value={searchKey}
-                placeholder={t('common.search')}
-                style={{ width: 250 }}
-                onChange={(e) => setSearchKey(e.target.value)}
-                onPressEnter={handleFilterChange}
-                onClear={handleFilterClear}
-              />
-            </div>
+      <div className="flex min-h-0 flex-1 flex-col rounded-lg border border-[var(--color-border-1)] bg-[var(--color-bg)] p-4">
+        <SearchActionBar
+          searchProps={{
+            placeholder: t('common.search'),
+            allowClear: true,
+            value: searchKey,
+            onChange: (e) => setSearchKey(e.target.value),
+            onPressEnter: handleFilterChange,
+            onSearch: handleFilterChange,
+            onClear: handleFilterClear,
+          }}
+          actions={(
             <PermissionWrapper requiredPermissions={['Add']}>
-              <Button type="primary" onClick={() => handleEdit('add')}>
-                {t('common.addNew')}
+              <Button type="primary" icon={<PlusOutlined />} onClick={() => handleEdit('add')}>
+                {t('common.new')}
               </Button>
             </PermissionWrapper>
-          </div>
+          )}
+        />
+        <div className="min-h-0 flex-1 overflow-hidden">
           <CustomTable
             size="middle"
             rowKey="id"
@@ -247,28 +250,27 @@ const CorrelationRulesPage: React.FC = () => {
             dataSource={dataList}
             pagination={pagination}
             onChange={handleTableChange}
-            scroll={{ y: 'calc(100vh - 480px)' }}
-          />
-          <OperateModal
-            open={operateVisible}
-            onClose={() => setOperateVisible(false)}
-            currentRow={currentRow}
-            onSuccess={() => {
-              setPagination((prev) => ({ ...prev, current: 1 }));
-              getTableList({ current: 1, pageSize: pagination.pageSize });
-            }}
-          />
-          <AlertListDrawer
-            visible={alertDrawerVisible}
-            ruleId={currentRuleId}
-            onClose={() => {
-              setAlertDrawerVisible(false);
-              setCurrentRuleId(null);
-            }}
           />
         </div>
+        <OperateModal
+          open={operateVisible}
+          onClose={() => setOperateVisible(false)}
+          currentRow={currentRow}
+          onSuccess={() => {
+            setPagination((prev) => ({ ...prev, current: 1 }));
+            getTableList({ current: 1, pageSize: pagination.pageSize });
+          }}
+        />
+        <AlertListDrawer
+          visible={alertDrawerVisible}
+          ruleId={currentRuleId}
+          onClose={() => {
+            setAlertDrawerVisible(false);
+            setCurrentRuleId(null);
+          }}
+        />
       </div>
-    </>
+    </div>
   );
 };
 

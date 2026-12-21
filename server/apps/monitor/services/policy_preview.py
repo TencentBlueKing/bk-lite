@@ -6,16 +6,13 @@ from apps.core.exceptions.base_app_exception import BaseAppException
 from apps.monitor.expression.conditions import compile_filter_to_query
 from apps.monitor.expression.errors import FormulaError
 from apps.monitor.expression.query import build_formula_query
-from apps.monitor.expression.validators import validate_formula_condition
+from apps.monitor.expression.validators import validate_formula_condition, validate_multi_condition
 from apps.monitor.models.monitor_metrics import Metric
-from apps.monitor.tasks.utils.policy_methods import (
-    METHOD,
-    build_formula_policy_query,
-    build_policy_query,
-    period_to_seconds,
-    query_formula_policy_metrics,
-)
+from apps.monitor.services.chart_unit import convert_vm_result_copy, resolve_chart_unit
+from apps.monitor.tasks.utils.policy_methods import compile_policy_query, period_to_seconds, resolve_result_unit, user_seconds_value
+from apps.monitor.tasks.utils.policy_multi import compile_condition_query, condition_policy_like
 from apps.monitor.utils.unit_converter import UnitConverter
+from apps.monitor.utils.victoriametrics_api import VictoriaMetricsAPI
 
 
 class PolicyPreviewService:
@@ -26,9 +23,10 @@ class PolicyPreviewService:
 
     def preview(self):
         query_condition = self._require_dict("query_condition")
+        if query_condition.get("type") == "multi":
+            return self._preview_multi(query_condition)
         period = self._require_dict("period")
-        algorithm = self._require_value("algorithm")
-        group_algorithm = self.payload.get("group_algorithm")
+        self._require_value("algorithm")
         step = self._format_period(period)
         if query_condition.get("type") == "formula":
             compiled_formula = build_formula_query(
@@ -38,33 +36,158 @@ class PolicyPreviewService:
             metric_query = compiled_formula.query
             group_by = compiled_formula.group_by
             self.warnings.extend(compiled_formula.warnings)
-            query = build_formula_policy_query(algorithm, metric_query, step)
         else:
             group_by = self._require_string_list("group_by")
             metric_query = self._build_metric_query(query_condition)
-            query = build_policy_query(algorithm, metric_query, step, ",".join(group_by), group_algorithm)
 
         group_by_clause = ",".join(group_by)
-        method = METHOD.get(algorithm)
-        if not method:
-            raise BaseAppException(f"invalid algorithm method: {algorithm}")
-
+        query = compile_policy_query(self.payload, metric_query, step, group_by_clause)
         end = int(time.time())
         points = self._preview_points()
         start = end - period_to_seconds(period) * points
-        if query_condition.get("type") == "formula":
-            data = query_formula_policy_metrics(algorithm, metric_query, start, end, step)
-        else:
-            data = method(metric_query, start, end, step, group_by_clause, group_algorithm)
+        result_unit = resolve_result_unit(self.payload)
+        data = VictoriaMetricsAPI().query_range(query, start, end, step)
         self._raise_for_vm_error(data)
-        data = self._apply_unit_conversion(data)
-        data["unit"] = self._display_unit()
+        chart_unit = self._comparison_chart_unit(result_unit)
+        source_unit = chart_unit if not result_unit.conversion_enabled else self._chart_source_unit(query_condition.get("type"))
+        data, chart_unit = self._convert_preview_chart(data, source_unit, chart_unit)
+
+        data["unit"] = UnitConverter.get_display_unit(chart_unit) if chart_unit else ""
 
         return {
             "query": query,
             "data": data,
+            "chart_unit": chart_unit,
+            "result_unit": result_unit.unit,
+            "overlay": False,
+            "threshold": self._preview_thresholds(),
             "warnings": self.warnings,
         }
+
+    def _preview_multi(self, query_condition):
+        period = self._require_dict("period")
+        step = self._format_period(period)
+        try:
+            validated = validate_multi_condition(query_condition)
+        except FormulaError as exc:
+            raise BaseAppException(str(exc)) from exc
+        self.warnings.extend(validated.warnings)
+        queries = query_condition.get("queries") or []
+        filters_by_ref, metrics = self._instance_filters_for_queries([item for item in queries if item.get("source") != "formula"])
+        end = int(time.time())
+        points = self._preview_points()
+        start = end - period_to_seconds(period) * points
+        api = VictoriaMetricsAPI()
+        cards = []
+        for condition in queries:
+            if condition.get("source") == "formula":
+                cards.append(self._preview_formula_condition(condition, step, api, start, end))
+                continue
+            metric = metrics[condition["metric_id"]]
+            base_query = compile_filter_to_query(
+                metric.query or "",
+                deepcopy(condition.get("filter") or []),
+                base_filters=filters_by_ref.get(condition.get("ref")) or None,
+                metric=metric,
+            )
+            query = compile_condition_query(self.payload, condition, base_query, step)
+            data = api.query_range(query, start, end, step)
+            self._raise_for_vm_error(data)
+            cards.append(self._preview_condition_card(condition, metric, query, data))
+        first = cards[0]
+        return {
+            "query": first["query"],
+            "data": first["data"],
+            "chart_unit": first["chart_unit"],
+            "result_unit": first["result_unit"],
+            "overlay": False,
+            "threshold": first["threshold"],
+            "warnings": self.warnings,
+            "conditions": cards,
+        }
+
+    def _instance_filters_for_queries(self, queries):
+        preview = self._require_dict("preview")
+        values = preview.get("instance_id_values")
+        if not values:
+            raise BaseAppException("preview.instance_id_values is required")
+        metric_ids = [item["metric_id"] for item in queries]
+        metrics = {metric.id: metric for metric in Metric.objects.filter(id__in=metric_ids)}
+        filters_by_ref = {}
+        for item in queries:
+            metric = metrics.get(item["metric_id"])
+            if not metric:
+                raise BaseAppException(f"metric does not exist [{item['metric_id']}]")
+            filters = []
+            for key, value in zip(getattr(metric, "instance_id_keys", []) or [], values):
+                filters.append(
+                    {
+                        "name": key,
+                        "method": "=~",
+                        "value": self._escape_regex_value(value),
+                    }
+                )
+            filters_by_ref[item.get("ref")] = filters
+        return filters_by_ref, metrics
+
+    def _preview_formula_condition(self, condition, step, api, start, end):
+        formula = {
+            "type": "formula",
+            "result_name": condition.get("metric_name") or condition.get("ref") or "",
+            "expression": condition.get("expression") or "",
+            "queries": condition.get("operands") or [],
+        }
+        compiled = build_formula_query(
+            formula,
+            base_filters_by_ref=self._build_formula_instance_filters(formula),
+        )
+        query = compile_condition_query(self.payload, condition, compiled.query, step)
+        data = api.query_range(query, start, end, step)
+        self._raise_for_vm_error(data)
+        return self._preview_condition_card(
+            condition,
+            None,
+            query,
+            data,
+            metric_name=str(condition.get("metric_name") or condition.get("ref") or ""),
+        )
+
+    def _preview_condition_card(self, condition, metric, query, data, metric_name=None):
+        result_unit = resolve_result_unit(condition_policy_like(self.payload, condition))
+        if not result_unit.conversion_enabled:
+            chart_unit = result_unit.unit or ""
+            source_unit = chart_unit
+        else:
+            chart_unit = condition.get("calculation_unit") or result_unit.unit or ""
+            source_unit = condition.get("metric_unit") or (getattr(metric, "unit", "") if metric else "") or chart_unit
+        data, chart_unit = self._convert_preview_chart(data, source_unit, chart_unit)
+        data["unit"] = UnitConverter.get_display_unit(chart_unit) if chart_unit else ""
+        if not metric_name:
+            metric_name = condition.get("ref")
+            if metric is not None:
+                metric_name = metric.display_name or metric.name or metric_name
+        return {
+            "ref": condition.get("ref"),
+            "role": condition.get("role"),
+            "metric_name": metric_name,
+            "query": query,
+            "data": data,
+            "chart_unit": chart_unit,
+            "result_unit": result_unit.unit,
+            "threshold": deepcopy(condition.get("threshold") or []),
+        }
+
+    def _comparison_chart_unit(self, result_unit):
+        if not result_unit.conversion_enabled:
+            return result_unit.unit or ""
+        return self._chart_unit()
+
+    def _convert_preview_chart(self, data, source_unit, chart_unit):
+        source = source_unit or chart_unit or ""
+        target = chart_unit or source
+        if source and target and source != target and not UnitConverter.is_convertible(source, target):
+            target = source
+        return convert_vm_result_copy(data, source, target), target
 
     @staticmethod
     def _raise_for_vm_error(data):
@@ -92,6 +215,7 @@ class PolicyPreviewService:
             self.metric.query or "",
             deepcopy(query_condition.get("filter") or []),
             base_filters=self._build_instance_filters(),
+            metric=self.metric,
         )
 
     def _build_instance_filters(self):
@@ -151,26 +275,20 @@ class PolicyPreviewService:
     def _escape_regex_value(value):
         return re.sub(r'([\\^$.*+?()[\]{}|"])', r"\\\1", str(value if value is not None else ""))
 
-    def _apply_unit_conversion(self, data):
-        source_unit = self.payload.get("metric_unit") or getattr(self.metric, "unit", "") or ""
-        target_unit = self.payload.get("calculation_unit") or ""
-        if not source_unit or not target_unit or source_unit == target_unit:
-            return data
-        if not UnitConverter.is_convertible(source_unit, target_unit):
-            self.warnings.append(f"unit conversion skipped: {source_unit} -> {target_unit}")
-            return data
+    def _chart_unit(self):
+        return resolve_chart_unit(
+            self.payload.get("metric_unit") or getattr(self.metric, "unit", "") or "",
+            self.payload.get("calculation_unit") or "",
+            self.payload.get("threshold_unit") or "",
+        )
 
-        for result in data.get("data", {}).get("result", []):
-            values = result.get("values") or []
-            converted = UnitConverter.convert_values([float(item[1]) for item in values], source_unit, target_unit)
-            for index, (timestamp, _) in enumerate(values):
-                values[index] = [timestamp, str(converted[index])]
-        return data
+    def _chart_source_unit(self, query_type):
+        if query_type == "formula":
+            return self.payload.get("calculation_unit") or ""
+        return self.payload.get("metric_unit") or getattr(self.metric, "unit", "") or ""
 
-    def _display_unit(self):
-        target_unit = self.payload.get("calculation_unit") or ""
-        source_unit = self.payload.get("metric_unit") or getattr(self.metric, "unit", "") or ""
-        return UnitConverter.get_display_unit(target_unit or source_unit) if (target_unit or source_unit) else ""
+    def _preview_thresholds(self):
+        return deepcopy(self.payload.get("threshold") or [])
 
     def _preview_points(self):
         preview = self.payload.get("preview") or {}
@@ -185,6 +303,9 @@ class PolicyPreviewService:
         value = period.get("value")
         if not value:
             raise BaseAppException("period.value is required")
+        if period_type == "sec":
+            user_seconds_value(value)
+            return f"{value}s"
         unit_map = {
             "min": "m",
             "hour": "h",

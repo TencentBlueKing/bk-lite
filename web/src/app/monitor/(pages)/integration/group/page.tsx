@@ -1,7 +1,9 @@
 'use client';
+import './register-group-pilot';
 import React, { useEffect, useState, useRef, useMemo } from 'react';
-import { Input, Button, Popconfirm, Space, Tag } from 'antd';
+import { Button, Popconfirm, Space } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
+import SearchActionBar from '@/components/search-action-bar';
 import useApiClient from '@/utils/request';
 import useMonitorApi from '@/app/monitor/api';
 import useIntegrationApi from '@/app/monitor/api/integration';
@@ -26,6 +28,12 @@ import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
 import Permission from '@/components/permission';
 import { cloneDeep } from 'lodash';
 import ResizableSidebar from '@/app/monitor/components/resizableSidebar';
+import { useMonitorObjectQuery } from '@/app/monitor/hooks/useMonitorObjectQuery';
+import {
+  resolveMonitorObjectQueryId,
+  resolveMonitorObjectTreeKey
+} from '@/app/monitor/utils/monitorObjectQuery';
+import { buildMonitorObjectSidebarTree } from '@/app/monitor/utils/monitorObject';
 
 const GroupPage = () => {
   const { isLoading } = useApiClient();
@@ -51,6 +59,8 @@ const GroupPage = () => {
   const [searchText, setSearchText] = useState<string>('');
   const [objects, setObjects] = useState<ObjectItem[]>([]);
   const [objectId, setObjectId] = useState<React.Key>('');
+  const [defaultSelectObj, setDefaultSelectObj] = useState<React.Key>('');
+  const { syncObjectId, searchParams } = useMonitorObjectQuery();
 
   const columns = useMemo(() => {
     const columnItems: ColumnItem[] = [
@@ -65,12 +75,10 @@ const GroupPage = () => {
         key: 'monitor_object',
         width: 180,
         render: (_, { monitor_object }) => (
-          <Tag color="blue" className="max-w-full p-0">
-            <EllipsisWithTooltip
-              className="w-full px-2 overflow-hidden text-ellipsis whitespace-nowrap"
-              text={getObjectTypeName(monitor_object)}
-            />
-          </Tag>
+          <EllipsisWithTooltip
+            className="max-w-full overflow-hidden text-ellipsis whitespace-nowrap text-[var(--color-text-2)]"
+            text={getObjectTypeName(monitor_object)}
+          />
         )
       },
       {
@@ -162,6 +170,7 @@ const GroupPage = () => {
     cancelAllRequests();
     setRuleList([]);
     setObjectId(id);
+    syncObjectId(id);
     setPagination((prev) => ({
       ...prev,
       current: 1
@@ -224,30 +233,34 @@ const GroupPage = () => {
       setObjects(data);
       const _treeData = getTreeData(cloneDeep(data));
       setTreeData(_treeData);
+      setDefaultSelectObj(
+        resolveMonitorObjectTreeKey(
+          data,
+          resolveMonitorObjectQueryId({
+            searchParams,
+            objects: data,
+            allowAll: true,
+            fallback: 'all'
+          }),
+          'all'
+        )
+      );
     } finally {
       setTreeLoading(false);
     }
   };
 
   const getTreeData = (data: ObjectItem[]): TreeItem[] => {
-    const groupedData = data.reduce(
-      (acc, item) => {
-        if (!acc[item.type]) {
-          acc[item.type] = {
-            title: item.display_type || '--',
-            key: item.type,
-            children: []
-          };
-        }
-        acc[item.type].children.push({
-          title: item.display_name || '--',
-          key: item.id,
-          icon: item.icon,
-          children: []
-        });
-        return acc;
-      },
-      {} as Record<string, TreeItem>
+    const tree = buildMonitorObjectSidebarTree(
+      data,
+      (item) => ({
+        title: item.display_name || '--',
+        label: item.name || '--',
+        key: item.id,
+        icon: item.icon,
+        children: []
+      }),
+      { attachCloudDerivatives: false }
     );
     return [
       {
@@ -255,7 +268,7 @@ const GroupPage = () => {
         key: 'all',
         children: []
       },
-      ...Object.values(groupedData)
+      ...tree
     ];
   };
 
@@ -283,49 +296,52 @@ const GroupPage = () => {
   };
 
   return (
-    <div className="w-full flex overflow-hidden">
+    <div className="flex h-full min-h-0 w-full min-w-0 gap-2.5 overflow-hidden">
       <ResizableSidebar collapseStorageKey="monitor.integration.group.sidebarCollapsed">
-        <div className="flex flex-col h-[calc(100vh-146px)] overflow-y-auto overflow-x-hidden p-[20px_10px] bg-[var(--color-bg-1)]">
+        <div className="flex h-full min-h-0 w-full flex-col overflow-y-auto overflow-x-hidden bg-[var(--color-bg-1)] px-2.5 py-5">
           <TreeSelector
             showAllMenu
             data={treeData}
-            defaultSelectedKey={'all'}
+            defaultSelectedKey={defaultSelectObj as string}
             onNodeSelect={handleObjectChange}
             loading={treeLoading}
           />
         </div>
       </ResizableSidebar>
-      <div className="flex-1 min-w-0 bg-[var(--color-bg-1)] h-[calc(100vh-146px)] p-[20px]">
-        <div className="flex items-center justify-between mb-[10px]">
-          <Input
-            allowClear
-            className="w-[320px]"
-            placeholder={t('monitor.integrations.searchRuleName')}
-            value={searchText}
-            onChange={(e) => setSearchText(e.target.value)}
-            onPressEnter={operateRule}
-            onClear={clearText}
-          />
-          <Permission requiredPermissions={['Add']}>
-            <Button
-              type="primary"
-              icon={<PlusOutlined />}
-              onClick={() => openRuleModal('add')}
-              disabled={objectId === 'all'}
-            >
-              {t('common.add')}
-            </Button>
-          </Permission>
-        </div>
-        <CustomTable
-          scroll={{ y: 'calc(100vh - 330px)', x: 'calc(100vw - 320px)' }}
-          columns={columns}
-          dataSource={ruleList}
-          pagination={pagination}
-          loading={ruleLoading}
-          rowKey="id"
-          onChange={handleTableChange}
+      <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--color-bg-1)] p-5">
+        <SearchActionBar
+          searchProps={{
+            placeholder: t('monitor.integrations.searchRuleName'),
+            value: searchText,
+            allowClear: true,
+            onChange: (e) => setSearchText(e.target.value),
+            onSearch: operateRule,
+            onClear: clearText,
+          }}
+          actions={(
+            <Permission requiredPermissions={['Add']}>
+              <Button
+                type="primary"
+                icon={<PlusOutlined />}
+                onClick={() => openRuleModal('add')}
+                disabled={objectId === 'all'}
+              >
+                {t('common.new')}
+              </Button>
+            </Permission>
+          )}
         />
+        <div className="min-h-0 min-w-0 flex-1">
+          <CustomTable
+            scroll={{ x: 'max-content' }}
+            columns={columns}
+            dataSource={ruleList}
+            pagination={pagination}
+            loading={ruleLoading}
+            rowKey="id"
+            onChange={handleTableChange}
+          />
+        </div>
       </div>
       <RuleModal
         ref={ruleRef}

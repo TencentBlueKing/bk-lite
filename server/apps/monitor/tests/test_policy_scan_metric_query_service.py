@@ -10,6 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from apps.core.exceptions.base_app_exception import BaseAppException
+from apps.monitor.constants.alert_policy import AlertConstants
 from apps.monitor.models.monitor_metrics import Metric, MetricGroup
 from apps.monitor.models.monitor_object import MonitorObject
 from apps.monitor.models.plugin import MonitorPlugin
@@ -25,6 +26,9 @@ def _policy(**kwargs):
         algorithm="max",
         metric_unit="",
         calculation_unit="",
+        threshold_unit="",
+        compare_mode="absolute",
+        compare_value_kind="",
         last_run_time=datetime(2026, 1, 1, 0, 0, 0, tzinfo=timezone.utc),
     )
     base.update(kwargs)
@@ -34,6 +38,7 @@ def _policy(**kwargs):
 class TestFormatPeriod:
     def test_min_hour_day(self):
         svc = MetricQueryService(_policy(), {})
+        assert svc.format_period({"type": "sec", "value": 10}) == "10s"
         assert svc.format_period({"type": "min", "value": 5}) == "5m"
         assert svc.format_period({"type": "hour", "value": 2}) == "2h"
         assert svc.format_period({"type": "day", "value": 1}) == "1d"
@@ -72,7 +77,7 @@ class TestFormatPmq:
             {},
         )
         svc.metric = SimpleNamespace(query="cpu{__$labels__}", data_type="Number", unit="")
-        assert svc.format_pmq() == 'cpu{instance_id="h1"}'
+        assert svc.format_pmq() == 'cpu{instance_id="h1", collect_type!="script"}'
 
     def test_metric_type_empty_filter(self):
         svc = MetricQueryService(
@@ -80,7 +85,7 @@ class TestFormatPmq:
             {},
         )
         svc.metric = SimpleNamespace(query="cpu{__$labels__}", data_type="Number", unit="")
-        assert svc.format_pmq() == "cpu{}"
+        assert svc.format_pmq() == 'cpu{collect_type!="script"}'
 
 
 @pytest.mark.django_db
@@ -122,40 +127,227 @@ class TestSetMonitorObjInstanceKey:
 
 
 class TestQueryAggregationMetrics:
-    def test_calls_method_with_computed_range(self, mocker):
+    def test_calls_query_range_with_compiled_comparison_query(self, mocker):
         svc = MetricQueryService(_policy(algorithm="max", group_by=["instance_id"]), {})
-        fake = mocker.patch.dict(
-            "apps.monitor.tasks.services.policy_scan.metric_query.METHOD",
-            {"max": mocker.Mock(return_value={"data": {"result": []}})},
-            clear=False,
-        )
-        result = svc.query_aggregation_metrics({"type": "min", "value": 5})
+        vm = mocker.patch("apps.monitor.tasks.services.policy_scan.metric_query.VictoriaMetricsAPI")
+        vm.return_value.query_range.return_value = {"data": {"result": []}}
+        result = svc.query_comparison_metrics({"type": "min", "value": 5})
         assert result == {"data": {"result": []}}
-        method = fake["max"]
-        args = method.call_args.args
-        # query, start, end, step, group_by
-        assert args[0] == "up"
+        args = vm.return_value.query_range.call_args.args
+        assert args[0] == "max_over_time((max(up) by (instance_id))[5m:10s])"
         assert args[3] == "5m"
-        assert args[4] == "instance_id"
-        # end - start == 300 秒
         assert args[2] - args[1] == 300
+
+    def test_existence_query_ignores_compare_mode(self, mocker):
+        svc = MetricQueryService(
+            _policy(
+                algorithm="p95_over_time",
+                group_algorithm="avg",
+                compare_mode="offset_1h",
+                compare_value_kind="percent",
+                group_by=["instance_id"],
+            ),
+            {},
+        )
+        vm = mocker.patch("apps.monitor.tasks.services.policy_scan.metric_query.VictoriaMetricsAPI")
+        vm.return_value.query_range.return_value = {"data": {"result": []}}
+        svc.query_existence_metrics({"type": "min", "value": 5})
+        args = vm.return_value.query_range.call_args.args
+        assert args[0] == ("quantile_over_time(0.95, ((avg(up) by (instance_id))[5m:10s]))")
+        assert "offset" not in args[0]
+
+    def test_existence_rate_uses_last_over_time(self, mocker):
+        svc = MetricQueryService(
+            _policy(
+                algorithm="rate",
+                group_algorithm="avg",
+                group_by=["instance_id"],
+            ),
+            {},
+        )
+        vm = mocker.patch("apps.monitor.tasks.services.policy_scan.metric_query.VictoriaMetricsAPI")
+        vm.return_value.query_range.return_value = {"data": {"result": []}}
+        svc.query_existence_metrics({"type": "min", "value": 5})
+        args = vm.return_value.query_range.call_args.args
+        assert args[0] == "last_over_time((avg(up) by (instance_id))[5m:10s])"
+        assert "rate(" not in args[0]
+
+    def test_comparison_query_applies_offset_percent(self, mocker):
+        svc = MetricQueryService(
+            _policy(
+                algorithm="avg_over_time",
+                group_algorithm="avg",
+                compare_mode="offset_1h",
+                compare_value_kind="percent",
+                group_by=["instance_id"],
+            ),
+            {},
+        )
+        vm = mocker.patch("apps.monitor.tasks.services.policy_scan.metric_query.VictoriaMetricsAPI")
+        vm.return_value.query_range.return_value = {"data": {"result": []}}
+        svc.query_comparison_metrics({"type": "min", "value": 5})
+        query = vm.return_value.query_range.call_args.args[0]
+        window = "avg_over_time((avg(up) by (instance_id))[5m:10s])"
+        assert query == f"({window} - {window} offset 1h) / ({window} offset 1h) * 100"
 
     def test_invalid_algorithm_raises(self):
         svc = MetricQueryService(_policy(algorithm="bogus"), {})
         with pytest.raises(BaseAppException):
-            svc.query_aggregation_metrics({"type": "min", "value": 5})
+            svc.query_comparison_metrics({"type": "min", "value": 5})
 
 
-class TestQueryRawMetrics:
-    def test_uses_vm_query_range(self, mocker):
-        svc = MetricQueryService(_policy(), {})
+def _host_object():
+    return SimpleNamespace(instance_id_keys=["instance_id"])
+
+
+def _metric_policy(instances_map, **kwargs):
+    base = dict(
+        query_condition={"type": "metric", "metric_id": 9, "filter": []},
+        group_by=["instance_id"],
+        algorithm="max",
+        monitor_object=_host_object(),
+    )
+    base.update(kwargs)
+    svc = MetricQueryService(_policy(**base), instances_map)
+    svc.metric = SimpleNamespace(query='cpu{instance_type="os", __$labels__}', data_type="Number", unit="")
+    return svc
+
+
+class TestScopePushdown:
+    """策略实例范围必须编进 PromQL selector，而不是回包后在 Python 里丢弃（issue #5777）。"""
+
+    def _patch_vm(self, mocker):
         vm = mocker.patch("apps.monitor.tasks.services.policy_scan.metric_query.VictoriaMetricsAPI")
-        vm.return_value.query_range.return_value = {"data": {"result": [1]}}
-        out = svc.query_raw_metrics({"type": "min", "value": 5})
-        assert out == {"data": {"result": [1]}}
-        call = vm.return_value.query_range.call_args.args
-        assert call[0] == "up"
-        assert call[3] == "5m"
+        vm.return_value.query_range.return_value = {"status": "success", "data": {"result": []}}
+        return vm.return_value.query_range
+
+    def test_metric_query_injects_instance_matcher(self, mocker):
+        query_range = self._patch_vm(mocker)
+        svc = _metric_policy({"('h-1',)": "主机1", "('h2',)": "主机2"})
+        svc.query_comparison_metrics({"type": "min", "value": 5})
+        query = query_range.call_args.args[0]
+        assert 'cpu{instance_type="os", instance_id=~"h\\\\-1|h2", collect_type!="script"}' in query
+        assert query.endswith("by (instance_id))[5m:10s])")
+
+    def test_metric_query_combines_scope_with_policy_filter(self, mocker):
+        query_range = self._patch_vm(mocker)
+        svc = _metric_policy(
+            {"('h1',)": "主机1"},
+            query_condition={
+                "type": "metric",
+                "metric_id": 9,
+                "filter": [{"name": "path", "method": "=", "value": "/"}],
+            },
+        )
+        svc.query_existence_metrics({"type": "min", "value": 5})
+        query = query_range.call_args.args[0]
+        assert 'instance_id=~"h1",path="/"' in query
+
+    def test_no_source_keeps_unscoped_query(self, mocker):
+        query_range = self._patch_vm(mocker)
+        svc = _metric_policy({})
+        svc.query_comparison_metrics({"type": "min", "value": 5})
+        assert 'cpu{instance_type="os", collect_type!="script"}' in query_range.call_args.args[0]
+
+    def test_pmq_query_is_not_rewritten(self, mocker):
+        query_range = self._patch_vm(mocker)
+        svc = MetricQueryService(
+            _policy(query_condition={"type": "pmq", "query": "up"}, monitor_object=_host_object()),
+            {"('h1',)": "主机1"},
+        )
+        svc.query_comparison_metrics({"type": "min", "value": 5})
+        assert query_range.call_count == 1
+        assert "max_over_time((max(up) by (instance_id))" in query_range.call_args.args[0]
+
+    def test_derivative_object_scopes_every_identity_key(self, mocker):
+        query_range = self._patch_vm(mocker)
+        svc = _metric_policy(
+            {"('cluster-a', 'orders-7f9')": "orders", "('cluster-a', 'pay-1')": "pay"},
+            monitor_object=SimpleNamespace(instance_id_keys=["instance_id", "pod"]),
+            group_by=["instance_id", "pod"],
+        )
+        svc.query_comparison_metrics({"type": "min", "value": 5})
+        query = query_range.call_args.args[0]
+        assert 'instance_id=~"cluster\\\\-a"' in query
+        assert 'pod=~"orders\\\\-7f9|pay\\\\-1"' in query
+
+    def test_identity_shorter_than_keys_falls_back_to_unscoped(self, mocker):
+        query_range = self._patch_vm(mocker)
+        svc = _metric_policy(
+            {"('cluster-a',)": "c"},
+            monitor_object=SimpleNamespace(instance_id_keys=["instance_id", "pod"]),
+        )
+        svc.query_comparison_metrics({"type": "min", "value": 5})
+        assert "=~" not in query_range.call_args.args[0]
+
+    def test_large_scope_is_batched_and_merged(self, mocker):
+        mocker.patch.object(AlertConstants, "SCAN_SCOPE_BATCH_SIZE", 2)
+        vm = mocker.patch("apps.monitor.tasks.services.policy_scan.metric_query.VictoriaMetricsAPI")
+        seen = []
+
+        def fake_query_range(query, start, end, step):
+            seen.append(query)
+            return {
+                "status": "success",
+                "data": {"resultType": "matrix", "result": [{"metric": {"q": len(seen)}, "values": []}]},
+            }
+
+        vm.return_value.query_range.side_effect = fake_query_range
+        svc = _metric_policy({f"('h{i}',)": f"主机{i}" for i in range(5)})
+        out = svc.query_comparison_metrics({"type": "min", "value": 5})
+
+        assert len(seen) == 3
+        assert 'instance_id=~"h0|h1"' in seen[0]
+        assert 'instance_id=~"h2|h3"' in seen[1]
+        assert 'instance_id=~"h4"' in seen[2]
+        assert out["status"] == "success"
+        assert out["data"]["resultType"] == "matrix"
+        assert [item["metric"]["q"] for item in out["data"]["result"]] == [1, 2, 3]
+
+    def test_batch_error_payload_is_returned_as_is(self, mocker):
+        mocker.patch.object(AlertConstants, "SCAN_SCOPE_BATCH_SIZE", 1)
+        vm = mocker.patch("apps.monitor.tasks.services.policy_scan.metric_query.VictoriaMetricsAPI")
+        error = {"status": "error", "errorType": "execution", "error": "boom"}
+        vm.return_value.query_range.side_effect = [
+            {"status": "success", "data": {"result": [{"metric": {}, "values": []}]}},
+            error,
+        ]
+        svc = _metric_policy({"('h1',)": "a", "('h2',)": "b"})
+        assert svc.query_comparison_metrics({"type": "min", "value": 5}) == error
+
+
+class TestQueryPolicyWindowMetrics:
+    def test_scopes_to_given_instances_and_end_time(self, mocker):
+        vm = mocker.patch("apps.monitor.tasks.services.policy_scan.metric_query.VictoriaMetricsAPI")
+        vm.return_value.query_range.return_value = {"data": {"result": []}}
+        svc = _metric_policy({f"('h{i}',)": "x" for i in range(10)})
+        end = int(svc.policy.last_run_time.timestamp()) - 300
+
+        svc.query_policy_window_metrics({"type": "min", "value": 5}, ["('h3',)"], end_timestamp=end)
+
+        query, start, end_arg, step = vm.return_value.query_range.call_args.args
+        assert 'instance_id=~"h3"' in query
+        assert "by (instance_id)" in query
+        assert "max_over_time(" in query
+        assert end_arg == end
+        assert end_arg - start == 300
+        assert step == "5m"
+
+    def test_empty_instance_list_does_not_query(self, mocker):
+        vm = mocker.patch("apps.monitor.tasks.services.policy_scan.metric_query.VictoriaMetricsAPI")
+        svc = _metric_policy({"('h1',)": "x"})
+        assert svc.query_policy_window_metrics({"type": "min", "value": 5}, []) == {"data": {"result": []}}
+        vm.return_value.query_range.assert_not_called()
+
+    def test_none_instances_uses_policy_scope(self, mocker):
+        vm = mocker.patch("apps.monitor.tasks.services.policy_scan.metric_query.VictoriaMetricsAPI")
+        vm.return_value.query_range.return_value = {"data": {"result": []}}
+        svc = _metric_policy({"('h1',)": "x"})
+        svc.query_policy_window_metrics({"type": "min", "value": 5})
+        assert 'instance_id=~"h1"' in vm.return_value.query_range.call_args.args[0]
+
+    def test_raw_unaggregated_query_is_gone(self):
+        assert not hasattr(MetricQueryService, "query_raw_metrics")
 
 
 class TestConvertMetricValues:
@@ -180,12 +372,84 @@ class TestConvertMetricValues:
         assert float(vals[0][1]) == pytest.approx(2.0)
         assert float(vals[1][1]) == pytest.approx(1.0)
 
-    def test_convertible_skips_non_finite_values(self):
-        svc = MetricQueryService(_policy(metric_unit="bytes", calculation_unit="kibibytes"), {})
-        data = {"data": {"result": [{"values": [[100, "inf"]]}]}}
+    def test_percent_skips_metric_unit_conversion(self):
+        svc = MetricQueryService(
+            _policy(
+                metric_unit="bytes",
+                calculation_unit="kibibytes",
+                compare_mode="offset_1h",
+                compare_value_kind="percent",
+            ),
+            {},
+        )
+        data = {"data": {"result": [{"values": [[100, "2048"]]}]}}
         out = svc.convert_metric_values(data)
+        assert out["data"]["result"][0]["values"] == [[100, "2048"]]
+        assert svc.get_effective_calculation_unit() == "percent"
+        assert svc.convert_thresholds([{"level": "critical", "method": ">", "value": 50}])[0]["value"] == 50
 
-        assert out["data"]["result"][0]["values"] == [[100, "inf"]]
+    def test_mid_series_conversion_failure_keeps_all_original_values(self, mocker):
+        svc = MetricQueryService(_policy(metric_unit="bytes", calculation_unit="kibibytes"), {})
+        data = {
+            "data": {
+                "result": [
+                    {"metric": {"instance_id": "a"}, "values": [[100, "2048"]]},
+                    {"metric": {"instance_id": "b"}, "values": [[100, "2048"]]},
+                    {"metric": {"instance_id": "c"}, "values": [[100, "2048"]]},
+                ]
+            }
+        }
+        original_values = [[[100, "2048"]], [[100, "2048"]], [[100, "2048"]]]
+        calls = {"n": 0}
+
+        def _convert_values(values, _source_unit, _target_unit):
+            calls["n"] += 1
+            if calls["n"] == 2:
+                raise ValueError("conversion failed on second series")
+            return [value / 1024 for value in values]
+
+        mocker.patch(
+            "apps.monitor.tasks.services.policy_scan.metric_query.UnitConverter.convert_values",
+            side_effect=_convert_values,
+        )
+
+        out = svc.convert_metric_values(data)
+        result_values = [item["values"][0][1] for item in out["data"]["result"]]
+        has_converted = any(float(value) == pytest.approx(2.0) for value in result_values)
+        has_raw = any(float(value) == pytest.approx(2048) for value in result_values)
+
+        assert not (has_converted and has_raw), f"mixed units: {result_values}"
+        for result, expected in zip(out["data"]["result"], original_values):
+            assert result["values"] == expected
+        assert data["data"]["result"][0]["values"] == [[100, "2048"]]
+        assert data["data"]["result"][1]["values"] == [[100, "2048"]]
+        assert data["data"]["result"][2]["values"] == [[100, "2048"]]
+
+
+class TestConvertThresholds:
+    def test_legacy_empty_threshold_unit_uses_calculation_unit(self):
+        svc = MetricQueryService(_policy(calculation_unit="bytes", threshold_unit=""), {})
+        original = [{"level": "critical", "method": ">", "value": 10}]
+
+        converted = svc.convert_thresholds(original)
+
+        assert converted == original
+        assert converted is not original
+
+    def test_gibibytes_threshold_converts_to_bytes_without_mutating_policy(self):
+        svc = MetricQueryService(_policy(calculation_unit="bytes", threshold_unit="gibibytes"), {})
+        original = [{"level": "critical", "method": "<", "value": -2}]
+
+        converted = svc.convert_thresholds(original)
+
+        assert converted[0]["value"] == pytest.approx(-2 * 1024**3)
+        assert original[0]["value"] == -2
+
+    def test_cross_system_threshold_raises(self):
+        svc = MetricQueryService(_policy(calculation_unit="bytes", threshold_unit="percent"), {})
+
+        with pytest.raises(BaseAppException, match="不能转换"):
+            svc.convert_thresholds([{"level": "critical", "method": ">", "value": 80}])
 
 
 class TestGetDisplayUnit:
@@ -230,6 +494,69 @@ class TestEnumHelpers:
 
 
 class TestFormatAggregationMetrics:
+    def test_derivative_dimension_resolves_selected_child_instance(self):
+        monitor_object = SimpleNamespace(instance_id_keys=["instance_id", "pod"])
+        child_id = "('cluster-a', 'orders-7f9')"
+        svc = MetricQueryService(
+            _policy(group_by=["pod"], monitor_object=monitor_object),
+            {child_id: "orders-7f9"},
+        )
+
+        assert svc.get_monitor_instance_id_from_tuple(("orders-7f9",), ["pod"]) == child_id
+
+    def test_oceanbase_two_tenants_drop_when_grouped_by_parent_instance_id(self):
+        parent_id = "default_oceanbase_ocp_http://127.0.0.1:18080"
+        biz = f"('{parent_id}', 'ob-cluster-1:biz')"
+        sys = f"('{parent_id}', 'ob-cluster-1:sys')"
+        svc = MetricQueryService(
+            _policy(
+                group_by=["instance_id"],
+                monitor_object=SimpleNamespace(instance_id_keys=["instance_id", "resource_id"]),
+            ),
+            {biz: "biz", sys: "sys"},
+        )
+        collapsed = {
+            "data": {
+                "result": [
+                    {"metric": {"instance_id": parent_id}, "values": [[0, "1"]]},
+                ]
+            }
+        }
+
+        assert svc.format_aggregation_metrics(collapsed) == {}
+
+    def test_oceanbase_two_tenants_keep_when_grouped_by_resource_id(self):
+        parent_id = "default_oceanbase_ocp_http://127.0.0.1:18080"
+        biz = f"('{parent_id}', 'ob-cluster-1:biz')"
+        sys = f"('{parent_id}', 'ob-cluster-1:sys')"
+        svc = MetricQueryService(
+            _policy(
+                group_by=["instance_id", "resource_id"],
+                monitor_object=SimpleNamespace(instance_id_keys=["instance_id", "resource_id"]),
+            ),
+            {biz: "biz", sys: "sys"},
+        )
+        metrics = {
+            "data": {
+                "result": [
+                    {
+                        "metric": {"instance_id": parent_id, "resource_id": "ob-cluster-1:biz"},
+                        "values": [[0, "1"]],
+                    },
+                    {
+                        "metric": {"instance_id": parent_id, "resource_id": "ob-cluster-1:sys"},
+                        "values": [[0, "0"]],
+                    },
+                ]
+            }
+        }
+
+        out = svc.format_aggregation_metrics(metrics)
+        assert set(out) == {biz, sys}
+        assert out[biz]["value"] == 1.0
+        assert out[biz]["monitor_instance_id"] == biz
+        assert out[sys]["value"] == 0.0
+
     def test_groups_by_keys_and_takes_last_value(self):
         svc = MetricQueryService(_policy(group_by=["instance_id"]), {})
         metrics = {
@@ -268,3 +595,30 @@ class TestFormatAggregationMetrics:
         }
 
         assert svc.format_aggregation_metrics(metrics) == {}
+
+    def test_long_series_keeps_instance_id_and_does_not_parse_fingerprint(self):
+        from apps.monitor.utils.dimension import is_metric_instance_fingerprint
+
+        mount = "m" * 300
+        monitor_instance_id = "('h1',)"
+        svc = MetricQueryService(
+            _policy(group_by=["instance_id", "mount"]),
+            {monitor_instance_id: "host"},
+        )
+        metrics = {
+            "data": {
+                "result": [
+                    {"metric": {"instance_id": "h1", "mount": mount}, "values": [[0, "1"]]},
+                ]
+            }
+        }
+
+        out = svc.format_aggregation_metrics(metrics)
+
+        assert len(out) == 1
+        metric_instance_id, item = next(iter(out.items()))
+        assert is_metric_instance_fingerprint(metric_instance_id)
+        assert item["monitor_instance_id"] == monitor_instance_id
+        assert item["dimensions"]["mount"] == mount
+        assert svc.get_monitor_instance_id_from_metric_instance_id(metric_instance_id) == ""
+        assert svc.get_monitor_instance_id_from_metric_instance_id("('h1',)") == monitor_instance_id

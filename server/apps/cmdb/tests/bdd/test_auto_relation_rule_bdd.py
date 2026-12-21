@@ -1,6 +1,6 @@
 """CMDB 自动关联规则 BDD（中文 Gherkin）。
 
-对照 spec/prd/CMDB·模型关联·自动关联规则：
+对照 specs/capabilities/legacy-prd-cmdb-模型管理.md·自动关联规则：
 - 校验 match_pairs 非空、字段存在、字段类型一致、匹配规则合法。
 """
 
@@ -52,6 +52,11 @@ def _ok(ctx):
 @then(parsers.parse("返回的规则启用状态应当为 {flag}"))
 def _enabled(ctx, flag):
     assert ctx["rule"].enabled is (flag.lower() == "true")
+
+
+@then(parsers.parse('返回的 dst_tag_key 应当为 "{key}"'))
+def _dst_tag_key(ctx, key):
+    assert ctx["rule"].match_pairs[0].dst_tag_key == key
 
 
 @then(parsers.parse('应当抛出业务异常，消息包含 "{snippet}"'))

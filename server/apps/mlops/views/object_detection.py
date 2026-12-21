@@ -1,44 +1,53 @@
-from config.drf.viewsets import ModelViewSet
+import os
+import time
+import uuid
 
-from apps.mlops.constants import TrainJobStatus, DatasetReleaseStatus, MLflowRunStatus
-from apps.core.logger import mlops_logger as logger
-from apps.mlops.models.object_detection import *
-from apps.mlops.serializers.object_detection import *
-from apps.mlops.filters.object_detection import *
-from config.drf.pagination import CustomPageNumberPagination
-from apps.core.decorators.api_permission import HasPermission
-from rest_framework import status
-from rest_framework.response import Response
-from rest_framework.decorators import action
+import numpy as np
+import pandas as pd
+import requests
 from django.db import transaction
 from django.http import FileResponse
-from apps.mlops.utils import mlflow_service
-from apps.mlops.utils.validators import validate_serving_status_change
-from apps.mlops.predict_url_builder import build_predict_url
-from apps.mlops.utils.webhook_client import (
-    WebhookClient,
-    WebhookError,
-    WebhookConnectionError,
-    WebhookTimeoutError,
-)
-from apps.mlops.services import (
-    get_image_by_prefix,
-    get_mlflow_train_config,
-    get_mlflow_tracking_uri,
-    ConfigurationError,
-)
-import os
-import pandas as pd
-import numpy as np
-import requests
-from apps.mlops.models import AlgorithmConfig
-from apps.mlops.serializers.algorithm_config import (
-    AlgorithmConfigSerializer,
-    AlgorithmConfigListSerializer,
-)
+from rest_framework import status
+from rest_framework.decorators import action
+from rest_framework.response import Response
+
+from apps.core.decorators.api_permission import HasPermission
+from apps.core.logger import mlops_logger as logger
+from apps.mlops.constants import DatasetReleaseStatus, TrainJobStatus
 from apps.mlops.filters.algorithm_config import AlgorithmConfigFilter
-from apps.mlops.views.base import TeamModelViewSet
+from apps.mlops.filters.object_detection import (
+    ObjectDetectionDatasetFilter,
+    ObjectDetectionDatasetReleaseFilter,
+    ObjectDetectionServingFilter,
+    ObjectDetectionTrainDataFilter,
+    ObjectDetectionTrainJobFilter,
+)
+from apps.mlops.models import AlgorithmConfig
+from apps.mlops.models.object_detection import (
+    ObjectDetectionDataset,
+    ObjectDetectionDatasetRelease,
+    ObjectDetectionServing,
+    ObjectDetectionTrainData,
+    ObjectDetectionTrainJob,
+)
+from apps.mlops.predict_response import map_predict_upstream_status
+from apps.mlops.predict_url_builder import build_predict_url
+from apps.mlops.serializers.algorithm_config import AlgorithmConfigListSerializer, AlgorithmConfigSerializer
+from apps.mlops.serializers.object_detection import (
+    ObjectDetectionDatasetReleaseSerializer,
+    ObjectDetectionDatasetSerializer,
+    ObjectDetectionServingSerializer,
+    ObjectDetectionTrainDataSerializer,
+    ObjectDetectionTrainJobSerializer,
+)
+from apps.mlops.services import ConfigurationError, get_image_by_prefix, get_mlflow_tracking_uri, get_mlflow_train_config
+from apps.mlops.utils import mlflow_service
 from apps.mlops.utils.group_scope import filter_queryset_by_parent_team
+from apps.mlops.utils.i18n import mlops_exception_message, mlops_message
+from apps.mlops.utils.webhook_client import WebhookClient, WebhookConnectionError, WebhookError, WebhookTimeoutError
+from apps.mlops.views.base import BaseTrainJobViewSet, TeamModelViewSet
+from config.drf.pagination import CustomPageNumberPagination
+from config.drf.viewsets import ModelViewSet
 
 
 class ObjectDetectionDatasetViewSet(TeamModelViewSet):
@@ -107,7 +116,7 @@ class ObjectDetectionTrainDataViewSet(ModelViewSet):
         except Exception as e:
             logger.error(f"删除训练数据失败: {str(e)}", exc_info=True)
             return Response(
-                {"error": f"删除失败: {str(e)}"},
+                {"error": mlops_message(request, "error.training_data_delete_failed", detail=str(e))},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
 
@@ -133,7 +142,10 @@ class ObjectDetectionTrainDataViewSet(ModelViewSet):
             instance = self.get_object()
 
             if not instance.train_data:
-                return Response({"error": "训练数据文件不存在"}, status=status.HTTP_404_NOT_FOUND)
+                return Response(
+                    {"error": mlops_message(request, "error.training_data_file_not_found")},
+                    status=status.HTTP_404_NOT_FOUND,
+                )
 
             file = instance.train_data.open("rb")
             filename = f"{instance.name}_{instance.id}.zip"
@@ -147,7 +159,7 @@ class ObjectDetectionTrainDataViewSet(ModelViewSet):
         except Exception as e:
             logger.error(f"下载训练数据失败: {str(e)}", exc_info=True)
             return Response(
-                {"error": f"下载失败: {str(e)}"},
+                {"error": mlops_message(request, "error.dataset_download_failed", detail=str(e))},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
 
@@ -193,7 +205,7 @@ class ObjectDetectionDatasetReleaseViewSet(ModelViewSet):
             instance = self.get_object()
 
             if not instance.dataset_file:
-                return Response({"error": "数据集文件不存在"}, status=status.HTTP_404_NOT_FOUND)
+                return Response({"error": mlops_message(request, "error.dataset_file_not_found")}, status=status.HTTP_404_NOT_FOUND)
 
             file = instance.dataset_file.open("rb")
             filename = f"{instance.dataset.name}_{instance.version}.zip"
@@ -206,7 +218,7 @@ class ObjectDetectionDatasetReleaseViewSet(ModelViewSet):
         except Exception as e:
             logger.error(f"下载数据集失败: {str(e)}", exc_info=True)
             return Response(
-                {"error": f"下载失败: {str(e)}"},
+                {"error": mlops_message(request, "error.dataset_download_failed", detail=str(e))},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
 
@@ -219,20 +231,19 @@ class ObjectDetectionDatasetReleaseViewSet(ModelViewSet):
 
             if instance.status == DatasetReleaseStatus.ARCHIVED:
                 return Response(
-                    {"error": "数据集版本已经是归档状态"},
+                    {"error": mlops_message(request, "error.dataset_release_already_archived")},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
             instance.status = DatasetReleaseStatus.ARCHIVED
             instance.save(update_fields=["status"])
 
-            serializer = self.get_serializer(instance)
-            return Response(serializer.data)
+            return Response({"message": mlops_message(request, "message.archive_success"), "release_id": instance.id})
 
         except Exception as e:
             logger.error(f"归档数据集版本失败: {str(e)}", exc_info=True)
             return Response(
-                {"error": f"归档失败: {str(e)}"},
+                {"error": mlops_message(request, "error.dataset_release_archive_failed", detail=str(e))},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
 
@@ -245,25 +256,23 @@ class ObjectDetectionDatasetReleaseViewSet(ModelViewSet):
 
             if instance.status != DatasetReleaseStatus.ARCHIVED:
                 return Response(
-                    {"error": "只能恢复归档状态的数据集版本"},
+                    {"error": mlops_message(request, "error.dataset_release_not_archived")},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
             instance.status = DatasetReleaseStatus.PUBLISHED
             instance.save(update_fields=["status"])
-
-            serializer = self.get_serializer(instance)
-            return Response(serializer.data)
+            return Response({"message": mlops_message(request, "message.unarchive_success"), "release_id": instance.id})
 
         except Exception as e:
             logger.error(f"恢复数据集版本失败: {str(e)}", exc_info=True)
             return Response(
-                {"error": f"恢复失败: {str(e)}"},
+                {"error": mlops_message(request, "error.dataset_release_unarchive_failed", detail=str(e))},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
 
 
-class ObjectDetectionTrainJobViewSet(TeamModelViewSet):
+class ObjectDetectionTrainJobViewSet(BaseTrainJobViewSet):
     """目标检测训练任务视图集"""
 
     queryset = ObjectDetectionTrainJob.objects.select_related("dataset_version", "dataset_version__dataset").all()
@@ -309,7 +318,7 @@ class ObjectDetectionTrainJobViewSet(TeamModelViewSet):
 
             # 检查任务状态
             if train_job.status == TrainJobStatus.RUNNING:
-                return Response({"error": "训练任务已在运行中"}, status=status.HTTP_400_BAD_REQUEST)
+                return Response({"error": mlops_message(request, "error.training_task_already_running")}, status=status.HTTP_400_BAD_REQUEST)
 
             # 获取训练配置
             try:
@@ -317,16 +326,16 @@ class ObjectDetectionTrainJobViewSet(TeamModelViewSet):
             except ConfigurationError as e:
                 logger.error(str(e))
                 return Response(
-                    {"error": "系统配置错误，请联系管理员"},
+                    {"error": mlops_message(request, "error.system_configuration_error")},
                     status=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 )
 
             # 检查必要字段
             if not train_job.dataset_version or not train_job.dataset_version.dataset_file:
-                return Response({"error": "数据集文件不存在"}, status=status.HTTP_400_BAD_REQUEST)
+                return Response({"error": mlops_message(request, "error.dataset_file_not_found")}, status=status.HTTP_400_BAD_REQUEST)
 
             if not train_job.config_url:
-                return Response({"error": "训练配置文件不存在"}, status=status.HTTP_400_BAD_REQUEST)
+                return Response({"error": mlops_message(request, "error.training_config_file_not_found")}, status=status.HTTP_400_BAD_REQUEST)
 
             scope_error = self.ensure_train_job_dataset_scope(request, train_job)
             if scope_error is not None:
@@ -369,7 +378,7 @@ class ObjectDetectionTrainJobViewSet(TeamModelViewSet):
 
             previous_status = self.claim_train_job_running(train_job)
             if previous_status is None:
-                return Response({"error": "训练任务已在运行中"}, status=status.HTTP_400_BAD_REQUEST)
+                return Response({"error": mlops_message(request, "error.training_task_already_running")}, status=status.HTTP_400_BAD_REQUEST)
 
             # 启动前清理可能残留的旧训练容器
             try:
@@ -398,7 +407,7 @@ class ObjectDetectionTrainJobViewSet(TeamModelViewSet):
 
             return Response(
                 {
-                    "message": "训练任务已启动",
+                    "message": mlops_message(request, "message.training_task_started"),
                     "job_id": job_id,
                     "train_job_id": train_job.id,
                     "algorithm": train_job.algorithm,
@@ -408,22 +417,22 @@ class ObjectDetectionTrainJobViewSet(TeamModelViewSet):
         except WebhookTimeoutError as e:
             if train_job and previous_status is not None:
                 self.restore_train_job_status(train_job, previous_status)
-            return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+            return Response({"error": mlops_exception_message(request, e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         except WebhookConnectionError as e:
             if train_job and previous_status is not None:
                 self.restore_train_job_status(train_job, previous_status)
-            return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+            return Response({"error": mlops_exception_message(request, e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         except WebhookError as e:
             if train_job and previous_status is not None:
                 self.restore_train_job_status(train_job, previous_status)
             logger.error(f"启动训练任务失败: {e}")
-            return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+            return Response({"error": mlops_exception_message(request, e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         except Exception as e:
             if train_job and previous_status is not None:
                 self.restore_train_job_status(train_job, previous_status)
             logger.error(f"启动训练任务失败: {str(e)}", exc_info=True)
             return Response(
-                {"error": f"启动训练任务失败: {str(e)}"},
+                {"error": mlops_message(request, "error.training_task_start_failed", detail=mlops_exception_message(request, e))},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
 
@@ -438,7 +447,7 @@ class ObjectDetectionTrainJobViewSet(TeamModelViewSet):
 
             # 检查任务状态
             if train_job.status != TrainJobStatus.RUNNING:
-                return Response({"error": "训练任务未在运行中"}, status=status.HTTP_400_BAD_REQUEST)
+                return Response({"error": mlops_message(request, "error.training_task_not_running")}, status=status.HTTP_400_BAD_REQUEST)
 
             # 构建训练任务标识
             job_id = mlflow_service.build_job_id(
@@ -456,7 +465,7 @@ class ObjectDetectionTrainJobViewSet(TeamModelViewSet):
 
             return Response(
                 {
-                    "message": "训练任务已停止",
+                    "message": mlops_message(request, "message.training_task_stopped"),
                     "job_id": job_id,
                     "train_job_id": train_job.id,
                     "webhook_response": result,
@@ -464,16 +473,16 @@ class ObjectDetectionTrainJobViewSet(TeamModelViewSet):
             )
 
         except WebhookTimeoutError as e:
-            return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+            return Response({"error": mlops_exception_message(request, e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         except WebhookConnectionError as e:
-            return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+            return Response({"error": mlops_exception_message(request, e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         except WebhookError as e:
             logger.error(f"停止训练任务失败: {e}")
-            return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+            return Response({"error": mlops_exception_message(request, e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         except Exception as e:
             logger.error(f"停止训练任务失败: {str(e)}", exc_info=True)
             return Response(
-                {"error": f"停止训练任务失败: {str(e)}"},
+                {"error": mlops_message(request, "error.training_task_stop_failed", detail=mlops_exception_message(request, e))},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
 
@@ -511,7 +520,7 @@ class ObjectDetectionTrainJobViewSet(TeamModelViewSet):
         except Exception as e:
             logger.error(f"获取模型版本列表失败: {str(e)}", exc_info=True)
             return Response(
-                {"error": f"获取模型版本列表失败: {str(e)}"},
+                {"error": mlops_message(request, "error.model_versions_fetch_failed", detail=str(e))},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
 
@@ -534,25 +543,21 @@ class ObjectDetectionTrainJobViewSet(TeamModelViewSet):
             logger.info(f"开始下载模型: run_id={run_id}")
 
             # 下载模型并打包为 ZIP
-            zip_buffer = mlflow_service.download_model_artifact(run_id=run_id, artifact_path="model")
+            zip_stream = mlflow_service.download_model_artifact(run_id=run_id, artifact_path="model")
 
             # 构造文件名
             filename = f"model_{run_id}.zip"
 
             # 返回文件响应
-            from django.http import HttpResponse
+            response = mlflow_service.build_model_download_response(zip_stream, filename)
 
-            response = HttpResponse(zip_buffer.getvalue(), content_type="application/zip")
-            response["Content-Disposition"] = f'attachment; filename="{filename}"'
-            response["Content-Length"] = len(zip_buffer.getvalue())
-
-            logger.info(f"模型下载成功: run_id={run_id}, size={len(zip_buffer.getvalue())} bytes")
+            logger.info(f"模型下载成功: run_id={run_id}, size={response['Content-Length']} bytes")
             return response
 
         except Exception as e:
             logger.error(f"下载模型失败: {str(e)}", exc_info=True)
             return Response(
-                {"error": f"下载模型失败: {str(e)}"},
+                {"error": mlops_message(request, "error.model_download_failed", detail=str(e))},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
 
@@ -560,13 +565,10 @@ class ObjectDetectionTrainJobViewSet(TeamModelViewSet):
     @HasPermission("object_detection-View")
     def get_run_data_list(self, request, pk=None):
         try:
-            # 获取分页参数
-            page = int(request.GET.get("page", 1))
-            page_size = request.GET.get("page_size")
-            # page_size 为 None、0、-1 时不分页
-            use_pagination = page_size is not None and page_size not in ["0", "-1"]
-            if use_pagination:
-                page_size = int(page_size)
+            pagination = self.parse_run_list_pagination(request)
+            if pagination is None:
+                return Response({"error": mlops_message(request, "error.pagination_must_be_positive_integer")}, status=status.HTTP_400_BAD_REQUEST)
+            page, page_size, use_pagination = pagination
 
             # 获取训练任务
             train_job = self.get_object()
@@ -587,7 +589,7 @@ class ObjectDetectionTrainJobViewSet(TeamModelViewSet):
                         "train_job_name": train_job.name,
                         "algorithm": train_job.algorithm,
                         "job_status": train_job.status,
-                        "message": "未找到对应的MLflow实验",
+                        "message": mlops_message(request, "message.mlflow_experiment_not_found"),
                         "count": 0,
                         "items": [],
                     }
@@ -603,7 +605,7 @@ class ObjectDetectionTrainJobViewSet(TeamModelViewSet):
                         "train_job_name": train_job.name,
                         "algorithm": train_job.algorithm,
                         "job_status": train_job.status,
-                        "message": "未找到训练运行记录",
+                        "message": mlops_message(request, "message.training_run_not_found"),
                         "count": 0,
                         "items": [],
                     }
@@ -676,45 +678,14 @@ class ObjectDetectionTrainJobViewSet(TeamModelViewSet):
         except Exception as e:
             logger.error(f"获取训练记录列表失败: {str(e)}", exc_info=True)
             return Response(
-                {"error": f"获取训练记录失败: {str(e)}"},
+                {"error": mlops_message(request, "error.training_records_fetch_failed", detail=str(e))},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
 
     @action(detail=True, methods=["delete"], url_path="runs/(?P<run_id>[^/]+)")
     @HasPermission("object_detection-Delete")
     def delete_run(self, request, pk=None, run_id=None):
-        """软删除指定 MLflow run"""
-        try:
-            train_job = self.get_object()
-
-            allowed, reason = self.check_run_delete_eligibility(run_id, train_job)
-            if not allowed:
-                return Response(
-                    {
-                        "error": "未找到对应的训练运行记录" if reason == "run_not_found" else "当前训练运行记录不允许删除",
-                        "code": reason,
-                        "run_id": run_id,
-                    },
-                    status=status.HTTP_404_NOT_FOUND if reason == "run_not_found" else status.HTTP_400_BAD_REQUEST,
-                )
-
-            mlflow_service.delete_run(run_id)
-
-            return Response(
-                {
-                    "result": True,
-                    "run_id": run_id,
-                    "train_job_id": train_job.id,
-                    "deleted": True,
-                    "deletion_type": "mlflow_soft_delete",
-                }
-            )
-        except Exception as e:
-            logger.error(f"删除 run 失败: {str(e)}", exc_info=True)
-            return Response(
-                {"result": False, "message": f"删除 run 失败: {str(e)}"},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            )
+        return super().delete_run(request, pk=pk, run_id=run_id)
 
     @action(detail=True, methods=["get"], url_path="runs/(?P<run_id>[^/]+)/metrics_list")
     @HasPermission("object_detection-View")
@@ -733,7 +704,7 @@ class ObjectDetectionTrainJobViewSet(TeamModelViewSet):
 
         except Exception as e:
             return Response(
-                {"error": f"获取指标列表失败: {str(e)}"},
+                {"error": mlops_message(request, "error.metrics_list_fetch_failed", detail=str(e))},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
 
@@ -744,85 +715,12 @@ class ObjectDetectionTrainJobViewSet(TeamModelViewSet):
     )
     @HasPermission("object_detection-View")
     def get_metric_data(self, request, pk=None, run_id: str = "", metric_name: str = ""):
-        """
-        获取指定 run 的指定指标的历史数据
-        """
-        try:
-            train_job = self.get_authorized_object_or_none()
-            if train_job is None:
-                return self.run_not_found_response(run_id)
-            if not self.train_job_has_run(train_job, run_id):
-                return self.run_not_found_response(run_id)
-
-            # 获取指标历史数据（自动处理排序）
-            metric_data = mlflow_service.get_metric_history(run_id, metric_name)
-
-            if not metric_data:
-                return Response(
-                    {
-                        "run_id": run_id,
-                        "metric_name": metric_name,
-                        "total_points": 0,
-                        "metric_history": [],
-                    }
-                )
-
-            return Response(
-                {
-                    "run_id": run_id,
-                    "metric_name": metric_name,
-                    "total_points": len(metric_data),
-                    "metric_history": metric_data,
-                }
-            )
-
-        except Exception as e:
-            logger.error(f"获取指标历史数据失败: {str(e)}", exc_info=True)
-            return Response(
-                {"error": f"获取指标历史数据失败: {str(e)}"},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            )
+        return super().get_metric_data(request, pk=pk, run_id=run_id, metric_name=metric_name)
 
     @action(detail=True, methods=["get"], url_path="runs/(?P<run_id>[^/]+)/run_params")
     @HasPermission("object_detection-View")
     def get_run_params(self, request, pk=None, run_id: str = ""):
-        """
-        获取指定 run 的配置参数（用于查看历史训练的配置）
-        """
-        try:
-            train_job = self.get_authorized_object_or_none()
-            if train_job is None:
-                return self.run_not_found_response(run_id)
-            if not self.train_job_has_run(train_job, run_id):
-                return self.run_not_found_response(run_id)
-
-            # 获取运行信息和参数
-            run = mlflow_service.get_run_info(run_id)
-            params = mlflow_service.get_run_params(run_id)
-
-            # 提取运行元信息
-            run_name = run.data.tags.get("mlflow.runName", run_id)
-            run_status = run.info.status
-            start_time = run.info.start_time
-            end_time = run.info.end_time
-
-            return Response(
-                {
-                    "run_id": run_id,
-                    "run_name": run_name,
-                    "status": run_status,
-                    "start_time": pd.Timestamp(start_time, unit="ms").isoformat() if start_time else None,
-                    "end_time": pd.Timestamp(end_time, unit="ms").isoformat() if end_time else None,
-                    "params": params,
-                }
-            )
-
-        except Exception as e:
-            logger.error(f"获取运行参数失败: {str(e)}", exc_info=True)
-            return Response(
-                {"error": f"获取运行参数失败: {str(e)}"},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            )
+        return super().get_run_params(request, pk=pk, run_id=run_id)
 
 
 class ObjectDetectionServingViewSet(TeamModelViewSet):
@@ -880,7 +778,7 @@ class ObjectDetectionServingViewSet(TeamModelViewSet):
                     serving_data["container_info"] = {
                         "status": "error",
                         "state": "unknown",
-                        "message": "webhookd 未返回此容器状态",
+                        "message": mlops_message(request, "error.webhookd_container_status_missing"),
                     }
 
             if updates:
@@ -895,7 +793,7 @@ class ObjectDetectionServingViewSet(TeamModelViewSet):
                     **old_info,
                     "status": "error",
                     "_query_failed": True,
-                    "_error": str(e),
+                    "_error": mlops_exception_message(request, e),
                 }
 
         return response
@@ -920,14 +818,14 @@ class ObjectDetectionServingViewSet(TeamModelViewSet):
             # 获取 MLflow tracking URI
             mlflow_tracking_uri = get_mlflow_tracking_uri()
             if not mlflow_tracking_uri:
-                logger.error("环境变量 MLFLOW_TRACKER_URL 未配置")
+                logger.error("MLFLOW_TRACKER_URL is not configured")
                 serving.container_info = {
                     "status": "error",
-                    "message": "环境变量 MLFLOW_TRACKER_URL 未配置",
+                    "message": mlops_message(request, "error.mlflow_tracker_url_not_configured"),
                 }
                 serving.save(update_fields=["container_info"])
                 response.data["container_info"] = serving.container_info
-                response.data["message"] = "服务已创建但启动失败：环境变量未配置"
+                response.data["message"] = mlops_message(request, "message.serving_created_start_failed_config_missing")
                 return response
 
             # 解析 model_uri
@@ -937,11 +835,13 @@ class ObjectDetectionServingViewSet(TeamModelViewSet):
                 logger.error(f"解析 model URI 失败: {e}")
                 serving.container_info = {
                     "status": "error",
-                    "message": f"解析模型 URI 失败: {str(e)}",
+                    "message": mlops_exception_message(request, e),
                 }
                 serving.save(update_fields=["container_info"])
                 response.data["container_info"] = serving.container_info
-                response.data["message"] = f"服务已创建但启动失败：{str(e)}"
+                response.data["message"] = mlops_message(
+                        request, "message.serving_created_start_failed", detail=mlops_exception_message(request, e)
+                    )
                 return response
 
             # 构建 serving ID
@@ -972,7 +872,7 @@ class ObjectDetectionServingViewSet(TeamModelViewSet):
                 serving.save(update_fields=["container_info", "port"])
 
                 response.data["container_info"] = result
-                response.data["message"] = "服务已创建并启动"
+                response.data["message"] = mlops_message(request, "message.serving_created_and_started")
 
             except WebhookError as e:
                 error_msg = str(e)
@@ -988,7 +888,7 @@ class ObjectDetectionServingViewSet(TeamModelViewSet):
                             else {
                                 "status": "error",
                                 "id": container_id,
-                                "message": "无法查询容器状态",
+                                "message": mlops_message(request, "error.container_status_query_failed"),
                             }
                         )
 
@@ -996,25 +896,27 @@ class ObjectDetectionServingViewSet(TeamModelViewSet):
                         serving.save(update_fields=["container_info"])
 
                         response.data["container_info"] = container_info
-                        response.data["message"] = "服务已创建，检测到容器已存在并同步容器状态"
-                        response.data["warning"] = "容器已存在，已同步容器信息"
+                        response.data["message"] = mlops_message(request, "message.serving_created_existing_container_synced")
+                        response.data["warning"] = mlops_message(request, "message.container_already_exists_synced")
                     except WebhookError:
                         serving.container_info = {
                             "status": "error",
-                            "message": f"容器已存在但同步状态失败: {error_msg}",
+                            "message": mlops_message(request, "error.serving_container_sync_failed", detail=mlops_exception_message(request, e)),
                         }
                         serving.save(update_fields=["container_info"])
                         response.data["container_info"] = serving.container_info
-                        response.data["message"] = "服务已创建但启动失败"
+                        response.data["message"] = mlops_message(request, "message.serving_created_start_failed_generic")
                 else:
-                    serving.container_info = {"status": "error", "message": error_msg}
+                    serving.container_info = {"status": "error", "message": mlops_exception_message(request, e)}
                     serving.save(update_fields=["container_info"])
                     response.data["container_info"] = serving.container_info
-                    response.data["message"] = f"服务已创建但启动失败: {error_msg}"
+                    response.data["message"] = mlops_message(
+                        request, "message.serving_created_start_failed", detail=mlops_exception_message(request, e)
+                    )
 
         except Exception as e:
             logger.error(f"自动启动 serving 异常: {str(e)}", exc_info=True)
-            response.data["message"] = f"服务已创建但启动异常: {str(e)}"
+            response.data["message"] = mlops_message(request, "message.serving_created_start_exception", detail=mlops_exception_message(request, e))
 
         return response
 
@@ -1028,69 +930,223 @@ class ObjectDetectionServingViewSet(TeamModelViewSet):
         - 容器非 running → 仅更新数据库，用户自行决定是否启动
         """
         instance = self.get_object()
-
-        # 保存旧值用于判断变更
-        old_port = instance.port
-        old_model_version = instance.model_version
-        old_train_job_id = instance.train_job.id
-
-        # 检测是否更新了影响容器的字段（基于请求数据与旧值对比）
-        model_version_changed = "model_version" in request.data and str(request.data["model_version"]) != str(old_model_version)
-        train_job_changed = "train_job" in request.data and int(request.data["train_job"]) != old_train_job_id
-        port_changed = "port" in request.data and request.data.get("port") != old_port
-
         container_id = f"ObjectDetection_Serving_{instance.id}"
+        transition_token = uuid.uuid4().hex
+        # 单次 webhook 启动请求的硬上限低于 6 分钟；15 分钟租约不会回收仍在执行的 owner。
+        transition_ttl_seconds = 900
 
-        # 获取容器实际状态（更新前），防御性处理 container_info 为空的情况
-        container_info = instance.container_info or {}
-        container_state = container_info.get("state")
-        container_port = container_info.get("port")
+        def transition_is_active(info):
+            token = info.get("_image_update_token")
+            if not token:
+                return False
+            try:
+                started_at = float(info.get("_image_update_started_at", 0))
+            except (TypeError, ValueError):
+                return False
+            return time.time() - started_at < transition_ttl_seconds
 
-        # 更新数据库
-        response = super().update(request, *args, **kwargs)
-        instance.refresh_from_db()
+        force_reconcile = False
+        with transaction.atomic():
+            current = type(instance).objects.select_for_update().get(pk=instance.pk)
+            transition_info = dict(current.container_info or {})
+            expired_token = transition_info.get("_image_update_token")
+            if expired_token and transition_is_active(transition_info):
+                return Response(
+                    {"error": "serving update is already in progress"},
+                    status=status.HTTP_409_CONFLICT,
+                )
+
+        if expired_token:
+            try:
+                observed_runtime = WebhookClient.get_status([container_id])
+            except Exception:
+                return Response(
+                    {"error": "expired serving update could not be reconciled"},
+                    status=status.HTTP_409_CONFLICT,
+                )
+            runtime_state = next(
+                (item for item in observed_runtime if item.get("id") == container_id),
+                {},
+            )
+            with transaction.atomic():
+                current = type(instance).objects.select_for_update().get(pk=instance.pk)
+                current_info = dict(current.container_info or {})
+                if current_info.get("_image_update_token") != expired_token:
+                    return Response(
+                        {"error": "serving update ownership changed during recovery"},
+                        status=status.HTTP_409_CONFLICT,
+                    )
+                current_info.pop("_image_update_token", None)
+                current_info.pop("_image_update_started_at", None)
+                current_info.update(runtime_state)
+                current.container_info = current_info
+                current.save(update_fields=["container_info"])
+            force_reconcile = True
+
+        # 锁内重读全部决策依据，并在任何远端副作用前声明所有权。
+        with transaction.atomic():
+            current = type(instance).objects.select_for_update().select_related("train_job").get(pk=instance.pk)
+            current_container_info = dict(current.container_info or {})
+            if transition_is_active(current_container_info):
+                return Response(
+                    {"error": "serving update is already in progress"},
+                    status=status.HTTP_409_CONFLICT,
+                )
+            current_container_info.pop("_image_update_token", None)
+            current_container_info.pop("_image_update_started_at", None)
+            old_container_info = current_container_info
+            old_port = current.port
+            old_model_version = current.model_version
+            old_train_job = current.train_job
+            container_state = current_container_info.get("state")
+            container_port = current_container_info.get("port")
+            model_version_changed = "model_version" in request.data and str(request.data["model_version"]) != str(old_model_version)
+            train_job_changed = "train_job" in request.data and int(request.data["train_job"]) != old_train_job.id
+            port_changed = "port" in request.data and request.data.get("port") != old_port
+            need_restart = model_version_changed or train_job_changed
+            if force_reconcile:
+                need_restart = True
+            if not need_restart and port_changed:
+                requested_port = request.data.get("port")
+                if requested_port is not None and (
+                    old_port is None or not container_port or str(requested_port) != str(container_port)
+                ):
+                    need_restart = True
+            restart_transition = (container_state == "running" or force_reconcile) and need_restart
+            if restart_transition:
+                claimed_container_info = dict(old_container_info)
+                claimed_container_info["_image_update_token"] = transition_token
+                claimed_container_info["_image_update_started_at"] = time.time()
+                current.container_info = claimed_container_info
+                current.save(update_fields=["container_info"])
+                instance = current
+                response = None
+            else:
+                if current.container_info != old_container_info:
+                    current.container_info = old_container_info
+                    current.save(update_fields=["container_info"])
+                response = super().update(request, *args, **kwargs)
+                instance.refresh_from_db()
+
+        if restart_transition:
+            try:
+                WebhookClient.validate_image_budget_config(container_id)
+                mlflow_tracking_uri = get_mlflow_tracking_uri()
+                if not mlflow_tracking_uri:
+                    raise ValueError("error.mlflow_tracker_url_not_configured")
+                old_device = None
+                if old_train_job.hyperopt_config:
+                    old_device = old_train_job.hyperopt_config.get("hyperparams", {}).get("device")
+                rollback_args = {
+                    "mlflow_tracking_uri": mlflow_tracking_uri,
+                    "mlflow_model_uri": self._resolve_model_uri(instance),
+                    "port": old_port,
+                    "train_image": get_image_by_prefix(self.MLFLOW_PREFIX, old_train_job.algorithm),
+                    "device": old_device,
+                }
+            except Exception as e:
+                with transaction.atomic():
+                    current = type(instance).objects.select_for_update().get(pk=instance.pk)
+                    if (current.container_info or {}).get("_image_update_token") == transition_token:
+                        current.container_info = old_container_info
+                        current.save(update_fields=["container_info"])
+                logger.error(f"更新前置校验失败: {str(e)}", exc_info=True)
+                return Response(
+                    {"error": mlops_exception_message(request, e)},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            try:
+                with transaction.atomic():
+                    current = type(instance).objects.select_for_update().get(pk=instance.pk)
+                    if (current.container_info or {}).get("_image_update_token") != transition_token:
+                        return Response(
+                            {"error": "serving update ownership was lost"},
+                            status=status.HTTP_409_CONFLICT,
+                        )
+                    response = super().update(request, *args, **kwargs)
+                    instance.refresh_from_db()
+            except Exception:
+                with transaction.atomic():
+                    current = type(instance).objects.select_for_update().get(pk=instance.pk)
+                    if (current.container_info or {}).get("_image_update_token") == transition_token:
+                        current.container_info = old_container_info
+                        current.save(update_fields=["container_info"])
+                raise
+
+        applied_database_state = {
+            "train_job_id": instance.train_job_id,
+            "model_version": instance.model_version,
+            "port": instance.port,
+            "container_info": instance.container_info,
+        }
 
         # 只有容器在运行时才考虑重启
-        if container_state != "running":
+        if not restart_transition:
             return response
 
-        # 决策：是否需要重启
-        need_restart = False
+        def restore_old_record(restored_container_info):
+            with transaction.atomic():
+                current = type(instance).objects.select_for_update().get(pk=instance.pk)
+                current_state = {
+                    "train_job_id": current.train_job_id,
+                    "model_version": current.model_version,
+                    "port": current.port,
+                    "container_info": current.container_info,
+                }
+                if current_state != applied_database_state:
+                    response.data = self.get_serializer(current).data
+                    return False
+                current.train_job = old_train_job
+                current.model_version = old_model_version
+                current.port = old_port
+                current.container_info = restored_container_info
+                current.save(update_fields=["train_job", "model_version", "port", "container_info"])
+            instance.refresh_from_db()
+            response.data = self.get_serializer(instance).data
+            return True
 
-        # 1. model/train_job 变更，必须重启
-        if model_version_changed or train_job_changed:
-            need_restart = True
+        def database_state_still_applied():
+            with transaction.atomic():
+                current = type(instance).objects.select_for_update().get(pk=instance.pk)
+                current_state = {
+                    "train_job_id": current.train_job_id,
+                    "model_version": current.model_version,
+                    "port": current.port,
+                    "container_info": current.container_info,
+                }
+                if current_state != applied_database_state:
+                    response.data = self.get_serializer(current).data
+                    return False
+            return True
 
-        # 2. 仅 port 变更，检查策略
-        elif port_changed:
-            new_port = instance.port
-            if new_port is None and old_port is not None:
-                # 有值 → None：不重启（当前端口视为自动分配，下次再应用）
-                need_restart = False
-            elif new_port is not None and old_port is None:
-                # None → 有值：需要重启（用户明确要指定端口）
-                need_restart = True
-            elif new_port is not None and old_port is not None:
-                # 有值 → 另一个有值：检查是否与实际端口一致
-                if container_port and str(new_port) != str(container_port):
-                    need_restart = True
+        def save_runtime_result(result):
+            with transaction.atomic():
+                current = type(instance).objects.select_for_update().get(pk=instance.pk)
+                current_state = {
+                    "train_job_id": current.train_job_id,
+                    "model_version": current.model_version,
+                    "port": current.port,
+                    "container_info": current.container_info,
+                }
+                if current_state != applied_database_state:
+                    response.data = self.get_serializer(current).data
+                    return False
+                current.container_info = result
+                current.port = int(result.get("port", 0)) if result.get("port") else current.port
+                current.save(update_fields=["container_info", "port"])
+            instance.refresh_from_db()
+            response.data = self.get_serializer(instance).data
+            return True
 
-        # 如果需要重启，先删除旧容器
+        # 如果需要重启，失败时恢复旧配置和旧服务。
         if need_restart:
+            removed = False
             try:
                 logger.warning(f"配置变更需要重启，删除旧容器: {container_id}")
                 WebhookClient.remove(container_id)
-            except WebhookError as e:
-                logger.warning(f"删除旧容器失败（可能已不存在）: {e}")
-                # 继续执行，尝试启动新容器
+                removed = True
 
-            try:
-                # 获取环境变量
-                mlflow_tracking_uri = get_mlflow_tracking_uri()
-                if not mlflow_tracking_uri:
-                    raise ValueError("环境变量 MLFLOW_TRACKER_URL 未配置")
-
-                # 解析新的 model_uri
                 model_uri = self._resolve_model_uri(instance)
 
                 # 从关联训练任务的 hyperopt_config 中提取 device 参数
@@ -1113,27 +1169,72 @@ class ObjectDetectionServingViewSet(TeamModelViewSet):
                 )
 
                 # 更新容器信息（status 由用户控制，不修改）
-                instance.container_info = result
-                instance.port = int(result.get("port", 0)) if result.get("port") else instance.port
-                instance.save(update_fields=["container_info", "port"])
+                result_saved = save_runtime_result(result)
 
                 # 更新返回数据
-                response.data["container_info"] = result
-                response.data["message"] = "配置已更新并重启服务"
+                if result_saved:
+                    response.data["container_info"] = result
+                    response.data["message"] = mlops_message(request, "message.serving_updated_and_restarted")
 
             except Exception as e:
                 logger.error(f"自动重启失败: {str(e)}", exc_info=True)
-
-                # 启动失败，仅更新容器信息
-                instance.container_info = {
-                    "status": "error",
-                    "message": f"配置已更新但重启失败: {str(e)}",
-                }
-                instance.save(update_fields=["container_info"])
-
-                response.data["container_info"] = instance.container_info
-                response.data["message"] = f"配置已更新但重启失败: {str(e)}"
-                response.data["warning"] = "请手动调用 start 接口重新启动服务"
+                if not database_state_still_applied():
+                    return response
+                restored_container_info = old_container_info
+                rollback_error = None
+                if not removed:
+                    try:
+                        observed_runtime = WebhookClient.get_status([container_id])
+                        runtime_state = next(
+                            (
+                                item
+                                for item in observed_runtime
+                                if item.get("id") == container_id
+                            ),
+                            {},
+                        )
+                        if runtime_state.get("state") == "not_found":
+                            removed = True
+                        elif runtime_state.get("state") == "running":
+                            restored_container_info = runtime_state
+                        else:
+                            rollback_error = e
+                            restored_container_info = runtime_state or {
+                                "status": "error",
+                                "state": "unknown",
+                                "message": mlops_exception_message(request, e),
+                            }
+                    except Exception as status_error:
+                        rollback_error = status_error
+                        restored_container_info = {
+                            "status": "error",
+                            "state": "unknown",
+                            "message": mlops_exception_message(request, status_error),
+                        }
+                if removed and rollback_args is not None:
+                    try:
+                        # 新容器可能已经部分创建，先有界清理，再恢复旧版本。
+                        try:
+                            WebhookClient.remove(container_id)
+                        except WebhookError:
+                            pass
+                        restored_container_info = WebhookClient.serve(
+                            container_id, **rollback_args
+                        )
+                    except Exception as restore_error:
+                        rollback_error = restore_error
+                        restored_container_info = {
+                            "status": "error",
+                            "message": mlops_exception_message(request, restore_error),
+                        }
+                restored = restore_old_record(restored_container_info)
+                if restored:
+                    response.data["container_info"] = restored_container_info
+                    response.data["message"] = mlops_message(
+                        request, "message.serving_updated_restart_failed", detail=mlops_exception_message(request, e)
+                    )
+                    if rollback_error is not None:
+                        response.data["warning"] = mlops_message(request, "message.serving_restart_manually")
 
         return response
 
@@ -1151,7 +1252,7 @@ class ObjectDetectionServingViewSet(TeamModelViewSet):
             if not mlflow_tracking_uri:
                 logger.error("MLflow tracking URI not configured")
                 return Response(
-                    {"error": "系统配置错误，请联系管理员"},
+                    {"error": mlops_message(request, "error.system_configuration_error")},
                     status=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 )
 
@@ -1159,7 +1260,7 @@ class ObjectDetectionServingViewSet(TeamModelViewSet):
             try:
                 model_uri = self._resolve_model_uri(serving)
             except ValueError as e:
-                return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+                return Response({"error": mlops_exception_message(request, e)}, status=status.HTTP_400_BAD_REQUEST)
 
             # 构建 serving ID
             serving_id = f"ObjectDetection_Serving_{serving.id}"
@@ -1191,7 +1292,7 @@ class ObjectDetectionServingViewSet(TeamModelViewSet):
 
                 return Response(
                     {
-                        "message": "服务已启动",
+                        "message": mlops_message(request, "message.service_started"),
                         "serving_id": serving_id,
                         "container_info": result,
                     }
@@ -1203,30 +1304,30 @@ class ObjectDetectionServingViewSet(TeamModelViewSet):
                 # 处理端口冲突
                 if "端口已被占用" in error_msg or "port is already allocated" in error_msg:
                     return Response(
-                        {"error": f"端口 {serving.port} 已被占用，请选择其他端口"},
+                        {"error": mlops_message(request, "error.serving_port_in_use", port=serving.port)},
                         status=status.HTTP_409_CONFLICT,
                     )
 
                 # 处理模型不存在
                 if "Model" in error_msg and "not found" in error_msg:
                     return Response(
-                        {"error": f"模型 {model_uri} 不存在，请确认模型版本正确"},
+                        {"error": mlops_message(request, "error.serving_model_not_found", model_uri=model_uri)},
                         status=status.HTTP_404_NOT_FOUND,
                     )
 
                 raise
 
         except WebhookTimeoutError as e:
-            return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+            return Response({"error": mlops_exception_message(request, e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         except WebhookConnectionError as e:
-            return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+            return Response({"error": mlops_exception_message(request, e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         except WebhookError as e:
             logger.error(f"启动 serving 失败: {e}")
-            return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+            return Response({"error": mlops_exception_message(request, e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         except Exception as e:
             logger.error(f"启动目标检测 serving 服务失败: {str(e)}", exc_info=True)
             return Response(
-                {"error": f"启动服务失败: {str(e)}"},
+                {"error": mlops_message(request, "error.serving_start_failed", detail=mlops_exception_message(request, e))},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
 
@@ -1247,23 +1348,23 @@ class ObjectDetectionServingViewSet(TeamModelViewSet):
 
             return Response(
                 {
-                    "message": "服务已停止并删除",
+                    "message": mlops_message(request, "message.service_stopped_and_deleted"),
                     "serving_id": serving_id,
                     "webhook_response": result,
                 }
             )
 
         except WebhookTimeoutError as e:
-            return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+            return Response({"error": mlops_exception_message(request, e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         except WebhookConnectionError as e:
-            return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+            return Response({"error": mlops_exception_message(request, e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         except WebhookError as e:
             logger.error(f"停止 serving 失败: {e}")
-            return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+            return Response({"error": mlops_exception_message(request, e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         except Exception as e:
             logger.error(f"停止目标检测 serving 服务失败: {str(e)}", exc_info=True)
             return Response(
-                {"error": f"停止服务失败: {str(e)}"},
+                {"error": mlops_message(request, "error.serving_stop_failed", detail=mlops_exception_message(request, e))},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
 
@@ -1287,29 +1388,29 @@ class ObjectDetectionServingViewSet(TeamModelViewSet):
                 "status": "success",
                 "id": serving_id,
                 "state": "removed",
-                "message": "容器已删除",
+                "message": mlops_message(request, "message.container_deleted"),
             }
             serving.save(update_fields=["container_info"])
 
             return Response(
                 {
-                    "message": "容器已删除",
+                    "message": mlops_message(request, "message.container_deleted"),
                     "serving_id": serving_id,
                     "webhook_response": result,
                 }
             )
 
         except WebhookTimeoutError as e:
-            return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+            return Response({"error": mlops_exception_message(request, e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         except WebhookConnectionError as e:
-            return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+            return Response({"error": mlops_exception_message(request, e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         except WebhookError as e:
             logger.error(f"删除容器失败: {e}")
-            return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+            return Response({"error": mlops_exception_message(request, e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         except Exception as e:
             logger.error(f"删除目标检测 serving 容器失败: {str(e)}", exc_info=True)
             return Response(
-                {"error": f"删除容器失败: {str(e)}"},
+                {"error": mlops_message(request, "error.serving_container_delete_failed", detail=mlops_exception_message(request, e))},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
 
@@ -1331,7 +1432,7 @@ class ObjectDetectionServingViewSet(TeamModelViewSet):
         # 验证容器信息
         if not serving.container_info or not isinstance(serving.container_info, dict):
             return Response(
-                {"error": "服务未启动或容器信息不可用"},
+                {"error": mlops_message(request, "error.serving_not_started")},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -1341,26 +1442,31 @@ class ObjectDetectionServingViewSet(TeamModelViewSet):
                 container_info=serving.container_info,
             )
         except ValueError as e:
-            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+            return Response(
+                {"error": mlops_message(request, str(e))},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         images = request.data.get("images")
         config = request.data.get("config")
         if not images:
-            return Response({"error": "缺少参数: images"}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({"error": mlops_message(request, "error.predict_input_required", field="images")}, status=status.HTTP_400_BAD_REQUEST)
 
         if not isinstance(images, list):
-            return Response({"error": "images 必须是数组格式"}, status=status.HTTP_400_BAD_REQUEST)
+            return Response(
+                {"error": mlops_message(request, "error.predict_input_must_be_array", field="images")}, status=status.HTTP_400_BAD_REQUEST
+            )
 
         max_image_batch_size = int(os.getenv("MLOPS_PREDICT_MAX_IMAGE_BATCH_SIZE", "100"))
         if len(images) > max_image_batch_size:
             return Response(
-                {"error": f"批量预测上限为 {max_image_batch_size} 张，当前请求包含 {len(images)} 张"},
+                {"error": mlops_message(request, "error.predict_batch_limit_exceeded", limit=max_image_batch_size, count=len(images))},
                 status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
             )
         max_image_bytes = int(os.getenv("MLOPS_PREDICT_MAX_IMAGE_BYTES", str(10 * 1024 * 1024)))
         for item in images:
             if isinstance(item, str) and len(item) > max_image_bytes:
                 return Response(
-                    {"error": f"单张图片 base64 长度超过上限 {max_image_bytes} 字节"},
+                    {"error": mlops_message(request, "error.image_base64_too_large", limit=max_image_bytes)},
                     status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
                 )
 
@@ -1371,6 +1477,18 @@ class ObjectDetectionServingViewSet(TeamModelViewSet):
 
             # 调用推理服务
             response = requests.post(predict_url, json=payload, timeout=60)
+            mapped_status = map_predict_upstream_status(response.status_code)
+            if mapped_status != status.HTTP_500_INTERNAL_SERVER_ERROR:
+                return Response(
+                    {
+                        "error": mlops_message(
+                            request,
+                            "error.serving_inference_service_error",
+                            detail=response.text,
+                        )
+                    },
+                    status=mapped_status,
+                )
             response.raise_for_status()
 
             result = response.json()
@@ -1379,23 +1497,26 @@ class ObjectDetectionServingViewSet(TeamModelViewSet):
 
         except requests.exceptions.Timeout:
             logger.error(f"推理请求超时: {predict_url}")
-            return Response({"error": "推理请求超时"}, status=status.HTTP_504_GATEWAY_TIMEOUT)
+            return Response(
+                {"error": mlops_message(request, "error.serving_inference_timeout")},
+                status=status.HTTP_504_GATEWAY_TIMEOUT,
+            )
         except requests.exceptions.ConnectionError as e:
             logger.error(f"无法连接推理服务: {predict_url}, 错误: {e}")
             return Response(
-                {"error": f"无法连接推理服务: {str(e)}"},
+                {"error": mlops_message(request, "error.serving_inference_connection_failed", detail=str(e))},
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
         except requests.exceptions.HTTPError as e:
             logger.error(f"推理服务返回错误: {e}")
             return Response(
-                {"error": f"推理服务错误: {str(e)}"},
+                {"error": mlops_message(request, "error.serving_inference_service_error", detail=str(e))},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
         except Exception as e:
             logger.error(f"目标检测推理失败: {str(e)}", exc_info=True)
             return Response(
-                {"error": f"推理失败: {str(e)}"},
+                {"error": mlops_message(request, "error.serving_inference_failed", detail=str(e))},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
 
@@ -1463,7 +1584,7 @@ class ObjectDetectionAlgorithmConfigViewSet(ModelViewSet):
             if task_count > 0:
                 return Response(
                     {
-                        "error": f"无法禁用：有 {task_count} 个训练任务正在使用此算法",
+                        "error": mlops_message(request, "error.algorithm_in_use_cannot_disable", task_count=task_count),
                         "task_count": task_count,
                     },
                     status=status.HTTP_400_BAD_REQUEST,
@@ -1477,7 +1598,7 @@ class ObjectDetectionAlgorithmConfigViewSet(ModelViewSet):
         if task_count > 0:
             return Response(
                 {
-                    "error": f"无法删除：有 {task_count} 个训练任务正在使用此算法",
+                    "error": mlops_message(request, "error.algorithm_in_use_cannot_delete", task_count=task_count),
                     "task_count": task_count,
                 },
                 status=status.HTTP_400_BAD_REQUEST,
@@ -1496,9 +1617,9 @@ class ObjectDetectionAlgorithmConfigViewSet(ModelViewSet):
     def get_image(self, request):
         name = request.query_params.get("name")
         if not name:
-            return Response({"error": "name 参数必填"}, status=400)
+            return Response({"error": mlops_message(request, "error.algorithm_name_required")}, status=400)
         try:
             config = AlgorithmConfig.objects.get(algorithm_type="object_detection", name=name, is_active=True)
             return Response({"image": config.image})
         except AlgorithmConfig.DoesNotExist:
-            return Response({"error": f"未找到算法配置: object_detection/{name}"}, status=404)
+            return Response({"error": mlops_message(request, "error.algorithm_config_not_found", algorithm=f"object_detection/{name}")}, status=404)

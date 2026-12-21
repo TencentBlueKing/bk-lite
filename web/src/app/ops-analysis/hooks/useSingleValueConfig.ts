@@ -7,14 +7,24 @@ import type { FormInstance } from 'antd';
 import { message } from 'antd';
 import { useTranslation } from '@/utils/i18n';
 import type { DatasourceItem } from '@/app/ops-analysis/types/dataSource';
-import { processDataSourceParams } from '@/app/ops-analysis/utils/widgetDataTransform';
+import { resolveWidgetRequest } from '@/app/ops-analysis/utils/widgetDataTransform';
 import { DEFAULT_THRESHOLD_COLORS } from '@/app/ops-analysis/constants/threshold';
 import { ThresholdColorConfig } from '@/app/ops-analysis/utils/thresholdUtils';
-import { buildTreeData } from '@/app/ops-analysis/(pages)/view/topology/utils/dataTreeUtils';
+import {
+  buildSchemaFieldTree,
+  buildTreeData,
+  mergeFieldTrees,
+} from '@/app/ops-analysis/(pages)/view/topology/utils/dataTreeUtils';
 import { canEnableCompare } from '@/app/ops-analysis/utils/compareQuery';
+import type { FilterBindings, UnifiedFilterDefinition, FilterValue } from '@/app/ops-analysis/types/dashBoard';
+import { processDataSourceFormParamsForSubmit } from '@/app/ops-analysis/utils/dataSourceFormParams';
+import { requiredParamsMessage } from '@/app/ops-analysis/utils/requiredParams';
 
 interface UseSingleValueConfigProps {
   form: FormInstance;
+  filterBindings?: FilterBindings;
+  filterDefinitions?: UnifiedFilterDefinition[];
+  unifiedFilterValues?: Record<string, FilterValue>;
   selectedDataSource: DatasourceItem | undefined;
   builtinNamespaceId?: number;
   /** 显式传入数据源 ID（当 selectedDataSource 可能尚未加载时使用） */
@@ -25,18 +35,28 @@ interface UseSingleValueConfigProps {
   ) => Promise<any>;
   /** 面板是否打开 */
   open?: boolean;
+  /** 配置预览或字段刷新已经拿到的样本。有值时优先于本钩子自己取到的样本。 */
+  previewRawData?: unknown;
+  /** 当前图表。有分析方式时按它过滤分页，避免单值取样仍带上明细页码。 */
+  chartType?: string;
 }
 
 export function useSingleValueConfig({
   form,
+  filterBindings,
+  filterDefinitions,
+  unifiedFilterValues,
   selectedDataSource,
   builtinNamespaceId,
   dataSourceId,
   getSourceDataByApiId,
   open = true,
+  previewRawData = null,
+  chartType,
 }: UseSingleValueConfigProps) {
   const { t } = useTranslation();
   const [singleValueTreeData, setSingleValueTreeData] = useState<any[]>([]);
+  const [fetchedSample, setFetchedSample] = useState<unknown>(null);
   const [selectedFields, setSelectedFields] = useState<string[]>([]);
   const [loadingSingleValueData, setLoadingSingleValueData] = useState(false);
   const [thresholdColors, setThresholdColors] =
@@ -123,12 +143,14 @@ export function useSingleValueConfig({
         } else {
           newValue = Math.max(currentValue - 5, nextValue + 1);
         }
-      } else {
+      } else if (prev.length > 0) {
         const values = prev
           .map((t) => parseFloat(t.value))
           .filter((v) => !isNaN(v));
         const maxValue = Math.max(...values);
-        newValue = Math.min(maxValue + 10, 100);
+        newValue = Number.isFinite(maxValue)
+          ? Math.min(maxValue + 10, 100)
+          : 50;
       }
       const existingValues = prev
         .map((t) => parseFloat(t.value))
@@ -156,18 +178,45 @@ export function useSingleValueConfig({
     setThresholdColors((prev) => prev.filter((_, i) => i !== index));
   }, []);
 
+  const sampleForTree = previewRawData ?? fetchedSample;
+
+  useEffect(() => {
+    const schema = selectedDataSource?.field_schema;
+    if (sampleForTree != null) {
+      setSingleValueTreeData(
+        mergeFieldTrees(
+          buildSchemaFieldTree(schema),
+          buildTreeData(sampleForTree, schema),
+        ),
+      );
+      return;
+    }
+    setSingleValueTreeData(buildSchemaFieldTree(schema));
+  }, [sampleForTree, selectedDataSource]);
+
   const fetchSingleValueDataFields = useCallback(async () => {
     const resolvedId = dataSourceId ?? selectedDataSource?.id;
     if (!resolvedId || !selectedDataSource) return;
 
     setLoadingSingleValueData(true);
     try {
-      const formValues = form.getFieldsValue();
-      const userParams = formValues?.params || {};
-      const requestParams = processDataSourceParams({
-        sourceParams: selectedDataSource.params,
-        userParams,
+      const { params: requestParams, missing } = resolveWidgetRequest({
+        config: {
+          dataSourceParams: processDataSourceFormParamsForSubmit(
+            form.getFieldsValue()?.params ?? {}, selectedDataSource.params ?? [],
+          ),
+        },
+        dataSource: selectedDataSource,
+        filterDefinitions,
+        filterBindings,
+        unifiedFilterValues,
+        chartType,
+        t,
       });
+      if (!requestParams) {
+        if (missing.length) message.warning(requiredParamsMessage(missing, t, filterDefinitions, filterBindings));
+        return;
+      }
 
       if (
         builtinNamespaceId !== undefined &&
@@ -177,16 +226,15 @@ export function useSingleValueConfig({
         requestParams.namespace_id = builtinNamespaceId;
       }
 
-      const data = await getSourceDataByApiId(resolvedId, requestParams);
-      const tree = buildTreeData(data, selectedDataSource.field_schema);
-      setSingleValueTreeData(tree);
+      const { data } = await getSourceDataByApiId(resolvedId, requestParams);
+      setFetchedSample(data);
     } catch (error) {
       console.error('Failed to fetch data fields:', error);
       message.error(t('dashboard.fetchDataFieldsFailed'));
     } finally {
       setLoadingSingleValueData(false);
     }
-  }, [selectedDataSource, dataSourceId, form, getSourceDataByApiId, builtinNamespaceId]);
+  }, [selectedDataSource, dataSourceId, form, getSourceDataByApiId, builtinNamespaceId, chartType, t, filterBindings, filterDefinitions, unifiedFilterValues]);
 
   const handleSingleValueFieldChange = useCallback(
     (checkedKeys: any) => {
@@ -216,6 +264,7 @@ export function useSingleValueConfig({
   );
 
   const resetSingleValueConfig = useCallback(() => {
+    setFetchedSample(null);
     setSingleValueTreeData([]);
     setSelectedFields([]);
     setLoadingSingleValueData(false);

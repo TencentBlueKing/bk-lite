@@ -1,23 +1,43 @@
 import { useCallback } from 'react';
+import { usePathname } from 'next/navigation';
 import useApiClient from '@/utils/request';
 import type { NetworkStatusTopologyResponse } from '@/app/ops-analysis/types/sceneWidget';
+import { networkStatusTopologyApiPath } from './displayDelegate';
 
-interface NetworkStatusTopologyRequest {
-  model_id: string;
-  inst_id: string;
-  depth?: number;
+export interface NetworkStatusTopologyRequest {
+  inst_uuids: string[];
+  node_limit?: number;
+  depth?: 1;
+}
+
+export function buildNetworkStatusTopologyQuery(input: {
+  instUuids: string[];
+  nodeLimit: number;
+  oneHop?: boolean;
+}): NetworkStatusTopologyRequest {
+  const request: NetworkStatusTopologyRequest = {
+    inst_uuids: input.instUuids,
+    node_limit: input.nodeLimit,
+  };
+  if (input.oneHop === true && input.instUuids.length === 1) {
+    request.depth = 1;
+  }
+  return request;
 }
 
 export const useNetworkStatusTopologyApi = () => {
   const { post } = useApiClient();
+  const pathname = usePathname();
+  const path = networkStatusTopologyApiPath(pathname);
 
   const getNetworkStatusTopology = useCallback(
     (params: NetworkStatusTopologyRequest) =>
       post<NetworkStatusTopologyResponse>(
-        '/operation_analysis/api/scene_widgets/network_status_topology/',
+        path,
         params,
+        { suppressErrorNotification: true },
       ),
-    [post],
+    [path, post],
   );
 
   return {

@@ -66,6 +66,25 @@ def test_verify_url_decrypts_echostr():
     assert result == '{"ok":true}'
 
 
+def test_encrypt_reply_roundtrip():
+    token = "token"
+    timestamp = "1"
+    nonce = "nonce"
+    crypto = EnterpriseWechatAibotCrypto(token=token, encoding_aes_key=_encoding_aes_key())
+    payload = {"msgtype": "stream", "stream": {"id": "s1", "finish": False, "content": "正在处理"}}
+
+    packed = crypto.encrypt_reply(payload, timestamp=timestamp, nonce=nonce)
+    result = crypto.decrypt_callback(
+        packed["msgsignature"],
+        packed["timestamp"],
+        packed["nonce"],
+        json.dumps({"encrypt": packed["encrypt"]}).encode("utf-8"),
+    )
+
+    assert result == payload
+    assert packed["encrypt"] not in json.dumps(payload)
+
+
 def test_decrypt_callback_returns_message_dict():
     token = "token"
     timestamp = "1"
@@ -90,6 +109,25 @@ def test_decrypt_callback_rejects_invalid_json_body():
 
     with pytest.raises(EnterpriseWechatAibotCryptoError, match="invalid json body"):
         crypto.decrypt_callback("signature", "1", "nonce", b"{")
+
+
+def test_decrypt_callback_accepts_uppercase_signature_and_padded_token():
+    token = "token"
+    timestamp = "1"
+    nonce = "nonce"
+    encoding_aes_key = _encoding_aes_key()
+    message = {"msgid": "m1", "msgtype": "text"}
+    encrypted = _encrypt_json(encoding_aes_key, message)
+    crypto = EnterpriseWechatAibotCrypto(token=f"  {token}  ", encoding_aes_key=encoding_aes_key)
+
+    result = crypto.decrypt_callback(
+        msg_signature=_signature(token, timestamp, nonce, encrypted).upper(),
+        timestamp=timestamp,
+        nonce=nonce,
+        body=json.dumps({"encrypt": encrypted}).encode("utf-8"),
+    )
+
+    assert result == message
 
 
 def test_decrypt_callback_rejects_invalid_message_signature():

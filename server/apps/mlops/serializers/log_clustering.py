@@ -1,9 +1,22 @@
+from io import StringIO
 from types import SimpleNamespace
 
 from rest_framework import serializers
 
 from apps.core.utils.serializers import AuthSerializer
-from apps.mlops.models.log_clustering import *
+from apps.mlops.models.log_clustering import (
+    LogClusteringDataset,
+    LogClusteringDatasetRelease,
+    LogClusteringServing,
+    LogClusteringTrainData,
+    LogClusteringTrainJob,
+)
+from apps.mlops.serializers.train_data_inline import (
+    BoundedInlineTrainDataListSerializer,
+    InlineTrainDataLimitExceeded,
+    consume_inline_records,
+    read_inline_train_data,
+)
 from apps.mlops.utils.group_scope import (
     assert_dataset_version_scope,
     assert_parent_team_matches,
@@ -11,6 +24,8 @@ from apps.mlops.utils.group_scope import (
     get_current_team,
     validate_requested_teams,
 )
+from apps.mlops.utils.i18n import serializer_message
+from apps.mlops.utils.serving_port import ServingPortValidationMixin
 
 
 class LogClusteringDatasetSerializer(AuthSerializer):
@@ -34,6 +49,7 @@ class LogClusteringTrainDataSerializer(AuthSerializer):
     class Meta:
         model = LogClusteringTrainData
         fields = "__all__"
+        list_serializer_class = BoundedInlineTrainDataListSerializer
         extra_kwargs = {
             "name": {"required": False},
             "train_data": {"required": False},
@@ -66,13 +82,17 @@ class LogClusteringTrainDataSerializer(AuthSerializer):
         if self.include_train_data and instance.train_data:
             try:
                 # 读取文本文件内容，每行一条日志
-                file_content = instance.train_data.read().decode("utf-8")
+                file_content = read_inline_train_data(instance.train_data, self).decode("utf-8")
+                record_count = sum(1 for line in StringIO(file_content) if line.strip())
+                consume_inline_records(self, record_count)
                 lines = file_content.strip().split("\n")
                 data_list = [{"log": line} for line in lines if line.strip()]
 
                 representation["train_data"] = data_list
                 logger.info(f"Successfully loaded train_data for instance {instance.id}: {len(data_list)} logs")
 
+            except InlineTrainDataLimitExceeded:
+                raise
             except Exception as e:
                 logger.error(
                     f"Failed to read train_data for instance {instance.id}: {e}",
@@ -140,7 +160,9 @@ class LogClusteringDatasetReleaseSerializer(AuthSerializer):
             allow_failed_retry = bool(train_file_id and val_file_id and test_file_id) and existing and existing.status == "failed"
 
             if existing and not allow_failed_retry:
-                raise serializers.ValidationError({"version": f"数据集 {dataset.name} 的版本 {version} 已存在"})
+                raise serializers.ValidationError(
+                    {"version": serializer_message(self, "error.dataset_release_version_exists", dataset_name=dataset.name, version=version)}
+                )
 
         return attrs
 
@@ -148,8 +170,6 @@ class LogClusteringDatasetReleaseSerializer(AuthSerializer):
         """
         自定义创建方法，支持从文件ID创建数据集发布版本
         """
-        from apps.core.logger import mlops_logger as logger
-
         # 提取文件ID
         train_file_id = validated_data.pop("train_file_id", None)
         val_file_id = validated_data.pop("val_file_id", None)
@@ -193,7 +213,9 @@ class LogClusteringDatasetReleaseSerializer(AuthSerializer):
                     release.save(update_fields=["status", "file_size", "metadata"])
                 else:
                     logger.info(f"数据集版本已存在 - Dataset: {dataset.id}, Version: {version}, Status: {existing.status}")
-                    raise serializers.ValidationError(f"数据集 {dataset.name} 的版本 {version} 已存在或正在处理中")
+                    raise serializers.ValidationError(
+                        serializer_message(self, "error.dataset_release_version_unavailable", dataset_name=dataset.name, version=version)
+                    )
             else:
                 # 创建 pending 状态的发布记录
                 validated_data["status"] = "pending"
@@ -220,7 +242,7 @@ class LogClusteringDatasetReleaseSerializer(AuthSerializer):
                 )
                 release.status = "failed"
                 release.save(update_fields=["status"])
-                raise serializers.ValidationError("投递异步任务失败")
+                raise serializers.ValidationError(serializer_message(self, "error.dataset_release_task_enqueue_failed"))
 
             logger.info(f"创建数据集发布任务 - Release ID: {release.id}, Dataset: {dataset.id}, Version: {version}")
 
@@ -228,12 +250,12 @@ class LogClusteringDatasetReleaseSerializer(AuthSerializer):
 
         except LogClusteringTrainData.DoesNotExist as e:
             logger.error(f"训练数据文件不存在 - {str(e)}")
-            raise serializers.ValidationError(f"训练数据文件不存在或不属于该数据集")
+            raise serializers.ValidationError(serializer_message(self, "error.dataset_release_training_data_not_found"))
         except serializers.ValidationError:
             raise
         except Exception as e:
             logger.error(f"创建数据集发布任务失败 - {str(e)}", exc_info=True)
-            raise serializers.ValidationError("创建发布任务失败")
+            raise serializers.ValidationError(serializer_message(self, "error.dataset_release_create_failed"))
 
 
 class LogClusteringTrainJobSerializer(AuthSerializer):
@@ -254,7 +276,8 @@ class LogClusteringTrainJobSerializer(AuthSerializer):
             "config_url": {
                 "write_only": True,  # 前端不需要看到 MinIO 路径
                 "required": False,
-            }
+            },
+            "is_builtin": {"read_only": True},
         }
 
     def validate(self, attrs):
@@ -263,7 +286,7 @@ class LogClusteringTrainJobSerializer(AuthSerializer):
         """
         # 只在创建时验证（更新时不强制要求）
         if not self.instance and not attrs.get("dataset_version"):
-            raise serializers.ValidationError({"dataset_version": "创建训练任务时必须指定数据集版本"})
+            raise serializers.ValidationError({"dataset_version": serializer_message(self, "error.training_task_dataset_version_required")})
 
         attrs = super().validate(attrs)
         request = self.context["request"]
@@ -276,7 +299,7 @@ class LogClusteringTrainJobSerializer(AuthSerializer):
         return validate_requested_teams(self.context["request"], value)
 
 
-class LogClusteringServingSerializer(AuthSerializer):
+class LogClusteringServingSerializer(ServingPortValidationMixin, AuthSerializer):
     """日志聚类服务序列化器"""
 
     permission_key = "serving.log_clustering_serving"
@@ -286,6 +309,9 @@ class LogClusteringServingSerializer(AuthSerializer):
     class Meta:
         model = LogClusteringServing
         fields = "__all__"
+        extra_kwargs = {
+            "is_builtin": {"read_only": True},
+        }
 
     def validate_train_job(self, value):
         request = self.context["request"]
@@ -294,12 +320,14 @@ class LogClusteringServingSerializer(AuthSerializer):
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
+        if getattr(self.instance, "is_builtin", False):
+            return attrs
 
         train_job = attrs.get("train_job", getattr(self.instance, "train_job", None))
         team = attrs.get("team", getattr(self.instance, "team", None))
         if train_job is not None and team is not None:
             field_name = "train_job" if "train_job" in attrs or "team" not in attrs else "team"
-            assert_parent_team_matches(SimpleNamespace(team=team), train_job, field_name)
+            assert_parent_team_matches(SimpleNamespace(team=team), train_job, field_name, request=self.context.get("request"))
 
         return attrs
 

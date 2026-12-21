@@ -3,26 +3,28 @@
 # @Time: 2025/2/27 14:04
 # @Author: windyzhao
 
-from django.db import models
-from django.db.models import JSONField
 import copy
 
-from apps.cmdb.services.encrypt_collect_password import get_collect_model_passwords
-from apps.core.models.time_info import TimeInfo
-from apps.core.models.maintainer_info import MaintainerInfo
+from django.core.validators import MaxValueValidator, MinValueValidator
+from django.db import models
+from django.db.models import JSONField
+
 from apps.cmdb.constants.constants import (
-    CollectPluginTypes,
+    SECRET_KEY,
     CollectDriverTypes,
-    CollectRunStatusType,
     CollectInputMethod,
+    CollectPluginTypes,
+    CollectRunStatusType,
     DataCleanupStrategy,
 )
+from apps.cmdb.services.encrypt_collect_password import get_collect_model_passwords
+from apps.core.models.maintainer_info import MaintainerInfo
+from apps.core.models.time_info import TimeInfo
 from apps.core.utils.crypto.password_crypto import PasswordCrypto
-from apps.cmdb.constants.constants import SECRET_KEY
 
 # 加密密码的标记前缀
 ENCRYPTED_PREFIX = "enc:"
-ALLOWED_TOPOLOGY_PROTOCOLS = ("lldp", "cdp", "fdb", "arp")
+ALLOWED_TOPOLOGY_PROTOCOLS = ("lldp", "huawei_ndp", "cdp", "fdb", "arp")
 ALLOWED_TOPOLOGY_FALLBACK_STRATEGIES = (
     "prefer_neighbors_then_fdb_then_arp",
     "strict_neighbors_only",
@@ -30,9 +32,24 @@ ALLOWED_TOPOLOGY_FALLBACK_STRATEGIES = (
 DEFAULT_TOPOLOGY_PROTOCOLS = list(ALLOWED_TOPOLOGY_PROTOCOLS)
 DEFAULT_TOPOLOGY_FALLBACK_STRATEGY = "prefer_neighbors_then_fdb_then_arp"
 DEFAULT_TOPOLOGY_MIN_CONFIDENCE = 0.0
+DEFAULT_TOPOLOGY_INTERVAL_MULTIPLIER = 5
+DEFAULT_TOPOLOGY_TIMEOUT_SECONDS = 600
+ALLOWED_TOPOLOGY_INTERVAL_MODES = ("recommended", "custom")
+COLLECTION_ROLE_DEVICE = "device"
+COLLECTION_ROLE_TOPOLOGY = "topology"
 
 
-def normalize_topology_contract(raw_params):
+def recommended_topology_interval_minutes(device_cycle_minutes) -> int:
+    try:
+        minutes = int(device_cycle_minutes)
+    except (TypeError, ValueError):
+        minutes = 0
+    if minutes < 1:
+        minutes = 30
+    return minutes * DEFAULT_TOPOLOGY_INTERVAL_MULTIPLIER
+
+
+def normalize_topology_contract(raw_params, *, device_cycle_minutes=None):
     params = raw_params if isinstance(raw_params, dict) else {}
 
     topology_protocols = []
@@ -60,11 +77,50 @@ def normalize_topology_contract(raw_params):
     if min_confidence < 0 or min_confidence > 1:
         min_confidence = DEFAULT_TOPOLOGY_MIN_CONFIDENCE
 
+    has_network_topo = bool(params.get("has_network_topo"))
+    interval_mode = params.get("topology_interval_mode")
+    if interval_mode not in ALLOWED_TOPOLOGY_INTERVAL_MODES:
+        interval_mode = "recommended"
+
+    raw_interval = params.get("topology_interval_minutes")
+    recommended = recommended_topology_interval_minutes(
+        device_cycle_minutes if device_cycle_minutes is not None else params.get("_device_cycle_minutes")
+    )
+    try:
+        topology_interval_minutes = int(raw_interval) if raw_interval not in (None, "") else recommended
+    except (TypeError, ValueError):
+        topology_interval_minutes = recommended
+    if topology_interval_minutes < 1:
+        topology_interval_minutes = recommended
+
+    def _as_int(value, default=1):
+        try:
+            parsed = int(value)
+        except (TypeError, ValueError):
+            return default
+        return parsed if parsed >= 1 else default
+
+    device_version = _as_int(params.get("device_channel_config_version"), 1)
+    topology_version = _as_int(params.get("topology_channel_config_version"), 1)
+
+    raw_topo_timeout = params.get("topology_timeout")
+    try:
+        topology_timeout = int(raw_topo_timeout) if raw_topo_timeout not in (None, "") else DEFAULT_TOPOLOGY_TIMEOUT_SECONDS
+    except (TypeError, ValueError):
+        topology_timeout = DEFAULT_TOPOLOGY_TIMEOUT_SECONDS
+    if topology_timeout < 1 or topology_timeout > 86400:
+        topology_timeout = DEFAULT_TOPOLOGY_TIMEOUT_SECONDS
+
     return {
-        "has_network_topo": bool(params.get("has_network_topo")),
+        "has_network_topo": has_network_topo,
         "topology_protocols": topology_protocols,
         "topology_fallback_strategy": topology_fallback_strategy,
         "min_confidence": min_confidence,
+        "topology_interval_minutes": topology_interval_minutes,
+        "topology_interval_mode": interval_mode,
+        "topology_timeout": topology_timeout,
+        "device_channel_config_version": device_version,
+        "topology_channel_config_version": topology_version,
     }
 
 
@@ -75,11 +131,11 @@ class CollectModels(MaintainerInfo, TimeInfo):
 
     name = models.CharField(max_length=128, help_text="任务名称")
     task_type = models.CharField(max_length=32, choices=CollectPluginTypes.CHOICE, help_text="任务类型")
-    driver_type = models.CharField(max_length=32, choices=CollectDriverTypes.CHOICE,
-                                   default=CollectDriverTypes.PROTOCOL, help_text="驱动类型")
+    driver_type = models.CharField(max_length=32, choices=CollectDriverTypes.CHOICE, default=CollectDriverTypes.PROTOCOL, help_text="驱动类型")
     model_id = models.CharField(max_length=64, help_text="模型ID")
 
     is_interval = models.BooleanField(default=False, help_text="是否开启周期巡检")
+    enabled = models.BooleanField(default=True, help_text="是否启用采集。关闭后保留任务配置，不再下发节点采集配置")
     cycle_value_type = models.CharField(max_length=32, help_text="周期任务类型")
     cycle_value = models.CharField(max_length=32, blank=True, null=True, help_text="周期任务值")
     scan_cycle = models.CharField(max_length=50, blank=True, null=True, help_text="扫描周期")
@@ -90,20 +146,29 @@ class CollectModels(MaintainerInfo, TimeInfo):
     access_point = JSONField(default=dict, help_text="接入点")
     credential = JSONField(default=list, help_text="凭据")
 
-    timeout = models.PositiveSmallIntegerField(default=0, help_text="超时时间(单个ip)")
+    timeout = models.PositiveIntegerField(
+        default=60,
+        validators=[MinValueValidator(1), MaxValueValidator(86400)],
+        help_text="单目标采集总预算(秒)",
+    )
 
-    exec_status = models.PositiveSmallIntegerField(default=CollectRunStatusType.NOT_START,
-                                                   choices=CollectRunStatusType.CHOICE, help_text="执行状态")
+    exec_status = models.PositiveSmallIntegerField(default=CollectRunStatusType.NOT_START, choices=CollectRunStatusType.CHOICE, help_text="执行状态")
     exec_time = models.DateTimeField(blank=True, null=True, help_text="执行时间")
 
     task_id = models.CharField(max_length=64, blank=True, null=True, help_text="任务执行id")
+    execution_claim_token = models.CharField(
+        max_length=128,
+        blank=True,
+        null=True,
+        editable=False,
+        help_text="采集执行内部领取令牌",
+    )
 
     params = JSONField(default=dict, help_text="采集任务额外的参数(各种实例或者不包括在凭据里的参数)")
 
     plugin_id = models.IntegerField(default=0, help_text="采集插件ID")
 
-    input_method = models.PositiveSmallIntegerField(default=CollectInputMethod.AUTO, choices=CollectInputMethod.CHOICE,
-                                                    help_text="录入方式")
+    input_method = models.PositiveSmallIntegerField(default=CollectInputMethod.AUTO, choices=CollectInputMethod.CHOICE, help_text="录入方式")
 
     data_cleanup_strategy = models.CharField(
         max_length=32, choices=DataCleanupStrategy.CHOICE, default=DataCleanupStrategy.DEFAULT, help_text="数据清理策略"
@@ -118,11 +183,42 @@ class CollectModels(MaintainerInfo, TimeInfo):
 
     is_system = models.BooleanField(default=False, help_text="是否为系统内置任务")
     is_visible = models.BooleanField(default=True, help_text="是否在普通采集页面展示")
-    system_code = models.CharField(max_length=128, blank=True, null=True, help_text="系统任务编码")
+    system_code = models.CharField(max_length=128, blank=True, null=True, unique=True, help_text="系统任务编码")
 
     class Meta:
         verbose_name = "采集任务"
         unique_together = ("name", "driver_type", "model_id")
+
+    def _unresolved_info(self):
+        raw = self.format_data.get("unresolved") if isinstance(self.format_data, dict) else None
+        groups = raw if isinstance(raw, list) else []
+        soids = []
+        kept = []
+        device_count = 0
+        for group in groups:
+            if not isinstance(group, dict):
+                continue
+            devices = group.get("devices") if isinstance(group.get("devices"), list) else []
+            device_count += len(devices)
+            soids.append(group.get("soid") or "")
+            kept.append(group)
+        library = {}
+        if any(soids):
+            library = {row.oid: row for row in OidMapping.objects.filter(oid__in=[soid for soid in soids if soid])}
+        data = []
+        for group in kept:
+            row = library.get(group.get("soid"))
+            data.append(
+                {
+                    "soid": group.get("soid") or "",
+                    "devices": group.get("devices") or [],
+                    "mapped": row is not None,
+                    "device_type": row.device_type if row else "",
+                    "brand": (row.brand or "") if row else "",
+                    "model": (row.model or "") if row else "",
+                }
+            )
+        return {"data": data, "count": device_count}
 
     @property
     def info(self):
@@ -132,6 +228,7 @@ class CollectModels(MaintainerInfo, TimeInfo):
         delete_data = self.format_data.get("delete", [])
         relation_data = self.format_data.get("association", [])
         raw_data = self.format_data.get("__raw_data__", [])
+        unresolved = self._unresolved_info()
 
         # 拓扑摘要数据源：新流水线把解析后的链路存进 topology_snapshot，
         # 前端「拓扑摘要」面板据此渲染（旧的 network_topology_facts_info_gauge 指标已废弃，
@@ -144,6 +241,7 @@ class CollectModels(MaintainerInfo, TimeInfo):
             "delete": {"data": delete_data, "count": len(delete_data)},
             "relation": {"data": relation_data, "count": len(relation_data)},
             "raw_data": {"data": raw_data, "count": len(raw_data)},
+            "unresolved": unresolved,
             "topology": {
                 "summary": snapshot.get("summary", {}),
                 "links": snapshot.get("links", []),
@@ -223,7 +321,7 @@ class CollectModels(MaintainerInfo, TimeInfo):
         # 去除加密前缀
         encrypted_text = password
         if isinstance(password, str) and password.startswith(ENCRYPTED_PREFIX):
-            encrypted_text = password[len(ENCRYPTED_PREFIX):]
+            encrypted_text = password[len(ENCRYPTED_PREFIX) :]
 
         try:
             crypto = PasswordCrypto(SECRET_KEY)
@@ -242,13 +340,19 @@ class CollectModels(MaintainerInfo, TimeInfo):
         if not self.credential:
             return self.credential
 
-        encrypted_fields = get_collect_model_passwords(collect_model_id=self.model_id, driver_type=self.driver_type)
+        encrypted_fields = set(
+            get_collect_model_passwords(collect_model_id=self.model_id, driver_type=self.driver_type, task_type=self.task_type) or []
+        )
 
         def decrypt_item(raw_item):
             item = copy.deepcopy(raw_item)
             if not isinstance(item, dict):
                 return item
-            for encrypted_field in encrypted_fields:
+            fields = set(encrypted_fields)
+            for key, value in item.items():
+                if isinstance(value, str) and value.startswith(ENCRYPTED_PREFIX):
+                    fields.add(key)
+            for encrypted_field in fields:
                 password = item.get(encrypted_field)
                 if not password:
                     continue
@@ -264,7 +368,11 @@ class CollectModels(MaintainerInfo, TimeInfo):
     def save(self, *args, **kwargs):
         # 只有在密码未加密时才进行加密
         if self.credential:
-            encrypted_fields = get_collect_model_passwords(collect_model_id=self.model_id, driver_type=self.driver_type)
+            encrypted_fields = get_collect_model_passwords(
+                collect_model_id=self.model_id,
+                driver_type=self.driver_type,
+                task_type=self.task_type,
+            )
 
             def encrypt_item(raw_item):
                 if not isinstance(raw_item, dict):
@@ -296,3 +404,47 @@ class OidMapping(MaintainerInfo, TimeInfo):
     brand = models.CharField(max_length=64, null=True, help_text="品牌")
     device_type = models.CharField(max_length=128, help_text="设备类型")
     built_in = models.BooleanField(default=False, verbose_name="是否内置")
+
+
+class PortFingerprint(MaintainerInfo, TimeInfo):
+    """端口指纹：同一端口可对应多种类型；一阶段扫描读启用行。"""
+
+    PROTOCOL_TCP = "tcp"
+
+    port = models.PositiveIntegerField(validators=[MinValueValidator(1), MaxValueValidator(65535)], help_text="TCP 端口")
+    protocol = models.CharField(max_length=16, default=PROTOCOL_TCP, help_text="协议")
+    target_type = models.CharField(max_length=128, help_text="CMDB 模型 ID")
+    built_in = models.BooleanField(default=False, verbose_name="是否内置")
+    enabled = models.BooleanField(default=True, verbose_name="是否启用")
+
+    class Meta:
+        verbose_name = "端口指纹"
+        verbose_name_plural = verbose_name
+        unique_together = (("port", "target_type"),)
+
+
+class ProcessFingerprint(MaintainerInfo, TimeInfo):
+    """进程指纹：登录主机后按进程名/命令行匹配 CMDB 模型。"""
+
+    target_type = models.CharField(max_length=128, help_text="CMDB 模型 ID")
+    linux_process = models.CharField(max_length=256, blank=True, default="", help_text="Linux 进程名或命令行正则")
+    windows_image = models.CharField(max_length=256, blank=True, default="", help_text="Windows 映像名或服务名")
+    built_in = models.BooleanField(default=False, verbose_name="是否内置")
+    enabled = models.BooleanField(default=True, verbose_name="是否启用")
+
+    class Meta:
+        verbose_name = "进程指纹"
+        verbose_name_plural = verbose_name
+        unique_together = (("target_type", "linux_process", "windows_image"),)
+
+
+class ScanFingerprintBinding(TimeInfo):
+    """一个模型一份扫描字段映射和实例名模板。"""
+
+    model_id = models.CharField(max_length=128, unique=True, help_text="CMDB 模型 ID")
+    attr_map = JSONField(default=dict, help_text="host/port/process 到属性 ID")
+    inst_name_template = models.CharField(max_length=256, blank=True, default="", help_text="实例名模板")
+
+    class Meta:
+        verbose_name = "扫描指纹映射"
+        verbose_name_plural = verbose_name

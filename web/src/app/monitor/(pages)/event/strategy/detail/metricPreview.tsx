@@ -1,12 +1,14 @@
 'use client';
 import React, { useState, useEffect, useRef, useMemo, RefObject } from 'react';
-import { Select, Spin, Empty, Alert } from 'antd';
+import { Select, Spin, Alert, Tabs } from 'antd';
 import { useTranslation } from '@/utils/i18n';
+import ChartEmptyState from '@/components/chart-empty-state';
 import useMonitorApi from '@/app/monitor/api';
 import useEventApi from '@/app/monitor/api/event';
 import LineChart from '@/app/monitor/components/charts/lineChart';
 import {
   ChartData,
+  ChartDataItem,
   MetricItem,
   ThresholdField,
   FilterItem,
@@ -15,13 +17,18 @@ import {
 import { SourceFeild } from '@/app/monitor/types/event';
 import { InstanceItem } from '@/app/monitor/types/search';
 import { renderChart } from '@/app/monitor/utils/common';
-import { useUnitTransform } from '@/app/monitor/hooks/useUnitTransform';
 import { sanitizeGroupBy } from '@/app/monitor/utils/metricDimensions';
 import { MetricExpressionRow } from './metricExpressionTypes';
 import {
   buildMetricExpressionPreviewPayload,
   MetricExpressionMode
 } from './formulaExpressionUtils';
+import {
+  compareSpanIssue,
+  partitionTimeleftPreviewSeries,
+  resolvePreviewChartUnit,
+  COMPARE_MODE_TIMELEFT
+} from './strategyDetailUtils';
 
 const { Option } = Select;
 
@@ -38,6 +45,14 @@ interface MetricPreviewProps {
   algorithm: string | null;
   threshold: ThresholdField[];
   calculationUnit?: string | null;
+  thresholdUnit?: string | null;
+  compareMode?: string | null;
+  compareValueKind?: string | null;
+  compareOffsetHours?: number | null;
+  countPredicate?: { method?: string; value?: number | null } | null;
+  forecastTarget?: number | null;
+  forecastTargetUnit?: string | null;
+  forecastLookback?: { type: string; value: number } | null;
   metricRows: MetricExpressionRow[];
   metricExpressionMode: MetricExpressionMode;
   resultName: string;
@@ -45,6 +60,9 @@ interface MetricPreviewProps {
   scrollContainerRef?: RefObject<HTMLDivElement | null>;
   anchorRef?: RefObject<HTMLDivElement | null>;
   fixedGroupByList?: string[];
+  onSelectedInstanceChange?: (instanceId: string) => void;
+  metricsLoading?: boolean;
+  emptyScopeMessage?: string;
 }
 
 const normalizePreviewWarnings = (warnings: unknown): string[] => {
@@ -80,24 +98,48 @@ const MetricPreview: React.FC<MetricPreviewProps> = ({
   algorithm,
   threshold,
   calculationUnit,
+  thresholdUnit,
+  compareMode,
+  compareValueKind,
+  compareOffsetHours,
+  countPredicate,
+  forecastTarget,
+  forecastTargetUnit,
+  forecastLookback,
   metricRows,
   metricExpressionMode,
   resultName,
   expression,
   scrollContainerRef,
   anchorRef,
-  fixedGroupByList = []
+  fixedGroupByList = [],
+  onSelectedInstanceChange,
+  metricsLoading = false,
+  emptyScopeMessage
 }) => {
   const { t } = useTranslation();
   const { getInstanceList } = useMonitorApi();
   const { previewMonitorPolicy } = useEventApi();
-  const { findUnitNameById } = useUnitTransform();
   const [loading, setLoading] = useState<boolean>(false);
   const [instanceLoading, setInstanceLoading] = useState<boolean>(false);
   const [chartData, setChartData] = useState<ChartData[]>([]);
-  const [unit, setUnit] = useState<string>('');
+  const [previewChartUnit, setPreviewChartUnit] = useState<string | null>(null);
+  const [previewDisplayUnit, setPreviewDisplayUnit] = useState('');
   const [previewError, setPreviewError] = useState<string>('');
   const [previewWarnings, setPreviewWarnings] = useState<string[]>([]);
+  const [previewCards, setPreviewCards] = useState<
+    Array<{
+      ref?: string;
+      metric_name?: string;
+      chart_unit?: string;
+      threshold?: ThresholdField[];
+      data?: { unit?: string; data?: { result?: unknown[] } };
+    }>
+  >([]);
+  const [activePreviewRef, setActivePreviewRef] = useState('');
+  const [activePreviewThreshold, setActivePreviewThreshold] = useState<
+    ThresholdField[] | null
+  >(null);
   const [selectedInstance, setSelectedInstance] = useState<string | null>(null);
   const [instances, setInstances] = useState<InstanceItem[]>([]);
   const [allInstances, setAllInstances] = useState<TableDataItem[]>([]);
@@ -166,18 +208,28 @@ const MetricPreview: React.FC<MetricPreviewProps> = ({
     }
   }, [source?.type, source?.values, allInstances]);
 
+  useEffect(() => {
+    onSelectedInstanceChange?.(selectedInstance || '');
+  }, [selectedInstance, onSelectedInstanceChange]);
+
   // 判断是否可以查询
   const canQuery = useMemo(() => {
     const previewGroupBy =
-      metricExpressionMode === 'formula'
-        ? sanitizeGroupBy(metricRows[0]?.groupBy || [])
-        : sanitizeGroupBy(groupBy);
+      metricExpressionMode === 'metric'
+        ? sanitizeGroupBy(groupBy)
+        : sanitizeGroupBy(metricRows[0]?.groupBy || []);
     const hasMetricExpression =
-      metricExpressionMode === 'formula' ? metricRows.length > 0 : !!metric;
+      metricExpressionMode === 'formula' || metricExpressionMode === 'multi'
+        ? metricRows.length > 0
+        : !!metric;
+    const hasAlgorithm =
+      metricExpressionMode === 'multi'
+        ? metricRows.every((row) => row.algorithm)
+        : !!algorithm;
     return !!(
       monitorObjId &&
       hasMetricExpression &&
-      algorithm &&
+      hasAlgorithm &&
       previewGroupBy.length > 0 &&
       selectedInstance &&
       instances.length > 0
@@ -199,7 +251,9 @@ const MetricPreview: React.FC<MetricPreviewProps> = ({
     if (anchorRow?.metricId || anchorRow?.metricName) {
       return metrics.find(
         (item) =>
-          item.id === anchorRow.metricId || item.name === anchorRow.metricName
+          (anchorRow.metricId != null &&
+            String(item.id) === String(anchorRow.metricId)) ||
+          (!!anchorRow.metricName && item.name === anchorRow.metricName)
       );
     }
     return metrics.find((item) => item.name === metric);
@@ -212,6 +266,14 @@ const MetricPreview: React.FC<MetricPreviewProps> = ({
       (item) => item.instance_id === selectedInstance
     );
     if (!selectedInst) return null;
+    const ruleGroupBy =
+      metricExpressionMode === 'metric' && metricRows[0]?.groupBy?.length
+        ? metricRows[0].groupBy
+        : groupBy;
+    const ruleGroupAlgorithm =
+      metricExpressionMode === 'metric' && metricRows[0]?.groupAlgorithm
+        ? metricRows[0].groupAlgorithm
+        : groupAlgorithm;
     return buildMetricExpressionPreviewPayload({
       monitorObjId,
       source,
@@ -224,9 +286,18 @@ const MetricPreview: React.FC<MetricPreviewProps> = ({
       period,
       periodUnit,
       algorithm,
-      groupAlgorithm,
-      groupBy,
-      calculationUnit
+      groupAlgorithm: ruleGroupAlgorithm,
+      groupBy: ruleGroupBy,
+      threshold,
+      calculationUnit,
+      thresholdUnit,
+      compareMode,
+      compareValueKind,
+      compareOffsetHours,
+      countPredicate,
+      forecastTarget,
+      forecastTargetUnit,
+      forecastLookback
     });
   };
 
@@ -262,20 +333,46 @@ const MetricPreview: React.FC<MetricPreviewProps> = ({
   };
 
   // 查询数据
+  const clearPreview = (message = '') => {
+    setChartData([]);
+    setPreviewWarnings([]);
+    setPreviewChartUnit(null);
+    setPreviewDisplayUnit('');
+    setPreviewError(message);
+  };
+
   const fetchData = async () => {
-    if (!canQuery) {
-      setChartData([]);
+    if (metricsLoading) {
+      setLoading(true);
       setPreviewError('');
-      setPreviewWarnings([]);
+      return;
+    }
+    const spanIssue = compareSpanIssue({
+      mode: compareMode,
+      amount: compareOffsetHours,
+      periodType: periodUnit,
+      periodValue: period,
+      t
+    });
+    if (
+      !canQuery ||
+      (compareMode === COMPARE_MODE_TIMELEFT &&
+        (forecastTarget == null || !Number.isFinite(forecastTarget)))
+    ) {
+      clearPreview();
+      return;
+    }
+    if (spanIssue) {
+      requestIdRef.current += 1;
+      abortControllerRef.current?.abort();
+      clearPreview(spanIssue);
       return;
     }
     let payload = null;
     try {
       payload = getPreviewPayload();
     } catch (error) {
-      setChartData([]);
-      setPreviewWarnings([]);
-      setPreviewError(
+      clearPreview(
         error instanceof Error
           ? error.message
           : t('monitor.events.metricValidate')
@@ -283,9 +380,7 @@ const MetricPreview: React.FC<MetricPreviewProps> = ({
       return;
     }
     if (!payload) {
-      setChartData([]);
-      setPreviewError('');
-      setPreviewWarnings([]);
+      clearPreview();
       return;
     }
     // 取消之前的请求
@@ -303,11 +398,50 @@ const MetricPreview: React.FC<MetricPreviewProps> = ({
       if (currentRequestId !== requestIdRef.current) {
         return;
       }
-      const vmData = responseData?.data || {};
+      const cards = Array.isArray(responseData?.conditions)
+        ? responseData.conditions
+        : [];
+      setPreviewCards(cards);
+      const activeCard =
+        cards.find((item: { ref?: string }) => item.ref === activePreviewRef) ||
+        cards[0];
+      const vmData = activeCard?.data || responseData?.data || {};
       const data = vmData.data?.result || [];
-      const displayUnit = vmData.unit || '';
-      setPreviewWarnings(normalizePreviewWarnings(vmData.warnings));
-      setUnit(displayUnit);
+      setActivePreviewThreshold(activeCard?.threshold || null);
+      if (activeCard?.ref) {
+        setActivePreviewRef(activeCard.ref);
+      } else {
+        setActivePreviewRef('');
+      }
+      const partitioned =
+        compareMode === COMPARE_MODE_TIMELEFT
+          ? partitionTimeleftPreviewSeries(
+            data,
+            threshold.map((item) => item.value)
+          )
+          : { kept: data, omitted: 0 };
+      const warnings = normalizePreviewWarnings(
+        responseData?.warnings || vmData.warnings
+      );
+      if (partitioned.omitted > 0) {
+        warnings.push(
+          t(
+            'monitor.events.timeleftPreviewOffScale',
+            '斜率过小，剩余时间超出图表范围'
+          )
+        );
+      }
+      setPreviewWarnings(warnings);
+      setPreviewChartUnit(
+        activeCard?.chart_unit != null
+          ? activeCard.chart_unit
+          : responseData?.chart_unit != null
+            ? responseData.chart_unit
+            : null
+      );
+      setPreviewDisplayUnit(
+        typeof vmData.unit === 'string' ? vmData.unit : ''
+      );
       // 渲染图表数据
       const selectedInst = instances.find(
         (item) => item.instance_id === selectedInstance
@@ -337,15 +471,19 @@ const MetricPreview: React.FC<MetricPreviewProps> = ({
           }
         ];
       }
-      const _chartData = renderChart(data, list);
+      const _chartData = renderChart(partitioned.kept, list);
       setChartData(_chartData);
     } catch (error: any) {
       if (
         error?.name !== 'AbortError' &&
+        error?.name !== 'CanceledError' &&
+        error?.code !== 'ERR_CANCELED' &&
         currentRequestId === requestIdRef.current
       ) {
         setChartData([]);
         setPreviewWarnings([]);
+        setPreviewChartUnit(null);
+        setPreviewDisplayUnit('');
         setPreviewError(
           error?.response?.data?.message ||
             error?.message ||
@@ -377,10 +515,18 @@ const MetricPreview: React.FC<MetricPreviewProps> = ({
     groupAlgorithm,
     algorithm,
     calculationUnit,
+    thresholdUnit,
+    compareMode,
+    compareValueKind,
+    compareOffsetHours,
+    forecastTarget,
+    forecastTargetUnit,
+    forecastLookback,
     metricRows,
     metricExpressionMode,
     resultName,
-    expression
+    expression,
+    metricsLoading
   ]);
 
   // 清理
@@ -395,23 +541,54 @@ const MetricPreview: React.FC<MetricPreviewProps> = ({
     setSelectedInstance(value);
   };
 
+  const groupHasNoInstances =
+    Boolean(emptyScopeMessage) &&
+    source?.type === 'instance' &&
+    (!Array.isArray(source.values) || source.values.length === 0);
+  if (groupHasNoInstances) {
+    return (
+      <div
+        ref={previewRef}
+        className="w-full sticky h-fit self-start border border-[var(--color-border-2)] rounded-md p-4 bg-[var(--color-bg-1)] shadow-md"
+      >
+        <div className="mb-3 font-medium text-[14px]">
+          {t('monitor.events.metricPreview')}
+        </div>
+        <div className="flex h-[160px] items-center justify-center px-4 text-center text-[12px] text-[var(--color-text-3)]">
+          {emptyScopeMessage}
+        </div>
+      </div>
+    );
+  }
+
   // 如果不满足显示条件，返回 null
   if (
     instances.length === 0 ||
-    (metricExpressionMode !== 'formula' && !metric)
+    (metricExpressionMode !== 'formula' &&
+      metricExpressionMode !== 'multi' &&
+      !metric)
   ) {
     return null;
   }
 
   // 过滤掉空值的阈值
-  const validThreshold = threshold.filter(
+  const validThreshold = (activePreviewThreshold || threshold).filter(
     (item) => item.value !== null && item.value !== undefined
   );
-
-  const showUnit = (val) => {
-    const unitName = findUnitNameById(val);
-    return unitName ? `（${unitName}）` : '';
-  };
+  const effectiveChartUnit =
+    previewChartUnit != null
+      ? previewChartUnit || null
+      : resolvePreviewChartUnit(null, thresholdUnit, calculationUnit);
+  const activePreviewCard =
+    previewCards.find(
+      (card) => card.ref === (activePreviewRef || previewCards[0]?.ref)
+    ) || previewCards[0];
+  const hasPreviewTabs = previewCards.length > 1;
+  const previewTitle = hasPreviewTabs
+    ? activePreviewCard?.metric_name || activePreviewCard?.ref || ''
+    : metricExpressionMode === 'formula'
+      ? resultName || currentMetric?.display_name || metric
+      : currentMetric?.display_name || metric;
 
   return (
     <div
@@ -449,17 +626,63 @@ const MetricPreview: React.FC<MetricPreviewProps> = ({
           </Select>
         </div>
       </div>
-      {/* 指标名称 */}
+      {hasPreviewTabs ? (
+        <Tabs
+          className="mb-1"
+          size="small"
+          activeKey={activePreviewRef || previewCards[0]?.ref}
+          items={previewCards.map((card) => ({
+            key: card.ref || '',
+            label: (
+              <span
+                className="inline-block min-w-6 px-2 text-center"
+                title={card.metric_name || undefined}
+              >
+                {card.ref || card.metric_name || '--'}
+              </span>
+            )
+          }))}
+          onChange={(ref) => {
+            const card = previewCards.find((item) => item.ref === ref);
+            setActivePreviewRef(ref);
+            setActivePreviewThreshold(card?.threshold || []);
+            setPreviewChartUnit(card?.chart_unit || null);
+            setPreviewDisplayUnit(
+              typeof card?.data?.unit === 'string' ? card.data.unit : ''
+            );
+            const selectedInst = instances.find(
+              (item) => item.instance_id === selectedInstance
+            );
+            const list = selectedInst
+              ? [
+                {
+                  instance_id_values: selectedInst.instance_id_values,
+                  instance_name: selectedInst.instance_name,
+                  instance_id: selectedInst.instance_id,
+                  instance_id_keys: currentMetric?.instance_id_keys || [],
+                  dimensions: currentMetric?.dimensions || [],
+                  title: card?.metric_name || '--',
+                  showInstName: true
+                }
+              ]
+              : [];
+            setChartData(
+              renderChart(
+                (card?.data?.data?.result || []) as ChartDataItem[],
+                list
+              )
+            );
+          }}
+        />
+      ) : null}
       {currentMetric && (
-        <div className="text-[12px] text-[var(--color-text-2)] mb-2">
-          {metricExpressionMode === 'formula'
-            ? resultName || currentMetric.display_name || metric
-            : currentMetric.display_name || metric}
-          {(calculationUnit || unit) && (
-            <span className="text-[var(--color-text-3)] ml-1">
-              {showUnit(calculationUnit || unit)}
+        <div className="mb-2 text-[12px] text-[var(--color-text-2)]">
+          {previewTitle}
+          {previewDisplayUnit ? (
+            <span className="ml-1 text-[var(--color-text-3)]">
+              （{previewDisplayUnit}）
             </span>
-          )}
+          ) : null}
         </div>
       )}
       {previewWarnings.length > 0 && (
@@ -480,16 +703,16 @@ const MetricPreview: React.FC<MetricPreviewProps> = ({
           ) : chartData.length > 0 ? (
             <LineChart
               data={chartData}
-              unit={calculationUnit || unit}
+              unit={effectiveChartUnit}
               metric={currentMetric}
               threshold={validThreshold}
               allowSelect={false}
               showDimensionFilter={true}
             />
+          ) : loading ? (
+            <div className="h-full" />
           ) : (
-            <div className="h-full flex items-center justify-center">
-              <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} />
-            </div>
+            <ChartEmptyState compact />
           )}
         </div>
       </Spin>

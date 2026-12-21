@@ -2,30 +2,90 @@
   "object_name": "TCP",
   "instance_type": "qcloud",
   "collect_type": "http",
-  "config_type": ["qcloud"],
+  "config_type": [
+    "qcloud"
+  ],
   "collector": "Telegraf",
-  "instance_id": "{{cloud_region}}_qcloud_{{username}}",
+  "instance_id": "{{cloud_region}}_qcloud_{{username}}_{{region}}",
   "form_fields": [
     {
       "name": "username",
-      "label": "用户名",
+      "label": "SecretId",
       "type": "input",
       "required": true,
-      "editable": false,
+      "editable": true,
+      "description": "腾讯云 API 密钥 SecretId。新建时与 SecretKey 一起用于拉取可用地域；编辑已有配置时可直接修改。",
+      "description_en": "Tencent Cloud API SecretId. Used with SecretKey to load available regions; can be changed when editing an existing config.",
       "transform_on_edit": {
         "origin_path": "child.content.config.http_headers.username"
-      }
+      },
+      "label_en": "SecretId"
     },
     {
       "name": "ENV_PASSWORD",
-      "label": "密码",
+      "label": "SecretKey",
       "type": "password",
       "required": true,
-      "editable": false,
+      "editable": true,
       "encrypted": true,
+      "description": "腾讯云 API 密钥 SecretKey。新建时与 SecretId 一起用于拉取可用地域；编辑已有配置时点击编辑图标可更换。",
+      "description_en": "Tencent Cloud API SecretKey. Used with SecretId to load available regions; click edit to replace it on an existing config.",
       "transform_on_edit": {
         "origin_path": "child.env_config.PASSWORD__{{config_id}}"
-      }
+      },
+      "label_en": "SecretKey"
+    },
+    {
+      "name": "region",
+      "label": "腾讯云地域",
+      "type": "select",
+      "required": true,
+      "editable": true,
+      "options_key": "region_option",
+      "options": [],
+      "description": "新建时填写密钥后会自动拉取可用地域；编辑已有配置时未改密钥也可直接刷新。可多选，将采集所选全部地域的资源与监控指标。",
+      "description_en": "Available regions load automatically after keys are filled on create; existing configs can refresh without re-entering keys. Multiple regions can be selected and will all be collected.",
+      "widget_props": {
+        "placeholder": "请选择腾讯云地域（可多选）",
+        "placeholder_en": "Select Tencent Cloud regions",
+        "mode": "multiple",
+        "maxTagCount": "responsive",
+        "showSearch": true,
+        "optionFilterProp": "label",
+        "show_refresh": true
+      },
+      "transform_on_edit": {
+        "origin_path": "child.content.config.http_headers.region",
+        "to_form": { "split": "," },
+        "to_api": { "join": "," }
+      },
+      "label_en": "Tencent Cloud Region"
+    },
+    {
+      "name": "interval",
+      "label": "采集周期",
+      "type": "inputNumber",
+      "required": true,
+      "default_value": 300,
+      "description": "单次采集预算与触发周期（单位：秒）。同一值同时作为采集间隔与采集超时：超时则丢弃结果不入库。多地域或云资源较多时可调高（建议 ≥ 300）。",
+      "widget_props": {
+        "min": 1,
+        "precision": 0,
+        "placeholder": "采集周期",
+        "addonAfter": "s",
+        "placeholder_en": "Collection Period"
+      },
+      "transform_on_edit": {
+        "origin_path": "child.content.config.interval",
+        "to_form": {
+          "regex": "^(\\d+)s$"
+        },
+        "to_api": {
+          "suffix": "s"
+        }
+      },
+      "label_en": "Collection Period",
+      "description_en": "Single value for both collection interval and timeout (seconds). Timed-out results are discarded and not published. Raise if many regions or resources are collected (recommend >= 300)."
     }
   ],
   "table_columns": [
@@ -35,10 +95,12 @@
       "type": "select",
       "required": true,
       "widget_props": {
-        "placeholder": "请选择节点"
+        "placeholder": "请选择节点",
+        "placeholder_en": "Please select node"
       },
       "options_key": "node_ids_option",
-      "enable_row_filter": false
+      "enable_row_filter": false,
+      "label_en": "Node"
     },
     {
       "name": "instance_name",
@@ -47,8 +109,10 @@
       "required": true,
       "widget_props": {
         "placeholder": "实例名称",
-        "disabled": false
-      }
+        "disabled": false,
+        "placeholder_en": "Instance Name"
+      },
+      "label_en": "Instance Name"
     },
     {
       "name": "group_ids",
@@ -56,8 +120,10 @@
       "type": "group_select",
       "required": true,
       "widget_props": {
-        "placeholder": "请选择组"
-      }
+        "placeholder": "请选择组",
+        "placeholder_en": "Please select group"
+      },
+      "label_en": "Group"
     }
   ],
   "extra_fields": {}

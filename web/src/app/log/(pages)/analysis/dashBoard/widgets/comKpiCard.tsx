@@ -1,7 +1,8 @@
 import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import ReactEcharts from 'echarts-for-react';
-import { Empty } from 'antd';
+import ChartEmptyState from '@/components/chart-empty-state';
 import useChartColors, { type ChartColors } from './docker/useChartColors';
+import { useTranslation } from '@/utils/i18n';
 
 const trimTrailingZeros = (value: string) =>
   value.replace(/\.0+$|(?<=\.\d*[1-9])0+$/g, '');
@@ -180,6 +181,7 @@ const ComKpiCard: React.FC<SharedKpiCardProps> = ({
   config,
   calculateMetric
 }) => {
+  const { t } = useTranslation();
   const colors = useChartColors();
   const valueAreaRef = useRef<HTMLDivElement>(null);
   const measureRef = useRef<HTMLDivElement>(null);
@@ -296,11 +298,7 @@ const ComKpiCard: React.FC<SharedKpiCardProps> = ({
   }
 
   if (metricResult.currentValue === undefined) {
-    return (
-      <div className="h-full flex items-center justify-center">
-        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} />
-      </div>
-    );
+    return <ChartEmptyState compact />;
   }
 
   const isUp =
@@ -310,14 +308,7 @@ const ComKpiCard: React.FC<SharedKpiCardProps> = ({
 
   return (
     <div className="flex h-full w-full items-center gap-3 overflow-hidden">
-      <div
-        className="flex min-w-0 flex-col justify-center"
-        style={{
-          flex: '0 1 46%',
-          minWidth: '100px',
-          maxWidth: '46%'
-        }}
-      >
+      <div className="flex min-w-[100px] max-w-[46%] flex-[0_1_46%] flex-col justify-center">
         <div ref={valueAreaRef} className="relative min-w-0">
           <div
             className="inline-flex max-w-full items-end whitespace-nowrap font-bold leading-none"
@@ -355,7 +346,7 @@ const ComKpiCard: React.FC<SharedKpiCardProps> = ({
           </div>
         </div>
         <div className="flex items-center gap-1 text-xs flex-wrap mt-[10px]">
-          <span style={{ color: colors.textTertiary }}>较上一周期</span>
+          <span style={{ color: colors.textTertiary }}>{t('log.analysis.comparedWithPrevious', '较上一周期')}</span>
           {metricResult.changePercent !== null ? (
             <span
               className="font-medium"

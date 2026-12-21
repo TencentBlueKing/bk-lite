@@ -1,6 +1,6 @@
 """CMDB 标签/枚举字段归一与校验覆盖测试。
 
-对照 spec/prd/CMDB·模型管理：tag 字段 free/strict 模式校验，enum 单选/多选校验。
+对照 specs/capabilities/legacy-prd-cmdb-模型管理.md：tag 字段 free/strict 模式校验，enum 单选/多选校验。
 """
 
 import pytest
@@ -13,7 +13,6 @@ from apps.cmdb.validators.field_validator import (
     validate_tag_values,
 )
 from apps.core.exceptions.base_app_exception import BaseAppException
-
 
 # --------------------------------------------------------------------------
 # normalize_tag_field_option
@@ -49,7 +48,7 @@ def test_normalize_tag_option_dedup():
 
 def test_normalize_tag_option_invalid_value():
     with pytest.raises(BaseAppException):
-        normalize_tag_field_option({"options": [{"key": "a", "value": "has space"}]})
+        normalize_tag_field_option({"options": [{"key": "a", "value": "has\nline"}]})
 
 
 # --------------------------------------------------------------------------

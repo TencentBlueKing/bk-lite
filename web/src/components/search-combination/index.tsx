@@ -1,7 +1,8 @@
 'use client';
 import React, { useState, useCallback, useRef, useEffect } from 'react';
-import { Select, Button, Card, Checkbox } from 'antd';
+import { Select, Button, Card, Checkbox, DatePicker } from 'antd';
 import { SearchOutlined } from '@ant-design/icons';
+import dayjs, { type Dayjs } from 'dayjs';
 import { useTranslation } from '@/utils/i18n';
 import {
   SearchCombinationProps,
@@ -9,6 +10,18 @@ import {
   SearchFilters,
 } from './types';
 const { Option } = Select;
+const { RangePicker } = DatePicker;
+
+const tagParts = (tag: string) => {
+  const separator = tag.indexOf(': ');
+  if (separator < 0) {
+    return null;
+  }
+  return {
+    label: tag.slice(0, separator),
+    value: tag.slice(separator + 2),
+  };
+};
 
 const SearchCombination: React.FC<SearchCombinationProps> = ({
   className = '',
@@ -24,13 +37,17 @@ const SearchCombination: React.FC<SearchCombinationProps> = ({
   const [tags, setTags] = useState<string[]>([]);
   const [showEnumOptions, setShowEnumOptions] = useState(false);
   const [showBooleanOptions, setShowBooleanOptions] = useState(false);
+  const [showRangeOptions, setShowRangeOptions] = useState(false);
   const [tempEnumValues, setTempEnumValues] = useState<string[]>([]);
   const [tempBooleanValue, setTempBooleanValue] = useState<string>('');
+  const [tempSingleValue, setTempSingleValue] = useState('');
+  const [tempRange, setTempRange] = useState<[Dayjs, Dayjs] | null>(null);
   const [inputValue, setInputValue] = useState('');
   const [isFocused, setIsFocused] = useState(false);
   const wrapperRef = useRef<HTMLDivElement>(null);
   const enumDropdownRef = useRef<HTMLDivElement>(null);
   const booleanDropdownRef = useRef<HTMLDivElement>(null);
+  const rangeDropdownRef = useRef<HTMLDivElement>(null);
   const selectRef = useRef<any>(null);
   const isClearing = useRef(false);
 
@@ -46,6 +63,9 @@ const SearchCombination: React.FC<SearchCombinationProps> = ({
               )
               .join(', ');
             initialTags.push(`${config.label}: ${displayNames}`);
+          } else if (config.lookup_expr === 'eq' && typeof config.value === 'string' && config.value) {
+            const displayName = config.options?.find((opt) => opt.id === config.value)?.name || config.value;
+            initialTags.push(`${config.label}: ${displayName}`);
           } else if (typeof config.value === 'string' && config.value) {
             initialTags.push(`${config.label}: ${config.value}`);
           }
@@ -58,17 +78,20 @@ const SearchCombination: React.FC<SearchCombinationProps> = ({
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
       const target = event.target as Node;
+      const insidePanel = [enumDropdownRef, booleanDropdownRef, rangeDropdownRef].some((ref) =>
+        ref.current?.contains(target)
+      );
+      const insideDatePanel = target instanceof Element && Boolean(target.closest('.ant-picker-dropdown'));
       if (
         wrapperRef.current &&
         !wrapperRef.current.contains(target) &&
-        enumDropdownRef.current &&
-        !enumDropdownRef.current.contains(target) &&
-        booleanDropdownRef.current &&
-        !booleanDropdownRef.current.contains(target)
+        !insidePanel &&
+        !insideDatePanel
       ) {
         setIsFocused(false);
         setShowEnumOptions(false);
         setShowBooleanOptions(false);
+        setShowRangeOptions(false);
       }
     };
 
@@ -87,12 +110,18 @@ const SearchCombination: React.FC<SearchCombinationProps> = ({
   );
   const isEnumField = currentFieldConfig?.lookup_expr === 'in';
   const isBooleanField = currentFieldConfig?.lookup_expr === 'bool';
+  const isSingleChoice = currentFieldConfig?.lookup_expr === 'eq';
+  const isRangeField = currentFieldConfig?.lookup_expr === 'range';
+  const isExactField = currentFieldConfig?.lookup_expr === 'exact';
+  const opensPanel = isEnumField || isBooleanField || isSingleChoice || isRangeField;
 
   const buildFiltersFromTags = useCallback(
     (nextTags: string[]) => {
       const filters: SearchFilters = {};
       nextTags.forEach((tag) => {
-        const [fieldPart, valuePart] = tag.split(': ');
+        const parts = tagParts(tag);
+        if (!parts) return;
+        const { label: fieldPart, value: valuePart } = parts;
         const fieldConfig = getFieldConfigs().find(
           (config) => config.label === fieldPart
         );
@@ -122,6 +151,12 @@ const SearchCombination: React.FC<SearchCombinationProps> = ({
             lookup_expr: 'exact',
             value: boolValue,
           });
+        } else if (fieldConfig.lookup_expr === 'eq') {
+          const id = fieldConfig.options?.find((opt) => opt.name === valuePart)?.id || valuePart;
+          filters[fieldName].push({
+            lookup_expr: 'eq',
+            value: id,
+          });
         } else {
           filters[fieldName].push({
             lookup_expr: fieldConfig.lookup_expr,
@@ -134,12 +169,27 @@ const SearchCombination: React.FC<SearchCombinationProps> = ({
     [getFieldConfigs, t]
   );
 
+  const closePanels = useCallback(() => {
+    setShowEnumOptions(false);
+    setShowBooleanOptions(false);
+    setShowRangeOptions(false);
+    setIsFocused(false);
+    selectRef.current?.blur();
+  }, []);
+
+  const tagsWithoutField = useCallback((fieldLabel: string) => {
+    return tags.filter((tag) => tagParts(tag)?.label !== fieldLabel);
+  }, [tags]);
+
   const handleFieldChange = useCallback((value: string) => {
     setSelectedField(value);
     setShowEnumOptions(false);
     setShowBooleanOptions(false);
+    setShowRangeOptions(false);
     setTempEnumValues([]);
     setTempBooleanValue('');
+    setTempSingleValue('');
+    setTempRange(null);
     setInputValue('');
     setTimeout(() => {
       selectRef.current?.focus();
@@ -175,9 +225,21 @@ const SearchCombination: React.FC<SearchCombinationProps> = ({
           selectRef.current?.focus();
         }, 0);
       }
+      if (uniqueTags.length === 0 && (isSingleChoice || isRangeField) && isClearing.current) {
+        isClearing.current = false;
+        setTimeout(() => {
+          if (isRangeField) {
+            setShowRangeOptions(true);
+          } else {
+            setShowEnumOptions(true);
+          }
+          setIsFocused(true);
+          selectRef.current?.focus();
+        }, 0);
+      }
       onChange?.(buildFiltersFromTags(uniqueTags));
     },
-    [buildFiltersFromTags, selectedField, onChange, currentFieldConfig, isEnumField, isBooleanField]
+    [buildFiltersFromTags, selectedField, onChange, currentFieldConfig, isEnumField, isBooleanField, isSingleChoice, isRangeField]
   );
 
   const handleEnumConfirm = useCallback(() => {
@@ -252,34 +314,73 @@ const SearchCombination: React.FC<SearchCombinationProps> = ({
     selectRef.current?.blur();
   }, []);
 
-  const handleSelectFocus = useCallback(() => {
-    setIsFocused(true);
-    if (isEnumField) {
-      setShowEnumOptions(true);
+  const handleSingleConfirm = useCallback(() => {
+    const fieldLabel = currentFieldConfig?.label || selectedField;
+    if (!tempSingleValue) {
+      closePanels();
       return;
     }
-    setShowBooleanOptions(true);
-  }, [isEnumField, isBooleanField]);
+    const displayName = currentFieldConfig?.options?.find((opt) => opt.id === tempSingleValue)?.name || tempSingleValue;
+    handleTagsChange([...tagsWithoutField(fieldLabel), `${fieldLabel}: ${displayName}`]);
+    setTempSingleValue('');
+    closePanels();
+  }, [closePanels, currentFieldConfig, handleTagsChange, selectedField, tagsWithoutField, tempSingleValue]);
+
+  const applyRange = useCallback((next: [Dayjs, Dayjs] | null) => {
+    const fieldLabel = currentFieldConfig?.label || selectedField;
+    const kept = tagsWithoutField(fieldLabel);
+    const nextTags = next
+      ? [...kept, `${fieldLabel}: ${next[0].format('YYYY-MM-DD')} ~ ${next[1].format('YYYY-MM-DD')}`]
+      : kept;
+    if (nextTags.join('\n') !== tags.join('\n')) {
+      handleTagsChange(nextTags);
+    }
+    setTempRange(null);
+    closePanels();
+  }, [closePanels, currentFieldConfig, handleTagsChange, selectedField, tags, tagsWithoutField]);
+
+  const handleSelectFocus = useCallback(() => {
+    setIsFocused(true);
+    const label = currentFieldConfig?.label || '';
+    const current = tags.map(tagParts).find((parts) => parts?.label === label);
+    if (isRangeField) {
+      const [start, end] = (current?.value || '').split(' ~ ');
+      const from = dayjs(start);
+      const to = dayjs(end);
+      setTempRange(start && end && from.isValid() && to.isValid() ? [from, to] : null);
+      setShowRangeOptions(true);
+      setShowEnumOptions(false);
+      setShowBooleanOptions(false);
+      return;
+    }
+    if (isEnumField || isSingleChoice) {
+      if (isSingleChoice) {
+        setTempSingleValue(currentFieldConfig?.options?.find((opt) => opt.name === current?.value)?.id || '');
+      }
+      setShowEnumOptions(true);
+      setShowBooleanOptions(false);
+      setShowRangeOptions(false);
+      return;
+    }
+    if (isBooleanField) {
+      setShowBooleanOptions(true);
+      setShowEnumOptions(false);
+      setShowRangeOptions(false);
+    }
+  }, [currentFieldConfig, isBooleanField, isEnumField, isRangeField, isSingleChoice, tags]);
 
   const handleSelectBlur = useCallback((e: React.FocusEvent) => {
     const relatedTarget = e.relatedTarget as Node;
-    if (
-      enumDropdownRef.current &&
-      relatedTarget &&
-      enumDropdownRef.current.contains(relatedTarget)
-    ) {
+    const inside = (ref: React.RefObject<HTMLDivElement | null>) =>
+      Boolean(ref.current && relatedTarget && ref.current.contains(relatedTarget));
+    if (inside(enumDropdownRef) || inside(booleanDropdownRef) || inside(rangeDropdownRef)) {
       return;
     }
+    const active = document.activeElement;
     if (
-      booleanDropdownRef.current &&
-      relatedTarget &&
-      booleanDropdownRef.current.contains(relatedTarget)
-    ) {
-      return;
-    }
-    if (
-      !enumDropdownRef.current?.contains(document.activeElement) &&
-      !booleanDropdownRef.current?.contains(document.activeElement)
+      !enumDropdownRef.current?.contains(active) &&
+      !booleanDropdownRef.current?.contains(active) &&
+      !rangeDropdownRef.current?.contains(active)
     ) {
       setIsFocused(false);
     }
@@ -297,19 +398,28 @@ const SearchCombination: React.FC<SearchCombinationProps> = ({
       handleEnumConfirm();
       return;
     }
+    if (isSingleChoice) {
+      handleSingleConfirm();
+      return;
+    }
     handleBooleanConfirm();
-  }, [isEnumField, isBooleanField, handleEnumConfirm, handleBooleanConfirm]);
+  }, [handleBooleanConfirm, handleEnumConfirm, handleSingleConfirm, isEnumField, isSingleChoice]);
 
   const handleCancel = useCallback(() => {
     if (isEnumField) {
       handleEnumCancel();
       return;
     }
+    if (isSingleChoice) {
+      setTempSingleValue('');
+      closePanels();
+      return;
+    }
     handleBooleanCancel();
-  }, [isEnumField, isBooleanField, handleEnumCancel, handleBooleanCancel]);
+  }, [closePanels, handleBooleanCancel, handleEnumCancel, isEnumField, isSingleChoice]);
 
   const handleSearchSubmit = useCallback(() => {
-    if (isEnumField || isBooleanField) {
+    if (opensPanel) {
       onChange?.(buildFiltersFromTags(tags));
       return;
     }
@@ -320,32 +430,31 @@ const SearchCombination: React.FC<SearchCombinationProps> = ({
     }
 
     const fieldLabel = currentFieldConfig?.label || selectedField;
-    const newTag = `${fieldLabel}: ${trimmedValue}`;
-    handleTagsChange([...tags, newTag]);
+    const kept = isExactField ? tagsWithoutField(fieldLabel) : tags;
+    handleTagsChange([...kept, `${fieldLabel}: ${trimmedValue}`]);
     setInputValue('');
     selectRef.current?.blur();
   }, [
+    buildFiltersFromTags,
     currentFieldConfig,
-    getFieldConfigs,
     handleTagsChange,
     inputValue,
-    isBooleanField,
-    isEnumField,
+    isExactField,
     onChange,
+    opensPanel,
     selectedField,
-    t,
     tags,
-    buildFiltersFromTags,
+    tagsWithoutField,
   ]);
 
   const optionsDropdown = (
     <Card
       size="small"
-      bordered={false}
+      variant="borderless"
       style={{
         marginTop: 4,
       }}
-      bodyStyle={{ padding: '8px' }}
+      styles={{ body: { padding: 8 } }}
       onMouseDown={(e) => {
         e.preventDefault();
       }}
@@ -374,6 +483,10 @@ const SearchCombination: React.FC<SearchCombinationProps> = ({
                   setTempEnumValues([...tempEnumValues, option.id]);
                   return;
                 }
+                if (isSingleChoice) {
+                  setTempSingleValue(option.id);
+                  return;
+                }
                 setTempBooleanValue(option.id);
               }}
             >
@@ -381,7 +494,9 @@ const SearchCombination: React.FC<SearchCombinationProps> = ({
                 checked={
                   isEnumField
                     ? tempEnumValues.includes(option.id)
-                    : tempBooleanValue === option.id
+                    : isSingleChoice
+                      ? tempSingleValue === option.id
+                      : tempBooleanValue === option.id
                 }
                 style={{ marginRight: '8px' }}
               />
@@ -417,6 +532,35 @@ const SearchCombination: React.FC<SearchCombinationProps> = ({
         </Button>
       </div>
     </Card>
+  );
+
+  const rangeDropdown = (
+    <div
+      className="mt-1 rounded-md border border-(--color-border-1) bg-(--color-bg-1) p-2 shadow-md"
+      onMouseDown={(event) => event.preventDefault()}
+    >
+      <RangePicker
+        open={showRangeOptions}
+        allowClear
+        className="w-60"
+        value={tempRange}
+        onCalendarChange={(dates) => {
+          if (dates?.[0] && dates[1]) {
+            setTempRange([dates[0], dates[1]]);
+          }
+        }}
+        onChange={(next) => {
+          if (next?.[0] && next[1]) {
+            applyRange([next[0], next[1]]);
+            return;
+          }
+          if (!next) {
+            applyRange(null);
+          }
+        }}
+        onOpenChange={() => undefined}
+      />
+    </div>
   );
 
   return (
@@ -531,16 +675,17 @@ const SearchCombination: React.FC<SearchCombinationProps> = ({
                   mode="tags"
                   allowClear
                   style={{ width: selectWidth }}
-                  placeholder={isEnumField ? t('common.select') : t('common.searchKeywordPlaceholder')}
+                  placeholder={opensPanel ? t('common.select') : t('common.searchKeywordPlaceholder')}
                   value={tags}
                   searchValue={inputValue}
                   onSearch={setInputValue}
                   onChange={handleTagsChange}
+                  onMouseDown={handleSelectFocus}
                   onFocus={handleSelectFocus}
                   onBlur={handleSelectBlur}
                   onClear={() => {
                     setInputValue('');
-                    if (isEnumField || isBooleanField) {
+                    if (opensPanel) {
                       isClearing.current = true;
                     }
                   }}
@@ -551,7 +696,7 @@ const SearchCombination: React.FC<SearchCombinationProps> = ({
                       return;
                     }
 
-                    if (isEnumField || isBooleanField) {
+                    if (opensPanel) {
                       if (e.key !== 'Backspace' && e.key !== 'Delete') {
                         e.preventDefault();
                       }
@@ -591,6 +736,7 @@ const SearchCombination: React.FC<SearchCombinationProps> = ({
                         return <span style={{ display: 'none' }}></span>;
                       }
                     }
+                    const tagMaxWidth = String(value).includes(' ~ ') ? 240 : 125;
                     return (
                       <span
                         style={{
@@ -602,7 +748,7 @@ const SearchCombination: React.FC<SearchCombinationProps> = ({
                           borderRadius: '4px',
                           fontSize: '12px',
                           marginRight: '4px',
-                          maxWidth: '125px',
+                          maxWidth: tagMaxWidth,
                         }}
                         title={handleCustomTagRender(value)}
                       >
@@ -611,7 +757,7 @@ const SearchCombination: React.FC<SearchCombinationProps> = ({
                             overflow: 'hidden',
                             textOverflow: 'ellipsis',
                             whiteSpace: 'nowrap',
-                            maxWidth: '150px',
+                            maxWidth: tagMaxWidth,
                           }}
                         >
                           {handleCustomTagRender(value)}
@@ -639,15 +785,20 @@ const SearchCombination: React.FC<SearchCombinationProps> = ({
                   {t('common.search')}
                 </Button>
               </div>
-              {(showEnumOptions && isEnumField) ||
+              {(showEnumOptions && (isEnumField || isSingleChoice)) ||
               (showBooleanOptions && isBooleanField) ? (
                   <div
                     className="enum-options-dropdown"
-                    ref={isEnumField ? enumDropdownRef : booleanDropdownRef}
+                    ref={isBooleanField ? booleanDropdownRef : enumDropdownRef}
                   >
                     {optionsDropdown}
                   </div>
                 ) : null}
+              {showRangeOptions && isRangeField ? (
+                <div className="enum-options-dropdown" ref={rangeDropdownRef}>
+                  {rangeDropdown}
+                </div>
+              ) : null}
             </div>
           </div>
         </div>

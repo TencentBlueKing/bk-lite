@@ -15,10 +15,12 @@
 """
 
 import re as regex_module
-from typing import List, Dict, Any, Optional
+from typing import Any, Dict, List, Optional
 
 from django.db.models import Q, QuerySet
 
+from apps.alerts.utils.enrichment import enrichment_orm_lookups, is_enrichment_path
+from apps.alerts.utils.multivalue_rules import MULTIVALUE_OPERATORS, build_multivalue_q
 from apps.core.logger import alert_logger as logger
 
 
@@ -55,7 +57,7 @@ class RuleMatcher:
             匹配的ID列表
         """
         if not match_rules:
-            return list(queryset.values_list("id", flat=True))
+            return list(queryset.values_list("id", flat=True).distinct())
 
         final_q = self._build_combined_q(match_rules)
 
@@ -65,7 +67,7 @@ class RuleMatcher:
             # 如果没有有效的规则，返回空结果集
             queryset = queryset.none()
 
-        return list(queryset.values_list("id", flat=True))
+        return list(queryset.values_list("id", flat=True).distinct())
 
     def _build_combined_q(self, match_rules: List[List[Dict[str, Any]]]) -> Optional[Q]:
         """
@@ -145,20 +147,43 @@ class RuleMatcher:
         operator = rule.get("operator", "eq")
         value = rule.get("value", "")
         model_field = self.field_mapping.get(key)
+        legacy_model_field = None
+        if not model_field and is_enrichment_path(key):
+            model_field, legacy_model_field = enrichment_orm_lookups(key)
 
         if not model_field:
             logger.warning("[AlertUtil] 未知字段键: %s", key)
             return None
 
+        if isinstance(value, list) and not value:
+            logger.warning("[AlertUtil] 规则值数组不能为空: %s", rule)
+            return None
+
         try:
+            if operator in MULTIVALUE_OPERATORS:
+                return build_multivalue_q(model_field, operator, value)
             if operator == "eq":
-                return Q(**{model_field: value})
+                if isinstance(value, list):
+                    query = Q(**{f"{model_field}__in": value})
+                    legacy_query = Q(**{f"{legacy_model_field}__in": value}) if legacy_model_field else Q()
+                else:
+                    query = Q(**{model_field: value})
+                    legacy_query = Q(**{legacy_model_field: value}) if legacy_model_field else Q()
+                return query | legacy_query if legacy_model_field else query
             elif operator == "ne":
-                return ~Q(**{model_field: value})
+                if isinstance(value, list):
+                    query = Q(**{f"{model_field}__in": value})
+                    legacy_query = Q(**{f"{legacy_model_field}__in": value}) if legacy_model_field else Q()
+                else:
+                    query = Q(**{model_field: value})
+                    legacy_query = Q(**{legacy_model_field: value}) if legacy_model_field else Q()
+                return ~(query | legacy_query) if legacy_model_field else ~query
             elif operator == "contains":
-                return Q(**{f"{model_field}__icontains": value})
+                query = Q(**{f"{model_field}__icontains": value})
+                return query | Q(**{f"{legacy_model_field}__icontains": value}) if legacy_model_field else query
             elif operator == "not_contains":
-                return ~Q(**{f"{model_field}__icontains": value})
+                query = Q(**{f"{model_field}__icontains": value})
+                return ~(query | Q(**{f"{legacy_model_field}__icontains": value})) if legacy_model_field else ~query
             elif operator == "re":
                 # 验证正则表达式有效性
                 try:
@@ -166,7 +191,8 @@ class RuleMatcher:
                 except regex_module.error as e:
                     logger.error("[AlertUtil] 无效的正则表达式 '%s': %s", value, e)
                     return None
-                return Q(**{f"{model_field}__iregex": value})
+                query = Q(**{f"{model_field}__iregex": value})
+                return query | Q(**{f"{legacy_model_field}__iregex": value}) if legacy_model_field else query
             else:
                 logger.warning("[AlertUtil] 未知操作符: %s", operator)
                 return None

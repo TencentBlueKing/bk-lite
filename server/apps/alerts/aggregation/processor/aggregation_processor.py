@@ -1,43 +1,41 @@
+import hashlib
 import logging
-from datetime import datetime, timedelta
-from typing import List, Dict, Any, Optional, cast
 import re
-from zoneinfo import ZoneInfo
+import time
+from datetime import datetime, timedelta
+from typing import Any, Dict, List, Optional, cast
+
 from croniter import croniter
-from celery import current_app
+from django.db import transaction
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
-from django.db import transaction
+
+from apps.alerts.aggregation.builder.alert_builder import AlertBuilder
+from apps.alerts.aggregation.builder.synthetic_alert_builder import SyntheticAlertBuilder
+from apps.alerts.aggregation.engine.connection import DuckDBConnection
+from apps.alerts.aggregation.query.builder import SQLBuilder
 from apps.alerts.aggregation.recovery.recovery_checker import AlertRecoveryChecker
-from apps.alerts.models.alert_operator import AlarmStrategy
-from apps.alerts.models.models import Level, Event, Alert
-from apps.alerts.constants import (
-    EventAction,
-    AlarmStrategyType,
-    AlertStatus,
-    SessionStatus,
-    HeartbeatStatus,
-    HeartbeatCheckMode,
-    HeartbeatActivationMode,
-)
-from apps.alerts.constants.constants import EventStatus
 from apps.alerts.aggregation.strategy.matcher import StrategyMatcher
 from apps.alerts.aggregation.window.factory import WindowFactory
-from apps.alerts.aggregation.query.builder import SQLBuilder
-from apps.alerts.aggregation.engine.connection import DuckDBConnection
-from apps.alerts.aggregation.builder.alert_builder import AlertBuilder
-from apps.alerts.aggregation.builder.synthetic_alert_builder import (
-    SyntheticAlertBuilder,
+from apps.alerts.constants import (
+    AlarmStrategyType,
+    AlertStatus,
+    EventAction,
+    HeartbeatActivationMode,
+    HeartbeatCheckMode,
+    HeartbeatStatus,
+    SessionStatus,
 )
-from apps.core.logger import alert_logger as logger
+from apps.alerts.constants.constants import EventStatus, LevelType
+from apps.alerts.models.alert_operator import AlarmStrategy
+from apps.alerts.models.models import Alert, Event, Level
+from apps.alerts.serializers.strategy import DIMENSION_NAME_PATTERN, is_allowed_dimension
+from apps.alerts.utils.enrichment import is_enrichment_path
 from apps.alerts.utils.util import parse_aggregation_window_size, str_to_md5
-from apps.alerts.constants.constants import LevelType
-from apps.alerts.serializers.strategy import ALLOWED_DIMENSIONS, DIMENSION_NAME_PATTERN
+from apps.core.logger import alert_logger as logger
 
 
 class AggregationProcessor:
-    HEARTBEAT_CRON_SOURCE_TIMEZONE = ZoneInfo("Asia/Shanghai")
-
     def __init__(self):
         self.sql_builder = SQLBuilder()
         self.db_conn = DuckDBConnection()
@@ -54,10 +52,10 @@ class AggregationProcessor:
                 logger.warning("[AlertAggregation] 策略 %s: 维度名非字符串，已跳过: %s", strategy_name, dim)
                 continue
             dim = dim.strip()
-            if not DIMENSION_NAME_PATTERN.match(dim):
+            if not (DIMENSION_NAME_PATTERN.fullmatch(dim) or is_enrichment_path(dim)):
                 logger.warning("[AlertAggregation] 策略 %s: 维度名格式非法，已跳过: %s", strategy_name, dim)
                 continue
-            if dim not in ALLOWED_DIMENSIONS:
+            if not is_allowed_dimension(dim):
                 logger.warning("[AlertAggregation] 策略 %s: 不支持的维度名，已跳过: %s", strategy_name, dim)
                 continue
             validated.append(dim)
@@ -65,6 +63,9 @@ class AggregationProcessor:
         return validated or ["event_id"]
 
     def process_aggregation(self):
+        round_started = time.monotonic()
+        failed_strategies: List[Dict[str, Any]] = []
+        ok_count = 0
         try:
             active_strategies = self._get_active_strategies()
             if not active_strategies:
@@ -78,15 +79,53 @@ class AggregationProcessor:
                 sum(1 for strategy in active_strategies if strategy.strategy_type == AlarmStrategyType.MISSING_DETECTION),
             )
 
+            # 策略级隔离：单策略失败不中断同轮后续策略。
             for strategy in active_strategies:
+                strategy_started = time.monotonic()
                 logger.info("[AlertAggregation] 处理策略: %s (ID: %s)", strategy.name, strategy.id)
-                self._process_strategy(strategy, timezone.now())
+                try:
+                    self._process_strategy(strategy, timezone.now())
+                    ok_count += 1
+                    logger.info(
+                        "[AlertAggregation] strategy_done strategy_id=%s name=%s duration_ms=%s",
+                        strategy.id,
+                        strategy.name,
+                        int((time.monotonic() - strategy_started) * 1000),
+                    )
+                except Exception as e:
+                    logger.exception(
+                        "[AlertAggregation] strategy_failed strategy_id=%s name=%s duration_ms=%s",
+                        strategy.id,
+                        strategy.name,
+                        int((time.monotonic() - strategy_started) * 1000),
+                    )
+                    failed_strategies.append(
+                        {
+                            "strategy_id": strategy.id,
+                            "name": strategy.name,
+                            "error": str(e),
+                        }
+                    )
 
-            logger.info("[AlertAggregation] 所有策略处理完成")
+            logger.info(
+                "[AlertAggregation] round_done strategies=%s ok=%s failed=%s duration_ms=%s failed_ids=%s",
+                len(active_strategies),
+                ok_count,
+                len(failed_strategies),
+                int((time.monotonic() - round_started) * 1000),
+                [item["strategy_id"] for item in failed_strategies],
+            )
             logger.info("[AlertAggregation] 缺失检查任务结束")
 
+            if failed_strategies:
+                raise RuntimeError(
+                    "聚合轮次部分失败: "
+                    f"{len(failed_strategies)}/{len(active_strategies)} 个策略失败, "
+                    f"strategy_ids={[item['strategy_id'] for item in failed_strategies]}"
+                )
+
         except Exception as e:
-            logger.exception("[AlertAggregation] 聚合处理失败: %s", e)
+            logger.error("[AlertAggregation] 聚合处理失败: %s", e)
             raise
         finally:
             AlertBuilder.clear_event_cache()
@@ -127,16 +166,30 @@ class AggregationProcessor:
 
         logger.info(
             "[AlertAggregation] 策略 %s: 查询时间窗口=%s分钟, 起始时间=%s",
-            strategy.name, window_size, cutoff_time.isoformat(),
+            strategy.name,
+            window_size,
+            cutoff_time.isoformat(),
         )
 
         # 排除已被屏蔽的事件：屏蔽策略命中的事件不应再参与聚合产出告警
-        events = Event.objects.filter(
-            received_at__gte=cutoff_time,
-            action=EventAction.CREATED,
-        ).exclude(
-            # 被屏蔽事件不参与聚合建警（事件级·不建警）
-            status=EventStatus.SHIELD,
+        events = (
+            Event.objects.filter(
+                received_at__gte=cutoff_time,
+                received_at__lt=now,
+                action=EventAction.CREATED,
+            )
+            .exclude(
+                # 被屏蔽事件不参与聚合建警（事件级·不建警）
+                status=EventStatus.SHIELD,
+            )
+            .exclude(
+                # 当前策略已经闭环的告警事件不得再次进入窗口，避免关闭后重复建警。
+                # 只限定当前策略，防止一个策略的闭环误伤其他策略对同一事件的聚合。
+                alert__in=Alert.objects.filter(
+                    rule_id=str(strategy.pk),
+                    status__in=AlertStatus.CLOSED_STATUS,
+                ),
+            )
         )
         if logger.isEnabledFor(logging.DEBUG):
             logger.debug("[AlertAggregation] 策略 %s: 时间范围内事件总数=%s", strategy.name, events.count())
@@ -178,7 +231,8 @@ class AggregationProcessor:
                 logger.info("[AlertAggregation] 策略 %s: 维度 %s 聚合成功", strategy.name, dimensions)
 
         except Exception as e:  # noqa
-            logger.exception("[AlertAggregation] 策略 %s 处理失败", strategy.name)
+            logger.error("[AlertAggregation] 策略 %s 处理失败", strategy.name)
+            raise
 
     def _process_missing_detection_strategy(self, strategy: AlarmStrategy, now: datetime) -> None:
         logger.info(
@@ -313,8 +367,8 @@ class AggregationProcessor:
         return params
 
     def _calculate_deadline(self, strategy: AlarmStrategy, params: Dict[str, Any], now: datetime) -> Optional[datetime]:
-        project_tz = timezone.get_current_timezone()
-        cron_tz = self.HEARTBEAT_CRON_SOURCE_TIMEZONE
+        cron_tz = self._heartbeat_timezone(strategy)
+        project_tz = cron_tz
         now_in_tz = self._normalize_to_project_timezone(now, project_tz)
         now_in_cron_tz = self._normalize_to_timezone(now, cron_tz)
         last_heartbeat_time = self._parse_runtime_datetime(params.get("last_heartbeat_time"))
@@ -346,7 +400,7 @@ class AggregationProcessor:
             if now_in_tz < first_expected:
                 deadline = first_expected + grace_period
                 logger.debug(
-                    "deadline 计算结果: strategy_id=%s, now=%s, monitoring_start=%s, first_expected=%s, deadline=%s, project_timezone=%s, cron_timezone=%s",
+                    "deadline 计算结果: strategy_id=%s, now=%s, monitoring_start=%s, first_expected=%s, deadline=%s, project_timezone=%s, cron_timezone=%s",  # noqa: E501
                     strategy.id,
                     now_in_tz.isoformat(),
                     monitoring_start.isoformat(),
@@ -375,7 +429,7 @@ class AggregationProcessor:
                     return None
                 deadline = next_expected + grace_period
                 logger.debug(
-                    "deadline 计算结果: strategy_id=%s, now=%s, last_heartbeat=%s, previous_expected=%s, next_expected=%s, deadline=%s, project_timezone=%s, cron_timezone=%s",
+                    "deadline 计算结果: strategy_id=%s, now=%s, last_heartbeat=%s, previous_expected=%s, next_expected=%s, deadline=%s, project_timezone=%s, cron_timezone=%s",  # noqa: E501
                     strategy.id,
                     now_in_tz.isoformat(),
                     last_heartbeat_in_tz.isoformat(),
@@ -393,7 +447,7 @@ class AggregationProcessor:
             raise
 
         logger.debug(
-            "deadline 计算结果: strategy_id=%s, now=%s, monitoring_start=%s, last_heartbeat=%s, previous_expected=%s, deadline=%s, project_timezone=%s, cron_timezone=%s",
+            "deadline 计算结果: strategy_id=%s, now=%s, monitoring_start=%s, last_heartbeat=%s, previous_expected=%s, deadline=%s, project_timezone=%s, cron_timezone=%s",  # noqa: E501
             strategy.id,
             now_in_tz.isoformat(),
             monitoring_start.isoformat(),
@@ -422,7 +476,13 @@ class AggregationProcessor:
         # 缺失检测告警与常规聚合/即时一致，需进入自动分派链路；
         # 当前处于 select_for_update 事务内，故延迟到提交后再调度，避免回滚后空跑。
         alert_id = alert.alert_id
-        transaction.on_commit(lambda: self._schedule_auto_assignment([alert_id]))
+
+        def _dispatch_created():
+            from apps.alerts.service.alert_lifecycle import dispatch_alert_lifecycle
+
+            dispatch_alert_lifecycle([alert_id], "created", auto_assign=True)
+
+        transaction.on_commit(_dispatch_created)
         return alert
 
     def _recover_missing_alert(
@@ -437,11 +497,17 @@ class AggregationProcessor:
 
         active_alert.status = AlertStatus.AUTO_RECOVERY
         active_alert.last_event_time = now
-        active_alert.save(update_fields=["status", "last_event_time", "updated_at"])
+        Alert.stamp_closed_at(active_alert, now)
+        active_alert.save(update_fields=["status", "last_event_time", "updated_at", "closed_at"])
 
+        from apps.alerts.service.alert_lifecycle import dispatch_alert_lifecycle
+        from apps.alerts.service.recovery_notify import notify_alert_recovered
         from apps.alerts.service.reminder_service import ReminderService
 
         ReminderService.stop_reminder_task(active_alert)
+        recovered_alert_id = active_alert.alert_id
+        transaction.on_commit(lambda a=active_alert: notify_alert_recovered(a))
+        transaction.on_commit(lambda aid=recovered_alert_id: dispatch_alert_lifecycle([aid], "resolved"))
         logger.info(
             "自动恢复成功: strategy_id=%s, alert_id=%s",
             strategy.id,
@@ -473,6 +539,13 @@ class AggregationProcessor:
         }
 
     @staticmethod
+    def _heartbeat_timezone(strategy):
+        """周期表达式按策略创建人的时区解释，没有创建人时用默认展示时区。"""
+        from apps.alerts.notification_templates.timefmt import coerce_display_timezone, resolve_display_timezone
+
+        return coerce_display_timezone(resolve_display_timezone([getattr(strategy, "created_by", None)]))
+
+    @staticmethod
     def _parse_runtime_datetime(value: Optional[str]) -> Optional[datetime]:
         if not value:
             return None
@@ -480,7 +553,7 @@ class AggregationProcessor:
         if parsed is None:
             parsed = datetime.fromisoformat(value)
         if timezone.is_naive(parsed):
-            parsed = timezone.make_aware(parsed, timezone.get_current_timezone())
+            parsed = timezone.make_aware(parsed, timezone.utc)
         return parsed
 
     @staticmethod
@@ -510,17 +583,19 @@ class AggregationProcessor:
         """对指定维度执行聚合"""
         try:
             # 优化：直接使用已过滤的 events QuerySet，避免重复查询
-            load_success = self.db_conn.load_events_to_memory(events)
+            load_success = self.db_conn.load_events_to_memory(events, dimensions)
             if not load_success:
                 logger.info("[AlertAggregation] 策略 %s 过滤后无事件，跳过聚合", strategy.name)
                 self._mark_strategy_executed(strategy, now)
                 return False
 
-            window_config = WindowFactory.create_from_strategy(strategy)
+            window_config = WindowFactory.create_from_strategy(strategy, window_end=now)
 
             logger.debug(
                 "[AlertAggregation] 策略 %s: 窗口配置 type=%s, size=%s分钟",
-                strategy.name, window_config.window_type, window_config.window_size_minutes,
+                strategy.name,
+                window_config.window_type,
+                window_config.window_size_minutes,
             )
 
             sql_query = self.sql_builder.build_aggregation_sql(
@@ -540,83 +615,179 @@ class AggregationProcessor:
 
             logger.info("[AlertAggregation] 策略 %s: 聚合完成, 生成 %s 个告警组", strategy.name, len(results))
 
-            success_count = self._create_or_update_alerts(results, strategy, dimensions)
+            logger.info(
+                "[AlertAggregation] window_summary strategy_id=%s loaded_batches=%s groups=%s",
+                strategy.id,
+                self.db_conn.loaded_batches,
+                len(results),
+            )
+
+            success_count = self._create_or_update_alerts(results, strategy, dimensions, now)
             if success_count > 0:
                 self._mark_strategy_executed(strategy, now)
             return True
 
         except Exception as e:
-            logger.error("[AlertAggregation] 策略 %s: 维度 %s 聚合失败: %s", strategy.name, dimensions, e, exc_info=True)
-            return False
+            logger.error("[AlertAggregation] 策略 %s: 维度 %s 聚合失败: %s", strategy.name, dimensions, e)
+            raise
 
     def _create_or_update_alerts(
         self,
         aggregation_results: List[Dict[str, Any]],
         strategy: AlarmStrategy,
         dimensions: List[str],
+        window_end: datetime,
     ) -> int:
         """创建或更新告警"""
 
         logger.info("[AlertAggregation] 策略 %s: 开始创建/更新告警, 结果数=%s", strategy.name, len(aggregation_results))
+        self._log_dimension_fallback_summary(strategy, dimensions, aggregation_results)
         alert_levels = list(Level.objects.filter(level_type=LevelType.ALERT).values("level_id", "level_name", "level_display_name"))
         success_count = 0
         fail_count = 0
         recovered_count = 0
         new_alert_ids = []  # 收集新创建的告警ID
+        grouping_expression = self.sql_builder.grouping_expression(dimensions)
+
+        from apps.alerts.aggregation.recovery.recovery_checker import attach_visible_recoveries
+        from apps.alerts.service.outbox import enqueue_outbox
 
         for result in aggregation_results:
             try:
                 self._normalize_fingerprint(result, alert_levels)
-                with transaction.atomic():
-                    # 记录是否为新创建的告警
-                    fingerprint = result.get("fingerprint")
-                    is_new_alert = not self._is_existing_alert(fingerprint)
+                # 记录是否为新创建的告警。挂接事务由 create_or_update_alert 自己提交，
+                # 这里不能再包一层，否则全量归约和恢复匹配会一直占着告警行锁。
+                fingerprint = result.get("fingerprint")
+                is_new_alert = not self._is_existing_alert(fingerprint)
 
-                    alert = AlertBuilder.create_or_update_alert(
-                        aggregation_result=result,
-                        strategy=strategy,
-                        group_by_field=",".join(dimensions),
-                    )
+                alert = AlertBuilder.create_or_update_alert(
+                    aggregation_result=result,
+                    strategy=strategy,
+                    group_by_field=",".join(dimensions),
+                    window_end=window_end,
+                    member_pk_batches=self.db_conn.iter_member_pk_batches(
+                        grouping_expression,
+                        result.get("effective_group_dimension"),
+                    ),
+                )
 
-                    # 如果是新创建的告警，记录ID用于后续自动分配
-                    if is_new_alert:
-                        should_delay_assignment = alert.is_session_alert and alert.session_status == SessionStatus.OBSERVING
+                linked_new_events = getattr(alert, "aggregation_linked_new_events", 0)
 
-                        if should_delay_assignment:
+                # 需要(重新)分派:新建告警,或仍处 UNASSIGNED 的存量告警。
+                # 后者覆盖"首次分派 0 命中/失败"的死亡序列——告警停留 UNASSIGNED 时,
+                # 新事件必须把它重新送入分派链路,否则永远不会再被分派。
+                needs_assignment = is_new_alert or alert.status == AlertStatus.UNASSIGNED
+                if needs_assignment:
+                    should_delay_assignment = alert.is_session_alert and alert.session_status == SessionStatus.OBSERVING
+
+                    if should_delay_assignment:
+                        logger.info(
+                            "策略 %s: 会话窗口告警 %s 仍在观察期，等待超时确认后再自动分派",
+                            strategy.name,
+                            alert.alert_id,
+                        )
+                    else:
+                        new_alert_ids.append(alert.alert_id)
+                        if not is_new_alert:
                             logger.info(
-                                "策略 %s: 新建会话窗口告警 %s 仍在观察期，等待超时确认后再自动分派",
-                                strategy.name,
+                                "[AlertAggregation] 已有 UNASSIGNED 告警收到新事件，触发重试分派: alert_id=%s",
                                 alert.alert_id,
                             )
-                        else:
-                            new_alert_ids.append(alert.alert_id)
 
-                    # 检查是否应该自动恢复
-                    if AlertRecoveryChecker.check_and_recover_alert(alert):
-                        recovered_count += 1
+                # 恢复匹配各自提交，不和告警行锁绑在一起。
+                linked_recoveries = attach_visible_recoveries(alert)
+                if linked_new_events or linked_recoveries:
+                    with transaction.atomic():
+                        enqueue_outbox(
+                            "recovery_reattach",
+                            {"alert_pk": alert.pk, "window_end": window_end.isoformat()},
+                            f"recovery-reattach:{alert.pk}:{window_end.isoformat()}",
+                        )
 
-                    success_count += 1
-                    logger.debug(
-                        "[AlertAggregation] 策略 %s: 告警处理成功 fingerprint=%s",
-                        strategy.name, result.get("fingerprint"),
-                    )
+                if AlertRecoveryChecker.check_and_recover_alert(alert):
+                    recovered_count += 1
+
+                success_count += 1
+                logger.debug(
+                    "[AlertAggregation] 策略 %s: 告警处理成功 fingerprint=%s",
+                    strategy.name,
+                    result.get("fingerprint"),
+                )
             except Exception as e:
                 fail_count += 1
                 logger.error(
                     "[AlertAggregation] 策略 %s: 告警创建/更新失败 fingerprint=%s: %s",
-                    strategy.name, result.get("fingerprint"), e,
+                    strategy.name,
+                    result.get("fingerprint"),
+                    e,
                     exc_info=True,
                 )
 
         logger.info(
             "[AlertAggregation] 策略 %s: 告警处理完成, 成功=%s, 失败=%s, 自动恢复=%s",
-            strategy.name, success_count, fail_count, recovered_count,
+            strategy.name,
+            success_count,
+            fail_count,
+            recovered_count,
         )
         # 异步执行新创建告警的自动分配（不阻塞聚合流程）
         if new_alert_ids:
-            self._schedule_auto_assignment(new_alert_ids)
+            try:
+                self._schedule_auto_assignment(new_alert_ids)
+            except Exception:
+                # 分派调度依赖 outbox/celery 等外部资源,其失败不得拖垮整轮聚合
+                # (否则告警虽建成但伪装成"聚合失败",且 last_execute_time 不推进
+                # 导致下轮重扫整个窗口)。重试由后续聚合轮次(UNASSIGNED 重试)
+                # 与 beat_retry_unassigned_assignment 兜底负责。
+                logger.exception(
+                    "[AlertAggregation] 策略 %s: 自动分派调度失败,告警数=%s",
+                    strategy.name,
+                    len(new_alert_ids),
+                )
+
+        if fail_count:
+            raise RuntimeError(f"策略 {strategy.name} 有 {fail_count} 个告警组创建失败")
 
         return success_count
+
+    @staticmethod
+    def _log_dimension_fallback_summary(
+        strategy: AlarmStrategy,
+        dimensions: List[str],
+        aggregation_results: List[Dict[str, Any]],
+    ) -> None:
+        """全部聚合维度为空时 SQL 会降级到 external_id；每策略每轮汇总一条 warning。"""
+        fallback_groups = [
+            result for result in aggregation_results if AggregationProcessor._is_dimension_fallback(result.get("used_dimension_fallback"))
+        ]
+        if not fallback_groups:
+            return
+
+        sample_external_ids = []
+        for result in fallback_groups[:3]:
+            sample = result.get("effective_group_dimension")
+            if sample is None or sample == "":
+                continue
+            sample_external_ids.append(str(sample)[:128])
+
+        logger.warning(
+            "[AlertAggregation] dimension_fallback strategy_id=%s name=%s group_by=%s " "fallback_groups=%s sample_external_ids=%s",
+            strategy.id,
+            strategy.name,
+            dimensions,
+            len(fallback_groups),
+            sample_external_ids,
+        )
+
+    @staticmethod
+    def _is_dimension_fallback(value: Any) -> bool:
+        if isinstance(value, bool):
+            return value
+        if value is None:
+            return False
+        if isinstance(value, (int, float)):
+            return value != 0
+        return str(value).strip().lower() in {"true", "1", "t", "yes"}
 
     @staticmethod
     def _mark_strategy_executed(strategy: AlarmStrategy, now: datetime) -> None:
@@ -632,9 +803,7 @@ class AggregationProcessor:
         if not global_level:
             # 未配置 ALERT 类型 Level 时无法判定严重/普通级别，跳过标题改写，避免 IndexError。
             logger.warning("[AlertAggregation] 未配置 ALERT 类型 Level，跳过指纹标题规范化")
-            result["fingerprint"] = str_to_md5(
-                fingerprint.split("|", 1)[1] if "|" in fingerprint else fingerprint
-            )
+            result["fingerprint"] = str_to_md5(fingerprint.split("|", 1)[1] if "|" in fingerprint else fingerprint)
             return
         raw_fingerprint = fingerprint.split("|", 1)[1] if "|" in fingerprint else fingerprint
         now_level = result["alert_level"]
@@ -645,6 +814,12 @@ class AggregationProcessor:
         normal_level = [str(i) for i in global_level[1:]]
         result["fingerprint"] = str_to_md5(raw_fingerprint)
         fingerprint_is_md5 = re.fullmatch(r"[0-9a-fA-F]{32}", raw_fingerprint)
+        fingerprint_values = [segment.split("=", 1)[1] if "=" in segment else segment for segment in raw_fingerprint.split("|") if segment]
+        display_fingerprint = ""
+        if fingerprint_values:
+            primary_value = fingerprint_values[-1]
+            context_values = fingerprint_values[:-1]
+            display_fingerprint = f"{primary_value}（{'，'.join(context_values)}）" if context_values else primary_value
 
         def _build_description() -> str:
             if event_count == 1 and first_event_description:
@@ -652,12 +827,12 @@ class AggregationProcessor:
             return f"影响范围：{result['alert_description']}"
 
         if str(now_level) in critical_level:
-            if not fingerprint_is_md5:
-                result["alert_title"] = f"{raw_fingerprint} 发生严重问题"
+            if not fingerprint_is_md5 and display_fingerprint:
+                result["alert_title"] = f"{display_fingerprint} 发生严重问题"
                 result["alert_description"] = _build_description()
         if str(now_level) in normal_level:
-            if not fingerprint_is_md5:
-                result["alert_title"] = f"{raw_fingerprint} 检测到异常"
+            if not fingerprint_is_md5 and display_fingerprint:
+                result["alert_title"] = f"{display_fingerprint} 检测到异常"
                 result["alert_description"] = _build_description()
 
     @staticmethod
@@ -683,13 +858,17 @@ class AggregationProcessor:
         Args:
             alert_ids: 新创建的告警ID列表
         """
-        try:
-            from apps.alerts.tasks import async_auto_assignment_for_alerts
+        from apps.alerts.service.alert_lifecycle import dispatch_alert_lifecycle
 
-            logger.info("[AlertAggregation] 调度自动分配任务，告警数量: %s", len(alert_ids))
-            current_app.send_task(async_auto_assignment_for_alerts.name, args=[alert_ids])
-            logger.debug("[AlertAggregation] 自动分配任务已提交到队列")
-
-        except Exception as e:  # noqa
-            logger.exception("[AlertAggregation] 调度自动分配任务失败")
-            # 调度失败不影响聚合主流程
+        alert_versions = Alert.objects.filter(alert_id__in=alert_ids).values_list("alert_id", "last_event_time")
+        dedupe_key = "\0".join(
+            f"{alert_id}:{last_event_time.isoformat() if last_event_time else ''}" for alert_id, last_event_time in sorted(alert_versions)
+        )
+        attempt_key = hashlib.sha256(dedupe_key.encode("utf-8")).hexdigest()
+        logger.info("[AlertAggregation] 持久化自动分配意图，告警数量: %s", len(alert_ids))
+        dispatch_alert_lifecycle(
+            alert_ids,
+            "created",
+            auto_assign=True,
+            auto_assign_dedupe_key=f"aggregation:{attempt_key}",
+        )

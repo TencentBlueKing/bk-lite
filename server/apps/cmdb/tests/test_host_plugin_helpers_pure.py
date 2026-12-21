@@ -11,6 +11,16 @@ import pytest
 from apps.cmdb.collection.collect_plugin.host import HostCollectMetrics
 
 
+def _fake_task(instances=None, params=None):
+    class _T:
+        pass
+
+    t = _T()
+    t.instances = instances if instances is not None else []
+    t.params = params if params is not None else {}
+    return t
+
+
 @pytest.fixture
 def runner(monkeypatch):
     # model_id 属性会触发 DB 查询；纯方法测试直接桩为 "host"
@@ -23,6 +33,7 @@ def _runner_empty_name(monkeypatch):
     monkeypatch.setattr(HostCollectMetrics, "model_id", property(lambda self: "host"))
     r = HostCollectMetrics("placeholder", "cmdb_1", 1)
     r.inst_name = ""
+    monkeypatch.setattr(r, "get_collect_inst", lambda: _fake_task())
     return r
 
 
@@ -91,6 +102,31 @@ def test_set_component_inst_name_existing(runner):
 
 
 @pytest.mark.parametrize(
+    "model_id,identity_field,identity_value,expected",
+    [
+        ("disk", "disk_name", "sdb", "sdb-server-b"),
+        ("memory", "mem_locator", "DIMM-B1", "DIMM-B1-server-b"),
+        ("gpu", "gpu_name", "GPU-B", "GPU-B-server-b"),
+    ],
+)
+def test_set_component_inst_name_prefers_row_parent_over_first_selected_instance(
+    runner,
+    model_id,
+    identity_field,
+    identity_value,
+    expected,
+):
+    """多资产任务必须按当前指标的 self_device 组合子资源实例名。"""
+    data = {
+        "model_id": model_id,
+        identity_field: identity_value,
+        "self_device": "server-b",
+    }
+
+    assert runner.set_component_inst_name(data) == expected
+
+
+@pytest.mark.parametrize(
     "model_id,extra,expected",
     [
         ("nic", {"nic_pci_addr": "0000:01", "self_device": "h1"}, "0000:01-h1"),
@@ -152,6 +188,8 @@ def test_format_mac_invalid_returned_lowercased_colon():
 def test_set_os_type(runner):
     assert runner.set_os_type({"os_type": "Linux 5.10"}) == "1"
     assert runner.set_os_type({"os_type": "Windows Server"}) == "2"
+    assert runner.set_os_type({"os_type": "AIX 7.2"}) == "3"
+    assert runner.set_os_type({"os_type": "HP-UX 11i"}) == "4"
     assert runner.set_os_type({"os_type": ""}) == "other"
     assert runner.set_os_type({"os_type": "Plan9"}) == "other"
 
@@ -170,6 +208,7 @@ def test_set_serverarch_type(runner):
 
 def test_get_host_proc_key():
     assert HostCollectMetrics.get_host_proc_key({"ip_addr": "1.1.1.1"}) == "1.1.1.1"
+    assert HostCollectMetrics.get_host_proc_key({"ip": "1.1.1.1"}) == "1.1.1.1"
     assert HostCollectMetrics.get_host_proc_key({"host": "h"}) == "h"
     assert HostCollectMetrics.get_host_proc_key({"instance_id": "id"}) == "id"
     assert HostCollectMetrics.get_host_proc_key({}) == ""
@@ -191,31 +230,65 @@ def test_add_host_proc_no_key_noop(runner):
     assert json.loads(runner.get_host_proc({})) == []
 
 
+def test_redis_process_labeled_with_ip_joins_host(runner):
+    runner.add_host_proc({"ip": "10.0.0.9", "pid": "6379", "name": "redis-server", "arg": "*:6379", "ports": "6379"})
+    by_ip_addr = json.loads(runner.get_host_proc({"ip_addr": "10.0.0.9"}))
+    by_host = json.loads(runner.get_host_proc({"host": "10.0.0.9"}))
+    assert by_ip_addr == by_host
+    assert by_ip_addr[0]["name"] == "redis-server"
+    assert by_ip_addr[0]["ports"] == "6379"
+
+
+def test_mounts_and_nics_aggregate_like_proc(runner):
+    runner.add_host_mount({"ip_addr": "1.1.1.1", "device": "/dev/sda1", "mount": "/", "fstype": "ext4", "size_gb": "40.0"})
+    runner.add_host_mount({"ip_addr": "1.1.1.1", "device": "/dev/sdb1", "mount": "/data", "fstype": "xfs", "size_gb": "100.0"})
+    runner.add_host_nic({"ip_addr": "1.1.1.1", "name": "eth0", "mac": "aa:bb:cc:dd:ee:ff", "ip": "1.1.1.1"})
+    runner.add_host_mount({"device": "/dev/sdc1", "mount": "/lost"})
+
+    mounts = json.loads(runner.get_host_mounts({"ip_addr": "1.1.1.1"}))
+    nics = json.loads(runner.get_host_nics({"ip_addr": "1.1.1.1"}))
+
+    assert [item["mount"] for item in mounts] == ["/", "/data"]
+    assert mounts[0]["size_gb"] == "40.0"
+    assert nics == [{"name": "eth0", "mac": "AA:BB:CC:DD:EE:FF", "ip": "1.1.1.1"}]
+    assert runner.host_mount_map.get("") is None
+    assert json.loads(runner.get_host_nics({})) == []
+
+
+def test_mount_and_nic_identity_keeps_one_row(runner):
+    runner.add_host_mount({"ip_addr": "1.1.1.1", "device": "/dev/sda1", "mount": "/", "fstype": "ext4", "size_gb": "40.0"})
+    runner.add_host_mount({"ip_addr": "1.1.1.1", "device": "/dev/sda2", "mount": "/", "fstype": "xfs", "size_gb": "80.0"})
+    runner.add_host_nic({"ip_addr": "1.1.1.1", "name": "eth0", "mac": "aa-bb-cc-dd-ee-ff", "ip": "10.0.0.1"})
+    runner.add_host_nic({"ip_addr": "1.1.1.1", "name": "eth0", "mac": "aa:bb:cc:dd:ee:ff", "ip": "10.0.0.1,10.0.0.2"})
+
+    mounts = json.loads(runner.get_host_mounts({"ip_addr": "1.1.1.1"}))
+    nics = json.loads(runner.get_host_nics({"ip_addr": "1.1.1.1"}))
+
+    assert mounts == [{"device": "/dev/sda2", "mount": "/", "fstype": "xfs", "size_gb": "80.0"}]
+    assert nics == [{"name": "eth0", "mac": "AA:BB:CC:DD:EE:FF", "ip": "10.0.0.1,10.0.0.2"}]
+
+
 # --------------------------------------------------------------------------
 # cloud / display 名 / 关联
 # --------------------------------------------------------------------------
 
 
-def _fake_task(instances=None, params=None):
-    class _T:
-        pass
-
-    t = _T()
-    t.instances = instances if instances is not None else []
-    t.params = params if params is not None else {}
-    return t
-
-
 def test_set_cloud_from_matched_instance(monkeypatch, runner):
-    task = _fake_task(instances=[{"ip_addr": "1.2.3.4", "cloud": "aliyun"}])
+    task = _fake_task(instances=[{"ip_addr": "1.2.3.4", "cloud": "1"}])
     monkeypatch.setattr(runner, "get_collect_inst", lambda: task)
-    assert runner.set_cloud({"host": "1.2.3.4"}) == "aliyun"
+    assert runner.set_cloud({"host": "1.2.3.4"}) == 1
 
 
 def test_set_cloud_from_cloud_id(monkeypatch, runner):
-    task = _fake_task(instances=[{"ip_addr": "1.2.3.4", "cloud_id": "cid-9"}])
+    task = _fake_task(instances=[{"ip_addr": "1.2.3.4", "cloud_id": "9"}])
     monkeypatch.setattr(runner, "get_collect_inst", lambda: task)
-    assert runner.set_cloud({"host": "1.2.3.4"}) == "cid-9"
+    assert runner.set_cloud({"host": "1.2.3.4"}) == 9
+
+
+def test_set_cloud_ignores_non_numeric(monkeypatch, runner):
+    task = _fake_task(instances=[{"ip_addr": "1.2.3.4", "cloud": "aliyun"}])
+    monkeypatch.setattr(runner, "get_collect_inst", lambda: task)
+    assert runner.set_cloud({"host": "1.2.3.4"}) == ""
 
 
 def test_set_cloud_empty_when_none(monkeypatch, runner):
@@ -236,6 +309,43 @@ def test_set_display_inst_name_without_label(monkeypatch, runner):
     assert runner.set_display_inst_name({"host": "1.2.3.4"}) == "1.2.3.4"
 
 
+def test_set_display_inst_name_uses_matched_instance_name(monkeypatch, runner):
+    runner.inst_name = ""
+    task = _fake_task(
+        instances=[
+            {"ip_addr": "10.0.0.1", "inst_name": "host-a", "cloud_name": "生产云"},
+            {"ip_addr": "10.0.0.2", "inst_name": "host-b", "cloud_name": "生产云"},
+        ]
+    )
+    monkeypatch.setattr(runner, "get_collect_inst", lambda: task)
+    assert runner.set_display_inst_name({"host": "10.0.0.2"}) == "host-b"
+    assert runner.set_display_inst_name({"host": "10.0.0.1"}) == "host-a"
+
+
+def test_set_inst_name_uses_matched_instance_when_runner_has_no_singleton(monkeypatch):
+    r = _runner_empty_name(monkeypatch)
+    task = _fake_task(
+        instances=[
+            {"ip_addr": "10.0.0.1", "inst_name": "serial-a"},
+            {"ip_addr": "10.0.0.2", "inst_name": "serial-b"},
+        ]
+    )
+    monkeypatch.setattr(r, "get_collect_inst", lambda: task)
+    assert r.set_inst_name({"host": "10.0.0.2"}) == "serial-b"
+
+
+def test_set_inst_name_unmatched_ip_does_not_steal_first_instance(monkeypatch):
+    r = _runner_empty_name(monkeypatch)
+    task = _fake_task(
+        instances=[
+            {"ip_addr": "10.0.0.1", "inst_name": "serial-a"},
+            {"ip_addr": "10.0.0.2", "inst_name": "serial-b"},
+        ]
+    )
+    monkeypatch.setattr(r, "get_collect_inst", lambda: task)
+    assert r.set_inst_name({"host": "10.0.0.9"}) == "10.0.0.9"
+
+
 def test_set_asso_instances(runner):
     out = runner.set_asso_instances({"self_device": "dev1"}, model_id="disk")
     assert out == [
@@ -244,5 +354,17 @@ def test_set_asso_instances(runner):
             "inst_name": "dev1",
             "asst_id": "contains",
             "model_asst_id": "host_contains_disk",
+        }
+    ]
+
+
+def test_set_nic_asso_instances_prefers_row_parent_over_first_selected_instance(runner):
+    """多资产任务的网卡必须关联当前指标所属服务器，而非任务首个实例。"""
+    assert runner.set_nic_asso_instances({"self_device": "server-b"}) == [
+        {
+            "model_id": "host",
+            "inst_name": "server-b",
+            "asst_id": "contains",
+            "model_asst_id": "host_contains_nic",
         }
     ]

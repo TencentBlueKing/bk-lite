@@ -1,4 +1,4 @@
-import type { Preview } from '@storybook/react';
+import type { Preview } from '@storybook/nextjs';
 import '@/styles/globals.css';
 import Script from 'next/script';
 import { AntdRegistry } from '@ant-design/nextjs-registry';
@@ -8,11 +8,13 @@ import { SessionProvider } from 'next-auth/react';
 import { LocaleProvider } from '@/context/locale';
 import zhCommon from '@/locales/zh.json';
 import zhOpspilot from '@/app/opspilot/locales/zh.json';
-import { ThemeProvider } from '@/context/theme';
-import { ClientProvider } from '@/context/client';
+import zhMonitor from '@/app/monitor/locales/zh.json';
+import { ThemeBootstrap, ThemeProvider } from '@/theme';
 import { PermissionsProvider } from '@/context/permissions';
-import { UserInfoProvider } from '@/context/userInfo';
-import AuthProvider from '@/context/auth';
+// 相对路径引入 mock；webpack 同时把 `@/context/auth` 等换成同一批文件，避免真登录壳 / 双 Context。
+import AuthProvider from './mocks/auth';
+import { ClientProvider } from './mocks/client';
+import { UserInfoProvider } from './mocks/user-info';
 import { installMonitorDashboardRequestInterceptor } from './mocks/monitor-dashboard-request';
 
 installMonitorDashboardRequestInterceptor();
@@ -39,12 +41,17 @@ const flatten = (obj: LocaleJson, prefix = '', out: Record<string, string> = {})
   });
   return out;
 };
-const sbMessages = { ...flatten(zhCommon as LocaleJson), ...flatten(zhOpspilot as LocaleJson) };
+const sbMessages = {
+  ...flatten(zhCommon as LocaleJson),
+  ...flatten(zhOpspilot as LocaleJson),
+  ...flatten(zhMonitor as LocaleJson),
+};
 
 const preview: Preview = {
   decorators: [
     (Story) => (
       <SessionProvider session={mockSession}>
+        <ThemeBootstrap />
         <Script src="/iconfont.js" strategy="afterInteractive" />
         <LocaleProvider>
           <ThemeProvider>

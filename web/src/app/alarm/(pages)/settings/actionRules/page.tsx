@@ -1,13 +1,17 @@
 'use client';
 
+import { formatMatchRules } from '@/app/alarm/utils/multivalueRules';
+
 import React, { useMemo } from 'react';
 import OperateModal from './components/operateModal';
 import CustomTable from '@/components/custom-table';
 import PermissionWrapper from '@/components/permission';
-import Introduction from '@/app/alarm/components/introduction';
+import TopSection from '@/components/top-section';
+import SearchActionBar from '@/components/search-action-bar';
 import { ActionRuleListItem } from '@/app/alarm/types/settings';
 import { useSettingApi } from '@/app/alarm/api/settings';
-import { Button, Input, Switch, Tag, Tooltip } from 'antd';
+import { Button, Switch, Tag, Tooltip } from 'antd';
+import { PlusOutlined } from '@ant-design/icons';
 import { useTranslation } from '@/utils/i18n';
 import { ACTION_TRIGGER_EVENTS, ACTION_TYPES } from '@/app/alarm/constants/settings';
 import { useSettingsTable } from '@/app/alarm/hooks/useSettingsTable';
@@ -40,25 +44,18 @@ const ActionRules: React.FC = () => {
   });
 
   const triggerEventLabelMap = useMemo(
-    () => Object.fromEntries(ACTION_TRIGGER_EVENTS.map(({ value, label }) => [value, label])),
-    []
+    () => Object.fromEntries(ACTION_TRIGGER_EVENTS.map(({ value, labelKey }) => [value, t(labelKey)])),
+    [t]
   );
 
   const actionTypeLabelMap = useMemo(
-    () => Object.fromEntries(ACTION_TYPES.map(({ value, label }) => [value, label])),
-    []
+    () => Object.fromEntries(ACTION_TYPES.map(({ value, labelKey }) => [value, t(labelKey)])),
+    [t]
   );
 
   const renderMatchRulesSummary = (matchRules: ActionRuleListItem['match_rules']): string => {
     if (!matchRules || matchRules.length === 0) return '--';
-    const orParts = matchRules.map((orGroup) => {
-      if (!orGroup || orGroup.length === 0) return '';
-      return orGroup
-        .map((cond) => `${cond.key} ${cond.operator} ${cond.value}`)
-        .join(' AND ');
-    });
-    const summary = orParts.filter(Boolean).join(' OR ');
-    return summary.length > 60 ? `${summary.slice(0, 60)}...` : summary;
+    return formatMatchRules(matchRules, t);
   };
 
   const columns = useMemo(
@@ -153,40 +150,42 @@ const ActionRules: React.FC = () => {
   );
 
   return (
-    <>
-      <Introduction
+    <div className="flex h-full min-h-0 w-full flex-1 flex-col">
+      <TopSection
+        className="mb-4"
         title={t('settings.actionRuleTitle')}
-        message={t('settings.actionRuleTitle')}
+        content={t('settings.actionRuleMessage')}
       />
-      <div className="oid-library-container p-4 bg-[var(--color-bg-1)] rounded-lg shadow">
-        <div className="nav-box flex justify-between mb-[20px]">
-          <div className="flex items-center">
-            <Input
-              allowClear
-              value={searchKey}
-              placeholder={t('common.search')}
-              style={{ width: 250 }}
-              onChange={(e) => setSearchKey(e.target.value)}
-              onPressEnter={handleFilterChange}
-              onClear={handleFilterClear}
-            />
-          </div>
-          <PermissionWrapper requiredPermissions={['Add']}>
-            <Button type="primary" onClick={() => handleEdit('add')}>
-              {t('common.addNew')}
-            </Button>
-          </PermissionWrapper>
-        </div>
-        <CustomTable
-          size="middle"
-          rowKey="id"
-          loading={tableLoading}
-          columns={columns}
-          dataSource={dataList}
-          pagination={pagination}
-          onChange={handleTableChange}
-          scroll={{ y: 'calc(100vh - 440px)' }}
+      <div className="flex min-h-0 flex-1 flex-col rounded-lg border border-[var(--color-border-1)] bg-[var(--color-bg)] p-4">
+        <SearchActionBar
+          searchProps={{
+            placeholder: t('common.search'),
+            allowClear: true,
+            value: searchKey,
+            onChange: (e) => setSearchKey(e.target.value),
+            onPressEnter: handleFilterChange,
+            onSearch: handleFilterChange,
+            onClear: handleFilterClear,
+          }}
+          actions={(
+            <PermissionWrapper requiredPermissions={['Add']}>
+              <Button type="primary" icon={<PlusOutlined />} onClick={() => handleEdit('add')}>
+                {t('common.new')}
+              </Button>
+            </PermissionWrapper>
+          )}
         />
+        <div className="min-h-0 flex-1 overflow-hidden">
+          <CustomTable
+            size="middle"
+            rowKey="id"
+            loading={tableLoading}
+            columns={columns}
+            dataSource={dataList}
+            pagination={pagination}
+            onChange={handleTableChange}
+          />
+        </div>
         <OperateModal
           open={operateVisible}
           onClose={() => setOperateVisible(false)}
@@ -194,7 +193,7 @@ const ActionRules: React.FC = () => {
           onSuccess={() => refreshList({ current: 1 })}
         />
       </div>
-    </>
+    </div>
   );
 };
 

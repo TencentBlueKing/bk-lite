@@ -3,7 +3,14 @@ import json
 
 import pytest
 from core.config import ServiceConfig
+from service.failure_summary import ANSIBLE_TASK_FAILED_LOG_TEMPLATE, sanitize_failure_text
+from service.linux_script_delivery import ScriptDeliveryError
 from service.nats_service import AnsibleNATSService, QueuedTask
+
+
+@pytest.fixture(autouse=True)
+def payload_encryption_key(monkeypatch):
+    monkeypatch.setenv("ANSIBLE_PAYLOAD_ENCRYPTION_KEY", "unit-test-payload-encryption-key")
 
 
 class DummyMessage:
@@ -50,9 +57,48 @@ class DummyNATSClient:
         return DummyNATSResponse(self.payload)
 
 
+class DummyRPCSubscriptionClient:
+    def __init__(self):
+        self.subscribed = []
+        self.flush_calls = 0
+
+    async def subscribe(self, subject, cb):
+        subscription = object()
+        self.subscribed.append((subject, cb, subscription))
+        return subscription
+
+    async def flush(self):
+        self.flush_calls += 1
+
+
 class DummyMetadata:
     def __init__(self, num_delivered):
         self.num_delivered = num_delivered
+
+
+@pytest.mark.asyncio
+async def test_rpc_subscriptions_are_retained_and_flushed_before_ready(tmp_path):
+    service = AnsibleNATSService(
+        ServiceConfig(
+            nats_servers=["nats://127.0.0.1:4222"],
+            nats_instance_id="default",
+            js_stream="BK_ANS_EXEC_TASKS",
+            js_subject_prefix="bk.ans_exec.tasks",
+            js_durable="ansible-executor",
+            state_db_path=str(tmp_path / "task.db"),
+        )
+    )
+    client = DummyRPCSubscriptionClient()
+
+    await service._subscribe_rpc_handlers(client)
+
+    assert [subject for subject, _, _ in client.subscribed] == [
+        "ansible.adhoc.default",
+        "ansible.playbook.default",
+        "ansible.task.query.default",
+    ]
+    assert service.rpc_subscriptions == [subscription for _, _, subscription in client.subscribed]
+    assert client.flush_calls == 1
 
 
 @pytest.mark.asyncio
@@ -251,6 +297,35 @@ async def test_invoke_callback_allows_configured_subject_pattern(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_invoke_callback_forwards_trusted_callback_context(tmp_path):
+    service = AnsibleNATSService(
+        ServiceConfig(
+            nats_servers=["nats://127.0.0.1:4222"],
+            nats_instance_id="default",
+            js_stream="BK_ANS_EXEC_TASKS",
+            js_subject_prefix="bk.ans_exec.tasks",
+            js_durable="ansible-executor",
+            state_db_path=str(tmp_path / "task.db"),
+        )
+    )
+    service.nc = DummyNATSClient({"success": True})
+    callback = {
+        "subject": "job.ansible_task_callback",
+        "context": {
+            "caller": "ansible-executor",
+            "execution_id": 42,
+            "attempt_id": "attempt-1",
+            "token": "secret",
+        },
+    }
+
+    await service._invoke_callback(callback, {"task_id": "42", "result": []})
+
+    request_payload = json.loads(service.nc.requests[0][1].decode("utf-8"))
+    assert request_payload["args"][0]["callback_context"] == callback["context"]
+
+
+@pytest.mark.asyncio
 async def test_invoke_callback_allows_default_host_remote_callback_subject(tmp_path):
     service = AnsibleNATSService(
         ServiceConfig(
@@ -273,6 +348,27 @@ async def test_invoke_callback_allows_default_host_remote_callback_subject(tmp_p
 
 
 @pytest.mark.asyncio
+async def test_invalid_callback_log_does_not_expose_context_token(tmp_path):
+    service = AnsibleNATSService(
+        ServiceConfig(
+            nats_servers=["nats://127.0.0.1:4222"],
+            nats_instance_id="default",
+            js_stream="BK_ANS_EXEC_TASKS",
+            js_subject_prefix="bk.ans_exec.tasks",
+            js_durable="ansible-executor",
+            state_db_path=str(tmp_path / "task.db"),
+        )
+    )
+
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        warning = []
+        monkeypatch.setattr("service.nats_service.logger.warning", lambda *args: warning.append(args))
+        await service._invoke_callback({"context": {"token": "must-not-leak"}}, {"task_id": "task-invalid"})
+
+    assert "must-not-leak" not in repr(warning)
+
+
+@pytest.mark.asyncio
 async def test_enqueue_task_publishes_sanitized_queue_payload(tmp_path):
     service = AnsibleNATSService(
         ServiceConfig(
@@ -291,6 +387,10 @@ async def test_enqueue_task_publishes_sanitized_queue_payload(tmp_path):
             "inventory_content": "[all]\n10.0.0.1 ansible_user=root ansible_password=secret\n",
             "host_credentials": [{"host": "10.0.0.1", "user": "root", "password": "secret"}],
             "private_key_content": "-----BEGIN RSA PRIVATE KEY-----\nMIIE...",
+            "callback": {
+                "subject": "job.ansible_task_callback",
+                "context": {"execution_id": 1, "attempt_id": "a1", "token": "callback-secret"},
+            },
         }
     )
 
@@ -302,10 +402,13 @@ async def test_enqueue_task_publishes_sanitized_queue_payload(tmp_path):
     assert "password" not in published["payload"]["host_credentials"][0]
     assert "private_key_content" not in published["payload"]
     assert "inventory_content" not in published["payload"]
+    assert published["callback"]["context"]["token"] == "***"
+    assert published["payload"]["callback"]["context"]["token"] == "***"
 
     execution_payload = service.task_store.get_execution_payload("task-queue-safe")
     assert execution_payload["private_key_content"].startswith("-----BEGIN RSA PRIVATE KEY-----")
     assert execution_payload["host_credentials"][0]["password"] == "secret"
+    assert execution_payload["callback"]["context"]["token"] == "***"
 
 
 def test_build_task_dlq_payload_uses_sanitized_snapshot():
@@ -399,6 +502,64 @@ async def test_prepare_callback_payload_shrinks_oversized_output_for_retry(tmp_p
     assert callback_payload["result"][0]["stdout"].endswith("...[truncated for callback]")
 
 
+def test_compact_callback_payload_does_not_add_failure_fields(tmp_path):
+    service = AnsibleNATSService(
+        ServiceConfig(
+            nats_servers=["nats://127.0.0.1:4222"],
+            nats_instance_id="default",
+            js_stream="BK_ANS_EXEC_TASKS",
+            js_subject_prefix="bk.ans_exec.tasks",
+            js_durable="ansible-executor",
+            state_db_path=str(tmp_path / "task.db"),
+        )
+    )
+    service.nc = DummyNATSClient({"success": True}, max_payload=8 * 1024)
+
+    payload = {
+        "task_id": "task-unreachable",
+        "success": False,
+        "error": "ansible adhoc failed with exit code 4",
+        "result": [
+            {
+                "host": "10.233.2.31",
+                "status": "failed",
+                "raw_status": "UNREACHABLE",
+                "stdout": "x" * 20000,
+                "stderr": "Failed to connect to the host via ssh: Connection timed out",
+                "error_message": "Failed to connect to the host via ssh: Connection timed out",
+                "exit_code": 4,
+            }
+        ],
+        "result_summary": {
+            "stdout_combined": "x" * 20000,
+            "host_count": 1,
+            "output_truncated": True,
+            "output_bytes_total": 20000,
+            "output_bytes_retained": 20000,
+            "output_max_bytes": 20000,
+        },
+    }
+
+    callback_payload = service._prepare_callback_payload(payload)
+
+    assert callback_payload["success"] is False
+    assert callback_payload["error"] == "ansible adhoc failed with exit code 4"
+    assert callback_payload["result"][0]["host"] == "10.233.2.31"
+    assert callback_payload["result"][0]["raw_status"] == "UNREACHABLE"
+    assert callback_payload["result"][0]["exit_code"] == 4
+    assert callback_payload["result"][0]["stderr"] == ""
+    assert set(callback_payload["result_summary"]) <= {
+        "host_count",
+        "output_truncated",
+        "output_bytes_total",
+        "output_bytes_retained",
+        "output_max_bytes",
+        "callback_payload_truncated",
+    }
+    assert "failure_host" not in callback_payload["result_summary"]
+    assert "failure_stderr" not in callback_payload["result_summary"]
+
+
 @pytest.mark.asyncio
 async def test_enqueue_callback_retry_uses_compact_payload(tmp_path):
     service = AnsibleNATSService(
@@ -431,13 +592,358 @@ async def test_enqueue_callback_retry_uses_compact_payload(tmp_path):
         }
     )
 
-    await service._enqueue_callback_retry({"subject": "job.ansible_task_callback"}, payload, "callback failed")
+    await service._enqueue_callback_retry(
+        {"subject": "job.ansible_task_callback", "context": {"attempt_id": "a1", "token": "callback-secret"}},
+        payload,
+        "callback failed",
+    )
 
     subject, published = service.js.published[0]
     assert subject == "ansible_executor.callback.retry.default"
     assert len(json.dumps(published, ensure_ascii=False).encode("utf-8")) < service.nc.max_payload
     assert published["payload"]["callback_payload_truncated"] is True
     assert published["payload"]["result"] == ""
+    assert published["callback"]["context"]["token"] == "***"
+
+
+def test_callback_retry_reloads_token_from_encrypted_callback_secret(tmp_path):
+    service = _make_service(tmp_path)
+    callback = {
+        "subject": "job.ansible_task_callback",
+        "context": {"execution_id": 1, "attempt_id": "a1", "token": "callback-secret"},
+    }
+    service.task_store.create_if_absent(
+        "task-callback-ref",
+        "queued",
+        {"task_id": "task-callback-ref", "callback": callback},
+        callback,
+        service._now_iso(),
+    )
+    service.task_store.update_execution_result(
+        "task-callback-ref",
+        "success",
+        {"task_id": "task-callback-ref", "success": True},
+        service._now_iso(),
+    )
+    assert service.task_store.get_execution_payload("task-callback-ref") is None
+
+    loaded = service._load_callback(
+        "task-callback-ref",
+        {"subject": "job.ansible_task_callback", "context": {"token": "***"}},
+    )
+
+    assert loaded["context"]["token"] == "callback-secret"
+
+
+@pytest.mark.asyncio
+async def test_retry_publish_failure_remains_pending_and_is_recoverable(tmp_path, monkeypatch):
+    service = _make_service(tmp_path)
+    service.nc = DummyNATSClient({"success": True})
+    callback = {
+        "subject": "job.ansible_task_callback",
+        "context": {"execution_id": 1, "attempt_id": "a1", "token": "callback-secret"},
+    }
+    result = {"task_id": "task-retry-publish", "success": True}
+    service.task_store.create_if_absent(
+        result["task_id"],
+        "queued",
+        {**result, "callback": callback},
+        callback,
+        service._now_iso(),
+    )
+    service.task_store.update_execution_result(
+        result["task_id"],
+        "success",
+        result,
+        service._now_iso(),
+    )
+
+    async def callback_fails(callback_config, callback_payload):
+        raise RuntimeError("server unavailable")
+
+    async def retry_publish_fails(callback_config, callback_payload, reason):
+        raise RuntimeError("jetstream unavailable")
+
+    monkeypatch.setattr(service, "_invoke_callback", callback_fails)
+    monkeypatch.setattr(service, "_enqueue_callback_retry", retry_publish_fails)
+
+    with pytest.raises(RuntimeError, match="jetstream unavailable"):
+        await service._deliver_callback_result(result["task_id"], callback, result, "success")
+
+    assert service.task_store.get_task(result["task_id"])["callback_status"] == "pending"
+
+    published = []
+
+    async def retry_publish_succeeds(callback_config, callback_payload, reason):
+        published.append((callback_config, callback_payload, reason))
+
+    monkeypatch.setattr(service, "_enqueue_callback_retry", retry_publish_succeeds)
+    await service._resume_pending_callback(result["task_id"])
+
+    assert published
+    assert service.task_store.get_task(result["task_id"])["callback_status"] == "failed"
+
+
+@pytest.mark.asyncio
+async def test_retry_consumer_sent_state_fences_late_failed_write(tmp_path, monkeypatch):
+    service = _make_service(tmp_path)
+    service.nc = DummyNATSClient({"success": True})
+    callback = {"subject": "job.ansible_task_callback", "context": {"token": "callback-secret"}}
+    result = {"task_id": "task-retry-race", "success": True}
+    service.task_store.create_if_absent(
+        result["task_id"],
+        "queued",
+        {**result, "callback": callback},
+        callback,
+        service._now_iso(),
+    )
+    service.task_store.update_execution_result(
+        result["task_id"],
+        "success",
+        result,
+        service._now_iso(),
+    )
+
+    async def callback_fails(callback_config, callback_payload):
+        raise RuntimeError("response lost")
+
+    async def retry_is_consumed_before_publish_returns(callback_config, callback_payload, reason):
+        service.task_store.update_callback_status(
+            result["task_id"],
+            "sent",
+            result,
+            service._now_iso(),
+            preserve_status="success",
+        )
+
+    monkeypatch.setattr(service, "_invoke_callback", callback_fails)
+    monkeypatch.setattr(
+        service,
+        "_enqueue_callback_retry",
+        retry_is_consumed_before_publish_returns,
+    )
+
+    await service._deliver_callback_result(result["task_id"], callback, result, "success")
+
+    stored = service.task_store.get_task(result["task_id"])
+    assert stored["status"] == "success"
+    assert stored["callback_status"] == "sent"
+    assert service.task_store.get_callback_config(result["task_id"]) is None
+
+
+@pytest.mark.asyncio
+async def test_worker_final_dlq_clears_all_callback_material(tmp_path, monkeypatch):
+    service = _make_service(tmp_path)
+    service.nc = RecordingNATSClient()
+    callback = {
+        "subject": "job.ansible_task_callback",
+        "context": {"execution_id": 1, "attempt_id": "a1", "token": "callback-secret"},
+    }
+    service.task_store.create_if_absent(
+        "task-main-dlq",
+        "queued",
+        {"task_id": "task-main-dlq", "callback": callback},
+        callback,
+        service._now_iso(),
+    )
+    task = QueuedTask(
+        task_id="task-main-dlq",
+        task_type="adhoc",
+        payload={"task_id": "task-main-dlq", "callback": {"context": {"token": "***"}}},
+        callback={"subject": callback["subject"], "context": {"token": "***"}},
+        instance_id="default",
+    )
+
+    class TaskMessage:
+        data = json.dumps(task.to_json()).encode("utf-8")
+        metadata = DummyMetadata(service.config.js_max_deliver)
+        subject = "bk.ans_exec.tasks.adhoc.default"
+        acked = False
+
+        async def ack(self):
+            self.acked = True
+
+        async def nak(self):
+            raise AssertionError("最终投递不应 NAK")
+
+        async def in_progress(self):
+            return None
+
+    message = TaskMessage()
+
+    class TaskSubscription:
+        calls = 0
+
+        async def fetch(self, batch, timeout):
+            self.calls += 1
+            if self.calls == 1:
+                return [message]
+            raise asyncio.CancelledError
+
+    async def execution_fails(message_arg, task_arg, owner_id):
+        raise RuntimeError("execution failed")
+
+    service.psub = TaskSubscription()
+    monkeypatch.setattr(service, "_run_task_with_ack_progress", execution_fails)
+
+    with pytest.raises(asyncio.CancelledError):
+        await service._worker_loop(1)
+
+    assert message.acked is True
+    assert service.task_store.get_callback_config(task.task_id) is None
+    assert service.task_store.get_execution_payload(task.task_id) is None
+    assert service.nc.published[0][0] == service.config.dlq_subject
+
+
+@pytest.mark.asyncio
+async def test_claim_observing_terminal_resumes_pending_callback_before_ack(tmp_path, monkeypatch):
+    service = _make_service(tmp_path)
+    task = QueuedTask(
+        task_id="task-claim-terminal",
+        task_type="adhoc",
+        payload={"task_id": "task-claim-terminal"},
+        callback={},
+        instance_id="default",
+    )
+
+    class TaskMessage:
+        data = json.dumps(task.to_json()).encode("utf-8")
+        metadata = DummyMetadata(1)
+        subject = "bk.ans_exec.tasks.adhoc.default"
+        acked = False
+
+        async def ack(self):
+            self.acked = True
+
+        async def nak(self):
+            raise AssertionError("terminal task 不应 NAK")
+
+    message = TaskMessage()
+
+    class TaskSubscription:
+        calls = 0
+
+        async def fetch(self, batch, timeout):
+            self.calls += 1
+            if self.calls == 1:
+                return [message]
+            raise asyncio.CancelledError
+
+    resumed = []
+
+    async def resume_pending(task_id):
+        resumed.append(task_id)
+
+    service.psub = TaskSubscription()
+    monkeypatch.setattr(service.task_store, "get_status", lambda task_id: "queued")
+    monkeypatch.setattr(
+        service.task_store,
+        "claim_task",
+        lambda *args, **kwargs: {"claimed": False, "reason": "terminal"},
+    )
+    monkeypatch.setattr(service, "_resume_pending_callback", resume_pending)
+
+    with pytest.raises(asyncio.CancelledError):
+        await service._worker_loop(1)
+
+    assert resumed == [task.task_id]
+    assert message.acked is True
+
+
+@pytest.mark.asyncio
+async def test_callback_retry_exhaustion_clears_encrypted_callback(tmp_path, monkeypatch):
+    service = _make_service(tmp_path)
+    service.nc = RecordingNATSClient()
+    callback = {
+        "subject": "job.ansible_task_callback",
+        "context": {"execution_id": 1, "attempt_id": "a1", "token": "callback-secret"},
+    }
+    service.task_store.create_if_absent(
+        "task-callback-dlq",
+        "queued",
+        {"task_id": "task-callback-dlq", "callback": callback},
+        callback,
+        service._now_iso(),
+    )
+
+    class RetryMessage:
+        def __init__(self):
+            self.data = json.dumps(
+                {
+                    "task_id": "task-callback-dlq",
+                    "callback": {"subject": callback["subject"], "context": {"token": "***"}},
+                    "payload": {"task_id": "task-callback-dlq", "success": True},
+                }
+            ).encode("utf-8")
+            self.metadata = DummyMetadata(service.config.js_max_deliver)
+            self.acked = False
+
+        async def ack(self):
+            self.acked = True
+
+        async def nak(self):
+            raise AssertionError("最终重试不应 NAK")
+
+    message = RetryMessage()
+
+    class RetrySubscription:
+        def __init__(self):
+            self.calls = 0
+
+        async def fetch(self, batch, timeout):
+            self.calls += 1
+            if self.calls == 1:
+                return [message]
+            raise asyncio.CancelledError
+
+    async def fail_callback(callback_config, payload):
+        raise RuntimeError("callback unavailable")
+
+    service.retry_psub = RetrySubscription()
+    monkeypatch.setattr(service, "_invoke_callback", fail_callback)
+
+    with pytest.raises(asyncio.CancelledError):
+        await service._callback_retry_loop()
+
+    assert message.acked is True
+    assert service.task_store.get_callback_config("task-callback-dlq") is None
+    assert service.nc.published[0][0] == service.config.dlq_subject
+
+
+@pytest.mark.asyncio
+async def test_malformed_callback_retry_exhaustion_is_acked(tmp_path):
+    service = _make_service(tmp_path)
+    service.nc = RecordingNATSClient()
+
+    class MalformedMessage:
+        data = b"not-json"
+        metadata = DummyMetadata(service.config.js_max_deliver)
+        acked = False
+
+        async def ack(self):
+            self.acked = True
+
+        async def nak(self):
+            raise AssertionError("最终重试不应 NAK")
+
+    message = MalformedMessage()
+
+    class RetrySubscription:
+        calls = 0
+
+        async def fetch(self, batch, timeout):
+            self.calls += 1
+            if self.calls == 1:
+                return [message]
+            raise asyncio.CancelledError
+
+    service.retry_psub = RetrySubscription()
+
+    with pytest.raises(asyncio.CancelledError):
+        await service._callback_retry_loop()
+
+    assert message.acked is True
+    assert service.nc.published[0][0] == service.config.dlq_subject
 
 
 def test_build_task_result_keeps_structured_results_when_output_is_truncated(monkeypatch):
@@ -459,6 +965,10 @@ def test_build_task_result_keeps_structured_results_when_output_is_truncated(mon
             "output_bytes_total": 1024,
             "output_bytes_retained": 32,
             "output_max_bytes": 32,
+            "stream_lines_dropped": 17,
+            "stream_publish_failures": 2,
+            "stream_flush_timed_out": True,
+            "stream_line_chunks": 3,
         },
         "",
     )
@@ -469,6 +979,122 @@ def test_build_task_result_keeps_structured_results_when_output_is_truncated(mon
     assert result["result_summary"]["output_bytes_total"] == 1024
     assert result["result_summary"]["output_bytes_retained"] == 32
     assert result["result_summary"]["output_max_bytes"] == 32
+    assert result["result_summary"]["stream_lines_dropped"] == 17
+    assert result["result_summary"]["stream_publish_failures"] == 2
+    assert result["result_summary"]["stream_flush_timed_out"] is True
+    assert result["result_summary"]["stream_line_chunks"] == 3
+    assert "failure_host" not in result["result_summary"]
+
+
+def test_build_task_result_logs_and_summarizes_ansible_failure(caplog):
+    sentinel_password = "must-not-be-logged-password-xyz"
+    task = QueuedTask(
+        task_id="task-unreachable",
+        task_type="adhoc",
+        payload={"task_id": "task-unreachable"},
+        callback={},
+        instance_id="default",
+    )
+    output = f"10.233.2.31 | UNREACHABLE! => password={sentinel_password} " "Failed to connect to the host via ssh: Connection timed out"
+
+    with caplog.at_level("WARNING", logger="core.config"):
+        result = AnsibleNATSService._build_task_result(
+            task,
+            "owner-a",
+            "2026-06-02T00:00:00+00:00",
+            4,
+            output,
+            {"truncated": False, "output_bytes_total": len(output), "output_bytes_retained": len(output), "output_max_bytes": 0},
+            "",
+        )
+
+    assert result["success"] is False
+    assert result["error"] == "ansible adhoc failed with exit code 4"
+    assert result["result"][0]["host"] == "10.233.2.31"
+    assert result["result"][0]["raw_status"] == "UNREACHABLE!"
+    assert "failure_host" not in result["result_summary"]
+    assert "failure_stderr" not in result["result_summary"]
+
+    expected_stderr = sanitize_failure_text(f"password={sentinel_password} Failed to connect to the host via ssh: Connection timed out")
+    records = [item for item in caplog.records if item.msg == ANSIBLE_TASK_FAILED_LOG_TEMPLATE]
+    assert len(records) == 1
+    record = records[0]
+    assert record.levelname == "WARNING"
+    assert record.args == (
+        "task-unreachable",
+        "adhoc",
+        "ansible adhoc failed with exit code 4",
+        "10.233.2.31",
+        "UNREACHABLE!",
+        4,
+        expected_stderr,
+        False,
+        "target_unreachable",
+    )
+    rendered = record.getMessage()
+    assert rendered.startswith("event=ansible_task_failed")
+    assert "task_id=task-unreachable" in rendered
+    assert "host_status=UNREACHABLE!" in rendered
+    assert "Connection timed out" in rendered
+    assert sentinel_password not in rendered
+    assert sentinel_password not in "".join(map(str, record.args))
+    assert output not in rendered
+
+
+def test_build_task_result_classifies_ssh_algorithm_mismatch_without_changing_unreachable_status(caplog):
+    from service.failure_summary import classify_task_failure
+
+    sentinel_password = "must-not-be-logged-password-xyz"
+    negotiate = (
+        "Failed to connect to the host via ssh: Unable to negotiate with the host port 22: "
+        "no matching key exchange method found. Their offer: gss-group1-sha1-toWM5Slw5"
+    )
+    task = QueuedTask(
+        task_id="task-kex-mismatch",
+        task_type="adhoc",
+        payload={"task_id": "task-kex-mismatch"},
+        callback={},
+        instance_id="default",
+    )
+    output = f"10.233.2.31 | UNREACHABLE! => password={sentinel_password} {negotiate}"
+
+    with caplog.at_level("WARNING", logger="core.config"):
+        result = AnsibleNATSService._build_task_result(
+            task,
+            "owner-a",
+            "2026-06-02T00:00:00+00:00",
+            4,
+            output,
+            {"truncated": False, "output_bytes_total": len(output), "output_bytes_retained": len(output), "output_max_bytes": 0},
+            "",
+        )
+
+    assert result["success"] is False
+    assert result["error"] == "ansible adhoc failed with exit code 4"
+    assert result["result"][0]["raw_status"] == "UNREACHABLE!"
+    assert result["result"][0]["host"] == "10.233.2.31"
+    assert "failure_status" not in result["result_summary"]
+    assert "failure_stderr" not in result["result_summary"]
+    assert classify_task_failure(
+        {"failure_status": "UNREACHABLE!", "failure_stderr": negotiate},
+        result["error"],
+    ) == "ssh_algorithm_mismatch"
+    assert classify_task_failure(
+        {"failure_status": "UNREACHABLE!", "failure_stderr": "Failed to connect to the host via ssh: Connection timed out"},
+        result["error"],
+    ) == "target_unreachable"
+    records = [item for item in caplog.records if item.msg == ANSIBLE_TASK_FAILED_LOG_TEMPLATE]
+    assert len(records) == 1
+    record = records[0]
+    assert record.args[-1] == "ssh_algorithm_mismatch"
+    assert record.args[4] == "UNREACHABLE!"
+    rendered = record.getMessage()
+    assert rendered.startswith("event=ansible_task_failed")
+    assert "host_status=UNREACHABLE!" in rendered
+    assert "error_type=ssh_algorithm_mismatch" in rendered
+    assert "no matching key exchange method found" in rendered
+    assert sentinel_password not in rendered
+    assert sentinel_password not in "".join(map(str, record.args))
 
 
 class RecordingNATSClient(DummyNATSClient):
@@ -534,6 +1160,200 @@ async def test_run_task_forwards_stream_context_to_run_command(tmp_path, monkeyp
     assert callable(captured["stream_publish"])
     # The publisher wrapper routes to the core NATS publish on self.nc.
     assert service.nc.published == [("bk.ans_exec.stream.exec-9", b'{"line": "hi"}')]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("module", ["raw", "shell"])
+async def test_run_task_uses_remote_shell_stream_for_job_script(tmp_path, monkeypatch, module):
+    service = _make_service(tmp_path)
+    service.nc = RecordingNATSClient()
+    captured = {}
+
+    request = type(
+        "R",
+        (),
+        {
+            "execute_timeout": 90,
+            "stream_remote_output": True,
+            "module": module,
+            "module_args": "echo first; sleep 20; echo second",
+            "extra_vars": {"ansible_shell_executable": "/bin/bash"},
+            "host_credentials": [{"host": "10.1.1.8", "user": "root"}],
+        },
+    )()
+    monkeypatch.setattr("service.nats_service.to_adhoc_request", lambda payload: request)
+    monkeypatch.setattr("service.nats_service.prepare_adhoc_execution", lambda prepared: (["ansible", "all"], tmp_path))
+    monkeypatch.setattr("service.nats_service.cleanup_workspace", lambda workspace: None)
+
+    async def fake_remote_stream(command, **kwargs):
+        captured["command"] = command
+        captured.update(kwargs)
+        return (
+            0,
+            "host | CHANGED | rc=0 >>\nfirst\nsecond",
+            {
+                "truncated": False,
+                "output_bytes_total": 13,
+                "output_bytes_retained": 13,
+                "output_max_bytes": 262144,
+            },
+        )
+
+    async def fail_run_command(*args, **kwargs):
+        raise AssertionError("buffered ansible CLI path must not be used")
+
+    monkeypatch.setattr("service.nats_service.run_remote_shell_stream", fake_remote_stream)
+    monkeypatch.setattr("service.nats_service.run_command", fail_run_command)
+    monkeypatch.setattr(service.task_store, "update_execution_result", lambda *a, **k: True)
+    monkeypatch.setattr(service.task_store, "update_callback_status", lambda *a, **k: True)
+
+    task = QueuedTask(
+        task_id="task-remote-stream",
+        task_type="adhoc",
+        payload={
+            "task_id": "task-remote-stream",
+            "stream_log_topic": "job.stream.23.ansible",
+            "execution_id": "23",
+        },
+        callback=None,
+        instance_id="default",
+    )
+
+    result = await service._run_task(task, "owner-a")
+
+    assert result["success"] is True
+    assert captured["script_content"] == request.module_args
+    assert captured["shell_executable"] == "/bin/bash"
+    assert captured["host_credentials"] == [{"host": "10.1.1.8", "user": "root"}]
+    assert captured["workspace"] == tmp_path
+    assert captured["stream_log_topic"] == "job.stream.23.ansible"
+    assert captured["execution_id"] == "23"
+    assert callable(captured["stream_publish"])
+
+
+@pytest.mark.asyncio
+async def test_run_task_surfaces_linux_script_delivery_error_as_host_result(tmp_path, monkeypatch):
+    service = _make_service(tmp_path)
+    service.nc = RecordingNATSClient()
+    request = type(
+        "R",
+        (),
+        {
+            "execute_timeout": 90,
+            "stream_remote_output": True,
+            "module": "raw",
+            "module_args": "echo hello",
+            "extra_vars": {},
+            "host_credentials": [{"host": "10.1.1.8"}],
+        },
+    )()
+    monkeypatch.setattr("service.nats_service.to_adhoc_request", lambda payload: request)
+    monkeypatch.setattr("service.nats_service.prepare_adhoc_execution", lambda prepared: (["ansible", "all"], tmp_path))
+    monkeypatch.setattr("service.nats_service.cleanup_workspace", lambda workspace: None)
+
+    async def fail_delivery(*_args, **_kwargs):
+        raise ScriptDeliveryError("Linux script exceeds 512 KiB limit: 600000 bytes", ["10.1.1.8"])
+
+    monkeypatch.setattr("service.nats_service.run_remote_shell_stream", fail_delivery)
+    monkeypatch.setattr(service.task_store, "update_execution_result", lambda *a, **k: True)
+    monkeypatch.setattr(service.task_store, "update_callback_status", lambda *a, **k: True)
+
+    task = QueuedTask(
+        task_id="task-script-limit",
+        task_type="adhoc",
+        payload={
+            "task_id": "task-script-limit",
+            "stream_log_topic": "job.stream.24.ansible",
+            "execution_id": "24",
+        },
+        callback=None,
+        instance_id="default",
+    )
+
+    result = await service._run_task(task, "owner-a")
+
+    assert result["success"] is False
+    assert result["result"][0]["host"] == "10.1.1.8"
+    assert result["result"][0]["status"] == "failed"
+    assert "512 KiB" in result["result"][0]["error_message"]
+    assert "回调结果格式非法" not in str(result)
+
+
+@pytest.mark.parametrize(
+    ("script_type", "script", "bat_args"),
+    [
+        ("powershell", "Write-Output first", None),
+        ("bat", "@echo %1", ["北京", "", "D:\\app logs"]),
+    ],
+)
+@pytest.mark.asyncio
+async def test_run_task_uses_winrm_file_stream_for_windows_job_script(tmp_path, monkeypatch, script_type, script, bat_args):
+    service = _make_service(tmp_path)
+    service.nc = RecordingNATSClient()
+    captured = {}
+
+    request = type(
+        "R",
+        (),
+        {
+            "execute_timeout": 90,
+            "stream_remote_output": True,
+            "stream_remote_type": script_type,
+            "module": "win_shell",
+            "module_args": script,
+            "host_credentials": [{"host": "10.10.90.120"}],
+            "extra_vars": {"bklite_secret_bat_args": bat_args} if bat_args else {},
+            "task_id": "task-windows-stream",
+        },
+    )()
+    monkeypatch.setattr("service.nats_service.to_adhoc_request", lambda payload: request)
+
+    def fail_prepare_adhoc(*args, **kwargs):
+        raise AssertionError("Windows job script must not be placed in ansible adhoc arguments")
+
+    monkeypatch.setattr("service.nats_service.prepare_adhoc_execution", fail_prepare_adhoc)
+    monkeypatch.setattr("service.nats_service.cleanup_workspace", lambda workspace: None)
+
+    async def fake_winrm_stream(host_credentials, **kwargs):
+        captured["host_credentials"] = host_credentials
+        captured.update(kwargs)
+        return (
+            0,
+            "10.10.90.120 | CHANGED | rc=0 >>\nfirst\nsecond",
+            {
+                "truncated": False,
+                "output_bytes_total": 13,
+                "output_bytes_retained": 13,
+                "output_max_bytes": 262144,
+            },
+        )
+
+    monkeypatch.setattr("service.nats_service.run_winrm_stream", fake_winrm_stream)
+    monkeypatch.setattr(service.task_store, "update_execution_result", lambda *a, **k: True)
+    monkeypatch.setattr(service.task_store, "update_callback_status", lambda *a, **k: True)
+
+    task = QueuedTask(
+        task_id="task-windows-stream",
+        task_type="adhoc",
+        payload={
+            "task_id": "task-windows-stream",
+            "stream_log_topic": "job.stream.31.ansible",
+            "execution_id": "31",
+        },
+        callback=None,
+        instance_id="default",
+    )
+
+    result = await service._run_task(task, "owner-a")
+
+    assert result["success"] is True
+    assert captured["host_credentials"] == [{"host": "10.10.90.120"}]
+    assert captured["script_type"] == script_type
+    assert captured["bat_args"] == bat_args
+    assert captured["timeout"] == 90
+    assert captured["stream_log_topic"] == "job.stream.31.ansible"
+    assert captured["execution_id"] == "31"
+    assert captured["script_content"] == script
 
 
 @pytest.mark.asyncio

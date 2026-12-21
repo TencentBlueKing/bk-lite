@@ -29,6 +29,9 @@ from pathlib import Path
 import pytest
 import yaml
 
+from apps.core.utils.loader import LanguageLoader
+from apps.monitor.tests.snmp_contract_helpers import same_metric_field
+
 SERVER_ROOT = Path(__file__).resolve().parents[3]
 PLUGINS = SERVER_ROOT / "apps" / "monitor" / "support-files" / "plugins" / "Telegraf"
 BDCOM_DIR = PLUGINS / "snmp" / "switch_bdcom"
@@ -84,7 +87,7 @@ def toml_text():
 @pytest.fixture(scope="module")
 def languages():
     return {
-        lang: yaml.safe_load((LANGUAGE_DIR / f"{lang}.yaml").read_text(encoding="utf-8"))
+        lang: LanguageLoader("monitor", lang).translations
         for lang in ("zh-Hans", "en")
     }
 
@@ -162,9 +165,7 @@ def test_interface_hc_metrics_match_cisco(metrics, cisco_metrics):
     for name in INTERFACE_METRICS:
         assert name in ext, f"{name} must be declared"
         for field in ("metric_group", "unit", "query", "dimensions"):
-            assert ext[name][field] == cis[name][field], f"{name}.{field} drift vs Cisco"
-
-
+            assert same_metric_field(field, ext[name][field], cis[name][field]), f"{name}.{field} drift vs Cisco"
 # --------------------------------------------------------------------------- #
 # memory: used/free bytes, usage = used/(used+free)*100
 # --------------------------------------------------------------------------- #
@@ -249,12 +250,12 @@ def test_toml_collects_64bit_ifhc_counters(toml_text):
 
 
 # --------------------------------------------------------------------------- #
-# metrics.json is a brand delta: must NOT re-declare baseline uptime
+# metrics.json embeds the common metrics that the child template actually emits
 # --------------------------------------------------------------------------- #
 @pytest.mark.unit
-def test_metrics_is_brand_delta_without_baseline_uptime(metrics):
+def test_metrics_embeds_deployed_snmp_floor(metrics):
     names = {m["name"] for m in metrics["metrics"]}
-    assert "snmp_uptime" not in names, "uptime belongs to the SNMP base, not the brand delta"
+    assert {"snmp_uptime", "interface_ifHCInOctets", "interface_ifHCOutOctets"} <= names
 
 
 # --------------------------------------------------------------------------- #
@@ -376,5 +377,7 @@ def test_shared_dashboard_no_brand_special_case():
 # --------------------------------------------------------------------------- #
 @pytest.mark.unit
 def test_passwords_use_template_vars_not_plaintext(toml_text):
-    for field in ("auth_password", "priv_password"):
-        assert f'{field} = "{{{{ {field} }}}}"' in toml_text, f"{field} must be templated"
+    assert 'auth_password = "${AUTH_PASSWORD__{{ config_id }}}"' in toml_text
+    assert 'priv_password = "${PRIV_PASSWORD__{{ config_id }}}"' in toml_text
+    assert '{{ auth_password }}' not in toml_text
+    assert '{{ priv_password }}' not in toml_text

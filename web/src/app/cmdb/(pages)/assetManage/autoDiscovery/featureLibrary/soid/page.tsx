@@ -1,14 +1,16 @@
 'use client';
 
-import React, { useState, useEffect, useRef, useCallback } from 'react';
-import styles from './index.module.scss';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import OperateOid from './components/operateOid';
 import CustomTable from '@/components/custom-table';
+import SearchActionBar from '@/components/search-action-bar';
 import PermissionWrapper from '@/components/permission';
+import { PlusOutlined } from '@ant-design/icons';
 import { getNetworkDeviceOptions } from '@/app/cmdb/constants/professCollection';
-import { Button, Input, Select, Modal, message, Space } from 'antd';
+import { Button, Select, Modal, message } from 'antd';
 import { useTranslation } from '@/utils/i18n';
 import { useOidApi } from '@/app/cmdb/api';
+import { useSearchParams } from 'next/navigation';
 
 const { Option } = Select;
 
@@ -24,6 +26,8 @@ interface ListItem {
 
 const OidLibrary: React.FC = () => {
   const { t } = useTranslation();
+  const searchParams = useSearchParams();
+  const oidFromUrl = (searchParams.get('oid') || '').trim();
 
   const { getOidList, deleteOid } = useOidApi();
 
@@ -36,12 +40,12 @@ const OidLibrary: React.FC = () => {
     pageSize: 20,
   });
 
-  const deviceTypeList = getNetworkDeviceOptions(t);
+  const deviceTypeList = useMemo(() => getNetworkDeviceOptions(t), [t]);
   const [deviceType, setDeviceType] = useState<string[]>([]);
   const [tableLoading, setTableLoading] = useState<boolean>(false);
   const [operateVisible, setOperateVisible] = useState<boolean>(false);
-  const [searchKey, setSearchKey] = useState<string>('');
-  const [filterType, setFilterType] = useState<string>('version');
+  const [searchKey, setSearchKey] = useState<string>(oidFromUrl);
+  const [filterType, setFilterType] = useState<string>(oidFromUrl ? 'oid' : 'version');
   const [dataList, setDataList] = useState<ListItem[]>([]);
   const [columns, setColumns] = useState<any[]>([]);
   const [currentRow, setCurrentRow] = useState<ListItem | null>(null);
@@ -313,48 +317,54 @@ const OidLibrary: React.FC = () => {
   };
 
   return (
-    <div className="oid-library-container">
-      <div className="nav-box flex justify-between mb-[20px]">
-        <div className={`flex items-center ${styles.wrapper}`}>
-          <Space.Compact>
-            <Select
-              value={filterType}
-              style={{ width: 90 }}
-              onChange={handleFilterTypeChange}
-              className="!rounded-r-none"
-            >
-              <Option value="version">{t('OidLibrary.model')}</Option>
-              <Option value="oid">OID</Option>
-              <Option value="brand">{t('OidLibrary.brand')}</Option>
-            </Select>
-            <Input
-              allowClear
-              value={searchKey}
-              placeholder={t('common.search')}
-              style={{ width: 250 }}
-              onChange={(e) => setSearchKey(e.target.value)}
-              onPressEnter={handleFilterChange}
-              onClear={handleFilterClear}
-              className="!rounded-l-none"
-            />
-          </Space.Compact>
-        </div>
-        <PermissionWrapper requiredPermissions={['Add']}>
-          <Button type="primary" onClick={() => operateMap('add')}>
-            {t('OidLibrary.newMapping')}
-          </Button>
-        </PermissionWrapper>
+    <div className="oid-library-container flex h-full min-h-0 flex-1 flex-col overflow-hidden">
+      <div className="shrink-0 px-4 pb-3 pt-4">
+        <h2 className="m-0 text-base font-semibold text-[var(--color-text-1)]">
+          {t('OidLibrary.soidTitle')}
+        </h2>
+        <p className="mb-0 mt-1 text-xs text-[var(--color-text-3)]">
+          {t('OidLibrary.soidMessage')}
+        </p>
       </div>
-      <CustomTable
-        size="middle"
-        rowKey="id"
-        loading={tableLoading}
-        columns={columns}
-        dataSource={dataList}
-        pagination={pagination}
-        onChange={handleTableChange}
-        scroll={{ y: 'calc(100vh - 450px)' }}
+      <SearchActionBar
+        filters={(
+          <Select
+            value={filterType}
+            style={{ width: 90 }}
+            onChange={handleFilterTypeChange}
+          >
+            <Option value="version">{t('OidLibrary.model')}</Option>
+            <Option value="oid">OID</Option>
+            <Option value="brand">{t('OidLibrary.brand')}</Option>
+          </Select>
+        )}
+        searchProps={{
+          allowClear: true,
+          value: searchKey,
+          placeholder: t('common.search'),
+          onChange: (e) => setSearchKey(e.target.value),
+          onSearch: handleFilterChange,
+          onClear: handleFilterClear,
+        }}
+        actions={(
+          <PermissionWrapper requiredPermissions={['Add']}>
+            <Button type="primary" icon={<PlusOutlined />} onClick={() => operateMap('add')}>
+              {t('common.new')}
+            </Button>
+          </PermissionWrapper>
+        )}
       />
+      <div className="min-h-0 h-full flex-1 overflow-hidden">
+        <CustomTable
+          size="middle"
+          rowKey="id"
+          loading={tableLoading}
+          columns={columns}
+          dataSource={dataList}
+          pagination={pagination}
+          onChange={handleTableChange}
+        />
+      </div>
       <OperateOid
         visible={operateVisible}
         data={currentRow}

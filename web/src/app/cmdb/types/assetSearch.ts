@@ -1,6 +1,7 @@
 export interface AssetListItem {
   model_id: string;
-  _id: number;
+  inst_uuid?: string;
+  _id?: number | string;
   inst_name?: string;
   organization?: number[];
   organization_display?: string;
@@ -25,11 +26,12 @@ export interface SearchByModelParams {
   page?: number;
   page_size?: number;
   case_sensitive?: boolean;
+  include_count?: boolean;
 }
 
 export interface SearchByModelResponse {
   model_id: string;
-  total: number;
+  total?: number;
   page: number;
   page_size: number;
   data: AssetListItem[];
@@ -51,5 +53,6 @@ export interface InstDetailItem {
   key: string;
   label?: string;
   children: unknown;
-  id: number;
+  id: number | string;
+  inst_uuid?: string;
 }

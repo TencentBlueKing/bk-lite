@@ -2,8 +2,11 @@
   "collector": "Telegraf",
   "collect_type": "snmp_fs",
   "plugin": "Switch FS SNMP",
-  "plugin_desc": "FS.com 交换机专用 SNMP 采集（FS-PROCESS/MEMORY/SYSTEM-MIB，IANA 私有企业号 52642）。在标准 IF-MIB 接口指标之外，额外采集 FS 私有 OID 的完整设备健康集：CPU 利用率（fsNodeCPUTotal5min）、系统内存（容量/已用，KB）、机箱温度（fsSystemMultipleTemperatureCurrent）、风扇状态（fsSystemFanStatus）与电源状态（fsSystemElectricalInformationStatus）。风扇/电源原始码经 telegraf processors.enum 归一为 1=正常 / 2=异常；内存利用率按 已用/总量 计算。适用品牌型号——FS.com S 系列数据中心/园区交换机（如 S5810/S5800/N8560 系列）。",
+  "plugin_desc": "SNMP monitoring template for FS.com switch. It reports uptime, CPU utilization, memory utilization, temperature, fan, power supply status, and interface traffic (enterprise PEN 52642).",
+  "support_collect_detect": true,
   "status_query": "any({instance_type='switch', collect_type='snmp_fs'}) by (instance_id)",
+  "instance_fact_bindings": [{"fact":"asset.ip","value_type":"ip","resolver":"input","options":{"field":"ip"}}],
+  "instance_summary_columns": [{"fact":"asset.ip","title":"monitor.views.assetIp","order":10}],
   "name": "Switch",
   "icon": "mm-switch_交换机",
   "type": "Network Device",
@@ -13,6 +16,7 @@
     "instance_id"
   ],
   "supplementary_indicators": [
+    "snmp_uptime",
     "device_cpu_usage",
     "device_memory_usage",
     "device_temperature_celsius",
@@ -23,11 +27,16 @@
     {
       "metric_group": "CPU",
       "name": "device_cpu_usage",
-      "query": "avg(device_cpu_usage{instance_type='switch', __$labels__}) by (instance_id)",
+      "query": "device_cpu_usage{instance_type='switch', collect_type='snmp_fs', __$labels__}",
       "display_name": "CPU Utilization",
       "data_type": "Number",
       "unit": "percent",
-      "dimensions": [],
+      "dimensions": [
+        {
+          "name": "index",
+          "description": "SNMP table row index"
+        }
+      ],
       "instance_id_keys": [
         "instance_id"
       ],
@@ -36,11 +45,16 @@
     {
       "metric_group": "Memory",
       "name": "device_memory_total",
-      "query": "device_memory_total{instance_type='switch', __$labels__} * 1024",
+      "query": "device_memory_total{instance_type='switch', collect_type='snmp_fs', __$labels__} * 1024",
       "display_name": "Memory Total",
       "data_type": "Number",
       "unit": "bytes",
-      "dimensions": [],
+      "dimensions": [
+        {
+          "name": "index",
+          "description": "SNMP table row index"
+        }
+      ],
       "instance_id_keys": [
         "instance_id"
       ],
@@ -49,11 +63,16 @@
     {
       "metric_group": "Memory",
       "name": "device_memory_used",
-      "query": "device_memory_used{instance_type='switch', __$labels__} * 1024",
+      "query": "device_memory_used{instance_type='switch', collect_type='snmp_fs', __$labels__} * 1024",
       "display_name": "Memory Used",
       "data_type": "Number",
       "unit": "bytes",
-      "dimensions": [],
+      "dimensions": [
+        {
+          "name": "index",
+          "description": "SNMP table row index"
+        }
+      ],
       "instance_id_keys": [
         "instance_id"
       ],
@@ -62,11 +81,16 @@
     {
       "metric_group": "Memory",
       "name": "device_memory_usage",
-      "query": "sum(device_memory_used{instance_type='switch', __$labels__}) by (instance_id) / sum(device_memory_total{instance_type='switch', __$labels__}) by (instance_id) * 100",
+      "query": "device_memory_used{instance_type='switch', collect_type='snmp_fs', __$labels__} / device_memory_total{instance_type='switch', collect_type='snmp_fs', __$labels__} * 100",
       "display_name": "Memory Utilization",
       "data_type": "Number",
       "unit": "percent",
-      "dimensions": [],
+      "dimensions": [
+        {
+          "name": "index",
+          "description": "SNMP table row index"
+        }
+      ],
       "instance_id_keys": [
         "instance_id"
       ],
@@ -75,11 +99,16 @@
     {
       "metric_group": "Temperature",
       "name": "device_temperature_celsius",
-      "query": "max(device_temperature_celsius{instance_type='switch', __$labels__}) by (instance_id)",
+      "query": "device_temperature_celsius{instance_type='switch', collect_type='snmp_fs', __$labels__}",
       "display_name": "Temperature",
       "data_type": "Number",
       "unit": "celsius",
-      "dimensions": [],
+      "dimensions": [
+        {
+          "name": "index",
+          "description": "SNMP table row index"
+        }
+      ],
       "instance_id_keys": [
         "instance_id"
       ],
@@ -88,33 +117,43 @@
     {
       "metric_group": "Hardware Status",
       "name": "device_fan_state",
-      "query": "max(device_fan_state{instance_type='switch', __$labels__}) by (instance_id)",
+      "query": "device_fan_state{instance_type='switch', collect_type='snmp_fs', __$labels__}",
       "display_name": "Fan State",
       "data_type": "Enum",
-      "unit": "[{\"name\":\"正常\",\"id\":1,\"color\":\"#1ac44a\"},{\"name\":\"异常\",\"id\":2,\"color\":\"#ff4d4f\"}]",
-      "dimensions": [],
+      "unit": "[{\"name\":\"正常\",\"id\":1,\"color\":\"#1ac44a\"},{\"name\":\"异常\",\"id\":2,\"color\":\"#ff4d4f\"},{\"name\":\"未知\",\"id\":3,\"color\":\"#8c8c8c\"}]",
+      "dimensions": [
+        {
+          "name": "index",
+          "description": "SNMP table row index"
+        }
+      ],
       "instance_id_keys": [
         "instance_id"
       ],
-      "description": "This metric reports the fan state of the FS.com switch (FS-SYSTEM-MIB fsSystemFanStatus), normalized via telegraf processors.enum so that 1 = healthy (not-present / ready / normal) and 2 = fault (no-power / abnormal / unknown). Aggregated as the maximum across fans so any faulty fan surfaces. A value greater than 1 indicates a fan failure that can lead to overheating."
+      "description": "This metric reports the fan state of the FS.com switch (FS-SYSTEM-MIB fsSystemFanStatus, 1.3.6.1.4.1.52642.1.1.10.2.1.1.43.1.4), normalized so that 1 = healthy (noexist / existreadypower / normal), 2 = fault (existnopower / powerbutabnormal), 3 = unknown (unknow, grey, does not alert). Only value 2 alerts."
     },
     {
       "metric_group": "Hardware Status",
       "name": "device_psu_state",
-      "query": "max(device_psu_state{instance_type='switch', __$labels__}) by (instance_id)",
+      "query": "device_psu_state{instance_type='switch', collect_type='snmp_fs', __$labels__}",
       "display_name": "PSU State",
       "data_type": "Enum",
-      "unit": "[{\"name\":\"正常\",\"id\":1,\"color\":\"#1ac44a\"},{\"name\":\"异常\",\"id\":2,\"color\":\"#ff4d4f\"}]",
-      "dimensions": [],
+      "unit": "[{\"name\":\"正常\",\"id\":1,\"color\":\"#1ac44a\"},{\"name\":\"异常\",\"id\":2,\"color\":\"#ff4d4f\"},{\"name\":\"未知\",\"id\":3,\"color\":\"#8c8c8c\"}]",
+      "dimensions": [
+        {
+          "name": "index",
+          "description": "SNMP table row index"
+        }
+      ],
       "instance_id_keys": [
         "instance_id"
       ],
-      "description": "This metric reports the power-supply state of the FS.com switch (FS-SYSTEM-MIB fsSystemElectricalInformationStatus), normalized via telegraf processors.enum so that 1 = healthy (not-present / ready / normal) and 2 = fault (no-power / abnormal / unknown). Aggregated as the maximum across supplies so any failed PSU surfaces. A value greater than 1 indicates a power-supply problem."
+      "description": "This metric reports the power-supply state of the FS.com switch (FS-SYSTEM-MIB fsSystemElectricalInformationStatus, 1.3.6.1.4.1.52642.1.1.10.2.1.1.41.1.3), normalized so that 1 = healthy (noexist / existreadypower / normal), 2 = fault (existnopower / powerbutabnormal), 3 = unknown (unknow, grey, does not alert). Only value 2 alerts."
     },
     {
       "metric_group": "Traffic",
       "name": "interface_ifHCInOctets",
-      "query": "rate(interface_ifHCInOctets{instance_type='switch', __$labels__}[5m])",
+      "query": "rate(interface_ifHCInOctets{instance_type='switch', collect_type='snmp_fs', __$labels__}[5m])",
       "display_name": "Interface Incoming Traffic Rate",
       "data_type": "Number",
       "unit": "byteps",
@@ -132,7 +171,7 @@
     {
       "metric_group": "Traffic",
       "name": "interface_ifHCOutOctets",
-      "query": "rate(interface_ifHCOutOctets{instance_type='switch', __$labels__}[5m])",
+      "query": "rate(interface_ifHCOutOctets{instance_type='switch', collect_type='snmp_fs', __$labels__}[5m])",
       "display_name": "Interface Outgoing Traffic Rate",
       "data_type": "Number",
       "unit": "byteps",
@@ -146,6 +185,19 @@
         "instance_id"
       ],
       "description": "This metric calculates the average rate of bytes sent over the past 5 minutes, measured in bytes per second, from the 64-bit IF-MIB ifHCOutOctets counter (ifXTable). The 64-bit counter avoids the rapid wrap of the 32-bit ifOutOctets on high-speed switch ports, keeping the rate accurate."
+    },
+    {
+      "metric_group": "Base",
+      "name": "snmp_uptime",
+      "query": "sum(snmp_uptime{instance_type='switch', collect_type='snmp_fs', __$labels__}/100) by (instance_id)",
+      "display_name": "System Uptime",
+      "data_type": "Number",
+      "unit": "s",
+      "dimensions": [],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "This metric indicates the uptime of the device since the last restart. By monitoring the uptime, network administrators can understand the stability and reliability of the device and identify potential reboot or failure issues."
     }
   ]
 }

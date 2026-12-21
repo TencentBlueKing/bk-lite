@@ -1,9 +1,12 @@
 'use client';
 
+import './register-collect-pilot';
 import React, { useEffect, useState } from 'react';
-import { Button, Empty, Modal, Spin, message } from 'antd';
+import { Button, Modal, Spin, message } from 'antd';
 import { useSearchParams } from 'next/navigation';
-import CodeEditor from '@/app/monitor/components/codeEditor';
+import CodeEditor from '@/components/code-editor';
+import CompactEmptyState from '@/components/compact-empty-state';
+import PermissionWrapper from '@/components/permission';
 import useIntegrationApi from '@/app/monitor/api/integration';
 import { useTranslation } from '@/utils/i18n';
 
@@ -58,7 +61,20 @@ const CollectPage = () => {
           const data = await updateSnmpCollectTemplate(pluginId, { content });
           setContent(data.content || '');
           setInitialContent(data.content || '');
-          message.success(t('monitor.integrations.collectSaveSuccess'));
+          const retryIds = Array.isArray(data.retry_config_ids)
+            ? data.retry_config_ids.map((item) => String(item)).filter(Boolean)
+            : [];
+          if (retryIds.length) {
+            message.warning(
+              t(
+                'monitor.integrations.collectSaveRetry',
+                '采集片段已保存。以下配置正文已变化，未同步，需要重试：{ids}',
+                { ids: retryIds.join('、') }
+              )
+            );
+          } else {
+            message.success(t('monitor.integrations.collectSaveSuccess'));
+          }
         } catch (error: any) {
           message.error(error?.message || t('common.operationFailed'));
         } finally {
@@ -70,7 +86,7 @@ const CollectPage = () => {
 
   if (templateType !== 'snmp') {
     return (
-      <Empty description={t('monitor.integrations.collectNotSupported')} />
+      <CompactEmptyState description={t('monitor.integrations.collectNotSupported')} />
     );
   }
 
@@ -118,16 +134,19 @@ const CollectPage = () => {
         </div>
 
         <div className="my-4 flex justify-end">
-          <Button
-            type="primary"
-            loading={saving}
-            disabled={
-              loading || !!loadError || content.trim() === initialContent.trim()
-            }
-            onClick={handleSave}
+          <PermissionWrapper
+            requiredPermissions={['Add']}
+            permissionPath="/monitor/integration/list/detail/configure"
           >
-            {t('common.save')}
-          </Button>
+            <Button
+              type="primary"
+              loading={saving}
+              disabled={loading || !!loadError || content.trim() === initialContent.trim()}
+              onClick={handleSave}
+            >
+              {t('common.save')}
+            </Button>
+          </PermissionWrapper>
         </div>
       </div>
     </Spin>

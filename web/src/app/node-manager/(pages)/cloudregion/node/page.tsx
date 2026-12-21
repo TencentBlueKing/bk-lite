@@ -14,8 +14,10 @@ import {
   Tooltip,
   Tag,
   Dropdown,
-  Empty
+  Alert
 } from 'antd';
+import CompactEmptyState from '@/components/compact-empty-state';
+import CatalogScopeSegmented from '@/components/catalog-scope-segmented';
 import { DownOutlined, ReloadOutlined } from '@ant-design/icons';
 import Icon from '@/components/icon';
 import type { MenuProps, TableProps } from 'antd';
@@ -41,16 +43,46 @@ import ControllerInstall from './controllerInstall';
 import ControllerUninstall from './controllerUninstall';
 import CollectorOperation from './collectorOperation';
 import { useSearchParams } from 'next/navigation';
+import { useScreenAwareRouter } from '@/console-layout';
 import PermissionWrapper from '@/components/permission';
 import { cloneDeep } from 'lodash';
 import { ColumnItem } from '@/types';
 import CollectorDetailDrawer from './collectorDetail';
 import EditNode from './editNode';
+import BatchEditOrganizations from './batchEditOrganizations';
 import { useCommon } from '@/app/node-manager/context/common';
 import {
+  collectorOperationBlockedMessageKey,
   getCollectorOperationSelection,
+  isCollectorOperationMenuDisabled,
   isControllerOperationDisabled
 } from '@/app/node-manager/utils/nodeOperation';
+import {
+  nextSelectedNodeMap,
+  selectedNodesFromMap,
+  shouldClearNodeSelection
+} from '@/app/node-manager/utils/nodeListSelection';
+import {
+  buildNodeExportRequest,
+  NodeExportScope
+} from '@/app/node-manager/utils/nodeListExport';
+import {
+  listNodeHostedCollectors,
+  listNodeUpgradeableCollectors,
+  listCollectorUpdateHints,
+  parseCollectorQueryNames,
+  isSameCollectorName,
+  collectorDisplayName
+} from '@/app/node-manager/utils/collectorConfig';
+import { MODULE_OBJECT_QUERY_PARAM } from '@/app/monitor/utils/monitorObjectQuery';
+import { buildCollectNeedUpdateAssetUrl } from '@/app/monitor/utils/collectNeedUpdate';
+import {
+  locatedCollectorDetail,
+  nodeLocateFilters,
+  nodeSearchFields,
+  telegrafFocusName,
+  useNodeListDeepLink
+} from './nodeListDeepLink';
 const { confirm } = Modal;
 
 type TableRowSelection<T extends object = object> =
@@ -58,10 +90,11 @@ type TableRowSelection<T extends object = object> =
 
 const Node = () => {
   const { t } = useTranslation();
+  const router = useScreenAwareRouter();
   const cloudId = useCloudId();
   const searchParams = useSearchParams();
   const { isLoading, del } = useApiClient();
-  const { getNodeList, delNode } = useNodeManagerApi();
+  const { getNodeList, delNode, exportNodeList } = useNodeManagerApi();
   const sidecarItems = useSidecarItems();
   const collectorItems = useCollectorItems();
   const statusMap = useTelegrafMap();
@@ -69,13 +102,32 @@ const Node = () => {
   const commonContext = useCommon();
   const nodeStateEnum = commonContext?.nodeStateEnum || {};
   const name = searchParams.get('name') || '';
+  const locateNodeId = (searchParams.get('node_id') || '').trim();
+  const locateNodeIp = (searchParams.get('node_ip') || '').trim();
+  const locatePanel = searchParams.get('panel');
   const notDeployed = searchParams.get('not_deployed');
+  const packCollectorNames = parseCollectorQueryNames(searchParams.get('collector'));
+  const packCollectorNamesRef = useRef(packCollectorNames);
+  packCollectorNamesRef.current = packCollectorNames;
+  const packObjectId = searchParams.get(MODULE_OBJECT_QUERY_PARAM) || '';
+  const packPluginId = searchParams.get('plugin_id') || '';
+  const packAlignAssetUrl = packObjectId
+    ? buildCollectNeedUpdateAssetUrl({
+      monitorObjectId: packObjectId,
+      pluginId: packPluginId || null,
+      needUpdate: true
+    })
+    : '';
   const collectorRef = useRef<ModalRef>(null);
   const controllerRef = useRef<ModalRef>(null);
   const collectorDetailRef = useRef<any>(null);
   const editNodeRef = useRef<ModalRef>(null);
+  const batchEditOrganizationsRef = useRef<ModalRef>(null);
   const [nodeList, setNodeList] = useState<TableDataItem[]>();
   const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
+  const [selectedNodeMap, setSelectedNodeMap] = useState<
+    Map<React.Key, TableDataItem>
+  >(new Map());
   const [loading, setLoading] = useState<boolean>(false);
   const [showNodeTable, setShowNodeTable] = useState<boolean>(true);
   const [taskId, setTaskId] = useState<string>('');
@@ -91,12 +143,23 @@ const Node = () => {
     number | undefined
   >();
   const [activeColumns, setActiveColumns] = useState<ColumnItem[]>([]);
-  const [searchFilters, setSearchFilters] = useState<SearchFilters>({});
+  const [searchFilters, setSearchFilters] = useState<SearchFilters>(() => nodeLocateFilters(locateNodeIp));
+  const searchFieldConfigs = useMemo(
+    () => nodeSearchFields(fieldConfigs, locateNodeIp),
+    [fieldConfigs, locateNodeIp]
+  );
+  const [unassignedOnly, setUnassignedOnly] = useState(false);
+  const [exporting, setExporting] = useState<boolean>(false);
   const [pagination, setPagination] = useState<Pagination>({
     current: 1,
     total: 0,
     pageSize: 20
   });
+
+  const clearNodeSelection = () => {
+    setSelectedRowKeys([]);
+    setSelectedNodeMap(new Map());
+  };
 
   const columns = useColumns({
     checkConfig: (row: TableDataItem) => {
@@ -109,15 +172,25 @@ const Node = () => {
         form: row
       });
     },
-    deleteNode: async (row: TableDataItem) => {
-      try {
-        setLoading(true);
-        await delNode(row.id as string);
-        message.success(t('common.successfullyDeleted'));
-        getNodes(searchFilters);
-      } catch {
-        setLoading(false);
-      }
+    deleteNode: (row: TableDataItem) => {
+      confirm({
+        title: t('common.prompt'),
+        content: t('node-manager.cloudregion.node.deleteNodeTips'),
+        okText: t('common.confirm'),
+        cancelText: t('common.cancel'),
+        centered: true,
+        onOk: async () => {
+          setLoading(true);
+          try {
+            await delNode(row.id as string);
+            message.success(t('common.successfullyDeleted'));
+            getNodes(searchFilters);
+          } catch {
+            setLoading(false);
+            throw new Error('delete failed');
+          }
+        }
+      });
     }
   });
 
@@ -146,52 +219,34 @@ const Node = () => {
 
   const enableOperateCollecter = useMemo(() => {
     if (!selectedRowKeys.length) return true;
-    const selectedNodes = (nodeList || []).filter((item) =>
-      selectedRowKeys.includes(item.key)
+    const selectedNodes = selectedNodesFromMap(
+      selectedRowKeys,
+      selectedNodeMap
     );
-    const operatingSystems = selectedNodes.map((node) => node.operating_system);
-    const architectures = selectedNodes.map(
-      (node) => node.cpu_architecture || ''
+    return isCollectorOperationMenuDisabled(
+      getCollectorOperationSelection(selectedNodes)
     );
-    const uniqueOS = [...new Set(operatingSystems)];
-    const uniqueArchitectures = [...new Set(architectures)];
-    // 采集器：检查操作系统和 CPU 架构是否一致
-    return uniqueOS.length !== 1 || uniqueArchitectures.length !== 1;
-  }, [selectedRowKeys, nodeList]);
+  }, [selectedRowKeys, selectedNodeMap]);
 
   const enableOperateController = useMemo(() => {
-    const selectedNodes = (nodeList || []).filter((item) =>
-      selectedRowKeys.includes(item.key)
+    const selectedNodes = selectedNodesFromMap(
+      selectedRowKeys,
+      selectedNodeMap
     );
     // 控制器：只要求所选节点为同一非 Windows 操作系统，安装方式不影响操作入口
     return isControllerOperationDisabled(selectedNodes);
-  }, [selectedRowKeys, nodeList]);
+  }, [selectedRowKeys, selectedNodeMap]);
 
   const getFirstSelectedNodeOS = useCallback(() => {
-    const selectedNodes = (nodeList || []).filter((item) =>
-      selectedRowKeys.includes(item.key)
+    const selectedNodes = selectedNodesFromMap(
+      selectedRowKeys,
+      selectedNodeMap
     );
     return selectedNodes[0]?.operating_system || 'linux';
-  }, [nodeList, selectedRowKeys]);
+  }, [selectedNodeMap, selectedRowKeys]);
 
-  // 获取节点的所有采集器（排除 NATS-Executor）
   const getNodeCollectors = (record: TableDataItem) => {
-    const natsexecutorId =
-      record.operating_system === 'linux'
-        ? 'natsexecutor_linux'
-        : 'natsexecutor_windows';
-    const collectors = record.status?.collectors || [];
-    const collectorsInstall = record.status?.collectors_install || [];
-    // 获取已在 collectors 中的 collector_id 集合
-    const collectorIds = new Set(collectors.map((c: any) => c.collector_id));
-    // 过滤 collectors_install,排除已在 collectors 中的采集器
-    const filteredCollectorsInstall = collectorsInstall.filter(
-      (c: any) => !collectorIds.has(c.collector_id)
-    );
-    // 合并并排除 NATS-Executor
-    return [...collectors, ...filteredCollectorsInstall].filter(
-      (collector: any) => collector.collector_id !== natsexecutorId
-    );
+    return listNodeHostedCollectors(record);
   };
 
   useEffect(() => {
@@ -203,13 +258,17 @@ const Node = () => {
 
   useEffect(() => {
     if (!isLoading) getNodes(searchFilters);
-  }, [pagination.current, pagination.pageSize]);
+  }, [pagination.current, pagination.pageSize, unassignedOnly]);
+
+  useEffect(() => {
+    if (shouldClearNodeSelection({ reason: 'cloudRegion' })) {
+      clearNodeSelection();
+    }
+  }, [cloudId]);
 
   const handleSidecarMenuClick: MenuProps['onClick'] = (e) => {
     if (e.key === 'uninstallController') {
-      const list = (nodeList || []).filter((item) =>
-        selectedRowKeys.includes(item.key)
-      );
+      const list = selectedNodesFromMap(selectedRowKeys, selectedNodeMap);
       controllerRef.current?.showModal({
         type: e.key,
         form: { list }
@@ -236,18 +295,22 @@ const Node = () => {
   };
 
   const handleCollectorMenuClick: MenuProps['onClick'] = (e) => {
-    const selectedNodes = (nodeList || []).filter((item) =>
-      selectedRowKeys.includes(item.key)
+    const selectedNodes = selectedNodesFromMap(
+      selectedRowKeys,
+      selectedNodeMap
     );
     const selection = getCollectorOperationSelection(selectedNodes);
 
     if (selection.disabled === true) {
-      if (selection.reason === 'unknown_architecture') {
+      const messageKey = collectorOperationBlockedMessageKey(selection);
+      if (messageKey) {
         message.error(
-          t(
-            'node-manager.cloudregion.node.collectorOperationUnknownArchitecture',
-            'The selected node has no CPU architecture. Please wait for node reporting or backfill the architecture before operating components.'
-          )
+          selection.reason === 'unknown_architecture'
+            ? t(
+              messageKey,
+              'The selected node has no CPU architecture. Please wait for node reporting or backfill the architecture before operating components.'
+            )
+            : t(messageKey)
         );
       }
       return;
@@ -257,7 +320,13 @@ const Node = () => {
       type: e.key,
       ids: selectedRowKeys as string[],
       selectedsystem: selection.operatingSystem,
-      selectedArchitecture: selection.cpuArchitecture
+      selectedArchitecture: selection.cpuArchitecture,
+      updateHints: listCollectorUpdateHints(
+        selectedNodes,
+        packCollectorNamesRef.current
+      ),
+      focusCollectorNames: packCollectorNamesRef.current,
+      selectedNodes
     });
   };
 
@@ -273,6 +342,13 @@ const Node = () => {
 
   const onSelectChange = (newSelectedRowKeys: React.Key[]) => {
     setSelectedRowKeys(newSelectedRowKeys);
+    setSelectedNodeMap((previous) =>
+      nextSelectedNodeMap({
+        previous,
+        selectedKeys: newSelectedRowKeys,
+        currentPageRows: nodeList || []
+      })
+    );
   };
 
   const getCheckboxProps = () => {
@@ -283,11 +359,15 @@ const Node = () => {
 
   const rowSelection: TableRowSelection<TableDataItem> = {
     selectedRowKeys,
+    preserveSelectedRowKeys: true,
     onChange: onSelectChange,
     getCheckboxProps: getCheckboxProps
   };
 
   const handleSearchChange = (filters: SearchFilters) => {
+    if (shouldClearNodeSelection({ reason: 'filters' })) {
+      clearNodeSelection();
+    }
     setSearchFilters(filters);
     getNodes(filters);
   };
@@ -298,7 +378,8 @@ const Node = () => {
       const params: any = {
         cloud_region_id: cloudId,
         page: pagination.current,
-        page_size: pagination.pageSize
+        page_size: pagination.pageSize,
+        ...(unassignedOnly ? { unassigned: true } : {})
       };
 
       if (filters && Object.keys(filters).length > 0) {
@@ -323,6 +404,69 @@ const Node = () => {
   const handleInstallController = () => {
     setShowNodeTable(false);
     setShowInstallController(true);
+  };
+
+  const handleExportNodes = async (scope: NodeExportScope) => {
+    if (
+      scope !== 'selected' &&
+      scope !== 'currentPage' &&
+      scope !== 'all'
+    ) {
+      return;
+    }
+    const request = buildNodeExportRequest({
+      scope,
+      selectedIds: selectedRowKeys.map(String),
+      currentPageIds: (nodeList || []).map((row) =>
+        String(row.id || row.key || '')
+      ),
+      cloudRegionId: cloudId,
+      filters: searchFilters,
+      unassignedOnly
+    });
+    if (request.empty || !request.body) {
+      message.error(t('node-manager.cloudregion.node.exportEmpty'));
+      return;
+    }
+    setExporting(true);
+    try {
+      const { blob, filename } = await exportNodeList({
+        ...request.body,
+        ...request.query
+      } as any);
+      if (!(blob instanceof Blob)) {
+        return;
+      }
+      if (blob.type && blob.type.includes('application/json')) {
+        const payload = JSON.parse(await blob.text());
+        message.error(payload.message || t('common.exportFailed'));
+        return;
+      }
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = filename || 'nodes.xlsx';
+      link.click();
+      window.URL.revokeObjectURL(url);
+    } catch (error: any) {
+      const data = error?.payload || error?.response?.data;
+      if (data instanceof Blob) {
+        try {
+          const payload = JSON.parse(await data.text());
+          if (payload?.message) {
+            message.error(payload.message);
+            return;
+          }
+        } catch {
+          /* fall through */
+        }
+      }
+      if (error?.message) {
+        message.error(error.message);
+      }
+    } finally {
+      setExporting(false);
+    }
   };
 
   const getCollectors = async () => {
@@ -380,7 +524,8 @@ const Node = () => {
                         ? 'rongqifuwuContainerServi'
                         : 'zhuji'
                     }
-                    style={{ fontSize: '28px', cursor: 'pointer' }}
+                    style={{ fontSize: '28px' }}
+                    className="cursor-pointer"
                   />
                 </div>
               </Tooltip>
@@ -392,7 +537,8 @@ const Node = () => {
                 <div className="flex items-center">
                   <Icon
                     type={osValue === 'linux' ? 'Linux' : 'Window-Windows'}
-                    style={{ fontSize: '26px', cursor: 'pointer' }}
+                    style={{ fontSize: '26px' }}
+                    className="cursor-pointer"
                   />
                 </div>
               </Tooltip>
@@ -421,7 +567,8 @@ const Node = () => {
                 <div className="flex items-center">
                   <Icon
                     type="cpu"
-                    style={{ fontSize: '28px', cursor: 'pointer' }}
+                    style={{ fontSize: '28px' }}
+                    className="cursor-pointer"
                   />
                 </div>
               </Tooltip>
@@ -435,42 +582,10 @@ const Node = () => {
         key: 'controller',
         onCell: () => ({
           style: {
-            minWidth: 190
+            minWidth: 100
           }
         }),
         render: (_: any, record: TableDataItem) => {
-          // 根据当前行的操作系统动态确定 NATS-Executor ID
-          const natsexecutorId =
-            record.operating_system === 'linux'
-              ? 'natsexecutor_linux'
-              : 'natsexecutor_windows';
-          const collectorTarget = (record.status?.collectors || []).find(
-            (item: TableDataItem) => item.collector_id === natsexecutorId
-          );
-          const installTarget = (record.status?.collectors_install || []).find(
-            (item: TableDataItem) => item.collector_id === natsexecutorId
-          );
-          const { title, tagColor } = getStatusInfo(
-            collectorTarget,
-            installTarget
-          );
-
-          // 检查是否有 Ansible-Executor
-          const ansibleExecutorId = 'ansibleexecutor_linux';
-          const ansibleCollectorTarget = (record.status?.collectors || []).find(
-            (item: TableDataItem) => item.collector_id === ansibleExecutorId
-          );
-          const ansibleInstallTarget = (
-            record.status?.collectors_install || []
-          ).find(
-            (item: TableDataItem) => item.collector_id === ansibleExecutorId
-          );
-          const hasAnsibleExecutor =
-            ansibleCollectorTarget || ansibleInstallTarget;
-          const ansibleStatusInfo = hasAnsibleExecutor
-            ? getStatusInfo(ansibleCollectorTarget, ansibleInstallTarget)
-            : null;
-
           return (
             <div className="flex flex-nowrap gap-1">
               <Tooltip title={`${record.status?.message}`}>
@@ -481,21 +596,6 @@ const Node = () => {
                   Sidecar
                 </Tag>
               </Tooltip>
-              <Tooltip title={title}>
-                <Tag color={tagColor} className="py-1 px-2">
-                  NATS-Executor
-                </Tag>
-              </Tooltip>
-              {hasAnsibleExecutor && (
-                <Tooltip title={ansibleStatusInfo?.title}>
-                  <Tag
-                    color={ansibleStatusInfo?.tagColor}
-                    className="py-1 px-2"
-                  >
-                    Ansible-Executor
-                  </Tag>
-                </Tooltip>
-              )}
             </div>
           );
         }
@@ -528,7 +628,8 @@ const Node = () => {
                   <div>
                     <Icon
                       type="shengji"
-                      style={{ fontSize: '16px', cursor: 'pointer' }}
+                      className="cursor-pointer"
+                      style={{ fontSize: '16px' }}
                     />
                   </div>
                 </Tooltip>
@@ -541,9 +642,12 @@ const Node = () => {
         title: t('node-manager.cloudregion.node.hostedProgram'),
         dataIndex: 'collectors',
         key: 'collectors',
+        width: 220,
         onCell: () => ({
           style: {
-            minWidth: 200
+            minWidth: 160,
+            maxWidth: 280,
+            whiteSpace: 'normal'
           }
         }),
         render: (_: any, record: TableDataItem) => {
@@ -580,10 +684,79 @@ const Node = () => {
               );
             }
           );
-          return statusTags.length > 0 ? (
-            <div className="flex flex-nowrap gap-1">{statusTags}</div>
-          ) : (
-            <span>--</span>
+          const dispatchStoppedCount = allCollectors.filter(
+            (collector: { dispatch_stopped?: boolean }) =>
+              collector.dispatch_stopped === true
+          ).length;
+          const upgradeableCollectors = listNodeUpgradeableCollectors(record);
+          const upgradeableIds = new Set(
+            upgradeableCollectors.map((item) => item.componentId)
+          );
+          const upgradeableTags = upgradeableCollectors.map((item) => (
+            <Tag
+              key={`up-${item.componentId}`}
+              color="processing"
+              className="cursor-pointer py-1 px-2"
+              onClick={() =>
+                handleCollectorTagClick(record, allCollectors, item.name)
+              }
+            >
+              {item.name}
+              {` · ${t('node-manager.cloudregion.node.collectorUpgradeable', '', {
+                version: item.latestVersion
+              })}`}
+            </Tag>
+          ));
+          const focusTags = packCollectorNamesRef.current
+            .map((collectorName) => {
+              const matched = allCollectors.find((collector: any) =>
+                isSameCollectorName(collector, collectorName)
+              );
+              if (!matched) return null;
+              if (upgradeableIds.has(String(matched.collector_id))) {
+                return null;
+              }
+              return (
+                <Tag
+                  key={`pack-${collectorName}`}
+                  color="processing"
+                  className="cursor-pointer py-1 px-2"
+                  onClick={() =>
+                    handleCollectorTagClick(record, allCollectors, collectorName)
+                  }
+                >
+                  {collectorDisplayName(matched) || collectorName}
+                  {` · ${t('node-manager.cloudregion.node.justImportedCollector')}`}
+                </Tag>
+              );
+            })
+            .filter(Boolean);
+          const dispatchStoppedTag =
+            dispatchStoppedCount > 0 ? (
+              <Tag
+                key="dispatch-stopped"
+                className="cursor-pointer py-1 px-2"
+                onClick={() => handleCollectorTagClick(record, allCollectors)}
+              >
+                {t('node-manager.cloudregion.node.dispatchStopped')}:{' '}
+                {dispatchStoppedCount}
+              </Tag>
+            ) : null;
+          if (
+            statusTags.length === 0 &&
+            upgradeableTags.length === 0 &&
+            focusTags.length === 0 &&
+            dispatchStoppedTag === null
+          ) {
+            return <span>--</span>;
+          }
+          return (
+            <div className="flex flex-wrap gap-1">
+              {upgradeableTags}
+              {focusTags}
+              {statusTags}
+              {dispatchStoppedTag}
+            </div>
           );
         }
       }
@@ -592,34 +765,14 @@ const Node = () => {
 
   const handleCollectorTagClick = (
     record: TableDataItem,
-    collectors: any[]
+    collectors: any[],
+    focusCollectorName?: string
   ) => {
     collectorDetailRef.current?.showModal({
       collectors,
-      row: record
+      row: record,
+      focusCollectorName
     });
-  };
-
-  const getStatusInfo = (
-    collectorTarget: TableDataItem,
-    installTarget: TableDataItem
-  ) => {
-    const { message } = installTarget?.message || {};
-    const statusCode = collectorTarget
-      ? collectorTarget.status
-      : installTarget?.status;
-    const color = statusMap[statusCode]?.color || '#b2b5bd';
-    const tagColor = statusMap[statusCode]?.tagColor || color || 'default';
-    const status = statusMap[statusCode]?.text || '--';
-    const engText = statusMap[statusCode]?.engText || '--';
-    const str = message || engText;
-    const title = collectorTarget ? collectorTarget.message : str;
-    return {
-      title,
-      color,
-      status,
-      tagColor
-    };
   };
 
   const handleCollector = (
@@ -635,9 +788,12 @@ const Node = () => {
     // 安装组件、启动组件、重启组件、停止组件、卸载控制器 - 进入步骤页面
     const collectorOperationTypes = [
       'installCollector',
-      'startCollector',
-      'restartCollector',
-      'stopCollector',
+      'startProcess',
+      'pauseProcess',
+      'restartProcess',
+      'startComponent',
+      'stopComponent',
+      'uninstallCollector',
       'uninstallController'
     ];
     if (collectorOperationTypes.includes(config.type)) {
@@ -656,26 +812,112 @@ const Node = () => {
     setPagination(pagination);
   };
 
+  useNodeListDeepLink({
+    nodeId: locateNodeId,
+    panel: locatePanel,
+    rows: nodeList,
+    openDetail: (row, panel) => {
+      const collectors = getNodeCollectors(row);
+      const detail = locatedCollectorDetail(panel);
+      collectorDetailRef.current?.showModal({
+        collectors,
+        row,
+        detailTab: detail.detailTab,
+        focusCollectorName: detail.detailTab === 'log' ? telegrafFocusName(collectors) : undefined
+      });
+    }
+  });
+
   return (
     <MainLayout>
       {notDeployed === '1' ? (
         <div className="flex items-center justify-center h-full">
-          <Empty
-            description={t('node-manager.cloudregion.node.notDeployedTip')}
-          />
+          <CompactEmptyState description={t('node-manager.cloudregion.node.notDeployedTip')} />
         </div>
       ) : (
         <>
           {showNodeTable && (
-            <div className={`${nodeStyle.node} w-full h-full`}>
-              <div className="overflow-hidden">
-                <div className="flex items-center justify-between mb-4">
-                  <SearchCombination
-                    fieldConfigs={fieldConfigs}
-                    onChange={handleSearchChange}
-                    className="mr-[8px]"
+            <div className={`${nodeStyle.node} flex h-full min-h-0 w-full flex-col`}>
+              <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+                {packCollectorNames.length ? (
+                  <Alert
+                    type="info"
+                    showIcon
+                    className="mb-4 shrink-0"
+                    message={t(
+                      'node-manager.packetManage.nodeImportCollectorHint',
+                      '',
+                      { collector: packCollectorNames.join(' / ') }
+                    )}
+                    description={t(
+                      'node-manager.packetManage.nodeImportCollectorDesc'
+                    )}
+                    action={
+                      packAlignAssetUrl ? (
+                        <Button
+                          size="small"
+                          onClick={() => router.push(packAlignAssetUrl)}
+                        >
+                          {t('node-manager.packetManage.goToStaleAssets')}
+                        </Button>
+                      ) : null
+                    }
                   />
-                  <div className="flex">
+                ) : null}
+                <div className="mb-4 flex shrink-0 items-center justify-between">
+                  <div className="mr-2 flex min-w-0 items-center gap-2">
+                    <SearchCombination
+                      fieldConfigs={searchFieldConfigs}
+                      onChange={handleSearchChange}
+                    />
+                  </div>
+                  <div className="flex items-center">
+                    <CatalogScopeSegmented
+                      unassignedOnly={unassignedOnly}
+                      onChange={(checked) => {
+                        setUnassignedOnly(checked);
+                        if (shouldClearNodeSelection({ reason: 'unassigned' })) {
+                          clearNodeSelection();
+                        }
+                        setPagination((prev) => ({ ...prev, current: 1 }));
+                      }}
+                      className="mr-[8px]"
+                    />
+                    <Dropdown
+                      overlayClassName="customMenu"
+                      menu={{
+                        items: [
+                          {
+                            key: 'selected',
+                            label: t(
+                              'node-manager.cloudregion.node.exportSelected'
+                            ),
+                            disabled: !selectedRowKeys.length
+                          },
+                          {
+                            key: 'currentPage',
+                            label: t(
+                              'node-manager.cloudregion.node.exportCurrentPage'
+                            )
+                          },
+                          {
+                            key: 'all',
+                            label: t(
+                              'node-manager.cloudregion.node.exportAll'
+                            )
+                          }
+                        ],
+                        onClick: ({ key }) =>
+                          handleExportNodes(key as NodeExportScope)
+                      }}
+                    >
+                      <Button className="mr-[8px]" loading={exporting}>
+                        <Space>
+                          {t('common.export')}
+                          <DownOutlined />
+                        </Space>
+                      </Button>
+                    </Dropdown>
                     <PermissionWrapper
                       requiredPermissions={['InstallController']}
                     >
@@ -713,15 +955,43 @@ const Node = () => {
                         </Space>
                       </Button>
                     </Dropdown>
+                    <PermissionWrapper requiredPermissions={['Edit']}>
+                      <Button
+                        className="mr-[8px]"
+                        disabled={!selectedRowKeys.length}
+                        onClick={() => {
+                          batchEditOrganizationsRef.current?.showModal({
+                            type: 'batchEditOrganizations',
+                            ids: selectedRowKeys.map(String)
+                          });
+                        }}
+                      >
+                        {t(
+                          'node-manager.cloudregion.node.batchEdit',
+                          '批量编辑'
+                        )}
+                      </Button>
+                    </PermissionWrapper>
+                    {selectedRowKeys.length > 0 ? (
+                      <span className="mr-[8px] text-[var(--color-text-3)]">
+                        {t(
+                          'node-manager.cloudregion.node.selectedNodeCount',
+                          '',
+                          {
+                            count: selectedRowKeys.length
+                          }
+                        )}
+                      </span>
+                    ) : null}
                     <ReloadOutlined onClick={() => getNodes(searchFilters)} />
                   </div>
                 </div>
-                <div className={nodeStyle.table}>
+                <div className={`${nodeStyle.table} min-h-0 flex-1 overflow-hidden`}>
                   <CustomTable
                     columns={tableColumns}
                     loading={loading}
                     dataSource={nodeList}
-                    scroll={{ y: 'calc(100vh - 380px)', x: 'max-content' }}
+                    scroll={{ x: 'max-content' }}
                     rowSelection={rowSelection}
                     pagination={pagination}
                     onChange={handleTableChange}
@@ -745,12 +1015,20 @@ const Node = () => {
                 />
                 <CollectorDetailDrawer
                   ref={collectorDetailRef}
+                  nodes={nodeList}
                   nodeStateEnum={nodeStateEnum}
                   onSuccess={() => getNodes(searchFilters)}
                 />
                 <EditNode
                   ref={editNodeRef}
                   onSuccess={() => getNodes(searchFilters)}
+                />
+                <BatchEditOrganizations
+                  ref={batchEditOrganizationsRef}
+                  onSuccess={() => {
+                    setSelectedRowKeys([]);
+                    getNodes(searchFilters);
+                  }}
                 />
               </div>
             </div>
@@ -770,6 +1048,11 @@ const Node = () => {
               collectorId={collectorId}
               collectorName={collectorName}
               collectorPackageId={collectorPackageId}
+              alignAssetUrl={
+                collectorOperationType === 'installCollector'
+                  ? packAlignAssetUrl || undefined
+                  : undefined
+              }
               cancel={cancelCollectorOperation}
             />
           )}

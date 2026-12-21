@@ -4,14 +4,28 @@
  * 拓扑图数据管理核心 Hook，负责数据持久化、序列化和加载功能
  */
 
-import { useCallback, useState, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Graph as X6Graph, Node, Edge } from '@antv/x6';
 import { message } from 'antd';
-import { fetchWidgetData, buildDefaultFilterBindings } from '@/app/ops-analysis/utils/widgetDataTransform';
+import { deliverWidgetCsvExport } from '@/app/ops-analysis/context/widgetCsvExportRegistry';
+import { isTablePageOnlyChange } from '@/app/ops-analysis/utils/widgetCsvExport';
+import { readExplicitPagePair } from '@/app/ops-analysis/utils/tablePagination';
+import { requiredParamsMessage } from '@/app/ops-analysis/utils/requiredParams';
+import { fetchWidgetData, resolveWidgetRequest, resolveEffectiveFilterBindings } from '@/app/ops-analysis/utils/widgetDataTransform';
 import { getRequestErrorMessage } from '@/app/ops-analysis/utils/requestError';
+import { isTransportCanceled } from '@/utils/requestCancellation';
+import { normalizeCanvasRefreshInterval } from '@/app/ops-analysis/utils/canvasRefreshInterval';
+import { normalizeStoredFilterDefinitions } from '@/app/ops-analysis/utils/unifiedFilterState';
+import {
+  beginMappedOwnerRequest,
+  finishMappedOwnerRequest,
+  isStartedOwnerRequest,
+} from '@/app/ops-analysis/utils/canvasRefreshTimer';
 import { useTranslation } from '@/utils/i18n';
 import { useTopologyApi } from '@/app/ops-analysis/api/topology';
-import { useDataSourceApi } from '@/app/ops-analysis/api/dataSource';
+import { readPlaybackInitialDetail, usePlaybackInitialDetail } from '@/app/ops-analysis/context/playbackInitialDetail';
+import { useDataSourceApi, withRuntimeSourceDataErrorSuppression } from '@/app/ops-analysis/api/dataSource';
+import { singleValueSourceReady } from '@/app/ops-analysis/utils/scalarReduction';
 import type {
   EdgeConnectionType,
   EdgeCreationData,
@@ -24,11 +38,6 @@ import type { DatasourceItem } from '@/app/ops-analysis/types/dataSource';
 import { DirItem } from '@/app/ops-analysis/types';
 import { getEdgeStyleWithLabel } from '../utils/topologyUtils';
 import { createNodeByType } from '../utils/registerNode';
-
-const DEFAULT_TABLE_QUERY_PARAMS = {
-  page: 1,
-  page_size: 20,
-};
 
 type TableQueryParams = Record<string, unknown>;
 
@@ -89,10 +98,38 @@ export const useGraphData = (
 ) => {
   const { t } = useTranslation();
   const [loading, setLoading] = useState(false);
+  const playbackDetail = usePlaybackInitialDetail();
   const { saveTopology, getTopologyDetail } = useTopologyApi();
   const { getSourceDataByApiId } = useDataSourceApi();
+  const getRuntimeSourceDataByApiId = useMemo(
+    () => withRuntimeSourceDataErrorSuppression(getSourceDataByApiId),
+    [getSourceDataByApiId],
+  );
   
   const tableQueryParamsRef = useRef<Map<string, TableQueryParams>>(new Map());
+  const chartFetchGenerationRef = useRef<Map<string, number>>(new Map());
+  const chartInflightCountRef = useRef<Map<string, number>>(new Map());
+  const chartAbortRef = useRef<Map<string, AbortController>>(new Map());
+  const chartAbortLifecycleRef = useRef(0);
+
+  const abortInflightChartRequests = useCallback(() => {
+    chartAbortRef.current.forEach((controller) => controller.abort());
+    chartAbortRef.current.clear();
+    chartFetchGenerationRef.current.forEach((generation, nodeId) => {
+      chartFetchGenerationRef.current.set(nodeId, generation + 1);
+    });
+  }, []);
+
+  useEffect(() => {
+    const lifecycle = ++chartAbortLifecycleRef.current;
+    return () => {
+      const controllers = Array.from(chartAbortRef.current.values());
+      queueMicrotask(() => {
+        if (chartAbortLifecycleRef.current !== lifecycle) return;
+        controllers.forEach((controller) => controller.abort());
+      });
+    };
+  }, []);
 
   const getEffectiveTableQueryParams = useCallback((
     valueConfig: ValueConfig,
@@ -102,7 +139,7 @@ export const useGraphData = (
       return queryParams;
     }
 
-    return queryParams || DEFAULT_TABLE_QUERY_PARAMS;
+    return queryParams ?? readExplicitPagePair(valueConfig.dataSourceParams);
   }, []);
 
   const serializeTopologyData = useCallback((): { nodes: TopologyNodeData[]; edges: SerializedEdge[] } => {
@@ -165,7 +202,7 @@ export const useGraphData = (
   ) => {
     if (!selectedTopology?.data_id) {
       message.error(t('topology.saveTopologySelectMsg'));
-      return;
+      return false;
     }
 
     setLoading(true);
@@ -183,12 +220,53 @@ export const useGraphData = (
       await saveTopology(selectedTopology.data_id, saveData);
       handleSaveCallback?.();
       message.success(t('topology.saveTopologySuccess'));
+      return true;
     } catch (error) {
       message.error(t('topology.saveTopologyFailed') + String(error));
+      return false;
     } finally {
       setLoading(false);
     }
   }, [serializeTopologyData, saveTopology, handleSaveCallback]);
+
+  const readChartCsvRuntime = useCallback((nodeId: string) => {
+    if (!graphInstance) return null;
+    const cell = graphInstance.getCellById(nodeId);
+    if (!cell?.isNode()) return null;
+    const data = cell.getData() || {};
+    const dataSourceId = data.valueConfig?.dataSource;
+    return {
+      chartType: data.valueConfig?.chartType,
+      rawData: data.rawData,
+      config: data.valueConfig,
+      dataSource: data.dataSource,
+      tableQueryParams: data.tableQueryParams,
+      requestParams: data.csvRequestParams,
+      loading: Boolean(data.isLoading),
+      requestGeneration: Number(data.csvRequestGeneration) || 0,
+      dataSourceId: typeof dataSourceId === 'number' ? dataSourceId : undefined,
+      fetchSourceData: typeof dataSourceId === 'number'
+        ? async (params: Record<string, unknown>) => {
+          const result = await getRuntimeSourceDataByApiId(dataSourceId, params);
+          return result?.data;
+        }
+        : undefined,
+    };
+  }, [getRuntimeSourceDataByApiId, graphInstance]);
+
+  const exportChartCsv = useCallback(async (nodeId: string, title: string) => {
+    const runtime = readChartCsvRuntime(nodeId);
+    if (!runtime) return;
+    await deliverWidgetCsvExport(
+      runtime,
+      { title },
+      t,
+      () => readChartCsvRuntime(nodeId) ?? {
+        ...runtime,
+        tableQueryParams: { stale: true },
+      },
+    );
+  }, [readChartCsvRuntime, t]);
 
   const loadChartNodeData = useCallback(async (
     nodeId: string,
@@ -197,16 +275,45 @@ export const useGraphData = (
     filterDefinitions?: UnifiedFilterDefinition[],
     dataSource?: DatasourceItem,
     namespaceId?: number,
-    tableQueryParams?: TableQueryParams
+    tableQueryParams?: TableQueryParams,
+    options?: { silent?: boolean; pageOnly?: boolean },
   ) => {
     if (!graphInstance || !valueConfig.dataSource) return;
 
     const node = graphInstance.getCellById(nodeId);
     if (!node) return;
+    const silent = options?.silent === true;
+    const gate = beginMappedOwnerRequest(
+      chartFetchGenerationRef.current,
+      chartInflightCountRef.current,
+      nodeId,
+      silent,
+    );
+    if (!isStartedOwnerRequest(gate)) {
+      return;
+    }
+    const generation = gate.generation;
+    const isCurrent = () =>
+      chartFetchGenerationRef.current.get(nodeId) === generation;
+    chartAbortRef.current.get(nodeId)?.abort();
+    const controller = new AbortController();
+    chartAbortRef.current.set(nodeId, controller);
+    const previousData = node.getData();
+    if (!silent && !options?.pageOnly) {
+      const nextGeneration = (Number(previousData?.csvRequestGeneration) || 0) + 1;
+      node.setData({
+        ...previousData,
+        isLoading: true,
+        csvRequestGeneration: nextGeneration,
+      }, { overwrite: true });
+    }
 
     try {
-      const effectiveFilterBindings = valueConfig.filterBindings || 
-        buildDefaultFilterBindings(valueConfig.dataSourceParams || [], filterDefinitions || [], undefined);
+      const effectiveFilterBindings = resolveEffectiveFilterBindings(
+        valueConfig.dataSourceParams || [],
+        filterDefinitions || [],
+        valueConfig.filterBindings,
+      );
       
       const extraParams: TableQueryParams = {};
       if (namespaceId !== undefined) {
@@ -215,17 +322,38 @@ export const useGraphData = (
       if (tableQueryParams) {
         Object.assign(extraParams, tableQueryParams);
       }
-      
-      const chartData = await fetchWidgetData({
+      const requestExtraParams = Object.keys(extraParams).length > 0 ? extraParams : undefined;
+      const request = {
         config: valueConfig,
-        getSourceDataByApiId,
+        dataSource,
+        extraParams: requestExtraParams,
         unifiedFilterValues,
         filterBindings: effectiveFilterBindings,
         filterDefinitions,
-        extraParams: Object.keys(extraParams).length > 0 ? extraParams : undefined,
+        chartType: valueConfig.chartType,
+        t,
+      };
+      const { params: csvRequestParams, missing } = resolveWidgetRequest(request);
+      if (!csvRequestParams) {
+        node.setData({
+          ...node.getData(),
+          isLoading: false,
+          rawData: null,
+          csvRequestParams: null,
+          hasError: true,
+          errorMessage: requiredParamsMessage(missing, t, filterDefinitions, effectiveFilterBindings)
+            || t('dashboard.noData'),
+        }, { overwrite: true });
+        return;
+      }
+      const chartData = await fetchWidgetData({
+        ...request,
+        getSourceDataByApiId: (sourceId, params) =>
+          getRuntimeSourceDataByApiId(sourceId, params, controller.signal),
         throwError: true,
       });
 
+      if (!isCurrent()) return;
       const currentNodeData = node.getData();
       node.setData({
         ...currentNodeData,
@@ -234,18 +362,39 @@ export const useGraphData = (
         hasError: false,
         errorMessage: undefined,
         dataSource,
+        csvRequestParams,
+        tableQueryParams: tableQueryParams ?? {},
+        onExportCsv: exportChartCsv,
       }, { overwrite: true });
     } catch (error) {
+      if (isTransportCanceled(error) || !isCurrent()) return;
       const currentNodeData = node.getData();
+      if (silent && currentNodeData?.rawData) {
+        node.setData({
+          ...currentNodeData,
+          isLoading: false,
+        }, { overwrite: true });
+        return;
+      }
       node.setData({
         ...currentNodeData,
         isLoading: false,
-        rawData: null,
+        rawData: silent ? currentNodeData?.rawData ?? previousData?.rawData ?? null : null,
         hasError: true,
         errorMessage: getRequestErrorMessage(error, t('dashboard.dataFetchFailed')),
       }, { overwrite: true });
+    } finally {
+      if (chartAbortRef.current.get(nodeId) === controller) {
+        chartAbortRef.current.delete(nodeId);
+      }
+      finishMappedOwnerRequest(
+        chartFetchGenerationRef.current,
+        chartInflightCountRef.current,
+        nodeId,
+        generation,
+      );
     }
-  }, [graphInstance, getSourceDataByApiId, t]);
+  }, [exportChartCsv, graphInstance, getRuntimeSourceDataByApiId, t]);
 
   const handleTableQueryChange = useCallback((
     nodeId: string,
@@ -279,6 +428,7 @@ export const useGraphData = (
     }
 
     tableQueryParamsRef.current.set(nodeId, nextQueryParams);
+    const pageOnly = isTablePageOnlyChange(previousQueryParams, nextQueryParams);
 
     node.setData({ ...nodeData, isLoading: true, hasError: false, errorMessage: undefined }, { overwrite: true });
 
@@ -293,7 +443,8 @@ export const useGraphData = (
       filterDefinitions,
       dataSource,
       namespaceId,
-      nextQueryParams
+      nextQueryParams,
+      { pageOnly },
     );
   }, [graphInstance, loadChartNodeData, getEffectiveTableQueryParams]);
 
@@ -329,7 +480,7 @@ export const useGraphData = (
         };
 
         nodeData = createNodeByType(chartNodeConfig);
-      } else if (nodeConfig.type === 'single-value' && valueConfig?.dataSource && valueConfig?.selectedFields?.length) {
+      } else if (nodeConfig.type === 'single-value' && singleValueSourceReady(valueConfig)) {
         nodeData = createNodeByType(nodeConfig);
         // Mark single-value nodes as loading; actual data fetch deferred to after filters are ready
         graphInstance.addNode(nodeData);
@@ -376,37 +527,60 @@ export const useGraphData = (
       });
   }, [graphInstance, startLoadingAnimation]);
 
-  const handleLoadTopology = useCallback(async (topologyId: string | number): Promise<{
+  const handleLoadTopology = useCallback(async (
+    topologyId: string | number,
+    signal?: AbortSignal,
+  ): Promise<{
     filters: UnifiedFilterDefinition[];
+    refreshInterval: number;
   }> => {
     if (!graphInstance) {
       return {
         filters: [],
+        refreshInterval: 0,
       };
     }
 
-    setLoading(true);
+    const seeded = readPlaybackInitialDetail<{
+      view_sets?: TopologyViewSets;
+      refresh_interval?: unknown;
+    }>(playbackDetail, 'topology', topologyId);
+    if (!seeded) {
+      setLoading(true);
+    }
     try {
-      const topologyData = await getTopologyDetail(topologyId);
+      const topologyData = seeded ?? await getTopologyDetail(topologyId, signal);
+      if (signal?.aborted) {
+        return { filters: [], refreshInterval: 0 };
+      }
       const viewSets = topologyData.view_sets || {};
 
       loadTopologyData(viewSets);
       graphInstance.zoomToFit({ padding: 20, maxScale: 1 });
 
       const rawFilters = viewSets.filters;
-      const loadedFilters: UnifiedFilterDefinition[] = Array.isArray(rawFilters) ? rawFilters : [];
+      const loadedFilters = normalizeStoredFilterDefinitions(rawFilters, {
+        canvasId: topologyId,
+      });
       return {
         filters: loadedFilters,
+        refreshInterval: normalizeCanvasRefreshInterval(topologyData.refresh_interval),
       };
     } catch (error) {
+      if (signal?.aborted || isTransportCanceled(error)) {
+        return { filters: [], refreshInterval: 0 };
+      }
       console.error('加载拓扑图失败:', error);
       return {
         filters: [],
+        refreshInterval: 0,
       };
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) {
+        setLoading(false);
+      }
     }
-  }, [graphInstance, getTopologyDetail, loadTopologyData]);
+  }, [graphInstance, getTopologyDetail, loadTopologyData, playbackDetail]);
 
   const refreshAllChartNodes = useCallback((
     unifiedFilterValues?: Record<string, FilterValue>,
@@ -414,6 +588,7 @@ export const useGraphData = (
     dataSources?: DatasourceItem[],
     namespaceId?: number,
     shouldRefreshNode?: (nodeData: TopologyNodeData, dataSource?: DatasourceItem) => boolean,
+    options?: { silent?: boolean },
   ) => {
     if (!graphInstance) return;
 
@@ -434,12 +609,17 @@ export const useGraphData = (
         if (shouldRefreshNode && !shouldRefreshNode(nodeData, dataSource)) {
           return;
         }
-        node.setData({ 
-          ...nodeData, 
-          isLoading: true, 
-          hasError: false,
-          errorMessage: undefined,
+        node.setData({
+          ...nodeData,
+          ...(options?.silent
+            ? {}
+            : {
+              isLoading: true,
+              hasError: false,
+              errorMessage: undefined,
+            }),
           onTableQueryChange: tableQueryHandler,
+          onExportCsv: exportChartCsv,
         }, { overwrite: true });
         const storedQueryParams = getEffectiveTableQueryParams(
           nodeData.valueConfig,
@@ -455,11 +635,12 @@ export const useGraphData = (
           filterDefinitions,
           dataSource,
           namespaceId,
-          storedQueryParams
+          storedQueryParams,
+          options,
         );
       }
     });
-  }, [graphInstance, loadChartNodeData, createTableQueryHandler, getEffectiveTableQueryParams]);
+  }, [createTableQueryHandler, exportChartCsv, getEffectiveTableQueryParams, graphInstance, loadChartNodeData]);
 
   return {
     loading,
@@ -467,7 +648,9 @@ export const useGraphData = (
     handleSaveTopology,
     handleLoadTopology,
     loadTopologyData: loadTopologyData as (data: TopologyViewSets) => void,
+    serializeTopologyData,
     loadChartNodeData,
     refreshAllChartNodes,
+    abortInflightChartRequests,
   };
 };

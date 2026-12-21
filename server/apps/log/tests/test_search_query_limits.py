@@ -3,8 +3,89 @@ from types import SimpleNamespace
 
 from apps.log.constants.victoriametrics import VictoriaLogsConstants
 from apps.log.nats.log import _build_paginated_alert_segments, _normalize_bounded_int, log_search
-from apps.log.serializers.search import LogFieldValuesSerializer, LogHitsSerializer, LogSearchSerializer
+from apps.log.serializers.search import LogFieldValuesSerializer, LogHitsSerializer, LogSearchSerializer, LogTopStatsSerializer
 from apps.log.utils.query_log import VictoriaMetricsAPI
+
+OVERSIZED_WINDOW = {
+    "start_time": "2026-01-01T00:00:00.000Z",
+    "end_time": "2026-02-02T00:00:00.000Z",
+}
+THIRTY_DAY_WINDOW = {
+    "start_time": "2026-04-01T00:00:00.000Z",
+    "end_time": "2026-05-01T00:00:00.000Z",
+}
+
+
+def test_log_search_serializer_fills_empty_time_window():
+    serializer = LogSearchSerializer(data={"query": "*", "log_groups": ["g1"]})
+
+    assert serializer.is_valid(), serializer.errors
+    assert serializer.validated_data["start_time"].endswith("Z")
+    assert serializer.validated_data["end_time"].endswith("Z")
+    assert serializer.validated_data["start_time"] < serializer.validated_data["end_time"]
+
+
+def test_log_search_serializer_rejects_illegal_time():
+    serializer = LogSearchSerializer(
+        data={
+            "query": "*",
+            "log_groups": ["g1"],
+            "start_time": "2024-01-01",
+            "end_time": "2024-01-02",
+        }
+    )
+
+    assert not serializer.is_valid()
+    assert "start_time" in serializer.errors
+
+
+def test_log_search_serializer_rejects_timezone_less_and_inverted_range():
+    timezone_less = LogSearchSerializer(
+        data={
+            "query": "*",
+            "log_groups": ["g1"],
+            "start_time": "2026-04-22T00:00:00",
+            "end_time": "2026-04-22T00:15:00",
+        }
+    )
+    inverted = LogSearchSerializer(
+        data={
+            "query": "*",
+            "log_groups": ["g1"],
+            "start_time": "2026-04-22T00:15:00.000Z",
+            "end_time": "2026-04-22T00:00:00.000Z",
+        }
+    )
+
+    assert not timezone_less.is_valid()
+    assert not inverted.is_valid()
+
+
+def test_log_search_serializer_accepts_thirty_day_window():
+    serializer = LogSearchSerializer(data={"query": "*", "log_groups": ["g1"], **THIRTY_DAY_WINDOW})
+
+    assert serializer.is_valid(), serializer.errors
+    assert serializer.validated_data["start_time"] == THIRTY_DAY_WINDOW["start_time"]
+    assert serializer.validated_data["end_time"] == THIRTY_DAY_WINDOW["end_time"]
+
+
+def test_log_query_serializers_reject_oversized_time_window():
+    search = LogSearchSerializer(data={"query": "*", "log_groups": ["g1"], **OVERSIZED_WINDOW})
+    hits = LogHitsSerializer(data={"query": "*", "field": "host", "log_groups": ["g1"], **OVERSIZED_WINDOW})
+    top_stats = LogTopStatsSerializer(data={"attr": "host", "log_groups": ["g1"], **OVERSIZED_WINDOW})
+    field_values = LogFieldValuesSerializer(data={"filed": "host", **OVERSIZED_WINDOW})
+
+    assert not search.is_valid()
+    assert not hits.is_valid()
+    assert not top_stats.is_valid()
+    assert not field_values.is_valid()
+
+
+def test_query_max_window_minutes_default_and_floor():
+    assert VictoriaLogsConstants.QUERY_MAX_WINDOW_MINUTES >= 10080
+    assert VictoriaLogsConstants.normalize_query_max_window_minutes(5000) == 10080
+    assert VictoriaLogsConstants.normalize_query_max_window_minutes(50000) == 50000
+    assert VictoriaLogsConstants.normalize_query_max_window_minutes("") == 43200
 
 
 def test_log_search_serializer_rejects_oversized_limit():
@@ -12,6 +93,20 @@ def test_log_search_serializer_rejects_oversized_limit():
 
     assert not serializer.is_valid()
     assert "limit" in serializer.errors
+
+
+def test_log_hits_serializer_allows_total_histogram_without_field():
+    serializer = LogHitsSerializer(
+        data={
+            "query": "*",
+            "log_groups": ["g1"],
+            "start_time": "2026-04-22T00:00:00.000Z",
+            "end_time": "2026-04-23T00:00:00.000Z",
+        }
+    )
+
+    assert serializer.is_valid(), serializer.errors
+    assert serializer.validated_data["field"] == ""
 
 
 def test_log_hits_serializer_rejects_oversized_fields_limit():
@@ -27,7 +122,10 @@ def test_log_hits_serializer_rejects_oversized_fields_limit():
     assert "fields_limit" in serializer.errors
 
 
-def test_log_field_values_serializer_rejects_oversized_limit():
+def test_log_field_values_serializer_accepts_metadata_field():
+    serializer = LogFieldValuesSerializer(data={"filed": "@metadata.beat"})
+
+    assert serializer.is_valid(), serializer.errors
     serializer = LogFieldValuesSerializer(
         data={
             "filed": "_stream",
@@ -39,6 +137,20 @@ def test_log_field_values_serializer_rejects_oversized_limit():
     assert "limit" in serializer.errors
 
 
+def test_log_top_stats_serializer_rejects_non_aggregatable_meta_fields():
+    for field in ("_stream", "_stream_id", "_time"):
+        serializer = LogTopStatsSerializer(data={"attr": field, "log_groups": ["default"]})
+
+        assert not serializer.is_valid()
+        assert serializer.errors["attr"][0] == "该字段不支持 TopN 统计"
+
+
+def test_log_top_stats_serializer_accepts_message_storage_field():
+    serializer = LogTopStatsSerializer(data={"attr": "_msg", "log_groups": ["default"]})
+
+    assert serializer.is_valid(), serializer.errors
+
+
 def test_log_nats_search_rejects_oversized_limit_without_vm_query(monkeypatch):
     class FakeVictoriaMetricsAPI:
         def query(self, *args, **kwargs):
@@ -48,7 +160,7 @@ def test_log_nats_search_rejects_oversized_limit_without_vm_query(monkeypatch):
 
     result = log_search(
         "*",
-        ("2026-04-22 00:00:00", "2026-04-22 00:01:00"),
+        ("2026-04-22T00:00:00Z", "2026-04-22T00:01:00Z"),
         limit=VictoriaLogsConstants.QUERY_LIMIT_MAX + 1,
     )
 

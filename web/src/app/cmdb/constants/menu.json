@@ -10,7 +10,58 @@
       "title": "视图",
       "icon": "mulu",
       "url": "/cmdb/assetOverview",
-      "name": "asset_info"
+      "name": "asset_info",
+      "children": [
+        {
+          "title": "资产总览",
+          "icon": "mulu",
+          "url": "/cmdb/assetOverview",
+          "name": "asset_views_overview",
+          "withParentPermission": true
+        },
+        {
+          "title": "应用拓扑",
+          "icon": "shujumoxingguanli",
+          "url": "/cmdb/views/application",
+          "name": "asset_views_application",
+          "withParentPermission": true
+        },
+        {
+          "title": "K8S 视图",
+          "icon": "shujumoxingguanli",
+          "url": "/cmdb/views/k8s",
+          "name": "asset_views_k8s",
+          "withParentPermission": true
+        },
+        {
+          "title": "网络拓扑",
+          "icon": "shujumoxingguanli",
+          "url": "/cmdb/views/network",
+          "name": "asset_views_network",
+          "withParentPermission": true
+        },
+        {
+          "title": "IP 视图",
+          "icon": "shujumoxingguanli",
+          "url": "/cmdb/views/ip",
+          "name": "asset_views_ip",
+          "withParentPermission": true
+        },
+        {
+          "title": "机房机柜",
+          "icon": "shujumoxingguanli",
+          "url": "/cmdb/views/rack-room",
+          "name": "asset_views_rack_room",
+          "withParentPermission": true
+        },
+        {
+          "title": "标签视图",
+          "icon": "shujumoxingguanli",
+          "url": "/cmdb/views/scene",
+          "name": "asset_views_scene",
+          "withParentPermission": true
+        }
+      ]
     },
     {
       "title": "资产",
@@ -24,6 +75,13 @@
           "icon": "shujumoxingguanli",
           "url": "/cmdb/assetData/detail/baseInfo",
           "name": "asset_basic_information",
+          "withParentPermission": true
+        },
+        {
+          "title": "资源详情",
+          "icon": "zichan-quanbushebei",
+          "url": "/cmdb/assetData/detail/k8sResources",
+          "name": "asset_k8s_resources",
           "withParentPermission": true
         },
         {
@@ -91,10 +149,24 @@
               "withParentPermission": true
             },
             {
+              "title": "重复性检测",
+              "icon": "shujumoxingguanli",
+              "url": "/cmdb/assetManage/management/detail/duplicateRules",
+              "name": "model_duplicate_rules",
+              "withParentPermission": true
+            },
+            {
               "title": "自动关联规则",
               "icon": "shujumoxingguanli",
               "url": "/cmdb/assetManage/management/detail/autoAssociationRules",
               "name": "model_auto_association_rules",
+              "withParentPermission": true
+            },
+            {
+              "title": "自定义采集",
+              "icon": "shujumoxingguanli",
+              "url": "/cmdb/assetManage/management/detail/customCollect",
+              "name": "model_custom_collect",
               "withParentPermission": true
             }
           ]
@@ -106,16 +178,40 @@
           "name": "auto_discovery",
           "children": [
             {
+              "title": "扫描",
+              "icon": "shujumoxingguanli",
+              "url": "/cmdb/assetManage/autoDiscovery/scan",
+              "name": "auto_collection"
+            },
+            {
               "title": "采集",
               "icon": "shujumoxingguanli",
               "url": "/cmdb/assetManage/autoDiscovery/collection",
               "name": "auto_collection"
             },
             {
-              "title": "SOID特征库",
+              "title": "自定义插件",
+              "icon": "shujumoxingguanli",
+              "url": "/cmdb/assetManage/autoDiscovery/customPlugin",
+              "name": "auto_collection"
+            },
+            {
+              "title": "特征库",
               "icon": "shujumoxingguanli",
               "url": "/cmdb/assetManage/autoDiscovery/featureLibrary/soid",
               "name": "soid_library"
+            },
+            {
+              "title": "端口指纹",
+              "url": "/cmdb/assetManage/autoDiscovery/featureLibrary/port",
+              "name": "soid_library",
+              "isNotMenuItem": true
+            },
+            {
+              "title": "进程指纹",
+              "url": "/cmdb/assetManage/autoDiscovery/featureLibrary/process",
+              "name": "soid_library",
+              "isNotMenuItem": true
             },
             {
               "title": "采集工具",
@@ -132,10 +228,22 @@
           "name": "model_management"
         },
         {
+          "title": "负责人交接",
+          "icon": "shujumoxingguanli",
+          "url": "/cmdb/assetManage/ownerHandover",
+          "name": "model_management"
+        },
+        {
           "title": "操作日志",
           "icon": "shujumoxingguanli",
           "url": "/cmdb/assetManage/operationLog",
           "name": "operation_log"
+        },
+        {
+          "title": "系统设置",
+          "icon": "shujumoxingguanli",
+          "url": "/cmdb/assetManage/systemSettings",
+          "name": "model_management"
         }
       ]
     }
@@ -151,7 +259,58 @@
       "title": "Overview",
       "icon": "mulu",
       "url": "/cmdb/assetOverview",
-      "name": "asset_info"
+      "name": "asset_info",
+      "children": [
+        {
+          "title": "Asset Overview",
+          "icon": "mulu",
+          "url": "/cmdb/assetOverview",
+          "name": "asset_views_overview",
+          "withParentPermission": true
+        },
+        {
+          "title": "Application Topology",
+          "icon": "shujumoxingguanli",
+          "url": "/cmdb/views/application",
+          "name": "asset_views_application",
+          "withParentPermission": true
+        },
+        {
+          "title": "K8S View",
+          "icon": "shujumoxingguanli",
+          "url": "/cmdb/views/k8s",
+          "name": "asset_views_k8s",
+          "withParentPermission": true
+        },
+        {
+          "title": "Network Topology",
+          "icon": "shujumoxingguanli",
+          "url": "/cmdb/views/network",
+          "name": "asset_views_network",
+          "withParentPermission": true
+        },
+        {
+          "title": "IP View",
+          "icon": "shujumoxingguanli",
+          "url": "/cmdb/views/ip",
+          "name": "asset_views_ip",
+          "withParentPermission": true
+        },
+        {
+          "title": "Rack & Room",
+          "icon": "shujumoxingguanli",
+          "url": "/cmdb/views/rack-room",
+          "name": "asset_views_rack_room",
+          "withParentPermission": true
+        },
+        {
+          "title": "Tag View",
+          "icon": "shujumoxingguanli",
+          "url": "/cmdb/views/scene",
+          "name": "asset_views_scene",
+          "withParentPermission": true
+        }
+      ]
     },
     {
       "title": "Asset",
@@ -165,6 +324,13 @@
           "icon": "shujumoxingguanli",
           "url": "/cmdb/assetData/detail/baseInfo",
           "name": "asset_basic_information",
+          "withParentPermission": true
+        },
+        {
+          "title": "Resource Details",
+          "icon": "zichan-quanbushebei",
+          "url": "/cmdb/assetData/detail/k8sResources",
+          "name": "asset_k8s_resources",
           "withParentPermission": true
         },
         {
@@ -232,10 +398,24 @@
               "withParentPermission": true
             },
             {
+              "title": "Duplicate Detection",
+              "icon": "shujumoxingguanli",
+              "url": "/cmdb/assetManage/management/detail/duplicateRules",
+              "name": "model_duplicate_rules",
+              "withParentPermission": true
+            },
+            {
               "title": "Auto Association Rules",
               "icon": "shujumoxingguanli",
               "url": "/cmdb/assetManage/management/detail/autoAssociationRules",
               "name": "model_auto_association_rules",
+              "withParentPermission": true
+            },
+            {
+              "title": "Custom Collection",
+              "icon": "shujumoxingguanli",
+              "url": "/cmdb/assetManage/management/detail/customCollect",
+              "name": "model_custom_collect",
               "withParentPermission": true
             }
           ]
@@ -247,16 +427,40 @@
           "name": "auto_discovery",
           "children": [
             {
+              "title": "Scan",
+              "icon": "shujumoxingguanli",
+              "url": "/cmdb/assetManage/autoDiscovery/scan",
+              "name": "auto_collection"
+            },
+            {
               "title": "Collection",
               "icon": "shujumoxingguanli",
               "url": "/cmdb/assetManage/autoDiscovery/collection",
               "name": "auto_collection"
             },
             {
-              "title": "SOID library",
+              "title": "Custom Plugins",
+              "icon": "shujumoxingguanli",
+              "url": "/cmdb/assetManage/autoDiscovery/customPlugin",
+              "name": "auto_collection"
+            },
+            {
+              "title": "Feature library",
               "icon": "shujumoxingguanli",
               "url": "/cmdb/assetManage/autoDiscovery/featureLibrary/soid",
               "name": "soid_library"
+            },
+            {
+              "title": "Port fingerprint",
+              "url": "/cmdb/assetManage/autoDiscovery/featureLibrary/port",
+              "name": "soid_library",
+              "isNotMenuItem": true
+            },
+            {
+              "title": "Process fingerprint",
+              "url": "/cmdb/assetManage/autoDiscovery/featureLibrary/process",
+              "name": "soid_library",
+              "isNotMenuItem": true
             },
             {
               "title": "Collection Tool",
@@ -273,10 +477,22 @@
           "name": "model_management"
         },
         {
+          "title": "Owner Handover",
+          "icon": "shujumoxingguanli",
+          "url": "/cmdb/assetManage/ownerHandover",
+          "name": "model_management"
+        },
+        {
           "title": "Operation Log",
           "icon": "shujumoxingguanli",
           "url": "/cmdb/assetManage/operationLog",
           "name": "operation_log"
+        },
+        {
+          "title": "System Settings",
+          "icon": "shujumoxingguanli",
+          "url": "/cmdb/assetManage/systemSettings",
+          "name": "model_management"
         }
       ]
     }

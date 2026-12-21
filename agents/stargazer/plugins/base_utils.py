@@ -2,11 +2,30 @@
 # @File: base_utils.py
 # @Time: 2025/3/10 18:29
 # @Author: windyzhao
-import time
 import datetime
 import ipaddress
+import json
+import time
+from urllib.parse import quote
 
 import pytz
+from core.collection.host_proc_influx import cleaned_host_proc_labels
+
+# 与 CMDB TAG_MAX_PAIRS 一致。云厂商自定义标签上限高于 20，系统标签另计。
+COLLECTED_TAG_MAX_PAIRS = 50
+
+
+def encode_collected_tag(key, value):
+    """收成单个 key:value。key/value 里的冒号和百分号先编码，避免和分隔符混在一起。"""
+    key_text = "" if key is None else str(key).strip()
+    value_text = "" if value is None else str(value).strip()
+    if not key_text or any(char in key_text or char in value_text for char in ("\n", "\r")):
+        return None
+
+    def encode_token(text):
+        return text.replace("%", "%25").replace(":", "%3A")
+
+    return f"{encode_token(key_text)}:{encode_token(value_text)}"
 
 
 def convert_to_prometheus_format(data):
@@ -30,8 +49,21 @@ def convert_to_prometheus_format(data):
     def escape_value(value):
         """转义Prometheus标签值中的特殊字符，同时将非字符串转换为字符串"""
         if isinstance(value, str):
-            return value.replace('\\', '\\\\').replace('"', '\\"').replace('\n', '\\n')
+            return value.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
         return str(value)
+
+    def label_value(key, value):
+        # tag 是 list[str]。Prometheus 标签只能是字符串。
+        # 先压成紧凑 JSON，再 percent-encode：Influx/VictoriaMetrics 的 tag
+        # 不能原样携带引号、空格、逗号，否则整段 tag 会被丢掉。
+        if key == "tag" and isinstance(value, list) and all(isinstance(item, str) for item in value):
+            # 空列表是云侧确认没有标签，必须传下去，CMDB 才会在下次采集清空。
+            items = [item.strip() for item in value if item.strip()]
+            payload = json.dumps(items, ensure_ascii=False, separators=(",", ":"))
+            return escape_value(quote(payload, safe=""))
+        if value is None or value == "" or isinstance(value, (list, dict)):
+            return None
+        return escape_value(value)
 
     # 用于存放所有指标，结构为{metric_name: [line, line, ...]}
     metrics = {}
@@ -39,18 +71,22 @@ def convert_to_prometheus_format(data):
     # 遍历每个模型，例如：vmware_vc、vmware_ds、vmware_vm、vmware_esxi
     for model_id, items in data.items():
         for item in items:
+            if model_id == "host_proc_usage":
+                item = cleaned_host_proc_labels(item)
+                if item is None:
+                    continue
             # 构造标签字典：过滤掉列表和字典类型，并且值不为None
-            labels = {
-                k: escape_value(v)
-                for k, v in item.items()
-                if v and not isinstance(v, (list, dict))
-            }
-            labels['model_id'] = model_id
+            labels = {}
+            for key, value in item.items():
+                rendered = label_value(key, value)
+                if rendered is not None:
+                    labels[key] = rendered
+            labels["model_id"] = model_id
             # 按键排序生成标签字符串
             label_str = ",".join(f'{k}="{v}"' for k, v in sorted(labels.items()))
             # 生成info指标，值固定为1，包含所有维度
             info_metric = f"{model_id}_info"
-            info_line = f'{info_metric}{{{label_str}}} 1 {timestamp}'
+            info_line = f"{info_metric}{{{label_str}}} 1 {timestamp}"
             metrics.setdefault(info_metric, []).append(info_line)
 
     # 生成输出文本：每个指标输出一次 HELP 和 TYPE 信息，然后输出所有指标行
@@ -104,7 +140,7 @@ def expand_ip_range(ip_range: str) -> list:
     将类似 '192.168.0.1-192.168.0.10' 的网段拆分成单个 IP 地址列表
     """
     try:
-        start_str, end_str = ip_range.split('-')
+        start_str, end_str = ip_range.split("-")
         start_ip = ipaddress.IPv4Address(start_str.strip())
         end_ip = ipaddress.IPv4Address(end_str.strip())
     except Exception as e:

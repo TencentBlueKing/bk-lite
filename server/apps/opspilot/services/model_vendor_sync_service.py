@@ -8,7 +8,8 @@ from apps.core.utils.safe_requests import safe_get_llm_endpoint
 from apps.opspilot.metis.llm.common.anthropic_compatible_adapter import ANTHROPIC_INVALID_API_KEY_ERROR, AnthropicCompatibleAdapter
 from apps.opspilot.models import EmbedProvider, LLMModel, OCRProvider, RerankProvider
 
-OPENAI_COMPATIBLE_VENDOR_TYPES = {"openai", "azure", "deepseek", "other"}
+# OpenAI 兼容 /models 的供应商类型（含国内兼容网关）
+SYNC_SUPPORTED_VENDOR_TYPES = {"openai", "azure", "aliyun", "zhipu", "baidu", "deepseek", "other"}
 
 
 class ModelVendorSyncService:
@@ -22,11 +23,7 @@ class ModelVendorSyncService:
         # anthropic 类型不支持模型同步（Anthropic API 不提供 /models 端点）
         if vendor.vendor_type == "anthropic":
             return False
-        # other 类型根据 protocol_type 判断
-        if vendor.vendor_type == "other":
-            return True  # 无论 openai 还是 anthropic 协议都支持
-        # 其他 OpenAI 兼容类型
-        return vendor.vendor_type in OPENAI_COMPATIBLE_VENDOR_TYPES
+        return vendor.vendor_type in SYNC_SUPPORTED_VENDOR_TYPES
 
     @staticmethod
     def _get_protocol_type(vendor):
@@ -50,7 +47,7 @@ class ModelVendorSyncService:
         return "llm"
 
     @classmethod
-    def fetch_models_with_credentials(cls, api_base, api_key, protocol_type="openai", locale=None):
+    def fetch_models_with_credentials(cls, api_base, api_key, protocol_type="openai", locale=None, *, skip_ssl_verify=False):
         """根据协议类型获取模型列表
 
         注意：Anthropic API 不提供 /models 端点，此方法仅支持 OpenAI 兼容协议。
@@ -59,10 +56,10 @@ class ModelVendorSyncService:
         loader = cls._get_loader(locale)
         if protocol_type == "anthropic":
             raise ValueError(loader.get("error.anthropic_no_models_endpoint", "Anthropic API 不支持模型列表查询，请手动添加模型"))
-        return cls._fetch_openai_models(api_base, api_key, locale)
+        return cls._fetch_openai_models(api_base, api_key, locale, skip_ssl_verify=skip_ssl_verify)
 
     @classmethod
-    def _fetch_openai_models(cls, api_base, api_key, locale=None):
+    def _fetch_openai_models(cls, api_base, api_key, locale=None, *, skip_ssl_verify=False):
         """获取 OpenAI 兼容 API 的模型列表"""
         loader = cls._get_loader(locale)
         normalized_api_base = (api_base or "").rstrip("/")
@@ -74,13 +71,14 @@ class ModelVendorSyncService:
             f"{normalized_api_base}/models",
             headers={"Authorization": f"Bearer {api_key}"},
             timeout=15,
+            verify=not skip_ssl_verify,
         )
         response.raise_for_status()
         payload = response.json()
         return payload.get("data", []) if isinstance(payload, dict) else []
 
     @classmethod
-    def test_anthropic_connection(cls, api_base, api_key, model=None, locale=None):
+    def test_anthropic_connection(cls, api_base, api_key, model=None, locale=None, *, skip_ssl_verify=False):
         """测试 Anthropic 协议连接
 
         用于验证 Anthropic 协议端点是否可用，支持自定义模型（如 DeepSeek）。
@@ -97,7 +95,7 @@ class ModelVendorSyncService:
 
         test_model = model or "claude-3-haiku-20240307"
         try:
-            AnthropicCompatibleAdapter.validate_minimal_connection(api_base, api_key, test_model)
+            AnthropicCompatibleAdapter.validate_minimal_connection(api_base, api_key, test_model, skip_ssl_verify=skip_ssl_verify)
         except ValueError as exc:
             if str(exc) == ANTHROPIC_INVALID_API_KEY_ERROR:
                 raise ValueError(loader.get("error.vendor_api_key_invalid", "API Key 无效")) from exc
@@ -120,7 +118,7 @@ class ModelVendorSyncService:
             api_base = (api_base or "").replace("/anthropic", "/v1").rstrip("/")
             if not api_base.endswith("/v1"):
                 api_base = "https://api.deepseek.com/v1"
-        remote_models = cls._fetch_openai_models(api_base, vendor.decrypted_api_key, locale=locale)
+        remote_models = cls._fetch_openai_models(api_base, vendor.decrypted_api_key, locale=locale, skip_ssl_verify=vendor.skip_ssl_verify)
         grouped = defaultdict(list)
         for item in remote_models:
             model_id = item.get("id", "")
@@ -131,34 +129,23 @@ class ModelVendorSyncService:
         result = {}
         atomic_context = cast(ContextManager[None], transaction.atomic())
         with atomic_context:
-            result["llm_models"] = cls._upsert_models(LLMModel, vendor, grouped.get("llm", []), is_build_in=True)
-            result["embed_models"] = cls._upsert_models(EmbedProvider, vendor, grouped.get("embed", []), is_build_in=False)
-            result["rerank_models"] = cls._upsert_models(RerankProvider, vendor, grouped.get("rerank", []), is_build_in=False)
-            result["ocr_models"] = cls._upsert_models(OCRProvider, vendor, grouped.get("ocr", []), is_build_in=True)
+            result["llm_models"] = cls._upsert_models(LLMModel, vendor, grouped.get("llm", []))
+            result["embed_models"] = cls._upsert_models(EmbedProvider, vendor, grouped.get("embed", []))
+            result["rerank_models"] = cls._upsert_models(RerankProvider, vendor, grouped.get("rerank", []))
+            result["ocr_models"] = cls._upsert_models(OCRProvider, vendor, grouped.get("ocr", []))
         return result
 
     @staticmethod
-    def _upsert_models(model_class, vendor, model_ids, is_build_in):
+    def _upsert_models(model_class, vendor, model_ids):
+        """按 model id upsert：新建用远端 id；已存在只允许改 name，其余字段不动且不删除。"""
         existing_map = {obj.model: obj for obj in model_class.objects.filter(vendor=vendor, model__in=model_ids)}
         create_list = []
         update_list = []
         for model_id in model_ids:
             existing = existing_map.get(model_id)
             if existing:
-                changed = False
                 if existing.name != model_id:
                     existing.name = model_id
-                    changed = True
-                if existing.team != vendor.team:
-                    existing.team = vendor.team
-                    changed = True
-                if not existing.enabled:
-                    existing.enabled = True
-                    changed = True
-                if getattr(existing, "is_build_in", None) != is_build_in:
-                    existing.is_build_in = is_build_in
-                    changed = True
-                if changed:
                     update_list.append(existing)
                 continue
             create_list.append(
@@ -168,13 +155,12 @@ class ModelVendorSyncService:
                     model=model_id,
                     enabled=True,
                     team=vendor.team,
-                    is_build_in=is_build_in,
                 )
             )
         if create_list:
             model_class.objects.bulk_create(create_list, batch_size=100)
         if update_list:
-            model_class.objects.bulk_update(update_list, ["name", "team", "enabled", "is_build_in"], batch_size=100)
+            model_class.objects.bulk_update(update_list, ["name"], batch_size=100)
         return {
             "created": len(create_list),
             "updated": len(update_list),

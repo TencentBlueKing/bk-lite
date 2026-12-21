@@ -9,37 +9,42 @@ Host Collector 单元测试
 4. HostCollector.collect - 完整采集流程（mock Ansible RPC）
 """
 
-import importlib
 import asyncio
+import importlib
 import json
-import sys
 import os
 import subprocess
+import sys
 import types
 from pathlib import Path
-from unittest.mock import AsyncMock, patch, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
 # 让 import 能找到 stargazer 根目录模块
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from tasks.collectors.host_collector import (
-    build_script,
-    parse_metrics_to_prometheus,
-    HostCollector,
+from tasks.collectors.host_collector import (  # noqa: E402
+    ANSIBLE_ADHOC_FAILED_LOG_TEMPLATE,
     HOST_REMOTE_CALLBACK_REQUEST_TIMEOUT,
     LINUX_SCRIPT_WRAPPER_EOF,
-    VALID_MODULES,
+    LINUX_SCRIPT_WRAPPER_PREFIX,
     SCRIPTS_DIR,
+    VALID_MODULES,
+    HostCollector,
     _escape_prometheus_label_value,
     _extract_json_payload,
+    build_script,
+    classify_ansible_failure,
+    encode_ansible_raw_module_args,
+    extract_ansible_failure_summary,
+    parse_metrics_to_prometheus,
 )
 
 
 def _load_nats_server_module(monkeypatch):
-    import core.nats as core_nats
     import core.host_remote_callback as host_remote_callback_module
+    import core.nats as core_nats
 
     class DummyNatsInstance:
         def __init__(self):
@@ -96,7 +101,7 @@ def _load_host_remote_handler_module(monkeypatch):
 
 
 def _install_fake_host_remote_callback_store(monkeypatch):
-    import core.host_remote_callback as host_remote_callback_module
+    import core.collection.host_remote.callback as host_remote_callback_module
 
     callback_contexts = {}
 
@@ -300,8 +305,20 @@ class TestBuildScript:
     def test_linux_script_is_wrapped_with_bash_heredoc(self):
         script = build_script("linux", ["cpu"])
 
-        assert script.startswith(f"bash <<'{LINUX_SCRIPT_WRAPPER_EOF}'\n")
+        assert script.startswith(f"{LINUX_SCRIPT_WRAPPER_PREFIX} <<'{LINUX_SCRIPT_WRAPPER_EOF}'\n")
         assert script.endswith(f"{LINUX_SCRIPT_WRAPPER_EOF}\n")
+        assert "--noprofile --norc" in script
+        assert "LC_ALL=C" in script
+
+    def test_aix_script_is_wrapped_with_ksh_heredoc(self):
+        from tasks.collectors.aix_os_monitor import AIX_COLLECT_EOF, AIX_KSH_PREFIX
+
+        script = build_script("aix", ["cpu"])
+
+        assert script.startswith(f"{AIX_KSH_PREFIX} <<'{AIX_COLLECT_EOF}'\n")
+        assert script.endswith(f"{AIX_COLLECT_EOF}\n")
+        assert "ksh -c" not in script
+        assert "PAGE_SIZE" in script
 
     def test_windows_all_modules(self):
         script = build_script("windows", ["cpu", "mem", "disk", "net"])
@@ -321,18 +338,25 @@ class TestBuildScript:
         assert "cpu_user_2" in script
         assert "used_delta" in script
 
-    def test_linux_disk_script_filters_container_overlay_mounts(self):
-        script = build_script("linux", ["disk"])
+    def test_monitor_linux_disk_script_leaves_filesystem_filtering_to_collector(self):
+        script = build_script("linux", ["disk"], monitor_type="host")
 
-        assert "overlay:*" in script
-        assert "/var/lib/docker/overlay2/*/merged" in script
-        assert "/data/lib/docker/overlay2/*/merged" in script
+        assert "df -PT -B1" in script
+        assert " -x " not in script
+        assert "overlay:*" not in script
+        assert "/var/lib/docker/overlay2/" not in script
+        assert "/data/lib/docker/overlay2/" not in script
+        assert "/run/containerd/" not in script
+        assert '\\"path\\":\\"$mount_json\\"' in script
+        assert '\\"fstype\\":\\"$fstype_json\\"' in script
 
     def test_linux_header_script_provides_json_escape_helper(self):
         script = build_script("linux", ["disk"])
 
         assert "json_escape()" in script
-        assert "python3 -c" in script
+        assert "python3 -c" not in script
+        assert "awk" in script
+        assert "set +e" in script
 
     def test_linux_disk_and_net_scripts_escape_string_fields(self):
         disk_script = build_script("linux", ["disk"])
@@ -349,10 +373,10 @@ class TestBuildScript:
         fake_df = bin_dir / "df"
         fake_df.write_text(
             """#!/bin/sh
-if [ "$1" = "-P" ] && [ "$2" = "-B1" ]; then
+if [ "$1" = "-PT" ] && [ "$2" = "-B1" ]; then
   cat <<'DATA'
-Filesystem 1B-blocks Used Available Capacity Mounted on
-/dev/sda1 100 50 50 50% /
+Filesystem Type 1B-blocks Used Available Capacity Mounted on
+/dev/sda1 ext4 100 50 50 50% /
 DATA
   exit 0
 fi
@@ -371,7 +395,7 @@ exit 1
         env = {**os.environ, "PATH": f"{bin_dir}:{os.environ.get('PATH', '')}"}
 
         result = subprocess.run(
-            ["bash", "-c", build_script("linux", ["disk"])],
+            ["bash", "-c", build_script("linux", ["disk"], monitor_type="host")],
             check=True,
             env=env,
             capture_output=True,
@@ -380,6 +404,67 @@ exit 1
 
         payload = json.loads(result.stdout)
         assert payload["disk"][0]["inodes_used_percent"] == 0
+        assert payload["disk"][0]["path"] == "/"
+        assert payload["disk"][0]["fstype"] == "ext4"
+
+    def test_linux_disk_script_escapes_mount_without_python3(self, tmp_path):
+        bin_dir = tmp_path / "bin"
+        bin_dir.mkdir()
+        fake_df = bin_dir / "df"
+        fake_df.write_text(
+            """#!/bin/sh
+if [ "$1" = "-PT" ] && [ "$2" = "-B1" ]; then
+  cat <<'DATA'
+Filesystem Type 1B-blocks Used Available Capacity Mounted on
+/dev/sda1 ext4 100 50 50 50% /data/we"ird
+DATA
+  exit 0
+fi
+if [ "$1" = "-Pi" ]; then
+  cat <<'DATA'
+Filesystem Inodes IUsed IFree IUse% Mounted on
+/dev/sda1 100 50 50 10% /data/we"ird
+DATA
+  exit 0
+fi
+exit 1
+""",
+            encoding="utf-8",
+        )
+        fake_df.chmod(0o755)
+        fake_python = bin_dir / "python3"
+        fake_python.write_text("#!/bin/sh\necho 'python3 should not be called' >&2\nexit 127\n", encoding="utf-8")
+        fake_python.chmod(0o755)
+        env = {**os.environ, "PATH": f"{bin_dir}:{os.environ.get('PATH', '')}"}
+
+        result = subprocess.run(
+            ["bash", "-c", build_script("linux", ["disk"], monitor_type="host")],
+            check=True,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+
+        assert "python3 should not be called" not in result.stderr
+        payload = json.loads(result.stdout)
+        assert payload["disk"][0]["mount"] == '/data/we"ird'
+        assert payload["disk"][0]["path"] == '/data/we"ird'
+
+    def test_monitor_disk_metadata_is_isolated_from_generic_host_script(self):
+        generic_script = build_script("linux", ["disk"])
+        monitor_script = build_script("linux", ["disk"], monitor_type="host")
+
+        assert "df -P -B1" in generic_script
+        assert "df -PT -B1" not in generic_script
+        assert "df -PT -B1" in monitor_script
+        assert '\\"fstype\\":\\"$fstype_json\\"' in monitor_script
+
+    def test_windows_monitor_disk_metadata_is_isolated_from_generic_host_script(self):
+        generic_script = build_script("windows", ["disk"])
+        monitor_script = build_script("windows", ["disk"], monitor_type="host")
+
+        assert "fstype = $d.FileSystem" not in generic_script
+        assert "fstype = $d.FileSystem" in monitor_script
 
     def test_linux_net_script_filters_virtual_interfaces(self):
         script = build_script("linux", ["net"])
@@ -417,6 +502,43 @@ exit 1
         assert (SCRIPTS_DIR / "linux" / "footer.sh").exists()
         assert (SCRIPTS_DIR / "windows" / "header.ps1").exists()
         assert (SCRIPTS_DIR / "windows" / "footer.ps1").exists()
+        assert (SCRIPTS_DIR / "windows" / "service.ps1").exists()
+        assert not (SCRIPTS_DIR / "linux" / "service.sh").exists()
+
+    def test_windows_service_script_queries_win32_service_not_process(self):
+        script = build_script("windows", ["service"])
+        assert "Win32_Service" in script
+        assert "Win32_Process" not in script
+        linux_script = build_script("linux", ["cpu", "service"])
+        assert "Win32_Service" not in linux_script
+
+    def test_host_collector_adds_service_module_only_for_windows_scope(self):
+        base = {
+            "host": "10.0.0.1",
+            "username": "administrator",
+            "password": "secret",
+            "ansible_node_id": "node-1",
+            "metrics_modules": "cpu",
+        }
+        none_collector = HostCollector({**base, "os_type": "windows", "service_scope": "none"})
+        assert "service" not in none_collector._resolve_modules()
+
+        empty_collector = HostCollector({**base, "os_type": "windows"})
+        assert "service" not in empty_collector._resolve_modules()
+
+        names_empty = HostCollector({**base, "os_type": "windows", "service_scope": "names", "service_names": ""})
+        assert "service" not in names_empty._resolve_modules()
+
+        all_collector = HostCollector({**base, "os_type": "windows", "service_scope": "all"})
+        assert "service" in all_collector._resolve_modules()
+
+        named = HostCollector({**base, "os_type": "windows", "service_scope": "names", "service_names": "Spooler"})
+        assert "service" in named._resolve_modules()
+
+        linux = HostCollector({**base, "os_type": "linux", "service_scope": "all"})
+        assert "service" not in linux._resolve_modules()
+        linux_script = linux._resolve_execution_config()["module_args"]
+        assert "Win32_Service" not in linux_script
 
 
 class TestParseMetricsToPrometheus:
@@ -452,6 +574,46 @@ class TestParseMetricsToPrometheus:
         result = parse_metrics_to_prometheus(data, "test_instance", "linux")
 
         assert "1234567" in result
+
+    def test_windows_service_metrics_match_wmi_state_codes(self):
+        data = {
+            "cpu": {"usage_percent": 12.5, "core_count": 4},
+            "service": [
+                {"name": "Spooler", "state": "Running"},
+                {"name": "W32Time", "state": "Stopped"},
+                {"name": "wuauserv", "state": "Start Pending"},
+                {"name": "bits", "state": "Paused"},
+            ],
+        }
+        result = parse_metrics_to_prometheus(
+            data,
+            "inst1",
+            "windows",
+            timestamp=1700000000000,
+            service_scope="names",
+            service_names="spooler, Missing, W32Time, wuauserv, bits",
+        )
+        labels = 'instance_id="inst1",os_type="windows"'
+        assert f'windows_service_state{{{labels},service="Spooler",service_scope="names"}} 1 1700000000000' in result
+        assert f'windows_service_state{{{labels},service="W32Time",service_scope="names"}} 0 1700000000000' in result
+        assert f'windows_service_state{{{labels},service="wuauserv",service_scope="names"}} 0 1700000000000' in result
+        assert f'windows_service_state{{{labels},service="bits",service_scope="names"}} 0 1700000000000' in result
+        assert f'windows_service_state{{{labels},service="Missing",service_scope="names"}} 0 1700000000000' in result
+        assert "cpu_usage_total" in result
+
+    def test_windows_service_metrics_skip_when_scope_is_none(self):
+        data = {"service": [{"name": "Spooler", "state": "Running"}]}
+        result = parse_metrics_to_prometheus(data, "inst1", "windows", timestamp=1)
+        assert "windows_service_state" not in result
+        named_empty = parse_metrics_to_prometheus(
+            data,
+            "inst1",
+            "windows",
+            timestamp=1,
+            service_scope="names",
+            service_names="",
+        )
+        assert "windows_service_state" not in named_empty
 
     def test_cpu_metrics(self):
         data = {
@@ -490,14 +652,67 @@ class TestParseMetricsToPrometheus:
     def test_disk_metrics_with_dimensions(self):
         data = {
             "disk": [
-                {"mount": "/", "total_bytes": 100000, "used_bytes": 50000, "used_percent": 50.0},
-                {"mount": "/data", "total_bytes": 200000, "used_bytes": 100000, "used_percent": 50.0},
+                {
+                    "mount": "/",
+                    "total_bytes": 100000,
+                    "used_bytes": 50000,
+                    "used_percent": 50.0,
+                },
+                {
+                    "mount": "/data",
+                    "total_bytes": 200000,
+                    "used_bytes": 100000,
+                    "used_percent": 50.0,
+                },
             ]
         }
         result = parse_metrics_to_prometheus(data, "inst1", "linux")
         assert 'mount="/"' in result
         assert 'mount="/data"' in result
         assert "host_disk_used_percent" in result
+
+    def test_disk_metrics_filter_by_fstype_and_keep_path_labels(self):
+        data = {
+            "disk": [
+                {
+                    "mount": "/",
+                    "path": "/",
+                    "fstype": "ext4",
+                    "total_bytes": 100,
+                    "used_bytes": 50,
+                    "used_percent": 50,
+                },
+                {
+                    "mount": "/media/usb",
+                    "path": "/media/usb",
+                    "fstype": "vfat",
+                    "total_bytes": 100,
+                    "used_bytes": 50,
+                    "used_percent": 50,
+                },
+                {
+                    "mount": "/data",
+                    "path": "/data",
+                    "fstype": "xfs",
+                    "total_bytes": 100,
+                    "used_bytes": 50,
+                    "used_percent": 50,
+                },
+            ]
+        }
+
+        result = parse_metrics_to_prometheus(
+            data,
+            "inst1",
+            "linux",
+            disk_include_fstypes=" ext4, vfat ",
+            disk_exclude_fstypes="vfat",
+        )
+
+        assert 'path="/"' in result
+        assert 'fstype="ext4"' in result
+        assert "/media/usb" not in result
+        assert "/data" not in result
 
     def test_disk_metrics_escape_prometheus_label_values(self):
         data = {
@@ -518,7 +733,13 @@ class TestParseMetricsToPrometheus:
     def test_network_metrics_with_interface(self):
         data = {
             "net": [
-                {"interface": "eth0", "rx_bytes": 1000, "tx_bytes": 2000, "rx_errors": 0, "tx_errors": 0},
+                {
+                    "interface": "eth0",
+                    "rx_bytes": 1000,
+                    "tx_bytes": 2000,
+                    "rx_errors": 0,
+                    "tx_errors": 0,
+                },
             ]
         }
         result = parse_metrics_to_prometheus(data, "inst1", "windows")
@@ -681,10 +902,30 @@ class TestParseMetricsToPrometheus:
 
     def test_all_modules_combined(self):
         data = {
-            "cpu": {"usage_percent": 10, "core_count": 2, "load_1m": 0.5, "load_5m": 0.3, "load_15m": 0.1},
-            "mem": {"total_bytes": 1000, "used_bytes": 500, "available_bytes": 500, "swap_total_bytes": 0, "swap_used_bytes": 0},
+            "cpu": {
+                "usage_percent": 10,
+                "core_count": 2,
+                "load_1m": 0.5,
+                "load_5m": 0.3,
+                "load_15m": 0.1,
+            },
+            "mem": {
+                "total_bytes": 1000,
+                "used_bytes": 500,
+                "available_bytes": 500,
+                "swap_total_bytes": 0,
+                "swap_used_bytes": 0,
+            },
             "disk": [{"mount": "/", "total_bytes": 100, "used_bytes": 50, "used_percent": 50}],
-            "net": [{"interface": "lo", "rx_bytes": 0, "tx_bytes": 0, "rx_errors": 0, "tx_errors": 0}],
+            "net": [
+                {
+                    "interface": "lo",
+                    "rx_bytes": 0,
+                    "tx_bytes": 0,
+                    "rx_errors": 0,
+                    "tx_errors": 0,
+                }
+            ],
         }
         result = parse_metrics_to_prometheus(data, "full_test", "linux")
         assert "host_cpu" in result
@@ -697,40 +938,322 @@ class TestHostCollectorExtractStdout:
     """测试 Ansible 结果解析"""
 
     def setup_method(self):
-        self.collector = HostCollector({
-            "host": "10.0.0.1",
-            "username": "root",
-            "password": "test",
-            "ansible_node_id": "node1",
-        })
+        self.collector = HostCollector(
+            {
+                "host": "10.0.0.1",
+                "username": "root",
+                "password": "test",
+                "ansible_node_id": "node1",
+            }
+        )
 
     def test_string_result(self):
         result = {"result": '{"cpu": {"usage_percent": 50}}'}
         assert self.collector._extract_stdout(result) == '{"cpu": {"usage_percent": 50}}'
 
     def test_dict_with_contacted(self):
-        result = {
-            "result": {
-                "contacted": {
-                    "10.0.0.1": {"stdout": '{"cpu": {}}', "rc": 0}
-                }
-            }
-        }
+        result = {"result": {"contacted": {"10.0.0.1": {"stdout": '{"cpu": {}}', "rc": 0}}}}
         assert self.collector._extract_stdout(result) == '{"cpu": {}}'
 
     def test_dict_without_contacted(self):
-        result = {
-            "result": {
-                "10.0.0.1": {"stdout": '{"mem": {}}', "rc": 0}
-            }
-        }
+        result = {"result": {"10.0.0.1": {"stdout": '{"mem": {}}', "rc": 0}}}
         assert self.collector._extract_stdout(result) == '{"mem": {}}'
+
+    def test_process_result_without_expected_host_raises(self):
+        result = {
+            "success": True,
+            "result": [
+                {
+                    "host": "10.0.0.2",
+                    "status": "success",
+                    "stdout": '{"cpu": {"usage_percent": 91}}',
+                }
+            ],
+        }
+
+        with pytest.raises(RuntimeError, match="missing expected host 10.0.0.1"):
+            self.collector.process_adhoc_result(result)
+
+    def test_process_result_uses_expected_host_among_multiple_hosts(self):
+        result = {
+            "success": True,
+            "result": [
+                {"host": "10.0.0.2", "stdout": '{"cpu": {}}'},
+                {"host": "10.0.0.1", "stdout": '{"mem": {}}'},
+            ],
+        }
+
+        metrics = self.collector.process_adhoc_result(result)
+
+        assert "host_mem_total_bytes" in metrics
+        assert "host_cpu_usage_percent" not in metrics
+
+    def test_process_result_with_empty_expected_host_stdout_raises(self):
+        result = {
+            "success": True,
+            "result": [
+                {"host": "10.0.0.1", "status": "success", "stdout": ""},
+            ],
+        }
+
+        with pytest.raises(RuntimeError, match="missing expected host 10.0.0.1"):
+            self.collector.process_adhoc_result(result)
+
+    def test_locale_warning_prefix_still_parses_complete_json(self):
+        result = {
+            "success": True,
+            "result": {
+                "contacted": {
+                    "10.0.0.1": {
+                        "stdout": (
+                            "/etc/profile.d/lang.sh: line 19: warning: setlocale: "
+                            "LC_CTYPE: cannot change locale (C.UTF-8)\n"
+                            '{"cpu":{"usage_percent":25.0,"core_count":4,"load_1m":0.5,"load_5m":0.3,"load_15m":0.1}}\n'
+                        ),
+                        "rc": 0,
+                    }
+                }
+            },
+        }
+
+        metrics = self.collector.process_adhoc_result(result)
+
+        assert "host_cpu_usage_percent" in metrics
+        assert "25.0" in metrics
+
+    def test_incomplete_json_after_locale_warning_reports_unclosed(self):
+        result = {
+            "success": True,
+            "result": {
+                "contacted": {
+                    "10.0.0.1": {
+                        "stdout": (
+                            "/etc/profile.d/lang.sh: line 19: warning: setlocale: "
+                            "LC_CTYPE: cannot change locale (C.UTF-8)\n"
+                            '{\n"cpu":{"usage_percent":1.26}\n,\n"mem":{"total_bytes":8200810496'
+                        ),
+                        "rc": 0,
+                    }
+                }
+            },
+        }
+
+        with pytest.raises(RuntimeError, match="incomplete JSON"):
+            self.collector.process_adhoc_result(result)
 
     def test_empty_result(self):
         result = {"result": {}}
         # 空 dict 应返回 JSON 序列化
         stdout = self.collector._extract_stdout(result)
         assert stdout == "{}"
+
+
+class TestAnsibleFailureSummary:
+    SENTINEL_PASSWORD = "must-not-be-logged-password-xyz"
+
+    def _collector(self):
+        return HostCollector(
+            {
+                "host": "10.233.2.31",
+                "os_type": "linux",
+                "username": "root",
+                "password": self.SENTINEL_PASSWORD,
+                "ansible_node_id": "region1",
+                "metrics_modules": "cpu",
+                "tags": {"instance_id": "x"},
+            }
+        )
+
+    def test_extracts_unreachable_stderr_without_full_payload(self, caplog):
+        result = {
+            "success": False,
+            "error": "ansible adhoc failed with exit code 4",
+            "result": [
+                {
+                    "host": "10.233.2.31",
+                    "status": "failed",
+                    "raw_status": "UNREACHABLE",
+                    "exit_code": 4,
+                    "stdout": "",
+                    "stderr": "Failed to connect to the host via ssh: Connection timed out",
+                    "error_message": "Failed to connect to the host via ssh: Connection timed out",
+                    "password": self.SENTINEL_PASSWORD,
+                }
+            ],
+        }
+
+        with caplog.at_level("ERROR", logger="stargazer.host_collector"):
+            with pytest.raises(RuntimeError) as exc_info:
+                self._collector().process_adhoc_result(result)
+
+        message = str(exc_info.value)
+        assert "Host collection failed: ansible adhoc failed with exit code 4" in message
+        assert "host_status=UNREACHABLE" in message
+        assert "exit_code=4" in message
+        assert "Connection timed out" in message
+        assert self.SENTINEL_PASSWORD not in message
+        records = [item for item in caplog.records if item.name == "stargazer.host_collector"]
+        assert len(records) == 1
+        record = records[0]
+        assert record.msg == ANSIBLE_ADHOC_FAILED_LOG_TEMPLATE
+        assert record.args == (
+            "10.233.2.31",
+            "ansible adhoc failed with exit code 4",
+            "UNREACHABLE",
+            "4",
+            "Failed to connect to the host via ssh: Connection timed out",
+            False,
+            "target_unreachable",
+        )
+        assert record.getMessage().startswith("[Host Collector] event=ansible_adhoc_failed")
+        assert "Connection timed out" in record.getMessage()
+        assert self.SENTINEL_PASSWORD not in record.getMessage()
+        assert self.SENTINEL_PASSWORD not in "".join(map(str, record.args))
+
+    def test_omits_credential_assignment_from_stderr_and_logs(self, caplog):
+        result = {
+            "success": False,
+            "error": "ansible adhoc failed with exit code 4",
+            "result": [
+                {
+                    "host": "10.233.2.31",
+                    "raw_status": "UNREACHABLE",
+                    "exit_code": 4,
+                    "stderr": f"password={self.SENTINEL_PASSWORD} Failed to connect",
+                }
+            ],
+        }
+
+        with caplog.at_level("ERROR", logger="stargazer.host_collector"):
+            with pytest.raises(RuntimeError) as exc_info:
+                self._collector().process_adhoc_result(result)
+
+        assert self.SENTINEL_PASSWORD not in str(exc_info.value)
+        assert "password=[omitted]" in str(exc_info.value)
+        record = caplog.records[-1]
+        assert record.msg == ANSIBLE_ADHOC_FAILED_LOG_TEMPLATE
+        assert self.SENTINEL_PASSWORD not in record.getMessage()
+        assert self.SENTINEL_PASSWORD not in "".join(map(str, record.args))
+
+    def test_marks_missing_stderr_when_callback_has_only_exit_code(self):
+        result = {
+            "success": False,
+            "error": "ansible adhoc failed with exit code 4",
+            "result": [{"host": "10.233.2.31", "stdout": "", "stderr": ""}],
+        }
+
+        with pytest.raises(RuntimeError, match="stderr_missing=true"):
+            self._collector().process_adhoc_result(result)
+
+        summary = extract_ansible_failure_summary(result, "10.233.2.31")
+        assert summary["stderr_missing"] is True
+        assert classify_ansible_failure(summary) == "collection_failed"
+
+    def test_reads_compacted_result_summary_when_per_host_stderr_wiped(self):
+        result = {
+            "success": False,
+            "error": "ansible adhoc failed with exit code 4",
+            "result": [
+                {
+                    "host": "10.233.2.31",
+                    "status": "failed",
+                    "stdout": "",
+                    "stderr": "",
+                    "error_message": "",
+                }
+            ],
+            "result_summary": {
+                "failure_host": "10.233.2.31",
+                "failure_status": "UNREACHABLE",
+                "failure_exit_code": 4,
+                "failure_stderr": "Failed to connect to the host via ssh: No route to host",
+            },
+        }
+
+        with pytest.raises(RuntimeError, match="No route to host"):
+            self._collector().process_adhoc_result(result)
+
+        summary = extract_ansible_failure_summary(result, "10.233.2.31")
+        assert summary["host_status"] == "UNREACHABLE"
+        assert summary["exit_code"] == "4"
+        assert classify_ansible_failure(summary) == "target_unreachable"
+
+    @pytest.mark.parametrize(
+        ("stderr", "expected"),
+        [
+            (
+                "Failed to connect to the host via ssh: Unable to negotiate with the host port 22: "
+                "no matching key exchange method found. Their offer: gss-group1-sha1-toWM5Slw5",
+                "ssh_algorithm_mismatch",
+            ),
+            (
+                "Unable to negotiate with the host port 22: no matching host key type found. Their offer: ssh-rsa,ssh-dss",
+                "ssh_algorithm_mismatch",
+            ),
+            (
+                "Unable to negotiate with the host port 22: no matching cipher found. Their offer: aes128-cbc,3des-cbc",
+                "ssh_algorithm_mismatch",
+            ),
+            (
+                "Unable to negotiate with the host port 22: no matching MAC found. Their offer: hmac-sha1",
+                "ssh_algorithm_mismatch",
+            ),
+            ("Failed to connect to the host via ssh: Connection timed out", "target_unreachable"),
+            ("Failed to connect to the host via ssh: Connection refused", "target_unreachable"),
+            ("Failed to connect to the host via ssh: No route to host", "target_unreachable"),
+        ],
+    )
+    def test_algorithm_mismatch_wins_over_unreachable_status(self, stderr, expected):
+        summary = {
+            "error": "ansible adhoc failed with exit code 4",
+            "host_status": "UNREACHABLE",
+            "stderr": stderr,
+        }
+
+        assert classify_ansible_failure(summary) == expected
+
+    def test_logs_ssh_algorithm_mismatch_without_rewriting_unreachable_status(self, caplog):
+        stderr = (
+            "Failed to connect to the host via ssh: Unable to negotiate with the host port 22: "
+            "no matching key exchange method found. Their offer: gss-group1-sha1-toWM5Slw5"
+        )
+        result = {
+            "success": False,
+            "error": "ansible adhoc failed with exit code 4",
+            "result": [
+                {
+                    "host": "10.233.2.31",
+                    "raw_status": "UNREACHABLE",
+                    "exit_code": 4,
+                    "stderr": f"password={self.SENTINEL_PASSWORD} {stderr}",
+                }
+            ],
+        }
+
+        with caplog.at_level("ERROR", logger="stargazer.host_collector"):
+            with pytest.raises(RuntimeError) as exc_info:
+                self._collector().process_adhoc_result(result)
+
+        message = str(exc_info.value)
+        assert isinstance(exc_info.value, RuntimeError)
+        assert message.startswith("Host collection failed: ansible adhoc failed with exit code 4")
+        assert "host_status=UNREACHABLE" in message
+        assert "no matching key exchange method found" in message
+        assert self.SENTINEL_PASSWORD not in message
+        summary = extract_ansible_failure_summary(result, "10.233.2.31")
+        assert summary["host_status"] == "UNREACHABLE"
+        assert classify_ansible_failure(summary) == "ssh_algorithm_mismatch"
+        records = [item for item in caplog.records if item.name == "stargazer.host_collector"]
+        assert len(records) == 1
+        record = records[0]
+        assert record.msg == ANSIBLE_ADHOC_FAILED_LOG_TEMPLATE
+        assert record.args[2] == "UNREACHABLE"
+        assert record.args[-1] == "ssh_algorithm_mismatch"
+        rendered = record.getMessage()
+        assert "error_type=ssh_algorithm_mismatch" in rendered
+        assert "host_status=UNREACHABLE" in rendered
+        assert self.SENTINEL_PASSWORD not in rendered
+        assert self.SENTINEL_PASSWORD not in "".join(map(str, record.args))
 
 
 class TestHostCollectorHelpers:
@@ -749,46 +1272,82 @@ class TestHostCollectorHelpers:
 
         assert _escape_prometheus_label_value(value) == 'foo\\"bar\\\\baz\\nqux'
 
+    def test_encode_ansible_raw_module_args_wraps_aix_heredoc_as_json_raw_params(self):
+        command = build_script("aix", ["cpu"])
+        encoded = encode_ansible_raw_module_args(command)
+
+        assert encoded.startswith("{")
+        assert encoded.endswith("}")
+        parsed = json.loads(encoded)
+        assert parsed["_raw_params"] == command
+        assert "ksh -c" not in command
+
 
 class TestHostCollectorCredentialDecoding:
     """前端对 encrypted 字段做了 encodeURIComponent，后端需在送往 SSH/WinRM 前解码还原。"""
 
     def test_linux_password_is_url_decoded(self):
-        collector = HostCollector({
-            "host": "10.11.27.147",
-            "os_type": "linux",
-            "username": "root",
-            "password": "CW%40roger1117!%40%23",  # encodeURIComponent('CW@roger1117!@#')
-            "ansible_node_id": "node1",
-        })
+        collector = HostCollector(
+            {
+                "host": "10.11.27.147",
+                "os_type": "linux",
+                "username": "root",
+                "password": "CW%40roger1117!%40%23",  # encodeURIComponent('CW@roger1117!@#')
+                "ansible_node_id": "node1",
+            }
+        )
 
         config = collector._resolve_execution_config()
 
         assert config["host_credentials"][0]["password"] == "CW@roger1117!@#"
+        assert json.loads(config["module_args"])["_raw_params"].startswith(f"{LINUX_SCRIPT_WRAPPER_PREFIX} <<'{LINUX_SCRIPT_WRAPPER_EOF}'\n")
+
+    def test_aix_password_is_url_decoded(self):
+        collector = HostCollector(
+            {
+                "host": "10.53.0.150",
+                "os_type": "aix",
+                "username": "root",
+                "password": "aix%40pass2021",
+                "ansible_node_id": "node1",
+            }
+        )
+
+        config = collector._resolve_execution_config()
+
+        assert config["host_credentials"][0]["password"] == "aix@pass2021"
+        assert config["module"] == "raw"
+        encoded_args = json.loads(config["module_args"])
+        assert encoded_args["_raw_params"].startswith("LC_ALL=C LANG=C /usr/bin/ksh <<'")
+        assert "ksh -c" not in encoded_args["_raw_params"]
 
     def test_windows_password_is_url_decoded(self):
-        collector = HostCollector({
-            "host": "10.11.27.147",
-            "os_type": "windows",
-            "username": "administrator",
-            "password": "p%40ss%20word",  # encodeURIComponent('p@ss word')
-            "ansible_node_id": "node1",
-        })
+        collector = HostCollector(
+            {
+                "host": "10.11.27.147",
+                "os_type": "windows",
+                "username": "administrator",
+                "password": "p%40ss%20word",  # encodeURIComponent('p@ss word')
+                "ansible_node_id": "node1",
+            }
+        )
 
         config = collector._resolve_execution_config()
 
         assert config["host_credentials"][0]["password"] == "p@ss word"
 
     def test_private_key_content_and_passphrase_are_url_decoded(self):
-        collector = HostCollector({
-            "host": "10.11.27.147",
-            "os_type": "linux",
-            "username": "root",
-            "auth_type": "private_key",
-            "private_key_content": "line1%0Aline2%2Bend",  # encodeURIComponent('line1\nline2+end')
-            "private_key_passphrase": "pa%40ss",
-            "ansible_node_id": "node1",
-        })
+        collector = HostCollector(
+            {
+                "host": "10.11.27.147",
+                "os_type": "linux",
+                "username": "root",
+                "auth_type": "private_key",
+                "private_key_content": "line1%0Aline2%2Bend",  # encodeURIComponent('line1\nline2+end')
+                "private_key_passphrase": "pa%40ss",
+                "ansible_node_id": "node1",
+            }
+        )
 
         config = collector._resolve_execution_config()
         cred = config["host_credentials"][0]
@@ -797,40 +1356,96 @@ class TestHostCollectorCredentialDecoding:
         assert cred["private_key_passphrase"] == "pa@ss"
 
     def test_plain_password_without_encoding_is_unchanged(self):
-        collector = HostCollector({
-            "host": "10.11.27.147",
-            "os_type": "linux",
-            "username": "root",
-            "password": "simplepass123",
-            "ansible_node_id": "node1",
-        })
+        collector = HostCollector(
+            {
+                "host": "10.11.27.147",
+                "os_type": "linux",
+                "username": "root",
+                "password": "simplepass123",
+                "ansible_node_id": "node1",
+            }
+        )
 
         config = collector._resolve_execution_config()
 
         assert config["host_credentials"][0]["password"] == "simplepass123"
 
-    def test_plain_credential_encoding_skips_url_decode_for_literal_percent_sequences(self):
-        collector = HostCollector({
-            "host": "10.11.27.147",
-            "os_type": "linux",
-            "username": "root",
-            "password": "literal%23password",
-            "credential_encoding": "plain",
-            "ansible_node_id": "node1",
-        })
+    def test_plain_credential_encoding_skips_url_decode_for_literal_percent_sequences(
+        self,
+    ):
+        collector = HostCollector(
+            {
+                "host": "10.11.27.147",
+                "os_type": "linux",
+                "username": "root",
+                "password": "literal%23password",
+                "credential_encoding": "plain",
+                "ansible_node_id": "node1",
+            }
+        )
 
         config = collector._resolve_execution_config()
 
         assert config["host_credentials"][0]["password"] == "literal%23password"
 
 
+SOLARIS_LEGACY_SSH_EXTRA_ARGS = (
+    "-o KexAlgorithms=+diffie-hellman-group14-sha1 "
+    "-o HostKeyAlgorithms=+ssh-rsa "
+    "-o PubkeyAcceptedKeyTypes=+ssh-rsa"
+)
+
+
+class TestSolarisLegacySshArgs:
+    def _collector(self, os_type, **extra):
+        params = {
+            "host": "10.1.1.1",
+            "os_type": os_type,
+            "username": "root",
+            "password": "secret",
+            "ansible_node_id": "node1",
+        }
+        params.update(extra)
+        return HostCollector(params)
+
+    def test_solaris_password_auth_carries_legacy_ssh_args_and_env_ksh(self):
+        config = self._collector("solaris")._resolve_execution_config()
+        credential = config["host_credentials"][0]
+
+        assert credential["ssh_extra_args"] == SOLARIS_LEGACY_SSH_EXTRA_ARGS
+        assert "+diffie-hellman-group14-sha1" in credential["ssh_extra_args"]
+        assert "HostKeyAlgorithms=+ssh-rsa" in credential["ssh_extra_args"]
+        assert "PubkeyAcceptedKeyTypes=+ssh-rsa" in credential["ssh_extra_args"]
+        assert "diffie-hellman-group1-sha1" not in credential["ssh_extra_args"]
+        assert "ssh-dss" not in credential["ssh_extra_args"]
+        command = json.loads(config["module_args"])["_raw_params"]
+        assert command.startswith("/usr/bin/env LC_ALL=C LANG=C /usr/bin/ksh <<'")
+
+    def test_solaris_private_key_auth_carries_the_same_ssh_args(self):
+        config = self._collector(
+            "solaris",
+            auth_type="private_key",
+            private_key_content="line1%0Aline2",
+            password="",
+        )._resolve_execution_config()
+        credential = config["host_credentials"][0]
+
+        assert credential["ssh_extra_args"] == SOLARIS_LEGACY_SSH_EXTRA_ARGS
+        assert "password" not in credential
+        assert credential["private_key_content"] == "line1\nline2"
+
+    @pytest.mark.parametrize("os_type", ["linux", "windows", "aix", "freebsd", "hpux"])
+    def test_other_os_does_not_carry_solaris_ssh_args(self, os_type):
+        credential = self._collector(os_type)._resolve_execution_config()["host_credentials"][0]
+
+        assert "ssh_extra_args" not in credential
+
+
 @pytest.mark.asyncio
 class TestHostRemoteMonitorTask:
-    async def test_collect_host_metrics_task_submits_callback_flow_and_returns_queued_status(
-        self, monkeypatch
-    ):
-        import tasks.collectors.host_collector as host_collector_module
+    async def test_collect_host_metrics_task_submits_callback_flow_and_returns_queued_status(self, monkeypatch):
         import core.host_remote_callback as host_remote_callback_module
+        import tasks.collectors.host_collector as host_collector_module
 
         class UnexpectedNatsServerModule(types.ModuleType):
             def __getattr__(self, name):
@@ -876,11 +1491,10 @@ class TestHostRemoteMonitorTask:
             }
 
         store_callback_context = AsyncMock(side_effect=store_callback_context)
+
         async def mark_submit_accepted(task_id):
             stored_callback_contexts[task_id]["callback_deadline_at"] = (
-                1234567
-                + host_remote_callback_module.HOST_REMOTE_CALLBACK_DEADLINE_SECONDS
-                * 1000
+                1234567 + host_remote_callback_module.HOST_REMOTE_CALLBACK_DEADLINE_SECONDS * 1000
             )
 
         monkeypatch.setattr(
@@ -899,9 +1513,7 @@ class TestHostRemoteMonitorTask:
         result = await monitor_handler.collect_host_metrics_task({}, params, "collect-task-1")
         callback_subject = host_remote_callback_module.get_host_remote_callback_subject()
         registered_service_name = nats_server.get_nats().service_name
-        registered_subject = host_remote_callback_module.get_host_remote_callback_subject(
-            registered_service_name
-        )
+        registered_subject = host_remote_callback_module.get_host_remote_callback_subject(registered_service_name)
 
         assert result["task_id"] == "collect-task-1"
         assert result["status"] == "queued"
@@ -913,14 +1525,10 @@ class TestHostRemoteMonitorTask:
         assert host_remote_callback_module.HOST_REMOTE_CALLBACK_HANDLER == "host_remote.callback"
         assert registered_service_name == host_remote_callback_module.get_stargazer_service_name()
         assert callback_subject == registered_subject
-        assert (
-            nats_server.get_nats().handlers[host_remote_callback_module.HOST_REMOTE_CALLBACK_HANDLER]
-            is nats_server.handle_host_remote_callback
-        )
-        assert (
-            nats_server.get_nats().handler_queues[host_remote_callback_module.HOST_REMOTE_CALLBACK_HANDLER]
-            == host_remote_callback_module.get_host_remote_callback_queue(registered_service_name)
-        )
+        assert nats_server.get_nats().handlers[host_remote_callback_module.HOST_REMOTE_CALLBACK_HANDLER] is nats_server.handle_host_remote_callback
+        assert nats_server.get_nats().handler_queues[
+            host_remote_callback_module.HOST_REMOTE_CALLBACK_HANDLER
+        ] == host_remote_callback_module.get_host_remote_callback_queue(registered_service_name)
         submit_collection.assert_awaited_once_with(
             "collect-task-1",
             callback_subject,
@@ -944,29 +1552,25 @@ class TestHostRemoteMonitorTask:
         )
         loaded_context = stored_callback_contexts["collect-task-1"]
         assert loaded_context["callback_deadline_at"] is not None
-        assert loaded_context["callback_deadline_at"] >= (
-            1234567
-            + host_remote_callback_module.HOST_REMOTE_CALLBACK_DEADLINE_SECONDS * 1000
-        )
+        assert loaded_context["callback_deadline_at"] >= (1234567 + host_remote_callback_module.HOST_REMOTE_CALLBACK_DEADLINE_SECONDS * 1000)
         assert [entry[0] for entry in call_order] == ["store", "submit"]
 
-    async def test_collect_host_metrics_task_publishes_error_metrics_on_submission_failure(
-        self, monkeypatch
-    ):
-        from tasks.handlers import monitor_handler
-        import core.nats as core_nats
+    async def test_collect_host_metrics_task_publishes_error_metrics_on_submission_failure(self, monkeypatch):
         import core.host_remote_callback as host_remote_callback_module
+        import core.nats as core_nats
         import tasks.collectors.host_collector as host_collector_module
+        from tasks.handlers import monitor_handler
+
         influxdb_client_module = types.ModuleType("influxdb_client")
         influxdb_client_module.Point = MagicMock()
         influxdb_client_module.WritePrecision = MagicMock()
         monkeypatch.setitem(sys.modules, "influxdb_client", influxdb_client_module)
-        import tasks.utils.nats_helper as nats_helper_module
         import tasks.utils.metrics_helper as metrics_helper_module
+        import tasks.utils.nats_helper as nats_helper_module
 
         submit_collection = AsyncMock(side_effect=RuntimeError("submission failed"))
         publish_metrics = AsyncMock()
-        error_metrics = "monitor_collection_status{status=\"error\"} 1 1\n"
+        error_metrics = 'monitor_collection_status{status="error"} 1 1\n'
 
         class FakeCollector:
             def __init__(self, params):
@@ -1002,20 +1606,18 @@ class TestHostRemoteMonitorTask:
         assert result["error"] == "submission failed"
         publish_metrics.assert_awaited_once_with({"job": "ctx"}, error_metrics, params, "collect-task-2")
 
-    async def test_collect_host_metrics_task_clears_pre_stored_context_when_submission_fails(
-        self, monkeypatch
-    ):
+    async def test_collect_host_metrics_task_clears_pre_stored_context_when_submission_fails(self, monkeypatch):
         import core.host_remote_callback as host_remote_callback_module
+        import core.nats as core_nats
         import tasks.collectors.host_collector as host_collector_module
         from tasks.handlers import monitor_handler
-        import core.nats as core_nats
 
         influxdb_client_module = types.ModuleType("influxdb_client")
         influxdb_client_module.Point = MagicMock()
         influxdb_client_module.WritePrecision = MagicMock()
         monkeypatch.setitem(sys.modules, "influxdb_client", influxdb_client_module)
-        import tasks.utils.nats_helper as nats_helper_module
         import tasks.utils.metrics_helper as metrics_helper_module
+        import tasks.utils.nats_helper as nats_helper_module
 
         call_order = []
 
@@ -1025,7 +1627,7 @@ class TestHostRemoteMonitorTask:
 
         submit_collection = AsyncMock(side_effect=submit_collection)
         publish_metrics = AsyncMock()
-        error_metrics = "monitor_collection_status{status=\"error\"} 1 1\n"
+        error_metrics = 'monitor_collection_status{status="error"} 1 1\n'
 
         class FakeCollector:
             def __init__(self, params):
@@ -1086,18 +1688,16 @@ class TestHostRemoteMonitorTask:
 
 
 class TestMonitorPublishFailureHandling:
-    def test_collect_vmware_metrics_task_skips_synthetic_error_metrics_when_delivery_detected(
-        self, monkeypatch
-    ):
+    def test_collect_vmware_metrics_task_skips_synthetic_error_metrics_when_delivery_detected(self, monkeypatch):
         influxdb_client_module = types.ModuleType("influxdb_client")
         influxdb_client_module.Point = MagicMock()
         influxdb_client_module.WritePrecision = MagicMock()
         monkeypatch.setitem(sys.modules, "influxdb_client", influxdb_client_module)
 
-        from tasks.utils.nats_helper import MetricsPublishError
         import tasks.collectors.vmware_collector as vmware_collector_module
         import tasks.utils.metrics_helper as metrics_helper_module
         import tasks.utils.nats_helper as nats_helper_module
+        from tasks.utils.nats_helper import MetricsPublishError
 
         monitor_handler = _load_monitor_handler_module(monkeypatch)
         publish_calls = []
@@ -1144,18 +1744,16 @@ class TestMonitorPublishFailureHandling:
         assert publish_calls == ["vmware_real_metrics"]
         error_metrics_factory.assert_not_called()
 
-    def test_collect_vmware_metrics_task_publishes_synthetic_error_metrics_when_delivery_not_detected(
-        self, monkeypatch
-    ):
+    def test_collect_vmware_metrics_task_publishes_synthetic_error_metrics_when_delivery_not_detected(self, monkeypatch):
         influxdb_client_module = types.ModuleType("influxdb_client")
         influxdb_client_module.Point = MagicMock()
         influxdb_client_module.WritePrecision = MagicMock()
         monkeypatch.setitem(sys.modules, "influxdb_client", influxdb_client_module)
 
-        from tasks.utils.nats_helper import MetricsPublishError
         import tasks.collectors.vmware_collector as vmware_collector_module
         import tasks.utils.metrics_helper as metrics_helper_module
         import tasks.utils.nats_helper as nats_helper_module
+        from tasks.utils.nats_helper import MetricsPublishError
 
         monitor_handler = _load_monitor_handler_module(monkeypatch)
         publish_calls = []
@@ -1218,16 +1816,18 @@ class TestHostCollectorCollect:
             },
         }
 
-        collector = HostCollector({
-            "host": "10.0.0.1",
-            "os_type": "linux",
-            "username": "root",
-            "password": "secret",
-            "port": "22",
-            "ansible_node_id": "region1",
-            "metrics_modules": "cpu",
-            "tags": {"instance_id": "region1_host_10.0.0.1"},
-        })
+        collector = HostCollector(
+            {
+                "host": "10.0.0.1",
+                "os_type": "linux",
+                "username": "root",
+                "password": "secret",
+                "port": "22",
+                "ansible_node_id": "region1",
+                "metrics_modules": "cpu",
+                "tags": {"instance_id": "region1_host_10.0.0.1"},
+            }
+        )
 
         result = await collector.submit_collection(
             "collect-123",
@@ -1261,19 +1861,24 @@ class TestHostCollectorCollect:
 
     @patch("core.ansible_rpc.ansible_adhoc", new_callable=AsyncMock)
     async def test_submit_collection_uses_configured_callback_timeout(self, mock_adhoc):
-        mock_adhoc.return_value = {"success": True, "result": {"accepted": True, "status": "queued"}}
+        mock_adhoc.return_value = {
+            "success": True,
+            "result": {"accepted": True, "status": "queued"},
+        }
 
-        collector = HostCollector({
-            "host": "10.0.0.1",
-            "os_type": "linux",
-            "username": "root",
-            "password": "secret",
-            "port": "22",
-            "ansible_node_id": "region1",
-            "metrics_modules": "cpu",
-            "host_remote_callback_timeout": 90,
-            "tags": {"instance_id": "region1_host_10.0.0.1"},
-        })
+        collector = HostCollector(
+            {
+                "host": "10.0.0.1",
+                "os_type": "linux",
+                "username": "root",
+                "password": "secret",
+                "port": "22",
+                "ansible_node_id": "region1",
+                "metrics_modules": "cpu",
+                "host_remote_callback_timeout": 90,
+                "tags": {"instance_id": "region1_host_10.0.0.1"},
+            }
+        )
 
         await collector.submit_collection(
             "collect-123",
@@ -1284,30 +1889,34 @@ class TestHostCollectorCollect:
         assert mock_adhoc.call_args[1]["callback"]["timeout"] == 90
 
     async def test_process_adhoc_result_returns_prometheus_metrics(self):
-        collector = HostCollector({
-            "host": "10.0.0.1",
-            "os_type": "linux",
-            "username": "root",
-            "password": "secret",
-            "ansible_node_id": "region1",
-            "metrics_modules": "cpu",
-            "tags": {"instance_id": "region1_host_10.0.0.1"},
-        })
+        collector = HostCollector(
+            {
+                "host": "10.0.0.1",
+                "os_type": "linux",
+                "username": "root",
+                "password": "secret",
+                "ansible_node_id": "region1",
+                "metrics_modules": "cpu",
+                "tags": {"instance_id": "region1_host_10.0.0.1"},
+            }
+        )
 
         result = {
             "success": True,
             "result": {
                 "contacted": {
                     "10.0.0.1": {
-                        "stdout": json.dumps({
-                            "cpu": {
-                                "usage_percent": 25.0,
-                                "core_count": 4,
-                                "load_1m": 0.5,
-                                "load_5m": 0.3,
-                                "load_15m": 0.1,
+                        "stdout": json.dumps(
+                            {
+                                "cpu": {
+                                    "usage_percent": 25.0,
+                                    "core_count": 4,
+                                    "load_1m": 0.5,
+                                    "load_5m": 0.3,
+                                    "load_15m": 0.1,
+                                }
                             }
-                        }),
+                        ),
                         "rc": 0,
                     }
                 }
@@ -1320,15 +1929,17 @@ class TestHostCollectorCollect:
         assert 'instance_id="region1_host_10.0.0.1"' in metrics
 
     async def test_process_adhoc_result_supports_callback_result_list(self):
-        collector = HostCollector({
-            "host": "10.0.0.8",
-            "os_type": "linux",
-            "username": "root",
-            "password": "secret",
-            "ansible_node_id": "region1",
-            "metrics_modules": "cpu",
-            "tags": {"instance_id": "region1_host_10.0.0.8"},
-        })
+        collector = HostCollector(
+            {
+                "host": "10.0.0.8",
+                "os_type": "linux",
+                "username": "root",
+                "password": "secret",
+                "ansible_node_id": "region1",
+                "metrics_modules": "cpu",
+                "tags": {"instance_id": "region1_host_10.0.0.8"},
+            }
+        )
 
         result = {
             "task_id": "task-123",
@@ -1337,15 +1948,17 @@ class TestHostCollectorCollect:
                 {
                     "host": "10.0.0.8",
                     "status": "success",
-                    "stdout": json.dumps({
-                        "cpu": {
-                            "usage_percent": 25.0,
-                            "core_count": 4,
-                            "load_1m": 0.5,
-                            "load_5m": 0.3,
-                            "load_15m": 0.1,
+                    "stdout": json.dumps(
+                        {
+                            "cpu": {
+                                "usage_percent": 25.0,
+                                "core_count": 4,
+                                "load_1m": 0.5,
+                                "load_5m": 0.3,
+                                "load_15m": 0.1,
+                            }
                         }
-                    }),
+                    ),
                     "stderr": "",
                     "exit_code": 0,
                 }
@@ -1358,16 +1971,18 @@ class TestHostCollectorCollect:
         assert 'instance_id="region1_host_10.0.0.8"' in metrics
 
     async def test_process_adhoc_result_uses_stored_callback_timestamp(self):
-        collector = HostCollector({
-            "host": "10.0.0.8",
-            "os_type": "linux",
-            "username": "root",
-            "password": "secret",
-            "ansible_node_id": "region1",
-            "metrics_modules": "cpu",
-            "callback_timestamp": 1234567890000,
-            "tags": {"instance_id": "region1_host_10.0.0.8"},
-        })
+        collector = HostCollector(
+            {
+                "host": "10.0.0.8",
+                "os_type": "linux",
+                "username": "root",
+                "password": "secret",
+                "ansible_node_id": "region1",
+                "metrics_modules": "cpu",
+                "callback_timestamp": 1234567890000,
+                "tags": {"instance_id": "region1_host_10.0.0.8"},
+            }
+        )
 
         result = {
             "task_id": "task-123",
@@ -1376,15 +1991,17 @@ class TestHostCollectorCollect:
                 {
                     "host": "10.0.0.8",
                     "status": "success",
-                    "stdout": json.dumps({
-                        "cpu": {
-                            "usage_percent": 25.0,
-                            "core_count": 4,
-                            "load_1m": 0.5,
-                            "load_5m": 0.3,
-                            "load_15m": 0.1,
+                    "stdout": json.dumps(
+                        {
+                            "cpu": {
+                                "usage_percent": 25.0,
+                                "core_count": 4,
+                                "load_1m": 0.5,
+                                "load_5m": 0.3,
+                                "load_15m": 0.1,
+                            }
                         }
-                    }),
+                    ),
                     "stderr": "",
                     "exit_code": 0,
                 }
@@ -1396,16 +2013,18 @@ class TestHostCollectorCollect:
         assert "1234567890000" in metrics
 
     async def test_process_adhoc_result_reuses_stored_callback_timestamp_on_retry(self):
-        collector = HostCollector({
-            "host": "10.0.0.8",
-            "os_type": "linux",
-            "username": "root",
-            "password": "secret",
-            "ansible_node_id": "region1",
-            "metrics_modules": "cpu",
-            "callback_timestamp": 1234567890000,
-            "tags": {"instance_id": "region1_host_10.0.0.8"},
-        })
+        collector = HostCollector(
+            {
+                "host": "10.0.0.8",
+                "os_type": "linux",
+                "username": "root",
+                "password": "secret",
+                "ansible_node_id": "region1",
+                "metrics_modules": "cpu",
+                "callback_timestamp": 1234567890000,
+                "tags": {"instance_id": "region1_host_10.0.0.8"},
+            }
+        )
 
         result = {
             "task_id": "task-123",
@@ -1414,15 +2033,17 @@ class TestHostCollectorCollect:
                 {
                     "host": "10.0.0.8",
                     "status": "success",
-                    "stdout": json.dumps({
-                        "cpu": {
-                            "usage_percent": 25.0,
-                            "core_count": 4,
-                            "load_1m": 0.5,
-                            "load_5m": 0.3,
-                            "load_15m": 0.1,
+                    "stdout": json.dumps(
+                        {
+                            "cpu": {
+                                "usage_percent": 25.0,
+                                "core_count": 4,
+                                "load_1m": 0.5,
+                                "load_5m": 0.3,
+                                "load_15m": 0.1,
+                            }
                         }
-                    }),
+                    ),
                     "stderr": "",
                     "exit_code": 0,
                 }
@@ -1435,18 +2056,18 @@ class TestHostCollectorCollect:
         assert first_metrics == second_metrics
 
     @patch("tasks.collectors.host_collector.time.time", return_value=1234.567)
-    async def test_process_adhoc_result_without_callback_timestamp_uses_current_time(
-        self, _mock_time
-    ):
-        collector = HostCollector({
-            "host": "10.0.0.8",
-            "os_type": "linux",
-            "username": "root",
-            "password": "secret",
-            "ansible_node_id": "region1",
-            "metrics_modules": "cpu",
-            "tags": {"instance_id": "region1_host_10.0.0.8"},
-        })
+    async def test_process_adhoc_result_without_callback_timestamp_uses_current_time(self, _mock_time):
+        collector = HostCollector(
+            {
+                "host": "10.0.0.8",
+                "os_type": "linux",
+                "username": "root",
+                "password": "secret",
+                "ansible_node_id": "region1",
+                "metrics_modules": "cpu",
+                "tags": {"instance_id": "region1_host_10.0.0.8"},
+            }
+        )
 
         result = {
             "task_id": "task-123",
@@ -1455,15 +2076,17 @@ class TestHostCollectorCollect:
                 {
                     "host": "10.0.0.8",
                     "status": "success",
-                    "stdout": json.dumps({
-                        "cpu": {
-                            "usage_percent": 25.0,
-                            "core_count": 4,
-                            "load_1m": 0.5,
-                            "load_5m": 0.3,
-                            "load_15m": 0.1,
+                    "stdout": json.dumps(
+                        {
+                            "cpu": {
+                                "usage_percent": 25.0,
+                                "core_count": 4,
+                                "load_1m": 0.5,
+                                "load_5m": 0.3,
+                                "load_15m": 0.1,
+                            }
                         }
-                    }),
+                    ),
                     "stderr": "",
                     "exit_code": 0,
                 }
@@ -1481,26 +2104,42 @@ class TestHostCollectorCollect:
             "result": {
                 "contacted": {
                     "10.0.0.1": {
-                        "stdout": json.dumps({
-                            "cpu": {"usage_percent": 25.0, "core_count": 4, "load_1m": 0.5, "load_5m": 0.3, "load_15m": 0.1},
-                            "mem": {"total_bytes": 8000000000, "used_bytes": 4000000000, "available_bytes": 4000000000, "swap_total_bytes": 0, "swap_used_bytes": 0},
-                        }),
+                        "stdout": json.dumps(
+                            {
+                                "cpu": {
+                                    "usage_percent": 25.0,
+                                    "core_count": 4,
+                                    "load_1m": 0.5,
+                                    "load_5m": 0.3,
+                                    "load_15m": 0.1,
+                                },
+                                "mem": {
+                                    "total_bytes": 8000000000,
+                                    "used_bytes": 4000000000,
+                                    "available_bytes": 4000000000,
+                                    "swap_total_bytes": 0,
+                                    "swap_used_bytes": 0,
+                                },
+                            }
+                        ),
                         "rc": 0,
                     }
                 }
             },
         }
 
-        collector = HostCollector({
-            "host": "10.0.0.1",
-            "os_type": "linux",
-            "username": "root",
-            "password": "secret",
-            "port": "22",
-            "ansible_node_id": "region1",
-            "metrics_modules": "cpu,mem",
-            "tags": {"instance_id": "region1_host_10.0.0.1"},
-        })
+        collector = HostCollector(
+            {
+                "host": "10.0.0.1",
+                "os_type": "linux",
+                "username": "root",
+                "password": "secret",
+                "port": "22",
+                "ansible_node_id": "region1",
+                "metrics_modules": "cpu,mem",
+                "tags": {"instance_id": "region1_host_10.0.0.1"},
+            }
+        )
 
         result = await collector.collect()
         assert "host_cpu_usage_percent" in result
@@ -1521,25 +2160,35 @@ class TestHostCollectorCollect:
             "result": {
                 "contacted": {
                     "10.0.0.2": {
-                        "stdout": json.dumps({
-                            "cpu": {"usage_percent": 60.0, "core_count": 8, "load_1m": 0, "load_5m": 0, "load_15m": 0},
-                        }),
+                        "stdout": json.dumps(
+                            {
+                                "cpu": {
+                                    "usage_percent": 60.0,
+                                    "core_count": 8,
+                                    "load_1m": 0,
+                                    "load_5m": 0,
+                                    "load_15m": 0,
+                                },
+                            }
+                        ),
                         "rc": 0,
                     }
                 }
             },
         }
 
-        collector = HostCollector({
-            "host": "10.0.0.2",
-            "os_type": "windows",
-            "username": "Administrator",
-            "password": "secret",
-            "port": "5986",
-            "ansible_node_id": "region1",
-            "metrics_modules": "cpu",
-            "tags": {"instance_id": "region1_host_10.0.0.2"},
-        })
+        collector = HostCollector(
+            {
+                "host": "10.0.0.2",
+                "os_type": "windows",
+                "username": "Administrator",
+                "password": "secret",
+                "port": "5986",
+                "ansible_node_id": "region1",
+                "metrics_modules": "cpu",
+                "tags": {"instance_id": "region1_host_10.0.0.2"},
+            }
+        )
 
         result = await collector.collect()
         assert "host_cpu_usage_percent" in result
@@ -1559,28 +2208,38 @@ class TestHostCollectorCollect:
             "result": {
                 "contacted": {
                     "10.0.0.2": {
-                        "stdout": json.dumps({
-                            "cpu": {"usage_percent": 60.0, "core_count": 8, "load_1m": 0, "load_5m": 0, "load_15m": 0},
-                        }),
+                        "stdout": json.dumps(
+                            {
+                                "cpu": {
+                                    "usage_percent": 60.0,
+                                    "core_count": 8,
+                                    "load_1m": 0,
+                                    "load_5m": 0,
+                                    "load_15m": 0,
+                                },
+                            }
+                        ),
                         "rc": 0,
                     }
                 }
             },
         }
 
-        collector = HostCollector({
-            "host": "10.0.0.2",
-            "os_type": "windows",
-            "username": "Administrator",
-            "password": "secret",
-            "port": "5985",
-            "winrm_scheme": "http",
-            "winrm_transport": "basic",
-            "winrm_cert_validation": "true",
-            "ansible_node_id": "region1",
-            "metrics_modules": ["cpu"],
-            "tags": {"instance_id": "region1_host_10.0.0.2"},
-        })
+        collector = HostCollector(
+            {
+                "host": "10.0.0.2",
+                "os_type": "windows",
+                "username": "Administrator",
+                "password": "secret",
+                "port": "5985",
+                "winrm_scheme": "http",
+                "winrm_transport": "basic",
+                "winrm_cert_validation": "true",
+                "ansible_node_id": "region1",
+                "metrics_modules": ["cpu"],
+                "tags": {"instance_id": "region1_host_10.0.0.2"},
+            }
+        )
 
         await collector.collect()
 
@@ -1597,27 +2256,37 @@ class TestHostCollectorCollect:
             "result": {
                 "contacted": {
                     "10.0.0.1": {
-                        "stdout": json.dumps({
-                            "cpu": {"usage_percent": 25.0, "core_count": 4, "load_1m": 0.5, "load_5m": 0.3, "load_15m": 0.1},
-                        }),
+                        "stdout": json.dumps(
+                            {
+                                "cpu": {
+                                    "usage_percent": 25.0,
+                                    "core_count": 4,
+                                    "load_1m": 0.5,
+                                    "load_5m": 0.3,
+                                    "load_15m": 0.1,
+                                },
+                            }
+                        ),
                         "rc": 0,
                     }
                 }
             },
         }
 
-        collector = HostCollector({
-            "host": "10.0.0.1",
-            "os_type": "linux",
-            "username": "root",
-            "auth_type": "private_key",
-            "private_key_content": "-----BEGIN PRIVATE KEY-----\nsecret\n-----END PRIVATE KEY-----",
-            "private_key_passphrase": "key-pass",
-            "port": "22",
-            "ansible_node_id": "region1",
-            "metrics_modules": ["cpu", "system"],
-            "tags": {"instance_id": "region1_host_10.0.0.1"},
-        })
+        collector = HostCollector(
+            {
+                "host": "10.0.0.1",
+                "os_type": "linux",
+                "username": "root",
+                "auth_type": "private_key",
+                "private_key_content": "-----BEGIN PRIVATE KEY-----\nsecret\n-----END PRIVATE KEY-----",
+                "private_key_passphrase": "key-pass",
+                "port": "22",
+                "ansible_node_id": "region1",
+                "metrics_modules": ["cpu", "system"],
+                "tags": {"instance_id": "region1_host_10.0.0.1"},
+            }
+        )
 
         await collector.collect()
 
@@ -1636,15 +2305,17 @@ class TestHostCollectorCollect:
             "error": "Connection refused",
         }
 
-        collector = HostCollector({
-            "host": "10.0.0.3",
-            "os_type": "linux",
-            "username": "root",
-            "password": "secret",
-            "ansible_node_id": "region1",
-            "metrics_modules": "cpu",
-            "tags": {"instance_id": "x"},
-        })
+        collector = HostCollector(
+            {
+                "host": "10.0.0.3",
+                "os_type": "linux",
+                "username": "root",
+                "password": "secret",
+                "ansible_node_id": "region1",
+                "metrics_modules": "cpu",
+                "tags": {"instance_id": "x"},
+            }
+        )
 
         with pytest.raises(RuntimeError, match="Host collection failed"):
             await collector.collect()
@@ -1656,15 +2327,17 @@ class TestHostCollectorCollect:
             "result": {"contacted": {"10.0.0.1": {"stdout": "not json at all", "rc": 0}}},
         }
 
-        collector = HostCollector({
-            "host": "10.0.0.1",
-            "os_type": "linux",
-            "username": "root",
-            "password": "secret",
-            "ansible_node_id": "region1",
-            "metrics_modules": "cpu",
-            "tags": {"instance_id": "x"},
-        })
+        collector = HostCollector(
+            {
+                "host": "10.0.0.1",
+                "os_type": "linux",
+                "username": "root",
+                "password": "secret",
+                "ansible_node_id": "region1",
+                "metrics_modules": "cpu",
+                "tags": {"instance_id": "x"},
+            }
+        )
 
         with pytest.raises(RuntimeError, match="Failed to parse metrics JSON"):
             await collector.collect()
@@ -1681,70 +2354,91 @@ class TestHostCollectorCollect:
             "result": {"contacted": {"10.0.0.1": {"stdout": warning_stdout, "rc": 0}}},
         }
 
-        collector = HostCollector({
-            "host": "10.0.0.1",
-            "os_type": "linux",
-            "username": "root",
-            "password": "secret",
-            "ansible_node_id": "region1",
-            "metrics_modules": "cpu",
-            "tags": {"instance_id": "x"},
-        })
+        collector = HostCollector(
+            {
+                "host": "10.0.0.1",
+                "os_type": "linux",
+                "username": "root",
+                "password": "secret",
+                "ansible_node_id": "region1",
+                "metrics_modules": "cpu",
+                "tags": {"instance_id": "x"},
+            }
+        )
 
         result = await collector.collect()
 
         assert "host_cpu_usage_percent" in result
         assert "25.0" in result
 
-    @patch("core.ansible_rpc.ansible_adhoc", new_callable=AsyncMock)
+    @patch("core.infra.ansible_rpc.ansible_adhoc", new_callable=AsyncMock)
     async def test_successful_collect_linux_uses_bash_wrapped_script(self, mock_adhoc):
         mock_adhoc.return_value = {
             "success": True,
             "result": {
                 "contacted": {
                     "10.0.0.1": {
-                        "stdout": json.dumps({
-                            "cpu": {"usage_percent": 25.0, "core_count": 4, "load_1m": 0.5, "load_5m": 0.3, "load_15m": 0.1},
-                        }),
+                        "stdout": json.dumps(
+                            {
+                                "cpu": {
+                                    "usage_percent": 25.0,
+                                    "core_count": 4,
+                                    "load_1m": 0.5,
+                                    "load_5m": 0.3,
+                                    "load_15m": 0.1,
+                                },
+                            }
+                        ),
                         "rc": 0,
                     }
                 }
             },
         }
 
-        collector = HostCollector({
-            "host": "10.0.0.1",
-            "os_type": "linux",
-            "username": "root",
-            "password": "secret",
-            "port": "22",
-            "ansible_node_id": "region1",
-            "metrics_modules": "cpu",
-            "tags": {"instance_id": "region1_host_10.0.0.1"},
-        })
+        collector = HostCollector(
+            {
+                "host": "10.0.0.1",
+                "os_type": "linux",
+                "username": "root",
+                "password": "secret",
+                "port": "22",
+                "ansible_node_id": "region1",
+                "metrics_modules": "cpu",
+                "tags": {"instance_id": "region1_host_10.0.0.1"},
+            }
+        )
 
         await collector.collect()
 
         call_kwargs = mock_adhoc.call_args[1]
-        assert call_kwargs["module_args"].startswith(f"bash <<'{LINUX_SCRIPT_WRAPPER_EOF}'\n")
+        assert json.loads(call_kwargs["module_args"])["_raw_params"].startswith(f"{LINUX_SCRIPT_WRAPPER_PREFIX} <<'{LINUX_SCRIPT_WRAPPER_EOF}'\n")
 
     @patch("core.ansible_rpc.ansible_adhoc", new_callable=AsyncMock)
     async def test_default_modules_when_invalid(self, mock_adhoc):
         """当 metrics_modules 全部无效时，应使用所有默认模块"""
         mock_adhoc.return_value = {
             "success": True,
-            "result": {"contacted": {"10.0.0.1": {"stdout": '{"cpu": {"usage_percent": 1, "core_count": 1, "load_1m": 0, "load_5m": 0, "load_15m": 0}}', "rc": 0}}},
+            "result": {
+                "contacted": {
+                    "10.0.0.1": {
+                        "stdout": '{"cpu": {"usage_percent": 1, "core_count": 1, "load_1m": 0, "load_5m": 0, "load_15m": 0}}',
+                        "rc": 0,
+                    }
+                }
+            },
         }
 
-        collector = HostCollector({
-            "host": "10.0.0.1",
-            "os_type": "linux",
-            "username": "root",
-            "password": "secret",
-            "ansible_node_id": "region1",
-            "metrics_modules": "invalid1,invalid2",
-            "tags": {"instance_id": "x"},
-        })
+        collector = HostCollector(
+            {
+                "host": "10.0.0.1",
+                "os_type": "linux",
+                "username": "root",
+                "password": "secret",
+                "ansible_node_id": "region1",
+                "metrics_modules": "invalid1,invalid2",
+                "tags": {"instance_id": "x"},
+            }
+        )
 
         result = await collector.collect()
         # 应该正常完成（使用全部模块的脚本）
@@ -1755,21 +2449,15 @@ class TestHostRemoteCallbackHelper:
     def test_get_host_remote_callback_subject_uses_service_name(self):
         import core.host_remote_callback as host_remote_callback_module
 
-        assert host_remote_callback_module.get_host_remote_callback_subject("stargazer-service") == (
-            "stargazer-service.host_remote.callback"
-        )
+        assert host_remote_callback_module.get_host_remote_callback_subject("stargazer-service") == ("stargazer-service.host_remote.callback")
 
     def test_get_host_remote_callback_queue_uses_service_name(self):
         import core.host_remote_callback as host_remote_callback_module
 
-        assert host_remote_callback_module.get_host_remote_callback_queue("stargazer-service") == (
-            "stargazer-service.host_remote.callback"
-        )
+        assert host_remote_callback_module.get_host_remote_callback_queue("stargazer-service") == ("stargazer-service.host_remote.callback")
 
     @pytest.mark.asyncio
-    async def test_store_load_and_clear_host_remote_callback_context_with_fake_redis_pool(
-        self, monkeypatch
-    ):
+    async def test_store_load_and_clear_host_remote_callback_context_with_fake_redis_pool(self, monkeypatch):
         import core.host_remote_callback as host_remote_callback_module
 
         fake_pool = _install_fake_host_remote_callback_pool(monkeypatch)
@@ -1801,9 +2489,7 @@ class TestHostRemoteCallbackHelper:
         assert fake_pool.deleted_keys == ["host_remote:callback_context:task-redis"]
 
     @pytest.mark.asyncio
-    async def test_store_host_remote_callback_context_does_not_start_deadline_until_submit_accepted(
-        self, monkeypatch
-    ):
+    async def test_store_host_remote_callback_context_does_not_start_deadline_until_submit_accepted(self, monkeypatch):
         import core.host_remote_callback as host_remote_callback_module
 
         fake_pool = _install_fake_host_remote_callback_pool(monkeypatch)
@@ -1818,9 +2504,13 @@ class TestHostRemoteCallbackHelper:
     async def test_mark_host_remote_submit_accepted_sets_deadline_from_accept_time(self, monkeypatch):
         import core.host_remote_callback as host_remote_callback_module
 
-        fake_pool = _install_fake_host_remote_callback_pool(monkeypatch)
+        _install_fake_host_remote_callback_pool(monkeypatch)
         log_events = []
-        monkeypatch.setattr(host_remote_callback_module, "log_host_remote_event", lambda event, task_id, level="info", **fields: log_events.append((event, task_id, fields)))
+        monkeypatch.setattr(
+            host_remote_callback_module,
+            "log_host_remote_event",
+            lambda event, task_id, level="info", **fields: log_events.append((event, task_id, fields)),
+        )
         monkeypatch.setattr(host_remote_callback_module, "_now_ms", lambda: 1000)
 
         await host_remote_callback_module.store_host_remote_callback_context("task-deadline", {"host": "10.0.0.9"})
@@ -1838,10 +2528,9 @@ class TestHostRemoteCallbackHandler:
         nats_server = _load_nats_server_module(monkeypatch)
         service_name = nats_server.get_nats().service_name
 
-        assert (
-            nats_server.get_nats().handler_queues[nats_server.host_remote_callback.HOST_REMOTE_CALLBACK_HANDLER]
-            == nats_server.host_remote_callback.get_host_remote_callback_queue(service_name)
-        )
+        assert nats_server.get_nats().handler_queues[
+            nats_server.host_remote_callback.HOST_REMOTE_CALLBACK_HANDLER
+        ] == nats_server.host_remote_callback.get_host_remote_callback_queue(service_name)
 
     async def test_host_remote_callback_handler_reads_context_via_shared_helper(self, monkeypatch):
         nats_server = _load_nats_server_module(monkeypatch)
@@ -1853,25 +2542,32 @@ class TestHostRemoteCallbackHandler:
                 {
                     "host": "10.0.0.9",
                     "status": "success",
-                    "stdout": json.dumps({
-                        "cpu": {
-                            "usage_percent": 42.0,
-                            "core_count": 4,
-                            "load_1m": 0.2,
-                            "load_5m": 0.1,
-                            "load_15m": 0.05,
+                    "stdout": json.dumps(
+                        {
+                            "cpu": {
+                                "usage_percent": 42.0,
+                                "core_count": 4,
+                                "load_1m": 0.2,
+                                "load_5m": 0.1,
+                                "load_15m": 0.05,
+                            }
                         }
-                    }),
+                    ),
                     "stderr": "",
                     "exit_code": 0,
                 }
             ],
         }
         load_context = AsyncMock(return_value={"ctx": {}, "params": params})
-        clear_context = AsyncMock(return_value={"ctx": {}, "params": params})
         record_callback_payload = AsyncMock(return_value={"ctx": {}, "params": params, "raw_callback": callback_payload})
         mark_processing_enqueued = AsyncMock()
-        enqueue_processing = AsyncMock(return_value={"task_id": "task-122", "job_id": "process_host_remote_callback:task-122", "status": "queued"})
+        enqueue_processing = AsyncMock(
+            return_value={
+                "task_id": "task-122",
+                "job_id": "process_host_remote_callback:task-122",
+                "status": "queued",
+            }
+        )
         monkeypatch.setattr(
             nats_server.host_remote_callback,
             "load_host_remote_callback_context",
@@ -1893,7 +2589,11 @@ class TestHostRemoteCallbackHandler:
             "clear_host_remote_running_flag",
             clear_running_flag,
         )
-        monkeypatch.setattr(nats_server, "get_task_queue", lambda: types.SimpleNamespace(enqueue_host_remote_processing_task=enqueue_processing))
+        monkeypatch.setattr(
+            nats_server,
+            "get_task_queue",
+            lambda: types.SimpleNamespace(enqueue_host_remote_processing_task=enqueue_processing),
+        )
 
         result = await nats_server.handle_host_remote_callback({"args": [callback_payload], "kwargs": {}})
 
@@ -1902,9 +2602,7 @@ class TestHostRemoteCallbackHandler:
         record_callback_payload.assert_awaited_once_with("task-122", callback_payload)
         clear_running_flag.assert_awaited_once_with("task-122")
         enqueue_processing.assert_awaited_once_with("task-122")
-        mark_processing_enqueued.assert_awaited_once_with(
-            "task-122", processing_job_id="process_host_remote_callback:task-122"
-        )
+        mark_processing_enqueued.assert_awaited_once_with("task-122", processing_job_id="process_host_remote_callback:task-122")
 
     async def test_host_remote_callback_handler_stores_payload_and_enqueues_processing(self, monkeypatch):
         nats_server = _load_nats_server_module(monkeypatch)
@@ -1917,23 +2615,35 @@ class TestHostRemoteCallbackHandler:
                 {
                     "host": "10.0.0.9",
                     "status": "success",
-                    "stdout": json.dumps({
-                        "cpu": {
-                            "usage_percent": 42.0,
-                            "core_count": 4,
-                            "load_1m": 0.2,
-                            "load_5m": 0.1,
-                            "load_15m": 0.05,
+                    "stdout": json.dumps(
+                        {
+                            "cpu": {
+                                "usage_percent": 42.0,
+                                "core_count": 4,
+                                "load_1m": 0.2,
+                                "load_5m": 0.1,
+                                "load_15m": 0.05,
+                            }
                         }
-                    }),
+                    ),
                     "stderr": "",
                     "exit_code": 0,
                 }
             ],
         }
         clear_running_flag = AsyncMock()
-        enqueue_processing = AsyncMock(return_value={"task_id": "task-123", "job_id": "process_host_remote_callback:task-123", "status": "queued"})
-        monkeypatch.setattr(nats_server, "get_task_queue", lambda: types.SimpleNamespace(enqueue_host_remote_processing_task=enqueue_processing))
+        enqueue_processing = AsyncMock(
+            return_value={
+                "task_id": "task-123",
+                "job_id": "process_host_remote_callback:task-123",
+                "status": "queued",
+            }
+        )
+        monkeypatch.setattr(
+            nats_server,
+            "get_task_queue",
+            lambda: types.SimpleNamespace(enqueue_host_remote_processing_task=enqueue_processing),
+        )
         monkeypatch.setattr(
             nats_server.host_remote_callback,
             "clear_host_remote_running_flag",
@@ -1955,16 +2665,24 @@ class TestHostRemoteCallbackHandler:
         nats_server = _load_nats_server_module(monkeypatch)
         _, callback_contexts = _install_fake_host_remote_callback_store(monkeypatch)
         params = _build_host_params()
-        callback_payload = {"task_id": "task-456", "success": False, "error": "Connection refused"}
+        callback_payload = {
+            "task_id": "task-456",
+            "success": False,
+            "error": "Connection refused",
+        }
         clear_running_flag = AsyncMock()
         enqueue_processing = AsyncMock(side_effect=RuntimeError("enqueue failed"))
-        monkeypatch.setattr(nats_server, "get_task_queue", lambda: types.SimpleNamespace(enqueue_host_remote_processing_task=enqueue_processing))
+        monkeypatch.setattr(
+            nats_server,
+            "get_task_queue",
+            lambda: types.SimpleNamespace(enqueue_host_remote_processing_task=enqueue_processing),
+        )
         monkeypatch.setattr(
             nats_server.host_remote_callback,
             "clear_host_remote_running_flag",
             clear_running_flag,
         )
-        
+
         await nats_server.host_remote_callback.store_host_remote_callback_context("task-456", params)
 
         with pytest.raises(RuntimeError, match="enqueue failed"):
@@ -1978,9 +2696,15 @@ class TestHostRemoteCallbackHandler:
         nats_server = _load_nats_server_module(monkeypatch)
         _install_fake_host_remote_callback_store(monkeypatch)
 
-        with pytest.raises(RuntimeError, match="Missing Host Remote callback context for task_id=task-missing"):
+        with pytest.raises(
+            RuntimeError,
+            match="Missing Host Remote callback context for task_id=task-missing",
+        ):
             await nats_server.handle_host_remote_callback(
-                {"args": [{"task_id": "task-missing", "success": True, "result": []}], "kwargs": {}}
+                {
+                    "args": [{"task_id": "task-missing", "success": True, "result": []}],
+                    "kwargs": {},
+                }
             )
 
 
@@ -2003,15 +2727,17 @@ class TestHostRemoteProcessWorker:
                 {
                     "host": "10.0.0.9",
                     "status": "success",
-                    "stdout": json.dumps({
-                        "cpu": {
-                            "usage_percent": 42.0,
-                            "core_count": 4,
-                            "load_1m": 0.2,
-                            "load_5m": 0.1,
-                            "load_15m": 0.05,
+                    "stdout": json.dumps(
+                        {
+                            "cpu": {
+                                "usage_percent": 42.0,
+                                "core_count": 4,
+                                "load_1m": 0.2,
+                                "load_5m": 0.1,
+                                "load_15m": 0.05,
+                            }
                         }
-                    }),
+                    ),
                     "stderr": "",
                     "exit_code": 0,
                 }
@@ -2038,25 +2764,45 @@ class TestHostRemoteProcessWorker:
         assert "host_remote_state" in state_args[1]
         assert callback_contexts.get("task-process-1") is None
 
-    async def test_process_host_remote_callback_task_publishes_error_metrics_on_processing_failure(self, monkeypatch):
+    async def test_process_host_remote_callback_task_publishes_error_metrics_on_processing_failure(self, monkeypatch, caplog):
         handler = _load_host_remote_handler_module(monkeypatch)
         _, callback_contexts = _install_fake_host_remote_callback_store(monkeypatch)
         influxdb_client_module = types.ModuleType("influxdb_client")
         influxdb_client_module.Point = MagicMock()
         influxdb_client_module.WritePrecision = MagicMock()
         monkeypatch.setitem(sys.modules, "influxdb_client", influxdb_client_module)
-        import tasks.utils.nats_helper as nats_helper_module
         import tasks.utils.metrics_helper as metrics_helper_module
+        import tasks.utils.nats_helper as nats_helper_module
 
+        sentinel_password = "must-not-be-logged-password-xyz"
         params = _build_host_params()
         callback_contexts["task-process-2"] = {
             "ctx": {},
             "params": params,
-            "raw_callback": {"task_id": "task-process-2", "success": False, "error": "Connection refused"},
+            "raw_callback": {
+                "task_id": "task-process-2",
+                "success": False,
+                "error": "ansible adhoc failed with exit code 4",
+                "result": [
+                    {
+                        "host": "10.0.0.9",
+                        "status": "failed",
+                        "raw_status": "UNREACHABLE",
+                        "exit_code": 4,
+                        "stderr": f"password={sentinel_password} Connection refused",
+                    }
+                ],
+                "result_summary": {
+                    "failure_host": "10.0.0.9",
+                    "failure_status": "UNREACHABLE",
+                    "failure_exit_code": 4,
+                    "failure_stderr": "password=[omitted] Connection refused",
+                },
+            },
             "status": {"execution": "execution_finished", "delivery": "processing"},
         }
         publish_metrics = AsyncMock()
-        error_metrics = "monitor_collection_status{status=\"error\"} 1 1\n"
+        error_metrics = 'monitor_collection_status{status="error"} 1 1\n'
         monkeypatch.setattr(nats_helper_module, "publish_metrics_to_nats", publish_metrics)
         monkeypatch.setattr(
             metrics_helper_module,
@@ -2064,14 +2810,38 @@ class TestHostRemoteProcessWorker:
             MagicMock(return_value=error_metrics),
         )
 
-        result = await handler.process_host_remote_callback_task({}, {}, "task-process-2")
+        with caplog.at_level("ERROR"):
+            result = await handler.process_host_remote_callback_task({}, {}, "task-process-2")
 
         assert result["status"] == "failed"
-        assert "Host collection failed" in result["error"]
+        assert result["error"].startswith("Host collection failed:")
+        assert result["error"].count("Host collection failed:") == 1
+        assert "Connection refused" in result["error"]
+        assert sentinel_password not in result["error"]
         assert publish_metrics.await_count == 2
         publish_metrics.assert_any_await({}, error_metrics, params, "task-process-2")
         assert "host_remote_state" in publish_metrics.await_args_list[1].args[1]
         assert callback_contexts["task-process-2"]["status"]["delivery"] == "delivery_failed"
+
+        collector_records = [item for item in caplog.records if item.name == "stargazer.host_collector"]
+        assert len(collector_records) == 1
+        assert collector_records[0].msg == ANSIBLE_ADHOC_FAILED_LOG_TEMPLATE
+        assert collector_records[0].exc_info is None
+        assert "Connection refused" in collector_records[0].getMessage()
+        assert sentinel_password not in collector_records[0].getMessage()
+
+        handler_records = [item for item in caplog.records if isinstance(item.msg, str) and "event=callback_process_failed" in item.msg]
+        assert len(handler_records) == 1
+        handler_record = handler_records[0]
+        assert handler_record.exc_info is None
+        assert handler_record.args[0] == "task-process-2"
+        handler_error = str(handler_record.args[1])
+        assert "Host collection failed" in handler_error
+        assert "Connection refused" in handler_error
+        assert sentinel_password not in handler_error
+        assert sentinel_password not in handler_record.getMessage()
+        traceback_owners = [item for item in caplog.records if item.exc_info]
+        assert traceback_owners == []
 
     async def test_process_host_remote_callback_task_marks_failure_when_publish_fails(self, monkeypatch):
         handler = _load_host_remote_handler_module(monkeypatch)
@@ -2090,15 +2860,17 @@ class TestHostRemoteProcessWorker:
                 {
                     "host": "10.0.0.9",
                     "status": "success",
-                    "stdout": json.dumps({
-                        "cpu": {
-                            "usage_percent": 42.0,
-                            "core_count": 4,
-                            "load_1m": 0.2,
-                            "load_5m": 0.1,
-                            "load_15m": 0.05,
+                    "stdout": json.dumps(
+                        {
+                            "cpu": {
+                                "usage_percent": 42.0,
+                                "core_count": 4,
+                                "load_1m": 0.2,
+                                "load_5m": 0.1,
+                                "load_15m": 0.05,
+                            }
                         }
-                    }),
+                    ),
                     "stderr": "",
                     "exit_code": 0,
                 }
@@ -2110,7 +2882,11 @@ class TestHostRemoteProcessWorker:
             "raw_callback": callback_payload,
             "status": {"execution": "execution_finished", "delivery": "processing"},
         }
-        monkeypatch.setattr(nats_helper_module, "publish_metrics_to_nats", AsyncMock(side_effect=RuntimeError("publish failed")))
+        monkeypatch.setattr(
+            nats_helper_module,
+            "publish_metrics_to_nats",
+            AsyncMock(side_effect=RuntimeError("publish failed")),
+        )
 
         result = await handler.process_host_remote_callback_task({}, {}, "task-process-3")
 
@@ -2162,7 +2938,10 @@ class TestHostRemoteRuntime:
             "task_id": "task-retry",
             "ctx": {},
             "params": _build_host_params(),
-            "status": {"execution": "execution_finished", "delivery": "publish_pending"},
+            "status": {
+                "execution": "execution_finished",
+                "delivery": "publish_pending",
+            },
             "next_retry_at": 1,
         }
         monkeypatch.setattr(
@@ -2171,8 +2950,17 @@ class TestHostRemoteRuntime:
             AsyncMock(return_value=[callback_contexts["task-retry"]]),
         )
         monkeypatch.setattr(runtime_module.host_remote_callback, "_now_ms", lambda: 100)
-        enqueue_processing = AsyncMock(return_value={"task_id": "task-retry", "job_id": "process_host_remote_callback:task-retry"})
-        monkeypatch.setattr(runtime_module, "get_task_queue", lambda: types.SimpleNamespace(enqueue_host_remote_processing_task=enqueue_processing))
+        enqueue_processing = AsyncMock(
+            return_value={
+                "task_id": "task-retry",
+                "job_id": "process_host_remote_callback:task-retry",
+            }
+        )
+        monkeypatch.setattr(
+            runtime_module,
+            "get_task_queue",
+            lambda: types.SimpleNamespace(enqueue_host_remote_processing_task=enqueue_processing),
+        )
 
         await runtime_module.sweep_host_remote_callback_contexts()
 
@@ -2192,15 +2980,17 @@ class TestHostRemoteRuntime:
 
         assert any("NATS_URLS and NATS_SERVERS differ" in message for message in warnings)
 
-    def test_validate_host_remote_runtime_config_warns_when_submit_accept_timeout_overlaps_job_timeout(
-        self, monkeypatch
-    ):
+    def test_validate_host_remote_runtime_config_warns_when_submit_accept_timeout_overlaps_job_timeout(self, monkeypatch):
         runtime_module = _load_host_remote_runtime_module(monkeypatch)
 
         warnings = []
         monkeypatch.setenv("TASK_JOB_TIMEOUT", "300")
         monkeypatch.setattr(runtime_module.logger, "warning", lambda message: warnings.append(message))
-        monkeypatch.setattr(runtime_module.host_remote_callback, "HOST_REMOTE_SUBMIT_ACCEPT_TIMEOUT_SECONDS", 300)
+        monkeypatch.setattr(
+            runtime_module.host_remote_callback,
+            "HOST_REMOTE_SUBMIT_ACCEPT_TIMEOUT_SECONDS",
+            300,
+        )
 
         runtime_module.validate_host_remote_runtime_config()
 
@@ -2224,7 +3014,11 @@ class TestHostRemoteRuntime:
             AsyncMock(return_value=[callback_contexts["task-submit-timeout"]]),
         )
         monkeypatch.setattr(runtime_module.host_remote_callback, "_now_ms", lambda: 400_000)
-        monkeypatch.setattr(runtime_module.host_remote_callback, "HOST_REMOTE_SUBMIT_ACCEPT_TIMEOUT_SECONDS", 300)
+        monkeypatch.setattr(
+            runtime_module.host_remote_callback,
+            "HOST_REMOTE_SUBMIT_ACCEPT_TIMEOUT_SECONDS",
+            300,
+        )
         clear_running_flag = AsyncMock()
         monkeypatch.setattr(
             runtime_module.host_remote_callback,
@@ -2271,9 +3065,10 @@ class TestPublishMetricsToNats:
 
         monkeypatch.setattr(
             nats_helper_module,
-            "convert_prometheus_to_influx",
+            "_iter_metrics_to_influx",
             MagicMock(return_value=["metric value=1 1", "metric value=2 2"]),
         )
+
         async def fake_publish_lines(subject, lines):
             for line in lines:
                 await FakeNatsConnection().publish(subject, line.encode("utf-8"))
@@ -2281,7 +3076,7 @@ class TestPublishMetricsToNats:
 
         monkeypatch.setattr(nats_helper_module, "nats_publish_lines", fake_publish_lines)
 
-        with pytest.raises(nats_helper_module.MetricsPublishError, match="line publish failed"):
+        with pytest.raises(nats_helper_module.MetricsPublishError, match="RuntimeError"):
             await nats_helper_module.publish_metrics_to_nats({}, "ignored", {"monitor_type": "host"}, "task-900")
 
         assert len(published) == 2
@@ -2310,9 +3105,7 @@ class TestWorkerRunningFlag:
 
         assert ttl == 660
 
-    async def test_collect_task_does_not_clear_running_flag_when_handler_defers_cleanup(
-        self, monkeypatch
-    ):
+    async def test_collect_task_does_not_clear_running_flag_when_handler_defers_cleanup(self, monkeypatch):
         worker = _load_worker_module(monkeypatch)
         clear_running_flag = AsyncMock()
         handler = AsyncMock(
@@ -2333,9 +3126,7 @@ class TestWorkerRunningFlag:
         assert result["defer_running_clear"] is True
         clear_running_flag.assert_not_awaited()
 
-    async def test_collect_task_clears_dedupe_key_when_handler_completes(
-        self, monkeypatch
-    ):
+    async def test_collect_task_clears_dedupe_key_when_handler_completes(self, monkeypatch):
         worker = _load_worker_module(monkeypatch)
         deleted_keys = []
 
@@ -2382,9 +3173,55 @@ class TestWorkerRunningFlag:
         handler = AsyncMock(return_value={"task_id": "task-worker-2", "status": "success"})
         host_remote_handler_module = types.ModuleType("tasks.handlers.host_remote_handler")
         host_remote_handler_module.process_host_remote_callback_task = handler
-        monkeypatch.setitem(sys.modules, "tasks.handlers.host_remote_handler", host_remote_handler_module)
+        monkeypatch.setitem(
+            sys.modules,
+            "tasks.handlers.host_remote_handler",
+            host_remote_handler_module,
+        )
 
         result = await worker.process_host_remote_callback_task({}, {}, "task-worker-2")
 
         assert result["status"] == "success"
         handler.assert_awaited_once_with({}, {}, "task-worker-2")
+
+
+def test_config_file_callback_payload_uses_periodic_identity_without_execution_id():
+    from plugins.inputs.config_file.config_file_info import ConfigFileInfo
+
+    plugin = ConfigFileInfo.__new__(ConfigFileInfo)
+    plugin.params = {
+        "collect_task_id": 10,
+        "protocol_version": "2",
+        "target_instance_uuid": "123e4567-e89b-42d3-a456-426614174000",
+        "host": "10.0.0.1",
+        "target_model_id": "host",
+        "config_file_path": "/etc/app.conf",
+    }
+
+    payload = plugin._build_callback_payload(
+        {
+            "status": "file_not_found",
+            "error_type": "file_not_found",
+            "error": "文件不存在",
+        }
+    )
+
+    assert "execution_id" not in payload
+    assert payload["instance_uuid"] == "123e4567-e89b-42d3-a456-426614174000"
+    assert "instance_id" not in payload
+
+
+def test_plugin_failure_result_preserves_execution_id():
+    from tasks.handlers.plugin_handler import _build_credential_execution_result
+
+    result = _build_credential_execution_result(
+        {
+            "collect_task_id": 10,
+            "execution_id": "execution-current",
+            "host": "10.0.0.1",
+        },
+        None,
+        RuntimeError("boom"),
+    )
+
+    assert result["execution_id"] == "execution-current"

@@ -12,6 +12,7 @@ import {
   buildFiltersFromNodes,
   syncFilterValuesWithDefinitions,
 } from '../utils/namespaceUtils';
+import { syncAndFillOrganizationFilterValues } from '@/app/ops-analysis/utils/unifiedFilterState';
 import type { useTopologyState } from './useTopologyState';
 
 interface UseTopologyLifecycleParams {
@@ -30,9 +31,12 @@ interface UseTopologyLifecycleParams {
   clearOperationHistory: () => void;
   clearRefreshTimer: () => void;
   finishInitialization: () => void;
-  handleLoadTopology: (dataId: number | string) => Promise<{
+  handleLoadTopology: (dataId: number | string, signal?: AbortSignal) => Promise<{
     filters?: UnifiedFilterDefinition[];
+    refreshInterval?: number;
   }>;
+  onLoadedRefreshInterval?: (interval: number) => void;
+  organizationId?: string | number | null;
   loadCanvasNamespaces: (namespaceIds?: (string | number)[]) => unknown;
   refreshAllSingleValueNodes: (
     values?: Record<string, FilterValue>,
@@ -45,6 +49,7 @@ interface UseTopologyLifecycleParams {
     dataSources?: DatasourceItem[],
     namespaceId?: number,
   ) => void;
+  abortInflightDataRequests: () => void;
   refreshTopologyNodes: (
     scope: 'reload',
     values?: Record<string, FilterValue>,
@@ -53,7 +58,7 @@ interface UseTopologyLifecycleParams {
   ) => void;
   scheduleTopologyInitialization: (callback: () => void) => void;
   startInitialization: () => void;
-  syncTopologyCanvasResources: () => Promise<DatasourceItem[]>;
+  syncTopologyCanvasResources: () => Promise<DatasourceItem[] | null>;
   toggleEditMode: () => void;
 }
 
@@ -75,11 +80,14 @@ export const useTopologyLifecycle = ({
   loadCanvasNamespaces,
   refreshAllSingleValueNodes,
   refreshAllChartNodes,
+  abortInflightDataRequests,
   refreshTopologyNodes,
   scheduleTopologyInitialization,
   startInitialization,
   syncTopologyCanvasResources,
   toggleEditMode,
+  onLoadedRefreshInterval,
+  organizationId,
 }: UseTopologyLifecycleParams) => {
   const [originalGraphState, setOriginalGraphState] =
     useState<Model.FromJSONData | null>(null);
@@ -87,6 +95,9 @@ export const useTopologyLifecycle = ({
     UnifiedFilterDefinition[]
   >([]);
   const handleLoadTopologyRef = useRef(handleLoadTopology);
+  const seenTopologyIdRef = useRef(selectedTopology?.data_id);
+  const abortInflightDataRequestsRef = useRef(abortInflightDataRequests);
+  abortInflightDataRequestsRef.current = abortInflightDataRequests;
 
   useEffect(() => {
     handleLoadTopologyRef.current = handleLoadTopology;
@@ -112,27 +123,27 @@ export const useTopologyLifecycle = ({
     setDefinitions(restoredDefs);
     setFilterValues(restoredValues);
     setAppliedFilterValues(restoredValues);
-    toggleEditMode();
-    refreshTopologyNodes(
-      'reload',
-      restoredValues,
-      restoredDefs,
-      appliedNamespaceId,
-    );
+    // 先完成 fromJSON 绘制，再退出编辑态（收起组件库、触发 resize）
+    requestAnimationFrame(() => {
+      toggleEditMode();
+    });
   }, [
     state.graphInstance,
     originalGraphState,
     originalDefinitions,
     appliedFilterValues,
-    appliedNamespaceId,
     setDefinitions,
     setFilterValues,
     setAppliedFilterValues,
     toggleEditMode,
-    refreshTopologyNodes,
   ]);
 
   useEffect(() => {
+    const detailController = new AbortController();
+    if (seenTopologyIdRef.current !== selectedTopology?.data_id) {
+      seenTopologyIdRef.current = selectedTopology?.data_id;
+      abortInflightDataRequestsRef.current();
+    }
     state.resetAllStates();
     startInitialization();
     clearOperationHistory();
@@ -147,18 +158,26 @@ export const useTopologyLifecycle = ({
 
     if (selectedTopology?.data_id && state.graphInstance) {
       handleLoadTopologyRef
-        .current(selectedTopology.data_id)
-        .then(async ({ filters: loadedFilters }) => {
+        .current(selectedTopology.data_id, detailController.signal)
+        .then(async ({ filters: loadedFilters, refreshInterval }) => {
+          if (detailController.signal.aborted) return;
+          onLoadedRefreshInterval?.(refreshInterval ?? 0);
           const canvasDataSources = await syncTopologyCanvasResources();
+          if (detailController.signal.aborted) return;
+          if (canvasDataSources == null) {
+            finishInitialization();
+            return;
+          }
           const autoBuiltFilters = buildFiltersFromNodes(
             state.graphInstance,
             canvasDataSources,
             loadedFilters,
           );
 
-          const syncedValues = syncFilterValuesWithDefinitions(
+          const syncedValues = syncAndFillOrganizationFilterValues(
             autoBuiltFilters,
             {},
+            organizationId,
           );
           if (autoBuiltFilters.length > 0) {
             setDefinitions(autoBuiltFilters);
@@ -198,12 +217,14 @@ export const useTopologyLifecycle = ({
     }
 
     return () => {
+      detailController.abort();
       clearRefreshTimer();
     };
   }, [
     selectedTopology?.data_id,
     state.graphInstance,
     loadCanvasNamespaces,
+    organizationId,
     scheduleTopologyInitialization,
     syncTopologyCanvasResources,
   ]);

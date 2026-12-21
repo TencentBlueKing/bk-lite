@@ -1,4 +1,7 @@
 # flake8: noqa
+from apps.system_mgmt.services.user_access import is_account_expired, is_user_access_disabled
+from apps.system_mgmt.utils.otp_settings import parse_otp_recommended_apps, parse_otp_whitelist_ids
+
 from .common import *  # noqa: F401,F403
 from .common import _build_jwt_payload, _get_pwd_policy_settings, _verify_token
 
@@ -106,6 +109,24 @@ def login(username, password):
     return result
 
 
+def _encode_rotated_login_token(user):
+    """签发改密后的登录 JWT。login_time 不早于 password_last_modified 的整秒。"""
+    secret_key = os.getenv("SECRET_KEY")
+    algorithm = os.getenv("JWT_ALGORITHM", "HS256")
+    payload = _build_jwt_payload(getattr(user, "id", None))
+    modified = getattr(user, "password_last_modified", None)
+    if modified:
+        pwd_mod_ts = int(modified.timestamp())
+        if payload["login_time"] < pwd_mod_ts:
+            expired_seconds = payload["exp"] - payload["login_time"]
+            payload["login_time"] = pwd_mod_ts
+            payload["exp"] = pwd_mod_ts + expired_seconds
+    token = jwt.encode(payload=payload, key=secret_key, algorithm=algorithm)
+    if isinstance(token, bytes):
+        return token.decode("utf-8")
+    return token
+
+
 @nats_client.register
 def reset_pwd(username, domain, password, caller_token=""):
     """
@@ -141,11 +162,12 @@ def reset_pwd(username, domain, password, caller_token=""):
 
     user.password = make_password(password)
     user.temporary_pwd = False
+    user.last_login = timezone.now()
     user.save()
-    return {"result": True}
+    # 只给当前这次自助改密换发会话。管理员重置走另一条接口，不签发 token。
+    return {"result": True, "data": {"token": _encode_rotated_login_token(user)}}
 
 
-@nats_client.register
 def bk_lite_user_login(username, domain):
     user = User.objects.filter(username=username, domain=domain).first()
     if not user:
@@ -165,12 +187,18 @@ def get_user_login_token(user, username, skip_token_for_otp=False):
     Returns:
         Dict with login result and data
     """
-    if user.disabled:
+    if is_user_access_disabled(user):
         return {"result": False, "message": "User is disabled"}
+    if is_account_expired(user):
+        return {"result": False, "message": "Account has expired"}
 
-    # Check if OTP is enabled globally
+    # Check if OTP is enabled globally and whether this user is whitelisted.
     enable_otp_setting = SystemSettings.objects.filter(key="enable_otp").first()
     enable_otp = enable_otp_setting and enable_otp_setting.value == "1"
+    whitelist_setting = SystemSettings.objects.filter(key="otp_whitelist").first()
+    otp_whitelist = parse_otp_whitelist_ids(whitelist_setting.value if whitelist_setting else "")
+    if skip_token_for_otp and enable_otp and user.id in otp_whitelist:
+        skip_token_for_otp = False
 
     # Check if user has OTP configured (has otp_secret)
     user_has_otp = user.otp_secret is not None and user.otp_secret != ""
@@ -179,11 +207,11 @@ def get_user_login_token(user, username, skip_token_for_otp=False):
     if skip_token_for_otp and enable_otp:
         # Generate QR code for first-time OTP binding if user hasn't configured OTP yet
         qr_code_base64 = None
+        pending_otp_secret = None
         if not user_has_otp:
-            # Generate new OTP secret and QR code
-            user.otp_secret = pyotp.random_base32()
-            user.save()
-            totp = pyotp.TOTP(user.otp_secret)
+            # Keep the secret on the challenge until the first successful verify.
+            pending_otp_secret = pyotp.random_base32()
+            totp = pyotp.TOTP(pending_otp_secret)
             provisioning_uri = totp.provisioning_uri(name=username, issuer_name="WeopsX")
 
             qr = qrcode.QRCode(
@@ -200,13 +228,17 @@ def get_user_login_token(user, username, skip_token_for_otp=False):
             img.save(buffer, format="PNG")
             qr_code_base64 = base64.b64encode(buffer.getvalue()).decode()
 
-        challenge_id = create_challenge(user.id, username)
+        challenge_id = create_challenge(user.id, username, pending_otp_secret=pending_otp_secret)
+        apps_value = SystemSettings.objects.filter(key="otp_recommended_apps").values_list("value", flat=True).first() or ""
+        otp_recommended_apps = parse_otp_recommended_apps(apps_value)
         response_data = {
             "require_otp": True,
             "challenge_id": challenge_id,
+            "otp_recommended_apps": otp_recommended_apps,
             "username": username,
             "display_name": user.display_name,
             "id": user.id,
+            "user_id": user.user_id,
             "domain": user.domain,
             "locale": user.locale,
             "timezone": user.timezone,
@@ -217,6 +249,7 @@ def get_user_login_token(user, username, skip_token_for_otp=False):
         if qr_code_base64:
             response_data["qr_code"] = qr_code_base64
             response_data["need_binding"] = True  # Flag to indicate first-time binding
+            response_data["otp_setup_key"] = pending_otp_secret
 
         return {
             "result": True,
@@ -238,6 +271,7 @@ def get_user_login_token(user, username, skip_token_for_otp=False):
             "username": username,
             "display_name": user.display_name,
             "id": user.id,
+            "user_id": user.user_id,
             "domain": user.domain,
             "locale": user.locale,
             "timezone": user.timezone,

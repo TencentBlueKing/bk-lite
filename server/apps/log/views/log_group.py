@@ -1,11 +1,14 @@
 from rest_framework.viewsets import ModelViewSet
+
 from apps.core.utils.permission_utils import get_instance_permission_map
 from apps.core.utils.web_utils import WebUtils
-from apps.log.models.log_group import LogGroup, LogGroupOrganization
-from apps.log.services.access_scope import LogAccessScopeService
-from apps.log.serializers.log_group import LogGroupSerializer
-from apps.log.filters.log_group import LogGroupFilter
 from apps.log.constants.permission import PermissionConstants
+from apps.log.filters.log_group import LogGroupFilter
+from apps.log.models.log_group import LogGroup, LogGroupOrganization
+from apps.log.operation_log import log_log
+from apps.log.serializers.log_group import LogGroupSerializer
+from apps.log.services.access_scope import LogAccessScopeService
+from apps.system_mgmt.models.operation_log import OperationLog
 
 
 class LogGroupViewSet(ModelViewSet):
@@ -34,6 +37,12 @@ class LogGroupViewSet(ModelViewSet):
             item["permission"] = instance_permission_map.get(str(item.get("id")), PermissionConstants.DEFAULT_PERMISSION)
 
         return items
+
+    def _serialize_groups(self, instances, permission):
+        records = list(instances)
+        serializer = self.get_serializer(records, many=True)
+        serializer.context["log_group_organizations"] = serializer.child.organization_ids_by_group(records)
+        return self._attach_item_permissions(serializer.data, permission)
 
     def _authorize_write(self, request, instance=None):
         try:
@@ -65,7 +74,15 @@ class LogGroupViewSet(ModelViewSet):
         serializer.validated_data["created_by"] = request.user.username
 
         log_group = serializer.save()
-
+        log_log(
+            request,
+            OperationLog.ACTION_CREATE,
+            "新增日志分组",
+            target_type="log_group",
+            target_id=log_group.id,
+            target_name=log_group.name,
+            detail={"id": log_group.id},
+        )
         return WebUtils.response_success({"id": log_group.id, "name": log_group.name})
 
     def list(self, request, *args, **kwargs):
@@ -80,21 +97,16 @@ class LogGroupViewSet(ModelViewSet):
         # 检查是否为全量查询（page_size为-1时不分页）
         page_size = request.query_params.get("page_size")
         if page_size == "-1":
-            # 全量查询，直接返回所有数据
-            serializer = self.get_serializer(queryset, many=True)
-            results = self._attach_item_permissions(serializer.data, permission)
-            return WebUtils.response_success(results)
+            # 全量查询，直接返回所有数据。组织关系仍按本页一次读取。
+            return WebUtils.response_success(self._serialize_groups(queryset, permission))
 
         # 分页
         page = self.paginate_queryset(queryset)
         if page is not None:
-            serializer = self.get_serializer(page, many=True)
-            results = self._attach_item_permissions(serializer.data, permission)
+            results = self._serialize_groups(page, permission)
             return self.get_paginated_response(results)
 
-        serializer = self.get_serializer(queryset, many=True)
-        results = self._attach_item_permissions(serializer.data, permission)
-        return WebUtils.response_success(results)
+        return WebUtils.response_success(self._serialize_groups(queryset, permission))
 
     def update(self, request, *args, **kwargs):
         partial = kwargs.pop("partial", False)
@@ -109,7 +121,15 @@ class LogGroupViewSet(ModelViewSet):
         serializer.validated_data["updated_by"] = request.user.username
 
         log_group = serializer.save()
-
+        log_log(
+            request,
+            OperationLog.ACTION_UPDATE,
+            "编辑日志分组",
+            target_type="log_group",
+            target_id=log_group.id,
+            target_name=log_group.name,
+            detail={"id": log_group.id},
+        )
         return WebUtils.response_success({"id": log_group.id, "name": log_group.name})
 
     def destroy(self, request, *args, **kwargs):
@@ -123,6 +143,15 @@ class LogGroupViewSet(ModelViewSet):
         LogGroupOrganization.objects.filter(log_group=instance).delete()
 
         # 删除日志分组
+        group_id = instance.id
         instance.delete()
-
+        log_log(
+            request,
+            OperationLog.ACTION_DELETE,
+            "删除日志分组",
+            target_type="log_group",
+            target_id=group_id,
+            target_name=log_group_name,
+            detail={"id": group_id},
+        )
         return WebUtils.response_success({"name": log_group_name})

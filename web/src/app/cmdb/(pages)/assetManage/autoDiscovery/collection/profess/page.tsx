@@ -5,29 +5,53 @@ import dayjs from 'dayjs';
 import styles from './index.module.scss';
 import K8sTask from './components/k8s/k8sGuidedTask';
 import VMTask from './components/vmTask';
+import HypervTask from './components/hypervTask';
+import WinSphereTask from './components/winsphereTask';
 import SNMPTask from './components/snmpTask';
 import SQLTask from './components/sqlTask';
+import InfluxdbTask from './components/influxdbTask';
+import PlatformApiTask from './components/platformApiTask';
 import CloudTask from './components/cloudTask';
 import HostTask from './components/hostTask';
 import IPMITask from './components/ipmiTask';
+import RedfishTask from './components/redfishTask';
 import ConfigFileTask from './components/configFileTask';
 import NetworkConfigFileTask from './components/networkConfigFileTask';
+import SslCerTask from './components/sslCerTask';
 import IpTask from './components/ipTask';
-import PluginCard from './components/pluginCard';
-import TaskDetail from './components/taskDetail';
+import PCTask from './components/pcTask';
+import CustomScriptTask from './components/customScriptTask';
+import PluginCatalogView from './components/pluginCatalogView';
+import TaskDetail, { TaskDetailDrawerTitle } from './components/taskDetail';
 import NodeMgmtSyncDetail from './components/nodeMgmtSyncDetail';
 import CollectionStats from './components/collectionStats';
+import ReconcileDrawer from './components/reconcileDrawer';
+import AccessCheckDrawer, { type AccessCheckPayload } from './components/accessCheckDrawer';
+import { ACCESS_CHECK_MODEL_IDS } from './accessCheckScope';
+import { collectionActions } from './immediateCollectionActions';
+import {
+  findPluginCategory,
+  reconcilePluginGroups,
+  resolveCollectPlugin,
+} from './pluginCatalog';
+import {
+  getCredentialDescriptor,
+  type CredentialFormKind,
+} from './components/credentialDescriptors';
 import MarkdownRenderer from '@/components/markdown';
 import CustomTable from '@/components/custom-table';
 import PermissionWrapper from '@/components/permission';
+import ToolbarSplitShell from '@/components/toolbar-split-shell';
+import CardGridSkeleton from '@/components/card-grid-skeleton';
 import { useCollectApi } from '@/app/cmdb/api';
 import type { TableColumnType, TablePaginationConfig } from 'antd';
 import type { ColumnItem } from '@/app/cmdb/types/assetManage';
 import type { ColumnType } from 'antd/es/table';
 import type { FilterValue } from 'antd/es/table/interface';
-import { Modal } from 'antd';
+import { ArrowLeftOutlined } from '@ant-design/icons';
+import { Alert, Button, Drawer, Input, Modal, Segmented, Spin, Switch, Tag, Tooltip, message } from 'antd';
 import { useTranslation } from '@/utils/i18n';
-import { Input, Button, Spin, Tag, Drawer, message, Tabs, Tooltip } from 'antd';
+import { useLocale } from '@/context/locale';
 import {
   getExecStatusConfig,
   EXEC_STATUS,
@@ -41,11 +65,47 @@ import {
   TaskStatusMap,
 } from '@/app/cmdb/types/autoDiscovery';
 import { useAssetManageStore } from '@/app/cmdb/store';
-import { usePathname, useRouter, useSearchParams } from 'next/navigation';
+import { usePathname, useSearchParams } from 'next/navigation';
+import { useScreenAwareRouter } from '@/console-layout';
+import { createCollectionListRequest } from './collectionListRequest';
+import { formatCollectReportTime } from './formatCollectReportTime';
+import { resolveTaskDetailUrlEffect } from './taskDetailUrl';
 
 type ExtendedColumnItem = ColumnType<CollectTask> & {
   key: string;
   dataIndex?: string;
+};
+
+interface TaskFormProps {
+  onClose: () => void;
+  onSuccess: () => Promise<void>;
+  selectedNode: TreeNode;
+  modelItem: ModelItem;
+  editId: number | null;
+}
+
+const CREDENTIAL_TASK_TYPES = new Set([
+  'cloud',
+  'host',
+  'db',
+  'middleware',
+  'snmp',
+  'protocol',
+]);
+
+const CREDENTIAL_TASK_COMPONENTS: Partial<Record<
+  CredentialFormKind,
+  React.ComponentType<TaskFormProps>
+>> = {
+  ssh: HostTask,
+  sql: SQLTask,
+  snmp: SNMPTask,
+  influxdb: InfluxdbTask,
+  cloud: CloudTask,
+  platform_api: PlatformApiTask,
+  redfish: RedfishTask,
+  winrm: PCTask,
+  macos_ssh: PCTask,
 };
 
 const getCollectToolProtocol = (pluginId?: string | null) => {
@@ -59,20 +119,17 @@ const getCollectToolProtocol = (pluginId?: string | null) => {
   return null;
 };
 
-const getTaskStatusKey = (tab: Pick<TreeNode, 'id' | 'model_id' | 'type'>) => {
-  if (tab.model_id && tab.type) {
-    return `${tab.model_id}__${tab.type}`;
-  }
-  return tab.model_id || tab.id;
-};
+const ArrowLeftIcon = ArrowLeftOutlined as React.ComponentType<{ className?: string }>;
+
+type CollectionTaskScope = 'catalog' | 'plugin' | 'all';
 
 const ProfessionalCollection: React.FC = () => {
   const { t } = useTranslation();
+  const { locale } = useLocale();
   const collectApi = useCollectApi();
-  const router = useRouter();
+  const router = useScreenAwareRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
   const editingId = useAssetManageStore((state) => state.editingId);
   const setEditingId = useAssetManageStore((state) => state.setEditingId);
   const setCopyTaskData = useAssetManageStore((state) => state.setCopyTaskData);
@@ -81,8 +138,16 @@ const ProfessionalCollection: React.FC = () => {
   const [categoryList, setCategoryList] = useState<TreeNode[]>([]);
   const [detailVisible, setDetailVisible] = useState(false);
   const [nodeMgmtSyncVisible, setNodeMgmtSyncVisible] = useState(false);
+  const [reconcileVisible, setReconcileVisible] = useState(false);
   const [currentTask, setCurrentTask] = useState<CollectTask | null>(null);
   const [selectedPluginId, setSelectedPluginId] = useState<string>('');
+  const [taskScope, setTaskScope] = useState<CollectionTaskScope>('catalog');
+  const [pluginKeyword, setPluginKeyword] = useState('');
+  const [formPlugin, setFormPlugin] = useState<TreeNode | null>(null);
+  const [formCategory, setFormCategory] = useState<TreeNode | null>(null);
+  const taskScopeRef = useRef<CollectionTaskScope>('catalog');
+  const categoryListRef = useRef<TreeNode[]>([]);
+  const openPluginTasksRef = useRef<(pluginId: string) => void>(() => {});
   const [tableData, setTableData] = useState<CollectTask[]>([]);
   const [displayFieldKeys, setDisplayFieldKeys] = useState<string[]>([]);
   const [allColumns, setAllColumns] = useState<ExtendedColumnItem[]>([]);
@@ -92,16 +157,17 @@ const ProfessionalCollection: React.FC = () => {
   const [categoryLoading, setCategoryLoading] = useState(false);
   const [tableLoading, setTableLoading] = useState(false);
   const [executingTaskIds, setExecutingTaskIds] = useState<number[]>([]);
+  const [togglingTaskIds, setTogglingTaskIds] = useState<number[]>([]);
   const [docDrawerVisible, setDocDrawerVisible] = useState(false);
   const [taskDocDrawerVisible, setTaskDocDrawerVisible] = useState(false);
   const [pluginDoc, setPluginDoc] = useState<string>('');
   const [docLoading, setDocLoading] = useState(false);
   const [taskStatus, setTaskStatus] = useState<TaskStatusMap>({});
   const tableCountRef = useRef<number>(0);
-  const timerRef = useRef<NodeJS.Timeout | null>(null);
+  const [listRequest] = useState(createCollectionListRequest);
   const statusTimerRef = useRef<NodeJS.Timeout | null>(null);
-  const isSyncingTaskDetailRef = useRef(false);
   const isClosingTaskDetailRef = useRef(false);
+  const urlTaskIdRef = useRef<string | null>(null);
   const stateRef = useRef({
     searchText: '',
     pagination: {
@@ -117,6 +183,7 @@ const ProfessionalCollection: React.FC = () => {
     category?: TreeNode;
   }>({ categoryId: '' });
   const [searchTextUI, setSearchTextUI] = useState('');
+  const [currentExecStatusUI, setCurrentExecStatusUI] = useState<ExecStatusType | undefined>(undefined);
   const [paginationUI, setPaginationUI] = useState({
     current: 1,
     pageSize: 20,
@@ -128,6 +195,7 @@ const ProfessionalCollection: React.FC = () => {
       categoryId?: string | null;
       pluginId?: string | null;
       taskId?: string | null;
+      view?: 'tasks' | null;
     }) => {
       const params = new URLSearchParams(searchParams.toString());
       if (next.categoryId !== undefined) {
@@ -151,6 +219,13 @@ const ProfessionalCollection: React.FC = () => {
           params.delete('taskId');
         }
       }
+      if (next.view !== undefined) {
+        if (next.view) {
+          params.set('view', next.view);
+        } else {
+          params.delete('view');
+        }
+      }
 
       const query = params.toString();
       return query ? `${pathname}?${query}` : pathname;
@@ -164,6 +239,7 @@ const ProfessionalCollection: React.FC = () => {
         categoryId?: string | null;
         pluginId?: string | null;
         taskId?: string | null;
+        view?: 'tasks' | null;
       },
       mode: 'replace' | 'push' = 'replace'
     ) => {
@@ -202,34 +278,59 @@ const ProfessionalCollection: React.FC = () => {
     [collectApi, syncUrlState, t]
   );
 
+  categoryListRef.current = categoryList;
   const currentPlugin = React.useMemo(() => {
-    return selectedCategoryRef.current.category?.tabItems?.find(
-      (item) => item.id === selectedPluginId
+    return findPluginCategory(categoryList, selectedPluginId)?.tabItems?.find(
+      (item) => item.id === selectedPluginId,
     );
-  }, [selectedPluginId]);
+  }, [categoryList, selectedPluginId]);
+  const taskDrawerPlugin = formPlugin || currentPlugin;
+  const taskDrawerWidth =
+    (taskDrawerPlugin?.task_type || taskDrawerPlugin?.type) === 'k8s' ? 740 : 700;
+  const docDrawerNested = taskDocDrawerVisible && drawerVisible;
+  const docDrawerWidth = docDrawerNested
+    ? `min(600px, calc(100vw - ${taskDrawerWidth}px - 24px))`
+    : 600;
 
   const getParams = (pluginId?: string) => {
-    const currentPluginId = pluginId || stateRef.current.selectedPluginId;
-    const plugin = selectedCategoryRef.current.category?.tabItems?.find(
-      (item) => item.id === currentPluginId
+    const currentPluginId =
+      pluginId !== undefined ? pluginId : stateRef.current.selectedPluginId;
+    const pluginCategory = currentPluginId
+      ? findPluginCategory(categoryListRef.current, currentPluginId)
+      : undefined;
+    const plugin = pluginCategory?.tabItems?.find(
+      (item) => item.id === currentPluginId,
     );
-
-    return {
+    const listParams = {
       page: stateRef.current.pagination.current,
       page_size: stateRef.current.pagination.pageSize,
-      model_id: plugin?.model_id || currentPluginId,
-      ...(plugin?.type && { driver_type: plugin.type }),
       name: stateRef.current.searchText,
       ...(stateRef.current.currentExecStatus !== undefined && {
         exec_status: stateRef.current.currentExecStatus,
       }),
     };
+    if (!plugin) {
+      return listParams;
+    }
+
+    return {
+      ...listParams,
+      model_id: plugin.model_id || currentPluginId,
+      ...(plugin.type && { driver_type: plugin.type }),
+      ...(plugin.id === 'physcial_server_ipmi' && {
+        collection_protocol: 'ipmi',
+      }),
+      ...(plugin.id === 'physcial_server_redfish' && {
+        collection_protocol: 'redfish',
+      }),
+      ...(plugin.task_type === 'custom_script' && plugin.custom_plugin_pk
+        ? { custom_plugin_pk: plugin.custom_plugin_pk }
+        : {}),
+    };
   };
 
   const fetchData = async (showLoading = true, pluginId?: string) => {
-    if (timerRef.current) {
-      clearTimeout(timerRef.current);
-    }
+    const requestId = listRequest.begin();
     try {
       if (!selectedCategoryRef.current.categoryId) return;
       if (showLoading) {
@@ -241,31 +342,33 @@ const ProfessionalCollection: React.FC = () => {
         count: number;
       };
       // console.log('test2.4:getCollectList', data);
-      setTableData(data.items || []);
-      tableCountRef.current = data.items.length || 0;
-      setPaginationUI((prev) => ({
-        ...prev,
-        total: data.count || 0,
-      }));
+      listRequest.commitSuccess(requestId, data, (view) => {
+        setTableData(view.items);
+        tableCountRef.current = view.listCount;
+        setPaginationUI((prev) => ({
+          ...prev,
+          total: view.total,
+        }));
+      });
     } catch (error) {
       console.error('Failed to fetch table data:', error);
     } finally {
-      if (showLoading) {
-        setTableLoading(false);
-      }
-      resetTimer(pluginId);
+      listRequest.commitSettled(requestId, () => {
+        if (showLoading) {
+          setTableLoading(false);
+        }
+        if (taskScopeRef.current === 'catalog') {
+          return;
+        }
+        resetTimer(pluginId);
+      });
     }
   };
 
   const resetTimer = (pluginId?: string) => {
-    if (timerRef.current) {
-      clearTimeout(timerRef.current);
-    }
-    const currentPluginId = pluginId || stateRef.current.selectedPluginId;
-    timerRef.current = setTimeout(
-      () => fetchData(false, currentPluginId),
-      30 * 1000
-    );
+    const currentPluginId =
+      pluginId !== undefined ? pluginId : stateRef.current.selectedPluginId;
+    listRequest.resetTimer(() => fetchData(false, currentPluginId));
   };
 
   const fetchTaskStatus = async () => {
@@ -289,49 +392,51 @@ const ProfessionalCollection: React.FC = () => {
       const allCategory: TreeNode = {
         id: 'all',
         key: 'all',
-        name: '全部',
+        name: t('all'),
         tabItems: categories.flatMap((node: TreeNode) => node.tabItems || []),
       };
 
-      setCategoryList([allCategory, ...categories]);
+      const nextCategories = [allCategory, ...categories];
+      setCategoryList(nextCategories);
+      categoryListRef.current = nextCategories;
       if (!data.length) return;
 
-      const urlCategoryId = searchParams.get('category') || 'all';
-      const matchedCategory = [allCategory, ...categories].find(
-        (category) => category.id === urlCategoryId
-      );
-      const resolvedCategory = matchedCategory || allCategory;
-
       const urlPluginId = searchParams.get('plugin') || '';
-      const pluginInCategory = resolvedCategory.tabItems?.find(
-        (item) => item.id === urlPluginId
-      );
-      const resolvedPluginId = pluginInCategory
-        ? pluginInCategory.id
-        : (resolvedCategory.tabItems?.[0]?.id || '');
+      const pluginCategory = findPluginCategory(nextCategories, urlPluginId);
+      if (pluginCategory && urlPluginId) {
+        selectedCategoryRef.current = {
+          categoryId: pluginCategory.id,
+          category: pluginCategory,
+        };
+      } else {
+        selectedCategoryRef.current = {
+          categoryId: allCategory.id,
+          category: allCategory,
+        };
+      }
 
-      selectedCategoryRef.current = {
-        categoryId: resolvedCategory.id,
-        category: resolvedCategory,
-      };
-
-      if (resolvedPluginId) {
-        setSelectedPluginId(resolvedPluginId);
-        stateRef.current.selectedPluginId = resolvedPluginId;
-        await fetchData(true, resolvedPluginId);
+      const scope = urlPluginId && pluginCategory
+        ? 'plugin'
+        : searchParams.get('view') === 'tasks'
+          ? 'all'
+          : 'catalog';
+      taskScopeRef.current = scope;
+      if (scope === 'plugin') {
+        setSelectedPluginId(urlPluginId);
+        stateRef.current.selectedPluginId = urlPluginId;
+        setTaskScope('plugin');
+        await fetchData(true, urlPluginId);
+      } else if (scope === 'all') {
+        setSelectedPluginId('');
+        stateRef.current.selectedPluginId = '';
+        setTaskScope('all');
+        await fetchData(true, '');
       } else {
         setSelectedPluginId('');
         stateRef.current.selectedPluginId = '';
+        setTaskScope('catalog');
         setTableData([]);
       }
-
-      syncUrlState(
-        {
-          categoryId: resolvedCategory.id,
-          pluginId: resolvedPluginId || null,
-        },
-        'replace'
-      );
 
       fetchTaskStatus();
     } catch (error) {
@@ -343,22 +448,26 @@ const ProfessionalCollection: React.FC = () => {
 
   useEffect(() => {
     fetchCategoryData();
+    setPluginDoc('');
+    if (docDrawerVisible || taskDocDrawerVisible) {
+      const pluginId = stateRef.current.selectedPluginId;
+      if (pluginId) {
+        fetchPluginDoc(pluginId);
+      }
+    }
 
     statusTimerRef.current = setInterval(() => {
       fetchTaskStatus();
     }, 30 * 1000);
 
     return () => {
-      if (timerRef.current) {
-        clearTimeout(timerRef.current);
-        timerRef.current = null;
-      }
+      listRequest.unmount();
       if (statusTimerRef.current) {
         clearInterval(statusTimerRef.current);
         statusTimerRef.current = null;
       }
     };
-  }, []);
+  }, [locale]);
 
   const handleSearch = (value: string) => {
     setSearchTextUI(value);
@@ -388,6 +497,7 @@ const ProfessionalCollection: React.FC = () => {
         total: stateRef.current.pagination.total,
       },
     };
+    setCurrentExecStatusUI(newExecStatus);
     setPaginationUI((prev) => ({
       ...prev,
       current: currentPage,
@@ -397,66 +507,46 @@ const ProfessionalCollection: React.FC = () => {
     fetchData();
   };
 
-  const handleCategoryChange = async (selectedKeys: React.Key[]) => {
-    if (selectedKeys.length > 0) {
-      const categoryId = selectedKeys[0] as string;
-      const category = categoryList.find((cat) => cat.id === categoryId);
+  const resetTaskListQuery = () => {
+    setSearchTextUI('');
+    stateRef.current.searchText = '';
+    stateRef.current.currentExecStatus = undefined;
+    setCurrentExecStatusUI(undefined);
+    stateRef.current.pagination.current = 1;
+    setPaginationUI((prev) => ({ ...prev, current: 1 }));
+    setPluginDoc('');
+    setDocLoading(false);
+  };
 
-      selectedCategoryRef.current = {
-        categoryId,
-        category,
-      };
-
-      setSearchTextUI('');
-      stateRef.current.searchText = '';
-      stateRef.current.currentExecStatus = undefined;
-      setPaginationUI((prev) => ({ ...prev, current: 1 }));
-      stateRef.current.pagination.current = 1;
-
-      setPluginDoc('');
-      setDocLoading(false);
-
-      if (category?.tabItems?.length) {
-        const firstPluginId = category.tabItems[0].id;
-        setSelectedPluginId(firstPluginId);
-        stateRef.current.selectedPluginId = firstPluginId;
-        await fetchData(true, firstPluginId);
-        syncUrlState(
-          {
-            categoryId,
-            pluginId: firstPluginId,
-            taskId: null,
-          },
-          'replace'
-        );
-      } else {
-        setSelectedPluginId('');
-        stateRef.current.selectedPluginId = '';
-        setTableData([]);
-        syncUrlState(
-          {
-            categoryId,
-            pluginId: null,
-            taskId: null,
-          },
-          'replace'
-        );
-      }
+  const openTaskForm = (plugin: TreeNode | undefined) => {
+    const category = plugin
+      ? findPluginCategory(categoryListRef.current, plugin.id)
+      : undefined;
+    if (!plugin || !category) {
+      message.warning(t('Collection.catalog.pluginMissing'));
+      return;
     }
+    setFormPlugin(plugin);
+    setFormCategory(category);
+    setDrawerVisible(true);
   };
 
   const handleCreate = () => {
-    // console.log('test2.1');
     setEditingId(null);
-    setDrawerVisible(true);
+    openTaskForm(currentPlugin);
   };
 
   const fetchPluginDoc = async (pluginId: string) => {
     try {
       setDocLoading(true);
-      const plugin = selectedCategoryRef.current.category?.tabItems?.find(
-        (item) => item.id === pluginId
+      const plugin = findPluginCategory(categoryListRef.current, pluginId)?.tabItems?.find(
+        (item) => item.id === pluginId,
       );
+      if (plugin?.task_type === 'custom_script') {
+        const data = await collectApi.getCollectModelDoc('custom_script');
+        setPluginDoc(data || '');
+        return;
+      }
       const data = await collectApi.getCollectModelDoc(plugin?.model_id || pluginId);
       setPluginDoc(data || '');
     } catch {
@@ -475,7 +565,7 @@ const ProfessionalCollection: React.FC = () => {
 
   const handleEdit = (record: CollectTask) => {
     setEditingId(record.id);
-    setDrawerVisible(true);
+    openTaskForm(resolveCollectPlugin(categoryListRef.current, record) || currentPlugin);
   };
 
 
@@ -485,7 +575,7 @@ const ProfessionalCollection: React.FC = () => {
       const data = await collectApi.getCollectDetail(record.id.toString());
       setCopyTaskData(data);
       setEditingId(null);
-      setDrawerVisible(true);
+      openTaskForm(resolveCollectPlugin(categoryListRef.current, record) || currentPlugin);
     } catch (error) {
       console.error('Failed to fetch task details:', error);
     }
@@ -519,15 +609,158 @@ const ProfessionalCollection: React.FC = () => {
     });
   };
 
+  const handleToggleEnabled = useCallback(
+    async (record: CollectTask, enabled: boolean) => {
+      const currentEnabled = record.enabled !== false;
+      if (togglingTaskIds.includes(record.id) || currentEnabled === enabled) {
+        return;
+      }
+      setTogglingTaskIds((prev) => [...prev, record.id]);
+      try {
+        await collectApi.setCollectEnabled(record.id.toString(), enabled);
+        setTableData((prev) =>
+          prev.map((item) => (item.id === record.id ? { ...item, enabled } : item))
+        );
+        message.success(
+          t(enabled ? 'Collection.taskEnabledSuccess' : 'Collection.taskDisabledSuccess')
+        );
+      } catch (error) {
+        console.error('Failed to change collect task enabled:', error);
+      } finally {
+        setTogglingTaskIds((prev) => prev.filter((id) => id !== record.id));
+      }
+    },
+    [collectApi, t, togglingTaskIds]
+  );
+
+  const [accessCheckTask, setAccessCheckTask] = useState<CollectTask | null>(null);
+  const [accessCheckResult, setAccessCheckResult] = useState<AccessCheckPayload | null>(null);
+  const [accessCheckLoading, setAccessCheckLoading] = useState(false);
+  const [startingCheckIds, setStartingCheckIds] = useState<number[]>([]);
+  const [runningCheckIds, setRunningCheckIds] = useState<number[]>([]);
+  const runningCheckIdsRef = useRef<number[]>([]);
+  const accessCheckTaskIdRef = useRef<number | null>(null);
+  const collectApiRef = useRef(collectApi);
+  runningCheckIdsRef.current = runningCheckIds;
+  accessCheckTaskIdRef.current = accessCheckTask?.id ?? null;
+  collectApiRef.current = collectApi;
+
+  const reloadAccessCheck = useCallback(async () => {
+    if (!accessCheckTask) {
+      return null;
+    }
+    const payload = await collectApi.getAccessCheck(accessCheckTask.id.toString(), {
+      suppressErrorNotification: true,
+    });
+    return (payload || null) as AccessCheckPayload | null;
+  }, [accessCheckTask, collectApi]);
+
+  useEffect(() => {
+    if (!runningCheckIds.length) {
+      return undefined;
+    }
+    const timer = window.setInterval(() => {
+      const ids = runningCheckIdsRef.current;
+      if (!ids.length) {
+        return;
+      }
+      void Promise.all(
+        ids.map(async (id) => {
+          try {
+            const payload = (await collectApiRef.current.getAccessCheck(id.toString(), {
+              suppressErrorNotification: true,
+            })) as AccessCheckPayload | null;
+            if (accessCheckTaskIdRef.current === id) {
+              setAccessCheckResult(payload);
+            }
+            return payload?.status === 'running' ? id : null;
+          } catch (error) {
+            console.error('Failed to poll access check:', error);
+            return id;
+          }
+        })
+      ).then((next) => {
+        const alive = next.filter((id): id is number => id !== null);
+        setRunningCheckIds((current) => (
+          current.length === alive.length && current.every((id, index) => id === alive[index])
+            ? current
+            : alive
+        ));
+      });
+    }, 2000);
+    return () => window.clearInterval(timer);
+  }, [runningCheckIds.length]);
+
+  const markAccessCheckRunning = useCallback((taskId: number) => {
+    setRunningCheckIds((prev) => (prev.includes(taskId) ? prev : [...prev, taskId]));
+  }, []);
+
+  const handleAccessCheck = useCallback(
+    async (record: CollectTask) => {
+      if (startingCheckIds.includes(record.id) || runningCheckIds.includes(record.id)) {
+        return;
+      }
+      setStartingCheckIds((prev) => [...prev, record.id]);
+      try {
+        const payload = (await collectApi.startAccessCheck(record.id.toString())) as AccessCheckPayload | null;
+        if (!payload?.status) {
+          return;
+        }
+        message.success(t('Collection.accessCheck.started'));
+        if (payload.status === 'running') {
+          markAccessCheckRunning(record.id);
+        }
+      } catch (error) {
+        console.error('Failed to start access check:', error);
+      } finally {
+        setStartingCheckIds((prev) => prev.filter((id) => id !== record.id));
+      }
+    },
+    [collectApi, markAccessCheckRunning, runningCheckIds, startingCheckIds, t]
+  );
+
+  const handleOpenAccessCheck = useCallback(
+    async (record: CollectTask) => {
+      setAccessCheckTask(record);
+      setAccessCheckResult(null);
+      setAccessCheckLoading(true);
+      try {
+        const payload = (await collectApi.getAccessCheck(record.id.toString(), {
+          suppressErrorNotification: true,
+        })) as AccessCheckPayload | null;
+        setAccessCheckResult(payload);
+        if (payload?.status === 'running') {
+          markAccessCheckRunning(record.id);
+        }
+      } catch (error) {
+        console.error('Failed to load access check:', error);
+        setAccessCheckResult(null);
+      } finally {
+        setAccessCheckLoading(false);
+      }
+    },
+    [collectApi, markAccessCheckRunning]
+  );
+
   const handleExecuteNow = useCallback(
     async (record: CollectTask) => {
+      if (record.enabled === false) {
+        message.warning(t('Collection.taskDisabled'));
+        return;
+      }
       if (executingTaskIds.includes(record.id)) {
         return;
       }
       try {
         setExecutingTaskIds((prev) => [...prev, record.id]);
         await collectApi.executeCollect(record.id.toString());
-        message.success(t('Collection.executeSuccess'));
+        message.success(
+          t(
+            record.model_id === 'pc'
+              ? 'Collection.PCTask.syncLatestSuccess'
+              : 'Collection.executeSuccess'
+          )
+        );
         fetchData();
       } catch (error) {
         console.error('Failed to execute task:', error);
@@ -535,84 +768,130 @@ const ProfessionalCollection: React.FC = () => {
         setExecutingTaskIds((prev) => prev.filter((id) => id !== record.id));
       }
     },
-    [executingTaskIds]
+    [collectApi, executingTaskIds, fetchData, t]
+  );
+
+  const handleCollectNow = useCallback(
+    async (record: CollectTask) => {
+      if (executingTaskIds.includes(record.id)) {
+        return;
+      }
+      try {
+        setExecutingTaskIds((prev) => [...prev, record.id]);
+        await collectApi.collectNow(record.id.toString());
+        router.push(`/cmdb/assetManage/autoDiscovery/collection/run/${record.id}`);
+      } catch (error) {
+        console.error('Failed to collect now:', error);
+      } finally {
+        setExecutingTaskIds((prev) => prev.filter((id) => id !== record.id));
+      }
+    },
+    [collectApi, executingTaskIds, router]
   );
 
   const handleGoToCollectTool = useCallback(
     (record: CollectTask) => {
-      const protocol = getCollectToolProtocol(currentPlugin?.id);
-      if (!protocol) {
+      const plugin = resolveCollectPlugin(categoryListRef.current, record);
+      const protocol = getCollectToolProtocol(plugin?.id);
+      if (!protocol || !plugin) {
         return;
       }
+      const category = findPluginCategory(categoryListRef.current, plugin.id);
       router.push(
-        `/cmdb/assetManage/autoDiscovery/featureLibrary/collectionTool?category=${selectedCategoryRef.current.categoryId || 'all'}&plugin=${stateRef.current.selectedPluginId || ''}&protocol=${protocol}&sourceTaskId=${record.id}`
+        `/cmdb/assetManage/autoDiscovery/featureLibrary/collectionTool?category=${category?.id || 'all'}&plugin=${plugin.id}&protocol=${protocol}&sourceTaskId=${record.id}`
       );
     },
-    [currentPlugin?.id, router]
+    [router]
   );
 
   const closeDrawer = () => {
     setEditingId(null);// 编辑任务数据置空
     setCopyTaskData(null); // 复制任务数据置空
+    setFormPlugin(null);
+    setFormCategory(null);
     setDrawerVisible(false);
     setTaskDocDrawerVisible(false);
   };
 
-  const findParentCategoryByPluginId = (
-    pluginId: string
-  ): TreeNode | undefined => {
-    for (const category of categoryList) {
-      if (category.id === 'all') continue;
-      if (category.tabItems?.some((item) => item.id === pluginId)) {
-        return category;
-      }
-    }
-    return undefined;
-  };
-
   const getTaskContent = () => {
-    // console.log('test2.2', selectedCategoryRef.current.category, currentPlugin);
-    if (!selectedCategoryRef.current.category || !currentPlugin) return null;
-
-    if (!currentPlugin) return null;
-
-    const actualCategory =
-      selectedCategoryRef.current.categoryId === 'all'
-        ? findParentCategoryByPluginId(currentPlugin.id)
-        : selectedCategoryRef.current.category;
-
-    if (!actualCategory) return null;
+    if (!formCategory || !formPlugin) return null;
 
     const taskProps = {
       onClose: closeDrawer,
       onSuccess: fetchData,
-      selectedNode: actualCategory,
-      modelItem: currentPlugin as ModelItem,
+      selectedNode: formCategory,
+      modelItem: formPlugin as ModelItem,
       editId: editingId,
     };
 
-      const taskMap: Record<string, React.ComponentType<any>> = {
-        k8s: K8sTask,
-        vm: VMTask,
-        cloud: CloudTask,
-        host: HostTask,
-        db: HostTask,
-        middleware: HostTask,
-        config_file: ConfigFileTask,
-        snmp: SNMPTask,
-        protocol: SQLTask,
-        ip: IpTask,
-      };
+    if (formPlugin.model_id === 'pc') {
+      return <PCTask {...taskProps} />;
+    }
 
-    if (currentPlugin.id === 'physcial_server_ipmi') {
+    if (formPlugin.model_id === 'winsphere') {
+      return <WinSphereTask {...taskProps} />;
+    }
+
+    if (formPlugin.id === 'physcial_server_ipmi') {
       return <IPMITask {...taskProps} />;
     }
 
-    if (currentPlugin.model_id === 'network_config_file') {
+    if (formPlugin.id === 'physcial_server_redfish') {
+      return <RedfishTask {...taskProps} />;
+    }
+
+    if (formPlugin.model_id === 'network_config_file') {
       return <NetworkConfigFileTask {...taskProps} />;
     }
 
-    const taskTypeKey = currentPlugin.task_type || currentPlugin.type || actualCategory.id;
+    if (formPlugin.model_id === 'ssl_cer') {
+      return <SslCerTask {...taskProps} />;
+    }
+
+    if (formPlugin.model_id === 'hyperv_host') {
+      return <HypervTask {...taskProps} />;
+    }
+
+    const taskTypeKey = formPlugin.task_type || formPlugin.type || formCategory.id;
+    if (formPlugin.model_id === 'vmware_vc' || taskTypeKey === 'vm') {
+      return <VMTask {...taskProps} />;
+    }
+
+    if (formPlugin.model_id === 'config_file') {
+      return <ConfigFileTask {...taskProps} />;
+    }
+
+    if (formPlugin.task_type === 'custom_script') {
+      return <CustomScriptTask {...taskProps} />;
+    }
+
+    const credentialDescriptor = getCredentialDescriptor(formPlugin);
+    if (credentialDescriptor) {
+      const CredentialTask = CREDENTIAL_TASK_COMPONENTS[
+        credentialDescriptor.formKind
+      ];
+      if (CredentialTask) {
+        return <CredentialTask {...taskProps} />;
+      }
+    }
+
+    if (CREDENTIAL_TASK_TYPES.has(taskTypeKey)) {
+      return (
+        <Alert
+          type="warning"
+          showIcon
+          message={t('Collection.credentialHelp.unsupportedTitle')}
+          description={t('Collection.credentialHelp.unsupportedDescription')}
+        />
+      );
+    }
+
+    const taskMap: Record<string, React.ComponentType<TaskFormProps>> = {
+      k8s: K8sTask,
+      vm: VMTask,
+      config_file: ConfigFileTask,
+      ip: IpTask,
+    };
     const TaskComponent = taskMap[taskTypeKey] || K8sTask;
 
     return <TaskComponent {...taskProps} />;
@@ -633,14 +912,23 @@ const ProfessionalCollection: React.FC = () => {
 
   const onSelectFields = (fields: string[]) => {
     setDisplayFieldKeys(fields);
+    const enabledCol = allColumns.find((col) => col.key === 'enabled');
+    const accessCheckCol = allColumns.find((col) => col.key === 'access_check');
     const actionCol = allColumns.find((col) => col.key === 'action');
+    const pinned = new Set(['enabled', 'access_check', 'action']);
     const ordered = [
       ...allColumns
-        .filter((col) => fields.includes(col.key as string))
+        .filter(
+          (col) =>
+            !pinned.has(col.key as string) &&
+            fields.includes(col.key as string)
+        )
         .sort(
           (a, b) =>
             fields.indexOf(a.key as string) - fields.indexOf(b.key as string)
         ),
+      ...(enabledCol ? [enabledCol] : []),
+      ...(accessCheckCol ? [accessCheckCol] : []),
       ...(actionCol ? [actionCol] : []),
     ] as ExtendedColumnItem[];
     setCurrentColumns(ordered);
@@ -649,16 +937,29 @@ const ProfessionalCollection: React.FC = () => {
   const actionRender = useCallback(
     (record: CollectTask) => {
       const loadingExec = executingTaskIds.includes(record.id);
+      const checking =
+        startingCheckIds.includes(record.id) ||
+        runningCheckIds.includes(record.id) ||
+        Boolean(record.access_check_running);
       const executing =
         record.exec_status === EXEC_STATUS.COLLECTING ||
         record.exec_status === EXEC_STATUS.WRITING ||
         loadingExec;
+      const taskEnabled = record.enabled !== false;
+      const actions = collectionActions({
+        modelId: record.model_id,
+        taskType: record.task_type,
+        enabled: taskEnabled,
+        testing: checking,
+        collecting: Boolean(record.open_collect) || executing,
+      });
 
       return (
-        <div className="flex gap-3">
+        <div className="flex items-center gap-2 whitespace-nowrap">
           <Button
             type="link"
             size="small"
+            className="h-auto px-0"
             onClick={() => handleViewDetail(record)}
           >
             {t('Collection.table.detail')}
@@ -668,18 +969,59 @@ const ProfessionalCollection: React.FC = () => {
             requiredPermissions={['Execute']}
             instPermissions={record.permission}
           >
-            <Button
-              type="link"
-              size="small"
-              disabled={executing}
-              loading={loadingExec}
-              onClick={() => handleExecuteNow(record)}
-            >
-              {loadingExec
-                ? t('Collection.table.syncing')
-                : t('Collection.table.sync')}
-            </Button>
+            <span className="inline-flex">
+                {actions.showCollectNow && record.model_id !== 'pc' ? (
+                  <Button
+                    type="link"
+                    size="small"
+                    className="h-auto px-0"
+                    disabled={!actions.collectNowEnabled}
+                    loading={loadingExec}
+                    onClick={() => handleCollectNow(record)}
+                  >
+                    {t('Collection.table.collectNow')}
+                  </Button>
+                ) : (
+                  <Tooltip title={taskEnabled ? undefined : t('Collection.taskDisabled')}>
+                    <span className="inline-flex">
+                      <Button
+                        type="link"
+                        size="small"
+                        className="h-auto px-0"
+                        disabled={executing || !taskEnabled}
+                        loading={loadingExec}
+                        onClick={() => handleExecuteNow(record)}
+                      >
+                        {record.model_id === 'pc'
+                          ? t(
+                            loadingExec
+                              ? 'Collection.PCTask.syncingLatestResult'
+                              : 'Collection.PCTask.syncLatestResult'
+                          )
+                          : t(loadingExec ? 'Collection.table.syncing' : 'Collection.table.sync')}
+                      </Button>
+                    </span>
+                  </Tooltip>
+                )}
+            </span>
           </PermissionWrapper>
+          {ACCESS_CHECK_MODEL_IDS.has(record.model_id) && (
+            <PermissionWrapper
+              requiredPermissions={['Execute']}
+              instPermissions={record.permission}
+            >
+              <Button
+                type="link"
+                size="small"
+                className="h-auto px-0"
+                disabled={!actions.testEnabled}
+                loading={checking}
+                onClick={() => handleAccessCheck(record)}
+              >
+                {t('Collection.accessCheck.action')}
+              </Button>
+            </PermissionWrapper>
+          )}
           <PermissionWrapper
             requiredPermissions={['Edit']}
             instPermissions={record.permission}
@@ -687,7 +1029,8 @@ const ProfessionalCollection: React.FC = () => {
             <Button
               type="link"
               size="small"
-              disabled={executing}
+              className="h-auto px-0"
+              disabled={!actions.editEnabled}
               onClick={() => handleEdit(record)}
             >
               {t('Collection.table.modify')}
@@ -701,6 +1044,7 @@ const ProfessionalCollection: React.FC = () => {
             <Button
               type="link"
               size="small"
+              className="h-auto px-0"
               disabled={executing}
               onClick={() => handleCopy(record)}
             >
@@ -714,6 +1058,7 @@ const ProfessionalCollection: React.FC = () => {
             <Button
               type="link"
               size="small"
+              className="h-auto px-0"
               disabled={executing}
               onClick={() => handleDelete(record)}
             >
@@ -723,7 +1068,54 @@ const ProfessionalCollection: React.FC = () => {
         </div>
       );
     },
-    [executingTaskIds, t]
+    [executingTaskIds, handleCollectNow, handleExecuteNow, handleAccessCheck, runningCheckIds, startingCheckIds, t]
+  );
+
+  const enabledRender = useCallback(
+    (record: CollectTask) => {
+      const taskEnabled = record.enabled !== false;
+      return (
+        <PermissionWrapper
+          requiredPermissions={['Edit']}
+          instPermissions={record.permission}
+        >
+          <Tooltip title={taskEnabled ? t('Collection.table.collectionOpen') : t('Collection.table.collectionPaused')}>
+            <Switch
+              size="small"
+              checked={taskEnabled}
+              loading={togglingTaskIds.includes(record.id)}
+              aria-label={t('Collection.table.collectionSwitch')}
+              onChange={(checked) => handleToggleEnabled(record, checked)}
+            />
+          </Tooltip>
+        </PermissionWrapper>
+      );
+    },
+    [handleToggleEnabled, t, togglingTaskIds]
+  );
+
+  const accessCheckRender = useCallback(
+    (record: CollectTask) => {
+      if (!ACCESS_CHECK_MODEL_IDS.has(record.model_id)) {
+        return <span>--</span>;
+      }
+      return (
+        <PermissionWrapper
+          requiredPermissions={['Execute']}
+          instPermissions={record.permission}
+        >
+          <Button
+            type="link"
+            size="small"
+            className="h-auto px-0"
+            onClick={() => handleOpenAccessCheck(record)}
+          >
+            {t('Collection.accessCheck.view')}
+          </Button>
+        </PermissionWrapper>
+      );
+    },
+    [handleOpenAccessCheck, t]
   );
 
   const getColumns = useCallback(
@@ -733,16 +1125,41 @@ const ProfessionalCollection: React.FC = () => {
         dataIndex: 'name',
         key: 'name',
         fixed: 'left',
-        width: 180,
-        render: (text: string) => <span>{text || '--'}</span>,
+        width: 150,
+        ellipsis: true,
+        render: (text: string) => <span title={text || undefined}>{text || '--'}</span>,
+      },
+      {
+        title: t('Collection.table.pluginName'),
+        dataIndex: 'model_id',
+        key: 'plugin_name',
+        width: 128,
+        render: (_value: string, record: CollectTask) => {
+          const plugin = resolveCollectPlugin(categoryList, record);
+          const label = plugin?.name || record.model_id || '--';
+          if (!plugin) {
+            return <span>{label}</span>;
+          }
+          return (
+            <Button
+              type="link"
+              size="small"
+              className="h-auto max-w-full px-0"
+              onClick={() => openPluginTasksRef.current(plugin.id)}
+            >
+              <span className="block max-w-[108px] truncate">{label}</span>
+            </Button>
+          );
+        },
       },
       {
         title: t('Collection.table.syncStatus'),
         dataIndex: 'exec_status',
         key: 'exec_status',
-        width: 160,
+        width: 104,
         filters: statusFilters,
         filterMultiple: false,
+        filteredValue: currentExecStatusUI !== undefined ? [currentExecStatusUI] : null,
         render: (status: ExecStatusType) => {
           const config = syncStatusConfig[status];
           return (
@@ -760,10 +1177,12 @@ const ProfessionalCollection: React.FC = () => {
         title: t('Collection.table.latestOverview'),
         dataIndex: 'collect_digest',
         key: 'collect_digest',
-        width: 400,
+        width: 248,
         render: (_value, record: CollectTask) => {
           const digest = (record.message || {}) as CollectTaskMessage;
-          const collectToolProtocol = getCollectToolProtocol(currentPlugin?.id);
+          const collectToolProtocol = getCollectToolProtocol(
+            resolveCollectPlugin(categoryList, record)?.id,
+          );
           const canGoToCollectTool =
             record.exec_status === EXEC_STATUS.ERROR && Boolean(collectToolProtocol);
 
@@ -829,7 +1248,7 @@ const ProfessionalCollection: React.FC = () => {
         title: t('Collection.table.syncTime'),
         dataIndex: 'exec_time',
         key: 'exec_time',
-        width: 220,
+        width: 168,
         render: (text: string) => (
           <span>{text ? dayjs(text).format('YYYY-MM-DD HH:mm:ss') : '--'}</span>
         ),
@@ -838,11 +1257,11 @@ const ProfessionalCollection: React.FC = () => {
         title: t('Collection.table.reportTime'),
         dataIndex: 'last_time',
         key: 'last_time',
-        width: 220,
+        width: 168,
         render: (_, record: CollectTask) => {
           const lastTime = (record.message as CollectTaskMessage)?.last_time;
           return (
-            <span>{lastTime ? dayjs(lastTime).format('YYYY-MM-DD HH:mm:ss') : '--'}</span>
+            <span>{lastTime ? formatCollectReportTime(lastTime) : '--'}</span>
           );
         },
       },
@@ -850,49 +1269,54 @@ const ProfessionalCollection: React.FC = () => {
         title: t('Collection.table.creator'),
         dataIndex: 'created_by',
         key: 'created_by',
-        width: 120,
+        width: 88,
         render: (text: string) => <span>{text || '--'}</span>,
+      },
+      {
+        title: (
+          <Tooltip title={t('Collection.table.collectionSwitchHint')}>
+            <span>{t('Collection.table.collectionSwitch')}</span>
+          </Tooltip>
+        ),
+        dataIndex: 'enabled',
+        key: 'enabled',
+        fixed: 'right',
+        width: 88,
+        render: (_, record) => enabledRender(record),
+      },
+      {
+        title: t('Collection.table.testSituation'),
+        dataIndex: 'access_check',
+        key: 'access_check',
+        fixed: 'right',
+        width: 88,
+        render: (_, record) => accessCheckRender(record),
       },
       {
         title: t('Collection.table.actions'),
         dataIndex: 'action',
         key: 'action',
         fixed: 'right',
-        width: 260,
+        width: 292,
         render: (_, record) => actionRender(record),
       },
     ],
-    [t, actionRender, currentPlugin?.id, handleGoToCollectTool]
+    [t, actionRender, accessCheckRender, enabledRender, categoryList, handleGoToCollectTool, currentExecStatusUI]
   );
 
   const handleViewDetail = (record: CollectTask) => {
-    const nextTaskId = String(record.id);
-    const currentTaskId = searchParams.get('taskId');
-
     setCurrentTask(record);
     setDetailVisible(true);
-
-    if (currentTaskId === nextTaskId) {
-      return;
-    }
-
-    isSyncingTaskDetailRef.current = true;
-    syncUrlState(
-      {
-        categoryId: selectedCategoryRef.current.categoryId || 'all',
-        pluginId: stateRef.current.selectedPluginId || null,
-        taskId: nextTaskId,
-      },
-      'push'
-    );
+    void openTaskDetailById(String(record.id));
   };
 
   const handleCloseDetailDrawer = () => {
     isClosingTaskDetailRef.current = true;
-    isSyncingTaskDetailRef.current = false;
     setDetailVisible(false);
     setCurrentTask(null);
-    syncUrlState({ taskId: null }, 'replace');
+    if (searchParams.get('taskId')) {
+      syncUrlState({ taskId: null }, 'replace');
+    }
   };
 
   const getItems = (node: TreeNode) => {
@@ -904,41 +1328,65 @@ const ProfessionalCollection: React.FC = () => {
     }
   };
 
+  const columnRevision = [
+    locale,
+    categoryList.map((item) => item.id).join(','),
+    currentExecStatusUI ?? '',
+    executingTaskIds.join(','),
+    togglingTaskIds.join(','),
+    startingCheckIds.join(','),
+    runningCheckIds.join(','),
+  ].join('|');
+  const getColumnsRef = useRef(getColumns);
+  getColumnsRef.current = getColumns;
+
   useEffect(() => {
-    const newColumns = getColumns() as ExtendedColumnItem[];
+    const newColumns = getColumnsRef.current() as ExtendedColumnItem[];
     setAllColumns(newColumns);
-    setDisplayFieldKeys(newColumns.map((col) => col.key as string));
-    setCurrentColumns(newColumns);
-  }, [getColumns]);
+    setDisplayFieldKeys((current) =>
+      current.length ? current : newColumns.map((col) => col.key as string)
+    );
+    setCurrentColumns((current) => {
+      if (!current.length) {
+        return newColumns;
+      }
+      const byKey = new Map(newColumns.map((col) => [col.key, col]));
+      const pinned = ['enabled', 'access_check', 'action'];
+      const next = current
+        .map((col) => byKey.get(col.key))
+        .filter((col): col is ExtendedColumnItem => Boolean(col));
+      const body = next.filter((col) => !pinned.includes(String(col.key)));
+      const tail = pinned
+        .map((key) => byKey.get(key))
+        .filter((col): col is ExtendedColumnItem => Boolean(col));
+      const merged = [...body, ...tail];
+      return merged.length ? merged : newColumns;
+    });
+  }, [columnRevision]);
 
   const handlePluginCardClick = useCallback(
     (pluginId: string) => {
+      const parent = findPluginCategory(categoryListRef.current, pluginId);
+      if (parent) {
+        selectedCategoryRef.current = {
+          categoryId: parent.id,
+          category: parent,
+        };
+      }
       setSelectedPluginId(pluginId);
       stateRef.current.selectedPluginId = pluginId;
+      taskScopeRef.current = 'plugin';
+      setTaskScope('plugin');
 
-      if (timerRef.current) {
-        clearTimeout(timerRef.current);
-        timerRef.current = null;
-      }
-
-      setSearchTextUI('');
-      stateRef.current.searchText = '';
-      stateRef.current.currentExecStatus = undefined;
-
-      stateRef.current.pagination.current = 1;
-      setPaginationUI((prev) => ({
-        ...prev,
-        current: 1,
-      }));
-
-      setPluginDoc('');
-      setDocLoading(false);
+      listRequest.clearTimer();
+      resetTaskListQuery();
 
       fetchData(true, pluginId);
       syncUrlState(
         {
-          categoryId: selectedCategoryRef.current.categoryId || 'all',
+          categoryId: parent?.id || 'all',
           pluginId,
+          view: null,
           taskId: null,
         },
         'replace',
@@ -946,149 +1394,271 @@ const ProfessionalCollection: React.FC = () => {
     },
     [fetchData, syncUrlState],
   );
+  openPluginTasksRef.current = handlePluginCardClick;
+
+  const showCatalog = () => {
+    taskScopeRef.current = 'catalog';
+    stateRef.current.selectedPluginId = '';
+    stateRef.current.currentExecStatus = undefined;
+    setCurrentExecStatusUI(undefined);
+    setTaskScope('catalog');
+    setSelectedPluginId('');
+    listRequest.clearTimer();
+    setTableData([]);
+    syncUrlState(
+      {
+        categoryId: null,
+        pluginId: null,
+        view: null,
+        taskId: null,
+      },
+      'replace',
+    );
+  };
+
+  const showAllTasks = useCallback(
+    (targetStatus?: ExecStatusType) => {
+      const allCategory = categoryListRef.current.find((category) => category.id === 'all');
+      selectedCategoryRef.current = {
+        categoryId: 'all',
+        category: allCategory,
+      };
+      taskScopeRef.current = 'all';
+      stateRef.current.selectedPluginId = '';
+      setTaskScope('all');
+      setSelectedPluginId('');
+      listRequest.clearTimer();
+
+      setSearchTextUI('');
+      stateRef.current.searchText = '';
+      stateRef.current.currentExecStatus = targetStatus;
+      setCurrentExecStatusUI(targetStatus);
+      stateRef.current.pagination.current = 1;
+      setPaginationUI((prev) => ({ ...prev, current: 1 }));
+      setPluginDoc('');
+      setDocLoading(false);
+
+      fetchData(true, '');
+      syncUrlState(
+        {
+          categoryId: 'all',
+          pluginId: null,
+          view: 'tasks',
+          taskId: null,
+        },
+        'replace',
+      );
+    },
+    [fetchData, listRequest, syncUrlState],
+  );
+
+  const handleStatCardClick = useCallback(
+    (key: string) => {
+      let targetStatus: ExecStatusType | undefined = undefined;
+      if (key === 'normal') {
+        targetStatus = EXEC_STATUS.SUCCESS;
+      } else if (key === 'error') {
+        targetStatus = EXEC_STATUS.ERROR;
+      } else if (key === 'partial') {
+        targetStatus = EXEC_STATUS.PARTIAL_SUCCESS;
+      }
+
+      if (
+        taskScopeRef.current === 'all' &&
+        stateRef.current.currentExecStatus === targetStatus &&
+        targetStatus !== undefined
+      ) {
+        targetStatus = undefined;
+      }
+
+      showAllTasks(targetStatus);
+    },
+    [showAllTasks],
+  );
+
+  const activeStatKey = React.useMemo(() => {
+    if (taskScope !== 'all') return null;
+    if (currentExecStatusUI === EXEC_STATUS.SUCCESS) return 'normal';
+    if (currentExecStatusUI === EXEC_STATUS.ERROR) return 'error';
+    if (currentExecStatusUI === EXEC_STATUS.PARTIAL_SUCCESS) return 'partial';
+    if (currentExecStatusUI === undefined) return 'total';
+    return null;
+  }, [taskScope, currentExecStatusUI]);
 
   useEffect(() => {
-    if (!categoryList.length) {
-      return;
-    }
-
     const taskId = searchParams.get('taskId');
+    const decision = resolveTaskDetailUrlEffect({
+      categoryReady: categoryList.length > 0,
+      urlTaskId: taskId,
+      previousUrlTaskId: urlTaskIdRef.current,
+      detailVisible,
+      currentTaskId: currentTask ? String(currentTask.id) : null,
+      closing: isClosingTaskDetailRef.current,
+    });
+    urlTaskIdRef.current = taskId;
 
     if (!taskId) {
       isClosingTaskDetailRef.current = false;
-      if (isSyncingTaskDetailRef.current) {
-        return;
-      }
-      if (detailVisible) {
-        setDetailVisible(false);
-        setCurrentTask(null);
-      }
+    }
+    if (decision.type === 'close') {
+      setDetailVisible(false);
+      setCurrentTask(null);
       return;
     }
-
-    if (isClosingTaskDetailRef.current) {
-      return;
+    if (decision.type === 'open') {
+      void openTaskDetailById(decision.taskId);
     }
-
-    isSyncingTaskDetailRef.current = false;
-
-    if (currentTask && String(currentTask.id) === taskId && detailVisible) {
-      return;
-    }
-
-    openTaskDetailById(taskId);
   }, [categoryList.length, currentTask, detailVisible, openTaskDetailById, searchParams]);
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden">
-      <CollectionStats />
-      <div className="bg-white border-b border-gray-200 ml-2">
-        {categoryLoading ? (
-          <div className="flex items-center justify-center py-2">
-            <Spin size="small" />
-          </div>
-        ) : (
-            <Tabs
-              activeKey={selectedCategoryRef.current.categoryId}
-              onChange={(key) => handleCategoryChange([key])}
-              tabBarExtraContent={
-                <Button type="link" onClick={() => setNodeMgmtSyncVisible(true)}>
-                  {t('Collection.nodeMgmtSync.entry')}
-                </Button>
-              }
-              items={categoryList.map((category) => {
-                return {
-                  key: category.id,
-                  label: category.name,
-                };
-              })}
-            />
-        )}
-      </div>
-
-      <div className="flex min-h-0 flex-1 overflow-hidden pt-4">
-        <div className="flex min-h-0 w-70 shrink-0 flex-col self-stretch">
-          {categoryLoading ? (
-            <div className="flex items-center justify-center py-4">
-              <Spin size="small" />
-            </div>
-          ) : (
-            <div className="min-h-0 flex-1 overflow-auto px-2 py-1 space-y-3">
-              {selectedCategoryRef.current.category?.tabItems?.map((tab) => (
-                <PluginCard
-                  key={tab.id}
-                  tab={tab}
-                  isActive={selectedPluginId === tab.id}
-                  onSelect={handlePluginCardClick}
-                  runningLabel={t('Collection.statusLabel.running')}
-                  successLabel={t('Collection.statusLabel.syncSuccess')}
-                  failedLabel={t('Collection.statusLabel.syncFailed')}
-                  runningCount={
-                    taskStatus[getTaskStatusKey(tab)]?.running ||
-                    taskStatus[tab.model_id || tab.id]?.running ||
-                    0
+      <CollectionStats
+        activeKey={activeStatKey}
+        onSelectStat={handleStatCardClick}
+      />
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden px-2 pt-2">
+        <ToolbarSplitShell
+          className="!mb-3 shrink-0"
+          leading={(
+            <div
+              onClick={(event) => {
+                if (taskScope !== 'plugin') return;
+                const item = (event.target as HTMLElement).closest('.ant-segmented-item');
+                if (item?.classList.contains('ant-segmented-item-selected')) {
+                  showCatalog();
+                }
+              }}
+            >
+              <Segmented
+                value={taskScope === 'all' ? 'all' : 'catalog'}
+                onChange={(value) => {
+                  if (value === 'all') {
+                    showAllTasks();
+                    return;
                   }
-                  successCount={
-                    taskStatus[getTaskStatusKey(tab)]?.success ||
-                    taskStatus[tab.model_id || tab.id]?.success ||
-                    0
-                  }
-                  failedCount={
-                    taskStatus[getTaskStatusKey(tab)]?.failed ||
-                    taskStatus[tab.model_id || tab.id]?.failed ||
-                    0
-                  }
-                />
-              ))}
+                  showCatalog();
+                }}
+                options={[
+                  { label: t('Collection.catalog.pluginOverview'), value: 'catalog' },
+                  { label: t('Collection.catalog.allTasks'), value: 'all' },
+                ]}
+              />
             </div>
           )}
-        </div>
-
-        <div
-          className="w-px shrink-0 mr-2"
-          style={{ backgroundColor: 'var(--color-border-2)' }}
-        ></div>
-
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-auto pb-1 pr-1">
-          <div className="flex min-h-[360px] min-w-0 flex-1 flex-col overflow-hidden rounded border border-gray-200 bg-white pb-1 shadow-sm">
-            <div className="px-4 py-2 border-b border-gray-100 flex items-center gap-2">
-              <span className="text-base font-semibold text-gray-900">
-                {currentPlugin?.name || ''}
-              </span>
-              <span className="text-sm text-gray-400">
-                {currentPlugin?.desc || ''}
-              </span>
-              <Button
-                type="link"
-                size="small"
-                className="ml-2"
-                onClick={handleViewDoc}
-              >
-                {t('Collection.viewDoc')}
-              </Button>
-            </div>
-
-            <div className="px-4 py-2 flex justify-between items-center">
+          trailing={(
+            <>
               <Input.Search
-                placeholder={t('Collection.inputTaskPlaceholder')}
-                className="w-80"
                 allowClear
-                value={searchTextUI}
-                onChange={(e) => setSearchTextUI(e.target.value)}
-                onSearch={handleSearch}
+                enterButton
+                className="!w-80"
+                placeholder={
+                  taskScope === 'catalog'
+                    ? t('Collection.catalog.searchPlaceholder')
+                    : t('Collection.inputTaskPlaceholder')
+                }
+                value={taskScope === 'catalog' ? pluginKeyword : searchTextUI}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  if (taskScope === 'catalog') {
+                    setPluginKeyword(value);
+                    return;
+                  }
+                  setSearchTextUI(value);
+                  if (!value) {
+                    handleSearch('');
+                  }
+                }}
+                onSearch={(value) => {
+                  if (taskScope === 'catalog') {
+                    setPluginKeyword(value);
+                    return;
+                  }
+                  handleSearch(value);
+                }}
               />
-              <PermissionWrapper requiredPermissions={['Add']}>
-                <Button type="primary" onClick={handleCreate}>
-                  {t('Collection.addTaskTitle')}
+              <Button type="link" onClick={() => setNodeMgmtSyncVisible(true)}>
+                {t('Collection.nodeMgmtSync.entry')}
+              </Button>
+              {taskScope === 'plugin' ? (
+                <Button onClick={() => setReconcileVisible(true)}>
+                  {t('Collection.reconcileOpen')}
                 </Button>
-              </PermissionWrapper>
-            </div>
+              ) : null}
+              {taskScope === 'plugin' ? (
+                <PermissionWrapper requiredPermissions={['Add']}>
+                  <Button type="primary" onClick={handleCreate}>
+                    {t('Collection.addTaskTitle')}
+                  </Button>
+                </PermissionWrapper>
+              ) : null}
+            </>
+          )}
+        />
 
-            <div className="min-h-0 flex-1 overflow-hidden px-4 pb-1 pt-1">
-              <div className="h-full min-h-0">
+        {taskScope === 'catalog' ? (
+          <div className="min-h-0 flex-1 overflow-auto pb-3">
+            {categoryLoading && categoryList.length === 0 ? (
+              <CardGridSkeleton
+                count={6}
+                className="grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5"
+              />
+            ) : (
+              <PluginCatalogView
+                categories={categoryList}
+                taskStatus={taskStatus}
+                keyword={pluginKeyword}
+                onSelectPlugin={handlePluginCardClick}
+              />
+            )}
+          </div>
+        ) : (
+          <div className="flex min-h-[360px] min-w-0 flex-1 flex-col overflow-hidden">
+            {taskScope === 'plugin' ? (
+              <div className="flex shrink-0 items-center gap-2 pb-2">
+                <Button
+                  type="link"
+                  size="small"
+                  className="px-0"
+                  icon={<ArrowLeftIcon />}
+                  onClick={showCatalog}
+                >
+                  {t('Collection.catalog.backToPlugins')}
+                </Button>
+                <span className="text-[13px] font-semibold text-[var(--color-text-1)]">
+                  {currentPlugin?.name || ''}
+                </span>
+                {currentPlugin?.desc ? (
+                  <span className="min-w-0 flex-1 truncate text-xs text-[var(--color-text-3)]">
+                    {currentPlugin.desc}
+                  </span>
+                ) : null}
+                <Button type="link" size="small" onClick={handleViewDoc}>
+                  {t('Collection.viewDoc')}
+                </Button>
+              </div>
+            ) : currentExecStatusUI !== undefined ? (
+              <div className="flex shrink-0 items-center pb-2">
+                <Tag
+                  closable
+                  color={
+                    currentExecStatusUI === EXEC_STATUS.ERROR
+                      ? 'error'
+                      : currentExecStatusUI === EXEC_STATUS.SUCCESS
+                        ? 'success'
+                        : 'warning'
+                  }
+                  onClose={() => showAllTasks(undefined)}
+                >
+                  {syncStatusConfig[currentExecStatusUI]?.text || ''}
+                </Tag>
+              </div>
+            ) : null}
+
+            <div className="min-h-0 flex-1 overflow-hidden">
+              <div className={styles.collectionTaskTable}>
                 <CustomTable
                   loading={tableLoading}
-                  key={selectedCategoryRef.current.categoryId}
+                  key={taskScope === 'plugin' ? selectedPluginId : 'all-tasks'}
                   size="middle"
                   rowKey="id"
                   columns={currentColumns}
@@ -1098,21 +1668,24 @@ const ProfessionalCollection: React.FC = () => {
                   pagination={{
                     ...paginationUI,
                     showSizeChanger: true,
-                    showTotal: (total) => `共 ${total} 条`,
+                    showTotal: (total) => t('Collection.taskDetail.paginationTotal', '', { total }),
                   }}
                   fieldSetting={{
                     showSetting: true,
                     displayFieldKeys,
                     choosableFields: allColumns.filter(
                       (item): item is ColumnItem =>
-                        item.key !== 'action' && 'dataIndex' in item,
+                        item.key !== 'action' &&
+                        item.key !== 'enabled' &&
+                        item.key !== 'access_check' &&
+                        'dataIndex' in item,
                     ),
                   }}
                 />
               </div>
             </div>
           </div>
-        </div>
+        )}
       </div>
       {/* 编辑任务弹窗 */}
       <Drawer
@@ -1127,8 +1700,9 @@ const ProfessionalCollection: React.FC = () => {
               type="link"
               size="small"
               onClick={() => {
-                if (!taskDocDrawerVisible && selectedPluginId && !pluginDoc) {
-                  fetchPluginDoc(selectedPluginId);
+                const docPluginId = formPlugin?.id || selectedPluginId;
+                if (!taskDocDrawerVisible && docPluginId && !pluginDoc) {
+                  fetchPluginDoc(docPluginId);
                 }
                 setTaskDocDrawerVisible(!taskDocDrawerVisible);
               }}
@@ -1140,9 +1714,7 @@ const ProfessionalCollection: React.FC = () => {
           </div>
         }
         placement="right"
-        width={
-          (currentPlugin?.task_type || currentPlugin?.type) === 'k8s' ? 960 : 680
-        }
+        width={taskDrawerWidth}
         onClose={closeDrawer}
         open={drawerVisible}
         maskClosable={false}
@@ -1161,30 +1733,30 @@ const ProfessionalCollection: React.FC = () => {
       <Drawer
         title={t('Collection.pluginDoc')}
         placement="right"
-        width={600}
+        width={docDrawerWidth}
         onClose={() => {
           setTaskDocDrawerVisible(false);
           setDocDrawerVisible(false);
         }}
-        open={docDrawerVisible || (taskDocDrawerVisible && drawerVisible)}
-        getContainer={taskDocDrawerVisible && drawerVisible ? false : undefined}
+        open={docDrawerVisible || docDrawerNested}
+        getContainer={docDrawerNested ? false : undefined}
         styles={{
           wrapper: {
             boxShadow:
-              taskDocDrawerVisible && drawerVisible ? 'none' : undefined,
+              docDrawerNested ? 'none' : undefined,
             borderRight:
-              taskDocDrawerVisible && drawerVisible
+              docDrawerNested
                 ? '1px solid var(--color-border-1)'
                 : undefined,
           },
         }}
-        mask={taskDocDrawerVisible && drawerVisible ? false : true}
+        mask={docDrawerNested ? false : true}
         rootStyle={
-          taskDocDrawerVisible && drawerVisible
+          docDrawerNested
             ? {
               position: 'absolute',
               left: 'auto',
-              right: '640px',
+              right: `${taskDrawerWidth}px`,
             }
             : undefined
         }
@@ -1226,15 +1798,59 @@ const ProfessionalCollection: React.FC = () => {
       >
         <NodeMgmtSyncDetail open={nodeMgmtSyncVisible} />
       </Drawer>
+      <AccessCheckDrawer
+        open={Boolean(accessCheckTask)}
+        loading={accessCheckLoading}
+        taskName={accessCheckTask?.name || ''}
+        initial={accessCheckResult}
+        reload={reloadAccessCheck}
+        onClose={() => {
+          setAccessCheckTask(null);
+          setAccessCheckResult(null);
+          setAccessCheckLoading(false);
+        }}
+      />
+      <ReconcileDrawer
+        open={reconcileVisible}
+        modelId={currentPlugin?.model_id || selectedPluginId}
+        modelName={currentPlugin?.name || ''}
+        groups={reconcilePluginGroups(categoryList)}
+        onClose={() => setReconcileVisible(false)}
+      />
 
       <Drawer
-        title={t('Collection.taskDetail.title')}
+        title={<TaskDetailDrawerTitle task={currentTask} />}
         placement="right"
         width={750}
         onClose={handleCloseDetailDrawer}
         open={detailVisible}
+        extra={
+          currentTask ? (
+            <div className="flex items-center gap-2">
+              {!['k8s', 'k8s_cluster', 'pc'].includes(currentTask.model_id) &&
+                currentTask.task_type !== 'k8s' && (
+                <Button
+                  onClick={() => {
+                    handleCloseDetailDrawer();
+                    router.push(`/cmdb/assetManage/autoDiscovery/collection/run/${currentTask.id}`);
+                  }}
+                >
+                  {t('Collection.immediateRun.open')}
+                </Button>
+              )}
+              {!['k8s', 'k8s_cluster', 'config_file', 'network_config_file', 'pc'].includes(currentTask.model_id) && (
+                <Button
+                  type="primary"
+                  onClick={() => handleExecuteNow(currentTask)}
+                >
+                  {t('Collection.table.sync')}
+                </Button>
+              )}
+            </div>
+          ) : null
+        }
         footer={
-          <div className="flex justify-start">
+          <div className="flex justify-end">
             <Button onClick={handleCloseDetailDrawer}>
               {t('common.close')}
             </Button>

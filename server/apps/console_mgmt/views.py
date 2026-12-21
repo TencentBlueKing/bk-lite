@@ -9,9 +9,11 @@ from django.db import transaction
 from django.http import JsonResponse
 from django.utils import timezone as django_timezone
 
+from apps.console_mgmt.user_info_roles import collect_prefetched_group_role_ids
+from apps.core.utils.builtin_app_i18n import localized_app_display_name
 from apps.core.utils.loader import LanguageLoader
 from apps.rpc.system_mgmt import SystemMgmt
-from apps.system_mgmt.models import Group, Role, User
+from apps.system_mgmt.models import Group, Role, SystemSettings, User
 from apps.system_mgmt.models.app import App
 from apps.system_mgmt.utils.group_utils import GroupUtils
 from apps.system_mgmt.utils.operation_log_utils import log_operation
@@ -26,6 +28,19 @@ _EMAIL_CODE_TTL = int(os.getenv("EMAIL_CODE_TTL", "600"))
 def _email_code_cache_key(username: str, email: str) -> str:
     """生成验证码 cache key，按用户+邮箱隔离。"""
     return f"vc:{username}:{email}"
+
+
+def _email_change_verified_cache_key(username: str, email: str) -> str:
+    """生成邮箱变更一次性授权 cache key，按用户+邮箱隔离。"""
+    return f"email_change_verified:{username}:{email}"
+
+
+def _consume_email_change_authorization(username: str, email: str) -> bool:
+    cache_key = _email_change_verified_cache_key(username, email)
+    if cache.get(cache_key) is None:
+        return False
+    cache.delete(cache_key)
+    return True
 
 
 def _format_datetime_for_user(value, timezone_name=None):
@@ -138,10 +153,22 @@ def update_user_base_info(request):
     try:
         # 通过username和domain获取用户
         user = User.objects.get(username=username, domain=domain)
+        requested_email = params.get("email") or user.email
+        if requested_email != user.email and not _consume_email_change_authorization(username, requested_email):
+            return JsonResponse(
+                {
+                    "result": False,
+                    "message": loader.get(
+                        "error.email_change_verification_required",
+                        "Email change requires verification",
+                    ),
+                },
+                status=403,
+            )
 
         with transaction.atomic():
             user.display_name = params.get("display_name") or user.display_name
-            user.email = params.get("email") or user.email
+            user.email = requested_email
             user.locale = params.get("locale") or user.locale
             user.timezone = params.get("timezone") or user.timezone
             user.save()
@@ -207,11 +234,14 @@ def validate_email_code(request):
 
         if stored_code is None:
             # 验证码不存在：已过期或从未发送
-            return JsonResponse({"result": False, "message": loader.get("error.verification_code_expired", "Verification code has expired or does not exist")})
+            return JsonResponse(
+                {"result": False, "message": loader.get("error.verification_code_expired", "Verification code has expired or does not exist")}
+            )
 
         if secrets.compare_digest(str(stored_code), str(input_code)):
             # 验证通过：立即删除（一次性使用）
             cache.delete(cache_key)
+            cache.set(_email_change_verified_cache_key(username, email), "1", timeout=_EMAIL_CODE_TTL)
             return JsonResponse({"result": True, "message": loader.get("success.verification_success", "Verification successful")})
 
         return JsonResponse({"result": False, "message": loader.get("error.verification_code_incorrect", "Verification code is incorrect")})
@@ -314,14 +344,20 @@ def get_user_info(request):
 
         # 一次性获取所有app数据并构建映射
         all_apps = App.objects.all()
-        app_map = {app.name: app.display_name for app in all_apps}
+        core_loader = LanguageLoader(app="core", default_lang=locale)
+        app_map = {
+            app.name: (localized_app_display_name(app.name, core_loader, app.display_name) if app.is_build_in else app.display_name)
+            for app in all_apps
+        }
 
         # 收集用户角色ID：包含用户直接角色和所属组的角色（去重）
         role_ids = set(user.role_list) if user.role_list else set()
         if user.group_list:
             groups = Group.objects.filter(id__in=user.group_list).prefetch_related("roles")
-            for group in groups:
-                role_ids.update(group.roles.values_list("id", flat=True))
+            role_ids.update(collect_prefetched_group_role_ids(groups))
+
+        is_otp_enabled = SystemSettings.objects.filter(key="enable_otp").values_list("value", flat=True).first() == "1"
+        user_has_otp = bool(user.otp_secret)
 
         # 将role_list中的ID转换为角色信息（包含app显示名称）
         role_info = []
@@ -349,12 +385,39 @@ def get_user_info(request):
                 getattr(request.user, "timezone", None),
             ),
             "temporary_pwd": user.temporary_pwd,
+            "has_otp": True if (is_otp_enabled and user_has_otp) else False,
         }
         return JsonResponse({"result": True, "data": user_info})
     except User.DoesNotExist:
         return JsonResponse({"result": False, "message": loader.get("error.user_not_found", "User not found")})
     except Exception as e:
         return JsonResponse({"result": False, "message": str(e)})
+
+
+def unbind_otp(request):
+    """当前用户自助解绑 OTP。解绑后下次登录按系统策略重新绑定。"""
+    actor = getattr(request, "user", None)
+    if actor is None or not getattr(actor, "is_authenticated", False):
+        loader = LanguageLoader(app="console_mgmt", default_lang="en")
+        return JsonResponse(
+            {"result": False, "message": loader.get("error.authentication_required", "Authentication required")},
+            status=401,
+        )
+
+    locale = getattr(actor, "locale", "en")
+    loader = LanguageLoader(app="console_mgmt", default_lang=locale)
+    try:
+        user = User.objects.get(username=actor.username, domain=actor.domain)
+    except User.DoesNotExist:
+        return JsonResponse({"result": False, "message": loader.get("error.user_not_found", "User not found")})
+
+    if user.otp_secret:
+        with transaction.atomic():
+            user.otp_secret = None
+            user.save(update_fields=["otp_secret"])
+            transaction.on_commit(lambda user_id=user.id: cache.delete(f"menus-user:{user_id}"), robust=True)
+        log_operation(request, "update", "console_mgmt", f"解绑OTP: {user.username}")
+    return JsonResponse({"result": True, "message": loader.get("success.otp_unbind", "OTP unbound successfully")})
 
 
 def reset_pwd(request):
@@ -379,10 +442,14 @@ def reset_pwd(request):
         client = SystemMgmt()
         res = client.reset_pwd(username, domain, password, caller_token=caller_token)
 
-        # 如果密码重置成功，记录操作日志
+        response = JsonResponse(res)
+        # 如果密码重置成功，记录操作日志，并把换发的 JWT 写回当前会话。
         if res.get("result"):
             log_operation(request, "update", "console_mgmt", f"重置用户密码: {username}")
+            from apps.core.views.index_view import _attach_rotated_token_cookie
 
-        return JsonResponse(res)
+            _attach_rotated_token_cookie(response, res)
+
+        return response
     except Exception as e:
         return JsonResponse({"result": False, "message": str(e)})

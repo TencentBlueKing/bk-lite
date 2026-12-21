@@ -2,8 +2,11 @@
   "collector": "Telegraf",
   "collect_type": "snmp_juniper_mx",
   "plugin": "Router Juniper MX SNMP",
-  "plugin_desc": "Juniper MX-specific SNMP collection template for Juniper MX-series routers (Junos). In addition to standard IF-MIB interface metrics and 64-bit HC traffic counters, it collects JUNIPER-MIB jnxOperating private OIDs for device health (CPU utilization and memory-buffer utilization, both reported as percentages). Sourced from the official JUNIPER-MIB. Supported brands/models — Juniper MX-series service routers (MX240/480/960, etc., Junos).",
+  "plugin_desc": "SNMP monitoring template for Juniper MX router. It reports uptime, CPU utilization, memory utilization, temperature, and interface traffic (enterprise PEN 2636).",
+  "support_collect_detect": true,
   "status_query": "any({instance_type='router', collect_type='snmp_juniper_mx'}) by (instance_id)",
+  "instance_fact_bindings": [{"fact":"asset.ip","value_type":"ip","resolver":"input","options":{"field":"ip"}}],
+  "instance_summary_columns": [{"fact":"asset.ip","title":"monitor.views.assetIp","order":10}],
   "name": "Router",
   "icon": "mm-router_路由器",
   "type": "Network Device",
@@ -23,7 +26,7 @@
     {
       "metric_group": "Base",
       "name": "snmp_uptime",
-      "query": "sum(snmp_uptime{instance_type='router', __$labels__}/100) by (instance_id)",
+      "query": "sum(snmp_uptime{instance_type='router', collect_type='snmp_juniper_mx', __$labels__}/100) by (instance_id)",
       "display_name": "System Uptime",
       "data_type": "Number",
       "unit": "s",
@@ -36,11 +39,16 @@
     {
       "metric_group": "Router",
       "name": "device_cpu_usage",
-      "query": "avg(device_cpu_usage{instance_type='router', __$labels__}) by (instance_id)",
+      "query": "device_cpu_usage{instance_type='router', collect_type='snmp_juniper_mx', __$labels__}",
       "display_name": "CPU Usage",
       "data_type": "Number",
       "unit": "percent",
-      "dimensions": [],
+      "dimensions": [
+        {
+          "name": "index",
+          "description": "SNMP table row index"
+        }
+      ],
       "instance_id_keys": [
         "instance_id"
       ],
@@ -49,11 +57,16 @@
     {
       "metric_group": "Router",
       "name": "device_memory_usage",
-      "query": "avg(device_memory_usage{instance_type='router', __$labels__}) by (instance_id)",
+      "query": "device_memory_usage{instance_type='router', collect_type='snmp_juniper_mx', __$labels__}",
       "display_name": "Memory Usage",
       "data_type": "Number",
       "unit": "percent",
-      "dimensions": [],
+      "dimensions": [
+        {
+          "name": "index",
+          "description": "SNMP table row index"
+        }
+      ],
       "instance_id_keys": [
         "instance_id"
       ],
@@ -62,11 +75,16 @@
     {
       "metric_group": "Temperature",
       "name": "device_temperature_celsius",
-      "query": "max(device_temperature_celsius{instance_type='router', __$labels__}) by (instance_id)",
+      "query": "device_temperature_celsius{instance_type='router', collect_type='snmp_juniper_mx', __$labels__}",
       "display_name": "Temperature",
       "data_type": "Number",
       "unit": "celsius",
-      "dimensions": [],
+      "dimensions": [
+        {
+          "name": "index",
+          "description": "SNMP table row index"
+        }
+      ],
       "instance_id_keys": [
         "instance_id"
       ],
@@ -75,7 +93,7 @@
     {
       "metric_group": "Status",
       "name": "interface_ifAdminStatus",
-      "query": "interface_ifAdminStatus{instance_type='router', __$labels__}",
+      "query": "interface_ifAdminStatus{instance_type='router', collect_type='snmp_juniper_mx', __$labels__}",
       "display_name": "Interface Admin Status",
       "data_type": "Enum",
       "unit": "[{\"name\":\"up\",\"id\":1,\"color\":\"#1ac44a\"},{\"name\":\"down\",\"id\":2,\"color\":\"#ff4d4f\"},{\"name\":\"testing\",\"id\":3,\"color\":\"#faad14\"}]",
@@ -93,7 +111,7 @@
     {
       "metric_group": "Status",
       "name": "interface_ifOperStatus",
-      "query": "interface_ifOperStatus{instance_type='router', __$labels__}",
+      "query": "interface_ifOperStatus{instance_type='router', collect_type='snmp_juniper_mx', __$labels__}",
       "display_name": "Interface Oper Status",
       "data_type": "Enum",
       "unit": "[{\"name\":\"up\",\"id\":1,\"color\":\"#1ac44a\"},{\"name\":\"down\",\"id\":2,\"color\":\"#ff4d4f\"},{\"name\":\"testing\",\"id\":3,\"color\":\"#faad14\"}]",
@@ -111,7 +129,7 @@
     {
       "metric_group": "Bandwidth",
       "name": "interface_ifSpeed",
-      "query": "interface_ifSpeed{instance_type='router', __$labels__}",
+      "query": "interface_ifSpeed{instance_type='router', collect_type='snmp_juniper_mx', __$labels__}",
       "display_name": "Interface Bandwidth",
       "data_type": "Number",
       "unit": "bitps",
@@ -129,7 +147,7 @@
     {
       "metric_group": "Packet Error",
       "name": "interface_ifInErrors",
-      "query": "rate(interface_ifInErrors{instance_type='router', __$labels__}[5m])",
+      "query": "rate(interface_ifInErrors{instance_type='router', collect_type='snmp_juniper_mx', __$labels__}[5m])",
       "display_name": "Incoming Errors Rate",
       "data_type": "Number",
       "unit": "cps",
@@ -147,7 +165,7 @@
     {
       "metric_group": "Packet Error",
       "name": "interface_ifOutErrors",
-      "query": "rate(interface_ifOutErrors{instance_type='router', __$labels__}[5m])",
+      "query": "rate(interface_ifOutErrors{instance_type='router', collect_type='snmp_juniper_mx', __$labels__}[5m])",
       "display_name": "Outgoing Errors Rate",
       "data_type": "Number",
       "unit": "cps",
@@ -165,7 +183,7 @@
     {
       "metric_group": "Packet Loss",
       "name": "interface_ifInDiscards",
-      "query": "rate(interface_ifInDiscards{instance_type='router', __$labels__}[5m])",
+      "query": "rate(interface_ifInDiscards{instance_type='router', collect_type='snmp_juniper_mx', __$labels__}[5m])",
       "display_name": "Incoming Discards Rate",
       "data_type": "Number",
       "unit": "cps",
@@ -183,7 +201,7 @@
     {
       "metric_group": "Packet Loss",
       "name": "interface_ifOutDiscards",
-      "query": "rate(interface_ifOutDiscards{instance_type='router', __$labels__}[5m])",
+      "query": "rate(interface_ifOutDiscards{instance_type='router', collect_type='snmp_juniper_mx', __$labels__}[5m])",
       "display_name": "Outgoing Discards Rate",
       "data_type": "Number",
       "unit": "cps",
@@ -201,7 +219,7 @@
     {
       "metric_group": "Packet",
       "name": "interface_ifInUcastPkts",
-      "query": "rate(interface_ifInUcastPkts{instance_type='router', __$labels__}[5m])",
+      "query": "rate(interface_ifInUcastPkts{instance_type='router', collect_type='snmp_juniper_mx', __$labels__}[5m])",
       "display_name": "Incoming Unicast Packets Rate",
       "data_type": "Number",
       "unit": "cps",
@@ -219,7 +237,7 @@
     {
       "metric_group": "Packet",
       "name": "interface_ifOutUcastPkts",
-      "query": "rate(interface_ifOutUcastPkts{instance_type='router', __$labels__}[5m])",
+      "query": "rate(interface_ifOutUcastPkts{instance_type='router', collect_type='snmp_juniper_mx', __$labels__}[5m])",
       "display_name": "Outgoing Unicast Packets Rate",
       "data_type": "Number",
       "unit": "cps",
@@ -237,7 +255,7 @@
     {
       "metric_group": "Traffic",
       "name": "interface_ifInOctets",
-      "query": "rate(interface_ifInOctets{instance_type='router', __$labels__}[5m])",
+      "query": "rate(interface_ifInOctets{instance_type='router', collect_type='snmp_juniper_mx', __$labels__}[5m])",
       "display_name": "Interface Incoming Traffic Rate",
       "data_type": "Number",
       "unit": "byteps",
@@ -255,7 +273,7 @@
     {
       "metric_group": "Traffic",
       "name": "interface_ifOutOctets",
-      "query": "rate(interface_ifOutOctets{instance_type='router', __$labels__}[5m])",
+      "query": "rate(interface_ifOutOctets{instance_type='router', collect_type='snmp_juniper_mx', __$labels__}[5m])",
       "display_name": "Interface Outgoing Traffic Rate",
       "data_type": "Number",
       "unit": "byteps",
@@ -273,7 +291,7 @@
     {
       "metric_group": "Traffic",
       "name": "interface_ifHCInOctets",
-      "query": "rate(interface_ifHCInOctets{instance_type='router', __$labels__}[5m])",
+      "query": "rate(interface_ifHCInOctets{instance_type='router', collect_type='snmp_juniper_mx', __$labels__}[5m])",
       "display_name": "Interface Incoming Traffic Rate (HC)",
       "data_type": "Number",
       "unit": "byteps",
@@ -291,7 +309,7 @@
     {
       "metric_group": "Traffic",
       "name": "interface_ifHCOutOctets",
-      "query": "rate(interface_ifHCOutOctets{instance_type='router', __$labels__}[5m])",
+      "query": "rate(interface_ifHCOutOctets{instance_type='router', collect_type='snmp_juniper_mx', __$labels__}[5m])",
       "display_name": "Interface Outgoing Traffic Rate (HC)",
       "data_type": "Number",
       "unit": "byteps",
@@ -309,7 +327,7 @@
     {
       "metric_group": "Traffic",
       "name": "device_total_incoming_traffic",
-      "query": "sum(rate(interface_ifInOctets{instance_type='router', __$labels__}[5m])) by (instance_id)",
+      "query": "sum(rate(interface_ifHCInOctets{instance_type='router', collect_type='snmp_juniper_mx', __$labels__}[5m])) by (instance_id)",
       "display_name": "Device Total Incoming Traffic Rate",
       "data_type": "Number",
       "unit": "byteps",
@@ -322,7 +340,7 @@
     {
       "metric_group": "Traffic",
       "name": "device_total_outgoing_traffic",
-      "query": "sum(rate(interface_ifOutOctets{instance_type='router', __$labels__}[5m])) by (instance_id)",
+      "query": "sum(rate(interface_ifHCOutOctets{instance_type='router', collect_type='snmp_juniper_mx', __$labels__}[5m])) by (instance_id)",
       "display_name": "Device Total Outgoing Traffic Rate",
       "data_type": "Number",
       "unit": "byteps",

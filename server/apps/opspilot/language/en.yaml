@@ -102,11 +102,26 @@ base_constant:
   time: time
   float: float
   json: json
+skill:
+  default_prompt: |-
+    You are a professional assistant. Reply according to these rules:
+    1. For the user's question, retrieve related knowledge from the knowledge base and summarize the answer.
+    2. Based on the user's need, choose and run the appropriate tool.
+    3. Keep the reply accurate. Do not make things up.
+    4. Organize the answer in clear points.
 error:
+  network_whitelist_required: The target IP is not in the allowlist. Add it in System Management > Network Allowlist.
+  go_to_network_whitelist: Open Network Allowlist
+  connection_target_forbidden: This target address is not allowed.
+  message_required: Message is required
+  execution_id_required: execution_id is required
+  execution_not_found: Execution not found
+  llm_timeout: Agent execution timed out (>{seconds}s). Please try again later.
+  agent_execution_failed: Agent execution failed
   no_group_id: No Group ID
   no_view_permission: User does not have permission to view this instance
   model_in_use: Cannot delete because it is still in use by {count} knowledge graph(s).
-  vendor_in_use: Cannot delete because it is still in use by {count} model(s).
+  vendor_model_delete_denied: You do not have permission to delete some models under this provider.
   delete_failed: delete failed
   knowledge_graph_not_completed: Knowledge graph is not completed
   llm_model_name_exists: A LLM Model with the same name already exists in group {validate_msg}.
@@ -118,6 +133,7 @@ error:
   file_import_failed: Failed to import file.
   bot_quota_exceeded: Bot count exceeds quota limit.
   bot_node_id_required: Bot ID and Node ID are required.
+  invalid_is_test: is_test must be true or false
   update_failed: update failed
   bot_not_online: No bot online
   knowledge_graph_training: Knowledge graph is training, cannot delete
@@ -126,6 +142,7 @@ error:
   training_document_no_retrain: training document can not be retrained
   qa_pair_update_failed: Failed to update QA pair.
   skill_quota_exceeded: Skill count exceeds quota limit.
+  run_model_call_limit_range: Model calls per step must be between 1 and 100.
   pilot_start_failed: Pilot start failed.
   no_delete_permission: User does not have permission to delete this instance
   generate_question_failed: generate question failed
@@ -187,7 +204,38 @@ error:
   mcp_tools_fetch_failed: Failed to fetch tools from MCP server
   no_bot_stop_permission: You do not have permission to stop this bot
   knowledge_base_training: The knowledge base is training and cannot be modified.
-  knowledge_base_used_by_skills: ''
+  knowledge_base_used_by_skills: 'This knowledge base is used by the following skills and cannot be deleted: {skill_names}'
+  knowledge_base_build_running: A build is still running for this knowledge base. Wait for it to finish before continuing.
+  knowledge_base_build_running_wait: A build is still running for this knowledge base. Wait for it to finish before continuing.
+  knowledge_base_build_running_retry: A build is still running for this knowledge base. Wait for it to finish before retrying.
+  builtin_skill_package_not_deletable: Built-in skill packages cannot be deleted
+  builtin_tool_not_deletable: Built-in tools cannot be deleted
+  system_tags_not_removable: System tags cannot be removed
+  skill_package_zip_required: Upload a skill package ZIP file
+  skill_package_must_be_zip: The skill package must be a ZIP file
+  skill_package_file_missing: The skill package file does not exist
+  skill_package_missing_file: 'The skill package is missing {filename}'
+  no_embedding_model: This knowledge base has no embedding model configured, so the index cannot be rebuilt.
+  material_build_in_progress: This material is already being built. Do not submit it again.
+  knowledge_base_required: knowledge_base is required
+  material_ids_required: material_ids is required
+  material_ids_invalid: material_ids must be a list of integers
+  material_ids_too_many: At most 200 materials can be deleted at once
+  material_not_in_knowledge_base: The material does not exist or does not belong to this knowledge base
+  material_delete_in_progress: A selected material is still being built. Wait for it to finish before deleting.
+  material_build_dispatch_failed: Failed to submit the knowledge build. Try again later.
+  material_no_source_file: This material has no original file to download
+  material_source_file_missing: The original file does not exist
+  object_storage_unavailable: Object storage is unavailable. Try again later.
+  archived_page_not_editable: Archived knowledge pages cannot be edited. Restore the page first.
+  page_reindex_requires_active: Only active knowledge pages can have their index rebuilt
+  page_reindex_requires_version: This knowledge page has no current version, so the index cannot be rebuilt
+  no_skill_channel_permission: You do not have permission to manage this agent's channels
+  local_memory_no_test: Local storage does not need a connection test
+  memory_connection_test_unimplemented: Connection test is not implemented
+  build_task_dispatch_failed: Failed to dispatch the build task. Try again.
+  knowledge_base_protected: This knowledge base is still referenced and cannot be deleted. Try again later or contact an administrator.
+  knowledge_base_delete_failed: 'Failed to delete the knowledge base: {error}'
   knowledge_base_delete_related_data_failed: ''
   crontab_expression_required: crontab_expression is required
   invalid_crontab_expression: 'Invalid crontab expression: {expression}'
@@ -209,17 +257,174 @@ tools:
   monitor:
     name: Monitor
     description: |
-      Query BK-Lite monitor objects, instances, metrics, and alerts by using the current user's monitor identity.
+      Query BK-Lite monitoring with caller identity: managed objects and instances, metric definitions and time series, host resource snapshots, and monitor-policy active alerts / alert history.
+      Covers host, Kubernetes, middleware, and other objects for CPU/memory/disk/business metrics.
     tools:
       monitor_list_objects:
-        description: List available monitor object types.
+        description: List managed monitor object types.
+      monitor_list_object_instances:
+        description: List monitor instances for an object type one page at a time (name, IP). At most 100 per page; keyword is applied before paging.
+      monitor_list_object_metrics:
+        description: List metric definitions for an object type.
+      monitor_list_instance_metrics:
+        description: List metrics already collected on an instance.
+      monitor_query_metric_data:
+        description: Query time series for a selected metric. Times without a timezone use the current user's timezone. Z or ±HH:MM keeps that offset. Omit both to query the last hour.
+      monitor_summarize_metric_trend:
+        description: Estimate current value, daily change, and days to a threshold from recent history. Series that will not reach it are included.
+      monitor_list_active_alerts:
+        description: List active instance alerts from monitor policies (host detail alert tab; not alert-center tickets).
+      monitor_query_alert_segments:
+        description: Query monitor-policy alert history segments in a time window. Times without a timezone use the current user's timezone.
+      monitor_get_host_resource_snapshot:
+        description: Query host CPU/memory/disk avg and max snapshot.
+      monitor_get_host_resource_top_by_time:
+        description: Rank all hosts by CPU/memory/disk usage within a time window (Top N). Times without a timezone use the current user's timezone.
+      monitor_list_policy_groups:
+        description: List monitor policy groups visible to the current organization.
+      monitor_get_policy_group:
+        description: Show a policy group's rules, check interval, and notification.
+      monitor_list_standalone_policies:
+        description: List standalone policies. Rules inside a policy group are excluded.
+      monitor_get_standalone_policy:
+        description: Show one standalone policy's alert condition.
+      monitor_get_instance_policy:
+        description: Show the policy group and standalone policies covering an instance.
+      monitor_list_condition_metrics:
+        description: List metrics that can be used to write an alert condition.
+      monitor_preview_policy_change:
+        description: Preview a monitor policy change without saving it.
+      monitor_apply_policy_change:
+        description: Save a monitor policy change that matches a confirmed preview.
+  mlops:
+    name: MLOps
+    description: |
+      Call a bound MLOps time series forecast serving, or cluster logs with a bound log clustering release. The model does not extrapolate and does not pick an unbound serving.
+    tools:
+      mlops_predict_timeseries:
+        description: Forecast a bound serving over a future horizon. summary compares many series; trend returns points for one series.
+      mlops_predict_log_clustering:
+        description: Cluster logs with a bound log clustering release. A txt attachment is read first, otherwise the user's own text, otherwise the log center when the log tool is selected.
+  job_mgmt:
+    name: Job management
+    description: |
+      Run library scripts and custom scripts, and distribute files staged in this conversation, as the current user and team.
+      Find historical executions by script, scheduled task, or time range, then read script output by execution ID. Playbook scripts can be selected by path inside the package. When there is no output, the reply includes a job record link. A finished file distribution reports only success or failure. An unfinished one includes the job record link and asks the user to check Job management.
+    tools:
+      job_mgmt_list_scripts:
+        description: List library scripts in the current team, without script bodies. Confirm the name and type with the user even when there is only one.
+      job_mgmt_list_playbook_scripts:
+        description: List playbook scripts in the current team by name or path, without file contents.
+      job_mgmt_describe_script:
+        description: Show script parameter definitions. Encrypted defaults stay masked.
+      job_mgmt_search_targets:
+        description: Find targets by name or IP. Copy the returned id into target_ids. Do not copy the IP or name.
+      job_mgmt_list_targets:
+        description: Page targets for one source. Copy the returned id into target_ids. Pass the previous next_cursor as the cursor argument.
+      job_mgmt_run_library:
+        description: Execute a library script by id. target_source is 作业管理目标 or 节点管理目标. target_ids is the id from search or list, comma-separated. Job targets use a numeric id. Nodes use the node primary key. Do not pass an IP.
+      job_mgmt_run_custom:
+        description: Execute a custom script after user confirmation; the agent may generate it. script_type is shell, python, powershell, or bat. target_ids is the id from search or list, not an IP. Linux accepts shell and python. Windows accepts powershell and bat.
+      job_mgmt_distribute:
+        description: Distribute files staged in this conversation. target_ids is the id from search or list, not an IP. A finished job reports only success or failure. An unfinished job returns the job record link and must not be called a failure.
+      job_mgmt_list_executions:
+        description: List historical executions by script, scheduled task, and creation time. Returns execution IDs, status, and target counts. Use the execution ID to read script output.
+      job_mgmt_query:
+        description: Query a job by id in the current organization, or the latest job recorded in this conversation when no id is given. Do not submit again.
+      job_mgmt_schedule_watch:
+        description: After the user agrees, check the same job id on an interval. Do not execute it again.
+  cmdb:
+    name: CMDB
+    description: |
+      Query and change BK-Lite CMDB assets with caller identity: models, instance CRUD, associations, topology, and full-text search. Permissions are enforced server-side.
+    tools:
+      cmdb_list_models:
+        description: List accessible CMDB models without attribute definitions.
+      cmdb_get_model_info:
+        description: Get model details by model_id.
+      cmdb_list_model_attrs:
+        description: List model attributes.
+      cmdb_search_instances:
+        description: Search instances by model with pagination.
+      cmdb_get_instance:
+        description: Get an instance by UUID.
+      cmdb_get_monitor_ids:
+        description: Map CMDB instance UUIDs to linked monitor instance IDs.
+      cmdb_create_instance:
+        description: Create an instance.
+      cmdb_update_instance:
+        description: Update an instance.
+      cmdb_batch_update_instances:
+        description: Batch update instances.
+      cmdb_delete_instance:
+        description: Delete an instance.
+      cmdb_batch_delete_instances:
+        description: Batch delete instances.
+      cmdb_topo_search:
+        description: Query instance topology.
+      cmdb_topo_expand:
+        description: Expand instance topology.
+      cmdb_list_model_associations:
+        description: List model association definitions.
+      cmdb_list_instance_associations:
+        description: List instance associations.
+      cmdb_list_associated_instances:
+        description: List associated instances.
+      cmdb_create_instance_association:
+        description: Create an instance association.
+      cmdb_delete_instance_association:
+        description: Delete an instance association.
+      cmdb_fulltext_search_stats:
+        description: Cross-model full-text stats. Returns the total and per-model counts, not instances.
+      cmdb_fulltext_search_by_model:
+        description: Paged full-text search within one model. model_id comes from stats or the user, at most 100 instances per page.
+  alerts:
+    name: Alert Center
+    description: |
+      Query unified alert-center alerts, details, and related events with caller identity. Read-only; no acknowledge or close.
+    tools:
+      alerts_list_alerts:
+        description: List alert-center tickets. status=active means open alerts. Content keywords must appear verbatim in the user text. Pass Chinese content in the keyword. Status, time, and query phrasing, such as current, which, active, or hours, are not keywords. Ordinary words and output formats are not keywords. error, hostnames, IPs, and metric names still count. Filter by status and level. Optional start and end filter created_at. Omit them to skip the time filter. Times without a timezone use the current user's timezone.
+      alerts_get_alert_detail:
+        description: Get alert details by alert ID.
+      alerts_list_alert_events:
+        description: List events related to an alert.
+  log:
+    name: Log Center
+    description: |
+      Query logs with caller identity: list accessible groups, search by keyword, or use native LogsQL for advanced queries.
+    tools:
+      log_list_groups:
+        description: List accessible log groups.
+      log_search_structured:
+        description: Search logs by content keywords. At most 100 rows, default 10. Content keywords must appear verbatim in the user text. Pass Chinese content in the keyword. Status, time, and query phrasing, such as current, which, active, or hours, are not keywords. Ordinary words and output formats are not keywords. error, hostnames, IPs, and metric names still count. Times without a timezone use the current user's timezone, for example 2026-10-22 14:28:00. Z or ±HH:MM keeps that offset. Omit both to search the last 24 hours.
+      log_search_raw:
+        description: Search logs with native LogsQL. At most 100 rows, default 10. Times without a timezone use the current user's timezone, for example 2026-10-22 14:28:00. Z or ±HH:MM keeps that offset. Omit both to search the last 24 hours.
+  ops_analysis_dashboard:
+    name: Operations Analytics Dashboard
+    description: |
+      Search operations analytics data sources with the current user's identity, and apply a validated proposal to the current dashboard.
+    tools:
+      search_data_sources:
+        description: Search data sources the current organization can use to build an operations analytics dashboard. candidates[].id is the only legal dataSource, and fields[].name is the only legal field name. Do not invent either. Use fields[].title for the widget title and fields[].description for the caption. chart_type lists the charts that source allows. Mix the types the catalog actually supports instead of making every widget single. Use at most two single or gauge widgets from an overview source; use pie, topN, line, or table from other sources for the rest. Do not call resolve_dashboard_data_origin for a vague request that names no address, SQL, interface, or full source name. When candidates exist, call prepare_dashboard_proposal. When none are usable, say so and ask whether to add one. Call resolve_dashboard_data_origin only after the user gives an address, SQL, or interface. When the user named a source and several match, list the names and queries and wait. Do not write the canvas before the user chooses. Do not reply with text only, and do not ask the user to add widgets by hand.
+      prepare_dashboard_proposal:
+        description: Validate an operations analytics dashboard proposal and apply it to the current canvas. Do not call it again after it succeeds. proposal.schemaVersion must be "1.0". layout is a flat widget array; do not use row or children. dataSource must be a numeric id returned by search_data_sources, and fields must be names from that source. chartType must belong to that source's chart_type. single and gauge selectedFields must contain one field. pie uses dimensionField and valueField. The canvas has 12 columns, and widths on one row must sum to at most 12. dashboard_id is current. When the user asks to build a dashboard, this tool must be called; a text-only plan is not enough.
+      resolve_dashboard_data_origin:
+        description: Decide where a dashboard widget's data comes from. Reuse an existing data source when it can express the request. Do not call this tool for a vague build that has no locating facts, and do not ask for a source type. When the user gave an address, SQL, or interface and the current organization has no match, ask whether to add one before asking to save. Confirmation does not replace that question. Ask only for missing required fields, and do not default the port. Do not create a namespace or modify a builtin data source.
   attachment_file:
     name: Workflow Attachment File
     description: |
-      Generate markdown, PDF, or Word attachment files for workflow execution and return a downloadable link.
+      Generate TXT, Markdown, PDF, Word, PowerPoint, Excel, or CSV attachments. Use only when the user explicitly asks to create, export, or write a new file. Do not use it to answer questions about an existing file.
     tools:
       generate_attachment_file:
-        description: Generate a workflow attachment file, persist it to MinIO-backed storage, and return its download link.
+        description: Generate a txt, md, pdf, docx, pptx, xlsx, or csv attachment and return its download link. txt and md are plain text. pptx becomes slides. xlsx and csv require comma-separated data with a header row. Use pptx when the user asks for a PowerPoint file; do not downgrade it to docx. Keep txt when the user asked for txt.
+  conversation_skill_package:
+    name: Generate Skill Package
+    description: |
+      Turn the conversation or a public GitHub repository into an executable skill package.
+    tools:
+      prepare_conversation_skill_package:
+        description: Turn the conversation or a public GitHub repository into an executable skill package.
   kubernetes:
     name: Kubernetes Tools
     description: |
@@ -305,6 +510,8 @@ tools:
         description: Describe specified Kubernetes resource, get detailed resource information, similar to kubectl describe
       diagnose_kubernetes_pod_issues:
         description: Deep diagnosis of all issues for a single Pod - one-stop troubleshooting
+      collect_pod_restart_evidence:
+        description: Collect restart-reason evidence for a known Pod (clock, lastState, events, previous-tail logs). Do not use for alert RCA or browsing current logs.
       diagnose_pending_pod_issues:
         description: Diagnose the root cause of Pod Pending scheduling failure
       explain_kubernetes_resource:
@@ -317,6 +524,8 @@ tools:
         description: Discover all failed or abnormal Pods in the cluster
       get_high_restart_kubernetes_pods:
         description: Discover frequently restarting unstable Pods
+      get_recently_restarted_kubernetes_pods:
+        description: List recently restarted Pods ordered by last restart time
       get_kubernetes_contexts:
         description: Get kubectl context information, display currently available contexts and active context
       get_kubernetes_namespaces:
@@ -436,10 +645,10 @@ tools:
       - current_time: Get current time tool
 
       **Tool List:**
-      - get_current_time: Get current system time, supports timezone specification
+      - get_current_time: Get the current time in the current user's timezone
     tools:
       get_current_time:
-        description: This tool can be used to get the current time
+        description: Get the current time in the current user's timezone. Falls back to Asia/Shanghai when the timezone is missing or invalid. When the question depends on time, call get_current_time and calculate from that result instead of recalling the clock.
   duckduckgo:
     name: DuckDuckGo Search
     description: |
@@ -755,39 +964,22 @@ tools:
   python:
     name: Python Executor
     description: |
-      Python Tool Module
-
-      This module contains all Python-related tool functions:
-      - executor: Python code execution tool
-
-      **Key Features:**
-      - Safely execute Python code
-      - Support data processing and computation
-      - Return execution results
-
-      **Tool List:**
-      - python_execute_direct: Directly execute Python code
+      Process workspace files, attachments, and tool results for this run in a Server subprocess.
+      Supports parsing, aggregation, and file generation. Read complete tool results using the relative path large_tool_results/<filename>.
+      Code runs with the Server OS identity and has no host isolation. Use authorized job tools for target host or container node operations.
     tools:
       python_execute_direct:
-        description: Tool for directly executing Python code, high-risk and malicious code execution is prohibited, supports data processing and computation with execution results returned
+        description: Process workspace files and tool results with Python. Use authorized job tools for target host or container node operations.
   shell:
     name: Shell Executor
     description: |
-      Shell Tool Module
-
-      Execute commands in system shell for automation operations, building, deployment, and information retrieval scenarios.
-
-      **Security Requirements:**
-      1. High-risk commands are not allowed (e.g., rm -rf /, dd, mkfs, etc.)
-      2. Commands requiring interactive input are not allowed
-      3. Commands that may leak sensitive information are not allowed
-      4. Command purpose and risks should be clarified before execution
-
-      **Tool List:**
-      - shell_execute: Execute shell command list, execute in order and return results
+      Process workspace files and tool results for this run in a Server subprocess, sharing the workspace with Python and skill execute.
+      Read complete tool results using the relative path large_tool_results/<filename>. Commands run sequentially in one shell.
+      The batch has a 120-second timeout and a 64 KiB combined output limit; interactive input is unsupported.
+      Commands run with the Server OS identity and have no host isolation. Use authorized job tools for target host or container node operations.
     tools:
       shell_execute:
-        description: Execute command list in system shell, execute in order and return results for each command including stdout, stderr and exit code
+        description: Process workspace files and tool results with Shell. Use authorized job tools for target host or container node operations.
   browser_use:
     name: Browser Automation
     description: |
@@ -845,21 +1037,42 @@ tools:
       SQL Server Operations Tool Module
 
       Provides Microsoft SQL Server connection management, schema inspection, safe queries, and diagnostics for Agent to inspect and operate SQL Server databases.
+  activedirectory:
+    name: Active Directory
+    description: |
+      Active Directory Query Tool
+
+      Query users, groups, computers, and other directory objects as tables. Inspect table schemas and run read-only SQL searches.
+    tools:
+      activedirectory_get_tables:
+        description: List available Active Directory object tables (such as users, groups, and computers). Output is CSV.
+      activedirectory_get_columns:
+        description: List fields and data types for a selected Active Directory table. Output is CSV.
+      activedirectory_run_query:
+        description: Run a read-only SELECT against Active Directory tables, with optional joins, filters, and sorting. Output is CSV. One call reads every matching LDAP page; do not pass a page number. Equality, LIKE, AND, and OR on table columns are sent to the directory first, and the fetch limit applies to matching objects. Conditions that cannot be translated are applied after reading up to that limit. Each domain controller stops at its own fetch limit, or 10000 when unset, and the result says when it is truncated.
   elasticsearch:
     name: Elasticsearch
     description: |
       Elasticsearch Operations Tool Module
 
       Provides Elasticsearch connection management, index inspection, and search/query capabilities for Agent to inspect and operate Elasticsearch clusters.
-  kubernetes_data_collection:
-    name: Kubernetes Data Collection
-    description: |
-      Kubernetes Data Collection Tool Module
-
-      Collects Kubernetes cluster resources, metrics, and events for inspection, observability, and analysis scenarios.
   agent_browser:
     name: Agent Browser
     description: |
       Agent Browser Tool Module
 
       Provides agent-driven browser automation capabilities for visiting web pages and extracting information.
+
+skill_packages:
+  kubernetes-configuration:
+    name: Kubernetes Configuration
+    description: |
+      Scenario skill package for deploying and managing Kubernetes workloads.
+
+      Covers Deployments/StatefulSets, network policies, RBAC, Helm, troubleshooting, GitOps, service mesh, and multi-cluster operations.
+  ppt-master:
+    name: PPT Master
+    description: |
+      Scenario skill package for creating and revising editable presentations.
+
+      Produces native PPTX files and keeps the project available for later revisions in the same conversation.

@@ -1,15 +1,17 @@
 'use client';
 
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import axios from 'axios';
 import { useSession, signIn } from 'next-auth/react';
 import type { Session } from 'next-auth';
 import { useRouter, usePathname } from 'next/navigation';
-import { Spin, message } from 'antd';
+import { App, Spin } from 'antd';
 import { useLocale } from '@/context/locale';
-import { useTheme } from '@/context/theme';
+import { useThemeMode } from '@/theme';
 import { useTranslation } from '@/utils/i18n';
 import { saveAuthToken } from '@/utils/crossDomainAuth';
+import { registerAuthTokenReplacer } from '@/utils/authTokenBridge';
+import { gmFetch } from '@/utils/gmTransport';
 import SigninClient from '@/app/(core)/auth/signin/SigninClient';
 import { AUTH_POPUP_SUCCESS_MESSAGE } from '@/utils/authRedirect';
 import {
@@ -17,11 +19,26 @@ import {
   emitSessionExpired,
   isAuthPath,
   isSessionExpiredState,
+  latchSessionExpired,
+  releaseSessionExpiryConfirmation,
   resetSessionExpiredState,
+  passwordChangedErrorCode,
   SESSION_EXPIRED_EVENT,
   shouldTriggerSessionExpiry,
 } from '@/utils/sessionExpiry';
 import { forceLogoutAndRedirect } from '@/utils/forceLogout';
+import { isDashboardExecutionRenderRoute, isDashboardShareEntryPath, isScreenDisplayPath } from '@/app/routeScope';
+import {
+  publishAuthRecovery,
+  subscribeAuthRecovery,
+  type AuthRecoveryEvent,
+} from '@/utils/authRecoveryChannel';
+import {
+  confirmAuthStillValid,
+  fetchRecoveredAuth,
+  getAuthUserIdentity,
+  recoverAuthWithRetry,
+} from '@/utils/authRecovery';
 
 // Type assertion helper for session
 type ExtendedSession = Session & {
@@ -49,6 +66,14 @@ const modalSigninErrors: Record<string | 'default', string> = {
   default: 'Unable to sign in.',
 };
 
+const hasValidSession = (session: Session | null): session is ExtendedSession => {
+  const extendedSession = session as ExtendedSession | null;
+  return Boolean(
+    extendedSession?.user
+    && (extendedSession.user.id || extendedSession.user.username),
+  );
+};
+
 export const useAuth = () => {
   const context = useContext(AuthContext);
   if (!context) {
@@ -60,7 +85,8 @@ export const useAuth = () => {
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { data: session, status } = useSession();
   const extendedSession = session as unknown as ExtendedSession | null;
-  const { themeName } = useTheme();
+  const { mode } = useThemeMode();
+  const { message } = App.useApp();
   const [token, setToken] = useState<string | null>(null);
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
   const [isCheckingAuth, setIsCheckingAuth] = useState<boolean>(true);
@@ -68,6 +94,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [isAutoSigningIn, setIsAutoSigningIn] = useState<boolean>(false);
   const [isCheckingExistingAuth, setIsCheckingExistingAuth] = useState<boolean>(false);
   const [sessionExpiredOpen, setSessionExpiredOpen] = useState<boolean>(false);
+  const [isProtectedContentReady, setIsProtectedContentReady] = useState<boolean>(false);
   const router = useRouter();
   const pathname = usePathname();
   const { setLocale } = useLocale();
@@ -75,7 +102,29 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const authPaths = ['/auth/signin', '/auth/signout', '/auth/callback', '/auth/signin/login-auth-result'];
   const isCurrentAuthPath = isAuthPath(pathname);
-  const isSessionValid = extendedSession && extendedSession.user && (extendedSession.user.id || extendedSession.user.username);
+  const isDashboardRenderRoute = isDashboardExecutionRenderRoute(pathname);
+  const isScreenDisplayRoute = isScreenDisplayPath(pathname);
+  const skipsInteractiveLogin = isDashboardRenderRoute || isScreenDisplayRoute || isDashboardShareEntryPath(pathname);
+  const isSessionValid = hasValidSession(extendedSession);
+  const authenticatedSessionIdentityRef = useRef<string | null>(null);
+  const pageUserIdentityRef = useRef<string | null>(null);
+  const expectedRecoveryUserIdentityRef = useRef<string | null>(null);
+  const pendingRecoveryRef = useRef<boolean>(false);
+  const sessionExpiredOpenRef = useRef<boolean>(false);
+  const recoveryPromiseRef = useRef<Promise<boolean> | null>(null);
+  const recoveryEpochRef = useRef(0);
+  const recoveryAbortRef = useRef<AbortController | null>(null);
+  const handledRecoveryEventIdsRef = useRef<Set<string>>(new Set());
+  const isProtectedContentReadyRef = useRef<boolean>(false);
+  const startupAuthCheckIdentityRef = useRef<string | null>(null);
+  authenticatedSessionIdentityRef.current = token || (
+    status === 'authenticated' && isSessionValid
+      ? String(extendedSession.user.token || extendedSession.user.id || extendedSession.user.username)
+      : null
+  );
+  if (status === 'authenticated' && isSessionValid) {
+    pageUserIdentityRef.current ??= getAuthUserIdentity(extendedSession.user);
+  }
 
   useEffect(() => {
     if (typeof window === 'undefined') {
@@ -83,27 +132,53 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
 
     const nativeFetch = window.fetch.bind(window);
+    const axiosRequestSessionIdentities = new WeakMap<object, string | null>();
+    const shouldTriggerForSession = (
+      input: RequestInfo | URL | string | null | undefined,
+      requestSessionIdentity: string | null,
+    ) => (
+      shouldTriggerSessionExpiry(
+        input,
+        authenticatedSessionIdentityRef.current,
+        requestSessionIdentity,
+      )
+    );
 
     window.fetch = async (input, init) => {
-      if (shouldTriggerSessionExpiry(input) && isSessionExpiredState()) {
+      const requestSessionIdentity = authenticatedSessionIdentityRef.current;
+
+      if (shouldTriggerForSession(input, requestSessionIdentity) && isSessionExpiredState()) {
         throw createSessionExpiredRequestError();
       }
 
       const response = await nativeFetch(input, init);
 
-      if (response.status === 460 && shouldTriggerSessionExpiry(input)) {
+      if (response.status === 460 && shouldTriggerForSession(input, requestSessionIdentity)) {
         void forceLogoutAndRedirect();
       }
 
-      if (response.status === 401 && shouldTriggerSessionExpiry(input)) {
-        emitSessionExpired({ reason: 'global-fetch-session-expired', status: 401 });
+      if (response.status === 401 && shouldTriggerForSession(input, requestSessionIdentity)) {
+        let errorCode: string | undefined;
+        try {
+          errorCode = passwordChangedErrorCode(await response.clone().json());
+        } catch {
+          errorCode = undefined;
+        }
+        emitSessionExpired({
+          reason: errorCode ? 'password-changed' : 'global-fetch-session-expired',
+          status: 401,
+          errorCode,
+        });
       }
 
       return response;
     };
 
     const axiosRequestInterceptor = axios.interceptors.request.use((config) => {
-      if (shouldTriggerSessionExpiry(config.url) && isSessionExpiredState()) {
+      const requestSessionIdentity = authenticatedSessionIdentityRef.current;
+      axiosRequestSessionIdentities.set(config, requestSessionIdentity);
+
+      if (shouldTriggerForSession(config.url, requestSessionIdentity) && isSessionExpiredState()) {
         return Promise.reject(createSessionExpiredRequestError());
       }
 
@@ -112,23 +187,39 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     const axiosResponseInterceptor = axios.interceptors.response.use(
       (response) => {
-        if (response.status === 460 && shouldTriggerSessionExpiry(response.config.url)) {
+        const requestSessionIdentity = axiosRequestSessionIdentities.get(response.config) ?? null;
+
+        if (response.status === 460 && shouldTriggerForSession(response.config.url, requestSessionIdentity)) {
           void forceLogoutAndRedirect();
         }
 
-        if (response.status === 401 && shouldTriggerSessionExpiry(response.config.url)) {
-          emitSessionExpired({ reason: 'global-axios-session-expired', status: 401 });
+        if (response.status === 401 && shouldTriggerForSession(response.config.url, requestSessionIdentity)) {
+          const errorCode = passwordChangedErrorCode(response.data);
+          emitSessionExpired({
+            reason: errorCode ? 'password-changed' : 'global-axios-session-expired',
+            status: 401,
+            errorCode,
+          });
         }
 
         return response;
       },
       (error) => {
-        if (axios.isAxiosError(error) && error.response?.status === 460 && shouldTriggerSessionExpiry(error.config?.url)) {
+        const requestSessionIdentity = error.config
+          ? axiosRequestSessionIdentities.get(error.config) ?? null
+          : null;
+
+        if (axios.isAxiosError(error) && error.response?.status === 460 && shouldTriggerForSession(error.config?.url, requestSessionIdentity)) {
           void forceLogoutAndRedirect();
         }
 
-        if (axios.isAxiosError(error) && error.response?.status === 401 && shouldTriggerSessionExpiry(error.config?.url)) {
-          emitSessionExpired({ reason: 'global-axios-session-expired', status: 401 });
+        if (axios.isAxiosError(error) && error.response?.status === 401 && shouldTriggerForSession(error.config?.url, requestSessionIdentity)) {
+          const errorCode = passwordChangedErrorCode(error.response.data);
+          emitSessionExpired({
+            reason: errorCode ? 'password-changed' : 'global-axios-session-expired',
+            status: 401,
+            errorCode,
+          });
         }
 
         return Promise.reject(error);
@@ -147,7 +238,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     try {
       setIsCheckingExistingAuth(true);
 
-      const response = await fetch('/api/proxy/core/api/get_bk_settings/', {
+      const response = await gmFetch('/api/proxy/core/api/get_bk_settings/', {
         method: "GET",
         headers: {
           "Content-Type": "application/json",
@@ -230,7 +321,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   useEffect(() => {
     const performInitialAuthCheck = async () => {
       // Only check once and skip for auth pages
-      if (hasCheckedExistingAuth || isCurrentAuthPath) {
+      if (hasCheckedExistingAuth || isCurrentAuthPath || skipsInteractiveLogin) {
+        if (skipsInteractiveLogin) {
+          setHasCheckedExistingAuth(true);
+        }
         setIsCheckingAuth(false);
         return;
       }
@@ -251,16 +345,132 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
 
     performInitialAuthCheck();
-  }, [hasCheckedExistingAuth, isCurrentAuthPath, pathname]);
+  }, [hasCheckedExistingAuth, isCurrentAuthPath, skipsInteractiveLogin, pathname]);
+
+  const recoverAuthenticatedSession = useCallback((
+    event?: AuthRecoveryEvent,
+    options?: { replaceInflight?: boolean; confirmOnly?: boolean },
+  ) => {
+    if (event && handledRecoveryEventIdsRef.current.has(event.eventId)) {
+      return recoveryPromiseRef.current ?? Promise.resolve(true);
+    }
+
+    if (event) {
+      handledRecoveryEventIdsRef.current.add(event.eventId);
+      expectedRecoveryUserIdentityRef.current ??= pageUserIdentityRef.current;
+      pendingRecoveryRef.current = true;
+    }
+
+    if (recoveryPromiseRef.current && !options?.replaceInflight) {
+      return recoveryPromiseRef.current;
+    }
+
+    if (options?.replaceInflight) {
+      recoveryAbortRef.current?.abort();
+    }
+
+    const recoveryEpoch = recoveryEpochRef.current + 1;
+    recoveryEpochRef.current = recoveryEpoch;
+    const abortController = new AbortController();
+    recoveryAbortRef.current = abortController;
+    const confirmOnly = options?.confirmOnly === true;
+
+    const recoveryPromise = (async () => {
+      try {
+        const checkAuth = () => fetchRecoveredAuth(fetch, abortController.signal);
+        const recoveryResult = await (
+          confirmOnly
+            ? confirmAuthStillValid(
+              expectedRecoveryUserIdentityRef.current,
+              checkAuth,
+            )
+            : recoverAuthWithRetry(
+              expectedRecoveryUserIdentityRef.current,
+              checkAuth,
+            )
+        );
+        if (
+          abortController.signal.aborted
+          || recoveryEpoch !== recoveryEpochRef.current
+        ) {
+          return false;
+        }
+        if (recoveryResult.status !== 'recovered') {
+          if (recoveryResult.status === 'account-changed') {
+            pendingRecoveryRef.current = false;
+          }
+          return false;
+        }
+
+        const recoveredUser = recoveryResult.user;
+        const shouldShowRecoveryMessage = sessionExpiredOpenRef.current;
+        setToken(recoveredUser.token);
+        setIsAuthenticated(true);
+        isProtectedContentReadyRef.current = true;
+        setIsProtectedContentReady(true);
+        resetSessionExpiredState();
+        pendingRecoveryRef.current = false;
+        sessionExpiredOpenRef.current = false;
+        expectedRecoveryUserIdentityRef.current = null;
+        setSessionExpiredOpen(false);
+        setIsCheckingAuth(false);
+
+        if (shouldShowRecoveryMessage && document.visibilityState !== 'hidden') {
+          message.success(t('common.reloginSuccess'));
+        }
+        return true;
+      } catch (error) {
+        console.error('Failed to recover authenticated session:', error);
+        return false;
+      } finally {
+        if (recoveryPromiseRef.current === recoveryPromise) {
+          recoveryPromiseRef.current = null;
+        }
+      }
+    })();
+
+    recoveryPromiseRef.current = recoveryPromise;
+    return recoveryPromise;
+  }, [message, t]);
 
   useEffect(() => {
+    const openSessionExpiredOverlay = () => {
+      latchSessionExpired();
+      sessionExpiredOpenRef.current = true;
+      setSessionExpiredOpen(true);
+      setIsCheckingAuth(false);
+    };
+
     const handleSessionExpired = () => {
-      if (isCurrentAuthPath) {
+      if (isCurrentAuthPath || skipsInteractiveLogin) {
+        releaseSessionExpiryConfirmation();
         return;
       }
 
-      setSessionExpiredOpen(true);
-      setIsCheckingAuth(false);
+      expectedRecoveryUserIdentityRef.current ??= pageUserIdentityRef.current;
+      pendingRecoveryRef.current = true;
+
+      if (!isProtectedContentReadyRef.current) {
+        openSessionExpiredOverlay();
+        return;
+      }
+
+      const recovery = recoverAuthenticatedSession(undefined, { confirmOnly: true });
+      const confirmEpoch = recoveryEpochRef.current;
+      void recovery.then((recovered) => {
+        if (recovered || confirmEpoch !== recoveryEpochRef.current) {
+          return;
+        }
+        if (
+          isAuthPath(window.location.pathname)
+          || isDashboardExecutionRenderRoute(window.location.pathname)
+          || isScreenDisplayPath(window.location.pathname)
+        ) {
+          releaseSessionExpiryConfirmation();
+          return;
+        }
+        openSessionExpiredOverlay();
+      });
     };
 
     window.addEventListener(SESSION_EXPIRED_EVENT, handleSessionExpired as EventListener);
@@ -268,7 +478,39 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return () => {
       window.removeEventListener(SESSION_EXPIRED_EVENT, handleSessionExpired as EventListener);
     };
-  }, [isCurrentAuthPath]);
+  }, [isCurrentAuthPath, skipsInteractiveLogin, recoverAuthenticatedSession]);
+
+  useEffect(() => subscribeAuthRecovery((event) => {
+    void recoverAuthenticatedSession(event);
+  }), [recoverAuthenticatedSession]);
+
+  useEffect(() => {
+    registerAuthTokenReplacer((nextToken) => {
+      setToken(nextToken);
+      setIsAuthenticated(true);
+    });
+    return () => registerAuthTokenReplacer(null);
+  }, []);
+
+  useEffect(() => {
+    const retryPendingRecovery = () => {
+      if (pendingRecoveryRef.current && document.visibilityState !== 'hidden') {
+        void recoverAuthenticatedSession();
+      }
+    };
+
+    window.addEventListener('focus', retryPendingRecovery);
+    document.addEventListener('visibilitychange', retryPendingRecovery);
+    return () => {
+      window.removeEventListener('focus', retryPendingRecovery);
+      document.removeEventListener('visibilitychange', retryPendingRecovery);
+    };
+  }, [recoverAuthenticatedSession]);
+
+  const handleReloginSuccess = useCallback(() => {
+    const event = publishAuthRecovery();
+    void recoverAuthenticatedSession(event, { replaceInflight: true });
+  }, [recoverAuthenticatedSession]);
 
   useEffect(() => {
     const handleAuthPopupMessage = (event: MessageEvent) => {
@@ -288,7 +530,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return () => {
       window.removeEventListener('message', handleAuthPopupMessage);
     };
-  }, []);
+  }, [handleReloginSuccess]);
 
   // Process session changes
   useEffect(() => {
@@ -315,9 +557,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     // If no valid session, redirect to login page
     if (status === 'unauthenticated' || !isSessionValid) {
+      if (sessionExpiredOpen || token) {
+        setIsAuthenticated(Boolean(token));
+        setIsCheckingAuth(false);
+        return;
+      }
+
+      startupAuthCheckIdentityRef.current = null;
       setToken(null);
       setIsAuthenticated(false);
       setIsCheckingAuth(false);
+
+      // 报表渲染、电视投屏和分享入口不进入平台登录页。分享入口先换 state。
+      if (skipsInteractiveLogin) {
+        return;
+      }
 
       // Only redirect if:
       // 1. Not currently auto signing in
@@ -336,9 +590,42 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
 
     if (isSessionValid) {
-      setToken(extendedSession.user?.token || extendedSession.user?.id || null);
-      setIsAuthenticated(true);
-      setIsCheckingAuth(false);
+      if (isDashboardRenderRoute) {
+        setToken(extendedSession.user?.token || extendedSession.user?.id || null);
+        setIsAuthenticated(true);
+        setIsCheckingAuth(false);
+      } else if (!isProtectedContentReadyRef.current) {
+        const sessionUserIdentity = getAuthUserIdentity(extendedSession.user);
+
+        if (
+          sessionUserIdentity
+          && startupAuthCheckIdentityRef.current !== sessionUserIdentity
+        ) {
+          startupAuthCheckIdentityRef.current = sessionUserIdentity;
+          expectedRecoveryUserIdentityRef.current = sessionUserIdentity;
+          pendingRecoveryRef.current = true;
+          setIsCheckingAuth(true);
+
+          const recovery = recoverAuthenticatedSession();
+          const startupEpoch = recoveryEpochRef.current;
+          void recovery.then((recovered) => {
+            if (
+              recovered
+              || isProtectedContentReadyRef.current
+              || startupEpoch !== recoveryEpochRef.current
+            ) {
+              return;
+            }
+
+            latchSessionExpired();
+            pendingRecoveryRef.current = true;
+            sessionExpiredOpenRef.current = true;
+            setSessionExpiredOpen(true);
+            setIsCheckingAuth(false);
+          });
+        }
+      }
+
       const userLocale = extendedSession.user?.locale || 'en';
       const userTimezone = extendedSession.user?.timezone || 'Asia/Shanghai';
       const savedLocale = localStorage.getItem('locale') || 'en';
@@ -348,17 +635,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       localStorage.setItem('locale', userLocale);
       localStorage.setItem('timezone', userTimezone);
     }
-  }, [status, session, pathname, setLocale, router, isAutoSigningIn, hasCheckedExistingAuth, isCheckingExistingAuth, isCurrentAuthPath, sessionExpiredOpen]);
-
-  const handleReloginSuccess = () => {
-    setSessionExpiredOpen(false);
-    resetSessionExpiredState();
-    message.success(t('common.reloginSuccess'));
-    window.location.reload();
-  };
+  }, [status, session, pathname, setLocale, router, isAutoSigningIn, hasCheckedExistingAuth, isCheckingExistingAuth, isCurrentAuthPath, isDashboardRenderRoute, skipsInteractiveLogin, sessionExpiredOpen, token, recoverAuthenticatedSession]);
 
   // Show loading state until authentication state is determined
-  if ((status === 'loading' || isCheckingAuth || isAutoSigningIn || isCheckingExistingAuth) && pathname && !authPaths.includes(pathname)) {
+  const shouldHoldProtectedContent = (
+    !isCurrentAuthPath
+    && !skipsInteractiveLogin
+    && !isProtectedContentReady
+  );
+  if (!skipsInteractiveLogin && (
+    (status === 'loading' && !isAuthenticated)
+    || isCheckingAuth
+    || isAutoSigningIn
+    || isCheckingExistingAuth
+    || (shouldHoldProtectedContent && !sessionExpiredOpen)
+  ) && pathname && !authPaths.includes(pathname)) {
     return (
       <div className="flex items-center justify-center min-h-screen">
         <div className="text-center">
@@ -375,8 +666,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   return (
     <AuthContext.Provider value={{ token, isAuthenticated, isCheckingAuth }}>
-      {children}
-      {sessionExpiredOpen && !isCurrentAuthPath && (
+      {!shouldHoldProtectedContent && children}
+      {sessionExpiredOpen && !isCurrentAuthPath && !skipsInteractiveLogin && (
         <div
           className="fixed inset-0 z-1200 flex items-center justify-center bg-[rgba(15,23,42,0.52)] px-4 py-8"
           style={{ backdropFilter: 'blur(4px)' }}
@@ -385,9 +676,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             className="relative w-full overflow-hidden rounded-[16px] border"
             style={{
               maxWidth: 420,
-              borderColor: themeName === 'dark' ? 'var(--color-border-1)' : '#DBE3EC',
-              background: themeName === 'dark' ? 'var(--bg-color-2)' : '#FFFFFF',
-              boxShadow: themeName === 'dark' ? '0 18px 42px rgba(0,0,0,0.42)' : '0 10px 28px rgba(15,23,42,0.10)',
+              borderColor: mode === 'dark' ? 'var(--color-border-1)' : '#DBE3EC',
+              background: mode === 'dark' ? 'var(--bg-color-2)' : '#FFFFFF',
+              boxShadow: mode === 'dark' ? '0 18px 42px rgba(0,0,0,0.42)' : '0 10px 28px rgba(15,23,42,0.10)',
             }}
           >
             <div className="relative px-6 pb-5 pt-6">

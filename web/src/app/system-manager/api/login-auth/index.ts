@@ -6,6 +6,10 @@ export interface LoginAuthBinding {
   integration_instance: number;
   integration_instance_name: string;
   provider_key?: string;
+  dependency_status: {
+    available: boolean;
+    reason: '' | 'instance_disabled' | 'instance_not_ready' | 'capability_disabled' | 'capability_not_ready';
+  };
   icon: string;
   description: string;
   order: number;
@@ -14,6 +18,7 @@ export interface LoginAuthBinding {
   platform_field: 'username' | 'phone' | 'email';
   unmatched_user_action: 'deny' | 'create';
   default_group_name: string;
+  default_group_id?: number | null;
   created_by?: string;
   created_at?: string;
   updated_by?: string;
@@ -38,6 +43,7 @@ export interface LoginAuthBindingPayload {
   platform_field: 'username' | 'phone' | 'email';
   unmatched_user_action: 'deny' | 'create';
   default_group_name?: string;
+  default_group_id?: number | null;
 }
 
 export const useLoginAuthApi = () => {

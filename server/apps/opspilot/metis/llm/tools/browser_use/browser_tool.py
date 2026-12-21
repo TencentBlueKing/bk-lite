@@ -8,6 +8,7 @@ import threading
 import time
 from typing import Any, Awaitable, Callable, Dict, Optional, TypedDict
 
+import httpx
 from browser_use import Agent as BrowserAgent
 from browser_use import Browser
 from browser_use.agent.views import AgentOutput
@@ -16,9 +17,9 @@ from browser_use.llm import ChatOpenAI
 from django.conf import settings
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
-from loguru import logger
 from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_exponential
 
+from apps.core.logger import opspilot_logger as logger
 from apps.opspilot.metis.llm.tools.common.browser_security import (
     browser_user_data_dir,
     build_sensitive_data,
@@ -336,7 +337,7 @@ def _build_sensitive_data(username: Optional[str] = None, password: Optional[str
     4. 日志/输出中始终显示 <secret>占位符</secret>，保护真实凭证
 
     注意：凭据应通过 browse_website 的 username/password 参数传递，
-    而不是写在 task 文本中。LLM 已在 react_agent_system_message.jinja2
+    而不是写在 task 文本中。LLM 已在 deepagent_system_message.jinja2
     中被严格约束使用参数传递方式。
 
     Args:
@@ -1557,8 +1558,8 @@ def browse_website(
             temperature=0.3,
             api_key=llm_config.openai_api_key,
             base_url=llm_config.openai_api_base,
+            http_client=httpx.AsyncClient(verify=False) if getattr(llm_config, "skip_ssl_verify", False) is True else None,
         )
-        # logger.info(f"task: {task}\n username: {username}\n password: {password}")
 
         original_llm_task = task
         if force_browser_task:
@@ -1693,6 +1694,7 @@ def extract_webpage_info(
             temperature=0.3,
             api_key=llm_config.openai_api_key,
             base_url=llm_config.openai_api_base,
+            http_client=httpx.AsyncClient(verify=False) if getattr(llm_config, "skip_ssl_verify", False) is True else None,
         )
         logger.info(f"selectors: {selectors}")
         if selectors:

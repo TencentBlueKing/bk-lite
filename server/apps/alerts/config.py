@@ -5,12 +5,20 @@
 from celery.schedules import crontab
 
 CELERY_BEAT_SCHEDULE = {
+    "scan_itsm_tickets": {
+        "task": "apps.alerts.tasks.itsm_tasks.scan_itsm_tickets",
+        "schedule": crontab(minute="*"),
+    },
     "event_aggregation_alert": {
         "task": "apps.alerts.tasks.tasks.event_aggregation_alert",
         "schedule": crontab(minute="*"),
     },
     "beat_close_alert": {
         "task": "apps.alerts.tasks.tasks.beat_close_alert",
+        "schedule": crontab(minute="*/5"),
+    },
+    "beat_replay_monitor_shield_events": {
+        "task": "apps.alerts.tasks.tasks.beat_replay_monitor_shield_events",
         "schedule": crontab(minute="*/5"),
     },
     "check_and_send_reminders": {
@@ -24,5 +32,17 @@ CELERY_BEAT_SCHEDULE = {
     "check_and_send_escalations": {
         "task": "apps.alerts.tasks.tasks.check_and_send_escalations",
         "schedule": crontab(minute="*"),
+    },
+    "dispatch_pending_alert_outbox": {
+        "task": "apps.alerts.tasks.tasks.dispatch_pending_alert_outbox",
+        "schedule": crontab(minute="*"),
+    },
+    "dispatch_pending_alert_notification_deliveries": {
+        "task": "apps.alerts.tasks.tasks.dispatch_pending_alert_notification_deliveries",
+        "schedule": crontab(minute="*"),
+    },
+    "beat_retry_unassigned_assignment": {
+        "task": "apps.alerts.tasks.tasks.beat_retry_unassigned_assignment",
+        "schedule": crontab(minute="*/5"),
     },
 }

@@ -55,6 +55,7 @@ export default function SimpleDashboard({ config }: { config: SimpleDashboardCon
     idValues,
     collectionStatus,
     collectionStatusTimeline,
+    collectionStatusTimelineHint,
     objectMetaItems,
     instanceSelectValue,
     instanceLoading,
@@ -69,14 +70,14 @@ export default function SimpleDashboard({ config }: { config: SimpleDashboardCon
     onTimeChange,
     onRefresh,
     onXRangeChange,
-    onBack,
     onInstanceChange
   } = useSimpleDashboardData(config);
 
   return (
     <div className={styles.page}>
       <div className={styles.shell}>
-        <div className={styles.pageHeader}>
+        <div className={styles.unifiedShell} data-dashboard-shell="unified">
+          <div className={styles.pageIntro}>
           <DashboardPageHeader
             title={pageTitle}
             displayMode={displayMode}
@@ -85,10 +86,11 @@ export default function SimpleDashboard({ config }: { config: SimpleDashboardCon
             onTimeChange={onTimeChange}
             onFrequenceChange={setFrequence}
             onRefresh={onRefresh}
-            onBack={onBack}
             showTimeSelector={false}
             styles={styles}
           />
+          </div>
+          <div className={styles.unifiedHostBar}>
           <DashboardInstanceCard
             instanceName={resolvedInstanceName}
             metaItems={objectMetaItems.map((item, index) => <span key={index} className={styles.instanceMetaInline}>{item}</span>)}
@@ -108,18 +110,20 @@ export default function SimpleDashboard({ config }: { config: SimpleDashboardCon
             }}
             styles={styles}
           />
+          </div>
         </div>
 
-        <div>
+        <div className={styles.unifiedBelow}>
           {displayMode === 'dashboard' ? (
             <>
               <div className={styles.primaryGrid}>
                 <CollectionStatusCard
                   status={collectionStatus}
                   timeline={collectionStatusTimeline}
+                  timelineHint={collectionStatusTimelineHint}
                   guideItems={[
-                    { label: '采集状态', detail: `展示最近一段时间内该 ${config.objectFallbackName} 实例监控采集是否正常、缺失或异常。` },
-                    { label: '状态时间线', detail: '绿色表示采集成功，灰色表示暂无数据，红色表示采集或查询异常。' }
+                    { label: '采集状态', detail: `展示当前选中时间窗内该 ${config.objectFallbackName} 实例监控采集是否正常、缺失或异常。` },
+                    { label: '状态时间线', detail: '时间线覆盖当前时间窗并均分为 18 段；绿色表示该段有采集，灰色表示该段无数据，红色表示采集或查询异常。' }
                   ]}
                   styles={styles}
                 />

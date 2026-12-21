@@ -2,7 +2,9 @@
   "object_name": "MSSQL",
   "instance_type": "mssql",
   "collect_type": "database",
-  "config_type": ["mssql"],
+  "config_type": [
+    "mssql"
+  ],
   "collector": "Telegraf",
   "instance_id": "{{cloud_region}}_{{host}}_{{port}}",
   "form_fields": [
@@ -13,15 +15,21 @@
       "required": true,
       "editable": false,
       "description": "用于访问接口的用户名",
+      "guide_short": "建议使用只读监控账号，至少具备 VIEW SERVER STATE 权限以读取 sys.dm_* 视图，避免使用 sa 等高权限账号。",
+      "guide_short_en": "Use a dedicated monitoring login with VIEW SERVER STATE for the required sys.dm_* views; avoid high-privilege logins such as sa.",
       "widget_props": {
-        "placeholder": "用户名"
+        "placeholder": "用户名",
+        "placeholder_en": "Username"
       },
       "transform_on_edit": {
         "origin_path": "child.content.config.servers[0]",
+        "url_encode": true,
         "to_form": {
-          "regex": "User Id=([^;]+)"
+          "regex": "://([^:@/]+):"
         }
-      }
+      },
+      "label_en": "Username",
+      "description_en": "Username for accessing the interface"
     },
     {
       "name": "ENV_PASSWORD",
@@ -29,13 +37,19 @@
       "type": "password",
       "required": true,
       "editable": false,
+      "encrypted": true,
       "description": "对应的登录密码",
+      "guide_short": "填写与用户名对应的登录密码，注意不要带入首尾空格；支持含特殊字符的密码。密码只通过该字段下发，不要拼入连接地址或命令行。",
+      "guide_short_en": "Enter the password for the configured login without leading or trailing spaces. Passwords containing special characters are supported. Supply it only through this field, never in a connection address or command line.",
       "widget_props": {
-        "placeholder": "密码"
+        "placeholder": "密码",
+        "placeholder_en": "Password"
       },
       "transform_on_edit": {
         "origin_path": "child.env_config.PASSWORD__{{config_id}}"
-      }
+      },
+      "label_en": "Password",
+      "description_en": "Corresponding login password"
     },
     {
       "name": "host",
@@ -45,6 +59,8 @@
       "visible_in": "edit",
       "editable": false,
       "description": "与设备进行通信的主机",
+      "guide_short": "填写 SQL Server 的 IP 或主机名，不包含命名实例；当前模板只使用本字段与实际 TCP 端口连接。",
+      "guide_short_en": "Enter the SQL Server IP address or hostname without a named instance. The current template connects only with this host and the actual TCP port.",
       "widget_props": {
         "placeholder": "主机地址"
       },
@@ -53,7 +69,8 @@
         "to_form": {
           "regex": "Server=([^;]+)"
         }
-      }
+      },
+      "label_en": "Host"
     },
     {
       "name": "port",
@@ -63,30 +80,37 @@
       "visible_in": "edit",
       "editable": false,
       "description": "与设备进行通信的端口",
+      "guide_short": "SQL Server 数据库服务端口，默认 1433；命名实例可能为动态端口，请按实际填写。",
+      "guide_short_en": "Enter the actual SQL Server TCP port, commonly 1433. If the deployment uses a dynamic port, enter the resolved current value.",
       "widget_props": {
         "min": 1,
         "precision": 0,
-        "placeholder": "端口"
+        "placeholder": "端口",
+        "placeholder_en": "Port"
       },
       "transform_on_edit": {
         "origin_path": "child.content.config.servers[0]",
         "to_form": {
           "regex": "Port=(\\d+)"
         }
-      }
+      },
+      "label_en": "Port"
     },
     {
       "name": "interval",
       "label": "间隔",
       "type": "inputNumber",
       "required": true,
-      "default_value": 10,
+      "default_value": 60,
       "description": "监控数据的采集时间间隔（单位：秒）",
+      "guide_short": "默认 60 秒；过低会增加 SQL Server 的 DMV 查询压力，过高会延误告警与指标刷新。",
+      "guide_short_en": "The default is 60 seconds. Short intervals increase DMV query load on SQL Server, while long intervals delay metrics and alerts.",
       "widget_props": {
         "min": 1,
         "precision": 0,
         "placeholder": "间隔",
-        "addonAfter": "s"
+        "addonAfter": "s",
+        "placeholder_en": "Interval"
       },
       "transform_on_edit": {
         "origin_path": "child.content.config.interval",
@@ -96,7 +120,9 @@
         "to_api": {
           "suffix": "s"
         }
-      }
+      },
+      "label_en": "Interval",
+      "description_en": "Collection time interval (unit: seconds)"
     }
   ],
   "table_columns": [
@@ -106,9 +132,11 @@
       "type": "select",
       "required": true,
       "widget_props": {
-        "placeholder": "请选择节点"
+        "placeholder": "请选择节点",
+        "placeholder_en": "Please select node"
       },
-      "enable_row_filter": false
+      "enable_row_filter": false,
+      "label_en": "Node"
     },
     {
       "name": "host",
@@ -120,10 +148,14 @@
       },
       "change_handler": {
         "type": "combine",
-        "source_fields": ["host", "port"],
+        "source_fields": [
+          "host",
+          "port"
+        ],
         "target_field": "instance_name",
         "separator": ":"
-      }
+      },
+      "label_en": "Host"
     },
     {
       "name": "port",
@@ -133,14 +165,19 @@
       "widget_props": {
         "min": 1,
         "precision": 0,
-        "placeholder": "端口"
+        "placeholder": "端口",
+        "placeholder_en": "Port"
       },
       "change_handler": {
         "type": "combine",
-        "source_fields": ["host", "port"],
+        "source_fields": [
+          "host",
+          "port"
+        ],
         "target_field": "instance_name",
         "separator": ":"
-      }
+      },
+      "label_en": "Port"
     },
     {
       "name": "instance_name",
@@ -149,8 +186,10 @@
       "required": true,
       "widget_props": {
         "placeholder": "实例名称",
-        "disabled": false
-      }
+        "disabled": false,
+        "placeholder_en": "Instance Name"
+      },
+      "label_en": "Instance Name"
     },
     {
       "name": "group_ids",
@@ -158,8 +197,10 @@
       "type": "group_select",
       "required": false,
       "widget_props": {
-        "placeholder": "请选择组"
-      }
+        "placeholder": "请选择组",
+        "placeholder_en": "Please select group"
+      },
+      "label_en": "Group"
     }
   ]
 }

@@ -2,8 +2,8 @@
 
 import React, { useEffect, useRef } from 'react';
 import BaseTaskForm, { BaseTaskRef } from './baseTask';
-import { useLocale } from '@/context/locale';
 import { useTranslation } from '@/utils/i18n';
+import { useCollectionFormLayout } from '../hooks/useCollectionFormLayout';
 import { useTaskForm } from '../hooks/useTaskForm';
 import { getCleanupFormValues } from '../hooks/useTaskForm';
 import { TreeNode, ModelItem } from '@/app/cmdb/types/autoDiscovery';
@@ -20,6 +20,8 @@ import {
 import { Form, Spin } from 'antd';
 import useAssetManageStore from '@/app/cmdb/store/useAssetManage';
 import CredentialPoolEditor from './credentialPoolEditor';
+import { resolveCredentialHelp } from './credentialHelp';
+import { getCredentialDefaultPort } from './credentialDescriptors';
 
 interface SQLTaskFormProps {
   onClose: () => void;
@@ -37,14 +39,18 @@ const SQLTask: React.FC<SQLTaskFormProps> = ({
   editId,
 }) => {
   const { t } = useTranslation();
+  const collectionFormLayout = useCollectionFormLayout();
   const baseRef = useRef<BaseTaskRef>(null as any);
-  const localeContext = useLocale();
   const { copyTaskData, setCopyTaskData } = useAssetManageStore();
   const { model_id: modelId } = modelItem;
-  const isMssql = modelId === 'mssql';
+  const isMssql = modelItem.credential_protocol === 'sql_server'
+    || modelId === 'mssql';
+  const defaultPort = getCredentialDefaultPort(modelItem);
+  const extraFields = modelId === 'iris' ? { namespace: 'USER' } : modelId === 'couchbase' ? { bucket: '' } : {};
   const initialFormValues = {
     ...SQL_FORM_INITIAL_VALUES,
-    ...(isMssql ? { port: '1433', database: 'master' } : {}),
+    port: defaultPort == null ? '' : String(defaultPort),
+    ...(isMssql ? { database: 'master' } : {}),
   };
 
   const {
@@ -109,6 +115,9 @@ const SQLTask: React.FC<SQLTaskFormProps> = ({
           if (item.port !== undefined && item.port !== null && item.port !== '') {
             credential.port = item.port;
           }
+          for (const key of Object.keys(extraFields)) {
+            credential[key] = item[key] ?? extraFields[key as keyof typeof extraFields];
+          }
           if (isMssql) {
             credential.database = trimFormString(item.database);
           }
@@ -122,6 +131,7 @@ const SQLTask: React.FC<SQLTaskFormProps> = ({
   const buildFormValues = (values: any, isCopy: boolean, ipRange?: string[]) => {
     return {
       credentialPool: normalizeCredentialPool(values.credential).map((item) => ({
+        ...extraFields,
         ...item,
         user: item.user || item.username,
         password: isCopy ? '' : PASSWORD_PLACEHOLDER,
@@ -162,7 +172,7 @@ const SQLTask: React.FC<SQLTaskFormProps> = ({
       } else {
         form.setFieldsValue({
           ...initialFormValues,
-          credentialPool: [{ port: initialFormValues.port, ...(isMssql ? { database: 'master' } : {}) }],
+          credentialPool: [{ ...extraFields, port: initialFormValues.port, ...(isMssql ? { database: 'master' } : {}) }],
         });
       }
     };
@@ -172,9 +182,8 @@ const SQLTask: React.FC<SQLTaskFormProps> = ({
   return (
     <Spin spinning={loading}>
       <Form
+        {...collectionFormLayout}
         form={form}
-        layout="horizontal"
-        labelCol={{ span: localeContext.locale === 'en' ? 6 : 5 }}
         onFinish={onFinish}
         initialValues={initialFormValues}
       >
@@ -186,13 +195,21 @@ const SQLTask: React.FC<SQLTaskFormProps> = ({
           submitLoading={submitLoading}
           instPlaceholder={`${t('Collection.chooseAsset')}`}
           timeoutProps={{
-            min: 0,
-            defaultValue: 600,
+            min: 1,
             addonAfter: t('Collection.k8sTask.second'),
           }}
         >
           <Form.Item name="credentialPool">
-            <CredentialPoolEditor credentialShape="sql" editMode={Boolean(editId)} showDatabase={isMssql} />
+            <CredentialPoolEditor
+              vaultCategory={modelItem.credential_category}
+              vaultTypeKeys={modelItem.credential_type_keys}
+              credentialShape="sql"
+              defaultPort={defaultPort ?? ''}
+              collectModelId={modelId}
+              editMode={Boolean(editId)}
+              showDatabase={isMssql}
+              credentialHelp={resolveCredentialHelp(modelItem, t)}
+            />
           </Form.Item>
         </BaseTaskForm>
       </Form>

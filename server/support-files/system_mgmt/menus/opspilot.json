@@ -1,7 +1,7 @@
 {
   "client_id": "opspilot",
   "name": "OpsPilot",
-  "url": "/opspilot/studio",
+  "url": "/opspilot/skill",
   "icon": "opspilot",
   "tags": [
     "tag.agent",
@@ -11,21 +11,6 @@
   ],
   "description": "app.opspilot",
   "menus": [
-    {
-      "name": "Knowledge Base",
-      "children": [
-        {
-          "id": "wiki_list",
-          "name": "Knowledge Base list",
-          "operation": [
-            "View",
-            "Add",
-            "Edit",
-            "Delete"
-          ]
-        }
-      ]
-    },
     {
       "name": "Studio",
       "children": [
@@ -89,19 +74,27 @@
             "Test",
             "Mark"
           ]
+        },
+        {
+          "id": "skill_channel",
+          "name": "Agent Channel Publish",
+          "operation": [
+            "View",
+            "Edit"
+          ]
         }
       ]
     },
     {
-      "name": "Model",
+      "name": "Knowledge Base",
       "children": [
         {
-          "id": "provide_list",
-          "name": "Model list",
+          "id": "wiki_list",
+          "name": "Knowledge Base list",
           "operation": [
-            "Add",
             "View",
-            "Setting",
+            "Add",
+            "Edit",
             "Delete"
           ]
         }
@@ -136,6 +129,21 @@
           ]
         }
       ]
+    },
+    {
+      "name": "Model",
+      "children": [
+        {
+          "id": "provide_list",
+          "name": "Model list",
+          "operation": [
+            "Add",
+            "View",
+            "Setting",
+            "Delete"
+          ]
+        }
+      ]
     }
   ],
   "roles": [
@@ -148,14 +156,16 @@
       "name": "normal",
       "role_name": "opspilot_normal",
       "menus": [
-        "wiki_list-View",
         "bot_list-View",
         "bot_settings-View",
         "bot_conversation_log-View",
-        "provide_list-View",
         "skill_list-View",
         "skill_setting-View",
-        "memory_list-View"
+        "skill_channel-View",
+        "wiki_list-View",
+        "tool_list-View",
+        "memory_list-View",
+        "provide_list-View"
       ]
     }
   ]

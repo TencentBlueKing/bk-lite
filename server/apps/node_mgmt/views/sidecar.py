@@ -1,25 +1,26 @@
-from rest_framework.decorators import action
-from django.http import HttpResponse, JsonResponse, StreamingHttpResponse
-import requests
+import shlex
 
+import requests
+from django.http import HttpResponse, JsonResponse, StreamingHttpResponse
+from rest_framework.decorators import action
+
+from apps.core.exceptions.base_app_exception import BaseAppException, ValidationAppException
 from apps.core.utils.open_base import OpenAPIViewSet
 from apps.core.utils.web_utils import WebUtils
 from apps.core.utils.webhook_tls import get_webhook_tls_verify
-from apps.core.exceptions.base_app_exception import BaseAppException
-from apps.node_mgmt.models import PackageVersion, SidecarEnv
-from apps.node_mgmt.services.install_token import InstallTokenService
-from apps.node_mgmt.services.installer_session import InstallerSessionService
-from apps.node_mgmt.services.installer import InstallerService
-from apps.node_mgmt.services.package import PackageService
-from apps.node_mgmt.serializers.installer import InstallerArtifactQuerySerializer
-from apps.node_mgmt.services.sidecar import Sidecar
-from apps.node_mgmt.utils.token_auth import check_token_auth, generate_node_token
-from apps.node_mgmt.constants.node import NodeConstants
-from apps.node_mgmt.constants.controller import ControllerConstants
 from apps.node_mgmt.constants.cloudregion_service import CloudRegionServiceConstants
 from apps.node_mgmt.constants.installer import InstallerConstants
+from apps.node_mgmt.constants.node import NodeConstants
+from apps.node_mgmt.models import PackageVersion, SidecarEnv
+from apps.node_mgmt.serializers.installer import InstallerArtifactQuerySerializer
+from apps.node_mgmt.services.bulk_install import BulkInstallService
+from apps.node_mgmt.services.install_token import InstallTokenService
+from apps.node_mgmt.services.installer import InstallerService
+from apps.node_mgmt.services.installer_session import InstallerSessionService
+from apps.node_mgmt.services.package import PackageService
+from apps.node_mgmt.services.sidecar import Sidecar
 from apps.node_mgmt.utils.architecture import normalize_cpu_architecture
-from apps.core.logger import node_logger as logger
+from apps.node_mgmt.utils.token_auth import check_token_auth, generate_node_token
 
 
 class OpenSidecarViewSet(OpenAPIViewSet):
@@ -329,9 +330,6 @@ class OpenSidecarViewSet(OpenAPIViewSet):
                 }
             }
         """
-        node_name = request.data.get("node_name", "")
-        node_ip = request.data.get("node_details", {}).get("ip", "")
-        logger.debug(f"Received sidecar node update request node_id={node_id}, node_ip={node_ip}, node_name={node_name}")
         check_token_auth(node_id, request)
         return Sidecar.update_node_client(request, node_id)
 
@@ -422,7 +420,13 @@ class OpenSidecarViewSet(OpenAPIViewSet):
             - 下载地址包含临时 token，防止未授权下载
 
         Usage:
-            if [ "$(id -u)" -eq 0 ]; then curl -sSLk http://server/api/v1/node_mgmt/open_api/installer/render?token=xxx | bash; elif command -v sudo >/dev/null 2>&1; then curl -sSLk http://server/api/v1/node_mgmt/open_api/installer/render?token=xxx | sudo bash; else echo "Error: root or sudo is required"; fi
+            if [ "$(id -u)" -eq 0 ]; then
+                curl -sSLk http://server/api/v1/node_mgmt/open_api/installer/render?token=xxx | bash
+            elif command -v sudo >/dev/null 2>&1; then
+                curl -sSLk http://server/api/v1/node_mgmt/open_api/installer/render?token=xxx | sudo bash
+            else
+                echo "Error: root or sudo is required"
+            fi
             iwr http://server/api/v1/node_mgmt/open_api/installer/render?token=xxx -useb | iex
 
         示例:
@@ -552,10 +556,25 @@ class OpenSidecarViewSet(OpenAPIViewSet):
         if not token:
             raise BaseAppException("Missing token parameter")
 
-        token_data = InstallTokenService.validate_and_get_token_data(token)
-        serializer = InstallerArtifactQuerySerializer(data=request.query_params, context={"target_os": token_data.get("os", "linux")})
-        serializer.is_valid(raise_exception=True)
-        config = InstallerSessionService.build_session_config(token, serializer.validated_data.get("arch", ""), token_data=token_data)
+        try:
+            token_data = InstallTokenService.inspect_token_data(token)
+            serializer = InstallerArtifactQuerySerializer(
+                data=request.query_params,
+                context={"target_os": token_data.get("os", "linux")},
+            )
+            serializer.is_valid(raise_exception=True)
+            config = InstallerSessionService.build_session_config(
+                token,
+                serializer.validated_data.get("arch", ""),
+                token_data=token_data,
+            )
+            consumed_token_data = InstallTokenService.validate_and_get_token_data(token)
+        except BaseAppException as exception:
+            return WebUtils.response_error(
+                error_message=exception.message,
+                status_code=exception.STATUS_CODE,
+            )
+        config["remaining_usage"] = consumed_token_data["remaining_usage"]
 
         response = JsonResponse(config)
         response["X-Token-Remaining-Usage"] = str(config["remaining_usage"])
@@ -586,20 +605,31 @@ class OpenSidecarViewSet(OpenAPIViewSet):
         if not token:
             raise BaseAppException("Missing token parameter")
 
-        token_data = InstallTokenService.validate_and_get_token_data(token)
-        requested_arch = normalize_cpu_architecture(token_data.get("cpu_architecture", ""))
-        config = InstallerSessionService.build_session_config(token, requested_arch, token_data=token_data)
+        try:
+            token_data = InstallTokenService.inspect_token_data(token)
+            requested_arch = normalize_cpu_architecture(token_data.get("cpu_architecture", ""))
+            config = InstallerSessionService.build_session_config(
+                token,
+                requested_arch,
+                token_data=token_data,
+            )
+            InstallTokenService.validate_and_get_token_data(token)
+        except BaseAppException as exception:
+            return WebUtils.response_error(
+                error_message=exception.message,
+                status_code=exception.STATUS_CODE,
+            )
         installer = config["installer"]
         install_dir = config["install_dir"]
         server_base_url = config["server_url"].replace("/api/v1/node_mgmt/open_api/node", "")
-        installer_url = f"{server_base_url}/api/v1/node_mgmt/open_api/installer/linux/download?token={token}&arch=$DETECTED_ARCH"
-        config_url = f"{server_base_url}/api/v1/node_mgmt/open_api/installer/session?token={token}&arch=$DETECTED_ARCH"
+        installer_url_prefix = f"{server_base_url}/api/v1/node_mgmt/open_api/installer/linux/download?token={token}&arch="
+        config_url_prefix = f"{server_base_url}/api/v1/node_mgmt/open_api/installer/session?token={token}&arch="
 
-        script = f'''#!/bin/bash
-set -euo pipefail
+        script = f"""#!/bin/sh
+set -eu
 
-INSTALL_DIR="{install_dir}"
-INSTALLER_NAME="{installer["filename"]}"
+INSTALL_DIR={shlex.quote(str(install_dir))}
+INSTALLER_NAME={shlex.quote(str(installer["filename"]))}
 TMP_DIR="$(mktemp -d)"
 INSTALLER_PATH="$TMP_DIR/$INSTALLER_NAME"
 DETECTED_ARCH="$(uname -m | tr '[:upper:]' '[:lower:]')"
@@ -610,7 +640,9 @@ elif [ "$DETECTED_ARCH" = "aarch64" ]; then
   DETECTED_ARCH="arm64"
 fi
 
-EXPECTED_ARCH="{requested_arch}"
+EXPECTED_ARCH={shlex.quote(requested_arch)}
+INSTALLER_URL={shlex.quote(installer_url_prefix)}"$DETECTED_ARCH"
+CONFIG_URL={shlex.quote(config_url_prefix)}"$DETECTED_ARCH"
 
 if [ -n "$EXPECTED_ARCH" ] && [ "$DETECTED_ARCH" != "$EXPECTED_ARCH" ]; then
   echo "Error: target architecture $DETECTED_ARCH does not match expected architecture $EXPECTED_ARCH"
@@ -620,12 +652,57 @@ fi
 cleanup() {{
   rm -rf "$TMP_DIR"
 }}
-trap cleanup EXIT
+trap cleanup 0
+trap 'exit 1' 1 2 15
 
 mkdir -p "$INSTALL_DIR"
-curl -sSLk "{installer_url}" -o "$INSTALLER_PATH"
+curl -fsSLk "$INSTALLER_URL" -o "$INSTALLER_PATH"
 chmod +x "$INSTALLER_PATH"
-        exec "$INSTALLER_PATH" --url "{config_url}" --install-dir "$INSTALL_DIR" --skip-tls
-'''
+installer_status=0
+"$INSTALLER_PATH" --url "$CONFIG_URL" --install-dir "$INSTALL_DIR" --skip-tls || installer_status=$?
+exit "$installer_status"
+"""
 
         return HttpResponse(script.encode("utf-8"), content_type="text/plain; charset=utf-8")
+
+    @action(detail=False, methods=["GET"], url_path="installer/bulk_bootstrap")
+    def bulk_bootstrap(self, request):
+        token = request.query_params.get("token")
+        if not token:
+            return HttpResponse("批量命令不存在\n", status=400, content_type="text/plain; charset=utf-8")
+        try:
+            script = BulkInstallService.render_bootstrap(token)
+        except ValidationAppException as exc:
+            return HttpResponse(f"{exc.message}\n", status=400, content_type="text/plain; charset=utf-8")
+        return HttpResponse(script.encode("utf-8"), content_type="text/plain; charset=utf-8")
+
+    @action(detail=False, methods=["POST"], url_path="installer/bulk_enroll")
+    def bulk_enroll(self, request):
+        outcome = BulkInstallService.enroll(
+            token=str(request.data.get("token") or ""),
+            node_ip=str(request.data.get("node_ip") or ""),
+            hostname=str(request.data.get("hostname") or ""),
+            cpu_architecture=str(request.data.get("cpu_architecture") or ""),
+            operating_system=str(request.data.get("os") or ""),
+        )
+        if not outcome.accepted:
+            return HttpResponse(f"{outcome.message}\n", status=400, content_type="text/plain; charset=utf-8")
+        return HttpResponse(
+            f"{outcome.install_token}\n{outcome.node_id}\n",
+            content_type="text/plain; charset=utf-8",
+        )
+
+    @action(detail=False, methods=["POST"], url_path="installer/bulk_result")
+    def bulk_result(self, request):
+        outcome = BulkInstallService.report(
+            token=str(request.data.get("token") or ""),
+            node_id=str(request.data.get("node_id") or ""),
+            outcome=str(request.data.get("outcome") or ""),
+            stage=request.data.get("stage"),
+            exit_code=request.data.get("exit_code"),
+            step=request.data.get("step"),
+            error_type=request.data.get("error_type"),
+        )
+        if not outcome.accepted:
+            return HttpResponse(f"{outcome.message}\n", status=400, content_type="text/plain; charset=utf-8")
+        return HttpResponse("OK\n", content_type="text/plain; charset=utf-8")

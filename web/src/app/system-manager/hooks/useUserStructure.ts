@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { message, Modal } from 'antd';
+import { isSilentRequestError } from '@/utils/request';
 import type {
   ChangeUserStatusAction,
   UserDataType,
@@ -16,6 +17,7 @@ import {
   nodeExistsInTree,
   findNodeByKey,
   filterTreeBySearch,
+  groupAncestorPath,
   hasChildren,
 } from '@/app/system-manager/utils/userTreeUtils';
 
@@ -25,7 +27,7 @@ interface UseTreeDataResult {
   treeLoading: boolean;
   treeSearchValue: string;
   selectedTreeKeys: React.Key[];
-  fetchTreeData: () => Promise<void>;
+  fetchTreeData: () => Promise<ExtendedTreeDataNode[]>;
   handleTreeSearchChange: (value: string) => void;
   handleTreeSelect: (selectedKeys: React.Key[], fetchUsersCallback: (params: any) => void, searchValue: string, pageSize: number) => void;
   setSelectedTreeKeys: React.Dispatch<React.SetStateAction<React.Key[]>>;
@@ -46,13 +48,15 @@ export function useTreeData(t: (key: string) => string): UseTreeDataResult {
       const res = await getOrgTree();
       const convertedData = convertGroupsToTreeData(res);
       setTreeData(convertedData);
-      setFilteredTreeData(convertedData);
+      setFilteredTreeData(filterTreeBySearch(convertedData, treeSearchValue));
+      return convertedData;
     } catch {
       message.error(t('common.fetchFailed'));
+      return [];
     } finally {
       setTreeLoading(false);
     }
-  }, [getOrgTree, t]);
+  }, [getOrgTree, t, treeSearchValue]);
 
   const handleTreeSearchChange = useCallback((value: string) => {
     setTreeSearchValue(value);
@@ -112,6 +116,8 @@ interface UseUserTableResult {
   currentPage: number;
   pageSize: number;
   searchValue: string;
+  employmentStatus: string;
+  setEmploymentStatus: (value: string) => void;
   selectedRowKeys: React.Key[];
   fetchUsers: (params?: any) => Promise<void>;
   handleUserSearch: (value: string) => void;
@@ -131,15 +137,17 @@ export function useUserTable(
   const [loading, setLoading] = useState<boolean>(true);
   const [total, setTotal] = useState<number>(0);
   const [currentPage, setCurrentPage] = useState<number>(1);
-  const [pageSize, setPageSize] = useState<number>(10);
+  const [pageSize, setPageSize] = useState<number>(20);
   const [searchValue, setSearchValue] = useState<string>('');
+  const [employmentStatus, setEmploymentStatus] = useState<string>('');
+  const employmentStatusRef = useRef('');
   const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
 
   const { getUsersList, deleteUser, changeUserStatus } = useUserApi();
   const { confirm } = Modal;
 
   const isChangeUserStatusAction = (action: string): action is ChangeUserStatusAction => {
-    return ['enable', 'disable', 'unlock'].includes(action);
+    return ['enable', 'disable', 'unlock', 'unbind_otp'].includes(action);
   };
 
   const getStatusConfirmTitle = useCallback((action: ChangeUserStatusAction) => {
@@ -150,6 +158,8 @@ export function useUserTable(
         return t('system.user.status.disableConfirm');
       case 'unlock':
         return t('system.user.status.unlockConfirm');
+      case 'unbind_otp':
+        return t('system.user.status.unbindOtpConfirm');
     }
   }, [t]);
 
@@ -158,6 +168,7 @@ export function useUserTable(
     try {
       const res = await getUsersList({
         group_id: params.group_id !== undefined ? params.group_id : selectedTreeKeys[0],
+        employment_status: params.employment_status !== undefined ? params.employment_status : employmentStatusRef.current,
         ...params,
       });
       const data = res.users.map((item: UserDataType) => ({
@@ -171,7 +182,9 @@ export function useUserTable(
         roles: item.roles || [],
         last_login: item.last_login,
         status: item.status,
+        employment_status: item.employment_status,
         sync_source: item.sync_source ?? null,
+        has_otp: item.has_otp === true,
       }));
       setTableData(data);
       setTotal(res.count);
@@ -261,8 +274,13 @@ export function useUserTable(
   ]);
 
   useEffect(() => {
-    fetchUsers({ search: searchValue, page: currentPage, page_size: pageSize });
-  }, [currentPage, pageSize, searchValue]);
+    fetchUsers({
+      search: searchValue,
+      page: currentPage,
+      page_size: pageSize,
+      employment_status: employmentStatus,
+    });
+  }, [currentPage, pageSize, searchValue, employmentStatus]);
 
   return {
     tableData,
@@ -271,6 +289,12 @@ export function useUserTable(
     currentPage,
     pageSize,
     searchValue,
+    employmentStatus,
+    setEmploymentStatus: (value: string) => {
+      employmentStatusRef.current = value;
+      setEmploymentStatus(value);
+      setCurrentPage(1);
+    },
     selectedRowKeys,
     fetchUsers,
     handleUserSearch,
@@ -302,7 +326,7 @@ export function useGroupManagement(
   searchValue: string,
   currentPage: number,
   pageSize: number,
-  fetchTreeData: () => Promise<void>,
+  fetchTreeData: () => Promise<ExtendedTreeDataNode[]>,
   fetchUsers: (params: any) => Promise<void>,
   setSelectedTreeKeys: React.Dispatch<React.SetStateAction<React.Key[]>>,
   setSelectedRowKeys: React.Dispatch<React.SetStateAction<React.Key[]>>,
@@ -323,6 +347,31 @@ export function useGroupManagement(
     setAddGroupModalOpen(true);
   }, []);
 
+  const clearSelectionIfMissing = useCallback((nextTree: ExtendedTreeDataNode[]) => {
+    if (selectedTreeKeys.length === 0) {
+      return;
+    }
+    if (nodeExistsInTree(nextTree, selectedTreeKeys[0])) {
+      return;
+    }
+    setSelectedTreeKeys([]);
+    setSelectedRowKeys([]);
+    fetchUsers({
+      search: searchValue,
+      page: currentPage,
+      page_size: pageSize,
+      group_id: undefined,
+    });
+  }, [
+    selectedTreeKeys,
+    setSelectedTreeKeys,
+    setSelectedRowKeys,
+    fetchUsers,
+    searchValue,
+    currentPage,
+    pageSize,
+  ]);
+
   const handleGroupAction = useCallback(async (action: string, groupKey: number) => {
     const node = findNodeByKey(treeData, groupKey);
     if (node && node.hasAuth === false) {
@@ -334,7 +383,7 @@ export function useGroupManagement(
         setCurrentParentGroupKey(groupKey);
         setAddSubGroupModalOpen(true);
         break;
-      case 'edit':
+      case 'edit': {
         const editGroup = findNodeByKey(treeData, groupKey);
         if (editGroup) {
           groupEditModalRef.current?.showModal({
@@ -342,19 +391,27 @@ export function useGroupManagement(
             groupId: groupKey,
             groupName: editGroup.title as string,
             roleIds: editGroup.roleIds || [],
+            canRename: editGroup.syncSource == null || editGroup.parentId == null,
+            parentPath: groupAncestorPath(treeData, groupKey),
+            isVirtual: editGroup.isVirtual === true,
+            syncSource: editGroup.syncSource ?? null,
           });
         }
         break;
-      case 'delete':
+      }
+      case 'delete': {
         const targetGroup = findNodeByKey(treeData, groupKey);
+        if (targetGroup?.syncSource != null) {
+          return;
+        }
         if (targetGroup) {
           const groupHasChildren = hasChildren(targetGroup);
           const confirmContent = groupHasChildren
-            ? t('system.group.deleteWithChildrenWarning') + '' + t('common.delConfirmCxt')
-            : t('common.delConfirmCxt');
+            ? `${t('system.group.archiveWithChildrenWarning')}${t('system.group.archiveConfirmCxt')}`
+            : t('system.group.archiveConfirmCxt');
 
           confirm({
-            title: t('common.delConfirm'),
+            title: t('system.group.archiveConfirm'),
             content: confirmContent,
             centered: true,
             okText: t('common.confirm'),
@@ -362,31 +419,36 @@ export function useGroupManagement(
             async onOk() {
               try {
                 await deleteTeam({ id: groupKey });
-                message.success(t('common.delSuccess'));
+                message.success(t('system.group.archiveSuccess'));
 
-                const isSelectedDeleted = selectedTreeKeys.includes(groupKey);
-                await fetchTreeData();
+                const nextTree = await fetchTreeData();
                 await refreshUserInfo();
-
-                if (isSelectedDeleted) {
-                  setSelectedTreeKeys([]);
-                  setSelectedRowKeys([]);
-                  fetchUsers({
-                    search: searchValue,
-                    page: currentPage,
-                    page_size: pageSize,
-                    group_id: undefined,
-                  });
+                clearSelectionIfMissing(nextTree);
+              } catch (err) {
+                if (isSilentRequestError(err)) {
+                  return;
                 }
-              } catch {
-                message.error(t('common.delFailed'));
+                const msg = err instanceof Error && err.message
+                  ? err.message
+                  : t('system.group.archiveFailed');
+                message.error(msg);
               }
             },
           });
         }
         break;
+      }
     }
-  }, [treeData, groupEditModalRef, confirm, deleteTeam, selectedTreeKeys, fetchTreeData, refreshUserInfo, setSelectedTreeKeys, setSelectedRowKeys, fetchUsers, searchValue, currentPage, pageSize, t]);
+  }, [
+    treeData,
+    groupEditModalRef,
+    confirm,
+    deleteTeam,
+    fetchTreeData,
+    refreshUserInfo,
+    clearSelectionIfMissing,
+    t,
+  ]);
 
   const onAddGroup = useCallback(async () => {
     try {

@@ -5,6 +5,7 @@ import { Alert, Button, Descriptions, Empty } from 'antd';
 import { CopyOutlined } from '@ant-design/icons';
 import { useTranslation } from '@/utils/i18n';
 import { useCopy } from '@/hooks/useCopy';
+import { withProductBrand } from '@/app/alarm/utils/productBrand';
 import {
   AlertSourceIntegrationGuide,
   IntegrationGuideFieldMappingItem,
@@ -26,6 +27,50 @@ const sectionBodyClassName = 'px-5 py-4';
 const codeBlockClassName = 'relative overflow-hidden rounded-[16px] border border-[var(--color-border-1)] bg-[var(--color-fill-1)] px-5 py-4';
 const copyIconClassName = 'absolute top-4 right-4 cursor-pointer text-[var(--color-text-3)] transition hover:text-[var(--color-primary)]';
 const cardClassName = 'rounded-[16px] border border-[var(--color-border-1)] bg-[var(--color-fill-1)] px-4 py-3.5';
+
+const zabbixStepFigures: { match: RegExp; items: { src: string; alt: string; place?: 'parameters' | 'script' }[] }[] = [
+  {
+    match: /绑定|bind the media/i,
+    items: [{ src: '/guide-assets/zabbix/08-user-media.png', alt: '用户的报警媒介里选择这条 Webhook' }],
+  },
+  {
+    match: /消息模板|message template/i,
+    items: [
+      { src: '/guide-assets/zabbix/03-message-templates.png', alt: '媒介的消息模板：问题、问题恢复、问题更新' },
+      { src: '/guide-assets/zabbix/04-problem-template.png', alt: '问题消息模板' },
+      { src: '/guide-assets/zabbix/05-recovery-template.png', alt: '问题恢复消息模板' },
+    ],
+  },
+  {
+    match: /参数|parameter/i,
+    items: [
+      { src: '/guide-assets/zabbix/02-media-type.png', alt: 'Webhook 媒介的参数表', place: 'parameters' },
+      { src: '/guide-assets/zabbix/06-script.png', alt: '脚本用 ProblemId 组装事件', place: 'script' },
+      { src: '/guide-assets/zabbix/07-script-request.png', alt: '脚本 POST 到回调地址并带上 SECRET', place: 'script' },
+    ],
+  },
+  {
+    match: /action|动作/i,
+    items: [
+      { src: '/guide-assets/zabbix/09-trigger-actions.png', alt: '触发器动作列表' },
+      { src: '/guide-assets/zabbix/10-action-operations.png', alt: '操作和恢复操作都通过这条媒介发送' },
+    ],
+  },
+  {
+    match: /media type|媒介/i,
+    items: [{ src: '/guide-assets/zabbix/01-media-list.png', alt: '告警、媒介，类型为 Webhook' }],
+  },
+];
+
+const figuresForStep = (title: string) => zabbixStepFigures.find((entry) => entry.match.test(title))?.items || [];
+
+type ZabbixStepKind = 'values' | 'script' | 'other';
+
+const zabbixStepKind = (title: string): ZabbixStepKind => {
+  if (/参数|parameter/i.test(title)) return 'script';
+  if (/三个值|determine the three/i.test(title)) return 'values';
+  return 'other';
+};
 
 const zabbixParameterDefaults = {
   URL: 'guide.webhook_url',
@@ -128,14 +173,14 @@ const renderCheckContent = (check?: IntegrationGuideVerificationCheck) => {
   return (
     <>
       {check.summary ? (
-        <div className="text-[12px] leading-5 text-[var(--color-text-2)]">{check.summary}</div>
+        <div className="text-[12px] leading-5 text-[var(--color-text-2)]">{withProductBrand(check.summary)}</div>
       ) : null}
       {check.steps?.length ? (
         <ul className="mt-2 space-y-2 text-[12px] leading-5 text-[var(--color-text-2)]">
           {check.steps.map((step, index) => (
             <li key={`${step}-${index}`} className="flex gap-2">
               <span className="mt-[2px] h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--color-primary)]" />
-              <span>{step}</span>
+              <span>{withProductBrand(step)}</span>
             </li>
           ))}
         </ul>
@@ -149,7 +194,7 @@ const renderCheckContent = (check?: IntegrationGuideVerificationCheck) => {
             {check.expected_results.map((result, index) => (
               <li key={`${result}-${index}`} className="flex gap-2">
                 <span className="mt-[2px] h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--color-success)]" />
-                <span>{result}</span>
+                <span>{withProductBrand(result)}</span>
               </li>
             ))}
           </ul>
@@ -162,6 +207,7 @@ const renderCheckContent = (check?: IntegrationGuideVerificationCheck) => {
 const ZabbixGuide: React.FC<ZabbixGuideProps> = ({ guide, credentialsSlot, selectedTeamSecret }) => {
   const { t } = useTranslation();
   const { copy } = useCopy();
+  const brand = (value?: string | null) => withProductBrand(value || '');
 
   const sourceSecret = guide?.headers?.SECRET ? String(guide.headers.SECRET) : '';
   const effectiveSecret = selectedTeamSecret || '';
@@ -358,8 +404,109 @@ const ZabbixGuide: React.FC<ZabbixGuideProps> = ({ guide, credentialsSlot, selec
     },
   ].filter((item) => item.masked || item.value);
 
+  const remindersFor = (kind: ZabbixStepKind) => (guide.key_reminders || []).filter((item) => {
+    const aboutProblem = /ProblemId|problem id/i.test(item);
+    if (kind === 'script') return aboutProblem;
+    if (kind === 'values') return !aboutProblem;
+    return false;
+  });
+
+  const connectionValues = (
+    <Descriptions bordered size="small" column={1} labelStyle={{ width: 180, fontSize: 12, color: 'var(--color-text-3)' }}>
+      {descriptionItems.map((item) => (
+        <Descriptions.Item key={item.key} label={item.label}>
+          <div className="flex min-w-0 items-center gap-2">
+            <span className={`min-w-0 flex-1 break-all font-mono text-[13px] leading-6 ${item.copyable ? 'text-[var(--color-text-1)]' : 'text-[var(--color-text-3)]'}`}>
+              {item.display}
+            </span>
+            {item.copyable ? (
+              <Button type="link" size="small" aria-label={t('common.copy')} icon={<CopyOutlined aria-hidden="true" />} onClick={() => copy(item.value || '')} />
+            ) : null}
+          </div>
+        </Descriptions.Item>
+      ))}
+      {Object.entries(guide.headers || {})
+        .filter(([key]) => key !== 'SECRET')
+        .map(([key, value]) => (
+          <Descriptions.Item key={key} label={`${t('integration.headers')} · ${key}`}>
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="min-w-0 flex-1 break-all font-mono text-[13px] leading-6 text-[var(--color-text-1)]">
+                {String(value ?? '')}
+              </span>
+              <Button type="link" size="small" aria-label={t('common.copy')} icon={<CopyOutlined aria-hidden="true" />} onClick={() => copy(String(value || ''))} />
+            </div>
+          </Descriptions.Item>
+        ))}
+    </Descriptions>
+  );
+
+  const parameterTable = parameterRows.length ? (
+    <div className="overflow-hidden rounded-[16px] border border-[var(--color-border-1)] bg-[var(--color-bg-1)]">
+      <div className="grid grid-cols-[minmax(160px,220px)_minmax(0,1fr)] border-b border-[var(--color-border-1)] bg-[color-mix(in_srgb,var(--color-primary)_4%,var(--color-bg-1))]">
+        <div className="px-4 py-3 text-[11px] font-semibold uppercase tracking-[0.08em] text-[var(--color-text-3)]">
+          {t('common.name')}
+        </div>
+        <div className="px-4 py-3 text-[11px] font-semibold uppercase tracking-[0.08em] text-[var(--color-text-3)]">
+          {t('common.value')}
+        </div>
+      </div>
+      {parameterRows.map((item, index) => (
+        <div
+          key={item.key}
+          className={`grid grid-cols-[minmax(160px,220px)_minmax(0,1fr)] ${index !== parameterRows.length - 1 ? 'border-b border-[var(--color-border-1)]' : ''}`}
+        >
+          <div className="flex flex-col gap-1 px-4 py-3">
+            <span className="font-mono text-[13px] font-semibold leading-6 text-[var(--color-text-1)]">{item.name}</span>
+            {item.required !== undefined ? (
+              <span className={`text-[11px] font-medium leading-4 ${item.required ? 'text-[var(--color-error)]' : 'text-[var(--color-text-3)]'}`}>
+                {item.required ? t('common.required') : t('integration.zabbixOptional')}
+              </span>
+            ) : null}
+          </div>
+          <div className="min-w-0 px-4 py-3">
+            <div className="flex min-w-0 items-start gap-2">
+              <span className={`min-w-0 flex-1 break-all font-mono text-[13px] leading-6 ${item.copyable ? 'text-[var(--color-text-1)]' : 'text-[var(--color-text-3)]'}`}>
+                {item.displayValue || '--'}
+              </span>
+              {item.copyable ? (
+                <Button type="link" size="small" aria-label={t('common.copy')} icon={<CopyOutlined aria-hidden="true" />} onClick={() => copy(item.value)} />
+              ) : null}
+            </div>
+            {item.description ? (
+              <div className="mt-1 text-[12px] leading-5 text-[var(--color-text-2)]">{brand(item.description)}</div>
+            ) : null}
+          </div>
+        </div>
+      ))}
+    </div>
+  ) : null;
+
+  const fieldMappingList = fieldMappings.length ? (
+    <div className="space-y-2">
+      {fieldMappings.map((item, index) => (
+        <div key={`${item.bk_lite_field || 'field'}-${index}`} className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] leading-6">
+          <span className="font-mono font-semibold text-[var(--color-text-1)]">{item.bk_lite_field || '--'}</span>
+          <span className="text-[var(--color-text-3)]">←</span>
+          <span className="break-all text-[var(--color-text-2)]">{brand(item.upstream_source || item.zabbix_field || '--')}</span>
+        </div>
+      ))}
+    </div>
+  ) : null;
+
+  const scriptTemplate = guide.script_template ? (
+    <div className={codeBlockClassName}>
+      <pre className="overflow-x-auto pr-10 text-[13px] leading-6 text-[var(--color-text-1)] whitespace-pre-wrap break-all">
+        <code>{brand(applyEffectiveWebhookUrl(applyTeamSecret(guide.script_template)))}</code>
+      </pre>
+      <CopyOutlined
+        className={effectiveSecret ? copyIconClassName : `${copyIconClassName} cursor-not-allowed`}
+        onClick={() => effectiveSecret && copy(brand(applyEffectiveWebhookUrl(applyTeamSecret(guide.script_template))) || '')}
+      />
+    </div>
+  ) : null;
+
   return (
-    <div className="space-y-4 px-[10px] py-4 max-h-[calc(100vh-330px)] overflow-y-auto">
+    <div className="guide-scroll space-y-4 px-[10px] py-4 pr-10 max-h-[calc(100vh-330px)] overflow-y-auto">
       {credentialsSlot ? (
         <section className={sectionClassName}>
           <div className={sectionHeaderClassName}>
@@ -379,171 +526,9 @@ const ZabbixGuide: React.FC<ZabbixGuideProps> = ({ guide, credentialsSlot, selec
           showIcon
           className="rounded-[18px] border-[var(--color-border-1)] bg-[color-mix(in_srgb,var(--color-primary)_4%,var(--color-bg-1))]"
           message={t('integration.zabbixGuideOverview')}
-          description={<span className="text-[13px] leading-6 text-[var(--color-text-2)]">{guide.description}</span>}
+          description={<span className="text-[13px] leading-6 text-[var(--color-text-2)]">{brand(guide.description)}</span>}
         />
       ) : null}
-
-      {guide.key_reminders?.length ? (
-        <section className={sectionClassName}>
-          <div className={sectionHeaderClassName}>
-            <div className="text-[16px] font-semibold leading-6 text-[var(--color-text-1)]">
-              {t('integration.zabbixKeyReminders')}
-            </div>
-          </div>
-          <div className={`${sectionBodyClassName} space-y-2`}>
-            {guide.key_reminders.map((item, index) => (
-              <div key={`${item}-${index}`} className="flex items-start gap-2 rounded-[14px] bg-[var(--color-fill-1)] px-3.5 py-3 text-[12px] leading-5 text-[var(--color-text-2)]">
-                <span className="mt-[2px] h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--color-primary)]" />
-                <span>{item}</span>
-              </div>
-            ))}
-          </div>
-        </section>
-      ) : null}
-
-      <section className={sectionClassName}>
-        <div className={sectionHeaderClassName}>
-          <div className="text-[16px] font-semibold leading-6 text-[var(--color-text-1)]">
-            {t('integration.zabbixConnectionValues')}
-          </div>
-          <div className="mt-1 text-[12px] leading-5 text-[var(--color-text-3)]">
-            {t('integration.zabbixConnectionValuesHelp')}
-          </div>
-        </div>
-        <div className={sectionBodyClassName}>
-          <Descriptions bordered size="small" column={1} labelStyle={{ width: 180, fontSize: 12, color: 'var(--color-text-3)' }}>
-            {descriptionItems.map((item) => (
-              <Descriptions.Item key={item.key} label={item.label}>
-                <div className="flex min-w-0 items-center gap-2">
-                  <span className={`min-w-0 flex-1 break-all font-mono text-[13px] leading-6 ${item.copyable ? 'text-[var(--color-text-1)]' : 'text-[var(--color-text-3)]'}`}>
-                    {item.display}
-                  </span>
-                  {item.copyable ? (
-                    <Button type="link" size="small" aria-label={t('common.copy')} icon={<CopyOutlined aria-hidden="true" />} onClick={() => copy(item.value || '')} />
-                  ) : null}
-                </div>
-              </Descriptions.Item>
-            ))}
-            {Object.entries(guide.headers || {})
-              .filter(([key]) => key !== 'SECRET')
-              .map(([key, value]) => (
-                <Descriptions.Item key={key} label={`${t('integration.headers')} · ${key}`}>
-                  <div className="flex min-w-0 items-center gap-2">
-                    <span className="min-w-0 flex-1 break-all font-mono text-[13px] leading-6 text-[var(--color-text-1)]">
-                      {String(value ?? '')}
-                    </span>
-                    <Button type="link" size="small" aria-label={t('common.copy')} icon={<CopyOutlined aria-hidden="true" />} onClick={() => copy(String(value || ''))} />
-                  </div>
-                </Descriptions.Item>
-              ))}
-          </Descriptions>
-        </div>
-      </section>
-
-      <section className={sectionClassName}>
-        <div className={sectionHeaderClassName}>
-          <div className="text-[16px] font-semibold leading-6 text-[var(--color-text-1)]">
-            {t('integration.zabbixParameterMapping')}
-          </div>
-          <div className="mt-1 text-[12px] leading-5 text-[var(--color-text-3)]">
-            {t('integration.zabbixParameterMappingHelp')}
-          </div>
-        </div>
-        <div className={sectionBodyClassName}>
-          {parameterRows.length ? (
-            <div className="overflow-hidden rounded-[16px] border border-[var(--color-border-1)] bg-[var(--color-fill-1)]">
-              <div className="grid grid-cols-[minmax(160px,220px)_minmax(0,1fr)] border-b border-[var(--color-border-1)] bg-[color-mix(in_srgb,var(--color-primary)_4%,var(--color-fill-1))]">
-                <div className="px-4 py-3 text-[11px] font-semibold uppercase tracking-[0.08em] text-[var(--color-text-3)]">
-                  {t('common.name')}
-                </div>
-                <div className="px-4 py-3 text-[11px] font-semibold uppercase tracking-[0.08em] text-[var(--color-text-3)]">
-                  {t('common.value')}
-                </div>
-              </div>
-              {parameterRows.map((item, index) => (
-                <div
-                  key={item.key}
-                  className={`grid grid-cols-[minmax(160px,220px)_minmax(0,1fr)] ${index !== parameterRows.length - 1 ? 'border-b border-[var(--color-border-1)]' : ''}`}
-                >
-                  <div className="flex flex-col gap-1 px-4 py-3">
-                    <span className="font-mono text-[13px] font-semibold leading-6 text-[var(--color-text-1)]">{item.name}</span>
-                    {item.required !== undefined ? (
-                      <span className={`text-[11px] font-medium leading-4 ${item.required ? 'text-[var(--color-error)]' : 'text-[var(--color-text-3)]'}`}>
-                        {item.required ? t('common.required') : t('integration.zabbixOptional')}
-                      </span>
-                    ) : null}
-                  </div>
-                  <div className="min-w-0 px-4 py-3">
-                    <div className="flex min-w-0 items-start gap-2">
-                      <span className={`min-w-0 flex-1 break-all font-mono text-[13px] leading-6 ${item.copyable ? 'text-[var(--color-text-1)]' : 'text-[var(--color-text-3)]'}`}>
-                        {item.displayValue || '--'}
-                      </span>
-                      {item.copyable ? (
-                        <Button type="link" size="small" aria-label={t('common.copy')} icon={<CopyOutlined aria-hidden="true" />} onClick={() => copy(item.value)} />
-                      ) : null}
-                    </div>
-                    {item.description ? (
-                      <div className="mt-1 text-[12px] leading-5 text-[var(--color-text-2)]">{item.description}</div>
-                    ) : null}
-                  </div>
-                </div>
-              ))}
-            </div>
-          ) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('common.noData')} />}
-        </div>
-      </section>
-
-      <section className={sectionClassName}>
-        <div className={sectionHeaderClassName}>
-          <div className="text-[16px] font-semibold leading-6 text-[var(--color-text-1)]">
-            {t('integration.eventFieldsMapping')}
-          </div>
-        </div>
-        <div className={`${sectionBodyClassName} space-y-3`}>
-          {fieldMappings.length ? fieldMappings.map((item, index) => (
-            <div key={`${item.bk_lite_field || 'field'}-${index}`} className={cardClassName}>
-              <div className="text-[11px] font-medium uppercase tracking-[0.08em] text-[var(--color-text-3)]">
-                {t('integration.zabbixMapsTo')}
-              </div>
-              <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
-                <span className="font-mono text-[13px] font-semibold leading-6 text-[var(--color-text-1)]">
-                  {item.bk_lite_field || '--'}
-                </span>
-                <span className="text-[var(--color-text-3)]">←</span>
-                <span className="text-[13px] leading-6 text-[var(--color-text-2)] break-all">
-                  {item.upstream_source || item.zabbix_field || '--'}
-                </span>
-              </div>
-            </div>
-          )) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('common.noData')} />}
-        </div>
-      </section>
-
-      <section className={sectionClassName}>
-        <div className={sectionHeaderClassName}>
-          <div className="text-[16px] font-semibold leading-6 text-[var(--color-text-1)]">
-            {t('integration.zabbixScriptTemplate')}
-          </div>
-          <div className="mt-1 text-[12px] leading-5 text-[var(--color-text-3)]">
-            {t('integration.zabbixScriptTemplateHelp')}
-          </div>
-        </div>
-        <div className={sectionBodyClassName}>
-          {guide.script_template ? (
-            <div className={codeBlockClassName}>
-              <pre className="overflow-x-auto pr-10 text-[13px] leading-6 text-[var(--color-text-1)] whitespace-pre-wrap break-all">
-                <code>{applyEffectiveWebhookUrl(applyTeamSecret(guide.script_template))}</code>
-              </pre>
-              <CopyOutlined
-                className={effectiveSecret ? copyIconClassName : `${copyIconClassName} cursor-not-allowed`}
-                onClick={() => effectiveSecret && copy(applyEffectiveWebhookUrl(applyTeamSecret(guide.script_template)) || '')}
-              />
-            </div>
-          ) : (
-            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('common.noData')} />
-          )}
-        </div>
-      </section>
 
       <section className={sectionClassName}>
         <div className={sectionHeaderClassName}>
@@ -552,28 +537,77 @@ const ZabbixGuide: React.FC<ZabbixGuideProps> = ({ guide, credentialsSlot, selec
           </div>
         </div>
         <div className={`${sectionBodyClassName} space-y-3`}>
-          {setupSteps.length ? setupSteps.map((step, index) => (
+          {setupSteps.length ? setupSteps.map((step, index) => {
+            const kind = zabbixStepKind(step.title);
+            const reminders = remindersFor(kind);
+            return (
             <div key={step.key} className={cardClassName}>
               <div className="flex gap-3">
                 <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[var(--color-primary-bg-active)] text-[12px] font-semibold text-[var(--color-primary)]">
                   {index + 1}
                 </div>
                 <div className="min-w-0 flex-1">
-                  <div className="text-[13px] font-semibold leading-6 text-[var(--color-text-1)]">{step.title}</div>
+                  <div className="text-[13px] font-semibold leading-6 text-[var(--color-text-1)]">{brand(step.title)}</div>
                   {step.items.length ? (
                     <ul className="mt-2 space-y-2 text-[12px] leading-5 text-[var(--color-text-2)]">
                       {step.items.map((item, itemIndex) => (
                         <li key={`${item}-${itemIndex}`} className="flex gap-2">
                           <span className="mt-[2px] h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--color-primary)]" />
-                          <span>{item}</span>
+                          <span>{brand(item)}</span>
                         </li>
                       ))}
                     </ul>
                   ) : null}
+                  {reminders.length ? (
+                    <div className="mt-3 space-y-2">
+                      {reminders.map((item) => (
+                        <div key={item} className="text-[12px] leading-5 text-[var(--color-text-2)]">{brand(item)}</div>
+                      ))}
+                    </div>
+                  ) : null}
+                  {kind === 'values' ? <div className="mt-3">{connectionValues}</div> : null}
+                  {kind === 'script' ? (
+                    <div className="mt-3 space-y-4">
+                      {figuresForStep(step.title).filter((figure) => figure.place === 'parameters').map((figure) => (
+                        <img key={figure.src} src={figure.src} alt={figure.alt} className="w-full rounded-[12px] border border-[var(--color-border-1)]" />
+                      ))}
+                      {parameterTable ? (
+                        <div>
+                          <div className="mb-2 text-[13px] font-semibold leading-6 text-[var(--color-text-1)]">{t('integration.zabbixParameterMapping')}</div>
+                          <div className="mb-2 text-[12px] leading-5 text-[var(--color-text-3)]">{brand(t('integration.zabbixParameterMappingHelp'))}</div>
+                          {parameterTable}
+                        </div>
+                      ) : null}
+                      {figuresForStep(step.title).filter((figure) => figure.place === 'script').map((figure) => (
+                        <img key={figure.src} src={figure.src} alt={figure.alt} className="w-full rounded-[12px] border border-[var(--color-border-1)]" />
+                      ))}
+                      {scriptTemplate ? (
+                        <div>
+                          <div className="mb-1 text-[13px] font-semibold leading-6 text-[var(--color-text-1)]">{t('integration.zabbixScriptTemplate')}</div>
+                          <div className="mb-2 text-[12px] leading-5 text-[var(--color-text-3)]">{brand(t('integration.zabbixScriptTemplateHelp'))}</div>
+                          {scriptTemplate}
+                        </div>
+                      ) : null}
+                      {fieldMappingList ? (
+                        <div>
+                          <div className="mb-2 text-[13px] font-semibold leading-6 text-[var(--color-text-1)]">{t('integration.eventFieldsMapping')}</div>
+                          {fieldMappingList}
+                        </div>
+                      ) : null}
+                    </div>
+                  ) : figuresForStep(step.title).map((figure) => (
+                    <img
+                      key={figure.src}
+                      src={figure.src}
+                      alt={figure.alt}
+                      className="mt-3 w-full rounded-[12px] border border-[var(--color-border-1)]"
+                    />
+                  ))}
                 </div>
               </div>
             </div>
-          )) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('common.noData')} />}
+            );
+          }) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('common.noData')} />}
         </div>
       </section>
 
@@ -586,7 +620,7 @@ const ZabbixGuide: React.FC<ZabbixGuideProps> = ({ guide, credentialsSlot, selec
         <div className={`${sectionBodyClassName} grid gap-3 xl:grid-cols-3`}>
           {verificationCards.length ? verificationCards.map((item) => (
             <div key={item.key} className={cardClassName}>
-              <div className="text-[13px] font-semibold leading-6 text-[var(--color-text-1)]">{item.title}</div>
+              <div className="text-[13px] font-semibold leading-6 text-[var(--color-text-1)]">{brand(item.title)}</div>
               <div className="mt-2">{renderCheckContent(item.check)}</div>
             </div>
           )) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('common.noData')} />}
@@ -602,7 +636,7 @@ const ZabbixGuide: React.FC<ZabbixGuideProps> = ({ guide, credentialsSlot, selec
         <div className={`${sectionBodyClassName} space-y-3`}>
           {troubleshootingItems.length ? troubleshootingItems.map((item) => (
             <div key={item.key} className={cardClassName}>
-              <div className="text-[13px] font-semibold leading-6 text-[var(--color-text-1)]">{item.symptom || t('integration.zabbixCheckItem')}</div>
+              <div className="text-[13px] font-semibold leading-6 text-[var(--color-text-1)]">{brand(item.symptom) || t('integration.zabbixCheckItem')}</div>
               {item.causes.length ? (
                 <div className="mt-2">
                   <div className="text-[11px] font-medium uppercase tracking-[0.08em] text-[var(--color-text-3)]">
@@ -612,7 +646,7 @@ const ZabbixGuide: React.FC<ZabbixGuideProps> = ({ guide, credentialsSlot, selec
                     {item.causes.map((cause, index) => (
                       <li key={`${cause}-${index}`} className="flex gap-2">
                         <span className="mt-[2px] h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--color-text-3)]" />
-                        <span>{cause}</span>
+                        <span>{brand(cause)}</span>
                       </li>
                     ))}
                   </ul>
@@ -627,7 +661,7 @@ const ZabbixGuide: React.FC<ZabbixGuideProps> = ({ guide, credentialsSlot, selec
                     {item.resolutions.map((resolution, index) => (
                       <li key={`${resolution}-${index}`} className="flex gap-2">
                         <span className="mt-[2px] h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--color-primary)]" />
-                        <span>{resolution}</span>
+                        <span>{brand(resolution)}</span>
                       </li>
                     ))}
                   </ul>

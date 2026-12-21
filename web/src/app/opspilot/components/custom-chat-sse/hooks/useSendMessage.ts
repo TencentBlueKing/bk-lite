@@ -3,6 +3,7 @@
  */
 
 import { useCallback, MutableRefObject } from 'react';
+import { message as antMessage } from 'antd';
 import { v4 as uuidv4 } from 'uuid';
 import { CustomChatMessage } from '@/app/opspilot/types/global';
 
@@ -25,7 +26,7 @@ interface UseSendMessageProps {
     enabled: boolean;
     url: string;
     reason?: string;
-  }) => Promise<void>;
+  }, onAccepted?: () => void) => Promise<void>;
   currentBotMessageRef: MutableRefObject<CustomChatMessage | null>;
   t: (key: string) => string;
 }
@@ -43,9 +44,14 @@ export const useSendMessage = ({
 }: UseSendMessageProps) => {
   
   const sendMessage = useCallback(
-    async (content: string, currentMessages?: CustomChatMessage[], images?: any[]) => {
-      if ((!content && !images?.length) || loading || !token) {
-        return;
+    async (
+      content: string,
+      currentMessages?: CustomChatMessage[],
+      attachments?: any[],
+      choice?: { choiceId?: string; optionKey?: string; selectedKeys?: string[]; replyToChoiceId?: string },
+    ) => {
+      if ((!content && !attachments?.length) || loading || !token) {
+        return false;
       }
 
       setLoading(true);
@@ -56,7 +62,13 @@ export const useSendMessage = ({
         role: 'user',
         createAt: new Date().toISOString(),
         updateAt: new Date().toISOString(),
-        ...(images && images.length > 0 && { images })
+        ...(attachments && attachments.length > 0 && { attachments }),
+        ...(choice?.choiceId ? {
+          choiceId: choice.choiceId,
+          choiceOption: choice.optionKey || '',
+          choiceOptions: choice.selectedKeys,
+        } : {}),
+        ...(choice?.replyToChoiceId ? { replyToChoiceId: choice.replyToChoiceId } : {}),
       };
 
       const botLoadingMessage: CustomChatMessage = {
@@ -71,23 +83,47 @@ export const useSendMessage = ({
       currentBotMessageRef.current = botLoadingMessage;
 
       const messagesToUse = currentMessages || messages;
-      const updatedMessages = [...messagesToUse, newUserMessage, botLoadingMessage];
-      updateMessages(updatedMessages);
+      // 用函数式更新追加，避免绝对数组覆盖正在流式写入的正文
+      const appendTurn = () => updateMessages(prev => {
+        const last = prev[prev.length - 1];
+        if (!choice?.choiceId || !choice.optionKey || !last?.userChoiceRequests) {
+          return [...prev, newUserMessage, botLoadingMessage];
+        }
+        const selected = choice.selectedKeys || [choice.optionKey];
+        const requests = last.userChoiceRequests.map(card => card.choice_id === choice.choiceId
+          ? { ...card, status: 'submitted' as const, selected } : card);
+        return [...prev.slice(0, -1), { ...last, userChoiceRequests: requests }, newUserMessage, botLoadingMessage];
+      });
+      const answeringChoice = Boolean(choice?.choiceId || choice?.replyToChoiceId);
+      if (!answeringChoice) appendTurn();
 
       try {
         if (handleSendMessage) {
           const result = await handleSendMessage(content, messagesToUse, newUserMessage);
 
           if (result === null) {
-            updateMessages(messagesToUse);
+            updateMessages(prev => prev.filter(
+              msg => msg.id !== newUserMessage.id && msg.id !== botLoadingMessage.id
+            ));
             setLoading(false);
-            return;
+            return false;
           }
 
           const { url, payload, interruptRequest } = result;
-          await handleSSEStream(url, payload, botLoadingMessage, interruptRequest);
+          let accepted = !answeringChoice;
+          const acceptChoice = () => {
+            accepted = true;
+            appendTurn();
+          };
+          await handleSSEStream(url, payload, botLoadingMessage, interruptRequest, answeringChoice ? acceptChoice : undefined);
+          return accepted;
         }
       } catch (error: any) {
+        if (answeringChoice) {
+          antMessage.error(t('chat.sendFailed'));
+          setLoading(false);
+          return false;
+        }
         console.error(`${t('chat.sendFailed')}:`, error);
 
         updateMessages(prevMessages =>
@@ -99,6 +135,7 @@ export const useSendMessage = ({
         );
         setLoading(false);
       }
+      return false;
     },
     [loading, token, messages, handleSendMessage, handleSSEStream, updateMessages, setLoading, currentBotMessageRef, t]
   );

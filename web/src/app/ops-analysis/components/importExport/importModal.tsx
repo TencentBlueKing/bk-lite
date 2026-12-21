@@ -10,12 +10,12 @@ import {
   Radio,
   Alert,
   Typography,
+  Input,
 } from 'antd';
 import {
   InboxOutlined,
   CheckCircleOutlined,
   CloseCircleOutlined,
-  ExclamationCircleFilled,
 } from '@ant-design/icons';
 import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
 import { useTranslation } from '@/utils/i18n';
@@ -26,6 +26,14 @@ import {
   ConflictItem,
   ConflictDecision,
 } from '../../api/importExport';
+import {
+  buildSecretSupplements,
+  getSecretSupplementKey,
+  getVisibleImportWarnings,
+  hasBlockingImportWarnings,
+  SECRET_PLACEHOLDER_WARNING_CODE,
+  SecretSupplementValues,
+} from './secretSupplements';
 import type { UploadFile, UploadProps } from 'antd';
 
 const { Dragger } = Upload;
@@ -52,6 +60,7 @@ const ImportModal: React.FC<ImportModalProps> = ({
   const [yamlContent, setYamlContent] = useState('');
   const [precheckData, setPrecheckData] = useState<PrecheckResponse | null>(null);
   const [conflictDecisions, setConflictDecisions] = useState<Record<string, any>>({});
+  const [secretSupplementValues, setSecretSupplementValues] = useState<SecretSupplementValues>({});
   const [submitResult, setSubmitResult] = useState<ImportSubmitResponse | null>(null);
   const [errorMessage, setErrorMessage] = useState('');
   const [fileList, setFileList] = useState<UploadFile[]>([]);
@@ -62,6 +71,7 @@ const ImportModal: React.FC<ImportModalProps> = ({
     setYamlContent('');
     setPrecheckData(null);
     setConflictDecisions({});
+    setSecretSupplementValues({});
     setSubmitResult(null);
     setErrorMessage('');
     setFileList([]);
@@ -112,6 +122,7 @@ const ImportModal: React.FC<ImportModalProps> = ({
       try {
         const text = await file.text();
         setYamlContent(text);
+        setSecretSupplementValues({});
         const res = await importPrecheck({
           yaml_content: text,
           target_directory_id: targetDirectoryId,
@@ -156,6 +167,11 @@ const ImportModal: React.FC<ImportModalProps> = ({
         yaml_content: yamlContent,
         target_directory_id: targetDirectoryId,
         conflict_decisions: decisions,
+        secret_supplements: buildSecretSupplements(
+          precheckData?.warnings || [],
+          conflictDecisions,
+          secretSupplementValues,
+        ),
       });
 
       if (res.success) {
@@ -190,7 +206,7 @@ const ImportModal: React.FC<ImportModalProps> = ({
                 <p className="ant-upload-text">
                   {t('opsAnalysisSidebar.importUploadText')}
                 </p>
-                <p className="ant-upload-hint text-gray-400 mt-2">
+                <p className="ant-upload-hint mt-2 text-[var(--color-text-3)]">
                   {t('opsAnalysisSidebar.importUploadHint')}
                 </p>
               </Dragger>
@@ -207,7 +223,7 @@ const ImportModal: React.FC<ImportModalProps> = ({
             title: t('opsAnalysisSidebar.objectName'),
             dataIndex: 'object_key',
             key: 'object_key',
-            width: '34%',
+            width: '30%',
             render: (value: string) => (
               <EllipsisWithTooltip
                 text={value}
@@ -226,16 +242,16 @@ const ImportModal: React.FC<ImportModalProps> = ({
             title: t('opsAnalysisSidebar.conflictReason'),
             dataIndex: 'reason',
             key: 'reason',
-            width: '14%',
+            width: '12%',
             render: (value: string) => getConflictReasonLabel(value),
           },
           {
             title: t('opsAnalysisSidebar.conflictAction'),
             key: 'action',
-            width: '38%',
+            width: '44%',
             render: (_: any, record: ConflictItem) => (
               <Radio.Group
-                className="flex items-center whitespace-nowrap"
+                className="flex flex-wrap items-center gap-x-3 gap-y-1"
                 value={conflictDecisions[record.object_key]}
                 onChange={(e) =>
                   setConflictDecisions({
@@ -245,25 +261,34 @@ const ImportModal: React.FC<ImportModalProps> = ({
                 }
               >
                 {record.suggested_actions.includes('skip') && (
-                  <Radio value="skip" className="mr-3">{t('opsAnalysisSidebar.actionSkip')}</Radio>
+                  <Radio value="skip" className="whitespace-nowrap">{t('opsAnalysisSidebar.actionSkip')}</Radio>
                 )}
                 {record.suggested_actions.includes('overwrite') && (
-                  <Radio value="overwrite" className="mr-3">{t('opsAnalysisSidebar.actionOverwrite')}</Radio>
+                  <Radio value="overwrite" className="whitespace-nowrap">{t('opsAnalysisSidebar.actionOverwrite')}</Radio>
                 )}
                 {record.suggested_actions.includes('rename') && (
-                  <Radio value="rename">{t('opsAnalysisSidebar.actionRename')}</Radio>
+                  <Radio value="rename" className="whitespace-nowrap">{t('opsAnalysisSidebar.actionRename')}</Radio>
+                )}
+                {record.suggested_actions.includes('reuse_target') && (
+                  <Radio value="reuse_target" className="whitespace-nowrap">{t('opsAnalysisSidebar.actionReuseTarget')}</Radio>
+                )}
+                {record.suggested_actions.includes('import_as_new') && (
+                  <Radio value="import_as_new" className="whitespace-nowrap">{t('opsAnalysisSidebar.actionImportAsNew')}</Radio>
                 )}
               </Radio.Group>
             ),
           },
         ];
 
-        const filteredWarnings = precheckData?.warnings?.filter((w) => {
-          if (!w.object_key) return true;
-          const decision = conflictDecisions[w.object_key];
-          return decision !== 'skip';
-        }) || [];
-        const hasBlockingWarnings = filteredWarnings.length > 0;
+        const filteredWarnings = getVisibleImportWarnings(
+          precheckData?.warnings || [],
+          conflictDecisions,
+        );
+        const hasBlockingWarnings = hasBlockingImportWarnings(
+          precheckData?.warnings || [],
+          conflictDecisions,
+          secretSupplementValues,
+        );
 
         return (
           <div className="py-4">
@@ -272,26 +297,51 @@ const ImportModal: React.FC<ImportModalProps> = ({
             )}
             
             {filteredWarnings.length > 0 && (
-              <div className="mb-4 rounded-lg border border-[#FFD591] bg-[#FFFBE6] px-5 py-4">
-                <div className="flex items-start gap-2">
-                  <ExclamationCircleFilled
-                    className="mt-1 text-base leading-none text-[#FAAD14]"
-                  />
-                  <div className="min-w-0 flex-1">
-                    <div className="text-sm font-medium leading-6 text-[rgba(0,0,0,0.88)]">
-                      {t('opsAnalysisSidebar.importWarnings')}
-                    </div>
-                    <ul className="mt-1 mb-0 text-sm leading-6 text-[rgba(0,0,0,0.65)]">
-                      {filteredWarnings.map((w, idx) => (
-                        <li key={idx}>{w.message}</li>
-                      ))}
-                    </ul>
-                  </div>
-                </div>
-              </div>
+              <Alert
+                className="mb-4"
+                type="warning"
+                showIcon
+                message={t('opsAnalysisSidebar.importWarnings')}
+                description={(
+                  <ul className="mt-1 mb-0 text-sm leading-6 text-[var(--color-text-2)]">
+                    {filteredWarnings.map((w, idx) => {
+                      const supplementKey = getSecretSupplementKey(w);
+                      const isSecretPlaceholder = (
+                        w.code === SECRET_PLACEHOLDER_WARNING_CODE && supplementKey
+                      );
+                      const isOverwrite = (
+                        !!w.object_key && conflictDecisions[w.object_key] === 'overwrite'
+                      );
+
+                      return (
+                        <li key={supplementKey || idx} className="mb-2 last:mb-0">
+                          <div>{w.message}</div>
+                          {isSecretPlaceholder && (
+                            <Input.Password
+                              className="mt-1 max-w-xl"
+                              value={secretSupplementValues[supplementKey] || ''}
+                              onChange={(event) => setSecretSupplementValues((current) => ({
+                                ...current,
+                                [supplementKey]: event.target.value,
+                              }))}
+                              placeholder={t(
+                                isOverwrite
+                                  ? 'opsAnalysisSidebar.importSecretOverwritePlaceholder'
+                                  : 'opsAnalysisSidebar.importSecretPlaceholder',
+                              )}
+                              aria-label={`${w.object_key} ${w.field}`}
+                              autoComplete="new-password"
+                            />
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              />
             )}
 
-            <div className="mb-4 flex flex-wrap gap-x-4 gap-y-2 text-gray-600">
+            <div className="mb-4 flex flex-wrap gap-x-4 gap-y-2 text-[var(--color-text-2)]">
               <span>{t('opsAnalysisSidebar.totalObjects')} {precheckData?.counts.total || 0}</span>
               {precheckData?.counts.by_type && Object.entries(precheckData.counts.by_type).map(([k, v]) => (
                 v > 0 ? <span key={k}>{getObjectTypeLabel(k)}: {v}</span> : null
@@ -393,7 +443,7 @@ const ImportModal: React.FC<ImportModalProps> = ({
                   <span>{t('opsAnalysisSidebar.totalCount')} {submitResult.summary.total}</span>
                   <span className="text-green-600">{t('opsAnalysisSidebar.successCount')} {submitResult.summary.success}</span>
                   <span className="text-yellow-600">{t('opsAnalysisSidebar.overwrittenCount')} {submitResult.summary.overwritten}</span>
-                  <span className="text-gray-500">{t('opsAnalysisSidebar.skippedCount')} {submitResult.summary.skipped}</span>
+                  <span className="text-[var(--color-text-3)]">{t('opsAnalysisSidebar.skippedCount')} {submitResult.summary.skipped}</span>
                   <span className="text-red-600">{t('opsAnalysisSidebar.failedCount')} {submitResult.summary.failed}</span>
                 </div>
               }

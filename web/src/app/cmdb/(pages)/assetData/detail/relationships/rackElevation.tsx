@@ -1,18 +1,28 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
-import { Spin, Empty, Alert } from 'antd';
-import { useRouter } from 'next/navigation';
+import { Spin, Alert, message } from 'antd';
+import { useScreenAwareRouter } from '@/console-layout';
+import CompactEmptyState from '@/components/compact-empty-state';
 import { useTranslation } from '@/utils/i18n';
-import { useTheme } from '@/context/theme';
+import { useThemeMode } from '@/theme';
 import { useInstanceApi } from '@/app/cmdb/api/instance';
+import usePermissions from '@/hooks/usePermissions';
 import type { RackLayoutData, RackDevice } from '@/app/cmdb/types/rackRoom';
-import { RACK_TOP, deviceColor, deviceTypeName, TECH } from '@/app/cmdb/utils/rackRoomLayout';
+import { resolveCmdbInstUuid } from '@/app/cmdb/utils/instUuid';
+import { RACK_TOP, U_PX, deviceColor, deviceTypeName, TECH } from '@/app/cmdb/utils/rackRoomLayout';
+import LayoutPlaceModal, { type LayoutPlaceModalRef } from './layoutPlaceModal';
+import {
+  RACK_ROOM_ASSET_PERMISSION_PATH,
+  canPlaceOnEmpty,
+  occupiedUSet,
+} from './rackRoomEdit';
 
 interface Props {
   modelId: string;
-  instId: string;
+  instUuid: string;
   embedded?: boolean;
+  compare?: boolean;
   onDeviceClick?: (d: RackDevice) => void;
 }
 
@@ -23,74 +33,69 @@ const INNER_W = FRAME_W - 56;
 const DEV_X = INNER_X + 12;
 const DEV_W = INNER_W - 24;
 const SVG_W = FRAME_X + FRAME_W + 44;
-const MIN_U = 9;   // 每 U 最小像素（再小就出滚动条）
-const MAX_U = 26;  // 每 U 最大像素（避免太空旷）
 
-const RackElevation: React.FC<Props> = ({ modelId, instId, embedded, onDeviceClick }) => {
+const RackElevation: React.FC<Props> = ({ modelId, instUuid, embedded, compare, onDeviceClick }) => {
   const { t } = useTranslation();
-  const { themeName } = useTheme();
-  const router = useRouter();
+  const { mode } = useThemeMode();
+  const router = useScreenAwareRouter();
   const { getRackLayout } = useInstanceApi();
+  const { hasPermission } = usePermissions(RACK_ROOM_ASSET_PERMISSION_PATH);
+  const placeRef = useRef<LayoutPlaceModalRef>(null);
   const [loading, setLoading] = useState(false);
   const [data, setData] = useState<RackLayoutData | null>(null);
-  const [uPx, setUPx] = useState(16);
-  const scrollRef = useRef<HTMLDivElement>(null);
-  const isDark = themeName === 'dark';
+  const [reloadNonce, setReloadNonce] = useState(0);
+  const isDark = mode === 'dark';
+  const hasAdd = hasPermission(['Add']);
+  const hasEdit = hasPermission(['Edit']);
+  const canPlace = canPlaceOnEmpty({ hasAdd, hasEdit });
 
   useEffect(() => {
-    if (!modelId || !instId) return;
+    if (!modelId || !instUuid) return;
     let cancelled = false;
     setLoading(true);
-    getRackLayout(modelId, instId)
+    getRackLayout(modelId, instUuid)
       .then((res: RackLayoutData) => !cancelled && setData(res))
       .catch(() => !cancelled && setData(null))
       .finally(() => !cancelled && setLoading(false));
     return () => { cancelled = true; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [modelId, instId]);
-
-  // 顶天立地：按从组件顶到视口底的可用高度，动态计算每 U 像素，让机柜撑满
-  useEffect(() => {
-    const calc = () => {
-      const el = scrollRef.current;
-      if (!el || !data || !data.u_count) return;
-      const top = el.getBoundingClientRect().top;
-      const reserve = (data.overlaps.length ? 48 : 0) + (data.unplaced.length ? 48 : 0);
-      const avail = window.innerHeight - top - 46 - reserve;
-      const per = (avail - RACK_TOP * 2 - 8) / data.u_count;
-      setUPx(Math.max(MIN_U, Math.min(MAX_U, per)));
-    };
-    calc();
-    window.addEventListener('resize', calc);
-    return () => window.removeEventListener('resize', calc);
-  }, [data]);
+     
+  }, [modelId, instUuid, reloadNonce]);
 
   const onDevice = (d: RackDevice) => {
     if (onDeviceClick) { onDeviceClick(d); return; }
+    const deviceUuid = resolveCmdbInstUuid(d.inst_uuid);
+    if (!deviceUuid) {
+      message.warning('实例缺少合法 inst_uuid，请先完成 UUID 存量清洗');
+      return;
+    }
     const params = new URLSearchParams({
       icn: '', model_name: d.model_id, model_id: d.model_id,
-      classification_id: '', inst_id: d.inst_id, inst_name: d.inst_name,
+      classification_id: '', inst_uuid: deviceUuid, inst_name: d.inst_name,
     }).toString();
     router.push(`/cmdb/assetData/detail/baseInfo?${params}`);
   };
 
   if (loading) {
     return (
-      <div style={{ padding: 40, textAlign: 'center', background: isDark ? '#141820' : TECH.bg1 }}>
+      <div
+        className="p-10 text-center"
+        style={{ background: isDark ? '#141820' : TECH.bg1 }}
+      >
         <Spin spinning />
       </div>
     );
   }
-  if (!data || !data.u_count) return <Empty description={t('Model.noRackLayout')} />;
+  if (!data || !data.u_count) {
+    return <CompactEmptyState description={t('Model.noRackLayout')} />;
+  }
 
   const u = data.u_count;
+  const uPx = U_PX;
   const svgH = u * uPx + RACK_TOP * 2 + 8;
   const overlapIds = new Set(data.overlaps.flat());
   const yFor = (uStart: number, uSize: number) =>
     RACK_TOP + (u - (uStart + uSize - 1)) * uPx;
-  const step = uPx < 13 ? 3 : 2;
-  const ruler = Array.from({ length: Math.floor(u / step) + 1 }, (_, i) => i * step || 1)
-    .filter((n) => n <= u);
+  const ruler = Array.from({ length: u }, (_, i) => i + 1);
 
   // 冲突设备分道：U 位重叠的设备改为并排半幅显示，互不完全遮挡
   const lane: Record<string, number> = {};
@@ -102,11 +107,26 @@ const RackElevation: React.FC<Props> = ({ modelId, instId, embedded, onDeviceCli
     const used = new Set(active.map((x) => x.lane));
     let l = 0;
     while (used.has(l)) l += 1;
-    lane[d.inst_id] = l;
+    lane[d.inst_uuid] = l;
     active.push({ end: d.u_end, lane: l });
   });
 
   const usedU = u - data.free_u;
+  const occupied = occupiedUSet(data.placed);
+  const svgId = (name: string) =>
+    `rk-${name}-${instUuid.replace(/[^a-zA-Z0-9_-]/g, '')}`;
+  const alerts = (
+    <>
+      {data.overlaps.length > 0 && (
+        <Alert className="rk-alert" banner type="error" showIcon
+          message={t('Model.rackUConflict')} />
+      )}
+      {data.unplaced.length > 0 && (
+        <Alert className="rk-alert" banner type="warning" showIcon
+          message={`${t('Model.rackUnplaced')}: ${data.unplaced.map((d) => d.inst_name).join('、')}`} />
+      )}
+    </>
+  );
 
   return (
     <div className="rk-wrap" style={{ background: isDark ? '#141820' : TECH.bg1 }}>
@@ -117,30 +137,31 @@ const RackElevation: React.FC<Props> = ({ modelId, instId, embedded, onDeviceCli
         <span className="rk-ov-i"><b>{data.free_u}</b><i>{t('Model.rackFreeU')}</i></span>
         <span className="rk-ov-i hl"><b>{data.max_free_u}</b><i>{t('Model.rackContiguousFree')}</i></span>
       </div>
-      <div className="rk-scroll" ref={scrollRef}>
+      {compare ? alerts : null}
+      <div className="rk-scroll">
         <svg width={SVG_W} height={svgH} style={{ display: 'block', margin: '0 auto' }}>
           <defs>
-            <linearGradient id="rkFrame" x1="0" y1="0" x2="1" y2="0">
+            <linearGradient id={svgId('Frame')} x1="0" y1="0" x2="1" y2="0">
               <stop offset="0" stopColor={isDark ? '#18222e' : '#eef4fb'} />
               <stop offset="0.16" stopColor={isDark ? '#202b38' : '#f6f9fd'} />
               <stop offset="0.5" stopColor={isDark ? '#273342' : '#ffffff'} />
               <stop offset="0.84" stopColor={isDark ? '#202b38' : '#f6f9fd'} />
               <stop offset="1" stopColor={isDark ? '#18222e' : '#eef4fb'} />
             </linearGradient>
-            <linearGradient id="rkRail" x1="0" y1="0" x2="1" y2="0">
+            <linearGradient id={svgId('Rail')} x1="0" y1="0" x2="1" y2="0">
               <stop offset="0" stopColor={isDark ? '#253241' : '#e3ebf5'} />
               <stop offset="0.5" stopColor={isDark ? '#151c26' : '#f8fafc'} />
               <stop offset="1" stopColor={isDark ? '#253241' : '#dce6f2'} />
             </linearGradient>
-            <linearGradient id="rkDev" x1="0" y1="0" x2="0" y2="1">
+            <linearGradient id={svgId('Dev')} x1="0" y1="0" x2="0" y2="1">
               <stop offset="0" stopColor={isDark ? '#1b2430' : '#ffffff'} />
               <stop offset="1" stopColor={isDark ? '#151d27' : '#f8fafc'} />
             </linearGradient>
-            <linearGradient id="rkInner" x1="0" y1="0" x2="0" y2="1">
+            <linearGradient id={svgId('Inner')} x1="0" y1="0" x2="0" y2="1">
               <stop offset="0" stopColor={isDark ? '#16202b' : '#ffffff'} />
               <stop offset="1" stopColor={isDark ? '#111821' : '#f6f9fd'} />
             </linearGradient>
-            <filter id="rkSoftShadow" x="-30%" y="-30%" width="160%" height="160%">
+            <filter id={svgId('SoftShadow')} x="-30%" y="-30%" width="160%" height="160%">
               <feDropShadow dx="0" dy={isDark ? '7' : '5'} stdDeviation={isDark ? '8' : '6'}
                 floodColor={isDark ? '#000000' : '#1f334f'} floodOpacity={isDark ? '0.20' : '0.045'} />
             </filter>
@@ -148,27 +169,27 @@ const RackElevation: React.FC<Props> = ({ modelId, instId, embedded, onDeviceCli
 
           {/* 机柜外框 */}
           <rect x={FRAME_X - 6} y={RACK_TOP - 6} width={FRAME_W + 12} height={u * uPx + 12}
-            rx={16} fill="url(#rkFrame)" stroke={isDark ? 'rgba(148,163,184,0.13)' : 'rgba(43,63,96,0.08)'}
-            strokeWidth={0.8} filter="url(#rkSoftShadow)" />
+            rx={16} fill={`url(#${svgId('Frame')})`} stroke={isDark ? 'rgba(148,163,184,0.13)' : 'rgba(43,63,96,0.08)'}
+            strokeWidth={0.8} filter={`url(#${svgId('SoftShadow')})`} />
           <rect x={INNER_X} y={RACK_TOP - 2} width={INNER_W} height={u * uPx + 4}
-            rx={9} fill="url(#rkInner)" stroke={isDark ? 'rgba(148,163,184,0.14)' : 'rgba(43,63,96,0.09)'} strokeWidth={0.75} />
+            rx={9} fill={`url(#${svgId('Inner')})`} stroke={isDark ? 'rgba(148,163,184,0.14)' : 'rgba(43,63,96,0.09)'} strokeWidth={0.75} />
           <rect x={DEV_X} y={RACK_TOP - 7} width={DEV_W} height={2}
             rx={2} fill={isDark ? 'rgba(148,163,184,0.16)' : 'rgba(43, 63, 96, 0.10)'} />
           <rect x={DEV_X} y={RACK_TOP + u * uPx + 7} width={DEV_W} height={2}
             rx={2} fill={isDark ? 'rgba(148,163,184,0.16)' : 'rgba(43, 63, 96, 0.10)'} />
 
           {/* 立柱导轨 + U 孔 */}
-          <rect x={INNER_X} y={RACK_TOP} width={10} height={u * uPx} rx={3} fill="url(#rkRail)" opacity={0.78} />
-          <rect x={INNER_X + INNER_W - 10} y={RACK_TOP} width={10} height={u * uPx} rx={3} fill="url(#rkRail)" opacity={0.78} />
+          <rect x={INNER_X} y={RACK_TOP} width={10} height={u * uPx} rx={3} fill={`url(#${svgId('Rail')})`} opacity={0.78} />
+          <rect x={INNER_X + INNER_W - 10} y={RACK_TOP} width={10} height={u * uPx} rx={3} fill={`url(#${svgId('Rail')})`} opacity={0.78} />
           {Array.from({ length: u + 1 }).map((_, i) => (
             <line key={`line${i}`} x1={DEV_X} x2={DEV_X + DEV_W} y1={RACK_TOP + i * uPx} y2={RACK_TOP + i * uPx}
               stroke={isDark ? 'rgba(148,163,184,0.10)' : 'rgba(43,63,96,0.065)'} />
           ))}
           {Array.from({ length: u }).map((_, i) => (
             <g key={`h${i}`}>
-              <circle cx={INNER_X + 5} cy={RACK_TOP + i * uPx + uPx / 2} r={0.9}
+              <circle cx={INNER_X + 5} cy={RACK_TOP + i * uPx + uPx / 2} r={1.4}
                 fill={isDark ? '#8ea0b8' : '#9aa7bd'} opacity={isDark ? 0.34 : 0.38} />
-              <circle cx={INNER_X + INNER_W - 5} cy={RACK_TOP + i * uPx + uPx / 2} r={0.9}
+              <circle cx={INNER_X + INNER_W - 5} cy={RACK_TOP + i * uPx + uPx / 2} r={1.4}
                 fill={isDark ? '#8ea0b8' : '#9aa7bd'} opacity={isDark ? 0.34 : 0.38} />
             </g>
           ))}
@@ -180,12 +201,37 @@ const RackElevation: React.FC<Props> = ({ modelId, instId, embedded, onDeviceCli
               style={{ fontFamily: 'ui-monospace, monospace' }}>{n}</text>
           ))}
 
+          {/* 空 U 位 */}
+          {canPlace && Array.from({ length: u }, (_, i) => i + 1).map((n) => {
+            if (occupied.has(n)) return null;
+            const y = yFor(n, 1);
+            return (
+              <rect
+                key={`empty-u-${n}`}
+                x={DEV_X}
+                y={y + 1.5}
+                width={DEV_W}
+                height={Math.max(uPx - 3, 8)}
+                rx={6}
+                fill="transparent"
+                style={{ cursor: 'pointer' }}
+                onClick={() => {
+                  placeRef.current?.show({
+                    scope: 'rack',
+                    containerInstUuid: instUuid,
+                    uStart: n,
+                  });
+                }}
+              />
+            );
+          })}
+
           {/* 设备 */}
           {data.placed.map((d) => {
             const y = yFor(d.rack_u_start, d.u_size);
-            const bad = d.overflow || overlapIds.has(d.inst_id);
-            const conflicted = overlapIds.has(d.inst_id);
-            const l = lane[d.inst_id] || 0;
+            const bad = d.overflow || overlapIds.has(d.inst_uuid);
+            const conflicted = overlapIds.has(d.inst_uuid);
+            const l = lane[d.inst_uuid] || 0;
             const dx = conflicted ? DEV_X + (l % 2) * (DEV_W / 2) : DEV_X;
             const wDev = conflicted ? DEV_W / 2 - 2 : DEV_W;
             const tx = dx + 22;
@@ -196,10 +242,10 @@ const RackElevation: React.FC<Props> = ({ modelId, instId, embedded, onDeviceCli
             const clip = (s: string) => (s.length > lim ? `${s.slice(0, lim - 1)}…` : s);
             const twoLine = h > 30;
             return (
-              <g key={d.inst_id} className="rk-dev" style={{ cursor: 'pointer' }}
+              <g key={d.inst_uuid} className="rk-dev" style={{ cursor: 'pointer' }}
                 onClick={() => onDevice(d)}>
                 <rect x={dx} y={y + 1.5} width={wDev} height={h} rx={6}
-                  fill="url(#rkDev)" stroke={bad ? TECH.danger : (isDark ? 'rgba(148,163,184,0.16)' : 'rgba(23,54,106,0.15)')}
+                  fill={`url(#${svgId('Dev')})`} stroke={bad ? TECH.danger : (isDark ? 'rgba(148,163,184,0.16)' : 'rgba(23,54,106,0.15)')}
                   strokeWidth={bad ? 1.5 : 0.8} />
                 <rect x={dx + 5} y={y + 4} width={wDev - 10} height={Math.max(3, h * 0.28)} rx={5}
                   fill={isDark ? 'rgba(255,255,255,0.035)' : 'rgba(255,255,255,0.42)'} />
@@ -218,14 +264,14 @@ const RackElevation: React.FC<Props> = ({ modelId, instId, embedded, onDeviceCli
         </svg>
       </div>
 
-      {data.overlaps.length > 0 && (
-        <Alert className="rk-alert" banner type="error" showIcon
-          message={t('Model.rackUConflict')} />
-      )}
-      {data.unplaced.length > 0 && (
-        <Alert className="rk-alert" banner type="warning" showIcon
-          message={`${t('Model.rackUnplaced')}: ${data.unplaced.map((d) => d.inst_name).join('、')}`} />
-      )}
+      {!compare ? alerts : null}
+
+      <LayoutPlaceModal
+        ref={placeRef}
+        hasAdd={hasAdd}
+        hasEdit={hasEdit}
+        onPlaced={() => setReloadNonce((n) => n + 1)}
+      />
 
       <style jsx>{`
         .rk-wrap {
@@ -238,7 +284,6 @@ const RackElevation: React.FC<Props> = ({ modelId, instId, embedded, onDeviceCli
           ${embedded ? '' : 'max-width: 420px; margin: 12px auto;'}
         }
         .rk-scroll {
-          flex: 1;
           padding: 13px 8px 14px;
           background:
             linear-gradient(90deg, ${isDark ? 'rgba(140,160,190,0.075)' : 'rgba(58,83,125,0.045)'} 1px, transparent 1px),

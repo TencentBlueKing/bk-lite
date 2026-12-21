@@ -10,14 +10,13 @@ import {
   useFilteredChartPanels,
   useFilteredDetailPanels,
   useFilteredRingPanels,
-  useFilteredSummaryCards
-} from '../common/dashboard-components';
+  useFilteredSummaryCards, DashboardSectionLabel } from '../common/dashboard-components';
 import { RingChartPanel, TrendChartPanel } from '../../shared/widgets';
 import { APACHE_DASHBOARD_CONFIG } from './config';
 import styles from './index.module.scss';
 
 const SUMMARY_TITLES = ['运行时长', '请求处理速率', '数据传输速率', 'Worker 饱和度', '请求变化速率'];
-const CHART_TITLES = ['请求吞吐趋势', 'Worker 状态趋势', 'Scoreboard 状态趋势', '系统负载趋势'];
+const CHART_TITLES = ['请求速率趋势', '传输速率趋势', 'Worker 状态趋势', 'Scoreboard 状态趋势', '系统负载趋势'];
 const RING_TITLES = ['Worker 使用分布'];
 const DETAIL_TITLES = ['运行细节'];
 
@@ -28,7 +27,7 @@ export default function ApacheDashboardPage() {
   const rings = useFilteredRingPanels(dashboard.ringPanels, RING_TITLES);
   const details = useFilteredDetailPanels(dashboard.detailPanels, DETAIL_TITLES);
 
-  const [throughputChart, workerChart, scoreboardChart, loadChart] = charts;
+  const [reqRateChart, byteRateChart, workerChart, scoreboardChart, loadChart] = charts;
   const [workerRing] = rings;
   const [runtimeDetail] = details;
 
@@ -38,33 +37,35 @@ export default function ApacheDashboardPage() {
       styles={styles}
       dashboardContent={
         <>
-          <div className={styles.sectionLabel}>健康概览</div>
+          <DashboardSectionLabel styles={styles}>健康概览</DashboardSectionLabel>
           <KpiSection dashboard={dashboard} summaryCards={summaryCards} kpiCols={6} styles={styles} />
 
-          {/* Row 1: 请求吞吐 span6 + Worker 状态 span6 = 12 */}
-          <div className={styles.sectionLabel}>性能趋势</div>
+          {/* Row 1: 请求速率 + 传输速率；Worker 状态 */}
+          <DashboardSectionLabel styles={styles}>性能趋势</DashboardSectionLabel>
           <FlexiblePanelSection styles={styles}>
-            {[throughputChart, workerChart].map((chart) => chart ? (
-              <TrendChartPanel
-                key={chart.chart.title}
-                title={chart.chart.title}
-                subtitle={chart.chart.subtitle}
-                guide={chart.chart.guide}
-                legends={chart.legends}
-                data={chart.data}
-                metric={chart.metric}
-                unit={chart.unit}
-                loading={dashboard.loading}
-                seriesStyles={chart.seriesStyles}
-                onXRangeChange={dashboard.onXRangeChange}
-                className={`${styles.span6} ${styles.compactTrend}`}
-                styles={styles}
-              />
-            ) : null)}
+            {[reqRateChart, byteRateChart, workerChart].map((chart) =>
+              chart ? (
+                <TrendChartPanel
+                  key={chart.chart.title}
+                  title={chart.chart.title}
+                  subtitle={chart.chart.subtitle}
+                  guide={chart.chart.guide}
+                  legends={chart.legends}
+                  data={chart.data}
+                  metric={chart.metric}
+                  unit={chart.unit}
+                  loading={dashboard.loading}
+                  seriesStyles={chart.seriesStyles}
+                  onXRangeChange={dashboard.onXRangeChange}
+                  className={`${styles.span4} ${styles.compactTrend}`}
+                  styles={styles}
+                />
+              ) : null
+            )}
           </FlexiblePanelSection>
 
           {/* Row 2: Worker 使用环 span4 + 系统负载趋势 span8 = 12 —— 环图配折线消除中部留白 */}
-          <div className={styles.sectionLabel}>分布与负载</div>
+          <DashboardSectionLabel styles={styles}>分布与负载</DashboardSectionLabel>
           <FlexiblePanelSection styles={styles}>
             {workerRing ? (
               <RingChartPanel
@@ -100,7 +101,7 @@ export default function ApacheDashboardPage() {
           </FlexiblePanelSection>
 
           {/* Row 3: Scoreboard 趋势 span6 + 运行细节详情 span6 = 12 —— 详情配折线 */}
-          <div className={styles.sectionLabel}>连接与详情</div>
+          <DashboardSectionLabel styles={styles}>连接与详情</DashboardSectionLabel>
           <FlexiblePanelSection styles={styles}>
             {scoreboardChart ? (
               <TrendChartPanel

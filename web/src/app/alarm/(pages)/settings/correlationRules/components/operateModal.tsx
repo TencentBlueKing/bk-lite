@@ -1,5 +1,7 @@
 'use client';
 
+import { invalidMatchRules } from '@/app/alarm/utils/multivalueRules';
+
 import React, { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from '@/utils/i18n';
 import { useSettingApi } from '@/app/alarm/api/settings';
@@ -35,7 +37,7 @@ import {
   Button,
 } from 'antd';
 import GroupTreeSelect from '@/components/group-tree-select';
-import RulesMatch from '../../components/matchRule';
+import RulesMatch from './matchRule';
 import CheckPeriod from './cron/checkPeriod';
 import AlertTemplate from './alertTemplate';
 import {
@@ -72,7 +74,7 @@ interface FormValues {
   name: string;
   organization: string[];
   assign_organization?: string;
-  filter_rules: Array<Array<{ key: string; operator: string; value: string | number }>>;
+  filter_rules: Array<Array<{ key: string; operator: string; value: string | number | (string | number)[] }>>;
   self_healing_observation_time?: number;
   auto_close_time?: number;
   md_cron_expr?: string;
@@ -120,70 +122,7 @@ const DIMENSION_OPTIONS: AggregationDimension[] = [
   'item',
 ];
 
-const DEFAULT_FILTER_RULES = [[{ key: 'source_id', operator: 'eq', value: '' }]];
-
-const MISSING_DETECTION_FORM_RULE_LIST = [
-  { name: 'title', verbose_name: '标题' },
-  { name: 'source_id', verbose_name: '告警源' },
-  { name: 'level', verbose_name: '级别' },
-  { name: 'resource_type', verbose_name: '类型对象' },
-  { name: 'resource_id', verbose_name: '对象实例' },
-  { name: 'description', verbose_name: '内容' },
-  { name: 'service', verbose_name: '服务' },
-  { name: 'location', verbose_name: '位置' },
-  { name: 'resource_name', verbose_name: '资源名称' },
-  { name: 'item', verbose_name: '指标' },
-];
-
-const MISSING_DETECTION_INITIAL_CONDITION_LISTS: Record<
-  string,
-  { name: string; desc: string }[]
-> = {
-  title: [
-    { name: 'eq', desc: '等于' },
-    { name: 'contains', desc: '包含' },
-    { name: 're', desc: '正则' },
-    { name: 'not_contains', desc: '不包含' },
-  ],
-  source_id: [{ name: 'eq', desc: '等于' }],
-  level: [{ name: 'eq', desc: '等于' }],
-  resource_type: [
-    { name: 'eq', desc: '等于' },
-    { name: 'contains', desc: '包含' },
-    { name: 'ne', desc: '不等于' },
-  ],
-  resource_id: [
-    { name: 'eq', desc: '等于' },
-    { name: 'contains', desc: '包含' },
-    { name: 're', desc: '正则' },
-    { name: 'not_contains', desc: '不包含' },
-  ],
-  description: [
-    { name: 'contains', desc: '包含' },
-    { name: 're', desc: '正则' },
-    { name: 'not_contains', desc: '不包含' },
-  ],
-  service: [
-    { name: 'eq', desc: '等于' },
-    { name: 'contains', desc: '包含' },
-    { name: 'ne', desc: '不等于' },
-  ],
-  location: [
-    { name: 'eq', desc: '等于' },
-    { name: 'contains', desc: '包含' },
-    { name: 'ne', desc: '不等于' },
-  ],
-  resource_name: [
-    { name: 'eq', desc: '等于' },
-    { name: 'contains', desc: '包含' },
-    { name: 'ne', desc: '不等于' },
-  ],
-  item: [
-    { name: 'eq', desc: '等于' },
-    { name: 'contains', desc: '包含' },
-    { name: 'ne', desc: '不等于' },
-  ],
-};
+const DEFAULT_FILTER_RULES = [[{ key: 'title', operator: 'eq', value: '' }]];
 
 const DEFAULT_MISSING_VALUES: Pick<
   FormValues,
@@ -692,49 +631,35 @@ const OperateModal: React.FC<OperateModalProps> = ({
         </div>
 
         <SectionTitle title={t('settings.correlation.basicConfig')} />
-        <div className="mb-4 space-y-4 pl-3">
-          <div className="flex items-center">
-            <div className="w-[100px] pr-2 text-right text-sm">
-              <span className="text-red-500">* </span>
-              {t('settings.correlation.policyName')}
-            </div>
-            <Form.Item
-              name="name"
-              rules={[{ required: true, message: t('common.inputTip') }]}
-              className="mb-0 flex-1"
-            >
-              <Input placeholder={t('common.inputTip')} />
-            </Form.Item>
-          </div>
-          <div className="flex items-center">
-            <div className="w-[100px] pr-2 text-right text-sm">
-              <span className="text-red-500">* </span>
-              {t('settings.correlation.organization')}
-            </div>
-            <Form.Item
-              name="organization"
-              rules={[{ required: true, message: t('common.selectTip') }]}
-              className="mb-0 flex-1"
-            >
-              <GroupTreeSelect multiple placeholder={t('common.selectTip')} />
-            </Form.Item>
-          </div>
-          <div className="flex items-center">
-            <div className="w-[100px] pr-2 text-right text-sm">
-              <span className="text-red-500">* </span>
-              {t('settings.correlation.assignOrganization')}
-              <Tooltip title={t('settings.correlation.assignOrganizationTip')}>
-                <QuestionCircleOutlined className="ml-1 cursor-help text-gray-400" />
-              </Tooltip>
-            </div>
-            <Form.Item
-              name="assign_organization"
-              rules={[{ required: true, message: t('common.selectTip') }]}
-              className="mb-0 flex-1"
-            >
-              <GroupTreeSelect multiple={false} placeholder={t('common.selectTip')} />
-            </Form.Item>
-          </div>
+        <div className="mb-4 pl-3">
+          <Form.Item
+            name="name"
+            label={t('settings.correlation.policyName')}
+            rules={[{ required: true, message: t('common.inputTip') }]}
+          >
+            <Input placeholder={t('common.inputTip')} />
+          </Form.Item>
+          <Form.Item
+            name="organization"
+            label={t('settings.correlation.organization')}
+            rules={[{ required: true, message: t('common.selectTip') }]}
+          >
+            <GroupTreeSelect multiple placeholder={t('common.selectTip')} />
+          </Form.Item>
+          <Form.Item
+            name="assign_organization"
+            label={
+              <span>
+                {t('settings.correlation.assignOrganization')}
+                <Tooltip title={t('settings.correlation.assignOrganizationTip')}>
+                  <QuestionCircleOutlined className="ml-1 cursor-help text-gray-400" />
+                </Tooltip>
+              </span>
+            }
+            rules={[{ required: true, message: t('common.selectTip') }]}
+          >
+            <GroupTreeSelect multiple={false} placeholder={t('common.selectTip')} />
+          </Form.Item>
         </div>
 
         <SectionTitle
@@ -776,46 +701,18 @@ const OperateModal: React.FC<OperateModalProps> = ({
             strategyType === 'missing_detection' ||
             strategyType === 'instant') && (
             <div className="mt-3 rounded-lg border border-slate-100 bg-slate-50/80 p-3">
+              <Typography.Text type="secondary" className="mb-3 block text-xs leading-5">
+                {t('settings.correlation.filterLogicGuide')}
+              </Typography.Text>
               <Form.Item
                 name="filter_rules"
                 className="mb-0"
-                rules={
-                  strategyType === 'missing_detection' || strategyType === 'instant'
-                    ? [
-                      {
-                        validator: async (_, value) => {
-                          if (
-                            !value ||
-                              !Array.isArray(value) ||
-                              value.length === 0 ||
-                              !value.some(
-                                (group) =>
-                                  Array.isArray(group) &&
-                                  group.some(
-                                    (item) => item?.key && item?.operator && item?.value !== undefined && item?.value !== ''
-                                  )
-                              )
-                          ) {
-                            throw new Error(t('settings.correlation.filterRequired'));
-                          }
-                        },
-                      },
-                    ]
-                    : undefined
-                }
+                rules={[{validator: async (_, value) => {
+                  if (invalidMatchRules(value, false, "correlation")) throw new Error(t('settings.correlation.filterRequired'));
+                }}]}
               >
                 <RulesMatch
                   levelType="event"
-                  ruleOptions={
-                    strategyType === 'missing_detection' || strategyType === 'instant'
-                      ? MISSING_DETECTION_FORM_RULE_LIST
-                      : undefined
-                  }
-                  conditionOptions={
-                    strategyType === 'missing_detection' || strategyType === 'instant'
-                      ? MISSING_DETECTION_INITIAL_CONDITION_LISTS
-                      : undefined
-                  }
                 />
               </Form.Item>
             </div>
@@ -825,36 +722,24 @@ const OperateModal: React.FC<OperateModalProps> = ({
         {strategyType === 'instant' ? (
           <>
             <SectionTitle title={t('settings.correlation.alertTemplate')} />
-            <div className="space-y-4 pl-3">
-              <div className="flex items-start">
-                <div className="w-[100px] shrink-0 pr-2 pt-1 text-right text-sm">
-                  <span className="text-red-500">* </span>
-                  {t('settings.correlation.alertTitle')}
-                </div>
-                <Form.Item
-                  name="it_alert_title"
-                  className="mb-0 flex-1"
-                  rules={[{ required: true, message: t('common.inputTip') }]}
-                >
-                  <Input placeholder={t('settings.correlation.instantTemplatePlaceholder')} />
-                </Form.Item>
-              </div>
-              <div className="flex items-start">
-                <div className="w-[100px] shrink-0 pr-2 pt-1 text-right text-sm">
-                  <span className="text-red-500">* </span>
-                  {t('settings.correlation.alertDescription')}
-                </div>
-                <Form.Item
-                  name="it_alert_description"
-                  className="mb-0 flex-1"
-                  rules={[{ required: true, message: t('common.inputTip') }]}
-                >
-                  <Input.TextArea
-                    rows={3}
-                    placeholder={t('settings.correlation.instantDescPlaceholder')}
-                  />
-                </Form.Item>
-              </div>
+            <div className="pl-3">
+              <Form.Item
+                name="it_alert_title"
+                label={t('settings.correlation.alertTitle')}
+                rules={[{ required: true, message: t('common.inputTip') }]}
+              >
+                <Input placeholder={t('settings.correlation.instantTemplatePlaceholder')} />
+              </Form.Item>
+              <Form.Item
+                name="it_alert_description"
+                label={t('settings.correlation.alertDescription')}
+                rules={[{ required: true, message: t('common.inputTip') }]}
+              >
+                <Input.TextArea
+                  rows={3}
+                  placeholder={t('settings.correlation.instantDescPlaceholder')}
+                />
+              </Form.Item>
               <Typography.Text type="secondary" className="block text-xs leading-5">
                 {t('settings.correlation.instantTemplateHint')}
               </Typography.Text>
@@ -892,53 +777,51 @@ const OperateModal: React.FC<OperateModalProps> = ({
 
               {detailExpanded && (
                 <div className="space-y-4 rounded-lg border border-slate-100 bg-slate-50/80 p-4">
-                  <div className="flex items-center">
-                    <div className="w-[72px] shrink-0 text-[13px] text-slate-600">
+                  <div>
+                    <div className="mb-2 text-[13px] text-slate-600">
                       {t('settings.correlation.aggregationDimension')}
                     </div>
-                    <div className="flex-1">
-                      <DndContext
-                        sensors={sensors}
-                        collisionDetection={closestCenter}
-                        onDragEnd={handleDragEnd}
+                    <DndContext
+                      sensors={sensors}
+                      collisionDetection={closestCenter}
+                      onDragEnd={handleDragEnd}
+                    >
+                      <SortableContext
+                        items={dimensions}
+                        strategy={horizontalListSortingStrategy}
                       >
-                        <SortableContext
-                          items={dimensions}
-                          strategy={horizontalListSortingStrategy}
-                        >
-                          <Select
-                            mode="multiple"
-                            placeholder={t('common.selectTip')}
-                            value={dimensions}
-                            style={{ width: '100%' }}
-                            onChange={(selected) =>
-                              handleDimensionChange(selected as AggregationDimension[])
-                            }
-                            options={DIMENSION_OPTIONS.map((d) => ({
-                              value: d,
-                              label: t(`settings.correlation.${d === 'resource_name' ? 'resourceName' : d}`),
-                            }))}
-                            tagRender={({ value, onClose }) => (
-                              <DraggableTag
-                                id={value as string}
-                                onClose={(e) => {
-                                  if (dimensions.length > 1) {
-                                    onClose(e);
-                                  }
-                                }}
-                              />
-                            )}
-                          />
-                        </SortableContext>
-                      </DndContext>
-                    </div>
+                        <Select
+                          mode="multiple"
+                          placeholder={t('common.selectTip')}
+                          value={dimensions}
+                          style={{ width: '100%' }}
+                          onChange={(selected) =>
+                            handleDimensionChange(selected as AggregationDimension[])
+                          }
+                          options={DIMENSION_OPTIONS.map((d) => ({
+                            value: d,
+                            label: t(`settings.correlation.${d === 'resource_name' ? 'resourceName' : d}`),
+                          }))}
+                          tagRender={({ value, onClose }) => (
+                            <DraggableTag
+                              id={value as string}
+                              onClose={(e) => {
+                                if (dimensions.length > 1) {
+                                  onClose(e);
+                                }
+                              }}
+                            />
+                          )}
+                        />
+                      </SortableContext>
+                    </DndContext>
                   </div>
 
-                  <div className="flex items-center">
-                    <div className="w-[72px] shrink-0 text-[13px] text-slate-600">
+                  <div>
+                    <div className="mb-2 text-[13px] text-slate-600">
                       {t('settings.correlation.detectionWindow')}
                     </div>
-                    <div className="flex flex-1 items-center gap-3">
+                    <div className="flex items-center gap-3">
                       <div className="flex-1 px-1">
                         <Slider
                           min={1}
@@ -974,8 +857,8 @@ const OperateModal: React.FC<OperateModalProps> = ({
                 className="mb-3"
               />
               {selfHealingEnabled && (
-                <div className="flex items-center gap-3">
-                  <span className="flex items-center text-sm text-gray-600">
+                <div>
+                  <span className="mb-2 flex items-center text-sm text-gray-600">
                     {t('settings.correlation.observationTime')}
                     <Tooltip title={t('settings.correlation.observationTimeTip')}>
                       <QuestionCircleOutlined className="ml-1 text-xs text-gray-400" />
@@ -1002,8 +885,8 @@ const OperateModal: React.FC<OperateModalProps> = ({
                 className="mb-3"
               />
               {autoCloseEnabled && (
-                <div className="flex items-center gap-3">
-                  <span className="flex items-center text-sm text-gray-600">
+                <div>
+                  <span className="mb-2 flex items-center text-sm text-gray-600">
                     {t('settings.correlation.autoCloseTime')}
                     <Tooltip title={t('settings.correlation.autoCloseTip')}>
                       <QuestionCircleOutlined className="ml-1 text-xs text-gray-400" />
@@ -1058,8 +941,8 @@ const OperateModal: React.FC<OperateModalProps> = ({
             <SectionTitle title={t('settings.correlation.recoveryRules')} />
             <div className="pl-3">
               <div className="space-y-2">
-                <div className="flex items-center gap-3">
-                  <span className="flex items-center text-sm text-gray-600">
+                <div>
+                  <span className="mb-2 flex items-center text-sm text-gray-600">
                     {t('settings.correlation.autoRecovery')}
                     <Tooltip title={t('settings.correlation.autoRecoveryTip')}>
                       <QuestionCircleOutlined className="ml-1 cursor-help text-xs text-gray-400" />

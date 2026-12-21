@@ -1,10 +1,12 @@
 'use client';
 import React, { useMemo } from 'react';
 import SubLayout from '@/components/sub-layout';
+import TopSection from '@/components/top-section';
 import { useTranslation } from '@/utils/i18n';
 import { usePathname } from 'next/navigation';
 import Icon from '@/components/icon/index';
-import { useRouter, useSearchParams } from 'next/navigation';
+import { useSearchParams } from 'next/navigation';
+import { useScreenAwareRouter } from '@/console-layout';
 
 const Collectorintro = () => {
   const searchParams = useSearchParams();
@@ -26,7 +28,7 @@ const CollectorLayout = ({
 }: Readonly<{
   children: React.ReactNode;
 }>) => {
-  const router = useRouter();
+  const router = useScreenAwareRouter();
   const { t } = useTranslation();
   const customMenuItems = useMemo(() => {
     const menuItems = [
@@ -34,6 +36,12 @@ const CollectorLayout = ({
         title: t('node-manager.cloudregion.pageConfig.node.title'),
         url: '/node-manager/cloudregion/node',
         icon: 'jiedianguanli',
+        name: 'cloud_region_node'
+      },
+      {
+        title: t('node-manager.cloudregion.pageConfig.install.title'),
+        url: '/node-manager/cloudregion/install',
+        icon: 'renwu',
         name: 'cloud_region_node'
       },
       {
@@ -57,6 +65,10 @@ const CollectorLayout = ({
       title: t('node-manager.cloudregion.pageConfig.node.title'),
       description: t('node-manager.cloudregion.pageConfig.node.description')
     },
+    install: {
+      title: t('node-manager.cloudregion.pageConfig.install.title'),
+      description: t('node-manager.cloudregion.pageConfig.install.description')
+    },
     environment: {
       title: t('node-manager.cloudregion.pageConfig.environment.title'),
       description: t(
@@ -75,18 +87,11 @@ const CollectorLayout = ({
     };
     const pageKey = getPageKey() as keyof typeof pageConfig;
     const { title, description } = pageConfig[pageKey] || pageConfig.node;
-    return (
-      <div className="flex flex-col h-[90px] p-4 overflow-hidden">
-        <h1 className="text-lg">{title}</h1>
-        <p className="text-sm overflow-hidden w-full min-w-[1000px] mt-[8px]">
-          {description}
-        </p>
-      </div>
-    );
+    return <TopSection title={title} content={description} />;
   };
 
   return (
-    <div className="w-full">
+    <div className="flex h-full min-h-0 w-full flex-col">
       <SubLayout
         topSection={<Topsection></Topsection>}
         showBackButton={true}

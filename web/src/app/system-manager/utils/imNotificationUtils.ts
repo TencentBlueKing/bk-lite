@@ -2,6 +2,32 @@
  * Parse a receiver input string (comma/newline-separated) into a trimmed string array.
  * Empty entries are filtered out.
  */
+import type {
+  AvailableInstance,
+  IMNotificationChannel,
+} from '@/app/system-manager/types/im-notification';
+
+export function coerceImNotificationTeamIds(team: unknown): number[] {
+  if (!Array.isArray(team)) return [];
+  return team.map(Number).filter((id) => Number.isInteger(id) && id > 0);
+}
+
+export function getImNotificationUnavailableEditingInstance(
+  availableInstances: AvailableInstance[],
+  editingChannel: Pick<IMNotificationChannel, 'integration_instance' | 'integration_instance_name' | 'provider_key'> | null,
+): AvailableInstance | null {
+  if (!editingChannel || availableInstances.some((item) => item.id === editingChannel.integration_instance)) {
+    return null;
+  }
+
+  return {
+    id: editingChannel.integration_instance,
+    name: editingChannel.integration_instance_name,
+    provider_key: editingChannel.provider_key || '',
+    provider_name: '',
+  };
+}
+
 export function parseReceiversInput(raw: string): string[] {
   if (!raw || !raw.trim()) return [];
   return raw
@@ -65,8 +91,12 @@ export function resolveImNotificationFieldPatches(input: {
   }
 
   if (!editing) {
-    const nextMatch = nextValues.external_match_field ?? currentMatch;
-    const nextReceive = nextValues.external_receive_field ?? currentReceive;
+    const nextMatch = Object.prototype.hasOwnProperty.call(nextValues, 'external_match_field')
+      ? nextValues.external_match_field
+      : currentMatch;
+    const nextReceive = Object.prototype.hasOwnProperty.call(nextValues, 'external_receive_field')
+      ? nextValues.external_receive_field
+      : currentReceive;
 
     if (!nextMatch && template.default_external_match_field) {
       nextValues.external_match_field = template.default_external_match_field;
@@ -77,6 +107,14 @@ export function resolveImNotificationFieldPatches(input: {
   }
 
   return nextValues;
+}
+
+export function resolveExternalFieldOptionLabel(
+  field: string,
+  labels?: Record<string, string> | null,
+): string {
+  const packLabel = labels?.[field]?.trim();
+  return packLabel || field;
 }
 
 export function getDisplayStatusColor(status: string): string {

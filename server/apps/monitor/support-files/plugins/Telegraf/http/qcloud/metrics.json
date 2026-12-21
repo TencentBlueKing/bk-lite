@@ -1,6 +1,7 @@
 {
   "plugin": "Tencent Cloud",
   "plugin_desc": "It is used to collect various monitoring index data of Tencent Cloud in real - time, covering dimensions such as computing resources, network performance, and storage usage, helping users gain in - depth insights into resource status, accurately locate anomalies, and efficiently complete operation and maintenance management and cost optimization.",
+  "support_collect_detect": true,
   "status_query": "any({instance_type='qcloud', collect_type='http'}) by (instance_id)",
   "node_selector": {
     "is_container": true
@@ -27,7 +28,7 @@
           "unit": "[{\"name\":\"异常\",\"id\":0,\"color\":\"#ff4d4f\"},{\"name\":\"正常\",\"id\":1,\"color\":\"#1ac44a\"}]",
           "dimensions": [],
           "description": "This metric reflects the availability of cloud APIs, the validity of account credentials, and the overall health of the data collection pipeline.",
-          "query": "ConnectStatus{__$labels__}"
+          "query": "ConnectStatus_gauge{__$labels__} or ConnectStatus{__$labels__}"
         }
       ]
     },
@@ -40,7 +41,7 @@
       "default_metric": "any({resource_type='qcloud_cvm'}) by (instance_id, resource_id)",
       "instance_id_keys": ["instance_id", "resource_id"],
       "supplementary_indicators": ["CPUUsage_gauge", "MemUsage_gauge", "CvmDiskUsage_gauge"],
-      "display_fields": [{"name": "CPU Utilization", "sort_order": 0, "metrics": [{"plugin": "Tencent Cloud", "metric": "CPUUsage_gauge"}]}, {"name": "Memory Utilization", "sort_order": 1, "metrics": [{"plugin": "Tencent Cloud", "metric": "MemUsage_gauge"}]}, {"name": "Disk Utilization", "sort_order": 2, "metrics": [{"plugin": "Tencent Cloud", "metric": "CvmDiskUsage_gauge"}]}],
+      "display_fields": [{"name": "IP 地址", "type": "field", "role": "resource_ip", "variable_id": "vm_ip", "sort_order": 0, "metrics": [{"plugin": "Tencent Cloud", "metric": "CPUUsage_gauge", "field": "resource_ip"}]}, {"name": "CPU Utilization", "sort_order": 1, "metrics": [{"plugin": "Tencent Cloud", "metric": "CPUUsage_gauge"}]}, {"name": "Memory Utilization", "sort_order": 2, "metrics": [{"plugin": "Tencent Cloud", "metric": "MemUsage_gauge"}]}, {"name": "Disk Utilization", "sort_order": 3, "metrics": [{"plugin": "Tencent Cloud", "metric": "CvmDiskUsage_gauge"}]}],
       "metrics": [
         {
           "metric_group": "CPU",
@@ -173,6 +174,17 @@
           "dimensions": [],
           "description": "Average inbound packet rate on the external network interface card.",
           "query": "WanInpkg_gauge{__$labels__}"
+        },
+        {
+          "metric_group": "Network",
+          "name": "Outratio_gauge",
+          "display_name": "Public Outbound Bandwidth Utilization",
+          "instance_id_keys": ["instance_id", "resource_id"],
+          "data_type": "Number",
+          "unit": "percent",
+          "dimensions": [],
+          "description": "Public network outbound bandwidth utilization of the CVM instance.",
+          "query": "Outratio_gauge{__$labels__}"
         }
       ]
     }

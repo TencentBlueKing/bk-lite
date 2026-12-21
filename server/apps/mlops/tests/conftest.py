@@ -1,5 +1,4 @@
 import types
-from unittest.mock import Mock
 
 import pytest
 from rest_framework.test import APIClient
@@ -7,6 +6,13 @@ from rest_framework.test import APIClient
 from apps.base.tests.factories import UserFactory
 from apps.mlops.constants import TrainJobStatus
 from apps.mlops.models.object_detection import ObjectDetectionServing
+from apps.system_mgmt.models import Group
+
+
+@pytest.fixture(autouse=True)
+def _disable_license_guard(settings):
+    """测试环境无 license 时，LicenseAppGuardMiddleware 会对 /api/v1/mlops/ 直接 403。"""
+    settings.LICENSE_MGMT_ENABLED = False
 
 
 @pytest.fixture
@@ -28,6 +34,11 @@ def mlops_user():
         }
     }
     return user
+
+
+@pytest.fixture
+def builtin_default_group(db):
+    return Group.objects.get_or_create(name="Default", parent_id=0, defaults={"is_builtin": True})[0]
 
 
 @pytest.fixture
@@ -147,6 +158,14 @@ def attach_mlflow_mocks(monkeypatch, module_path):
     def delete_run(run_id):
         calls["delete_run"] += 1
 
+    monkeypatch.setattr(
+        f"{module_path}.mlflow_service.get_experiment_by_name",
+        lambda name: types.SimpleNamespace(experiment_id="experiment-1"),
+    )
+    monkeypatch.setattr(
+        f"{module_path}.mlflow_service.run_belongs_to_experiment",
+        lambda experiment_id, run_id: False,
+    )
     monkeypatch.setattr(f"{module_path}.mlflow_service.get_run_metrics", get_run_metrics)
     monkeypatch.setattr(f"{module_path}.mlflow_service.get_metric_history", get_metric_history)
     monkeypatch.setattr(f"{module_path}.mlflow_service.get_run_info", get_run_info)

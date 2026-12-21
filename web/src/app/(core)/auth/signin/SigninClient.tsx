@@ -1,30 +1,39 @@
 "use client";
 import {signIn} from "next-auth/react";
 import type { SignInResponse } from "next-auth/react";
-import {useState} from "react";
+import {useEffect, useState} from "react";
+import { Alert } from "antd";
 import PasswordResetForm from "./PasswordResetForm";
 import OtpVerificationForm from "./OtpVerificationForm";
 import BuiltinSigninContent from "./login-auth/BuiltinSigninContent";
 import LoginAuthBindingContent from "./login-auth/LoginAuthBindingContent";
 import LoginAuthValidationPanel from "./login-auth/LoginAuthValidationPanel";
 import SigninContentShell from "./login-auth/SigninContentShell";
+import SigninPageFrame from "./login-auth/SigninPageFrame";
 import { getBindingPasswordCopy } from "./login-auth/bindingPasswordCopy";
 import { useLoginAuthValidation } from "./login-auth/useLoginAuthValidation";
 import {
   isBindingSelectionLocked,
   resolveInlineValidationError,
   resolveSigninSurface,
+  shouldShowBindingsSelector,
 } from "./login-auth/orderedBindingState";
-import {useTheme} from '@/context/theme';
-import {usePortalBranding} from "@/hooks/usePortalBranding";
 import {useTranslation} from "@/utils/i18n";
 import {saveAuthToken} from "@/utils/crossDomainAuth";
+import { gmFetch } from "@/utils/gmTransport";
 import {
   AUTH_POPUP_SUCCESS_MESSAGE,
+  LOGIN_AUTH_RESULT_RETURN_MESSAGE,
+  SIGNIN_WINDOW_NAME,
   buildThirdLoginCallbackUrl,
+  getLegacyThirdLoginCode,
   resolveThirdLoginFlag
 } from "@/utils/authRedirect";
+import { requestLegacyThirdLoginAuthorize } from "@/utils/legacyThirdLogin";
 import type { LoginAuthLoginResult } from "./login-auth/types";
+import { PORTAL_HOME_PATH } from "@/utils/route";
+import { isScreenModeEnabled, withScreenQuery } from "@/console-layout";
+import { resolvePostLoginHref } from "@/app/ops-analysis/utils/homepageLanding";
 
 interface SigninClientProps {
   searchParams?: {
@@ -33,6 +42,8 @@ interface SigninClientProps {
     third_login?: string;
     thirdLogin?: string;
     popup?: string;
+    provider?: string;
+    screen?: string;
   };
   signinErrors?: Record<string | "default", string>;
   mode?: 'page' | 'modal';
@@ -53,12 +64,14 @@ interface LoginResponse {
   locale?: string;
   timezone?: string;
   redirect_url?: string;
+  legacy_redirect_url?: string;
   password_expiry_reminder?: string;
   // OTP two-phase authentication fields
   require_otp?: boolean;
   challenge_id?: string;
   qr_code?: string;  // QR code for first-time OTP binding
   need_binding?: boolean;  // Flag indicating first-time OTP binding
+  otp_recommended_apps?: string[];
 }
 
 const VALIDATION_MODE_DEFAULT_DOMAIN = "domain.com";
@@ -69,10 +82,14 @@ export default function SigninClient({
   mode = 'page',
   onAuthenticated,
 }: SigninClientProps) {
-  const callbackUrl = searchParams?.callbackUrl || "/";
+  const callbackUrl = searchParams?.callbackUrl || PORTAL_HOME_PATH;
   const error = searchParams?.error || "";
   const third_login = searchParams?.third_login;
   const thirdLogin = searchParams?.thirdLogin;
+  const thirdLoginCode = getLegacyThirdLoginCode(
+    callbackUrl,
+    typeof window !== 'undefined' ? window.location.origin : undefined,
+  );
   const popup = searchParams?.popup;
   const thirdLoginFlag = resolveThirdLoginFlag(thirdLogin, third_login);
   const isPopupWindowMode = popup === 'true' || popup === '1';
@@ -84,31 +101,59 @@ export default function SigninClient({
   const [authStep, setAuthStep] = useState<AuthStep>('login');
   const [loginData, setLoginData] = useState<LoginResponse>({});
   const [qrCodeUrl, setQrCodeUrl] = useState<string>("");
-  const { themeName } = useTheme();
-  const { logoUrl } = usePortalBranding();
   const { t } = useTranslation();
-  const isModalMode = mode === 'modal';
-  const isDarkTheme = themeName === 'dark';
 
-  const finishAuthentication = (targetUrl: string) => {
-    if (onAuthenticated) {
-      onAuthenticated();
+  useEffect(() => {
+    if (mode !== 'page') {
       return;
     }
 
-    if (isPopupWindowMode && window.opener && !window.opener.closed) {
-      window.opener.postMessage({
-        type: AUTH_POPUP_SUCCESS_MESSAGE,
-        targetUrl,
-      }, window.location.origin);
+    window.name = SIGNIN_WINDOW_NAME;
 
-      window.setTimeout(() => {
-        window.close();
-      }, 100);
-      return;
-    }
+    const handleReturnToSigninTab = (event: MessageEvent) => {
+      if (event.origin !== window.location.origin) {
+        return;
+      }
+      if (event.data?.type !== LOGIN_AUTH_RESULT_RETURN_MESSAGE) {
+        return;
+      }
+      window.focus();
+    };
 
-    window.location.href = targetUrl;
+    window.addEventListener('message', handleReturnToSigninTab);
+    return () => window.removeEventListener('message', handleReturnToSigninTab);
+  }, [mode]);
+
+  const finishAuthentication = (targetUrl: string, token?: string) => {
+    void (async () => {
+      const landed = onAuthenticated
+        ? targetUrl
+        : await resolvePostLoginHref(targetUrl, token, window.location.origin);
+      const nextUrl = withScreenQuery(
+        landed,
+        isScreenModeEnabled(window.location.search),
+        window.location.origin,
+      );
+
+      if (onAuthenticated) {
+        onAuthenticated();
+        return;
+      }
+
+      if (isPopupWindowMode && window.opener && !window.opener.closed) {
+        window.opener.postMessage({
+          type: AUTH_POPUP_SUCCESS_MESSAGE,
+          targetUrl: nextUrl,
+        }, window.location.origin);
+
+        window.setTimeout(() => {
+          window.close();
+        }, 100);
+        return;
+      }
+
+      window.location.href = nextUrl;
+    })();
   };
 
   const applyOtpLoginResult = (otpLoginResult: LoginAuthLoginResult) => {
@@ -126,8 +171,10 @@ export default function SigninClient({
       password_expiry_reminder: otpLoginResult.password_expiry_reminder,
       require_otp: otpLoginResult.require_otp,
       challenge_id: otpLoginResult.challenge_id,
+      otp_recommended_apps: otpLoginResult.otp_recommended_apps,
       qr_code: otpLoginResult.qr_code,
       redirect_url: otpLoginResult.redirect_url,
+      legacy_redirect_url: otpLoginResult.legacy_redirect_url,
     });
     setQrCodeUrl(otpLoginResult.qr_code || "");
     setAuthStep('otp-verification');
@@ -148,7 +195,10 @@ export default function SigninClient({
 
   const loginAuthValidation = useLoginAuthValidation({
     enabled: authStep === 'login',
-    callbackUrl: callbackUrl || '/',
+    callbackUrl: callbackUrl || PORTAL_HOME_PATH,
+    legacyThirdLoginCode: thirdLoginCode,
+    preferredProviderKey: searchParams?.provider,
+    followUrlProvider: mode === 'page',
     messages: loginAuthValidationMessages,
     onOtpRequired: applyOtpLoginResult,
     onSessionSync: async (loginResult) => {
@@ -164,6 +214,7 @@ export default function SigninClient({
         enable_otp: loginResult.enable_otp,
         password_expiry_reminder: loginResult.password_expiry_reminder,
         redirect_url: loginResult.redirect_url,
+        legacy_redirect_url: loginResult.legacy_redirect_url,
       });
 
       if (!success) {
@@ -186,7 +237,7 @@ export default function SigninClient({
     const requestPassword = selectedBindingCredentials.password;
 
     try {
-      const response = await fetch('/api/proxy/core/api/login/', {
+      const response = await gmFetch('/api/proxy/core/api/login/', {
         method: "POST",
         headers: {
           "Content-Type": "application/json"
@@ -265,7 +316,7 @@ export default function SigninClient({
     await completeAuthentication(loginData);
   };
 
-  const syncAuthenticatedSession = async (userData: LoginResponse, nextPassword?: string) => {
+  const syncAuthenticatedSession = async (userData: LoginResponse) => {
     try {
       const userDataForAuth = {
         id: userData.id || userData.username || 'unknown',
@@ -294,10 +345,10 @@ export default function SigninClient({
       const result = await signIn("credentials", {
         redirect: false,
         username: userDataForAuth.username,
-        password: nextPassword ?? password,
+        password: '',
         skipValidation: 'true',
         userData: JSON.stringify(userDataForAuth),
-        callbackUrl: callbackUrl || "/",
+        callbackUrl: callbackUrl || PORTAL_HOME_PATH,
       }) as SignInResponse | undefined;
 
       if (result?.error) {
@@ -309,13 +360,23 @@ export default function SigninClient({
           sessionStorage.setItem('password_expiry_reminder', userData.password_expiry_reminder);
         }
 
-        const targetUrl = buildThirdLoginCallbackUrl(
-          userData.redirect_url || callbackUrl || "/",
+        let targetUrl = buildThirdLoginCallbackUrl(
+          userData.redirect_url || callbackUrl || PORTAL_HOME_PATH,
           userData.token,
           thirdLoginFlag,
         );
+        if (userData.legacy_redirect_url) {
+          targetUrl = userData.legacy_redirect_url;
+        } else if (thirdLoginCode && userData.token) {
+          const authorized = await requestLegacyThirdLoginAuthorize({
+            callbackUrl,
+            thirdLoginCode,
+            token: userData.token,
+          });
+          targetUrl = authorized.status === 'redirect' ? authorized.url : PORTAL_HOME_PATH;
+        }
 
-        finishAuthentication(targetUrl);
+        finishAuthentication(targetUrl, userData.token);
         return true;
       } else {
         console.error('SignIn failed with unknown error');
@@ -365,7 +426,11 @@ export default function SigninClient({
     authStep,
     viewState: loginAuthValidation.viewState,
   });
-  const showBindingsSelector = authStep === 'login' && loginAuthValidation.bindingsLoadState === 'bindings-ready';
+  const showBindingsSelector = shouldShowBindingsSelector({
+    authStep,
+    bindingsLoadState: loginAuthValidation.bindingsLoadState,
+    bindingsCount: loginAuthValidation.bindings.length,
+  });
   const shouldShowValidationFormState = authStep === 'login';
   const validationInlineError = shouldShowValidationFormState
     ? resolveInlineValidationError(
@@ -444,6 +509,7 @@ export default function SigninClient({
 
   const bindingsSelector = showBindingsSelector ? (
     <LoginAuthValidationPanel
+      mode={mode}
       bindings={loginAuthValidation.bindings}
       selectedBindingId={loginAuthValidation.selectedBindingId}
       isSelectionLocked={isValidationSelectionLocked}
@@ -456,22 +522,16 @@ export default function SigninClient({
   // the modal shell above is rendered by auth.tsx.
   const sharedContent = (
     <div>
-      {error && (
-        <div className={`mb-6 rounded border text-red-700 ${isModalMode ? 'px-3 py-2.5 text-[12px]' : 'border-l-4 border-red-500 bg-red-50 p-4'}`} style={isModalMode ? { borderColor: isDarkTheme ? 'rgba(239, 68, 68, 0.35)' : '#F5D4D4', background: isDarkTheme ? 'rgba(127, 29, 29, 0.18)' : '#FFF7F7' } : undefined}>
-          <p className="font-medium">{signinErrors[error.toLowerCase()] ? t(signinErrors[error.toLowerCase()]) : (signinErrors.default ? t(signinErrors.default) : error)}</p>
-        </div>
-      )}
-
-      {formError && (
-        <div className={`mb-6 rounded border text-red-700 ${isModalMode ? 'px-3 py-2.5 text-[12px]' : 'border-l-4 border-red-500 bg-red-50 p-4'}`} style={isModalMode ? { borderColor: isDarkTheme ? 'rgba(239, 68, 68, 0.35)' : '#F5D4D4', background: isDarkTheme ? 'rgba(127, 29, 29, 0.18)' : '#FFF7F7' } : undefined}>
-          <p className="font-medium">{formError}</p>
-        </div>
-      )}
-
-      {validationInlineError && (
-        <div className={`mb-6 rounded border text-red-700 ${isModalMode ? 'px-3 py-2.5 text-[12px]' : 'border-l-4 border-red-500 bg-red-50 p-4'}`} style={isModalMode ? { borderColor: isDarkTheme ? 'rgba(239, 68, 68, 0.35)' : '#F5D4D4', background: isDarkTheme ? 'rgba(127, 29, 29, 0.18)' : '#FFF7F7' } : undefined}>
-          <p className="font-medium">{validationInlineError}</p>
-        </div>
+      {(error || formError || validationInlineError) && (
+        <Alert
+          className="mb-6"
+          message={error
+            ? (signinErrors[error.toLowerCase()] ? t(signinErrors[error.toLowerCase()]) : (signinErrors.default ? t(signinErrors.default) : error))
+            : formError || validationInlineError}
+          role="alert"
+          showIcon
+          type="error"
+        />
       )}
 
       {authStep === 'login' && (
@@ -498,31 +558,8 @@ export default function SigninClient({
   }
 
   return (
-    <div className="flex w-[calc(100%+2rem)] h-screen -m-4">
-      <div
-        className="w-3/5 hidden md:block bg-linear-to-br from-blue-500 to-indigo-700"
-        style={{
-          backgroundImage: "url('/system-login-bg.jpg')",
-          backgroundSize: "cover",
-          backgroundPosition: "center"
-        }}
-      >
-      </div>
-
-      <div className="w-full h-full md:w-2/5 flex items-center justify-center p-8 bg-(--bg-color-1) overflow-y-auto">
-        <div className="w-full h-full flex items-center justify-center">
-          <div className="w-full max-w-md">
-            <div className="mb-10 text-center">
-              <div className="mb-6 flex justify-center">
-                <img src={logoUrl} alt="Logo" className="h-14 w-auto object-contain" />
-              </div>
-              <h2 className="text-3xl font-bold text-(--color-text-1)">{t('signin.pageTitle.login')}</h2>
-              <p className="mt-2 text-(--color-text-3)">{t('signin.pageDescription.login')}</p>
-            </div>
-            {sharedContent}
-          </div>
-        </div>
-      </div>
-    </div>
+    <SigninPageFrame title={t('signin.pageTitle.login')}>
+      {sharedContent}
+    </SigninPageFrame>
   );
 }

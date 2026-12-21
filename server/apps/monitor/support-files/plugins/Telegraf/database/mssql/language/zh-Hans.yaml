@@ -1,0 +1,133 @@
+MSSQL:
+  desc: 通过Telegraf采集器定期收集MSSQL关键指标，包括基础信息、性能指标、存储状态等。
+  name: MSSQL（Telegraf）
+monitor_object:
+  MSSQL: MSSQL
+monitor_object_type:
+  Database: 数据库
+monitor_object_metric:
+  MSSQL:
+    sqlserver_cpu_sqlserver_process_cpu_avg:
+      name: 进程 CPU 使用率（近 5 分钟平均）
+      desc: SQL Server 数据库进程近 5 分钟平均 CPU 使用率（约 0–100%）。持续偏高可能表示查询需优化或存在计算资源瓶颈。
+    sqlserver_cpu_system_idle_cpu_avg:
+      name: 系统空闲CPU
+      desc: 整个操作系统空闲的CPU百分比，反映服务器整体CPU资源利用率。低值表示CPU资源紧张，可能影响系统稳定性。
+    sqlserver_server_properties_uptime:
+      name: 运行时长
+      desc: SQL Server实例自上次启动以来的持续运行时间，用于监控实例稳定性。长时间运行后可能需要重启以释放内存和清理资源。
+    sqlserver_database_io_read_latency_ms:
+      name: 数据库读取延迟
+      desc: 数据库文件完成一次读取平均花费的时间，反映存储读性能。持续偏高通常表示存储读路径变慢。
+    sqlserver_database_io_write_latency_ms:
+      name: 数据库写入延迟
+      desc: 数据库文件完成一次写入平均花费的时间。持续偏高会拖慢事务，通常表示存储写路径压力升高。
+    sqlserver_database_io_reads_rate:
+      name: 数据库读取速率
+      desc: 数据库文件读取操作的速率，反映数据读取负载强度和工作集访问模式。高读取速率可能表明查询频繁或缓存效率低。
+    sqlserver_database_io_writes_rate:
+      name: 数据库写入速率
+      desc: 数据库文件写入操作的速率，反映数据写入负载强度和事务活动级别。高写入速率可能表示大量数据更新或插入操作。
+    sqlserver_memory_clerks_size_kb:
+      name: 内存Clerk大小
+      desc: SQL Server内部内存分配器当前占用的内存大小，用于分析内存使用分布和识别潜在内存泄漏。不同clerk代表不同的内存使用用途。
+    sqlserver_performance_value_rate:
+      name: 批处理请求速率
+      desc: SQL Server批处理请求的速率，衡量数据库整体吞吐量和负载压力。高请求率表示数据库处理大量查询。
+    sqlserver_checkpoint_pages_rate:
+      name: 检查点写页速率
+      desc: 检查点进程将脏页刷写到磁盘的速率，反映写回压力；应结合写入延迟和惰性写入速率判断。
+    sqlserver_lazy_writes_rate:
+      name: 惰性写入速率
+      desc: 惰性写入器为腾出缓冲池空间而刷写页面的速率。持续升高且页生命周期较低时，通常表示内存压力。
+    sqlserver_memory_grants_pending:
+      name: 等待内存授予的请求数
+      desc: 当前等待执行内存授予的查询数量。持续非零表示查询工作区内存不足，应结合并发和大排序或哈希操作排查。
+    sqlserver_processes_blocked:
+      name: 阻塞进程数
+      desc: 当前被阻塞的 SQL Server 进程数量。持续存在时应检查阻塞会话、事务范围和锁竞争。
+    sqlserver_deadlocks_rate:
+      name: 死锁速率
+      desc: SQL Server 死锁发生速率。持续非零时应检查事务访问顺序、隔离级别和索引设计。
+    sqlserver_sql_compilations_rate:
+      name: SQL 编译速率
+      desc: SQL 语句编译速率。结合批处理请求速率和重编译速率，可评估计划缓存效率。
+    sqlserver_sql_recompilations_rate:
+      name: SQL 重编译速率
+      desc: SQL 语句重编译速率。相对编译速率持续偏高会增加 CPU 消耗，并可能反映计划不稳定或频繁架构变更。
+    sqlserver_memory_grants_outstanding:
+      name: 已授予内存的请求数
+      desc: 当前已获得查询工作区内存但尚未完成的请求数。应结合等待内存授予的请求数，区分活跃负载与内存压力。
+    sqlserver_memory_target_server_memory_kb:
+      name: 目标 Server Memory
+      desc: SQL Server 目标内存大小。结合当前总 Server Memory 判断缓冲池是否达到配置目标。
+    sqlserver_memory_total_server_memory_kb:
+      name: 当前 Server Memory
+      desc: SQL Server 当前已提交的内存大小。长期低于目标内存可能表示内存压力或负载刚发生变化。
+    sqlserver_tempdb_free_space_kb:
+      name: TempDB 可用空间
+      desc: TempDB 当前可用空间。空间不足会影响排序、哈希、行版本和临时对象等工作负载。
+    sqlserver_tempdb_version_store_size_kb:
+      name: TempDB 版本存储大小
+      desc: TempDB 当前版本存储大小。持续增长可能表示长时间运行的快照隔离或读已提交快照事务。
+    sqlserver_log_flushes_rate:
+      name: 事务日志刷写速率
+      desc: 事务日志刷写速率。结合数据库写入延迟，可识别写密集负载和日志 I/O 压力。
+    sqlserver_page_life_expectancy:
+      name: 页生命周期期望
+      desc: 数据页在缓冲池里预计还能停留多久。停留时间持续偏短时，查询会更多从磁盘读取数据。
+    sqlserver_buffer_cache_hit_ratio:
+      name: 缓冲区缓存命中率
+      desc: 从缓冲池中读取数据页的百分比，反映内存效率。高命中率表明大部分数据请求由内存满足，性能良好。低命中率可能表明需要更多内存。
+    sqlserver_user_connections_rate:
+      name: 用户连接数
+      desc: 当前连接到 SQL Server 实例的用户数量（瞬时连接数）。连接数过多可能导致资源争用。
+    sqlserver_lock_wait_time_rate:
+      name: 锁等待速率
+      desc: 锁等待发生速率，反映数据库的并发争用情况。高值可能表明存在阻塞或锁竞争问题，需要优化事务设计。
+    sqlserver_requests_cpu_time_ms_rate:
+      name: 请求CPU时间速率
+      desc: 请求消耗CPU时间的速率，用于识别高CPU消耗的查询和语句，帮助进行性能优化和资源分配决策。
+    sqlserver_requests_logical_reads_rate:
+      name: 请求逻辑读取速率
+      desc: 请求执行逻辑读取操作的速率，反映查询数据访问模式和工作集大小。高逻辑读取可能表明查询缺少索引或需要优化。
+    sqlserver_requests_total_elapsed_time_ms_rate:
+      name: 请求运行时间速率
+      desc: 请求总运行时间的速率，监控查询执行效率和响应时间。高运行时间可能表明查询复杂、数据量大或存在性能问题。
+    sqlserver_requests_wait_time_ms_rate:
+      name: 请求等待时间速率
+      desc: 请求等待时间的速率，反映查询在资源上的等待情况。高等待时间可能表明存在资源瓶颈或锁竞争。
+    sqlserver_schedulers_active_workers_count:
+      name: 调度器活动工作线程数
+      desc: 调度器上当前正在执行任务的活动工作线程数量，反映CPU调度负载。过高可能表示CPU压力大或存在并行查询争用。
+    sqlserver_schedulers_runnable_tasks_count:
+      name: 调度器可运行任务数
+      desc: 调度器上准备就绪等待CPU执行的任务数量，反映CPU队列长度。高值表示CPU资源不足或存在大量并发请求。
+    sqlserver_waitstats_resource_wait_ms:
+      name: 资源等待时间速率
+      desc: 等待外部资源（如磁盘、网络、内存）的时间速率，反映真正的资源瓶颈。帮助识别IO、内存或网络等硬件限制。
+    sqlserver_waitstats_signal_wait_time_ms_rate:
+      name: 信号等待时间速率
+      desc: 等待CPU调度的时间速率，反映CPU压力。高信号等待时间表明CPU资源紧张或存在并行查询争用，需要优化查询或增加CPU资源。
+    sqlserver_waitstats_wait_time_ms_rate:
+      name: 等待时间速率
+      desc: SQL Server中各种等待类型的累计等待时间的速率，是性能调优的关键指标，帮助识别系统瓶颈。
+    sqlserver_waitstats_waiting_tasks_count:
+      name: 等待任务发生率
+      desc: 每秒新进入等待的任务次数，反映各类等待发生的频繁程度。持续偏高通常表示资源争用加重。
+    sqlserver_volume_space_available_space_bytes:
+      name: 卷可用空间
+      desc: 存储卷的可用空间大小，监控磁盘空间使用情况。空间不足可能导致数据库操作失败或性能下降。
+    sqlserver_volume_space_total_space_bytes:
+      name: 卷总空间
+      desc: 存储卷的总空间大小，用于计算磁盘使用率，规划存储扩容。
+    sqlserver_volume_space_used_space_bytes:
+      name: 卷已用空间
+      desc: 存储卷的已用空间大小，结合总空间可计算使用率，监控存储增长趋势。
+monitor_object_metric_group:
+  MSSQL:
+    Base: 基础信息
+    Performance: 性能
+    Storage: 存储
+    Connection: 连接
+    Wait: 等待时间

@@ -75,15 +75,17 @@ def test_mode_resolver_reads_manual_input_from_manifest():
                     "key": "user_sync",
                     "name": "User Sync",
                     "adapter_key": "demo_manual.user_sync",
-                    "adapter_path": "apps.system_mgmt.providers.adapters.base.BaseUserSyncAdapter",
+                    "adapter_path": "apps.system_mgmt.providers.base.BaseUserSyncAdapter",
                     "business_template": "user_sync_form",
                 }
             ],
         }
     )
     from apps.system_mgmt.providers.registry import get_provider_registry, get_capability_adapter_registry
-    from apps.system_mgmt.providers.adapters.base import BaseUserSyncAdapter
+    from apps.system_mgmt.providers.base import BaseUserSyncAdapter
+    from apps.system_mgmt.providers.loader import load_builtin_providers
 
+    load_builtin_providers()
     registry = get_provider_registry()
     adapter_registry = get_capability_adapter_registry()
     registry.register(manifest)
@@ -96,8 +98,8 @@ def test_mode_resolver_reads_manual_input_from_manifest():
         adapter_registry._adapters.pop("demo_manual.user_sync", None)
 
 
-def test_ad_root_scope_field_resolves_to_root_dn():
-    assert get_user_sync_root_scope_field("ad") == "root_dn"
+def test_ad_root_scope_field_resolves_to_root_dns():
+    assert get_user_sync_root_scope_field("ad") == "root_dns"
 
 
 def test_ad_root_dn_uses_manual_input_mode():
@@ -107,7 +109,8 @@ def test_ad_root_dn_uses_manual_input_mode():
 @pytest.fixture
 def manual_input_instance(db):
     from apps.system_mgmt.providers.registry import get_provider_registry, get_capability_adapter_registry
-    from apps.system_mgmt.providers.adapters.base import BaseUserSyncAdapter
+    from apps.system_mgmt.providers.base import BaseUserSyncAdapter
+    from apps.system_mgmt.providers.loader import load_builtin_providers
     from apps.system_mgmt.providers.schemas import ProviderManifest
 
     manifest = ProviderManifest.model_validate(
@@ -139,12 +142,13 @@ def manual_input_instance(db):
                     "key": "user_sync",
                     "name": "User Sync",
                     "adapter_key": "test_manual.user_sync",
-                    "adapter_path": "apps.system_mgmt.providers.adapters.base.BaseUserSyncAdapter",
+                    "adapter_path": "apps.system_mgmt.providers.base.BaseUserSyncAdapter",
                     "business_template": "user_sync_form",
                 }
             ],
         }
     )
+    load_builtin_providers()
     registry = get_provider_registry()
     adapter_registry = get_capability_adapter_registry()
     registry.register(manifest)
@@ -173,8 +177,8 @@ def test_manual_input_accepts_raw_scope_and_skips_list_departments(manual_input_
             "business_config": {
                 "root_department_id": "ou=paas,dc=bktest,dc=com",
             },
-            "field_mapping": {},
-            "schedule_config": {},
+            "field_mapping": {"username": "user_id"},
+            "schedule_config": {"mode": "disabled"},
         }
     )
 
@@ -196,8 +200,8 @@ def test_manual_input_ignores_department_id_type(manual_input_instance):
                 "root_department_id": "ou=paas,dc=bktest,dc=com",
                 "department_id_type": "department_id",
             },
-            "field_mapping": {},
-            "schedule_config": {},
+            "field_mapping": {"username": "user_id"},
+            "schedule_config": {"mode": "disabled"},
         }
     )
 
@@ -218,8 +222,8 @@ def test_manual_input_rejects_empty_root_department(manual_input_instance):
             "business_config": {
                 "root_department_id": "",
             },
-            "field_mapping": {},
-            "schedule_config": {},
+            "field_mapping": {"username": "user_id"},
+            "schedule_config": {"mode": "disabled"},
         }
     )
 
@@ -237,8 +241,8 @@ def test_ad_manual_input_accepts_root_dn_and_skips_department_listing(ready_ad_i
             "business_config": {
                 "root_dn": "OU=PAAS,DC=corp,DC=example,DC=com",
             },
-            "field_mapping": {},
-            "schedule_config": {},
+            "field_mapping": {"username": "sAMAccountName"},
+            "schedule_config": {"mode": "disabled"},
         }
     )
 
@@ -246,7 +250,52 @@ def test_ad_manual_input_accepts_root_dn_and_skips_department_listing(ready_ad_i
         assert serializer.is_valid(), serializer.errors
 
     mock_execute.assert_not_called()
-    assert serializer.validated_data["business_config"]["root_dn"] == "OU=PAAS,DC=corp,DC=example,DC=com"
+    assert serializer.validated_data["business_config"]["root_dns"] == [
+        "OU=PAAS,DC=corp,DC=example,DC=com"
+    ]
+    assert "root_dn" not in serializer.validated_data["business_config"]
+
+
+@pytest.mark.django_db
+def test_ad_manual_input_accepts_multi_line_root_dns(ready_ad_integration_instance):
+    serializer = UserSyncSourceSerializer(
+        data={
+            "name": "ad-source-multi",
+            "integration_instance": ready_ad_integration_instance.id,
+            "root_group_name": "AD Root Multi",
+            "business_config": {
+                "root_dns": (
+                    "OU=BizA,DC=corp,DC=example,DC=com\n"
+                    "OU=BizC,DC=corp,DC=example,DC=com\n"
+                ),
+            },
+            "field_mapping": {"username": "sAMAccountName"},
+            "schedule_config": {"mode": "disabled"},
+        }
+    )
+
+    assert serializer.is_valid(), serializer.errors
+    assert serializer.validated_data["business_config"]["root_dns"] == [
+        "OU=BizA,DC=corp,DC=example,DC=com",
+        "OU=BizC,DC=corp,DC=example,DC=com",
+    ]
+
+
+@pytest.mark.django_db
+def test_ad_manual_input_rejects_empty_root_dns_list(ready_ad_integration_instance):
+    serializer = UserSyncSourceSerializer(
+        data={
+            "name": "ad-source-empty-list",
+            "integration_instance": ready_ad_integration_instance.id,
+            "root_group_name": "AD Empty List",
+            "business_config": {"root_dns": ["  ", "\n"]},
+            "field_mapping": {"username": "sAMAccountName"},
+            "schedule_config": {"mode": "disabled"},
+        }
+    )
+
+    assert serializer.is_valid() is False
+    assert "business_config" in serializer.errors
 
 
 @pytest.mark.django_db
@@ -259,8 +308,8 @@ def test_ad_manual_input_accepts_root_dn_equal_to_base_dn(ready_ad_integration_i
             "business_config": {
                 "root_dn": "DC=corp,DC=example,DC=com",
             },
-            "field_mapping": {},
-            "schedule_config": {},
+            "field_mapping": {"username": "sAMAccountName"},
+            "schedule_config": {"mode": "disabled"},
         }
     )
 
@@ -277,8 +326,8 @@ def test_ad_manual_input_accepts_root_dn_within_base_dn(ready_ad_integration_ins
             "business_config": {
                 "root_dn": "OU=PAAS,DC=corp,DC=example,DC=com",
             },
-            "field_mapping": {},
-            "schedule_config": {},
+            "field_mapping": {"username": "sAMAccountName"},
+            "schedule_config": {"mode": "disabled"},
         }
     )
 
@@ -286,7 +335,7 @@ def test_ad_manual_input_accepts_root_dn_within_base_dn(ready_ad_integration_ins
 
 
 @pytest.mark.django_db
-def test_ad_manual_input_rejects_root_dn_outside_base_dn(ready_ad_integration_instance):
+def test_ad_manual_input_accepts_root_dn_outside_base_dn(ready_ad_integration_instance):
     serializer = UserSyncSourceSerializer(
         data={
             "name": "ad-source",
@@ -295,13 +344,12 @@ def test_ad_manual_input_rejects_root_dn_outside_base_dn(ready_ad_integration_in
             "business_config": {
                 "root_dn": "OU=PAAS,DC=other,DC=example,DC=com",
             },
-            "field_mapping": {},
-            "schedule_config": {},
+            "field_mapping": {"username": "sAMAccountName"},
+            "schedule_config": {"mode": "disabled"},
         }
     )
 
-    assert serializer.is_valid() is False
-    assert "business_config" in serializer.errors
+    assert serializer.is_valid(), serializer.errors
 
 
 @pytest.mark.django_db
@@ -319,27 +367,26 @@ def test_department_options_returns_400_for_manual_input_provider(api_client, au
 
 
 @pytest.mark.django_db
-def test_department_select_still_calls_list_departments_and_normalizes_all(ready_integration_instance):
+def test_department_select_still_calls_list_departments_for_real_department(ready_integration_instance):
     serializer = UserSyncSourceSerializer(
         data={
             "name": "feishu-source",
             "integration_instance": ready_integration_instance.id,
             "root_group_name": "Feishu Root",
             "business_config": {
-                "root_department_id": "__all__",
+                "root_department_id": "dept-a",
                 "department_id_type": "department_id",
             },
-            "field_mapping": {},
-            "schedule_config": {},
+            "field_mapping": {"username": "user_id"},
+            "schedule_config": {"mode": "disabled"},
         }
     )
 
     payload = CapabilityExecutionResult.success_result(
         "ok",
         payload={
-            "all_department_id": "0",
             "items": [
-                {"id": "__all__", "name": "全部部门", "parent_id": None, "children": []},
+                {"id": "dept-a", "name": "部门 A", "parent_id": None, "children": []},
             ],
         },
     )
@@ -348,7 +395,8 @@ def test_department_select_still_calls_list_departments_and_normalizes_all(ready
         assert serializer.is_valid(), serializer.errors
 
     mock_execute.assert_called_once()
-    assert serializer.validated_data["business_config"]["root_department_id"] == "0"
+    assert mock_execute.call_args.kwargs["business_config"]["department_id_type"] == "department_id"
+    assert serializer.validated_data["business_config"]["root_department_id"] == "dept-a"
 
 
 @pytest.mark.django_db
@@ -361,17 +409,16 @@ def test_department_select_rejects_invalid_department(ready_integration_instance
             "business_config": {
                 "root_department_id": "stale-dept",
             },
-            "field_mapping": {},
-            "schedule_config": {},
+            "field_mapping": {"username": "user_id"},
+            "schedule_config": {"mode": "disabled"},
         }
     )
 
     payload = CapabilityExecutionResult.success_result(
         "ok",
         payload={
-            "all_department_id": "0",
             "items": [
-                {"id": "__all__", "name": "全部部门", "parent_id": None, "children": []},
+                {"id": "dept-a", "name": "部门 A", "parent_id": None, "children": []},
             ],
         },
     )

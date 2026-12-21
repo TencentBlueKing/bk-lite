@@ -1,11 +1,15 @@
 from __future__ import annotations
 
+import os
 import unittest
+from unittest.mock import patch
 
 import pytest
 
+from apps.cmdb.collection.collect_plugin.topology import parse as topology_parse
 from apps.cmdb.collection.collect_plugin.topology.models import NormalizedPort
 from apps.cmdb.collection.collect_plugin.topology.parse import (
+    build_device_mac_correlations,
     build_multi_vlan_corroboration_summary,
     extract_previous_links,
     parse_aggregate_result,
@@ -16,6 +20,151 @@ pytestmark = [pytest.mark.unit]
 
 
 class ParseTopologyTest(unittest.TestCase):
+    def assert_index_and_rollback_parse_equal(self, aggregate):
+        with patch.dict("os.environ", {"CMDB_TOPOLOGY_MAC_INDEX_ENABLED": "true"}):
+            indexed = parse_aggregate_result(aggregate)
+        with patch.dict("os.environ", {"CMDB_TOPOLOGY_MAC_INDEX_ENABLED": "false"}):
+            rollback = parse_aggregate_result(aggregate)
+        self.assertEqual(indexed, rollback)
+        return indexed
+
+    def test_authoritative_reconciliation_prefers_lldp_over_huawei_ndp(self) -> None:
+        common = {
+            "relationship_type": "authoritative",
+            "confidence": 100,
+            "source_device": "sw1",
+            "source_port_id": "sw1:1",
+            "target_device": "sw2",
+            "target_port_id": "sw2:2",
+            "status": "current",
+        }
+        ndp = {**common, "relationship_id": "ndp", "evidence_source": "huawei_ndp"}
+        lldp = {**common, "relationship_id": "lldp", "evidence_source": "lldp"}
+
+        result = topology_parse.reconcile_topology(
+            {"devices": [], "ports": [], "arp_observations": [], "fdb_observations": []},
+            {
+                "authoritative_links": [ndp, lldp],
+                "inferred_links": [],
+                "unresolved_neighbors": [],
+                "device_labels": {},
+            },
+        )
+
+        self.assertEqual(result["topology"]["authoritative_links"][0]["evidence_source"], "lldp")
+        self.assertEqual(result["topology"]["stale_links"][0]["evidence_source"], "huawei_ndp")
+
+    def test_device_mac_correlations_index_avoids_per_fdb_membership_scans(self) -> None:
+        class CountingSet(set):
+            contains_calls = 0
+
+            def __contains__(self, item):
+                type(self).contains_calls += 1
+                return super().__contains__(item)
+
+        observed_mac_sets = {f"target-{index}": CountingSet({f"00:00:00:00:{index:02x}:01"}) for index in range(64)}
+        observed_mac_sets["source"] = CountingSet({"ff:ff:ff:ff:ff:fe"})
+        ports = {
+            "source:1": NormalizedPort(
+                device_id="source",
+                port_id="source:1",
+                ifindex="1",
+                ifname="Ethernet1",
+                mac="00:00:00:00:ff:01",
+            )
+        }
+        devices = {"source": {"host": "source", "ips": []}}
+        devices.update({device_id: {"host": device_id, "ips": []} for device_id in observed_mac_sets})
+        normalized = {
+            "arp_observations": [],
+            "fdb_observations": [
+                {
+                    "status": "learned",
+                    "source_device_id": "source",
+                    "local_port_id": "source:1",
+                    "mac": "ff:ff:ff:ff:ff:fe",
+                    "vlan": "1",
+                    "evidence_key": f"fdb-{index}",
+                }
+                for index in range(16)
+            ],
+        }
+
+        with patch.object(
+            topology_parse,
+            "build_observed_device_mac_sets",
+            return_value=observed_mac_sets,
+        ):
+            with patch.dict("os.environ", {}, clear=False):
+                os.environ.pop("CMDB_TOPOLOGY_MAC_INDEX_ENABLED", None)
+                self.assertEqual(build_device_mac_correlations(normalized, ports, devices), [])
+            self.assertEqual(CountingSet.contains_calls, 0)
+
+            with patch.dict("os.environ", {"CMDB_TOPOLOGY_MAC_INDEX_ENABLED": "false"}):
+                self.assertEqual(build_device_mac_correlations(normalized, ports, devices), [])
+            self.assertEqual(CountingSet.contains_calls, 65 * 16)
+
+    def test_mac_index_and_rollback_path_have_identical_correlation_output(self) -> None:
+        ports = {
+            "a:1": NormalizedPort(
+                device_id="a",
+                port_id="a:1",
+                ifindex="1",
+                ifname="Ethernet1",
+                mac="00:00:00:00:00:0a",
+            ),
+            "b:1": NormalizedPort(
+                device_id="b",
+                port_id="b:1",
+                ifindex="1",
+                ifname="Ethernet1",
+                mac="00:00:00:00:00:0b",
+            ),
+        }
+        devices = {
+            "a": {"host": "a", "ips": ["10.0.0.1"]},
+            "b": {"host": "b", "ips": ["10.0.0.2"]},
+        }
+        normalized = {
+            "arp_observations": [
+                {"source_device_id": "a", "ip_address": "10.0.0.2", "mac": "00:00:00:00:00:0b"},
+                {"source_device_id": "b", "ip_address": "10.0.0.1", "mac": "00:00:00:00:00:0a"},
+            ],
+            "fdb_observations": [
+                {
+                    "status": "learned",
+                    "source_device_id": source,
+                    "local_port_id": f"{source}:1",
+                    "mac": mac,
+                    "vlan": vlan,
+                    "evidence_key": f"{source}-{vlan}",
+                }
+                for source, mac in (("a", "00:00:00:00:00:0b"), ("b", "00:00:00:00:00:0a"))
+                for vlan in ("10", "20")
+            ],
+        }
+
+        with patch.dict("os.environ", {"CMDB_TOPOLOGY_MAC_INDEX_ENABLED": "true"}):
+            indexed = build_device_mac_correlations(normalized, ports, devices)
+        with patch.dict("os.environ", {"CMDB_TOPOLOGY_MAC_INDEX_ENABLED": "false"}):
+            rollback = build_device_mac_correlations(normalized, ports, devices)
+
+        self.assertEqual(indexed, rollback)
+        self.assertEqual(indexed[0]["vlan_ids"], ["10", "20"])
+        self.assertEqual(len(indexed[0]["left_hits"]), 2)
+        self.assertEqual(len(indexed[0]["right_hits"]), 2)
+
+    def test_mac_device_index_preserves_device_order_for_shared_macs(self) -> None:
+        index = topology_parse.build_mac_device_index(
+            {
+                "device-b": {"shared", "only-b"},
+                "device-a": {"shared"},
+            }
+        )
+
+        self.assertEqual(index["shared"], ["device-b", "device-a"])
+        self.assertEqual(index["only-b"], ["device-b"])
+
     def test_authoritative_neighbor_link_uses_bridge_port_resolution(self) -> None:
         aggregate = {
             "devices": [
@@ -458,6 +607,60 @@ class ParseTopologyTest(unittest.TestCase):
         self.assertEqual(result["summary"]["authoritative_links"], 1)
         self.assertEqual(result["topology"]["authoritative_links"][0]["target_port_id"], "sw2:2")
 
+    def test_remote_port_name_normalization_matches_cdp_g_digit_to_gi(self) -> None:
+        aggregate = {
+            "devices": [
+                {
+                    "device": {"host": "sw1"},
+                    "success": True,
+                    "collector_result": {
+                        "result": {
+                            "evidence": {
+                                "system": [{"tag": "System-SysName", "ifindex": "", "val": "sw1"}],
+                                "interfaces": [{"tag": "IFXTable-IfName", "ifindex": "1", "val": "Te1/1/4"}],
+                                "ip": [],
+                                "arp": [],
+                                "neighbors": [
+                                    {"tag": "CDP-DeviceId", "ifindex": "1.1", "val": "sw2"},
+                                    {"tag": "CDP-DevicePort", "ifindex": "1.1", "val": "g2/1/1"},
+                                ],
+                                "bridge": [],
+                                "fdb": [],
+                            }
+                        }
+                    },
+                },
+                {
+                    "device": {"host": "sw2"},
+                    "success": True,
+                    "collector_result": {
+                        "result": {
+                            "evidence": {
+                                "system": [{"tag": "System-SysName", "ifindex": "", "val": "sw2"}],
+                                "interfaces": [{"tag": "IFXTable-IfName", "ifindex": "2", "val": "Gi2/1/1"}],
+                                "ip": [],
+                                "arp": [],
+                                "neighbors": [],
+                                "bridge": [],
+                                "fdb": [],
+                            }
+                        }
+                    },
+                },
+            ]
+        }
+
+        result = parse_aggregate_result(aggregate)
+        self.assertEqual(result["summary"]["authoritative_links"], 1)
+        self.assertEqual(result["topology"]["authoritative_links"][0]["target_port_id"], "sw2:2")
+
+    def test_interface_abbreviation_candidates_cover_cdp_g_digit(self) -> None:
+        from apps.cmdb.collection.collect_plugin.topology.parse import build_interface_name_candidates
+
+        self.assertTrue(build_interface_name_candidates("g2/1/1") & build_interface_name_candidates("Gi2/1/1"))
+        self.assertTrue(build_interface_name_candidates("GE2/1/1") & build_interface_name_candidates("GigabitEthernet2/1/1"))
+        self.assertFalse(build_interface_name_candidates("Gi1") & build_interface_name_candidates("Gi1/0/1"))
+
     def test_remote_port_name_normalization_matches_port_channel_to_po(self) -> None:
         aggregate = {
             "devices": [
@@ -700,6 +903,65 @@ class ParseTopologyTest(unittest.TestCase):
         self.assertEqual(result["summary"]["authoritative_links"], 1)
         link = result["topology"]["authoritative_links"][0]
         self.assertEqual(link["evidence_source"], "fdp")
+        self.assertEqual(link["source_port_id"], "sw1:10")
+        self.assertEqual(link["target_port_id"], "sw2:2")
+
+    def test_huawei_ndp_neighbor_produces_authoritative_link(self) -> None:
+        suffix = "10.0.0.0.187.187.187.187.187.187.7"
+        aggregate = {
+            "devices": [
+                {
+                    "device": {"host": "sw1"},
+                    "success": True,
+                    "collector_result": {
+                        "result": {
+                            "evidence": {
+                                "system": [{"tag": "System-SysName", "ifindex": "", "val": "sw1"}],
+                                "interfaces": [{"tag": "IFXTable-IfName", "ifindex": "10", "val": "GigabitEthernet0/0/1"}],
+                                "ip": [],
+                                "arp": [],
+                                "neighbors": [
+                                    {"tag": "HNDP-RemDeviceId", "ifindex": suffix, "val": "0x00000000bbbbbbbbbbbb"},
+                                    {"tag": "HNDP-RemPortName", "ifindex": suffix, "val": "GigabitEthernet0/0/2"},
+                                    {"tag": "HNDP-RemDeviceName", "ifindex": suffix, "val": "sw2"},
+                                ],
+                                "bridge": [],
+                                "fdb": [],
+                            }
+                        }
+                    },
+                },
+                {
+                    "device": {"host": "sw2"},
+                    "success": True,
+                    "collector_result": {
+                        "result": {
+                            "evidence": {
+                                "system": [{"tag": "System-SysName", "ifindex": "", "val": "sw2"}],
+                                "interfaces": [
+                                    {"tag": "IFXTable-IfName", "ifindex": "2", "val": "GigabitEthernet0/0/2"},
+                                    {"tag": "IFTable-PhysAddress", "ifindex": "2", "val": "0xbbbbbbbbbbbb"},
+                                ],
+                                "ip": [],
+                                "arp": [],
+                                "neighbors": [],
+                                "bridge": [],
+                                "fdb": [],
+                            }
+                        }
+                    },
+                },
+            ]
+        }
+
+        result = parse_aggregate_result(aggregate)
+
+        self.assertEqual(result["summary"]["authoritative_links"], 1)
+        observation = result["normalized"]["neighbor_observations"][0]
+        self.assertEqual(observation["protocol"], "huawei_ndp")
+        self.assertEqual(observation["remote_chassis_id"], "bb:bb:bb:bb:bb:bb")
+        link = result["topology"]["authoritative_links"][0]
+        self.assertEqual(link["evidence_source"], "huawei_ndp")
         self.assertEqual(link["source_port_id"], "sw1:10")
         self.assertEqual(link["target_port_id"], "sw2:2")
 
@@ -954,14 +1216,17 @@ class ParseTopologyTest(unittest.TestCase):
             ]
         }
 
-        result = parse_aggregate_result(aggregate)
+        result = self.assert_index_and_rollback_parse_equal(aggregate)
         inferred_links = result["topology"]["inferred_links"]
         self.assertEqual(len(inferred_links), 2)
         self.assertEqual(sorted(link["vlan"] for link in inferred_links), ["100", "200"])
-        self.assertEqual(sorted(link["relationship_id"] for link in inferred_links), [
-            "inf:sw1:1:sw2:2:fdb:100",
-            "inf:sw1:1:sw2:2:fdb:200",
-        ])
+        self.assertEqual(
+            sorted(link["relationship_id"] for link in inferred_links),
+            [
+                "inf:sw1:1:sw2:2:fdb:100",
+                "inf:sw1:1:sw2:2:fdb:200",
+            ],
+        )
         summary = result["topology"]["multi_vlan_corroboration_summary"]
         self.assertEqual(len(summary), 1)
         self.assertEqual(summary[0]["vlan_ids"], ["100", "200"])
@@ -1178,7 +1443,7 @@ class ParseTopologyTest(unittest.TestCase):
             ]
         }
 
-        result = parse_aggregate_result(aggregate)
+        result = self.assert_index_and_rollback_parse_equal(aggregate)
         self.assertEqual(result["summary"]["inferred_links"], 1)
         inferred = result["topology"]["inferred_links"][0]
         self.assertEqual(inferred["evidence_source"], "fdb+arp")
@@ -1371,7 +1636,7 @@ class ParseTopologyTest(unittest.TestCase):
             ]
         }
 
-        result = parse_aggregate_result(aggregate)
+        result = self.assert_index_and_rollback_parse_equal(aggregate)
         promoted_pairs = {
             frozenset({item["source_device"], item["target_device"]})
             for item in result["topology"]["inferred_links"]
@@ -1534,7 +1799,7 @@ class ParseTopologyTest(unittest.TestCase):
             ]
         }
 
-        result = parse_aggregate_result(aggregate)
+        result = self.assert_index_and_rollback_parse_equal(aggregate)
         promoted_pairs = {
             frozenset({item["source_device"], item["target_device"]})
             for item in result["topology"]["inferred_links"]
@@ -1679,7 +1944,7 @@ class ParseTopologyTest(unittest.TestCase):
             ]
         }
 
-        result = parse_aggregate_result(aggregate)
+        result = self.assert_index_and_rollback_parse_equal(aggregate)
         promoted_pairs = {
             frozenset({item["source_device"], item["target_device"]})
             for item in result["topology"]["inferred_links"]
@@ -1961,7 +2226,10 @@ class ParseTopologyTest(unittest.TestCase):
                                     {"tag": "IFTable-PhysAddress", "ifindex": "1", "val": "0xaaaaaaaaaaaa"},
                                 ],
                                 "ip": [],
-                                "arp": [{"tag": "ARP-IfIndex", "ifindex": "10.0.0.2", "val": "1"}, {"tag": "ARP-PhysAddress", "ifindex": "10.0.0.2", "val": "0xbbbbbbbbbbbb"}],
+                                "arp": [
+                                    {"tag": "ARP-IfIndex", "ifindex": "10.0.0.2", "val": "1"},
+                                    {"tag": "ARP-PhysAddress", "ifindex": "10.0.0.2", "val": "0xbbbbbbbbbbbb"},
+                                ],
                                 "neighbors": [{"tag": "LLDP-RemSysName", "ifindex": "0.1.1", "val": "sw3"}],
                                 "bridge": [],
                                 "fdb": [],
@@ -2012,7 +2280,10 @@ class ParseTopologyTest(unittest.TestCase):
                                     {"tag": "IFTable-PhysAddress", "ifindex": "1", "val": "0xaaaaaaaaaaaa"},
                                 ],
                                 "ip": [],
-                                "arp": [{"tag": "ARP-IfIndex", "ifindex": "10.0.0.2", "val": "1"}, {"tag": "ARP-PhysAddress", "ifindex": "10.0.0.2", "val": "0xbbbbbbbbbbbb"}],
+                                "arp": [
+                                    {"tag": "ARP-IfIndex", "ifindex": "10.0.0.2", "val": "1"},
+                                    {"tag": "ARP-PhysAddress", "ifindex": "10.0.0.2", "val": "0xbbbbbbbbbbbb"},
+                                ],
                                 "neighbors": [
                                     {"tag": "LLDP-RemSysName", "ifindex": "0.1.1", "val": "sw3"},
                                     {"tag": "LLDP-RemPortId", "ifindex": "0.1.1", "val": "Eth9"},
@@ -2108,7 +2379,10 @@ class ParseTopologyTest(unittest.TestCase):
                                     {"tag": "IFTable-PhysAddress", "ifindex": "1", "val": "0xaaaaaaaaaaaa"},
                                 ],
                                 "ip": [],
-                                "arp": [{"tag": "ARP-IfIndex", "ifindex": "10.0.0.2", "val": "1"}, {"tag": "ARP-PhysAddress", "ifindex": "10.0.0.2", "val": "0xbbbbbbbbbbbb"}],
+                                "arp": [
+                                    {"tag": "ARP-IfIndex", "ifindex": "10.0.0.2", "val": "1"},
+                                    {"tag": "ARP-PhysAddress", "ifindex": "10.0.0.2", "val": "0xbbbbbbbbbbbb"},
+                                ],
                                 "neighbors": [{"tag": "LLDP-RemSysName", "ifindex": "0.1.1", "val": "switch-2"}],
                                 "bridge": [],
                                 "fdb": [],
@@ -2212,7 +2486,6 @@ class ParseTopologyTest(unittest.TestCase):
         )
         self.assertEqual(port_id, "dev:23")
         self.assertEqual(state, "resolved")
-
 
     def test_reverse_direction_duplicate_becomes_supporting_evidence(self) -> None:
         # 两台设备互指的 ARP 记录：正向 ARP 产生 inferred_link，反向 ARP 应成为 supporting_evidence

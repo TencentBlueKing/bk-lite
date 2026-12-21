@@ -2,10 +2,19 @@
 # @File: aliyun_info.py
 # @Time: 2025/3/10 15:06
 # @Author: windyzhao
+import asyncio
 import copy
 import json
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime, timedelta, timezone
+from urllib.parse import unquote
+
+# 必须先安装 Python 3.12 兼容别名，再导入会加载旧版 aliyunsdkcore 的 SDK。
+# isort: off
+from plugins.inputs.aliyun import sdk_compat as _sdk_compat  # noqa: F401
+
+# isort: on
 
 import oss2
 from alibabacloud_alb20200616 import models as alb_20200616_models
@@ -30,6 +39,8 @@ from alibabacloud_nas20170626 import models as nas20170626_models
 from alibabacloud_nas20170626.client import Client as NAS20170626Client
 from alibabacloud_oss20190517 import models as oss_20190517_models
 from alibabacloud_oss20190517.client import Client as Oss20190517Client
+from alibabacloud_polardb20170801 import models as polardb_20170801_models
+from alibabacloud_polardb20170801.client import Client as PolarDB20170801Client
 from alibabacloud_r_kvstore20150101 import models as r_kvstore_20150101_models
 from alibabacloud_r_kvstore20150101.client import Client as R_kvstore20150101Client
 from alibabacloud_rds20140815 import models as rds_20140815_models
@@ -81,14 +92,14 @@ from aliyunsdkvpc.request.v20160428 import (
     DescribeVpcsRequest,
     DescribeVSwitchesRequest,
 )
-from six.moves import range
-from Tea.core import TeaCore
-
 from common.cmp.cloud_apis.constant import CloudType
 from common.cmp.cloud_apis.resource_apis.cw_aliyun import RESOURCE_MAP
 from common.cmp.cloud_apis.resource_apis.resource_format.common.base_format import get_format_method
 from common.cmp.utils import set_dir_size
-from plugins.base_utils import utc_to_dts, ts_to_dts
+from core.logger import logger, safe_exception_info
+from plugins.base_utils import COLLECTED_TAG_MAX_PAIRS, encode_collected_tag, utc_to_dts
+from six.moves import range
+from Tea.core import TeaCore
 
 
 def convert_param_to_list(param):
@@ -168,6 +179,104 @@ def checkout_required_parameters(required_list, kwargs):
             raise TypeError("need param {}".format(item))
 
 
+_ALIYUN_TAG_NESTED_KEYS = ("Tag", "TagVO", "Tags", "TagSet")
+_ALIYUN_EMPTY_TAG_CODES = {"NoSuchTagSet", "NoSuchTag"}
+
+
+def _aliyun_error_code(exc):
+    code = getattr(exc, "code", None)
+    data = getattr(exc, "data", None)
+    if not code and isinstance(data, dict):
+        code = data.get("Code") or data.get("code")
+    return str(code or "")
+
+
+def _aliyun_tag_pairs(tags):
+    if isinstance(tags, str):
+        text = tags.strip()
+        if ":" not in text:
+            return []
+        key, value = text.split(":", 1)
+        return [(unquote(key).strip(), unquote(value).strip())]
+    if isinstance(tags, list):
+        pairs = []
+        for item in tags:
+            if isinstance(item, (str, dict)):
+                pairs.extend(_aliyun_tag_pairs(item))
+        return pairs
+    if not isinstance(tags, dict):
+        return []
+    for key in _ALIYUN_TAG_NESTED_KEYS:
+        nested = tags.get(key)
+        if nested is not None:
+            return _aliyun_tag_pairs(nested)
+    key = tags.get("TagKey", tags.get("Key"))
+    if key in (None, ""):
+        return []
+    value = tags.get("TagValue", tags.get("Value"))
+    return [(str(key).strip(), "" if value is None else str(value).strip())]
+
+
+def _serialize_aliyun_tags(tags):
+    """云侧标签收成 list[str]（key:value）。字段缺失时返回 None，调用方不要写 tag。"""
+    if tags is None or tags == "":
+        return None
+    legal = []
+    seen = set()
+    skipped = 0
+    for key, value in _aliyun_tag_pairs(tags):
+        item = encode_collected_tag(key, value)
+        if not item:
+            skipped += 1
+            continue
+        if item in seen:
+            continue
+        seen.add(item)
+        legal.append(item)
+    truncated = 0
+    if len(legal) > COLLECTED_TAG_MAX_PAIRS:
+        truncated = len(legal) - COLLECTED_TAG_MAX_PAIRS
+        legal = legal[:COLLECTED_TAG_MAX_PAIRS]
+    if skipped or truncated:
+        logger.warning(
+            "event=aliyun_tag_normalized skipped=%s truncated=%s",
+            skipped,
+            truncated,
+        )
+    return legal
+
+
+def _put_aliyun_tag(payload, data):
+    if not isinstance(data, dict) or ("tag" not in data and "Tags" not in data):
+        return payload
+    source = data.get("tag") if "tag" in data else data.get("Tags")
+    serialized = _serialize_aliyun_tags(source)
+    if serialized is not None:
+        payload["tag"] = serialized
+    return payload
+
+
+def _kafka_first(*values, default=0):
+    for value in values:
+        if value is not None and value != "":
+            return value
+    return default
+
+
+def _kafka_is_serverless(data):
+    if data.get("PaidType") in (3, "3"):
+        return True
+    if str(data.get("Series") or "").strip().lower() == "v3":
+        return True
+    return "serverless" in str(data.get("InstanceId") or "").lower()
+
+
+def _kafka_instance_class(data):
+    if _kafka_is_serverless(data):
+        return "serverless"
+    return _kafka_first(data.get("IoMaxSpec"), data.get("SpecType"), default="")
+
+
 class CwAliyun(object):
     """
     阿里云组件类,通过该类创建阿里云的Client实例，调用阿里云api接口
@@ -181,21 +290,22 @@ class CwAliyun(object):
         :param region_id:
         :param kwargs:
         """
-        print(params)
-        self.AccessKey = params["secret_id"]
-        self.AccessSecret = params["secret_key"]
+        self.AccessKey = params.get("secret_id") or params.get("accessKey") or params.get("access_key")
+        self.AccessSecret = params.get("secret_key") or params.get("accessSecret") or params.get("access_secret")
         self.RegionId = params.get("region_id", "cn-hangzhou")
-        self.timeout = int(params.get("timeout", 30))
-        
+        self.timeout = 30  # 连接超时硬编码；读超时用 timeout*2；表单 timeout 由框架作单对象预算
+
         # 🆕 支持自定义endpoint（私有云场景）
         # 从host参数读取endpoint，如: ecs.private-cloud.example.com
         self.custom_endpoint = params.get("host")
-        
+        self.collection_task_id = params.get("collection_task_id")
+
         for k, v in kwargs.items():
             setattr(self, k, v)
 
         # 猴子补丁：为CredentialModel类添加缺失的provider_name属性
         from alibabacloud_credentials.models import CredentialModel
+
         if not hasattr(CredentialModel, "provider_name"):
             setattr(CredentialModel, "provider_name", None)
 
@@ -205,18 +315,19 @@ class CwAliyun(object):
 
         # 创建ACS客户端
         self.client = client.AcsClient(
-            self.AccessKey, self.AccessSecret, self.RegionId, timeout=self.timeout * 2, connect_timeout=self.timeout,
-            max_retry_time=3
+            self.AccessKey,
+            self.AccessSecret,
+            self.RegionId,
+            timeout=self.timeout * 2,
+            connect_timeout=self.timeout,
+            max_retry_time=3,
         )
 
         # 创建OSS认证对象
         self.auth = oss2.Auth(self.AccessKey, self.AccessSecret)
 
         # 创建配置 - 不使用credential对象，直接设置access_key_id和access_key_secret
-        self.auth_config = open_api_models.Config(
-            access_key_id=self.AccessKey,
-            access_key_secret=self.AccessSecret
-        )
+        self.auth_config = open_api_models.Config(access_key_id=self.AccessKey, access_key_secret=self.AccessSecret)
         self.auth_config.region_id = self.RegionId
 
     def __getattr__(self, item):
@@ -226,9 +337,37 @@ class CwAliyun(object):
         :return:
         """
         return Aliyun(
-            aliyun_client=self.client, name=item, region=self.RegionId, auth=self.auth, 
-            auth_config=self.auth_config, custom_endpoint=self.custom_endpoint
+            aliyun_client=self.client,
+            name=item,
+            region=self.RegionId,
+            auth=self.auth,
+            auth_config=self.auth_config,
+            custom_endpoint=self.custom_endpoint,
+            collection_task_id=self.collection_task_id,
         )
+
+    def _probe_connection(self):
+        return self.__getattr__("get_connection_result").get_connection_result()
+
+    async def probe(self):
+        from core.collection.contracts import AccessProbeResult, AccessProbeStatus
+
+        result = await asyncio.to_thread(self._probe_connection)
+        if isinstance(result, dict) and result.get("result"):
+            return AccessProbeResult(status=AccessProbeStatus.READY)
+        return AccessProbeResult(
+            status=AccessProbeStatus.SERVICE_UNAVAILABLE,
+            error_code="aliyun_connection_failed",
+        )
+
+    async def list_all_resources(self, **kwargs):
+        manager = self.__getattr__("list_all_resources")
+        return await manager.list_all_resources(**kwargs)
+
+    def list_regions(self, ids=None):
+        """插件入口：CollectionService 直接调用此类方法，必须走阿里云 ECS DescribeRegions。"""
+        manager = self.__getattr__("list_regions")
+        return manager.list_regions(ids)
 
 
 class Aliyun(object):
@@ -236,7 +375,7 @@ class Aliyun(object):
     阿里云接口类。使用阿里云开发者工具套件（SDK），并进行封装，访问阿里云服务
     """
 
-    def __init__(self, aliyun_client, name, region, auth, auth_config, custom_endpoint=None):
+    def __init__(self, aliyun_client, name, region, auth, auth_config, custom_endpoint=None, collection_task_id=None):
         """
         初始化方法
         :param aliyun_client:
@@ -251,7 +390,8 @@ class Aliyun(object):
         self.cloud_type = CloudType.ALIYUN.value
         self.auth_config = auth_config
         self.custom_endpoint = custom_endpoint
-        
+        self.collection_task_id = collection_task_id
+
         # 如果有自定义endpoint，优先使用自定义endpoint
         domain_config = copy.deepcopy(auth_config)
         domain_config.endpoint = custom_endpoint if custom_endpoint else "domain.aliyuncs.com"
@@ -271,6 +411,9 @@ class Aliyun(object):
         rds_config = copy.deepcopy(auth_config)
         rds_config.endpoint = custom_endpoint if custom_endpoint else "rds.aliyuncs.com"
         self.rds_client = Rds20140815Client(rds_config)
+        polardb_config = copy.deepcopy(auth_config)
+        polardb_config.endpoint = custom_endpoint if custom_endpoint else "polardb.aliyuncs.com"
+        self.polardb_client = PolarDB20170801Client(polardb_config)
         kvs_config = copy.deepcopy(auth_config)
         kvs_config.endpoint = custom_endpoint if custom_endpoint else "r-kvstore.aliyuncs.com"
         self.kvs_client = R_kvstore20150101Client(kvs_config)
@@ -355,7 +498,14 @@ class Aliyun(object):
         try:
             ali_result = self._get_result(request, True)
         except Exception as e:
-            print("获取阿里云{}调用接口失败{}".format(resource, e))
+            logger.exception(
+                "event=aliyun_list_request_failed resource=%s host=%s region=%s task_id=%s error_type=%s",
+                resource,
+                self.custom_endpoint,
+                self.RegionId,
+                self.collection_task_id,
+                type(e).__name__,
+            )
             return {"result": False, "message": str(e)}
 
         data = self._format_resource_result(resource, ali_result)
@@ -379,12 +529,19 @@ class Aliyun(object):
             total_count = ali_response.get("TotalCount", 0)
             page = total_count // 50 if total_count % 50 == 0 else total_count // 50 + 1
             key1, key2 = RESOURCE_MAP[resource]
-            for i in range(page):
+            for i in range(max(0, page - 1)):
                 request.set_PageNumber(str(i + 2))
                 ali_res = self._get_result(request, True)
                 ali_response[key1][key2].extend(ali_res[key1][key2])
         except Exception as e:
-            print("获取阿里云资源{}调用接口失败{}".format(resource, e))
+            logger.exception(
+                "event=aliyun_list_request_failed resource=%s host=%s region=%s task_id=%s error_type=%s",
+                resource,
+                self.custom_endpoint,
+                self.RegionId,
+                self.collection_task_id,
+                type(e).__name__,
+            )
             return {"result": False, "message": str(e)}
         data = self._format_resource_result(resource, ali_response)
         return {"result": True, "data": data}
@@ -404,7 +561,14 @@ class Aliyun(object):
                 ali_res = self._get_result_c(request, True)
                 ali_response[key1][key2].extend(ali_res[key1][key2])
         except Exception as e:
-            print("获取阿里云资源{}调用接口失败{}".format(resource, e))
+            logger.exception(
+                "event=aliyun_list_request_failed resource=%s host=%s region=%s task_id=%s error_type=%s",
+                resource,
+                self.custom_endpoint,
+                self.RegionId,
+                self.collection_task_id,
+                type(e).__name__,
+            )
             return {"result": False, "message": str(e)}
         data = self._format_resource_result(resource, ali_response)
         return {"result": True, "data": data}
@@ -645,7 +809,13 @@ class Aliyun(object):
                 ali_response = self.client.do_action_with_exception(request)
                 ali_result = json.loads(ali_response)
                 price = ali_result["PriceInfo"]["Price"]["TradePrice"]
-                res_list.append({"price": round(float(price) * 24 * 30 / 100, 4), "name": i["name"], "type": i["type"]})
+                res_list.append(
+                    {
+                        "price": round(float(price) * 24 * 30 / 100, 4),
+                        "name": i["name"],
+                        "type": i["type"],
+                    }
+                )
             return {"result": True, "data": res_list}
         except Exception as e:
             print("get_storage_list error")
@@ -691,7 +861,10 @@ class Aliyun(object):
             request.set_InstanceIds(json.dumps(ids))
         kwargs["request"] = request
         request = self._set_vm_info_params(**kwargs)
-        return self._handle_list_request_with_page("vm", request)
+        result = self._handle_list_request_with_page("vm", request)
+        if result.get("result"):
+            self._overlay_service_tags(result.get("data") or [], "ecs", "resource_id")
+        return result
 
     def remote_connect_vm(self, **kwargs):
         """
@@ -708,9 +881,8 @@ class Aliyun(object):
             ali_response = self.client.do_action_with_exception(request)
             ali_result = json.loads(ali_response)
             vnc_url = ali_result["VncUrl"]
-            url = (
-                "https://g.alicdn.com/aliyun/ecs-console-vnc2/0.0.5/index.html?vncUrl={0}&instanceId={"
-                "1}&isWindows={2}".format(vnc_url, vm_id, is_windows)
+            url = "https://g.alicdn.com/aliyun/ecs-console-vnc2/0.0.5/index.html?vncUrl={0}&instanceId={" "1}&isWindows={2}".format(
+                vnc_url, vm_id, is_windows
             )
             return {"result": True, "data": url}
         except Exception as e:
@@ -752,9 +924,7 @@ class Aliyun(object):
             ali_result = json.loads(ali_response)
             data = ""
             if "Code" not in ali_result:
-                available_resource = ali_result["AvailableZones"]["AvailableZone"][0]["AvailableResources"][
-                    "AvailableResource"
-                ]
+                available_resource = ali_result["AvailableZones"]["AvailableZone"][0]["AvailableResources"]["AvailableResource"]
                 if available_resource:
                     supported_resource = available_resource[0]["SupportedResources"]["SupportedResource"]
                     t5_vm = ""
@@ -811,7 +981,13 @@ class Aliyun(object):
                 scroll_domain_list_request.scroll_id = scroll_id
             return {"result": True, "data": all_domain_list}
         except Exception as e:
-            print("list_domains error")
+            logger.exception(
+                "event=aliyun_list_domains_failed host=%s region=%s task_id=%s error_type=%s",
+                self.custom_endpoint,
+                self.RegionId,
+                self.collection_task_id,
+                type(e).__name__,
+            )
             return {"result": False, "message": repr(e)}
 
     def get_domain_parsing(self, domain_name, **kwargs):
@@ -834,7 +1010,13 @@ class Aliyun(object):
                 describe_domain_records_request.page_number += 1
             return domain_records
         except Exception as e:
-            print("get_domain_parsing error")
+            logger.exception(
+                "event=aliyun_get_domain_parsing_failed host=%s region=%s task_id=%s error_type=%s",
+                self.custom_endpoint,
+                self.RegionId,
+                self.collection_task_id,
+                type(e).__name__,
+            )
             raise e
 
     def list_parsings(self, domains=None, **kwargs):
@@ -856,8 +1038,14 @@ class Aliyun(object):
                     domain_parsing["DomainId"] = domain_id
                     domain_parsing["Remark"] = domain_parsing.get("Remark", "")
                 parsings.extend(domain_parsings)
-            except Exception:
-                print("get_domain_parsing error")
+            except Exception as e:
+                logger.exception(
+                    "event=aliyun_list_parsings_failed host=%s region=%s task_id=%s error_type=%s",
+                    self.custom_endpoint,
+                    self.RegionId,
+                    self.collection_task_id,
+                    type(e).__name__,
+                )
                 return {"result": False, "message": "get_domain_parsing error"}
 
         return {"result": True, "data": parsings}
@@ -874,7 +1062,13 @@ class Aliyun(object):
             result = [result]
             return {"result": True, "data": result}
         except Exception as e:
-            print("list_cdn error")
+            logger.exception(
+                "event=aliyun_list_cdn_failed host=%s region=%s task_id=%s error_type=%s",
+                self.custom_endpoint,
+                self.RegionId,
+                self.collection_task_id,
+                type(e).__name__,
+            )
             return {"result": False, "message": repr(e)}
 
     def list_waf(self, **kwargs):
@@ -889,7 +1083,13 @@ class Aliyun(object):
                 return {"result": True, "data": result}
             return {"result": True, "data": []}
         except Exception as e:
-            print("list_waf error")
+            logger.exception(
+                "event=aliyun_list_waf_failed host=%s region=%s task_id=%s error_type=%s",
+                self.custom_endpoint,
+                self.RegionId,
+                self.collection_task_id,
+                type(e).__name__,
+            )
             return {"result": False, "message": repr(e)}
 
     def list_cas(self, **kwargs):
@@ -903,9 +1103,7 @@ class Aliyun(object):
         try:
             cas = []
             while True:
-                resp = self.cas_client.list_user_certificate_order_with_options(
-                    list_user_certificate_order_request, runtime
-                )
+                resp = self.cas_client.list_user_certificate_order_with_options(list_user_certificate_order_request, runtime)
                 result = TeaCore.to_map(resp.body)
                 page_cas = result.get("CertificateOrderList", [])
                 if not page_cas:
@@ -916,8 +1114,247 @@ class Aliyun(object):
 
             return {"result": True, "data": cas}
         except Exception as e:
-            print("list_cas error")
+            logger.exception(
+                "event=aliyun_list_cas_failed host=%s region=%s task_id=%s error_type=%s",
+                self.custom_endpoint,
+                self.RegionId,
+                self.collection_task_id,
+                type(e).__name__,
+            )
             return {"result": False, "message": repr(e)}
+
+    _TAG_ARN_TEMPLATES = {
+        "ecs": "arn:acs:ecs:{region}:{account}:instance/{resource_id}",
+        "rds": "arn:acs:rds:{region}:{account}:instance/{resource_id}",
+        "redis": "arn:acs:kvstore:{region}:{account}:instance/{resource_id}",
+        "mongodb": "arn:acs:mongodb:{region}:{account}:instance/{resource_id}",
+        "kafka": "arn:acs:alikafka:{region}:{account}:instance/{resource_id}",
+        "clb": "arn:acs:slb:{region}:{account}:loadbalancer/{resource_id}",
+        "oss": "arn:acs:oss:{region}:{account}:bucket/{resource_id}",
+    }
+
+    def _overlay_service_tags(self, items, kind, id_field, region_field=None):
+        """用标签服务补上产品列表接口不返回的系统标签。失败时不写 tag，避免把已有标签清空。"""
+        if not items or self.custom_endpoint or not getattr(self, "auth_config", None):
+            return
+        grouped = {}
+        for item in items:
+            if not isinstance(item, dict) or not item.get(id_field):
+                continue
+            region = self.RegionId
+            if region_field:
+                region = str(item.get(region_field) or "")
+                if region.startswith("oss-"):
+                    region = region[4:]
+            grouped.setdefault(region, []).append(item)
+        for region, region_items in grouped.items():
+            resource_ids = [item[id_field] for item in region_items]
+            found = self._list_service_tags(kind, region, resource_ids)
+            if found is None:
+                for item in region_items:
+                    item.pop("tag", None)
+                    item.pop("Tags", None)
+                continue
+            for item in region_items:
+                resource_id = item[id_field]
+                if resource_id in found or not _aliyun_tag_pairs(item.get("tag", item.get("Tags"))):
+                    pairs = found.get(resource_id, [])
+                    item.pop("Tags", None)
+                    item["tag"] = [{"TagKey": key, "TagValue": value} for key, value in pairs]
+
+    def _aliyun_account_id(self):
+        cached = getattr(self, "_cached_account_id", None)
+        if cached:
+            return cached
+        try:
+            body = self._openapi_call("sts.aliyuncs.com", "GetCallerIdentity", "2015-04-01", {})
+        except Exception as exc:
+            logger.warning(
+                "event=aliyun_tag_service_skipped host=%s region=%s task_id=%s failed_stage=%s error_type=%s",
+                self.custom_endpoint,
+                self.RegionId,
+                self.collection_task_id,
+                "get_caller_identity",
+                type(exc).__name__,
+            )
+            return None
+        account = str((body or {}).get("AccountId") or "")
+        if not account:
+            logger.warning(
+                "event=aliyun_tag_service_skipped host=%s region=%s task_id=%s failed_stage=%s error_type=%s",
+                self.custom_endpoint,
+                self.RegionId,
+                self.collection_task_id,
+                "get_caller_identity",
+                "MissingAccountId",
+            )
+            return None
+        self._cached_account_id = account
+        return account
+
+    def _list_service_tags(self, kind, region, resource_ids):
+        template = self._TAG_ARN_TEMPLATES.get(kind)
+        if not template or not region or not resource_ids:
+            return None
+        account = self._aliyun_account_id()
+        if not account:
+            return None
+        found = {}
+        try:
+            for start in range(0, len(resource_ids), 50):
+                batch = list(dict.fromkeys(resource_ids[start : start + 50]))
+                arn_by_id = {template.format(region=region, account=account, resource_id=resource_id): resource_id for resource_id in batch}
+                next_token = None
+                seen_tokens = set()
+                while True:
+                    query = {"RegionId": region, "Category": "All"}
+                    for index, arn in enumerate(arn_by_id, start=1):
+                        query[f"ResourceARN.{index}"] = arn
+                    if next_token:
+                        query["NextToken"] = next_token
+                    body = self._openapi_call(f"tag.{region}.aliyuncs.com", "ListTagResources", "2018-08-28", query)
+                    resources = body.get("TagResources") or []
+                    if isinstance(resources, dict):
+                        resources = resources.get("TagResource") or []
+                    known_ids = set(arn_by_id.values())
+                    for item in resources:
+                        arn = item.get("ResourceARN") or ""
+                        resource_id = arn_by_id.get(arn) or arn.rsplit("/", 1)[-1]
+                        if resource_id not in known_ids:
+                            continue
+                        found[resource_id] = [
+                            (tag.get("Key"), "" if tag.get("Value") is None else tag.get("Value")) for tag in (item.get("Tags") or [])
+                        ]
+                    next_token = body.get("NextToken") or ""
+                    if not next_token or next_token in seen_tokens:
+                        break
+                    seen_tokens.add(next_token)
+        except Exception as exc:
+            logger.warning(
+                "event=aliyun_tag_service_skipped host=%s region=%s task_id=%s failed_stage=%s error_type=%s",
+                self.custom_endpoint,
+                region,
+                self.collection_task_id,
+                "list_tag_resources",
+                type(exc).__name__,
+            )
+            return None
+        return found
+
+    def _openapi_call(self, endpoint, action, version, query):
+        from alibabacloud_tea_openapi import models as open_api_models
+        from alibabacloud_tea_openapi.client import Client as OpenApiClient
+        from alibabacloud_tea_util import models as util_models
+
+        last_error = None
+        for _attempt in (1, 2):
+            try:
+                config = copy.deepcopy(self.auth_config)
+                config.endpoint = endpoint
+                params = open_api_models.Params(
+                    action=action,
+                    version=version,
+                    protocol="HTTPS",
+                    pathname="/",
+                    method="POST",
+                    auth_type="AK",
+                    style="RPC",
+                    body_type="json",
+                    req_body_type="formData",
+                )
+                request = open_api_models.OpenApiRequest(query={key: "" if value is None else str(value) for key, value in query.items()})
+                response = OpenApiClient(config).call_api(params, request, util_models.RuntimeOptions())
+                body = response.get("body") if isinstance(response, dict) else None
+                if not isinstance(body, dict):
+                    raise RuntimeError("empty tag response")
+                return body
+            except Exception as exc:
+                last_error = exc
+        raise last_error
+
+    def _read_bucket_tags(self, bucket_name, runtime):
+        """GetBucketTags。没有标签是空列表；其它失败不阻断桶采集，也不写 tag。"""
+        if not bucket_name or not hasattr(self.oss_client, "get_bucket_tags_with_options"):
+            return None
+        last_error = None
+        for _attempt in (1, 2):
+            try:
+                resp = self.oss_client.get_bucket_tags_with_options(bucket_name, {}, runtime)
+                result = TeaCore.to_map(resp.body) or {}
+                return result.get("TagSet") or {"Tag": []}
+            except Exception as exc:
+                if _aliyun_error_code(exc) in _ALIYUN_EMPTY_TAG_CODES:
+                    return {"Tag": []}
+                last_error = exc
+        logger.warning(
+            "event=aliyun_bucket_tag_skipped host=%s region=%s task_id=%s bucket=%s failed_stage=%s error_type=%s",
+            self.custom_endpoint,
+            self.RegionId,
+            self.collection_task_id,
+            bucket_name,
+            "get_bucket_tags",
+            type(last_error).__name__,
+        )
+        return None
+
+    def _attach_rds_tags(self, instances):
+        """DescribeDBInstances 不带标签，再用 ListTagResources 按实例补上。失败则整批不写 tag。"""
+        if not instances or not hasattr(self.rds_client, "list_tag_resources_with_options"):
+            return
+        instance_ids = [item.get("DBInstanceId") for item in instances if item.get("DBInstanceId")]
+        if not instance_ids:
+            return
+        grouped = None
+        last_error = None
+        for _attempt in (1, 2):
+            try:
+                grouped = self._list_rds_tags(instance_ids)
+                break
+            except Exception as exc:
+                last_error = exc
+                grouped = None
+        if grouped is None:
+            logger.warning(
+                "event=aliyun_rds_tag_skipped host=%s region=%s task_id=%s failed_stage=%s error_type=%s",
+                self.custom_endpoint,
+                self.RegionId,
+                self.collection_task_id,
+                "list_tag_resources",
+                type(last_error).__name__,
+            )
+            return
+        for item in instances:
+            resource_id = item.get("DBInstanceId")
+            if not resource_id:
+                continue
+            item["Tags"] = {"Tag": [{"TagKey": tag.get("TagKey"), "TagValue": tag.get("TagValue")} for tag in grouped.get(resource_id, [])]}
+
+    def _list_rds_tags(self, instance_ids):
+        grouped = {instance_id: [] for instance_id in instance_ids}
+        runtime = util_models.RuntimeOptions()
+        for start in range(0, len(instance_ids), 50):
+            batch = instance_ids[start : start + 50]
+            next_token = None
+            seen_tokens = set()
+            while True:
+                request = rds_20140815_models.ListTagResourcesRequest(
+                    region_id=self.RegionId,
+                    resource_type="INSTANCE",
+                    resource_id=list(batch),
+                    next_token=next_token,
+                )
+                resp = self.rds_client.list_tag_resources_with_options(request, runtime)
+                result = TeaCore.to_map(resp.body) or {}
+                resources = ((result.get("TagResources") or {}).get("TagResource")) or []
+                for item in resources:
+                    resource_id = item.get("ResourceId")
+                    if resource_id in grouped:
+                        grouped[resource_id].append(item)
+                next_token = result.get("NextToken") or ""
+                if not next_token or next_token in seen_tokens:
+                    break
+                seen_tokens.add(next_token)
+        return grouped
 
     def list_buckets(self, **kwargs):
         """
@@ -929,19 +1366,38 @@ class Aliyun(object):
         list_buckets_request.max_keys = 1000
 
         try:
-            resp = self.oss_client.list_buckets_with_options(list_buckets_request, list_buckets_header, runtime)
-            result = TeaCore.to_map(resp.body)
-            buckets = result.get("buckets", [])
+            buckets = []
+            seen_markers = set()
+            while True:
+                resp = self.oss_client.list_buckets_with_options(list_buckets_request, list_buckets_header, runtime)
+                result = TeaCore.to_map(resp.body)
+                buckets.extend(result.get("buckets", []))
+                if not result.get("isTruncated"):
+                    break
+                marker = result.get("nextMarker")
+                if not marker or marker in seen_markers:
+                    raise ValueError("OSS pagination did not advance")
+                seen_markers.add(marker)
+                list_buckets_request.marker = marker
             for bucket in buckets:
                 # 获取bucket详情
                 bucket_name = bucket.get("Name")
                 resp = self.oss_client.get_bucket_info_with_options(bucket_name, {}, runtime)
                 result = TeaCore.to_map(resp.body)
                 bucket.update(result.get("Bucket", {}))
+                tags = self._read_bucket_tags(bucket_name, runtime)
+                if tags is not None:
+                    bucket["Tags"] = tags
+            self._overlay_service_tags(buckets, "oss", "Name", "Location")
             return {"result": True, "data": buckets}
         except Exception as e:
-            import traceback
-            print("list_buckets error. error={}".format(traceback.format_exc()))
+            logger.exception(
+                "event=aliyun_list_buckets_failed host=%s region=%s task_id=%s error_type=%s",
+                self.custom_endpoint,
+                self.RegionId,
+                self.collection_task_id,
+                type(e).__name__,
+            )
             return {"result": False, "message": repr(e)}
 
     def list_rds(self, **kwargs):
@@ -967,10 +1423,45 @@ class Aliyun(object):
                     break
                 rds_instances.extend(db_instances)
                 describe_db_instances_request.page_number += 1
+            self._attach_rds_tags(rds_instances)
+            self._overlay_service_tags(rds_instances, "rds", "DBInstanceId")
             return {"result": True, "data": rds_instances}
         except Exception as e:
-            import traceback
-            print("list_rds error. error={}".format(traceback.format_exc()))
+            logger.exception(
+                "event=aliyun_list_rds_failed host=%s region=%s task_id=%s error_type=%s",
+                self.custom_endpoint,
+                self.RegionId,
+                self.collection_task_id,
+                type(e).__name__,
+            )
+            return {"result": False, "message": repr(e)}
+
+    def list_polardb(self):
+        """查询 PolarDB 集群列表。不传 DBType，一次收下 MySQL / PostgreSQL / Oracle 兼容集群。"""
+        describe_db_clusters_request = polardb_20170801_models.DescribeDBClustersRequest()
+        runtime = util_models.RuntimeOptions()
+        describe_db_clusters_request.region_id = self.RegionId
+        describe_db_clusters_request.page_number = 1
+        describe_db_clusters_request.page_size = 100
+        clusters = []
+        try:
+            while True:
+                resp = self.polardb_client.describe_dbclusters_with_options(describe_db_clusters_request, runtime)
+                result = TeaCore.to_map(resp.body) or {}
+                page = (result.get("Items") or {}).get("DBCluster") or []
+                if not page:
+                    break
+                clusters.extend(page)
+                describe_db_clusters_request.page_number += 1
+            return {"result": True, "data": clusters}
+        except Exception as e:
+            logger.exception(
+                "event=aliyun_list_polardb_failed host=%s region=%s task_id=%s error_type=%s",
+                self.custom_endpoint,
+                self.RegionId,
+                self.collection_task_id,
+                type(e).__name__,
+            )
             return {"result": False, "message": repr(e)}
 
     def list_redis(self):
@@ -992,10 +1483,16 @@ class Aliyun(object):
                     break
                 redis_instances.extend(instances)
                 describe_instances_request.page_number += 1
+            self._overlay_service_tags(redis_instances, "redis", "InstanceId")
             return {"result": True, "data": redis_instances}
         except Exception as e:
-            import traceback
-            print("list_redis error. error={}".format(traceback.format_exc()))
+            logger.exception(
+                "event=aliyun_list_redis_failed host=%s region=%s task_id=%s error_type=%s",
+                self.custom_endpoint,
+                self.RegionId,
+                self.collection_task_id,
+                type(e).__name__,
+            )
             return {"result": False, "message": repr(e)}
 
     def list_mongodb(self):
@@ -1026,26 +1523,68 @@ serverless"""
                         break
                     mongodb_instances.extend(instances)
                     describe_db_instances_request.page_number += 1
+            self._overlay_service_tags(mongodb_instances, "mongodb", "DBInstanceId")
             return {"result": True, "data": mongodb_instances}
         except Exception as e:
-            import traceback
-            print("list_mongodb error. error={}".format(traceback.format_exc()))
+            logger.exception(
+                "event=aliyun_list_mongodb_failed host=%s region=%s task_id=%s error_type=%s",
+                self.custom_endpoint,
+                self.RegionId,
+                self.collection_task_id,
+                type(e).__name__,
+            )
             return {"result": False, "message": repr(e)}
 
     def list_kafka(self):
         """
-        查询kafka实例列表
+        查询kafka实例列表。GetInstanceList 不传 Series 时默认只返回 v2 专享实例，
+        Serverless 在 v3、Confluent 在 confluent，需按系列分别拉取后合并。
         """
-        get_instance_list_request = alikafka_20190916_models.GetInstanceListRequest()
         runtime = util_models.RuntimeOptions()
-        get_instance_list_request.region_id = self.RegionId
+        kafka_instances = []
+        seen_ids = set()
+        last_error = None
+        any_success = False
         try:
-            resp = self.kafka_client.get_instance_list_with_options(get_instance_list_request, runtime)
-            result = TeaCore.to_map(resp.body)
-            kafka_instances = result.get("InstanceList", {}).get("InstanceVO", [])
+            for series in ("v2", "v3", "confluent"):
+                get_instance_list_request = alikafka_20190916_models.GetInstanceListRequest()
+                get_instance_list_request.region_id = self.RegionId
+                get_instance_list_request.series = series
+                try:
+                    resp = self.kafka_client.get_instance_list_with_options(get_instance_list_request, runtime)
+                    result = TeaCore.to_map(resp.body) or {}
+                    instances = result.get("InstanceList", {}).get("InstanceVO", []) or []
+                    for instance in instances:
+                        instance_id = instance.get("InstanceId")
+                        if instance_id and instance_id in seen_ids:
+                            continue
+                        if instance_id:
+                            seen_ids.add(instance_id)
+                        kafka_instances.append(instance)
+                    any_success = True
+                except Exception as error:
+                    last_error = error
+                    logger.warning(
+                        "event=aliyun_list_kafka_series_failed host=%s region=%s task_id=%s series=%s error_type=%s",
+                        self.custom_endpoint,
+                        self.RegionId,
+                        self.collection_task_id,
+                        series,
+                        type(error).__name__,
+                        exc_info=True,
+                    )
+            if not any_success:
+                return {"result": False, "message": repr(last_error)}
+            self._overlay_service_tags(kafka_instances, "kafka", "InstanceId")
             return {"result": True, "data": kafka_instances}
         except Exception as e:
-            print("list_kafka error. error={}".format(e))
+            logger.exception(
+                "event=aliyun_list_kafka_failed host=%s region=%s task_id=%s error_type=%s",
+                self.custom_endpoint,
+                self.RegionId,
+                self.collection_task_id,
+                type(e).__name__,
+            )
             return {"result": False, "message": repr(e)}
 
     def list_kafka_consumer_group(self, **kwargs):
@@ -1078,7 +1617,13 @@ serverless"""
                     get_consumer_group_list_request.current_page += 1
             return {"result": True, "data": kafka_consumer_groups}
         except Exception as e:
-            print("list_kafka_consumer_group error")
+            logger.exception(
+                "event=aliyun_list_kafka_consumer_group_failed host=%s region=%s task_id=%s error_type=%s",
+                self.custom_endpoint,
+                self.RegionId,
+                self.collection_task_id,
+                type(e).__name__,
+            )
             return {"result": False, "message": repr(e)}
 
     def get_kafka_topic_subscribe_status(self, instance_id, topic):
@@ -1091,15 +1636,19 @@ serverless"""
         get_topic_subscribe_status_request.region_id = self.RegionId
         get_topic_subscribe_status_request.topic = topic
         try:
-            resp = self.kafka_client.get_topic_subscribe_status_with_options(
-                get_topic_subscribe_status_request, runtime
-            )
+            resp = self.kafka_client.get_topic_subscribe_status_with_options(get_topic_subscribe_status_request, runtime)
             result = TeaCore.to_map(resp.body)
             consumer_groups = result.get("TopicSubscribeStatus", {}).get("ConsumerGroups", [])
 
             return {"result": True, "data": {topic: consumer_groups}}
         except Exception as e:
-            print("get_kafka_topic_subscribe_status error")
+            logger.exception(
+                "event=aliyun_get_kafka_topic_subscribe_status_failed host=%s region=%s task_id=%s error_type=%s",
+                self.custom_endpoint,
+                self.RegionId,
+                self.collection_task_id,
+                type(e).__name__,
+            )
             return {"result": False, "message": repr(e)}
 
     def list_kafka_topic(self, **kwargs):
@@ -1150,7 +1699,13 @@ serverless"""
                 kafka_topic["ConsumerGroups"] = topic_group_map.get(topic, [])
             return {"result": True, "data": kafka_topics}
         except Exception as e:
-            print("list_kafka_topic error")
+            logger.exception(
+                "event=aliyun_list_kafka_topic_failed host=%s region=%s task_id=%s error_type=%s",
+                self.custom_endpoint,
+                self.RegionId,
+                self.collection_task_id,
+                type(e).__name__,
+            )
             return {"result": False, "message": repr(e)}
 
     def list_clb(self, **kwargs):
@@ -1175,10 +1730,16 @@ serverless"""
                 if total <= describe_load_balancers_request.page_number * describe_load_balancers_request.page_size:
                     break
                 describe_load_balancers_request.page_number += 1
+            self._overlay_service_tags(clb_instances, "clb", "LoadBalancerId")
             return {"result": True, "data": clb_instances}
         except Exception as e:
-            import traceback
-            print("list_slb error. error={}".format(traceback.format_exc()))
+            logger.exception(
+                "event=aliyun_list_clb_failed host=%s region=%s task_id=%s error_type=%s",
+                self.custom_endpoint,
+                self.RegionId,
+                self.collection_task_id,
+                type(e).__name__,
+            )
             return {"result": False, "message": repr(e)}
 
     def list_k8s_clusters(self):
@@ -1205,7 +1766,13 @@ serverless"""
                 describe_clusters_request.page_number += 1
             return {"result": True, "data": k8s_clusters}
         except Exception as e:
-            print("list_k8s_clusters error")
+            logger.exception(
+                "event=aliyun_list_k8s_clusters_failed host=%s region=%s task_id=%s error_type=%s",
+                self.custom_endpoint,
+                self.RegionId,
+                self.collection_task_id,
+                type(e).__name__,
+            )
             return {"result": False, "message": repr(e)}
 
     def list_eips(self):
@@ -1232,7 +1799,13 @@ serverless"""
                 describe_eip_addresses_request.page_number += 1
             return {"result": True, "data": eips}
         except Exception as e:
-            print("list_eips error")
+            logger.exception(
+                "event=aliyun_list_eips_failed host=%s region=%s task_id=%s error_type=%s",
+                self.custom_endpoint,
+                self.RegionId,
+                self.collection_task_id,
+                type(e).__name__,
+            )
             return {"result": False, "message": repr(e)}
 
     def list_mse_clusters(self):
@@ -1259,7 +1832,13 @@ serverless"""
                 list_clusters_request.page_num += 1
             return {"result": True, "data": mse_clusters}
         except Exception as e:
-            print("list_mse_clusters error")
+            logger.exception(
+                "event=aliyun_list_mse_clusters_failed host=%s region=%s task_id=%s error_type=%s",
+                self.custom_endpoint,
+                self.RegionId,
+                self.collection_task_id,
+                type(e).__name__,
+            )
             return {"result": False, "message": repr(e)}
 
     def list_mse_namespaces(self, **kwargs):
@@ -1290,7 +1869,13 @@ serverless"""
 
             return {"result": True, "data": mse_namespaces}
         except Exception as e:
-            print("list_mse_namespace error")
+            logger.exception(
+                "event=aliyun_list_mse_namespaces_failed host=%s region=%s task_id=%s error_type=%s",
+                self.custom_endpoint,
+                self.RegionId,
+                self.collection_task_id,
+                type(e).__name__,
+            )
             return {"result": False, "message": repr(e)}
 
     def list_mse_service(self, **kwargs):
@@ -1328,7 +1913,13 @@ serverless"""
                     list_mse_service_request.page_num += 1
             return {"result": True, "data": mse_services}
         except Exception as e:
-            print("list_mse_service error")
+            logger.exception(
+                "event=aliyun_list_mse_service_failed host=%s region=%s task_id=%s error_type=%s",
+                self.custom_endpoint,
+                self.RegionId,
+                self.collection_task_id,
+                type(e).__name__,
+            )
             return {"result": False, "message": repr(e)}
 
     def list_mse_inst(self, **kwargs):
@@ -1343,7 +1934,6 @@ serverless"""
             return {"result": True, "data": []}
         mse_insts = []
         try:
-
             for mse_service in mse_services:
                 list_mse_inst_request = mse20190531_models.ListAnsInstancesRequest()
                 runtime = util_models.RuntimeOptions()
@@ -1370,7 +1960,13 @@ serverless"""
                     list_mse_inst_request.page_num += 1
             return {"result": True, "data": mse_insts}
         except Exception as e:
-            print("list_mse_inst error")
+            logger.exception(
+                "event=aliyun_list_mse_inst_failed host=%s region=%s task_id=%s error_type=%s",
+                self.custom_endpoint,
+                self.RegionId,
+                self.collection_task_id,
+                type(e).__name__,
+            )
             return {"result": False, "message": repr(e)}
 
     def list_albs(self, **kwargs):
@@ -1397,7 +1993,13 @@ serverless"""
                 list_load_balancers_request.page_number += 1
             return {"result": True, "data": alb_instances}
         except Exception as e:
-            print("list_alb error")
+            logger.exception(
+                "event=aliyun_list_albs_failed host=%s region=%s task_id=%s error_type=%s",
+                self.custom_endpoint,
+                self.RegionId,
+                self.collection_task_id,
+                type(e).__name__,
+            )
             return {"result": False, "message": repr(e)}
 
     def list_nas(self, **kwargs):
@@ -1422,11 +2024,19 @@ serverless"""
                 describe_file_systems_request.page_number += 1
             return {"result": True, "data": nas_instances}
         except Exception as e:
-            print("list_nas error")
+            logger.exception(
+                "event=aliyun_list_nas_failed host=%s region=%s task_id=%s error_type=%s",
+                self.custom_endpoint,
+                self.RegionId,
+                self.collection_task_id,
+                type(e).__name__,
+            )
             return {"result": False, "message": repr(e)}
 
-    def list_all_resources(self, **kwargs):
+    async def list_all_resources(self, **kwargs):
+        return await asyncio.to_thread(self._list_all_resources_sync, **kwargs)
 
+    def _list_all_resources_sync(self, **kwargs):
         def handle_resource(resource_func, resource_name):
             try:
                 result = resource_func()
@@ -1438,6 +2048,15 @@ serverless"""
                     return {resource_name: {"cmdb_collect_error": error_msg}}
             except Exception as e:
                 import traceback
+
+                logger.exception(
+                    "event=aliyun_handle_resource_failed resource=%s host=%s region=%s task_id=%s error_type=%s",
+                    resource_name,
+                    self.custom_endpoint,
+                    self.RegionId,
+                    self.collection_task_id,
+                    type(e).__name__,
+                )
                 return {resource_name: {"cmdb_collect_error": str(e) + "\n" + traceback.format_exc()}}
 
         try:
@@ -1456,11 +2075,11 @@ serverless"""
                 (self.list_buckets, "aliyun_bucket"),
                 (lambda: self.list_rds(engine="Mysql"), "aliyun_mysql"),
                 (lambda: self.list_rds(engine="PostgreSQL"), "aliyun_pgsql"),
+                (self.list_polardb, "aliyun_polardb"),
                 (self.list_redis, "aliyun_redis"),
                 (self.list_mongodb, "aliyun_mongodb"),
                 (lambda: kafka_result, "aliyun_kafka_inst"),
                 (self.list_clb, "aliyun_clb"),
-
                 # (lambda: self.list_kafka_consumer_group(kafka_instances=kafka_result), "aliyun_kafka_group"),
                 # (lambda: self.list_kafka_topic(kafka_instances=kafka_result), "aliyun_kafka_topic"),
                 # (self.list_k8s_clusters, "aliyun_k8s_cluster"),
@@ -1475,8 +2094,7 @@ serverless"""
             data = {}
             with ThreadPoolExecutor(max_workers=10) as executor:
                 future_to_resource = {
-                    executor.submit(handle_resource, resource_func, resource_name): resource_name
-                    for resource_func, resource_name in resources
+                    executor.submit(handle_resource, resource_func, resource_name): resource_name for resource_func, resource_name in resources
                 }
                 for future in as_completed(future_to_resource):
                     result = future.result()
@@ -1486,9 +2104,14 @@ serverless"""
             format_data = self.format_aliyun_data(data)
             result_data = {"result": format_data, "success": True}
         except Exception as err:
-            import traceback
-            from sanic.log import logger
-            logger.error("aliyun_list_all_resources_error: {}".format(traceback.format_exc()))
+            logger.exception(
+                "event=aliyun_collect_failed host=%s region=%s task_id=%s failed_stage=%s error_type=%s",
+                self.custom_endpoint,
+                self.RegionId,
+                self.collection_task_id,
+                "list_all_resources",
+                type(err).__name__,
+            )
             result_data = {"result": {"cmdb_collect_error": str(err)}, "success": False}
 
         return result_data
@@ -1503,8 +2126,7 @@ serverless"""
                     "resource_name": data["resource_name"],
                     "resource_id": data["resource_id"],
                     "ip_addr": data["inner_ip"][0] if data["inner_ip"] else "",
-                    "public_ip": data["public_ip"][0] if data["public_ip"] else (
-                        data["inner_ip"][0] if data["inner_ip"] else ""),
+                    "public_ip": data["public_ip"][0] if data["public_ip"] else (data["inner_ip"][0] if data["inner_ip"] else ""),
                     "region": data["region"],
                     "zone": data["zone"],
                     "vpc": data["vpc"],
@@ -1518,6 +2140,7 @@ serverless"""
                     "expired_time": data["expired_time"],
                 }
             )
+            _put_aliyun_tag(result[-1], data)
 
         return result
 
@@ -1534,10 +2157,12 @@ serverless"""
                     "intranet_endpoint": f"{data['Name']}.{data['IntranetEndpoint']}",
                     "storage_class": data["StorageClass"],
                     "cross_region_replication": data["CrossRegionReplication"],
-                    "block_public_access": data["BlockPublicAccess"],
-                    "creation_date": utc_to_dts(data["CreationDate"], utc_fmt='%Y-%m-%dT%H:%M:%S.%fZ'),
+                    # 当前 SDK 的 BucketInfo 不提供此属性，缺失表示未知而非关闭。
+                    "block_public_access": data.get("BlockPublicAccess", ""),
+                    "creation_date": utc_to_dts(data["CreationDate"], utc_fmt="%Y-%m-%dT%H:%M:%S.%fZ"),
                 }
             )
+            _put_aliyun_tag(result[-1], data)
 
         return result
 
@@ -1546,27 +2171,31 @@ serverless"""
         result = []
         for data in data_list:
             zone_slave = ",".join([data[i] for i in data if i.startswith("ZoneIdSlave")])
-            result.append({
-                "resource_name": data.get("DBInstanceDescription"),
-                "resource_id": data.get("DBInstanceId"),
-                "region": data.get("RegionId"),
-                "zone": data.get("ZoneId"),
-                "zone_slave": zone_slave,
-                "engine": data.get("Engine"),
-                "version": data.get("EngineVersion"),
-                "type": data.get("DBInstanceType"),
-                "status": data.get("DBInstanceStatus"),
-                "class": data.get("DBInstanceClass"),
-                "storage_type": data.get("DBInstanceStorageType"),
-                "network_type": data.get("InstanceNetworkType"),
-                "connection_mode": data.get("ConnectionMode"),
-                "lock_mode": data.get("LockMode"),
-                "cpu": data.get("DBInstanceCPU"),
-                "memory_mb": data.get("DBInstanceMemory"),
-                "charge_type": data.get("ChargeType"),
-                "create_time": utc_to_dts(data.get("CreateTime")),
-                "expire_time": utc_to_dts(data.get("ExpireTime")),
-            })
+            result.append(
+                {
+                    "resource_name": data.get("DBInstanceDescription"),
+                    "resource_id": data.get("DBInstanceId"),
+                    "region": data.get("RegionId"),
+                    "zone": data.get("ZoneId"),
+                    "zone_slave": zone_slave,
+                    "engine": data.get("Engine"),
+                    "version": data.get("EngineVersion"),
+                    "type": data.get("DBInstanceType"),
+                    "status": data.get("DBInstanceStatus"),
+                    "class": data.get("DBInstanceClass"),
+                    "storage_type": data.get("DBInstanceStorageType"),
+                    "network_type": data.get("InstanceNetworkType"),
+                    "net_type": data.get("DBInstanceNetType"),
+                    "connection_mode": data.get("ConnectionMode"),
+                    "lock_mode": data.get("LockMode"),
+                    "cpu": data.get("DBInstanceCPU"),
+                    "memory_mb": data.get("DBInstanceMemory"),
+                    "charge_type": data.get("PayType"),
+                    "create_time": utc_to_dts(data.get("CreateTime")),
+                    "expire_time": utc_to_dts(data.get("ExpireTime")),
+                }
+            )
+            _put_aliyun_tag(result[-1], data)
         return result
 
     @staticmethod
@@ -1574,54 +2203,92 @@ serverless"""
         result = []
         for data in data_list:
             zone_slave = ",".join([data[i] for i in data if i.startswith("ZoneIdSlave")])
-            result.append({
-                "resource_name": data.get("DBInstanceDescription"),
-                "resource_id": data.get("DBInstanceId"),
-                "region": data.get("RegionId"),
-                "zone": data.get("ZoneId"),
-                "zone_slave": zone_slave,
-                "engine": data.get("Engine"),
-                "version": data.get("EngineVersion"),
-                "type": data.get("DBInstanceType"),
-                "status": data.get("DBInstanceStatus"),
-                "class": data.get("DBInstanceClass"),
-                "storage_type": data.get("DBInstanceStorageType"),
-                "network_type": data.get("InstanceNetworkType"),
-                "net_type": data.get("DBInstanceNetType"),
-                "connection_mode": data.get("ConnectionMode"),
-                "lock_mode": data.get("LockMode"),
-                "cpu": data.get("DBInstanceCPU", ""),
-                "memory_mb": data.get("DBInstanceMemory"),
-                "charge_type": data.get("ChargeType", ""),
-                "create_time": utc_to_dts(data.get("CreateTime")),
-                "expire_time": utc_to_dts(data.get("ExpireTime")),
-            })
+            result.append(
+                {
+                    "resource_name": data.get("DBInstanceDescription"),
+                    "resource_id": data.get("DBInstanceId"),
+                    "region": data.get("RegionId"),
+                    "zone": data.get("ZoneId"),
+                    "zone_slave": zone_slave,
+                    "engine": data.get("Engine"),
+                    "version": data.get("EngineVersion"),
+                    "type": data.get("DBInstanceType"),
+                    "status": data.get("DBInstanceStatus"),
+                    "class": data.get("DBInstanceClass"),
+                    "storage_type": data.get("DBInstanceStorageType"),
+                    "network_type": data.get("InstanceNetworkType"),
+                    "net_type": data.get("DBInstanceNetType"),
+                    "connection_mode": data.get("ConnectionMode"),
+                    "lock_mode": data.get("LockMode"),
+                    "cpu": data.get("DBInstanceCPU", ""),
+                    "memory_mb": data.get("DBInstanceMemory"),
+                    "charge_type": data.get("PayType", ""),
+                    "create_time": utc_to_dts(data.get("CreateTime")),
+                    "expire_time": utc_to_dts(data.get("ExpireTime")),
+                }
+            )
+            _put_aliyun_tag(result[-1], data)
+        return result
+
+    @staticmethod
+    def format_aliyun_polardb(data_list):
+        result = []
+        for data in data_list:
+            cluster_id = data.get("DBClusterId")
+            result.append(
+                {
+                    "resource_name": data.get("DBClusterDescription") or cluster_id,
+                    "resource_id": cluster_id,
+                    "region": data.get("RegionId", ""),
+                    "zone": data.get("ZoneId", ""),
+                    "vpc": data.get("VpcId", ""),
+                    "engine": data.get("DBType", ""),
+                    "version": data.get("DBVersion", ""),
+                    "status": data.get("DBClusterStatus", ""),
+                    "class": _kafka_first(data.get("DBNodeClass"), default=""),
+                    "node_count": int(_kafka_first(data.get("DBNodeNumber"))),
+                    "cpu": int(_kafka_first(data.get("CpuCores"))),
+                    "memory_mb": int(_kafka_first(data.get("MemorySize"))),
+                    "storage_type": data.get("StorageType", ""),
+                    "storage_gb": int(_kafka_first(data.get("StorageSpace"))),
+                    "network_type": data.get("DBClusterNetworkType", ""),
+                    "lock_mode": data.get("LockMode", ""),
+                    "charge_type": data.get("PayType", ""),
+                    "serverless_type": _kafka_first(data.get("ServerlessType"), default=""),
+                    "create_time": utc_to_dts(data.get("CreateTime")),
+                    "expire_time": utc_to_dts(data.get("ExpireTime")),
+                }
+            )
+            _put_aliyun_tag(result[-1], data)
         return result
 
     @staticmethod
     def format_aliyun_redis(data_list):
         result = []
         for data in data_list:
-            result.append({
-                "resource_name": data.get("InstanceName"),
-                "resource_id": data.get("InstanceId"),
-                "region": data["RegionId"],
-                "zone": data["ZoneId"],
-                "engine_version": data["EngineVersion"],
-                "architecture_type": data["ArchitectureType"],
-                "capacity": data["Capacity"],
-                "network_type": data["NetworkType"],
-                "connection_domain": data["ConnectionDomain"],
-                "port": data["Port"],
-                "bandwidth": data["Bandwidth"],
-                "shard_count": data.get("ShardCount", ""),
-                "qps": data["QPS"],
-                "instance_class": data["InstanceClass"],
-                "package_type": data["PackageType"],
-                "charge_type": data["ChargeType"],
-                "create_time": utc_to_dts(data.get("CreateTime")),
-                "end_time": utc_to_dts(data.get("EndTime")),
-            })
+            result.append(
+                {
+                    "resource_name": data.get("InstanceName"),
+                    "resource_id": data.get("InstanceId"),
+                    "region": data["RegionId"],
+                    "zone": data["ZoneId"],
+                    "engine_version": data["EngineVersion"],
+                    "architecture_type": data["ArchitectureType"],
+                    "capacity": data["Capacity"],
+                    "network_type": data["NetworkType"],
+                    "connection_domain": data["ConnectionDomain"],
+                    "port": data["Port"],
+                    "bandwidth": data["Bandwidth"],
+                    "shard_count": data.get("ShardCount", ""),
+                    "qps": data["QPS"],
+                    "instance_class": data["InstanceClass"],
+                    "package_type": data["PackageType"],
+                    "charge_type": data["ChargeType"],
+                    "create_time": utc_to_dts(data.get("CreateTime")),
+                    "end_time": utc_to_dts(data.get("EndTime")),
+                }
+            )
+            _put_aliyun_tag(result[-1], data)
         return result
 
     @staticmethod
@@ -1629,66 +2296,89 @@ serverless"""
         result = []
         for data in data_list:
             zone_slave = ",".join([data.get("SecondaryZoneId", "") or data.get("HiddenZoneId", "")])
-            result.append({
-                "resource_name": data.get("DBInstanceDescription"),
-                "resource_id": data.get("DBInstanceId"),
-                "region": data.get("RegionId"),
-                "zone": data.get("ZoneId"),
-                "zone_slave": zone_slave,
-                "engine": data.get("Engine"),
-                "version": data.get("EngineVersion"),
-                "type": data.get("DBInstanceType"),
-                "status": data.get("DBInstanceStatus"),
-                "class": data.get("DBInstanceClass"),
-                "storage_type": data.get("StorageType"),
-                "storage_gb": data.get("DBInstanceStorage", ""),
-                "lock_mode": data.get("LockMode", ""),
-                "charge_type": data.get("ChargeType", ""),
-                "create_time": utc_to_dts(data.get("CreateTime"), utc_fmt='%Y-%m-%dT%H:%MZ'),
-                "expire_time": utc_to_dts(data.get("ExpireTime"), utc_fmt='%Y-%m-%dT%H:%MZ'),
-            })
+            result.append(
+                {
+                    "resource_name": data.get("DBInstanceDescription"),
+                    "resource_id": data.get("DBInstanceId"),
+                    "region": data.get("RegionId"),
+                    "zone": data.get("ZoneId"),
+                    "zone_slave": zone_slave,
+                    "engine": data.get("Engine"),
+                    "version": data.get("EngineVersion"),
+                    "type": data.get("DBInstanceType"),
+                    "status": data.get("DBInstanceStatus"),
+                    "class": data.get("DBInstanceClass"),
+                    "storage_type": data.get("StorageType"),
+                    "storage_gb": data.get("DBInstanceStorage", ""),
+                    "lock_mode": data.get("LockMode", ""),
+                    "charge_type": data.get("ChargeType", ""),
+                    "create_time": utc_to_dts(data.get("CreateTime"), utc_fmt="%Y-%m-%dT%H:%MZ"),
+                    "expire_time": utc_to_dts(data.get("ExpireTime"), utc_fmt="%Y-%m-%dT%H:%MZ"),
+                }
+            )
+            _put_aliyun_tag(result[-1], data)
         return result
 
     @staticmethod
     def format_aliyun_kafka_inst(data_list):
         result = []
         for data in data_list:
-            result.append({
-                "resource_name": data.get("LoadBalancerName"),
-                "resource_id": data.get("LoadBalancerId"),
-                "region": data.get("RegionId"),
-                "zone": data.get("ZoneId"),
-                "vpc": data.get("VpcId"),
-                "status": data.get("LoadBalancerStatus"),
-                "class": data.get("LoadBalancerSpec"),
-                "storage_gb": data.get("DiskSize", ""),
-                "storage_type": data.get("DiskType", ""),
-                "msg_retain": data.get("MsgRetain"),
-                "topoc_num": data.get("TopicNumLimit", ""),
-                "io_max_read": data.get("IoMaxRead", ""),
-                "io_max_write": data.get("IoMaxWrite", ""),
-                "charge_type": data.get("PaidType", ""),
-                "create_time": ts_to_dts(data.get("CreateTime")),
-            })
+            created_at = data.get("CreateTime")
+            # Kafka API 返回毫秒时间戳；与其他阿里云资源统一输出北京时间。
+            create_time = (
+                datetime.fromtimestamp(created_at / 1000, tz=timezone(timedelta(hours=8))).strftime("%Y-%m-%d %H:%M:%S")
+                if created_at is not None
+                else ""
+            )
+            serverless = _kafka_is_serverless(data)
+            result.append(
+                {
+                    "resource_name": data.get("Name") or data.get("InstanceId"),
+                    "resource_id": data.get("InstanceId"),
+                    "region": data.get("RegionId"),
+                    "zone": data.get("ZoneId"),
+                    "vpc": data.get("VpcId"),
+                    "status": data.get("ViewInstanceStatusCode", data.get("ServiceStatus")),
+                    "class": _kafka_instance_class(data),
+                    "storage_gb": _kafka_first(data.get("DiskSize")),
+                    "storage_type": data.get("DiskType", ""),
+                    "msg_retain": _kafka_first(data.get("MsgRetain")),
+                    "topoc_num": _kafka_first(data.get("TopicNumLimit")),
+                    "io_max_read": _kafka_first(
+                        data.get("ReservedSubscribeCapacity") if serverless else None,
+                        data.get("IoMaxRead"),
+                    ),
+                    "io_max_write": _kafka_first(
+                        data.get("ReservedPublishCapacity") if serverless else None,
+                        data.get("IoMaxWrite"),
+                    ),
+                    "charge_type": _kafka_first(data.get("PaidType"), default=""),
+                    "create_time": create_time,
+                }
+            )
+            _put_aliyun_tag(result[-1], data)
         return result
 
     @staticmethod
     def format_aliyun_clb(data_list):
         result = []
         for data in data_list:
-            result.append({
-                "resource_name": data.get("LoadBalancerName"),
-                "resource_id": data.get("LoadBalancerId"),
-                "region": data.get("RegionId"),
-                "zone": data.get("MasterZoneId"),
-                "zone_slave": data.get("SlaveZoneId"),
-                "vpc": data.get("VpcId"),
-                "ip_addr": data.get("Address"),
-                "status": data.get("LoadBalancerStatus"),
-                "class": data.get("LoadBalancerSpec"),
-                "charge_type": data.get("PayType", ""),
-                "create_time": utc_to_dts(data["CreateTime"], utc_fmt='%Y-%m-%dT%H:%MZ'),
-            })
+            result.append(
+                {
+                    "resource_name": data.get("LoadBalancerName"),
+                    "resource_id": data.get("LoadBalancerId"),
+                    "region": data.get("RegionId"),
+                    "zone": data.get("MasterZoneId"),
+                    "zone_slave": data.get("SlaveZoneId"),
+                    "vpc": data.get("VpcId"),
+                    "ip_addr": data.get("Address"),
+                    "status": data.get("LoadBalancerStatus"),
+                    "class": data.get("LoadBalancerSpec"),
+                    "charge_type": data.get("PayType", ""),
+                    "create_time": utc_to_dts(data["CreateTime"], utc_fmt="%Y-%m-%dT%H:%MZ"),
+                }
+            )
+            _put_aliyun_tag(result[-1], data)
         return result
 
     @property
@@ -1698,6 +2388,7 @@ serverless"""
             "aliyun_bucket": self.format_bucket_data,
             "aliyun_mysql": self.format_aliyun_mysql,
             "aliyun_pgsql": self.format_aliyun_pgsql,
+            "aliyun_polardb": self.format_aliyun_polardb,
             "aliyun_mongodb": self.format_aliyun_mongodb,
             "aliyun_redis": self.format_aliyun_redis,
             "aliyun_clb": self.format_aliyun_clb,
@@ -1714,7 +2405,24 @@ serverless"""
             else:
                 func = self.format_funcs.get(model_id)
                 if func:
-                    result[model_id] = func(model_data)
+                    try:
+                        result[model_id] = func(model_data)
+                    except Exception as error:
+                        logger.error(
+                            "event=aliyun_format_resource_failed resource=%s region=%s task_id=%s failed_stage=%s error_type=%s",
+                            model_id,
+                            self.RegionId,
+                            self.collection_task_id,
+                            "format_metrics",
+                            type(error).__name__,
+                            exc_info=safe_exception_info(error),
+                        )
+                        result[model_id] = [
+                            {
+                                "collect_status": "failed",
+                                "cmdb_collect_error": f"format_metrics failed: {type(error).__name__}",
+                            }
+                        ]
                 else:
                     # 如果没有对应的格式化函数，直接使用原数据
                     result[model_id] = model_data if isinstance(model_data, list) else [model_data]
@@ -1922,7 +2630,13 @@ serverless"""
             request.set_ResourceType(kwargs["ResourceType"])
             request = set_optional_params(request, list_optional_params, kwargs)
         except Exception as e:
-            print("list_tag_resource")
+            logger.exception(
+                "event=aliyun_list_resource_tags_failed host=%s region=%s task_id=%s error_type=%s",
+                self.custom_endpoint,
+                self.RegionId,
+                self.collection_task_id,
+                type(e).__name__,
+            )
             return {"result": False, "message": str(e)}
         return self._handle_list_request("tag", request)
 
@@ -2138,17 +2852,19 @@ serverless"""
                     if not ret.get("result"):
                         continue
                     result["data"][index]["backend_servers"] = (
-                        ret["data"]["BackendServers"].get("BackendServer")
-                        if isinstance(ret["data"].get("BackendServers"), dict)
-                        else []
+                        ret["data"]["BackendServers"].get("BackendServer") if isinstance(ret["data"].get("BackendServers"), dict) else []
                     )
                     if isinstance(ret["data"].get("ListenerPortsAndProtocal"), dict):
-                        result["data"][index]["port"] = ret["data"]["ListenerPortsAndProtocal"].get(
-                            "ListenerPortAndProtocal", []
-                        )
+                        result["data"][index]["port"] = ret["data"]["ListenerPortsAndProtocal"].get("ListenerPortAndProtocal", [])
             return result
         except Exception as e:
-            print("list_load_balancer failed")
+            logger.exception(
+                "event=aliyun_list_load_balancers_failed host=%s region=%s task_id=%s error_type=%s",
+                self.custom_endpoint,
+                self.RegionId,
+                self.collection_task_id,
+                type(e).__name__,
+            )
             return {"result": False, "message": str(e)}
 
     def get_load_balancer_detail(self, **kwargs):
@@ -2187,7 +2903,13 @@ serverless"""
             data = self._format_resource_result("server_certificate", ali_result)
             return {"result": True, "data": data}
         except Exception as e:
-            print("list_server_certificates failed")
+            logger.exception(
+                "event=aliyun_list_server_certificates_failed host=%s region=%s task_id=%s error_type=%s",
+                self.custom_endpoint,
+                self.RegionId,
+                self.collection_task_id,
+                type(e).__name__,
+            )
             return {"result": False, "message": str(e)}
 
     def list_vserver_groups(self, load_balancer_id, **kwargs):
@@ -2215,7 +2937,13 @@ serverless"""
                         item["load_balancer"] = ret["data"].get("LoadBalancerId", "")
             return {"result": True, "data": data}
         except Exception as e:
-            print("list_vserver_groups failed")
+            logger.exception(
+                "event=aliyun_list_vserver_groups_failed host=%s region=%s task_id=%s error_type=%s",
+                self.custom_endpoint,
+                self.RegionId,
+                self.collection_task_id,
+                type(e).__name__,
+            )
             return {"result": False, "message": str(e)}
 
     def get_vserver_group(self, **kwargs):
@@ -2278,7 +3006,11 @@ serverless"""
         try:
             required_list = ["VServerGroupId"]
             checkout_required_parameters(required_list, kwargs)
-            list_optional_params = ["VServerGroupId", "OldBackendServers", "NewBackendServers"]
+            list_optional_params = [
+                "VServerGroupId",
+                "OldBackendServers",
+                "NewBackendServers",
+            ]
             action_name = "ModifyVServerGroupBackendServers"
             request = self._set_common_request_params(action_name, list_optional_params, **kwargs)
             response = self.client.do_action(request)
@@ -2425,12 +3157,23 @@ serverless"""
         :return:
         """
         try:
-            list_optional_params = ["NextToken", "MaxResults", "ListenerProtocol", "LoadBalancerId"]
+            list_optional_params = [
+                "NextToken",
+                "MaxResults",
+                "ListenerProtocol",
+                "LoadBalancerId",
+            ]
             action_name = "DescribeLoadBalancerListeners"
             request = self._set_common_request_params(action_name, list_optional_params, **kwargs)
             return self.__handle_list_request_with_next_token_c("listener", request)
         except Exception as e:
-            print("start_listener failed")
+            logger.exception(
+                "event=aliyun_list_listeners_failed host=%s region=%s task_id=%s error_type=%s",
+                self.custom_endpoint,
+                self.RegionId,
+                self.collection_task_id,
+                type(e).__name__,
+            )
             return {"result": False, "message": str(e)}
 
     def _set_common_request_params(self, action_name, list_optional_params, **kwargs):
@@ -2611,7 +3354,13 @@ serverless"""
         request = CreateDiskRequest.CreateDiskRequest()
         request.set_ZoneId(kwargs["ZoneId"])
         # request.set_InstanceId(kwargs["InstanceId"])
-        list_optional_params = ["DiskCategory", "Size", "DiskName", "Encrypted", "Description"]
+        list_optional_params = [
+            "DiskCategory",
+            "Size",
+            "DiskName",
+            "Encrypted",
+            "Description",
+        ]
         request = set_optional_params(request, list_optional_params, kwargs)
         request.set_accept_format("json")
         return request
@@ -2624,14 +3373,24 @@ serverless"""
         """
 
         try:
-            bucket = oss2.Bucket(self.auth, "http://oss-" + location + ".aliyuncs.com", kwargs["BucketName"])
+            bucket = oss2.Bucket(
+                self.auth,
+                "http://oss-" + location + ".aliyuncs.com",
+                kwargs["BucketName"],
+            )
             file_path = kwargs.get("file_path", "")
             object_list = bucket.list_objects(prefix=file_path, delimiter="/")
             ali_result = [item.key for item in object_list.object_list]
             ali_result.extend(object_list.prefix_list)
             return {"result": True, "data": ali_result}
         except Exception as e:
-            print("list_object fail")
+            logger.exception(
+                "event=aliyun_list_object_failed host=%s region=%s task_id=%s error_type=%s",
+                self.custom_endpoint,
+                self.RegionId,
+                self.collection_task_id,
+                type(e).__name__,
+            )
             return {"result": False, "message": str(e)}
 
     def list_bucket_file(self, bucket_name, location):
@@ -2656,7 +3415,13 @@ serverless"""
             ali_result = [format_func(item, bucket=bucket_name, location=location) for item in object_lists]
             return {"result": True, "data": ali_result}
         except Exception as e:
-            print("list_object fail")
+            logger.exception(
+                "event=aliyun_list_bucket_file_failed host=%s region=%s task_id=%s error_type=%s",
+                self.custom_endpoint,
+                self.RegionId,
+                self.collection_task_id,
+                type(e).__name__,
+            )
             return {"result": False, "message": str(e)}
 
     def list_file_system(self, ids=None, **kwargs):
@@ -2669,7 +3434,14 @@ serverless"""
         if ids:
             kwargs["FileSystemId"] = ids[0]
         request = DescribeFileSystemsRequest.DescribeFileSystemsRequest()
-        list_optional_params = ["FileSystemId", "FileSystemType", "VpcId", "PageSize", "PageNumber", "Tag"]
+        list_optional_params = [
+            "FileSystemId",
+            "FileSystemType",
+            "VpcId",
+            "PageSize",
+            "PageNumber",
+            "Tag",
+        ]
         request = set_optional_params(request, list_optional_params, kwargs)
         return self._handle_list_request_with_page("file_system", request)
 
@@ -2695,7 +3467,13 @@ serverless"""
         :return:
         """
         request = kwargs.pop("request", "") or DescribeVpcsRequest.DescribeVpcsRequest()
-        list_optional_params = ["VpcId", "VpcName", "IsDefault", "PageNumber", "PageSize"]
+        list_optional_params = [
+            "VpcId",
+            "VpcName",
+            "IsDefault",
+            "PageNumber",
+            "PageSize",
+        ]
         request = set_optional_params(request, list_optional_params, kwargs)
         request.set_accept_format("json")
         return request
@@ -2731,7 +3509,13 @@ serverless"""
         try:
             request = CreateVSwitchRequest.CreateVSwitchRequest()
             list_required_params = ["CidrBlock", "VpcId", "ZoneId"]
-            list_optional_params = ["Ipv6CidrBlock", "Description", "VSwitchName", "ClientToken", "OwnerAccount"]
+            list_optional_params = [
+                "Ipv6CidrBlock",
+                "Description",
+                "VSwitchName",
+                "ClientToken",
+                "OwnerAccount",
+            ]
             request = set_required_params(request, list_required_params, kwargs)
             request = set_optional_params(request, list_optional_params, kwargs)
             ali_result = self._get_result(request, True)
@@ -2782,7 +3566,13 @@ serverless"""
         :return:
         """
         request = kwargs.pop("request", "") or DescribeVSwitchesRequest.DescribeVSwitchesRequest()
-        list_optional_params = ["VpcId", "VSwitchId", "ZoneId", "PageNumber", "PageSize"]
+        list_optional_params = [
+            "VpcId",
+            "VSwitchId",
+            "ZoneId",
+            "PageNumber",
+            "PageSize",
+        ]
         request = set_optional_params(request, list_optional_params, kwargs)
         request.set_accept_format("json")
         return request
@@ -2860,7 +3650,13 @@ serverless"""
             kwargs["list_optional_params"] = list_optional_params
             return self._handle_list_request_with_next_token("route_entry", request, **kwargs)
         except Exception as e:
-            print("describe_route_entry_list")
+            logger.exception(
+                "event=aliyun_list_route_entry_failed host=%s region=%s task_id=%s error_type=%s",
+                self.custom_endpoint,
+                self.RegionId,
+                self.collection_task_id,
+                type(e).__name__,
+            )
             return {"result": False, "data": [], "message": str(e)}
 
     #  ------------------弹性公网ip--------------------------------
@@ -2939,7 +3735,13 @@ serverless"""
         try:
             ali_result = self._get_result(request, True)
         except Exception as e:
-            print("获取阿里云{}调用接口失败{}".format("security_group_rule", e))
+            logger.exception(
+                "event=aliyun_list_security_group_rules_failed host=%s region=%s task_id=%s error_type=%s",
+                self.custom_endpoint,
+                self.RegionId,
+                self.collection_task_id,
+                type(e).__name__,
+            )
             return {"result": False, "message": str(e)}
 
         copy_ali_result = copy.deepcopy(ali_result)

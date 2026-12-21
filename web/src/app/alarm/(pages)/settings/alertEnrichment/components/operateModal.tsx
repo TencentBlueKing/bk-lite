@@ -1,13 +1,25 @@
 'use client';
 
+import { invalidMatchRules } from '@/app/alarm/utils/multivalueRules';
+
 import React, { useEffect, useState } from 'react';
-import { Drawer, Form, Input, Select, Button, Space, message, Radio } from 'antd';
+import { Drawer, Form, Input, Select, AutoComplete, Button, Space, message, Radio } from 'antd';
+import type { FormInstance } from 'antd';
 import { MinusCircleOutlined, PlusOutlined } from '@ant-design/icons';
 import { useTranslation } from '@/utils/i18n';
 import { useSettingApi } from '@/app/alarm/api/settings';
 import { EnrichmentRuleListItem } from '@/app/alarm/types/settings';
 import { ruleList } from '@/app/alarm/constants/settings';
 import MatchRule from '@/app/alarm/(pages)/settings/components/matchRule';
+import {
+  contextFieldCatalogIncomplete,
+  contextFieldOptionsKey,
+  displayProjectionSource,
+  mapCmdbContextFieldGroups,
+  matchProjectionSourceFilter,
+  resolveProjectionSource,
+  type ContextFieldOptionGroup,
+} from '../cmdbContextFieldOptions';
 
 interface OperateModalProps {
   open: boolean;
@@ -19,8 +31,88 @@ interface OperateModalProps {
 // 默认展示一条起始匹配条件行（参考相关性规则，避免空白难理解）；
 // 用户不填条件值则提交时被清理为空 = 对全部事件生效。
 const DEFAULT_MATCH_RULES = [
-  [{ key: 'resource_type', operator: 'eq', value: '' }],
+  [{ key: 'title', operator: 'eq', value: '' }],
 ];
+
+function followSourceAlias(source: string, currentAs: string, previousSource: string) {
+  if (!currentAs || currentAs === previousSource) return source;
+  return currentAs;
+}
+
+function fillProjectionAlias(
+  form: FormInstance,
+  index: number,
+  nextSource: string,
+  previousSource: string
+) {
+  const rows = [...(form.getFieldValue('output_projection') || [])];
+  const row = { ...(rows[index] || {}), source: nextSource };
+  const currentAs = String(row.as || '');
+  const nextAs = followSourceAlias(nextSource, currentAs, previousSource);
+  if (row.as === nextAs && row.source === nextSource) return;
+  rows[index] = { ...row, as: nextAs };
+  form.setFieldsValue({ output_projection: rows });
+}
+
+function projectionAliases(rows: { source?: string; as?: string }[] | undefined) {
+  const options: { value: string; label: string }[] = [];
+  const seen = new Set<string>();
+  for (const row of rows || []) {
+    const source = String(row?.source || '').trim();
+    if (!source) continue;
+    const alias = String(row?.as || source).trim();
+    if (!alias || seen.has(alias)) continue;
+    seen.add(alias);
+    options.push({
+      value: alias,
+      label: alias === source ? alias : `${alias} (${source})`,
+    });
+  }
+  return options;
+}
+
+const ProjectionSourceAutoComplete: React.FC<{
+  value?: string;
+  onChange?: (value: string) => void;
+  aliasIndex: number;
+  options: ContextFieldOptionGroup[];
+  placeholder?: string;
+}> = ({ value, onChange, aliasIndex, options, placeholder }) => {
+  const form = Form.useFormInstance();
+  return (
+    <AutoComplete
+      allowClear
+      key={contextFieldOptionsKey(options)}
+      value={displayProjectionSource(value || '', options)}
+      options={options}
+      placeholder={placeholder}
+      style={{ width: 280 }}
+      listHeight={360}
+      filterOption={(input, option) =>
+        matchProjectionSourceFilter(
+          String(input || ''),
+          option as { value?: string; label?: unknown; options?: { value: string; label: string }[] },
+          options
+        )
+      }
+      onChange={(nextValue) => {
+        const next = resolveProjectionSource(String(nextValue || ''), options);
+        const previous = String(value || '');
+        onChange?.(next);
+        window.setTimeout(() => {
+          fillProjectionAlias(form, aliasIndex, next, previous);
+        }, 0);
+      }}
+      onSelect={(nextValue) => {
+        const next = resolveProjectionSource(String(nextValue || ''), options);
+        const previous = String(value || '');
+        window.setTimeout(() => {
+          fillProjectionAlias(form, aliasIndex, next, previous);
+        }, 0);
+      }}
+    />
+  );
+};
 
 const OperateModal: React.FC<OperateModalProps> = ({
   open,
@@ -29,10 +121,15 @@ const OperateModal: React.FC<OperateModalProps> = ({
   onSuccess,
 }) => {
   const { t } = useTranslation();
-  const { createEnrichment, updateEnrichment } = useSettingApi();
+  const { createEnrichment, updateEnrichment, getCmdbContextFields } = useSettingApi();
   const [form] = Form.useForm();
+  const outputProjection = Form.useWatch('output_projection', form) || [];
+  const ownerFieldOptions = projectionAliases(outputProjection);
   const [submitLoading, setSubmitLoading] = useState(false);
   const [filterType, setFilterType] = useState<'all' | 'filter'>('all');
+  const [contextFieldOptions, setContextFieldOptions] = useState<
+    ContextFieldOptionGroup[]
+  >([]);
   const isEdit = !!currentRow;
 
   const handleClose = () => {
@@ -57,8 +154,11 @@ const OperateModal: React.FC<OperateModalProps> = ({
         ),
         output_projection: (currentRow.output_projection || []).map((p) => ({
           source: p.source,
-          as: p.as || '',
+          as: p.as || p.source || '',
         })),
+        owner_fields: currentRow.provider_config?.owner_fields?.length
+          ? currentRow.provider_config.owner_fields
+          : [],
       });
       setFilterType(currentRow.match_rules?.length ? 'filter' : 'all');
     } else {
@@ -66,17 +166,48 @@ const OperateModal: React.FC<OperateModalProps> = ({
       setFilterType('all');
       form.setFieldsValue({
         provider_type: 'cmdb',
-        namespace: 'cmdb',
+        namespace: 'cmdb_custom',
         match_rules: DEFAULT_MATCH_RULES,
         on_multiple: 'first',
         input_binding: [
           { param: 'model_id', field: 'resource_type' },
-          { param: '_id', field: 'resource_id' },
+          { param: 'inst_uuid', field: 'resource_id' },
         ],
-        output_projection: [],
+        output_projection: [{ source: 'owner', as: 'owner' }],
+        owner_fields: [],
       });
     }
   }, [open, isEdit, currentRow, form]);
+
+  useEffect(() => {
+    if (!open || typeof getCmdbContextFields !== 'function') return;
+    let cancelled = false;
+    const applyGroups = (groups?: { model_id: string; model_name?: string; fields?: { source: string; attr_name?: string }[] }[]) => {
+      if (cancelled) return;
+      setContextFieldOptions(mapCmdbContextFieldGroups(groups));
+    };
+    const loadContextFields = async () => {
+      let groups: { model_id: string; model_name?: string; fields?: { source: string; attr_name?: string }[] }[] | undefined;
+      try {
+        const first = await getCmdbContextFields();
+        groups = first?.groups;
+        applyGroups(groups);
+      } catch {
+        applyGroups([]);
+      }
+      if (cancelled || !contextFieldCatalogIncomplete(groups)) return;
+      try {
+        const retry = await getCmdbContextFields();
+        applyGroups(retry?.groups);
+      } catch {
+        // 保留第一次已经画上的应用字段
+      }
+    };
+    loadContextFields();
+    return () => {
+      cancelled = true;
+    };
+  }, [open]);
 
   const onFinish = async (values: any) => {
     setSubmitLoading(true);
@@ -90,22 +221,12 @@ const OperateModal: React.FC<OperateModalProps> = ({
         .map((r: any) =>
           r.as ? { source: r.source, as: r.as } : { source: r.source }
         );
+      const projectionAliasSet = new Set(
+        output_projection.map((item: { source: string; as?: string }) => item.as || item.source)
+      );
 
-      // 「全部」=> 空，对全部事件生效；「筛选」=> 清理未填全的条件行
-      const match_rules =
-        filterType === 'filter'
-          ? (values.match_rules || [])
-            .map((group: any[]) =>
-              (group || []).filter(
-                (it: any) =>
-                  it?.key &&
-                  it?.operator &&
-                  it?.value !== undefined &&
-                  it?.value !== ''
-              )
-            )
-            .filter((group: any[]) => group.length > 0)
-          : [];
+      const match_rules = filterType === 'filter' ? values.match_rules : [];
+
 
       const payload = {
         name: values.name,
@@ -113,7 +234,12 @@ const OperateModal: React.FC<OperateModalProps> = ({
         provider_type: values.provider_type,
         namespace: values.namespace || '',
         match_rules,
-        provider_config: currentRow?.provider_config || {},
+        provider_config: {
+          ...(currentRow?.provider_config || {}),
+          owner_fields: (values.owner_fields || []).filter((name: string) =>
+            projectionAliasSet.has(name)
+          ),
+        },
         input_binding,
         output_projection,
         on_multiple: values.on_multiple,
@@ -161,7 +287,27 @@ const OperateModal: React.FC<OperateModalProps> = ({
         </div>
       }
     >
-      <Form form={form} layout="vertical" onFinish={onFinish}>
+      <Form
+        form={form}
+        layout="vertical"
+        onFinish={onFinish}
+        onValuesChange={(changed) => {
+          const changedRows = changed?.output_projection;
+          if (!Array.isArray(changedRows)) return;
+          changedRows.forEach((row: { source?: string } | undefined, index: number) => {
+            if (!row || !Object.prototype.hasOwnProperty.call(row, 'source')) return;
+            const source = String(row.source || '');
+            const currentAs = String(
+              form.getFieldValue(['output_projection', index, 'as']) || ''
+            );
+            if (source && !currentAs) {
+              window.setTimeout(() => {
+                fillProjectionAlias(form, index, source, '');
+              }, 0);
+            }
+          });
+        }}
+      >
         <Form.Item
           name="name"
           label={t('settings.enrichmentName')}
@@ -182,10 +328,9 @@ const OperateModal: React.FC<OperateModalProps> = ({
           name="namespace"
           label={t('settings.enrichmentNamespace')}
           tooltip={t('settings.enrichmentNamespaceTip')}
-          extra={t('settings.enrichmentNamespaceTip')}
           rules={[{ required: true, message: t('common.inputTip') }]}
         >
-          <Input placeholder="cmdb" />
+          <Input placeholder="cmdb_custom" />
         </Form.Item>
 
         <Form.Item
@@ -207,8 +352,8 @@ const OperateModal: React.FC<OperateModalProps> = ({
           </Radio.Group>
         </Form.Item>
         {filterType === 'filter' && (
-          <Form.Item name="match_rules" className="mb-4">
-            <MatchRule levelType="event" />
+          <Form.Item name="match_rules" className="mb-4" rules={[{validator: (_, value) => invalidMatchRules(value, false, "enrichment") ? Promise.reject(new Error(t('common.inputTip'))) : Promise.resolve()}]}>
+            <MatchRule scope="enrichment" levelType="event" />
           </Form.Item>
         )}
 
@@ -262,7 +407,11 @@ const OperateModal: React.FC<OperateModalProps> = ({
           </Form.List>
         </Form.Item>
 
-        <Form.Item label={t('settings.enrichmentOutputProjection')}>
+        <Form.Item
+          label={t('settings.enrichmentOutputProjection')}
+          tooltip={t('settings.enrichmentContextFieldsTip')}
+          required
+        >
           <Form.List name="output_projection">
             {(fields, { add, remove }) => (
               <>
@@ -274,9 +423,10 @@ const OperateModal: React.FC<OperateModalProps> = ({
                       rules={[{ required: true, message: t('common.inputTip') }]}
                       noStyle
                     >
-                      <Input
+                      <ProjectionSourceAutoComplete
+                        aliasIndex={name}
+                        options={contextFieldOptions}
                         placeholder={t('settings.enrichmentProjSource')}
-                        style={{ width: 280 }}
                       />
                     </Form.Item>
                     <Form.Item {...rest} name={[name, 'as']} noStyle>
@@ -290,7 +440,7 @@ const OperateModal: React.FC<OperateModalProps> = ({
                 ))}
                 <Button
                   type="dashed"
-                  onClick={() => add()}
+                  onClick={() => add({ source: '', as: '' })}
                   icon={<PlusOutlined />}
                   block
                 >
@@ -299,6 +449,22 @@ const OperateModal: React.FC<OperateModalProps> = ({
               </>
             )}
           </Form.List>
+        </Form.Item>
+
+        <Form.Item
+          name="owner_fields"
+          label={t('settings.enrichmentOwnerFields')}
+          extra={t('settings.enrichmentOwnerFieldsTip')}
+        >
+          <Select
+            mode="multiple"
+            allowClear
+            options={ownerFieldOptions}
+            placeholder={t('common.selectTip')}
+          />
+        </Form.Item>
+        <Form.Item label={t('settings.enrichmentOwnerTarget')}>
+          <Input value={t('settings.enrichmentOwnerTargetValue')} disabled />
         </Form.Item>
 
         <Form.Item

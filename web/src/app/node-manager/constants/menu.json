@@ -14,6 +14,12 @@
           "name": "cloud_region_node"
         },
         {
+          "title": "安装",
+          "url": "/node-manager/cloudregion/install",
+          "icon": "renwu",
+          "name": "cloud_region_node"
+        },
+        {
           "title": "环境",
           "url": "/node-manager/cloudregion/environment",
           "icon": "windows",
@@ -70,6 +76,12 @@
           "title": "Node",
           "url": "/node-manager/cloudregion/node",
           "icon": "jiedianguanli",
+          "name": "cloud_region_node"
+        },
+        {
+          "title": "Install",
+          "url": "/node-manager/cloudregion/install",
+          "icon": "renwu",
           "name": "cloud_region_node"
         },
         {

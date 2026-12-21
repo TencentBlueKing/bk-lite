@@ -1,20 +1,19 @@
-import pydantic.root_model  # noqa
-
 from datetime import timedelta
 
+import pydantic.root_model  # noqa
 import pytest
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
+from apps.cmdb.services import k8s_setup as k8s_mod
 from apps.cmdb.services.collect_tool_service import (
-    MASKED_PASSWORD,
-    TIMEOUT_MAP,
     COLLECT_TOOL_DEBUG_CACHE_PREFIX,
     COLLECT_TOOL_POLL_INTERVAL_MS,
+    MASKED_PASSWORD,
+    TIMEOUT_MAP,
     CollectToolService,
 )
 from apps.cmdb.services.data_cleanup_service import DataCleanupService
-from apps.cmdb.services import k8s_setup as k8s_mod
 from apps.cmdb.services.k8s_setup import K8sSetupService, validate_collector_cluster_id
 from apps.core.exceptions.base_app_exception import BaseAppException
 
@@ -121,9 +120,7 @@ class TestCollectToolPureHelpers:
         assert out["stage"] == "unknown"
 
     def test_normalize_debug_result_keeps_existing_and_no_unknown_on_success(self):
-        out = CollectToolService.normalize_debug_result(
-            {"success": True, "summary": "ok", "raw_log": "log", "stage": "done"}
-        )
+        out = CollectToolService.normalize_debug_result({"success": True, "summary": "ok", "raw_log": "log", "stage": "done"})
         assert out["summary"] == "ok"
         assert out["raw_log"] == "log"
         assert out["stage"] == "done"
@@ -258,9 +255,7 @@ class TestPrefillHelpers:
         assert CollectToolService._get_decrypted_credential(inst) == {"d": 1}
 
     def test_build_snmp_prefill_v2c_masks_community(self):
-        cred, port = CollectToolService._build_snmp_prefill(
-            {"version": "v2c", "community": "public"}, {}, None
-        )
+        cred, port = CollectToolService._build_snmp_prefill({"version": "v2c", "community": "public"}, {}, None)
         assert cred["version"] == "v2c"
         assert cred["community"] == MASKED_PASSWORD
         assert port == 161
@@ -319,6 +314,48 @@ class TestPrefillHelpers:
         assert out["prefill"]["credential"]["community"] == MASKED_PASSWORD
         assert out["prefill"]["port"] == 161
 
+    def test_build_prefill_snmp_list_masks_community(self):
+        inst = _FakeInstance(decrypt_credentials=[{"version": "v2c", "community": "public"}])
+        out = CollectToolService.build_prefill(inst, task_id=7, protocol="snmp")
+        assert out["can_prefill"] is True
+        cred = out["prefill"]["credential"]
+        assert cred["version"] == "v2c"
+        assert cred["community"] == MASKED_PASSWORD
+        assert cred["community"] != "public"
+
+    def test_build_prefill_ipmi_list_masks_password(self):
+        inst = _FakeInstance(decrypt_credentials=[{"username": "root", "password": "plain-secret"}])
+        out = CollectToolService.build_prefill(inst, task_id=8, protocol="ipmi")
+        assert out["can_prefill"] is True
+        cred = out["prefill"]["credential"]
+        assert cred["username"] == "root"
+        assert cred["password"] == MASKED_PASSWORD
+        assert cred["password"] != "plain-secret"
+
+    def test_build_prefill_credential_list_uses_first_item(self):
+        inst = _FakeInstance(
+            decrypt_credentials=[
+                {"version": "v2c", "community": "first-secret"},
+                {"version": "v3", "username": "second-user", "community": "second-secret"},
+            ]
+        )
+        out = CollectToolService.build_prefill(inst, task_id=9, protocol="snmp")
+        assert out["can_prefill"] is True
+        cred = out["prefill"]["credential"]
+        assert cred["version"] == "v2c"
+        assert cred["community"] == MASKED_PASSWORD
+        assert "username" not in cred
+        assert "first-secret" not in str(out)
+        assert "second-secret" not in str(out)
+
+    def test_get_decrypted_credential_non_dict_list_falls_back_to_raw_dict(self):
+        inst = _FakeInstance(decrypt_credentials=["not-a-dict"], credential={"k": "v"})
+        assert CollectToolService._get_decrypted_credential(inst) == {"k": "v"}
+
+    def test_get_decrypted_credential_empty_list_falls_back_to_raw_dict(self):
+        inst = _FakeInstance(decrypt_credentials=[], credential={"k": "v"})
+        assert CollectToolService._get_decrypted_credential(inst) == {"k": "v"}
+
     def test_build_prefill_unknown_protocol_no_credential_but_prefill(self):
         inst = _FakeInstance(access_point=[{"id": 1, "name": "ap"}])
         out = CollectToolService.build_prefill(inst, task_id=1, protocol="ssh")
@@ -368,9 +405,7 @@ class TestExecuteDebug:
         fake_sg.collection_tool_debug.return_value = {"success": True}
         mocker.patch("apps.cmdb.services.collect_tool_service.Stargazer", return_value=fake_sg)
 
-        CollectToolService.execute_debug(
-            self._payload(action="get_oid", oid="1.3.6.1"), "default_stargazer", 120, request_id="r"
-        )
+        CollectToolService.execute_debug(self._payload(action="get_oid", oid="1.3.6.1"), "default_stargazer", 120, request_id="r")
         nats_payload = fake_sg.collection_tool_debug.call_args.args[0]
         assert nats_payload["oid"] == "1.3.6.1"
 
@@ -426,9 +461,7 @@ class TestRunAndEnqueueDebug:
 
     def test_enqueue_debug_task_calls_celery_delay(self, mocker):
         mocker.patch.object(CollectToolService, "save_debug_state")
-        fake_task = mocker.patch(
-            "apps.cmdb.tasks.celery_tasks.execute_collect_tool_debug_task"
-        )
+        fake_task = mocker.patch("apps.cmdb.tasks.celery_tasks.execute_collect_tool_debug_task")
         owner = {"username": "alice"}
         CollectToolService.enqueue_debug_task("d1", {"p": 1}, "svc", 30, owner)
         fake_task.delay.assert_called_once_with("d1", {"p": 1}, "svc", 30)
@@ -461,6 +494,20 @@ class TestDataCleanupPure:
         assert timedelta(days=6, hours=23) < delta < timedelta(days=7, hours=1)
 
 
+class _EmptyGraph:
+    def __init__(self, *args, **kwargs):
+        pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def query_entity(self, label, params, **kwargs):
+        return [], 0
+
+
 @pytest.mark.django_db
 class TestDataCleanupWithGraph:
     def _make_task(self, **kw):
@@ -482,69 +529,26 @@ class TestDataCleanupWithGraph:
         out = DataCleanupService.cleanup_expired_instances(task)
         assert out == {"task_id": task.id, "deleted_count": 0, "skipped": True}
 
-    def test_cleanup_deletes_expired_instances(self, fake_graph):
-        task = self._make_task(name="expire-del", expire_days=10)
-        old_time = (timezone.now() - timedelta(days=30)).isoformat()
-        fresh_time = timezone.now().isoformat()
-        instances = [
-            {"_id": "i-old", "collect_time": old_time},
-            {"_id": "i-fresh", "collect_time": fresh_time},
-            {"_id": "i-none"},  # no collect_time -> skipped
-        ]
-        fake = fake_graph(
-            "apps.cmdb.services.data_cleanup_service",
-            query_entity=(instances, len(instances)),
-            batch_delete_entity={},
-        )
+    def test_expiring_task_is_eligible_without_a_snapshot(self, monkeypatch):
+        monkeypatch.setattr("apps.cmdb.services.data_cleanup_service.GraphClient", _EmptyGraph)
+        task = self._make_task(expire_days=10, data_cleanup_strategy="after_expiration")
         out = DataCleanupService.cleanup_expired_instances(task)
-        assert out["deleted_count"] == 1
-        assert out["model_id"] == "host"
-        # only the expired id was passed to delete
-        delete_call = [c for c in fake.calls if c[0] == "batch_delete_entity"][0]
-        assert delete_call[1][1] == ["i-old"]
-
-    def test_cleanup_handles_delete_failure(self, fake_graph):
-        task = self._make_task(name="expire-fail", expire_days=10)
-        old_time = (timezone.now() - timedelta(days=30)).isoformat()
-
-        def _boom(*a, **k):
-            raise RuntimeError("graph down")
-
-        fake_graph(
-            "apps.cmdb.services.data_cleanup_service",
-            query_entity=([{"_id": "i-old", "collect_time": old_time}], 1),
-            batch_delete_entity=_boom,
-        )
-        out = DataCleanupService.cleanup_expired_instances(task)
+        assert out["skipped"] is False
         assert out["deleted_count"] == 0
-        assert out["failed_count"] == 1
-        assert out["expired_ids"] == ["i-old"]
-        assert "graph down" in out["error"]
+        assert out["failed_count"] == 0
 
-    def test_run_daily_cleanup_aggregates(self, fake_graph, mocker):
-        task = self._make_task(name="daily", expire_days=10, data_cleanup_strategy="after_expiration")
-        old_time = (timezone.now() - timedelta(days=30)).isoformat()
-        fake_graph(
-            "apps.cmdb.services.data_cleanup_service",
-            query_entity=([{"_id": "i-old", "collect_time": old_time}], 1),
-            batch_delete_entity={},
-        )
+    def test_daily_cleanup_processes_only_after_expiration_tasks(self, monkeypatch):
+        monkeypatch.setattr("apps.cmdb.services.data_cleanup_service.GraphClient", _EmptyGraph)
+        self._make_task(name="expire-task", expire_days=10, data_cleanup_strategy="after_expiration")
+        self._make_task(name="keep-task", expire_days=10, data_cleanup_strategy="no_cleanup")
+        self._make_task(name="immediate-task", expire_days=10, data_cleanup_strategy="immediately")
+        self._make_task(name="zero-day-task", expire_days=0, data_cleanup_strategy="after_expiration")
+        self._make_task(name="too-long-task", expire_days=366, data_cleanup_strategy="after_expiration")
         summary = DataCleanupService.run_daily_cleanup()
-        assert summary["tasks_processed"] >= 1
-        assert summary["total_deleted"] >= 1
-        # BUG(已知):run_daily_cleanup 成功路径未回填 expired_ids,delete_ids 恒空(待修)
+        assert summary["tasks_processed"] == 1
+        assert summary["total_deleted"] == 0
+        assert summary["total_failed"] == 0
         assert summary["delete_ids"] == []
-
-    def test_run_daily_cleanup_records_task_error(self, mocker):
-        self._make_task(name="daily-err", expire_days=10, data_cleanup_strategy="after_expiration")
-        mocker.patch.object(
-            DataCleanupService,
-            "cleanup_expired_instances",
-            side_effect=RuntimeError("explode"),
-        )
-        summary = DataCleanupService.run_daily_cleanup()
-        assert summary["tasks_processed"] >= 1
-        assert any("explode" in r.get("error", "") for r in summary["results"])
 
 
 # ===========================================================================
@@ -579,7 +583,7 @@ class TestK8sSetupService:
 
     def test_generate_install_command_builds_curl(self, mocker):
         fake_node = mocker.Mock()
-        fake_node.get_cloud_region_envconfig.return_value = {"NODE_SERVER_URL": "http://srv:8000/"}
+        fake_node.get_cloud_region_public_config.return_value = {"NODE_SERVER_URL": "http://srv:8000/"}
         mocker.patch("apps.rpc.node_mgmt.NodeMgmt", return_value=fake_node)
         mocker.patch.object(k8s_mod.InfraService, "generate_install_token", return_value="TKN")
 
@@ -591,7 +595,7 @@ class TestK8sSetupService:
 
     def test_generate_install_command_missing_server_url(self, mocker):
         fake_node = mocker.Mock()
-        fake_node.get_cloud_region_envconfig.return_value = {}
+        fake_node.get_cloud_region_public_config.return_value = {}
         mocker.patch("apps.rpc.node_mgmt.NodeMgmt", return_value=fake_node)
         with pytest.raises(BaseAppException):
             K8sSetupService.generate_install_command("c1", 3)
@@ -602,9 +606,7 @@ class TestK8sSetupService:
             "validate_and_get_token_data",
             return_value={"cluster_name": "k1", "cloud_region_id": 2, "remaining_usage": 4},
         )
-        mocker.patch.object(
-            k8s_mod.InfraService, "render_config_from_cloud_region", return_value="yaml-body"
-        )
+        mocker.patch.object(k8s_mod.InfraService, "render_config_from_cloud_region", return_value="yaml-body")
         out = K8sSetupService.render_yaml_by_token("tok")
         assert out["yaml"] == "yaml-body"
         assert out["remaining_usage"] == 4

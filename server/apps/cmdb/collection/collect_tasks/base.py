@@ -41,26 +41,63 @@ class BaseCollect(object):
             collector_cluster_id = instance.get("collector_cluster_id") or self.task.params.get("collector_cluster_id")
             if collector_cluster_id:
                 kwargs["collector_cluster_id"] = collector_cluster_id
+        round_ts = getattr(self.task, "_sync_round_ts", None)
+        if round_ts is not None:
+            kwargs["round_ts"] = round_ts
+        round_completed_at = getattr(self.task, "_sync_round_completed_at", None)
+        if round_completed_at is not None:
+            kwargs["round_completed_at"] = round_completed_at
+        snapshot_complete = getattr(self.task, "_sync_snapshot_complete", None)
+        if snapshot_complete is not None:
+            kwargs["snapshot_complete"] = bool(snapshot_complete)
         return kwargs
 
     def format_params(self):
-        if not self.task.instances or not isinstance(self.task.instances, list):
-            # IP范围采集模式
-            organization = self.task.team
-            if not organization:
-                organization = self.task.params.get("organization")
-                if organization is not None and not isinstance(organization, list):
-                    organization = [organization]
-            return self.task.model_id, None, organization, None, not self.task.is_host
+        organization = self.task.team
+        if not organization:
+            organization = (self.task.params or {}).get("organization") if getattr(self.task, "params", None) else None
+            if organization is not None and not isinstance(organization, list):
+                organization = [organization]
 
-        instance = self.task.instances[0]
-        model_id = instance["model_id"]
-        inst_name = instance["inst_name"]
-        organization = instance.get("organization") or self.task.team
-        if organization is not None and not isinstance(organization, list):
-            organization = [organization]
-        inst_id = instance["_id"]
-        return model_id, inst_name, organization, inst_id, not self.task.is_host
+        instances = self.task.instances
+        if (self.task.params or {}).get("target_source") == "host" or not instances or not isinstance(instances, list):
+            return (
+                self.task.model_id,
+                None,
+                organization,
+                None,
+                self._should_filter_collect_task(self.task.model_id),
+            )
+
+        # 插件始终按任务族 model_id 查找；实例上的 switch 等只是 CI 类型。
+        if len(instances) == 1:
+            instance = instances[0]
+            inst_name = instance.get("inst_name")
+            inst_org = instance.get("organization") or organization
+            if inst_org is not None and not isinstance(inst_org, list):
+                inst_org = [inst_org]
+            inst_id = instance.get("_id")
+            return (
+                self.task.model_id,
+                inst_name,
+                inst_org,
+                inst_id,
+                self._should_filter_collect_task(self.task.model_id),
+            )
+
+        # 多实例没有单一图节点 _id / inst_name。执行层按 instances 对账，不能收成第一台。
+        return (
+            self.task.model_id,
+            None,
+            organization,
+            None,
+            self._should_filter_collect_task(self.task.model_id),
+        )
+
+    def _should_filter_collect_task(self, model_id):
+        # 物理服务器以 IP 作为模型唯一实例名，并由首个成功创建它的任务持续更新。
+        # 因此 SSH/host 也必须像 IPMI/Redfish protocol 一样按 collect_task 对账。
+        return model_id == "physcial_server" or not self.task.is_host
 
     @property
     def task_id(self):
@@ -87,11 +124,21 @@ class BaseCollect(object):
             filter_collect_task=self.filter_collect_task,
             data_cleanup_strategy=self.task.data_cleanup_strategy,
             plugin_kwargs=self.plugin_kwargs,
+            reconcile_task_assets=True,
+            task=self.task,
         )
         result = metrics_cannula.collect_controller()
         format_data = self.format_collect_data(result)
+        self.attach_unresolved_groups(format_data, metrics_cannula.collect_plugin_instance)
         self.merge_task_format_data(format_data, metrics_cannula.collect_data)
         return metrics_cannula.collect_data, format_data
+
+    @staticmethod
+    def attach_unresolved_groups(format_data, plugin):
+        groups = getattr(plugin, "unresolved_groups", None) or []
+        if groups:
+            format_data["unresolved"] = groups
+        return format_data
 
     def format_collect_data(self, result):
         # 强加了一个原始数据，如果原始数据存在则删除，保留原有逻辑
@@ -103,8 +150,22 @@ class BaseCollect(object):
         if result.get("all", False) or result.get("all", False) == 0:
             all_count = result.pop("all")
         format_data = {"add": [], "update": [], "delete": [], "association": []}
+        blocked_reason = result.pop("__sync_blocked_reason__", None)
+        if blocked_reason:
+            format_data["__sync_blocked_reason__"] = blocked_reason
+        reconcile_stats = {"skipped_fields": 0, "org_conflicts": 0, "outside_owner_conflicts": 0, "concurrent_abandons": 0}
+        saw_reconcile = False
         for value in result.values():
+            if not isinstance(value, dict):
+                continue
+            model_stats = value.pop("reconcile_stats", None)
+            if isinstance(model_stats, dict):
+                saw_reconcile = True
+                for key in reconcile_stats:
+                    reconcile_stats[key] += int(model_stats.get(key) or 0)
             for operator, datas in value.items():
+                if operator not in ("add", "update", "delete") or not isinstance(datas, dict):
+                    continue
                 for status, data in datas.items():
                     for i in data:
                         assos_result = i.pop("assos_result", {})
@@ -115,13 +176,15 @@ class BaseCollect(object):
                         _data = {"_status": status}
                         if status == "failed":
                             update_data = i.get("instance_info")
-                            update_data["_error"] = i.get("error", "")
+                            update_data["_error"] = str(i.get("error", ""))
                         else:
-                            update_data = i.get("inst_info")
+                            update_data = i if operator == "delete" else i.get("inst_info")
                         if not update_data:
                             continue
                         _data.update(update_data)
                         format_data[operator].append(_data)
+        if saw_reconcile:
+            format_data["reconcile_stats"] = reconcile_stats
         if raw_data:
             format_data["__raw_data__"] = raw_data
         elif all_count:
@@ -184,6 +247,10 @@ class BaseCollect(object):
 
         if "all" in extra:
             format_data["all"] = int(format_data.get("all", 0) or 0) + int(extra.get("all", 0) or 0)
+        if isinstance(extra.get("pc_summary"), dict):
+            format_data["pc_summary"] = extra["pc_summary"]
+        if isinstance(extra.get("ip_scan_summary"), dict):
+            format_data["ip_scan_summary"] = extra["ip_scan_summary"]
         return format_data
 
     def __call__(self, *args, **kwargs):

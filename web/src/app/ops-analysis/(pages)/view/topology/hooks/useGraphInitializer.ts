@@ -1,4 +1,4 @@
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useLayoutEffect } from 'react';
 import type { MutableRefObject } from 'react';
 import type { Edge, Graph as X6Graph, Node } from '@antv/x6';
 import { Graph } from '@antv/x6';
@@ -9,6 +9,10 @@ import { COLORS, SPACING } from '../constants/nodeDefaults';
 import { registerEdges } from '../utils/registerEdge';
 import { registerNodes, updateNodeAttributes } from '../utils/registerNode';
 import {
+  applyTopologyNodeHoverChrome,
+  clearTopologyNodeHoverChrome,
+} from '../utils/topologySelectionChrome';
+import {
   addEdgeTools,
   createPortConfig,
   getEdgeStyleWithConfig,
@@ -17,12 +21,12 @@ import {
   showEdgeTools,
   showPorts,
 } from '../utils/topologyUtils';
+import { bindGraphOperationHistory } from './graphOperationHistory';
 import type { useGraphHistory } from './useGraphHistory';
 import type { useTopologyState } from './useTopologyState';
 import type { TopologyNodeData } from '@/app/ops-analysis/types/topology';
+import type { SingleValueFetchErrorTooltipState } from '../components/singleValueFetchErrorTooltip';
 
-type NodePositionSnapshot = ReturnType<Node['getPosition']>;
-type EdgeVerticesSnapshot = ReturnType<Edge['getVertices']>;
 type NodeSizeSnapshot = ReturnType<Node['getSize']>;
 
 interface NodeResizeSnapshot {
@@ -36,9 +40,11 @@ interface UseGraphInitializerParams {
   minimapContainerRef?: React.RefObject<HTMLDivElement | null>;
   state: ReturnType<typeof useTopologyState>;
   history: ReturnType<typeof useGraphHistory>;
-  selectedCells: string[];
   onNodeRemoved?: () => void;
   isZoomLockedRef: MutableRefObject<boolean>;
+  setSingleValueFetchErrorTooltip?: (
+    tooltip: SingleValueFetchErrorTooltipState | null,
+  ) => void;
 }
 
 export const useGraphInitializer = ({
@@ -46,9 +52,9 @@ export const useGraphInitializer = ({
   minimapContainerRef,
   state,
   history,
-  selectedCells,
   onNodeRemoved,
   isZoomLockedRef,
+  setSingleValueFetchErrorTooltip,
 }: UseGraphInitializerParams) => {
   const {
     graphInstance,
@@ -66,9 +72,9 @@ export const useGraphInitializer = ({
   const {
     resetAllStyles,
     highlightCell,
-    highlightNode,
-    resetNodeStyle,
     recordOperation,
+    startBatch,
+    stopBatch,
   } = history;
 
   const initMiniMap = useCallback(
@@ -88,9 +94,6 @@ export const useGraphInitializer = ({
               grid: {
                 visible: false,
               },
-              background: {
-                color: 'rgba(248, 249, 250, 0.8)',
-              },
               interacting: false,
             },
           }),
@@ -103,125 +106,13 @@ export const useGraphInitializer = ({
   useEffect(() => {
     if (!graphInstance) return;
 
-    const handleNodeAdded = ({ node }: { node: Node }) => {
-      recordOperation({
-        action: 'add',
-        cellType: 'node',
-        cellId: node.id,
-        data: {
-          after: node.toJSON(),
-        },
-      });
-    };
-
-    const handleNodeRemoved = ({ node }: { node: Node }) => {
-      recordOperation({
-        action: 'delete',
-        cellType: 'node',
-        cellId: node.id,
-        data: {
-          before: node.toJSON(),
-        },
-      });
-      onNodeRemoved?.();
-    };
-
-    const handleEdgeAdded = ({ edge }: { edge: Edge }) => {
-      recordOperation({
-        action: 'add',
-        cellType: 'edge',
-        cellId: edge.id,
-        data: {
-          after: edge.toJSON(),
-        },
-      });
-    };
-
-    const handleEdgeRemoved = ({ edge }: { edge: Edge }) => {
-      recordOperation({
-        action: 'delete',
-        cellType: 'edge',
-        cellId: edge.id,
-        data: {
-          before: edge.toJSON(),
-        },
-      });
-    };
-
-    const nodePositions = new Map<string, NodePositionSnapshot>();
-    const edgeVertices = new Map<string, EdgeVerticesSnapshot>();
-
-    const handleNodeMoveStart = ({ node }: { node: Node }) => {
-      nodePositions.set(node.id, node.getPosition());
-    };
-
-    const handleNodeMoved = ({ node }: { node: Node }) => {
-      const oldPosition = nodePositions.get(node.id);
-      if (oldPosition) {
-        const newPosition = node.getPosition();
-        if (
-          oldPosition.x !== newPosition.x ||
-          oldPosition.y !== newPosition.y
-        ) {
-          recordOperation({
-            action: 'move',
-            cellType: 'node',
-            cellId: node.id,
-            data: {
-              before: { position: oldPosition },
-              after: { position: newPosition },
-            },
-          });
-        }
-        nodePositions.delete(node.id);
-      }
-    };
-
-    const handleEdgeVerticesStart = ({ edge }: { edge: Edge }) => {
-      edgeVertices.set(edge.id, edge.getVertices());
-    };
-
-    const handleEdgeVerticesChanged = ({ edge }: { edge: Edge }) => {
-      const oldVertices = edgeVertices.get(edge.id);
-      if (oldVertices) {
-        const newVertices = edge.getVertices();
-        recordOperation({
-          action: 'move',
-          cellType: 'edge',
-          cellId: edge.id,
-          data: {
-            before: { vertices: oldVertices },
-            after: { vertices: newVertices },
-          },
-        });
-        edgeVertices.delete(edge.id);
-      }
-    };
-
-    graphInstance.on('node:added', handleNodeAdded);
-    graphInstance.on('node:removed', handleNodeRemoved);
-    graphInstance.on('edge:added', handleEdgeAdded);
-    graphInstance.on('edge:removed', handleEdgeRemoved);
-
-    graphInstance.on('node:move', handleNodeMoveStart);
-    graphInstance.on('node:moved', handleNodeMoved);
-    graphInstance.on('edge:change:vertices', handleEdgeVerticesStart);
-    graphInstance.on('edge:change:vertices', handleEdgeVerticesChanged);
-
-    return () => {
-      graphInstance.off('node:added', handleNodeAdded);
-      graphInstance.off('node:removed', handleNodeRemoved);
-      graphInstance.off('edge:added', handleEdgeAdded);
-      graphInstance.off('edge:removed', handleEdgeRemoved);
-      graphInstance.off('node:move', handleNodeMoveStart);
-      graphInstance.off('node:moved', handleNodeMoved);
-      graphInstance.off('edge:change:vertices', handleEdgeVerticesStart);
-      graphInstance.off('edge:change:vertices', handleEdgeVerticesChanged);
-
-      nodePositions.clear();
-      edgeVertices.clear();
-    };
-  }, [graphInstance, recordOperation, onNodeRemoved]);
+    return bindGraphOperationHistory(graphInstance, {
+      recordOperation,
+      startBatch,
+      stopBatch,
+      onNodeRemoved,
+    });
+  }, [graphInstance, recordOperation, startBatch, stopBatch, onNodeRemoved]);
 
   const bindGraphEvents = (graph: X6Graph) => {
     const hideCtx = () => setContextMenuVisible(false);
@@ -409,30 +300,49 @@ export const useGraphInitializer = ({
       setSelectedCells([]);
     });
 
-    graph.on('node:mouseenter', ({ node }) => {
+    graph.on('node:mouseenter', ({ node, e }) => {
       hideAllPorts(graph);
       hideAllEdgeTools(graph);
-      showPorts(graph, node);
-      const isSelected = selectedCells.includes(node.id);
-      if (!isSelected) {
-        highlightNode(node);
+      if (isEditModeRef.current) {
+        showPorts(graph, node);
       }
+      const nodeData = node.getData();
+      if (
+        nodeData?.type === 'single-value'
+        && nodeData.fetchError
+        && nodeData.errorMessage
+        && setSingleValueFetchErrorTooltip
+      ) {
+        setSingleValueFetchErrorTooltip({
+          message: nodeData.errorMessage,
+          x: e.clientX,
+          y: e.clientY,
+        });
+      }
+      applyTopologyNodeHoverChrome(
+        node,
+        graph.isSelected(node),
+        isEditModeRef.current,
+      );
     });
 
     graph.on('edge:mouseenter', ({ edge }) => {
       hideAllPorts(graph);
       hideAllEdgeTools(graph);
-      showPorts(graph, edge);
-      showEdgeTools(edge);
+      if (isEditModeRef.current) {
+        showPorts(graph, edge);
+        showEdgeTools(edge);
+      }
     });
 
     graph.on('node:mouseleave', ({ node }) => {
       hideAllPorts(graph);
       hideAllEdgeTools(graph);
-      const isSelected = selectedCells.includes(node.id);
-      if (!isSelected) {
-        resetNodeStyle(node);
+      const nodeData = node.getData();
+      if (nodeData?.type === 'single-value' && nodeData.fetchError) {
+        setSingleValueFetchErrorTooltip?.(null);
       }
+      clearTopologyNodeHoverChrome(node, graph.isSelected(node));
     });
 
     graph.on('edge:mouseleave', () => {
@@ -524,7 +434,8 @@ export const useGraphInitializer = ({
     return cleanup;
   };
 
-  useEffect(() => {
+  // 图在绘制前创建，播放态才能在同一次提交里把缓存格子画上去。
+  useLayoutEffect(() => {
     if (!containerRef.current) return;
 
     registerNodes();

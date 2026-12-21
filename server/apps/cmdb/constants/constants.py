@@ -1,7 +1,7 @@
 # 模型分类标签
 import os
-
 from enum import Enum
+
 from apps.cmdb.utils.time_util import parse_cmdb_time
 
 
@@ -54,6 +54,7 @@ INSTANCE_ASSOCIATION = "instance_association"
 TOPO_THEME_NETWORK = "network"
 TOPO_THEME_IPAM = "ipam"
 TOPO_THEME_APP_OVERVIEW = "app_overview"
+TOPO_THEME_SERVICE_TREE = "service_tree"
 # 网络设备判定：存在 interface --belong--> <model> 的模型关联即视为网络设备
 NETWORK_INTERFACE_MODEL = "interface"
 NETWORK_INTERFACE_BELONG_ASST = "belong"
@@ -61,6 +62,9 @@ NETWORK_INTERFACE_BELONG_ASST = "belong"
 NETWORK_TOPO_DEFAULT_HOP = 2
 NETWORK_TOPO_MAX_HOP = 4
 NETWORK_TOPO_NODE_LIMIT = 100
+# 运营分析网络状态拓扑闭集：默认勾选上限与系统硬顶（不改变编辑页 BFS 的 100）
+NETWORK_STATUS_TOPOLOGY_DEFAULT_NODES = 100
+NETWORK_STATUS_TOPOLOGY_MAX_NODES = 200
 
 
 class ModelConstraintKey(BaseEnum):
@@ -134,7 +138,10 @@ CREATE_CLASSIFICATION_CHECK_ATTR_MAP = dict(
 UPDATE_CLASSIFICATION_check_attr_map = dict(
     is_only={"classification_name": "模型分类名称"},
     is_required={"classification_name": "模型分类名称"},
-    editable={"classification_name": "模型分类名称"},
+    editable={
+        "classification_name": "模型分类名称",
+        "classification_name_customized": "分类名称已自定义",
+    },
 )
 # 创建模型时校验属性
 CREATE_MODEL_CHECK_ATTR = dict(
@@ -150,6 +157,8 @@ UPDATE_MODEL_CHECK_ATTR_MAP = dict(
         "classification_id": "模型分类ID",
         "icn": "图标",
         "group": "组织",
+        "app_topo_layer": "应用拓扑层级",
+        "model_name_customized": "模型名称已自定义",
     },
 )
 
@@ -249,6 +258,7 @@ class CollectPluginTypes(object):
     CONFIG_FILE = "config_file"
     IP = "ip"
     OTHER = "other"
+    CUSTOM_SCRIPT = "custom_script"
 
     CHOICE = (
         (VM, "VM采集"),
@@ -262,6 +272,7 @@ class CollectPluginTypes(object):
         (CONFIG_FILE, "配置文件采集"),
         (IP, "IP采集"),
         (OTHER, "其他采集"),
+        (CUSTOM_SCRIPT, "自定义脚本采集"),
     )
 
 
@@ -357,7 +368,20 @@ COLLECT_OBJ_TREE = [
                 "tag": ["vSphere API", "SDK"],
                 "desc": "通过采集vCenter内ESXi与虚拟机清单及其属性信息",
                 "encrypted_fields": ["password"],
-            }
+            },
+            {
+                "id": "hyperv_host",
+                "model_id": "hyperv_host",
+                "name": "Hyper-V",
+                "task_type": CollectPluginTypes.VM,
+                "type": CollectDriverTypes.JOB,
+                "tag": ["WinRM", "Hyper-V"],
+                "desc": "通过 WinRM 采集 Hyper-V 宿主机与虚拟机清单及其属性信息",
+                "credential_protocol": "winrm",
+                "credential_kind": "host_account",
+                "credential_default_port": 5985,
+                "encrypted_fields": ["password"],
+            },
         ],
     },
     {
@@ -380,11 +404,11 @@ COLLECT_OBJ_TREE = [
                 "name": "网络设备配置文件",
                 "task_type": CollectPluginTypes.CONFIG_FILE,
                 "type": CollectDriverTypes.PROTOCOL,
-                "tag": ["Netmiko", "Network"],
-                "desc": "通过 Netmiko 采集网络设备配置命令输出并归档为配置文件版本",
+                "tag": ["Scrapli", "SSH", "Telnet"],
+                "desc": "通过 Scrapli（SSH 或 Telnet）采集网络设备配置命令输出并归档为配置文件版本",
                 "icon": "config_file",
                 "encrypted_fields": ["password", "enable_password"],
-            }
+            },
         ],
     },
     {
@@ -413,6 +437,9 @@ COLLECT_OBJ_TREE = [
                 "name": "Mysql",
                 "task_type": CollectPluginTypes.PROTOCOL,
                 "type": CollectDriverTypes.PROTOCOL,
+                "credential_protocol": "mysql",
+                "credential_kind": "database_account",
+                "credential_default_port": 3306,
                 "tag": ["Agentless", "TCP"],
                 "desc": "采集MySQL关键配置信息",
                 "encrypted_fields": ["password"],
@@ -423,6 +450,9 @@ COLLECT_OBJ_TREE = [
                 "name": "【BETA】InfluxDB",
                 "task_type": CollectPluginTypes.PROTOCOL,
                 "type": CollectDriverTypes.PROTOCOL,
+                "credential_protocol": "influxdb_http",
+                "credential_kind": "optional_operator_token",
+                "credential_default_port": 8086,
                 "tag": ["Agentless", "HTTP", "Beta"],
                 "desc": "采集InfluxDB关键配置信息（兼容1.x/2.x，优先2.x）",
                 "encrypted_fields": ["password", "token"],
@@ -433,6 +463,9 @@ COLLECT_OBJ_TREE = [
                 "name": "PostgreSQL",
                 "task_type": CollectPluginTypes.PROTOCOL,
                 "type": CollectDriverTypes.PROTOCOL,
+                "credential_protocol": "postgresql",
+                "credential_kind": "database_account",
+                "credential_default_port": 5432,
                 "tag": ["Agentless", "TCP"],
                 "desc": "采集PostgreSQL关键配置信息",
                 "encrypted_fields": ["password"],
@@ -443,6 +476,9 @@ COLLECT_OBJ_TREE = [
                 "name": "【BETA】MSSQL",
                 "task_type": CollectPluginTypes.PROTOCOL,
                 "type": CollectDriverTypes.PROTOCOL,
+                "credential_protocol": "sql_server",
+                "credential_kind": "database_account",
+                "credential_default_port": 1433,
                 "tag": ["Agentless", "TCP", "Windows", "SQL Server"],
                 "desc": "采集MSSQL关键配置信息",
                 "encrypted_fields": ["password"],
@@ -453,9 +489,12 @@ COLLECT_OBJ_TREE = [
                 "name": "Redis",
                 "task_type": CollectPluginTypes.DB,
                 "type": CollectDriverTypes.JOB,
+                "credential_protocol": "ssh",
+                "credential_kind": "host_account",
+                "credential_default_port": 22,
                 "tag": ["Agent", "JOB", "Linux"],
                 "desc": "采集Redis关键配置信息",
-                "encrypted_fields": ["password"],
+                "encrypted_fields": ["password", "service_password"],
             },
             {
                 "id": "mongodb",
@@ -465,7 +504,7 @@ COLLECT_OBJ_TREE = [
                 "type": CollectDriverTypes.JOB,
                 "tag": ["Agent", "JOB", "Linux"],
                 "desc": "发现与采集MongoDB基础配置信息",
-                "encrypted_fields": ["password"],
+                "encrypted_fields": ["password", "service_password"],
             },
             {
                 "id": "es",
@@ -499,9 +538,40 @@ COLLECT_OBJ_TREE = [
                 "name": "【BETA】华为存储",
                 "task_type": CollectPluginTypes.CLOUD,
                 "type": CollectDriverTypes.PROTOCOL,
+                "credential_protocol": "oceanstor_https",
+                "credential_kind": "platform_api_account",
+                "credential_default_port": 8088,
                 "tag": ["Agentless", "HTTPS", "Beta"],
-                "desc": "采集华为 OceanStor 存储设备及其存储池、磁盘、卷（LUN）",
-                "encrypted_fields": ["password"],
+                "desc": "采集华为 OceanStor 存储设备及其存储池、磁盘、卷（LUN）、以太口与 FC 口",
+                "encrypted_fields": ["accessKey", "password", "accessSecret"],
+            },
+            {
+                "id": "dell_unity",
+                "model_id": "dell_unity",
+                "target_model_id": "storage",
+                "name": "【BETA】Dell Unity",
+                "task_type": CollectPluginTypes.CLOUD,
+                "type": CollectDriverTypes.PROTOCOL,
+                "credential_protocol": "dell_unity_https",
+                "credential_kind": "platform_api_account",
+                "credential_default_port": 443,
+                "tag": ["Agentless", "HTTPS", "Beta"],
+                "desc": "采集 Dell Unity 存储设备及其存储池、磁盘、卷（LUN）、以太口与 FC 口",
+                "encrypted_fields": ["accessKey", "password", "accessSecret"],
+            },
+            {
+                "id": "netapp_ontap",
+                "model_id": "netapp_ontap",
+                "target_model_id": "storage",
+                "name": "【BETA】NetApp ONTAP",
+                "task_type": CollectPluginTypes.CLOUD,
+                "type": CollectDriverTypes.PROTOCOL,
+                "credential_protocol": "netapp_ontap_https",
+                "credential_kind": "platform_api_account",
+                "credential_default_port": 443,
+                "tag": ["Agentless", "HTTPS", "Beta"],
+                "desc": "采集 NetApp ONTAP 存储设备及其存储池、磁盘、卷（LUN/FlexVol）、以太口与 FC 口",
+                "encrypted_fields": ["accessKey", "password", "accessSecret"],
             },
         ],
     },
@@ -515,6 +585,8 @@ COLLECT_OBJ_TREE = [
                 "name": "阿里云",
                 "task_type": CollectPluginTypes.CLOUD,
                 "type": CollectDriverTypes.PROTOCOL,
+                "credential_protocol": "aliyun_openapi",
+                "credential_kind": "access_key",
                 "tag": ["SDK"],
                 "desc": "采集阿里云账户下ECS、VPC、RDS等资产清单",
                 "encrypted_fields": ["accessKey", "accessSecret"],
@@ -525,8 +597,22 @@ COLLECT_OBJ_TREE = [
                 "name": "腾讯云",
                 "task_type": CollectPluginTypes.CLOUD,
                 "type": CollectDriverTypes.PROTOCOL,
+                "credential_protocol": "tencentcloud_api",
+                "credential_kind": "secret_id_key",
                 "tag": ["SDK"],
                 "desc": "采集腾讯云账户下CVM、VPC、云数据库等资产清单",
+                "encrypted_fields": ["accessKey", "accessSecret"],
+            },
+            {
+                "id": "volcengine_account",
+                "model_id": "volcengine_account",
+                "name": "火山引擎",
+                "task_type": CollectPluginTypes.CLOUD,
+                "type": CollectDriverTypes.PROTOCOL,
+                "credential_protocol": "volcengine_openapi",
+                "credential_kind": "access_key",
+                "tag": ["SDK"],
+                "desc": "采集火山引擎账号下云服务器、公网 IP、传统型负载均衡、MySQL、PostgreSQL 和对象存储",
                 "encrypted_fields": ["accessKey", "accessSecret"],
             },
             {
@@ -535,6 +621,8 @@ COLLECT_OBJ_TREE = [
                 "name": "华为云【beta】",
                 "task_type": CollectPluginTypes.CLOUD,
                 "type": CollectDriverTypes.PROTOCOL,
+                "credential_protocol": "huaweicloud_sdk",
+                "credential_kind": "ak_sk_project",
                 "tag": ["SDK"],
                 "desc": "采集华为云平台及其下 ECS 等资产清单",
                 "encrypted_fields": ["accessKey", "accessSecret"],
@@ -545,9 +633,12 @@ COLLECT_OBJ_TREE = [
                 "name": "FusionInsight【beta】",
                 "task_type": CollectPluginTypes.CLOUD,
                 "type": CollectDriverTypes.PROTOCOL,
+                "credential_protocol": "fusioninsight_https",
+                "credential_kind": "http_basic_account",
+                "credential_default_port": 443,
                 "tag": ["SDK"],
                 "desc": "采集 FusionInsight 平台及其下集群、主机",
-                "encrypted_fields": ["accessKey", "accessSecret"],
+                "encrypted_fields": ["accessKey", "password", "accessSecret"],
             },
         ],
     },
@@ -561,6 +652,9 @@ COLLECT_OBJ_TREE = [
                 "name": "主机",
                 "task_type": CollectPluginTypes.HOST,
                 "type": CollectDriverTypes.JOB,
+                "credential_protocol": "ssh",
+                "credential_kind": "host_account",
+                "credential_default_port": 22,
                 "tag": ["JOB", "Linux"],
                 "desc": "采集操作系统基础信息CPU内存等",
                 "encrypted_fields": ["password"],
@@ -592,8 +686,24 @@ COLLECT_OBJ_TREE = [
                 "name": "【BETA】物理服务器 IPMI",
                 "task_type": CollectPluginTypes.PROTOCOL,
                 "type": CollectDriverTypes.PROTOCOL,
+                "credential_protocol": "ipmi",
+                "credential_kind": "bmc_account",
+                "credential_default_port": 623,
                 "tag": ["IPMI", "BMC"],
                 "desc": "通过 IPMI 管理口采集物理服务器基础身份信息",
+                "encrypted_fields": ["password"],
+            },
+            {
+                "id": "physcial_server_redfish",
+                "model_id": "physcial_server",
+                "name": "【BETA】物理服务器 Redfish",
+                "task_type": CollectPluginTypes.PROTOCOL,
+                "type": CollectDriverTypes.PROTOCOL,
+                "credential_protocol": "redfish",
+                "credential_kind": "bmc_account",
+                "credential_default_port": 443,
+                "tag": ["REDFISH", "HTTPS", "BMC"],
+                "desc": "通过 Redfish HTTPS API 采集物理服务器基础身份信息",
                 "encrypted_fields": ["password"],
             },
         ],
@@ -795,13 +905,71 @@ COLLECT_OBJ_TREE = [
             },
         ],
     },
+    {
+        "id": "certificate",
+        "name": "证书许可",
+        "children": [
+            {
+                "id": "ssl_cer",
+                "model_id": "ssl_cer",
+                "name": "SSL证书",
+                "task_type": CollectPluginTypes.PROTOCOL,
+                "type": CollectDriverTypes.PROTOCOL,
+                "tag": ["Agentless", "TLS"],
+                "desc": "对已录入 SSL 证书实例的域名做 TLS 握手，采集颁发者与有效期",
+                "encrypted_fields": [],
+            }
+        ],
+    },
 ]
+
+# JOB 是执行分类，不等于连接协议。这里显式列出当前真实通过 SSH 登录目标主机的
+# 内置对象，避免前端按 task_type 推断，也避免未来新增非 SSH JOB 时被错误继承。
+SSH_CREDENTIAL_MODEL_IDS = {
+    "activemq",
+    "apache",
+    "config_file",
+    "consul",
+    "docker",
+    "es",
+    "etcd",
+    "haproxy",
+    "hbase",
+    "host",
+    "iis",
+    "kafka",
+    "keepalive",
+    "memcached",
+    "minio",
+    "mongodb",
+    "nginx",
+    "openresty",
+    "physcial_server",
+    "rabbitmq",
+    "redis",
+    "rocketmq",
+    "spark",
+    "squid",
+    "tomcat",
+    "tuxedo",
+    "zookeeper",
+}
+for _collect_group in COLLECT_OBJ_TREE:
+    for _collect_object in _collect_group.get("children", []):
+        if _collect_object.get("type") == CollectDriverTypes.JOB and _collect_object.get("model_id") in SSH_CREDENTIAL_MODEL_IDS:
+            _collect_object.update(
+                credential_protocol="ssh",
+                credential_kind="host_account",
+                credential_default_port=22,
+            )
 
 # ====== 配置采集 ======
 
 VICTORIAMETRICS_HOST = os.getenv("VICTORIAMETRICS_HOST", "")
 
 STARGAZER_URL = os.getenv("STARGAZER_URL", "http://stargazer:8083")
+# 保存任务不再自动打出首次采集。编排机器仍可由测试显式打开。
+CMDB_FIRST_COLLECTION_ENABLED = False
 # ===== 实例权限 =====
 PERMISSION_INSTANCES = "instances"  # 实例
 PERMISSION_TASK = "task"  # 采集任务

@@ -1,5 +1,5 @@
-import React, { useRef, useState, useEffect, useCallback } from 'react';
-import { Table, TableProps, Pagination } from 'antd';
+import React, { useRef, useState, useEffect, useLayoutEffect, useCallback, useMemo } from 'react';
+import { Button, ConfigProvider, Table, TableProps, Pagination } from 'antd';
 import { SettingFilled, HolderOutlined } from '@ant-design/icons';
 import customTableStyle from './index.module.scss';
 import FieldSettingModal from './fieldSettingModal';
@@ -9,6 +9,15 @@ import { cloneDeep } from 'lodash';
 import EllipsisWithTooltip from '../ellipsis-with-tooltip';
 import { useTranslation } from '@/utils/i18n';
 import ResizableTitle from './resizableTitle';
+import {
+  createRafScheduler,
+  measureParentContentSlack,
+  resolveTableDimensions,
+  shouldCopyParentHeight,
+  tablePaginationControlHeight,
+} from './tableHeight';
+import { getColumnKey, resolveColumnLayout, resolveSelectionColumnWidth } from './columnLayout';
+import { resolveTableScroll } from './tableScroll';
 
 interface CustomTableProps<T>
   extends Omit<TableProps<T>, 'bordered' | 'fieldSetting' | 'onSelectFields'> {
@@ -19,8 +28,16 @@ interface CustomTableProps<T>
     displayFieldKeys: string[];
     choosableFields: ColumnItem[];
     groupFields?: GroupFieldItem[];
+    searchable?: boolean;
+    modalWidth?: number;
+    enableFixedFields?: boolean;
+    fixedFieldKeys?: string[];
+    defaultFixedFieldKeys?: string[];
   };
-  onSelectFields?: (fields: string[]) => void;
+  onSelectFields?: (
+    fields: string[],
+    fixedFields?: string[]
+  ) => void | Promise<void>;
   rowDraggable?: boolean;
   autoScrollX?: boolean;
   onRowDragStart?: (index: number) => void;
@@ -43,7 +60,7 @@ const CustomTable = <T extends object>({
     displayFieldKeys: [],
     choosableFields: [],
   },
-  onSelectFields = () => [],
+  onSelectFields = () => undefined,
   loading,
   scroll,
   pagination,
@@ -65,73 +82,110 @@ const CustomTable = <T extends object>({
   const [filters, setFilters] = useState<Record<string, FilterValue | null>>({});
   const [sorter, setSorter] = useState<SorterResult<T> | SorterResult<T>[]>({});
   const [extra, setExtra] = useState<TableCurrentDataSource<T>>();
-  const [columns, setColumns] = useState<any[]>([]);
   const [columnWidths, setColumnWidths] = useState<Record<string, number>>({});
+  const [containerWidth, setContainerWidth] = useState<number | undefined>(undefined);
+  const scrollY = scroll?.y;
+  const hasPagination = Boolean(pagination);
+  const hasData = Boolean(TableProps.dataSource?.length);
+  const parentFillLockedRef = useRef(false);
+  const parentFillSuppressedRef = useRef(false);
+  const appliedContainerHeightRef = useRef<number | undefined>(undefined);
+  const pendingParentHeightRef = useRef<number | undefined>(undefined);
 
-  // 监听父容器高度变化
+  useLayoutEffect(() => {
+    const baseline = pendingParentHeightRef.current;
+    if (baseline === undefined) return;
+    pendingParentHeightRef.current = undefined;
+    const parent = containerRef.current?.parentElement;
+    if (!parent) return;
+    if (parent.clientHeight > baseline + 4) {
+      parentFillSuppressedRef.current = true;
+      parentFillLockedRef.current = false;
+      appliedContainerHeightRef.current = undefined;
+      setTableHeight(undefined);
+      setContainerHeight(undefined);
+      return;
+    }
+    parentFillLockedRef.current = true;
+  }, [containerHeight]);
+
+  // 监听父容器高度与自身宽度：横向按列宽定死会让短表缩在左侧，铺不满工作区
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
+    const parentElement = container.parentElement;
+    if (!parentElement) return;
 
-    const updateTableHeight = () => {
-      const parentElement = container.parentElement;
-      if (!parentElement) return;
-
-      // 如果已经设置了 scroll.y，优先使用设置的值
-      if (scroll?.y) {
-        const parsedHeight = parseCalcY(scroll.y as string);
-        setTableHeight(parsedHeight);
-        // 容器高度 = 表格滚动高度 + 表头高度 + 分页高度
-        const TABLE_HEADER_HEIGHT = size === 'small' ? 47 : size === 'middle' ? 55 : 63;
-        const PAGINATION_HEIGHT = pagination ? 56 : 0;
-        setContainerHeight(parsedHeight + TABLE_HEADER_HEIGHT + PAGINATION_HEIGHT);
-        return;
+    const updateTableLayout = () => {
+      const nextWidth = container.clientWidth;
+      setContainerWidth(previous => (previous === nextWidth ? previous : nextWidth));
+      const flexGrow = Number.parseFloat(getComputedStyle(parentElement).flexGrow) || 0;
+      const copyParentHeight = shouldCopyParentHeight({
+        scrollY,
+        hasPagination,
+        flexGrow,
+        slack: measureParentContentSlack(parentElement),
+        locked: parentFillLockedRef.current,
+        suppressed: parentFillSuppressedRef.current,
+      });
+      const dimensions = resolveTableDimensions({
+        scrollY,
+        viewportHeight: window.innerHeight,
+        parentHeight: copyParentHeight ? parentElement.clientHeight : 0,
+        size,
+        hasPagination,
+      });
+      const nextContainerHeight = dimensions.containerHeight;
+      if (nextContainerHeight !== appliedContainerHeightRef.current) {
+        appliedContainerHeightRef.current = nextContainerHeight;
+        pendingParentHeightRef.current = copyParentHeight && nextContainerHeight !== undefined
+          ? parentElement.clientHeight
+          : undefined;
       }
-
-      // 否则根据父容器高度自动计算
-      if (pagination) {
-        const parentHeight = parentElement.clientHeight;
-        const TABLE_HEADER_HEIGHT =
-          size === 'small' ? 47 : size === 'middle' ? 55 : 63;
-        const PAGINATION_HEIGHT = pagination ? 56 : 0;
-        const calculatedHeight =
-          parentHeight - TABLE_HEADER_HEIGHT - PAGINATION_HEIGHT;
-        setTableHeight(calculatedHeight > 0 ? calculatedHeight : undefined);
-        setContainerHeight(parentHeight);
-      }
+      setTableHeight(previous =>
+        previous === dimensions.tableHeight ? previous : dimensions.tableHeight
+      );
+      setContainerHeight(previous =>
+        previous === nextContainerHeight ? previous : nextContainerHeight
+      );
     };
 
-    updateTableHeight();
+    updateTableLayout();
 
-    const resizeObserver = new ResizeObserver(() => {
-      updateTableHeight();
-    });
+    const scheduler = createRafScheduler(
+      updateTableLayout,
+      window.requestAnimationFrame.bind(window),
+      window.cancelAnimationFrame.bind(window)
+    );
+    let resizeObserver: ResizeObserver | undefined;
 
-    if (container.parentElement) {
-      resizeObserver.observe(container.parentElement);
+    if (typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver(scheduler.schedule);
+      resizeObserver.observe(container);
+      resizeObserver.observe(parentElement);
+    }
+    if (typeof scrollY === 'string' && scrollY.includes('vh')) {
+      window.addEventListener('resize', scheduler.schedule);
     }
 
-    // 监听窗口大小变化
-    window.addEventListener('resize', updateTableHeight);
-
     return () => {
-      resizeObserver.disconnect();
-      window.removeEventListener('resize', updateTableHeight);
+      resizeObserver?.disconnect();
+      window.removeEventListener('resize', scheduler.schedule);
+      scheduler.cancel();
     };
-  }, [scroll, pagination, size]);
-
-  useEffect(() => {
-    const initialColumns = renderColumns();
-    setColumns(initialColumns);
-  }, [TableProps.columns, rowDraggable]);
+  }, [scrollY, hasPagination, size]);
 
   const enhanceColumnRender = (column: any) => {
-    if (column.render) return column;
+    const { headerTitle, ...columnFields } = column ?? {};
+    const display = headerTitle != null ? { ...columnFields, title: headerTitle } : column;
+    if (display?.render) return display;
 
     return {
-      ...column,
+      ...display,
       render: (text: any) => {
-        if ([null, undefined, ''].includes(text)) return '--';
+        if ([null, undefined, ''].includes(text)) {
+          return <span className="table-placeholder">--</span>;
+        }
         if (typeof text === 'string') {
           return (
             <EllipsisWithTooltip
@@ -145,37 +199,33 @@ const CustomTable = <T extends object>({
     };
   };
 
-  const renderColumns = useCallback(() => {
-    let cols = TableProps.columns || [];
-
-    cols = cols.map(col => enhanceColumnRender(col));
-
-    if (rowDraggable) {
-      return [
-        {
-          key: 'sort',
-          align: 'center',
-          width: 30,
-          title: '',
-          dataIndex: 'sort',
-          render: (_: any, __: T, index: number) => (
-            <HolderOutlined
-              className="font-[800] text-[16px] mr-[6px] cursor-move"
-              draggable
-              onDragStart={handleDragStart(index)}
-            />
-          ),
-        },
-        ...cols,
-      ];
-    }
-    return cols;
-  }, [TableProps.columns, rowDraggable]);
-
-  // 获取列的唯一标识
-  const getColumnKey = (col: any, index: number): string => {
-    return col.key || col.dataIndex || `col-${index}`;
+  const handleDragStart = (index: number) => () => {
+    setDraggedIndex(index);
+    onRowDragStart?.(index);
   };
+
+  const columns = useMemo((): any[] => {
+    let cols = TableProps.columns || [];
+    cols = cols.map((col) => enhanceColumnRender(col));
+    if (!rowDraggable) return cols;
+    return [
+      {
+        key: 'sort',
+        align: 'center',
+        width: 30,
+        title: '',
+        dataIndex: 'sort',
+        render: (_: any, __: T, index: number) => (
+          <HolderOutlined
+            className="font-[800] text-[16px] mr-[6px] cursor-move"
+            draggable
+            onDragStart={handleDragStart(index)}
+          />
+        ),
+      },
+      ...cols,
+    ];
+  }, [TableProps.columns, rowDraggable, onRowDragStart]);
 
   // 处理列宽拖拽
   const handleColumnResize = (colKey: string) => (newWidth: number) => {
@@ -186,85 +236,62 @@ const CustomTable = <T extends object>({
   };
 
   // 将列宽状态和 onHeaderCell 合并到 columns
-  const DEFAULT_COL_WIDTH = 150;
+  const reservedWidth = rowSelection
+    ? resolveSelectionColumnWidth(rowSelection.columnWidth)
+    : 0;
+  const columnLayout = useMemo(() => (
+    resolveColumnLayout({
+      autoScrollX,
+      columns,
+      columnWidths,
+      tableLayout: TableProps.tableLayout,
+      containerWidth,
+      reservedWidth,
+    })
+  ), [autoScrollX, columns, columnWidths, TableProps.tableLayout, containerWidth, reservedWidth]);
 
   const resizableColumns = useCallback(() => {
     return columns.map((col: any, index: number) => {
       const colKey = getColumnKey(col, index);
-      const width = columnWidths[colKey] || col.width || DEFAULT_COL_WIDTH;
+      const width = columnLayout.widths[index];
+      const hasWidth = width !== undefined && width !== null;
+      const { lockWidth: _lockWidth, ...column } = col;
 
       return {
-        ...col,
-        width,
+        ...column,
+        ...(hasWidth ? { width } : {}),
         onHeaderCell: () => ({
-          width,
-          resizeHandler: handleColumnResize(colKey),
+          ...(hasWidth ? { width } : {}),
+          resizeHandler: hasWidth ? handleColumnResize(colKey) : undefined,
         }),
       };
     });
-  }, [columns, columnWidths]);
-
-  // 计算 scroll.x：列宽总和，当超过容器宽度时产生横向滚动
-  const getScrollX = useCallback(() => {
-    const cols = resizableColumns();
-    return cols.reduce((sum: number, col: any) => sum + (col.width || DEFAULT_COL_WIDTH), 0);
-  }, [resizableColumns]);
-
-  const parseCalcY = (value: string): number => {
-    const vh = window.innerHeight;
-    let total = 0;
-
-    // Regex to parse expressions and capture operators, numbers, and units
-    const calcRegex = /([-+]?)\s*(\d*\.?\d+)(vh|px)/g;
-    let match: RegExpExecArray | null;
-
-    while ((match = calcRegex.exec(value)) !== null) {
-      const sign = match[1] || '+';
-      const numValue = parseFloat(match[2]);
-      const unit = match[3];
-
-      let result = 0;
-      if (unit === 'vh') {
-        result = (numValue / 100) * vh;
-      } else if (unit === 'px') {
-        result = numValue;
-      }
-
-      if (sign === '-') {
-        total -= result;
-      } else {
-        total += result;
-      }
-    }
-
-    return total;
-  };
+  }, [columns, columnLayout.widths]);
 
   const showFieldSetting = () => {
     fieldRef.current?.showModal();
   };
 
   const handlePageChange = (current: number, pageSize: number) => {
+    const pageExtra: TableCurrentDataSource<T> = {
+      action: 'paginate',
+      currentDataSource: extra?.currentDataSource ?? [],
+    };
+    setExtra(pageExtra);
     if (pagination && pagination.onChange) {
       pagination.onChange(current, pageSize);
     }
-    onChange &&
-      onChange(
-        { current, pageSize },
-        filters,
-        sorter,
-        extra as TableCurrentDataSource<T>
-      );
+    onChange?.(
+      { current, pageSize },
+      filters,
+      sorter,
+      pageExtra,
+    );
   };
 
   const resetDragState = () => {
     setDraggedIndex(null);
     setHoveredIndex(null);
-  };
-
-  const handleDragStart = (index: number) => () => {
-    setDraggedIndex(index);
-    onRowDragStart?.(index);
   };
 
   const handleDragEnd = () => {
@@ -338,17 +365,28 @@ const CustomTable = <T extends object>({
       cell: ResizableTitle,
     },
   };
-  const mergedScroll = {
-    ...(autoScrollX ? { x: getScrollX() } : {}),
-    ...(tableHeight ? { ...scroll, y: tableHeight } : scroll),
-  };
+  const lockVerticalSize = containerHeight !== undefined && hasPagination;
+  const pagerHeight = tablePaginationControlHeight(size);
+  const pagerFontSize = size === 'small' ? 13 : 14;
+  const mergedScroll: TableProps<T>['scroll'] = resolveTableScroll({
+    calculatedScrollX: columnLayout.scrollX,
+    containerWidth,
+    scroll,
+    calculatedScrollY: tableHeight,
+    hasData,
+  });
+  const hideHorizontalScroll = mergedScroll.x === undefined;
 
   return (
     <div
       ref={containerRef}
-      className={`relative ${customTableStyle.customTable}`}
+      className={`relative min-h-0 ${customTableStyle.customTable}${hasPagination && scrollY !== 'auto' ? ' h-full' : ''}${hideHorizontalScroll ? ` ${customTableStyle.noHorizontalScroll}` : ''}`}
       style={{
-        height: containerHeight && pagination ? `${containerHeight}px` : 'auto',
+        height: lockVerticalSize
+          ? `${containerHeight}px`
+          : hasPagination && scrollY !== 'auto'
+            ? '100%'
+            : 'auto',
       }}
     >
       <Table
@@ -362,6 +400,7 @@ const CustomTable = <T extends object>({
         }
         onRow={(record, index) => renderRow(index!)}
         {...TableProps}
+        tableLayout={columnLayout.tableLayout}
         columns={resizableColumns()}
         components={mergedComponents}
         rowSelection={rowSelection}
@@ -369,30 +408,48 @@ const CustomTable = <T extends object>({
           handleTableChange(filters, sorter, extra)
         }
       />
-      {pagination && !loading && !!pagination.total && (<div className="absolute right-0 bottom-0 flex justify-end">
-        <Pagination
-          total={pagination?.total}
-          showSizeChanger={pagination?.showSizeChanger ?? true}
-          current={pagination?.current}
-          pageSize={pagination?.pageSize}
-          onChange={handlePageChange}
-          showTotal={(total) => (
-            <div className="flex items-center">
-              <span>{`${t('common.total')} ${total} ${t('common.items')}`}</span>
-              {rowSelection ? (
-                <div className="text-sm h-[32px] flex items-center px-4">
-                  {`${t('common.checked')} ${rowSelection?.selectedRowKeys?.length} ${t('common.items')}`}
+      {pagination && !loading && !!pagination.total && (
+        <div
+          className={`${customTableStyle.pager} ${lockVerticalSize ? 'absolute right-0 bottom-0 flex justify-end pb-px' : 'mt-3 flex justify-end'}`}
+          style={{ ['--table-pager-height' as string]: `${pagerHeight}px` }}
+        >
+          <ConfigProvider
+            theme={{
+              components: {
+                Pagination: { itemSize: pagerHeight, fontSize: pagerFontSize },
+                Select: { controlHeight: pagerHeight, fontSize: pagerFontSize },
+              },
+            }}
+          >
+            <Pagination
+              total={pagination?.total}
+              showSizeChanger={pagination?.showSizeChanger ?? true}
+              current={pagination?.current}
+              pageSize={pagination?.pageSize}
+              onChange={handlePageChange}
+              showTotal={(total) => (
+                <div className="flex items-center">
+                  <span>{`${t('common.total')} ${total} ${t('common.items')}`}</span>
+                  {(rowSelection?.selectedRowKeys?.length ?? 0) > 0 ? (
+                    <div className="flex items-center px-4" style={{ height: pagerHeight, fontSize: pagerFontSize }}>
+                      {`${t('common.checked')} ${rowSelection?.selectedRowKeys?.length} ${t('common.items')}`}
+                    </div>
+                  ) : null}
                 </div>
-              ) : null}
-            </div>
-          )}
-        />
-      </div>)}
+              )}
+            />
+          </ConfigProvider>
+        </div>
+      )}
       {fieldSetting.showSetting ? (
-        <SettingFilled
-          style={{ top: size === 'small' ? 12 : size === 'middle' ? 16 : 20 }}
+        <Button
+          type="text"
+          aria-label={t('cutomTable.fieldSetting')}
+          title={t('cutomTable.fieldSetting')}
+          style={{ top: size === 'large' ? 23 : 19 }}
           className={customTableStyle.setting}
           onClick={showFieldSetting}
+          icon={<SettingFilled aria-hidden="true" />}
         />
       ) : null}
       <FieldSettingModal
@@ -400,6 +457,11 @@ const CustomTable = <T extends object>({
         choosableFields={fieldSetting.choosableFields || []}
         displayFieldKeys={fieldSetting.displayFieldKeys}
         groupFields={fieldSetting.groupFields}
+        searchable={fieldSetting.searchable}
+        width={fieldSetting.modalWidth}
+        enableFixedFields={fieldSetting.enableFixedFields}
+        fixedFieldKeys={fieldSetting.fixedFieldKeys}
+        defaultFixedFieldKeys={fieldSetting.defaultFixedFieldKeys}
         onConfirm={onSelectFields}
       />
     </div>

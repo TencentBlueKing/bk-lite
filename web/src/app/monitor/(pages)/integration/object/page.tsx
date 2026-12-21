@@ -1,8 +1,11 @@
 'use client';
 
+import './register-object-pilot';
 import React, { useEffect, useState, useRef, useMemo } from 'react';
-import { Input, Button, Switch, Popconfirm, message, Tag } from 'antd';
+import { Button, Switch, Popconfirm, message } from 'antd';
 import { PlusOutlined, EditOutlined, DeleteOutlined } from '@ant-design/icons';
+import SearchActionBar from '@/components/search-action-bar';
+import SourceOriginBadge from '@/components/source-origin-badge';
 import useApiClient from '@/utils/request';
 import { useTranslation } from '@/utils/i18n';
 import {
@@ -26,6 +29,16 @@ import DisplayFieldsModal from './displayFieldsModal';
 import useObjectApi from './api';
 import TreeSelector from '@/app/monitor/components/treeSelector';
 import ResizableSidebar from '@/app/monitor/components/resizableSidebar';
+import {
+  buildMonitorObjectTypeSidebarTree,
+  expandCloudFamilyTypeSortData,
+  resolveMonitorObjectTypeSelection,
+  resolveMonitorObjectTypeTreeKey
+} from '@/app/monitor/utils/monitorObjectTypeSidebar';
+import {
+  resolveCloudFamilyTypeQueryValues,
+  uniqueMonitorRecords
+} from '@/app/monitor/utils/monitorObject';
 
 const ObjectPage = () => {
   const { isLoading } = useApiClient();
@@ -64,14 +77,10 @@ const ObjectPage = () => {
   });
 
   // 将对象类型列表转换为 TreeSelector 需要的数据格式
-  const treeData: TreeItem[] = useMemo(() => {
-    return typeList.map((type) => ({
-      title: `${type.name}（${type.object_count || 0}）`,
-      key: type.id,
-      label: type.id,
-      children: []
-    }));
-  }, [typeList]);
+  const treeData: TreeItem[] = useMemo(
+    () => buildMonitorObjectTypeSidebarTree(typeList),
+    [typeList]
+  );
 
   // 表格列配置
   const columns: ColumnItem[] = useMemo(
@@ -116,7 +125,11 @@ const ObjectPage = () => {
         width: 100,
         render: (_: unknown, record: TableDataItem) => {
           const count = (record as MonitorObjectItem).children_count ?? 0;
-          return <Tag color="blue">{count}</Tag>;
+          return (
+            <span className="inline-flex h-5 min-w-[20px] items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--color-primary)_12%,var(--color-bg))] px-1.5 text-xs font-semibold tabular-nums text-[var(--color-primary)]">
+              {count}
+            </span>
+          );
         }
       },
       {
@@ -127,11 +140,14 @@ const ObjectPage = () => {
         render: (_: unknown, record: TableDataItem) => {
           const isBuiltin = (record as MonitorObjectItem).is_builtin;
           return (
-            <Tag color={isBuiltin ? 'default' : 'blue'}>
-              {isBuiltin
-                ? t('monitor.object.builtin')
-                : t('monitor.object.custom')}
-            </Tag>
+            <SourceOriginBadge
+              kind={isBuiltin ? 'builtin' : 'custom'}
+              label={
+                isBuiltin
+                  ? t('monitor.object.builtin')
+                  : t('monitor.object.custom')
+              }
+            />
           );
         }
       },
@@ -178,7 +194,6 @@ const ObjectPage = () => {
                 <Button
                   type="link"
                   size="small"
-                  disabled={isBuiltin}
                   onClick={() =>
                     openObjectModal('edit', record as MonitorObjectItem)
                   }
@@ -229,19 +244,20 @@ const ObjectPage = () => {
     if (!selectedType) return;
     try {
       setObjectLoading(true);
-      // 构建排序数据：当前类型下的对象名称列表（按新顺序）
-      const orderData = [
-        {
-          type: selectedType.id,
-          object_list: newList.map((item) => item.name)
-        }
-      ];
-      await updateObjectOrder(orderData);
+      const lists = new Map<string, string[]>();
+      for (const item of newList) {
+        const originalType = item.type_id || item.type || selectedType.id;
+        const list = lists.get(originalType) || [];
+        list.push(item.name);
+        lists.set(originalType, list);
+      }
+      // 按原 type 各提交一次，避免多 type 一包误改类型顺序。
+      for (const [type, object_list] of lists) {
+        await updateObjectOrder([{ type, object_list }]);
+      }
       message.success(t('common.updateSuccess'));
-      // 排序成功后刷新列表
       fetchObjects(selectedType.id);
     } catch {
-      // 排序失败，重新获取列表
       setObjectLoading(false);
     }
   };
@@ -252,10 +268,14 @@ const ObjectPage = () => {
       setTypeLoading(true);
       const data = await getObjectTypes();
       setTypeList(data || []);
-      // 默认选中第一个
       if (data?.length > 0 && !selectedType) {
-        setSelectedType(data[0]);
-        setDefaultSelectedKey(data[0].id);
+        const initial =
+          resolveMonitorObjectTypeSelection(
+            resolveMonitorObjectTypeTreeKey(data[0].id),
+            data
+          ) || data[0];
+        setSelectedType(initial);
+        setDefaultSelectedKey(resolveMonitorObjectTypeTreeKey(data[0].id));
       }
     } finally {
       setTypeLoading(false);
@@ -277,19 +297,29 @@ const ObjectPage = () => {
 
     setObjectLoading(true);
     try {
-      const params = {
-        type_id: currentTypeId,
-        page: pagination.current,
-        page_size: pagination.pageSize,
-        name: objectSearchText || undefined
-      };
-      const data = await getObjects(params, controller.signal);
+      const typeIds = resolveCloudFamilyTypeQueryValues(currentTypeId);
+      const pages = await Promise.all(
+        typeIds.map((type_id) =>
+          getObjects(
+            {
+              type_id,
+              page: pagination.current,
+              page_size: pagination.pageSize,
+              name: objectSearchText || undefined
+            },
+            controller.signal
+          )
+        )
+      );
+      const results = uniqueMonitorRecords(
+        pages.flatMap((page) => page?.results || [])
+      );
       // 请求成功且未被取消时才更新数据和关闭 loading
       if (!controller.signal.aborted) {
-        setObjectList(data?.results || []);
+        setObjectList(results);
         setPagination((prev) => ({
           ...prev,
-          total: data?.count || 0
+          total: results.length
         }));
         setObjectLoading(false);
       }
@@ -306,7 +336,7 @@ const ObjectPage = () => {
 
   // 选择对象类型
   const handleNodeSelect = (key: string) => {
-    const type = typeList.find((t) => t.id === key);
+    const type = resolveMonitorObjectTypeSelection(key, typeList);
     if (type) {
       // 取消上一次请求
       if (abortControllerRef.current) {
@@ -325,8 +355,13 @@ const ObjectPage = () => {
   const handleNodeDrag = async (sortData: TreeSortData[]) => {
     try {
       // sortData 格式: [{ type: 类型ID, object_list: [] }, ...]
-      // 后端接口直接接受这个格式
-      await updateObjectTypeOrder(sortData);
+      // 唯一「云」叶展开回 Tencent Cloud / Aliyun Cloud / Cloud 原 id
+      await updateObjectTypeOrder(
+        expandCloudFamilyTypeSortData(
+          sortData,
+          typeList.map((item) => item.id)
+        )
+      );
       message.success(t('common.updateSuccess'));
       fetchObjectTypes();
     } catch {
@@ -407,8 +442,13 @@ const ObjectPage = () => {
       const data = await getObjectTypes();
       setTypeList(data || []);
       if (data?.length > 0) {
-        setSelectedType(data[0]);
-        setDefaultSelectedKey(data[0].id);
+        const initial =
+          resolveMonitorObjectTypeSelection(
+            resolveMonitorObjectTypeTreeKey(data[0].id),
+            data
+          ) || data[0];
+        setSelectedType(initial);
+        setDefaultSelectedKey(resolveMonitorObjectTypeTreeKey(data[0].id));
       } else {
         setSelectedType(null);
         setDefaultSelectedKey('');
@@ -457,20 +497,30 @@ const ObjectPage = () => {
 
     setObjectLoading(true);
     try {
-      const params = {
-        type_id: currentTypeId,
-        page: 1,
-        page_size: pagination.pageSize,
-        name: searchText || undefined
-      };
-      const data = await getObjects(params, controller.signal);
+      const typeIds = resolveCloudFamilyTypeQueryValues(currentTypeId);
+      const pages = await Promise.all(
+        typeIds.map((type_id) =>
+          getObjects(
+            {
+              type_id,
+              page: 1,
+              page_size: pagination.pageSize,
+              name: searchText || undefined
+            },
+            controller.signal
+          )
+        )
+      );
+      const results = uniqueMonitorRecords(
+        pages.flatMap((page) => page?.results || [])
+      );
       // 请求成功且未被取消时才更新数据和关闭 loading
       if (!controller.signal.aborted) {
-        setObjectList(data?.results || []);
+        setObjectList(results);
         setPagination((prev) => ({
           ...prev,
           current: 1,
-          total: data?.count || 0
+          total: results.length
         }));
         setObjectLoading(false);
       }
@@ -497,11 +547,10 @@ const ObjectPage = () => {
       setTypeList(list || []);
 
       if (actionType === 'add' && data.id) {
-        // 新增：选中新创建的对象类型（根据后端返回的 id）
         const newType = list?.find((item) => item.id === data.id);
         if (newType) {
           setSelectedType(newType);
-          setDefaultSelectedKey(newType.id);
+          setDefaultSelectedKey(resolveMonitorObjectTypeTreeKey(newType.id));
         }
       } else if (actionType === 'edit' && data.id) {
         // 编辑：更新当前选中的对象类型信息（同步右侧标题）
@@ -523,29 +572,61 @@ const ObjectPage = () => {
   };
 
   return (
-    <div className="w-full flex overflow-hidden">
+    <div className="flex h-full min-h-0 w-full min-w-0 gap-2.5 overflow-hidden">
       {/* 左侧对象类型列表 */}
       <ResizableSidebar collapseStorageKey="monitor.integration.object.sidebarCollapsed">
-        <div className="h-[calc(100vh-146px)] bg-[var(--color-bg-1)] overflow-hidden flex flex-col">
-          <div className="flex items-center justify-between px-2.5 pt-5 mb-[15px]">
+        <div className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-[var(--color-bg-1)] px-2.5 py-5">
+          <div className="mb-4 flex shrink-0 items-center justify-between">
             <span className="font-semibold">
               {t('monitor.object.objectType')}
             </span>
-            <Permission requiredPermissions={['Add']}>
-              <Button
-                size="small"
-                icon={<PlusOutlined />}
-                onClick={() => openTypeModal('add')}
-                title={t('monitor.object.addType')}
-              />
-            </Permission>
+            <div className="flex items-center gap-1">
+              {selectedType && !selectedType.is_builtin ? (
+                <>
+                  <Permission requiredPermissions={['Edit']}>
+                    <Button
+                      size="small"
+                      type="text"
+                      icon={<EditOutlined />}
+                      onClick={() => openTypeModal('edit', selectedType)}
+                      title={t('monitor.object.editType')}
+                    />
+                  </Permission>
+                  <Permission requiredPermissions={['Delete']}>
+                    <Popconfirm
+                      title={t('common.delConfirm')}
+                      description={t('monitor.object.deleteTypeConfirm')}
+                      okText={t('common.confirm')}
+                      cancelText={t('common.cancel')}
+                      onConfirm={handleDeleteType}
+                    >
+                      <Button
+                        size="small"
+                        type="text"
+                        icon={<DeleteOutlined />}
+                        title={t('monitor.object.deleteType')}
+                      />
+                    </Popconfirm>
+                  </Permission>
+                </>
+              ) : null}
+              <Permission requiredPermissions={['Add']}>
+                <Button
+                  size="small"
+                  icon={<PlusOutlined />}
+                  onClick={() => openTypeModal('add')}
+                  title={t('monitor.object.addType')}
+                />
+              </Permission>
+            </div>
           </div>
-          <div className="flex-1 overflow-y-auto px-2.5 pb-2.5">
+          <div className="min-h-0 flex-1 overflow-y-auto">
             <TreeSelector
               data={treeData}
               defaultSelectedKey={defaultSelectedKey}
               loading={typeLoading}
               draggable
+              allowParentSelect
               onNodeSelect={handleNodeSelect}
               onNodeDrag={handleNodeDrag}
             />
@@ -554,74 +635,33 @@ const ObjectPage = () => {
       </ResizableSidebar>
 
       {/* 右侧对象列表 */}
-      <div className="flex-1 flex flex-col bg-[var(--color-bg-1)] p-5 overflow-hidden">
-        {/* 标题栏 */}
-        <div className="flex items-center justify-between mb-[15px]">
-          <div className="flex items-center gap-3">
-            <h2 className="text-lg font-semibold m-0">
-              {selectedType?.name || ''}
-            </h2>
-            {/* 非内置类型才显示编辑和删除按钮 */}
-            {selectedType && !selectedType.is_builtin && (
-              <div className="flex gap-1">
-                <Permission requiredPermissions={['Edit']}>
-                  <Button
-                    type="text"
-                    size="small"
-                    icon={<EditOutlined />}
-                    className="text-[var(--color-primary)]"
-                    onClick={() => openTypeModal('edit', selectedType)}
-                    title={t('monitor.object.editType')}
-                  />
-                </Permission>
-                <Permission requiredPermissions={['Delete']}>
-                  <Popconfirm
-                    title={t('common.delConfirm')}
-                    description={t('monitor.object.deleteTypeConfirm')}
-                    okText={t('common.confirm')}
-                    cancelText={t('common.cancel')}
-                    onConfirm={handleDeleteType}
-                  >
-                    <Button
-                      type="text"
-                      size="small"
-                      icon={<DeleteOutlined />}
-                      className="text-[var(--color-primary)]"
-                      title={t('monitor.object.deleteType')}
-                    />
-                  </Popconfirm>
-                </Permission>
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* 工具栏 */}
-        <div className="flex items-center justify-between mb-4">
-          <Input
-            allowClear
-            className="w-80"
-            placeholder={t('monitor.object.searchObjectId')}
-            value={objectSearchText}
-            onChange={(e) => setObjectSearchText(e.target.value)}
-            onPressEnter={handleSearchObject}
-            onClear={handleClearSearch}
-          />
-          <Permission requiredPermissions={['Add']}>
-            <Button
-              type="primary"
-              icon={<PlusOutlined />}
-              onClick={() => openObjectModal('add')}
-            >
-              {t('monitor.object.addObject')}
-            </Button>
-          </Permission>
-        </div>
+      <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--color-bg-1)] p-5">
+        <SearchActionBar
+          searchProps={{
+            placeholder: t('monitor.object.searchObjectId'),
+            value: objectSearchText,
+            allowClear: true,
+            onChange: (e) => setObjectSearchText(e.target.value),
+            onSearch: handleSearchObject,
+            onClear: handleClearSearch,
+          }}
+          searchClassName="w-80"
+          actions={(
+            <Permission requiredPermissions={['Add']}>
+              <Button
+                type="primary"
+                icon={<PlusOutlined />}
+                onClick={() => openObjectModal('add')}
+              >
+                {t('common.new')}
+              </Button>
+            </Permission>
+          )}
+        />
 
         {/* 对象表格 */}
-        <div className="flex-1 overflow-hidden">
+        <div className="min-h-0 min-w-0 flex-1">
           <CustomTable
-            scroll={{ y: 'calc(100vh - 390px)' }}
             columns={columns}
             dataSource={objectList}
             pagination={pagination}

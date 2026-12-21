@@ -1,5 +1,10 @@
+import { moduleRoleLabel } from '@/app/system-manager/utils/moduleRoles';
+import type { AppDisplaySource } from '@/utils/appDisplayName';
 import React from 'react';
 import type { DataNode as TreeDataNode } from 'antd/lib/tree';
+import { resolveAppDisplayName } from '@/utils/appDisplayName';
+
+export const TRANSFER_TREE_HEIGHT = 250;
 
 export interface FlattenedRole {
   key: React.Key;
@@ -107,8 +112,120 @@ export function getAllKeys(nodes: TreeDataNode[]): React.Key[] {
   }, []);
 }
 
+/**
+ * Keys that must be expanded so `targetKeys` are visible, without opening
+ * the selected nodes themselves. A long sibling list (e.g. Guest children)
+ * stays collapsed until the user expands it.
+ */
+export function getAncestorKeys(nodes: TreeDataNode[], targetKeys: React.Key[]): React.Key[] {
+  if (targetKeys.length === 0) {
+    return [];
+  }
+
+  const targets = new Set(targetKeys.map(String));
+  const ancestors: React.Key[] = [];
+
+  const visit = (node: TreeDataNode): boolean => {
+    const childMatched = Boolean(node.children?.some((child) => visit(child)));
+    if (childMatched) {
+      ancestors.push(node.key);
+      return true;
+    }
+    return targets.has(String(node.key));
+  };
+
+  nodes.forEach((node) => {
+    visit(node);
+  });
+
+  return ancestors;
+}
+
+export function resolveLeftExpandedKeys(input: {
+  searchValue: string;
+  mode: 'group' | 'role';
+  treeData: TreeDataNode[];
+  selectedKeys: React.Key[];
+  prevExpandedKeys: React.Key[];
+  keysBeforeSearch: React.Key[] | null;
+  userHasExpanded: boolean;
+  defaultExpandAll?: boolean;
+  t?: RoleTreeTranslate;
+}): { expandedKeys: React.Key[]; keysBeforeSearch: React.Key[] | null } {
+  if (input.searchValue) {
+    return {
+      expandedKeys: getSearchExpandedKeys(input.treeData, input.searchValue, input.t),
+      keysBeforeSearch: input.keysBeforeSearch ?? input.prevExpandedKeys,
+    };
+  }
+
+  if (input.keysBeforeSearch !== null) {
+    return {
+      expandedKeys: input.keysBeforeSearch,
+      keysBeforeSearch: null,
+    };
+  }
+
+  if (input.userHasExpanded) {
+    return {
+      expandedKeys: input.prevExpandedKeys,
+      keysBeforeSearch: null,
+    };
+  }
+
+  return {
+    expandedKeys: input.mode === 'group' && !input.defaultExpandAll
+      ? getAncestorKeys(input.treeData, input.selectedKeys)
+      : getAllKeys(input.treeData),
+    keysBeforeSearch: null,
+  };
+}
+
 export function isNodeDisabled(node: TreeDataNode): boolean {
   return node.disabled === true;
+}
+
+type SearchableTreeNode = TreeDataNode & { display_name?: string; app?: AppDisplaySource };
+
+type RoleTreeTranslate = (id: string, defaultMessage?: string, values?: { app: string }) => string;
+
+/** 内置应用标题走界面语言词条；模块角色用固定显示名；其余角色名保持原标题。 */
+export function resolveRoleTreeLabel(
+  node: SearchableTreeNode,
+  t: RoleTreeTranslate,
+): React.ReactNode {
+  const rawTitle = typeof node.title === 'function' ? node.title(node) : node.title;
+  if (typeof rawTitle === 'string' && (rawTitle === 'module_admin' || rawTitle === 'module_auditor')) {
+    return moduleRoleLabel(rawTitle, t);
+  }
+  if (typeof node.display_name === 'string' && typeof rawTitle === 'string') {
+    return resolveAppDisplayName(
+      { name: rawTitle, display_name: node.display_name, is_build_in: true },
+      t,
+    );
+  }
+  return node.display_name || rawTitle;
+}
+
+function searchText(value: React.ReactNode | ((data: TreeDataNode) => React.ReactNode)): string {
+  return typeof value === 'function' ? '' : extractTextFromTitle(value).toLowerCase();
+}
+
+/** 只比较屏幕标题和节点原文。原文里的应用 ID、角色名仍可命中。 */
+function nodeMatchesSearch(node: TreeDataNode, searchValue: string, t?: RoleTreeTranslate): boolean {
+  const needle = searchValue.toLowerCase();
+  if (searchText(node.title).includes(needle)) {
+    return true;
+  }
+  return t ? searchText(resolveRoleTreeLabel(node, t)).includes(needle) : false;
+}
+
+/** 只收集可选中的角色叶子。应用节点不可选，它的 key 不能进入角色列表。 */
+export function getSelectableLeafKeys(node: TreeDataNode): React.Key[] {
+  if (node.children && node.children.length > 0) {
+    return node.children.flatMap((child) => getSelectableLeafKeys(child));
+  }
+  return node.selectable ? [node.key] : [];
 }
 
 export function extractTextFromTitle(title: React.ReactNode | ((data: TreeDataNode) => React.ReactNode)): string {
@@ -149,35 +266,40 @@ export function extractTextFromTitle(title: React.ReactNode | ((data: TreeDataNo
   return '';
 }
 
-export function filterTreeNode(node: TreeDataNode, searchValue: string): TreeDataNode | null {
-  const nodeTitle = extractTextFromTitle(node.title);
-  const match = nodeTitle.toLowerCase().includes(searchValue.toLowerCase());
+export function filterTreeNode(
+  node: TreeDataNode,
+  searchValue: string,
+  t?: RoleTreeTranslate,
+): TreeDataNode | null {
+  if (nodeMatchesSearch(node, searchValue, t)) {
+    return { ...node };
+  }
 
   if (node.children && node.children.length > 0) {
     const filteredChildren = node.children
-      .map(child => filterTreeNode(child, searchValue))
+      .map(child => filterTreeNode(child, searchValue, t))
       .filter(Boolean) as TreeDataNode[];
 
-    if (match || filteredChildren.length > 0) {
+    if (filteredChildren.length > 0) {
       return { ...node, children: filteredChildren };
     }
   }
 
-  return match ? node : null;
+  return null;
 }
 
-export function getSearchExpandedKeys(nodes: TreeDataNode[], searchValue: string): React.Key[] {
+export function getSearchExpandedKeys(
+  nodes: TreeDataNode[],
+  searchValue: string,
+  t?: RoleTreeTranslate,
+): React.Key[] {
   const keys: React.Key[] = [];
 
   const traverse = (node: TreeDataNode) => {
     if (node.children && node.children.length > 0) {
-      const nodeTitle = extractTextFromTitle(node.title);
-      const hasMatchInChildren = node.children.some(child => {
-        const childTitle = extractTextFromTitle(child.title);
-        return childTitle.toLowerCase().includes(searchValue.toLowerCase());
-      });
+      const hasMatchInChildren = node.children.some(child => nodeMatchesSearch(child, searchValue, t));
 
-      if (hasMatchInChildren || nodeTitle.toLowerCase().includes(searchValue.toLowerCase())) {
+      if (hasMatchInChildren || nodeMatchesSearch(node, searchValue, t)) {
         keys.push(node.key);
       }
 

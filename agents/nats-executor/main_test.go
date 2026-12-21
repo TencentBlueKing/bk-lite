@@ -196,6 +196,7 @@ func TestParseCLIArgsRejectsUnknownFlag(t *testing.T) {
 
 func TestRegisterSubscriptionsRegistersAllHandlers(t *testing.T) {
 	originalLocalExecutor := subscribeLocalExecutor
+	originalReadProbeLog := subscribeReadProbeLog
 	originalDownloadToLocal := subscribeDownloadToLocal
 	originalUnzipToLocal := subscribeUnzipToLocal
 	originalHealthCheck := subscribeHealthCheck
@@ -204,6 +205,7 @@ func TestRegisterSubscriptionsRegistersAllHandlers(t *testing.T) {
 	originalUploadToRemote := subscribeUploadToRemote
 	defer func() {
 		subscribeLocalExecutor = originalLocalExecutor
+		subscribeReadProbeLog = originalReadProbeLog
 		subscribeDownloadToLocal = originalDownloadToLocal
 		subscribeUnzipToLocal = originalUnzipToLocal
 		subscribeHealthCheck = originalHealthCheck
@@ -226,6 +228,7 @@ func TestRegisterSubscriptionsRegistersAllHandlers(t *testing.T) {
 	}
 
 	subscribeLocalExecutor = record("local.execute")
+	subscribeReadProbeLog = record("local.read_probe_log")
 	subscribeDownloadToLocal = record("download.local")
 	subscribeUnzipToLocal = record("unzip.local")
 	subscribeHealthCheck = record("health.check")
@@ -237,6 +240,7 @@ func TestRegisterSubscriptionsRegistersAllHandlers(t *testing.T) {
 
 	expected := []string{
 		"local.execute",
+		"local.read_probe_log",
 		"download.local",
 		"unzip.local",
 		"health.check",

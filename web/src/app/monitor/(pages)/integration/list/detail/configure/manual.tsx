@@ -5,13 +5,14 @@ import { TIMEOUT_UNITS } from '@/app/monitor/constants/integration';
 import { useSearchParams } from 'next/navigation';
 import useApiClient from '@/utils/request';
 import useIntegrationApi from '@/app/monitor/api/integration';
-import CodeEditor from '@/app/monitor/components/codeEditor';
+import CodeEditor from '@/components/code-editor';
 import { TableDataItem } from '@/app/monitor/types';
 const { Option } = Select;
 import Permission from '@/components/permission';
 import { IntegrationAccessProps } from '@/app/monitor/types/integration';
 import { useMonitorConfig } from '@/app/monitor/hooks/integration/index';
 import { cloneDeep } from 'lodash';
+import { appendSentence } from '@/app/monitor/hooks/integration/collectionFieldHints';
 
 const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({
   showInterval = true,
@@ -21,10 +22,10 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({
   const searchParams = useSearchParams();
   const { isLoading } = useApiClient();
   const { checkMonitorInstance } = useIntegrationApi();
-  const configs = useMonitorConfig();
   const pluginName = searchParams.get('plugin_name') || '';
   const objId = searchParams.get('id') || '';
   const objectName = searchParams.get('name') || '';
+  const configs = useMonitorConfig(objectName);
   const [confirmLoading, setConfirmLoading] = useState<boolean>(false);
   const [configMsg, setConfigMsg] = useState<string>('');
 
@@ -34,11 +35,7 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({
       mode: 'manual',
       pluginName,
     });
-  }, [pluginName, objectName]);
-
-  const collectType = useMemo(() => {
-    return configsInfo.collect_type || '';
-  }, [configsInfo]);
+  }, [pluginName, objectName, configs]);
 
   const formItems = useMemo(() => {
     return configsInfo.formItems;
@@ -51,7 +48,7 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({
 
   const initData = () => {
     form.setFieldsValue({
-      interval: collectType === 'http' ? 60 : 10,
+      interval: 60,
       ...configsInfo.defaultForm,
     });
   };
@@ -110,9 +107,15 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({
                 }
               />
             </Form.Item>
-            <span className="text-[12px] text-[var(--color-text-3)]">
-              {t('monitor.integrations.intervalDes')}
-            </span>
+            <div className="mt-1 max-w-[640px] text-[12px] leading-[18px] text-[var(--color-text-3)]">
+              {appendSentence(
+                t('monitor.integrations.intervalDes'),
+                t(
+                  'monitor.integrations.intervalRelationSupplement',
+                  '指标采集的时间间隔。建议不大于告警策略的汇聚周期，否则单个汇聚窗口内的样本可能不足。该参数与告警策略的检测频率相互独立。'
+                )
+              )}
+            </div>
           </Form.Item>
         )}
       </Form>

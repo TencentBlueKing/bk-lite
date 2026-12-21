@@ -1,7 +1,11 @@
+'use client';
+
 import React from 'react';
 import TimeSelector from '@/components/time-selector';
 import { ListItem, TimeSelectorDefaultValue } from '@/types';
 import { DEFAULT_REFRESH_FREQUENCY_LIST } from '../utils';
+import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
+import { useDashboardText } from '../utils/content-i18n';
 import { InstanceSelector } from './instance-selector';
 
 export interface DashboardInstanceCardStyles {
@@ -34,6 +38,8 @@ export interface DashboardInstanceCardProps {
   isDashboardMode?: boolean;
   /** 传入时在实例选择器右侧内联渲染时间选择器 + 刷新组（统一布局，单一来源）。 */
   timeSelectorProps?: DashboardInstanceCardTimeSelectorProps;
+  /** 实例名右侧的附加身份区。不传时保持原布局。 */
+  identityExtra?: React.ReactNode;
   styles: DashboardInstanceCardStyles;
 }
 
@@ -53,8 +59,10 @@ export function DashboardInstanceCard({
   onClusterChange,
   isDashboardMode = true,
   timeSelectorProps,
+  identityExtra,
   styles
 }: DashboardInstanceCardProps) {
+  const { dt } = useDashboardText();
   const cardClassName = `${styles.instanceCard}${!isDashboardMode && styles.instanceCardFull ? ` ${styles.instanceCardFull}` : ''}`;
 
   return (
@@ -64,42 +72,56 @@ export function DashboardInstanceCard({
           {icon}
         </div>
         <div className={styles.instanceInfo}>
-          <div className={styles.meta}>
-            <span className={styles.instanceName}>{instanceName}</span>
-            {metaItems.map((item, index) => (
-              <React.Fragment key={index}>
-                <span className={styles.instanceMetaDivider}>|</span>
-                {item}
-              </React.Fragment>
-            ))}
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <EllipsisWithTooltip
+              className={`${styles.instanceName} min-w-0`}
+              text={instanceName}
+              tooltip={instanceName}
+            />
+            {identityExtra}
           </div>
+          {metaItems.length > 0 ? (
+            <div className={[styles.meta, styles.instanceMetaLine].filter(Boolean).join(' ')}>
+              {metaItems.map((item, index) => (
+                <React.Fragment key={index}>
+                  {index > 0 ? (
+                    <span className={styles.instanceMetaDivider} aria-hidden="true">|</span>
+                  ) : null}
+                  {item}
+                </React.Fragment>
+              ))}
+            </div>
+          ) : null}
         </div>
       </div>
       <div className={styles.instanceActions}>
         {clusterOptions && clusterOptions.length > 0 && onClusterChange ? (
           <InstanceSelector
             styles={styles}
-            label="集群"
+            label={dt('集群')}
             value={clusterValue}
             options={clusterOptions}
             onChange={onClusterChange}
-            placeholder="选择集群"
+            placeholder={dt('选择集群')}
             title={clusterValue}
             popupWidth={220}
           />
         ) : null}
         <InstanceSelector
           styles={styles}
+          wide
           value={selectorValue}
           loading={selectorLoading}
           options={selectorOptions}
           onChange={onInstanceChange}
-          placeholder={selectorPlaceholder}
+          placeholder={dt(selectorPlaceholder)}
           title={selectorTitle}
+          label={dt('实例')}
         />
         {timeSelectorProps ? (
           <div className={styles.toolbarTimeSelector}>
             <TimeSelector
+              appearance="toolbar"
               defaultValue={timeSelectorProps.timeDefaultValue}
               customFrequencyList={timeSelectorProps.frequencyList ?? DEFAULT_REFRESH_FREQUENCY_LIST}
               onChange={timeSelectorProps.onTimeChange}

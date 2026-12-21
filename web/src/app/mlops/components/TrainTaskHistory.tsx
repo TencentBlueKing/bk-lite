@@ -1,8 +1,9 @@
 import CustomTable from "@/components/custom-table"
+import ExecutionStatusBadge from "@/components/execution-status-badge"
 import { ColumnItem } from "@/types";
 import { useTranslation } from "@/utils/i18n";
 import { useLocalizedTime } from "@/hooks/useLocalizedTime";
-import { Button, Popconfirm, Tag } from "antd";
+import { Button, Popconfirm } from "antd";
 import PermissionWrapper from '@/components/permission';
 import type { TrainTaskHistory as TrainTaskHistoryItem } from "@/app/mlops/types";
 
@@ -14,13 +15,6 @@ interface TrainTaskHistoryProps {
   openDetail: (record: TrainTaskHistoryItem) => void,
   downloadModel: (record: TrainTaskHistoryItem) => void,
   deleteRun: (record: TrainTaskHistoryItem) => void,
-}
-
-const RUN_STATUS_MAP: Record<string, string> = {
-  'RUNNING': 'blue',
-  'FINISHED': 'green',
-  'FAILED': 'red',
-  'KILLED': 'volcano'
 }
 
 const RUN_TEXT_MAP: Record<string, string> = {
@@ -74,15 +68,16 @@ const TrainTaskHistory = ({
       render: (_, record) => {
         return record.status ?
           (
-            <Tag color={RUN_STATUS_MAP[record.status as string]}>
-              {t(`mlops-common.${RUN_TEXT_MAP[record.status]}`)}
-            </Tag>
+            <ExecutionStatusBadge
+              status={record.status}
+              label={t(`mlops-common.${RUN_TEXT_MAP[record.status] || 'pending'}`)}
+            />
           )
           : (<p>--</p>)
       }
     },
     {
-      title: t(`common.action`),
+      title: t(`common.actions`),
       dataIndex: 'action',
       key: 'action',
       render: (_, record) => (
@@ -114,7 +109,7 @@ const TrainTaskHistory = ({
     <div className="w-full h-full p-2">
       <CustomTable
         rowKey="run_id"
-        scroll={{ x: '100%', y: 'calc(100vh - 250px)' }}
+        scroll={{ x: '100%', y: 'calc(100vh - 231px)' }}
         columns={columns}
         dataSource={data}
         pagination={pagination}

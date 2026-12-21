@@ -10,6 +10,7 @@ import PermissionWrapper from '@/components/permission';
 import styles from './index.module.scss';
 import { hashColor } from "@/app/mlops/utils/common";
 import { DatasetType } from '@/app/mlops/types';
+import { hasImageNameConflict } from './imageNameConflict';
 
 interface TrainDataItem {
   image_name: string;
@@ -134,7 +135,7 @@ const ImageContent = () => {
       );
       
       if (!response.ok) {
-        throw new Error(`下载失败: ${response.status}`);
+        throw new Error(`${t('mlops-common.downloadFailed')}: ${response.status}`);
       }
       
       const zipBlob = await response.blob();
@@ -143,8 +144,11 @@ const ImageContent = () => {
       const zip = await JSZip.loadAsync(zipBlob);
       const imageFiles: TrainDataItem[] = [];
       const imageExtensions = /\.(jpg|jpeg|png|gif|bmp|webp)$/i;
-      
-      for (const [fileName, file] of Object.entries(zip.files)) {
+      type ZipFile = (typeof zip.files)[string];
+
+      for (const [fileName, file] of Object.entries(zip.files) as Array<
+        [string, ZipFile]
+      >) {
         if (file.dir) continue;
         if (!imageExtensions.test(fileName)) continue;
         
@@ -273,6 +277,11 @@ const ImageContent = () => {
     try {
       const blob = file.originFileObj as Blob;
       const fileName = file.name;
+
+      if (hasImageNameConflict(imageBlobsRef.current, trainData, fileName)) {
+        message.warning(t('datasets.imageNameConflict'));
+        return;
+      }
       
       // 创建ObjectURL
       const imageUrl = URL.createObjectURL(blob);

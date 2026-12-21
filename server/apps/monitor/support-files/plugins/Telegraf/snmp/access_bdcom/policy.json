@@ -1,5 +1,30 @@
 {
   "object": "Access",
   "plugin": "Access BDCOM SNMP",
-  "templates": []
+  "templates": [
+    {
+      "metric_name": "device_cpu_usage",
+      "name": "CPU usage high",
+      "alert_name": "CPU usage high，当前 ${value}",
+      "algorithm": "Threshold",
+      "threshold": 85,
+      "level": "warning"
+    },
+    {
+      "metric_name": "device_memory_usage",
+      "name": "Memory usage high",
+      "alert_name": "Memory usage high，当前 ${value}",
+      "algorithm": "Threshold",
+      "threshold": 85,
+      "level": "warning"
+    },
+    {
+      "metric_name": "device_temperature_celsius",
+      "name": "Temperature high",
+      "alert_name": "Temperature high，当前 ${value}",
+      "algorithm": "Threshold",
+      "threshold": 70,
+      "level": "warning"
+    }
+  ]
 }

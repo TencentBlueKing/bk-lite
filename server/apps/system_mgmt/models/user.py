@@ -1,16 +1,39 @@
-from django.db import models
+from django.db import models, transaction
+from django.db.models import Q
 from django.utils import timezone as django_timezone
 
-from apps.core.utils.permission_cache import clear_user_permission_cache
+
+class EmploymentStatus(models.TextChoices):
+    UNSPECIFIED = "unspecified", "未设置"
+    EMPLOYED = "employed", "在职"
+    RESIGNED = "resigned", "离职"
 
 
 class User(models.Model):
+    user_id = models.CharField(max_length=36, null=True, blank=True, db_index=True, default=None)
     username = models.CharField(max_length=100)
     display_name = models.CharField(max_length=100)
     email = models.EmailField()
     phone = models.CharField(max_length=32, null=True, blank=True)
     password = models.CharField(max_length=128)
     disabled = models.BooleanField(default=False)
+    manager = models.ForeignKey(
+        "self",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="direct_reports",
+    )
+    employment_status = models.CharField(
+        max_length=32,
+        choices=EmploymentStatus.choices,
+        default=EmploymentStatus.UNSPECIFIED,
+        db_index=True,
+    )
+    job_title = models.CharField(max_length=128, blank=True, default="")
+    job_level = models.CharField(max_length=128, blank=True, default="")
+    employee_no = models.CharField(max_length=64, blank=True, default="")
+    account_expires_at = models.DateTimeField(null=True, blank=True)
     locale = models.CharField(max_length=32, default="zh-Hans")
     timezone = models.CharField(max_length=32, default="Asia/Shanghai")
     group_list = models.JSONField(default=list)
@@ -28,7 +51,7 @@ class User(models.Model):
         unique_together = ("username", "domain")
 
     def save(self, *args, **kwargs):
-        """重写save方法，自动更新password_last_modified"""
+        """重写save方法，自动更新password_last_modified。"""
         # 如果是更新操作，检查密码是否变化
         if self.pk:
             try:
@@ -40,13 +63,19 @@ class User(models.Model):
                     self.account_locked_until = None  # 解除锁定
             except User.DoesNotExist:
                 pass
-        super().save(*args, **kwargs)
-        clear_user_permission_cache(self.username, self.domain)
+        with transaction.atomic():
+            super().save(*args, **kwargs)
+            # 顶层导入 permission_cache 会在 user 模块尚未绑定 EmploymentStatus 时
+            # 经服务层回到本模块，URL 加载因此失败。
+            from apps.core.utils.permission_cache import clear_user_permission_cache
+
+            clear_user_permission_cache(self.username, self.domain)
 
     @staticmethod
     def display_fields():
         return [
             "id",
+            "user_id",
             "username",
             "display_name",
             "email",
@@ -63,6 +92,17 @@ class User(models.Model):
         ]
 
 
+class UserPermissionVersion(models.Model):
+    """独立于用户生命周期保存的单调权限代际。"""
+
+    username = models.CharField(max_length=100)
+    domain = models.CharField(max_length=100, default="domain.com")
+    version = models.PositiveBigIntegerField(default=0)
+
+    class Meta:
+        unique_together = ("username", "domain")
+
+
 class Group(models.Model):
     name = models.CharField(max_length=100)
     description = models.TextField(null=True, blank=True)
@@ -72,9 +112,18 @@ class Group(models.Model):
     is_virtual = models.BooleanField(default=False, verbose_name="是否虚拟组")
     allow_inherit_roles = models.BooleanField(default=False, verbose_name="允许子组织继承角色")
     sync_source = models.ForeignKey("system_mgmt.UserSyncSource", null=True, blank=True, on_delete=models.SET_NULL, related_name="synced_groups")
+    is_delete = models.BooleanField(default=False, db_index=True)
+    is_builtin = models.BooleanField(default=False)
 
     class Meta:
         unique_together = ("name", "parent_id")
+        constraints = [
+            models.UniqueConstraint(
+                fields=["is_builtin"],
+                condition=Q(is_builtin=True),
+                name="uniq_group_one_builtin",
+            ),
+        ]
 
     @staticmethod
     def display_fields():
@@ -86,4 +135,5 @@ class Group(models.Model):
             "external_id",
             "is_virtual",
             "allow_inherit_roles",
+            "is_builtin",
         ]

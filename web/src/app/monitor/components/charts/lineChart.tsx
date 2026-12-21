@@ -1,3 +1,4 @@
+'use client';
 import React, {
   useState,
   useEffect,
@@ -7,7 +8,7 @@ import React, {
   useRef,
   useId
 } from 'react';
-import { Empty } from 'antd';
+import ChartEmptyState from '@/components/chart-empty-state';
 import {
   XAxis,
   YAxis,
@@ -40,15 +41,19 @@ import { LEVEL_MAP, CHART_COLORS } from '@/app/monitor/constants';
 import { useLevelList } from '@/app/monitor/hooks';
 import {
   GAP_INTERVAL_AREA_STYLE,
+  GAP_INTERVAL_BOUNDARY_STYLE,
   getChartDataWithGapBreaks,
   getRenderedGapIntervals
 } from '@/app/monitor/utils/gapIntervals';
+import { resolveRocketmqCollectionUpAxis } from '@/app/monitor/utils/rocketmqCollectionUpAxis';
 
 // 折线图默认视觉 token（报告风）：细线 + linear 折角 + 渐变淡填充。
 // 配色用固定分类色板 CHART_COLORS 按序列索引稳定分配（替代随机配色），
 // 与 echarts 版折线图共用同一色板，保证两类图表配色一致。
 const DEFAULT_STROKE_WIDTH = 1;
 const DEFAULT_FILL_OPACITY = 0.36;
+/** 没有级别的阈值（前置条件）不用告警红。取色板里的青灰，和严重度色分开。 */
+const UNLEVELED_THRESHOLD_COLOR = CHART_COLORS[6];
 
 interface LineChartProps {
   data: ChartData[];
@@ -62,15 +67,27 @@ interface LineChartProps {
   syncId?: string;
   onXRangeChange?: (arr: [Dayjs, Dayjs]) => void;
   seriesStyles?: Array<{
+    dataKey?: string;
     color?: string;
     strokeDasharray?: string;
     fillOpacity?: number;
     strokeOpacity?: number;
     strokeWidth?: number;
     unit?: string;
+    name?: string;
+    dotStyle?: 'solid' | 'hollow';
   }>;
   xAxisTimeFormat?: string;
   leftAxisWidthOverride?: number;
+  xAxisDomain?: [number, number];
+  /** 默认 samples：仪表盘/阈值告警的采样中点空窗。plot：无数据告警贴边铺满。 */
+  gapFit?: 'samples' | 'plot';
+  /** null 全部亮着，空数组全部变淡，有值时只亮这些序列。 */
+  emphasizedKeys?: string[] | null;
+  /** 点击图上的一条线，激活或取消这条序列。 */
+  onEmphasizedKeyChange?: (key: string) => void;
+  onActivateAllSeries?: () => void;
+  onDeactivateAllSeries?: () => void;
 }
 
 const getChartAreaKeys = (arr: ChartData[]): string[] => {
@@ -98,7 +115,78 @@ interface ResolvedSeriesStyle {
   strokeOpacity: number;
   strokeWidth: number;
   unit?: string;
+  name?: string;
+  dotStyle?: 'solid' | 'hollow';
 }
+
+const resolveSeriesStyleInput = (
+  seriesStyles: LineChartProps['seriesStyles'] = [],
+  dataKey: string,
+  index: number
+) => seriesStyles.find((item) => item.dataKey === dataKey) || seriesStyles[index] || {};
+
+const renderAlertTriggerDot = (
+  color: string,
+  active: boolean,
+  props: {
+    cx?: number;
+    cy?: number;
+    index?: number;
+    payload?: { trigger?: boolean };
+  }
+) => {
+  const { cx, cy, index, payload } = props;
+  if (typeof cx !== 'number' || typeof cy !== 'number') {
+    return <g />;
+  }
+  if (payload?.trigger === true) {
+    return (
+      <circle
+        key={`trigger-${active ? 'active' : 'dot'}-${index ?? cx}`}
+        cx={cx}
+        cy={cy}
+        r={active ? 4.5 : 3.5}
+        fill="var(--color-bg-1)"
+        stroke={color}
+        strokeWidth={active ? 2 : 1.5}
+      />
+    );
+  }
+  if (!active) {
+    return <g key={`trigger-empty-${index ?? cx}`} />;
+  }
+  return (
+    <circle
+      key={`trigger-active-${index ?? cx}`}
+      cx={cx}
+      cy={cy}
+      r={4}
+      fill={color}
+      stroke={color}
+      strokeWidth={2}
+    />
+  );
+};
+
+const resolveSeriesDot = (style: ResolvedSeriesStyle, active = false) => {
+  if (style.dotStyle === 'solid') {
+    return {
+      r: active ? 4 : 3,
+      fill: style.color,
+      stroke: style.color,
+      strokeWidth: active ? 2 : 1
+    };
+  }
+  if (style.dotStyle === 'hollow') {
+    return {
+      r: active ? 4.5 : 3.5,
+      fill: 'var(--color-bg-1)',
+      stroke: style.color,
+      strokeWidth: active ? 2 : 1.5
+    };
+  }
+  return active ? { r: 4, strokeWidth: 2, fill: style.color } : false;
+};
 
 const getNiceStep = (rawStep: number) => {
   if (!Number.isFinite(rawStep) || rawStep <= 0) {
@@ -128,6 +216,29 @@ const formatAxisNumber = (value: number) => {
   }
 
   return value.toFixed(2).replace(/\.0+$/, '').replace(/(\.\d*[1-9])0+$/, '$1');
+};
+
+/** 与 Y 轴 tick 渲染、左侧宽度预留共用，避免长枚举名撑宽后实际短文案导致漂移。 */
+const Y_AXIS_TICK_LABEL_MAX_LENGTH = 6;
+
+const formatYAxisTickLabel = (value: number | string, unit?: string) => {
+  let label = String(value);
+  if (isStringArray(unit || '')) {
+    try {
+      const unitName = (JSON.parse(unit as string) as ListItem[]).find(
+        (item) => item.id === Number(value)
+      )?.name;
+      label = unitName || formatAxisNumber(Number(value));
+    } catch {
+      label = formatAxisNumber(Number(value));
+    }
+  } else {
+    label = formatAxisNumber(Number(value));
+  }
+  if (label.length > Y_AXIS_TICK_LABEL_MAX_LENGTH) {
+    return `${label.slice(0, Y_AXIS_TICK_LABEL_MAX_LENGTH - 1)}...`;
+  }
+  return label;
 };
 
 const buildNiceAxis = (
@@ -176,7 +287,13 @@ const LineChart: React.FC<LineChartProps> = memo(
     onXRangeChange,
     seriesStyles = [],
     xAxisTimeFormat,
-    leftAxisWidthOverride
+    leftAxisWidthOverride,
+    xAxisDomain,
+    gapFit = 'samples',
+    emphasizedKeys = null,
+    onEmphasizedKeyChange,
+    onActivateAllSeries,
+    onDeactivateAllSeries
   }) => {
     const { formatTime } = useFormatTime();
     const levelList = useLevelList();
@@ -206,22 +323,31 @@ const LineChart: React.FC<LineChartProps> = memo(
     }, []);
 
     const chartAreaKeys = useMemo(() => getChartAreaKeys(data), [data]);
+    const hasTriggerPoints = useMemo(
+      () => data.some((item) => item.trigger === true),
+      [data]
+    );
 
     const details = useMemo(() => getDetails(data), [data]);
 
     const resolvedSeriesStyles = useMemo<ResolvedSeriesStyle[]>(
       () =>
-        chartAreaKeys.map((_, index) => ({
-          color:
-            seriesStyles[index]?.color ||
-            (index === 0 && metric && typeof metric.color === 'string' ? metric.color : '') ||
-            CHART_COLORS[index % CHART_COLORS.length],
-          strokeDasharray: seriesStyles[index]?.strokeDasharray,
-          fillOpacity: seriesStyles[index]?.fillOpacity ?? DEFAULT_FILL_OPACITY,
-          strokeOpacity: seriesStyles[index]?.strokeOpacity ?? 1,
-          strokeWidth: seriesStyles[index]?.strokeWidth ?? DEFAULT_STROKE_WIDTH,
-          unit: seriesStyles[index]?.unit
-        })),
+        chartAreaKeys.map((key, index) => {
+          const matched = resolveSeriesStyleInput(seriesStyles, key, index);
+          return {
+            color:
+              matched.color ||
+              (index === 0 && metric && typeof metric.color === 'string' ? metric.color : '') ||
+              CHART_COLORS[index % CHART_COLORS.length],
+            strokeDasharray: matched.strokeDasharray,
+            fillOpacity: matched.fillOpacity ?? DEFAULT_FILL_OPACITY,
+            strokeOpacity: matched.strokeOpacity ?? 1,
+            strokeWidth: matched.strokeWidth ?? DEFAULT_STROKE_WIDTH,
+            unit: matched.unit,
+            name: matched.name,
+            dotStyle: matched.dotStyle
+          };
+        }),
       [chartAreaKeys, metric, seriesStyles]
     );
 
@@ -231,13 +357,13 @@ const LineChart: React.FC<LineChartProps> = memo(
     );
 
     const renderedGapIntervals = useMemo(
-      () => getRenderedGapIntervals(data, data[0]?.gapIntervals || []),
-      [data]
+      () => getRenderedGapIntervals(data, data[0]?.gapIntervals || [], xAxisDomain),
+      [data, xAxisDomain]
     );
 
     const chartDataWithGapBreaks = useMemo(
-      () => getChartDataWithGapBreaks(data, data[0]?.gapIntervals || []),
-      [data]
+      () => getChartDataWithGapBreaks(data, data[0]?.gapIntervals || [], xAxisDomain),
+      [data, xAxisDomain]
     );
 
     const yAxisTickCount = useMemo(() => {
@@ -278,6 +404,20 @@ const LineChart: React.FC<LineChartProps> = memo(
       );
     }, [levelList]);
 
+    const thresholdLevelName = (level?: string) => {
+      if (!level) {
+        return '';
+      }
+      return levelNameMap[level] || level;
+    };
+
+    const thresholdLevelColor = (level?: string) => {
+      if (!level) {
+        return UNLEVELED_THRESHOLD_COLOR;
+      }
+      return (LEVEL_MAP[level] as string) || '#F43B2C';
+    };
+
     // 格式化数值：固定最大宽度，超出显示省略号
     const formatThresholdValue = useCallback((num: number): string => {
       const MAX_LENGTH = 6; // 数值最大显示长度，超过5位数才显示省略号
@@ -289,12 +429,31 @@ const LineChart: React.FC<LineChartProps> = memo(
     }, []);
 
     const { minTime, maxTime } = useMemo(() => {
+      if (xAxisDomain) {
+        return {
+          minTime: xAxisDomain[0],
+          maxTime: xAxisDomain[1]
+        };
+      }
       const times = data.map((d) => d.time);
       return {
         minTime: +new Date(Math.min(...times)),
         maxTime: +new Date(Math.max(...times))
       };
-    }, [data]);
+    }, [data, xAxisDomain]);
+
+    const gapBoundaryTimes = useMemo(
+      () => Array.from(new Set(
+        renderedGapIntervals
+          .flatMap((gap) => [gap.start, gap.end])
+          .filter((time) =>
+            gapFit === 'plot'
+              ? time >= minTime && time <= maxTime
+              : time > minTime && time < maxTime
+          )
+      )),
+      [gapFit, maxTime, minTime, renderedGapIntervals]
+    );
 
     // 计算 Y 轴范围，确保阈值线能显示
     const yAxisDomain = useMemo((): [number | 'auto', number | 'auto'] => {
@@ -373,37 +532,53 @@ const LineChart: React.FC<LineChartProps> = memo(
       return [yMin, yMax];
     }, [data, chartAreaKeys, threshold]);
 
-    const niceYAxis = useMemo(() => buildNiceAxis(yAxisDomain, yAxisTickCount), [yAxisDomain, yAxisTickCount]);
+    const rocketmqUpAxis = useMemo(
+      () => resolveRocketmqCollectionUpAxis(metric?.name),
+      [metric?.name]
+    );
+    const niceYAxis = useMemo(
+      () => rocketmqUpAxis ?? buildNiceAxis(yAxisDomain, yAxisTickCount),
+      [rocketmqUpAxis, yAxisDomain, yAxisTickCount]
+    );
 
     const leftAxisWidth = useMemo(() => {
       if (typeof leftAxisWidthOverride === 'number') {
         return leftAxisWidthOverride;
       }
 
-      if (isStringArray(unit)) {
-        return 56;
-      }
-
-      const maxLabelLength = Math.max(
-        ...niceYAxis.ticks.map((tick) => formatAxisNumber(Number(tick)).length),
-        1
+      // 必须与 formatYAxisTickLabel 最终展示的文案一致，否则枚举长文案会把左侧撑得过宽，
+      // 而实际刻度是短数字时就会出现「整图往右漂」的观感。
+      const tickLabels = niceYAxis.ticks.map((tick) =>
+        formatYAxisTickLabel(tick, unit)
       );
 
-      return Math.min(Math.max(maxLabelLength * 8 + 8, 32), 50);
+      const maxLabelLength = Math.max(
+        ...tickLabels.map((label) => label.length),
+        1
+      );
+      const hasWideChars = tickLabels.some((label) =>
+        /[\u4e00-\u9fff]/.test(label)
+      );
+      const charWidth = hasWideChars ? 12 : 8;
+      return Math.min(Math.max(maxLabelLength * charWidth + 12, 36), 80);
     }, [leftAxisWidthOverride, niceYAxis.ticks, unit]);
 
     // 计算阈值标签信息（包含格式化文本和偏移量）
     const thresholdLabelInfo = useMemo(() => {
       const validItems = threshold
         .filter((item) => item.value !== null && item.value !== undefined)
-        .map((item) => ({
-          ...item,
-          numValue: item.value as number,
-          formattedValue: formatThresholdValue(item.value as number),
-          labelText: `${levelNameMap[item.level] || item.level} ${formatThresholdValue(item.value as number)}`,
-          // 使用 level + value 作为唯一标识
-          uniqueKey: `${item.level}_${item.value}`
-        }))
+        .map((item) => {
+          const levelName = thresholdLevelName(item.level);
+          const formattedValue = formatThresholdValue(item.value as number);
+          return {
+            ...item,
+            numValue: item.value as number,
+            formattedValue,
+            labelText: levelName ? `${levelName} ${formattedValue}` : formattedValue,
+            // 使用 level + value 作为唯一标识
+            uniqueKey: `${item.level || 'value'}_${item.value}`
+          };
+        })
         .sort((a, b) => b.numValue - a.numValue); // 按值从大到小排序
 
       // 计算 Y 轴像素高度（估算，减去上下边距）
@@ -511,7 +686,7 @@ const LineChart: React.FC<LineChartProps> = memo(
       // 获取最长的级别名称长度
       const maxLevelNameLength = Math.max(
         ...validItems.map(
-          (item) => (levelNameMap[item.level] || item.level).length
+          (item) => thresholdLevelName(item.level).length
         ),
         0
       );
@@ -611,16 +786,21 @@ const LineChart: React.FC<LineChartProps> = memo(
     const renderYAxisTick = useCallback(
       (props: any) => {
         const { x, y, payload } = props;
-        let label = String(payload.value);
-        if (isStringArray(unit)) {
-          const unitName = JSON.parse(unit).find(
-            (item: ListItem) => item.id === +label
-          )?.name;
-          label = unitName || label;
-        } else {
-          label = formatAxisNumber(Number(payload.value));
-        }
-        const maxLength = 6; // 设置标签的最大长度
+        const label = formatYAxisTickLabel(payload.value, unit);
+        const fullText =
+          isStringArray(unit || '')
+            ? (() => {
+              try {
+                return (
+                  (JSON.parse(unit as string) as ListItem[]).find(
+                    (item) => item.id === Number(payload.value)
+                  )?.name || String(payload.value)
+                );
+              } catch {
+                return String(payload.value);
+              }
+            })()
+            : formatAxisNumber(Number(payload.value));
         return (
           <text
             x={x}
@@ -629,12 +809,12 @@ const LineChart: React.FC<LineChartProps> = memo(
             fontSize={12}
             fill="var(--color-text-3)"
             dy={4}
-            dx={2}
+            dx={0}
           >
-            {label.length > maxLength && <title>{label}</title>}
-            {label.length > maxLength
-              ? `${label.slice(0, maxLength - 1)}...`
-              : label}
+            {fullText.length > Y_AXIS_TICK_LABEL_MAX_LENGTH && (
+              <title>{fullText}</title>
+            )}
+            {label}
           </text>
         );
       },
@@ -667,9 +847,9 @@ const LineChart: React.FC<LineChartProps> = memo(
                 syncId={syncId}
                 margin={{
                   top: 10,
-                  right: rightMargin,
-                  left: 0,
-                  bottom: 6
+                  right: Math.max(rightMargin, 8),
+                  left: 4,
+                  bottom: 10
                 }}
                 onMouseDown={handleMouseDown}
                 onMouseMove={handleMouseMove}
@@ -678,7 +858,8 @@ const LineChart: React.FC<LineChartProps> = memo(
                 <XAxis
                   dataKey="time"
                   type="number"
-                  domain={['dataMin', 'dataMax']}
+                  domain={xAxisDomain || ['dataMin', 'dataMax']}
+                  allowDataOverflow={!!xAxisDomain}
                   tick={{ fill: 'var(--color-text-3)', fontSize: 12 }}
                   tickFormatter={formatXAxisTick}
                   tickCount={xAxisTickCount}
@@ -687,11 +868,12 @@ const LineChart: React.FC<LineChartProps> = memo(
                 />
                 <YAxis
                   yAxisId="left"
+                  orientation="left"
                   axisLine={false}
                   tickLine={false}
                   tick={renderYAxisTick}
                   domain={niceYAxis.domain}
-                  allowDataOverflow={false}
+                  allowDataOverflow={Boolean(rocketmqUpAxis)}
                   ticks={niceYAxis.ticks}
                   interval={0}
                   width={leftAxisWidth}
@@ -702,13 +884,29 @@ const LineChart: React.FC<LineChartProps> = memo(
                     key={`gap-${gap.start}-${gap.end}`}
                     x1={gap.start}
                     x2={gap.end}
+                    {...(gapFit === 'plot'
+                      ? {
+                        y1: niceYAxis.domain[0],
+                        y2: niceYAxis.domain[1],
+                      }
+                      : {})}
                     yAxisId="left"
                     {...GAP_INTERVAL_AREA_STYLE}
-                    ifOverflow="extendDomain"
+                    ifOverflow={gapFit === 'plot' ? 'visible' : 'hidden'}
+                  />
+                ))}
+                {gapBoundaryTimes.map((time) => (
+                  <ReferenceLine
+                    key={`gap-boundary-${time}`}
+                    x={time}
+                    yAxisId="left"
+                    {...GAP_INTERVAL_BOUNDARY_STYLE}
+                    ifOverflow="hidden"
                   />
                 ))}
                 <Tooltip
                   offset={-1}
+                  filterNull={gapFit !== 'plot'}
                   cursor={{
                     stroke: 'var(--color-text-3)',
                     strokeWidth: 1,
@@ -734,8 +932,10 @@ const LineChart: React.FC<LineChartProps> = memo(
                 <defs>
                   {chartAreaKeys.map((key, index) => {
                     const color = resolvedSeriesStyles[index]?.color;
+                    const dimmed = emphasizedKeys != null && !emphasizedKeys.includes(key);
                     const fillOpacity =
-                      resolvedSeriesStyles[index]?.fillOpacity ?? DEFAULT_FILL_OPACITY;
+                      (resolvedSeriesStyles[index]?.fillOpacity ?? DEFAULT_FILL_OPACITY) *
+                      (dimmed ? 0.2 : 1);
                     return (
                       <linearGradient
                         key={`grad-${key}`}
@@ -751,30 +951,63 @@ const LineChart: React.FC<LineChartProps> = memo(
                     );
                   })}
                 </defs>
-                {chartAreaKeys.map((key, index) => (
+                {chartAreaKeys.map((key, index) => {
+                  const dimmed = emphasizedKeys != null && !emphasizedKeys.includes(key);
+                  return (
                     <Area
                       key={key}
                       type="linear"
                       dataKey={key}
+                      name={resolvedSeriesStyles[index]?.name || key}
                       yAxisId="left"
                       stroke={resolvedSeriesStyles[index]?.color}
                       strokeDasharray={resolvedSeriesStyles[index]?.strokeDasharray}
-                      strokeOpacity={resolvedSeriesStyles[index]?.strokeOpacity}
+                      strokeOpacity={
+                        (resolvedSeriesStyles[index]?.strokeOpacity ?? 1) *
+                        (dimmed ? 0.18 : 1)
+                      }
                     fillOpacity={1}
                     fill={`url(#${gradientId}-${index})`}
                     strokeWidth={resolvedSeriesStyles[index]?.strokeWidth ?? DEFAULT_STROKE_WIDTH}
-                    dot={false}
-                    activeDot={{ r: 4, strokeWidth: 2, fill: resolvedSeriesStyles[index]?.color }}
+                    dot={
+                      resolvedSeriesStyles[index]?.dotStyle
+                        ? resolveSeriesDot(resolvedSeriesStyles[index])
+                        : hasTriggerPoints
+                          ? (props) =>
+                            renderAlertTriggerDot(
+                              resolvedSeriesStyles[index]?.color || '',
+                              false,
+                              props
+                            )
+                          : false
+                    }
+                    activeDot={
+                      hasTriggerPoints && !resolvedSeriesStyles[index]?.dotStyle
+                        ? (props) =>
+                          renderAlertTriggerDot(
+                            resolvedSeriesStyles[index]?.color || '',
+                            true,
+                            props
+                          )
+                        : resolveSeriesDot(resolvedSeriesStyles[index], true)
+                    }
+                    connectNulls={false}
                     isAnimationActive={false}
-                    strokeLinecap="round"
+                    strokeLinecap={resolvedSeriesStyles[index]?.dotStyle === 'hollow' ? 'butt' : 'round'}
                     strokeLinejoin="round"
                     hide={!visibleAreas.includes(key)}
+                    style={onEmphasizedKeyChange ? { cursor: 'pointer' } : undefined}
+                    onClick={
+                      onEmphasizedKeyChange
+                        ? () => onEmphasizedKeyChange(key)
+                        : undefined
+                    }
                   />
-                ))}
+                  );
+                })}
                 {/* 为每个阈值级别渲染阴影区域 */}
                 {validThresholds.map((item, index) => {
-                  const levelColor =
-                    (LEVEL_MAP[item.level] as string) || '#F43B2C';
+                  const levelColor = thresholdLevelColor(item.level);
                   // 将颜色转换为 rgba 格式，透明度 0.1
                   const fillColor = levelColor.startsWith('#')
                     ? `rgba(${parseInt(levelColor.slice(1, 3), 16)}, ${parseInt(levelColor.slice(3, 5), 16)}, ${parseInt(levelColor.slice(5, 7), 16)}, 0.1)`
@@ -843,9 +1076,11 @@ const LineChart: React.FC<LineChartProps> = memo(
                 {thresholdLabelInfo.items.map((item) => {
                   const formattedValue = item.formattedValue;
                   const originalValue = String(item.numValue);
-                  const levelColor =
-                    (LEVEL_MAP[item.level] as string) || '#F43B2C';
-                  const fullText = `${levelNameMap[item.level] || item.level} ${originalValue}`;
+                  const levelName = thresholdLevelName(item.level);
+                  const levelColor = thresholdLevelColor(item.level);
+                  const fullText = levelName
+                    ? `${levelName} ${originalValue}`
+                    : originalValue;
                   // 使用 uniqueKey 获取偏移量
                   const dy =
                     thresholdLabelInfo.labelOffsets[item.uniqueKey] || 0;
@@ -866,8 +1101,6 @@ const LineChart: React.FC<LineChartProps> = memo(
                           width: number;
                           height: number;
                         };
-                        const levelName =
-                          levelNameMap[item.level] || item.level;
                         return (
                           <text
                             x={vb.x + vb.width + 4}
@@ -878,8 +1111,8 @@ const LineChart: React.FC<LineChartProps> = memo(
                             dominantBaseline="middle"
                           >
                             <title>{fullText}</title>
-                            <tspan>{levelName}</tspan>
-                            <tspan dx={2}>{formattedValue}</tspan>
+                            {levelName ? <tspan>{levelName}</tspan> : null}
+                            <tspan dx={levelName ? 2 : 0}>{formattedValue}</tspan>
                           </text>
                         );
                       }}
@@ -923,6 +1156,10 @@ const LineChart: React.FC<LineChartProps> = memo(
                 colors={visibleColors}
                 details={details}
                 unit={unit}
+                emphasizedKeys={emphasizedKeys}
+                onSeriesClick={onEmphasizedKeyChange}
+                onActivateAll={onActivateAllSeries}
+                onDeactivateAll={onDeactivateAllSeries}
               />
             )}
 
@@ -949,7 +1186,7 @@ const LineChart: React.FC<LineChartProps> = memo(
           </>
         ) : (
           <div className={`${chartLineStyle.chart} ${chartLineStyle.noData}`}>
-            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} />
+            <ChartEmptyState compact />
           </div>
         )}
       </div>

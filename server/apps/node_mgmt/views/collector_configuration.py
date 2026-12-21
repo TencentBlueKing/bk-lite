@@ -3,25 +3,24 @@ from rest_framework.decorators import action
 from apps.core.decorators.api_permission import HasPermission
 from apps.core.utils.viewset_utils import MaintainerViewSet
 from apps.core.utils.web_utils import WebUtils
-from apps.node_mgmt.models.sidecar import CollectorConfiguration, Node
-from apps.node_mgmt.serializers.collector_configuration import (
-    CollectorConfigurationSerializer,
-    CollectorConfigurationCreateSerializer,
-    CollectorConfigurationUpdateSerializer,
-    BulkDeleteConfigurationSerializer,
-)
 from apps.node_mgmt.filters.collector_configuration import CollectorConfigurationFilter
-from apps.node_mgmt.services.collector_configuration import (
-    CollectorConfigurationService,
+from apps.node_mgmt.models.sidecar import CollectorConfiguration
+from apps.node_mgmt.operation_log import batch_summary, log_node, succeeded
+from apps.node_mgmt.serializers.collector_configuration import (
+    BulkDeleteConfigurationSerializer,
+    CollectorConfigurationCreateSerializer,
+    CollectorConfigurationSerializer,
+    CollectorConfigurationUpdateSerializer,
 )
+from apps.node_mgmt.services.collector_configuration import CollectorConfigurationService
 from apps.node_mgmt.utils.permission import (
-    authorize_collector_configuration_ids,
     authorize_mutable_collector_configuration_ids,
     authorize_node_ids,
     get_authorized_collector_configuration_queryset,
-    get_mutable_collector_configuration_queryset,
     get_authorized_node_queryset,
+    get_mutable_collector_configuration_queryset,
 )
+from apps.system_mgmt.models.operation_log import OperationLog
 
 
 class CollectorConfigurationViewSet(MaintainerViewSet):
@@ -35,6 +34,7 @@ class CollectorConfigurationViewSet(MaintainerViewSet):
             return get_mutable_collector_configuration_queryset(self.request).order_by("-created_at")
         return get_authorized_collector_configuration_queryset(self.request).order_by("-created_at")
 
+    @HasPermission("cloud_region_node-View,cloud_region_node-EditMainConfiguration")
     def list(self, request, *args, **kwargs):
         response = super().list(request, *args, **kwargs)
         if isinstance(response.data, dict) and "items" in response.data:
@@ -96,7 +96,10 @@ class CollectorConfigurationViewSet(MaintainerViewSet):
     @HasPermission("cloud_region_node-EditMainConfiguration")
     def create(self, request, *args, **kwargs):
         self.serializer_class = CollectorConfigurationCreateSerializer
-        return super().create(request, *args, **kwargs)
+        response = super().create(request, *args, **kwargs)
+        if succeeded(response):
+            _log_configuration(request, OperationLog.ACTION_CREATE, "新增采集配置", getattr(response, "data", None))
+        return response
 
     @HasPermission("cloud_region_node-EditMainConfiguration")
     def partial_update(self, request, *args, **kwargs):
@@ -105,13 +108,31 @@ class CollectorConfigurationViewSet(MaintainerViewSet):
 
     @HasPermission("cloud_region_node-EditMainConfiguration")
     def destroy(self, request, *args, **kwargs):
-        return super().destroy(request, *args, **kwargs)
+        instance = self.get_object()
+        config_id = instance.id
+        config_name = instance.name
+        response = super().destroy(request, *args, **kwargs)
+        if succeeded(response):
+            log_node(
+                request,
+                OperationLog.ACTION_DELETE,
+                "删除采集配置",
+                target_type="collector_configuration",
+                target_id=config_id,
+                target_name=config_name,
+                detail={"id": config_id},
+            )
+        return response
 
     @HasPermission("cloud_region_node-EditMainConfiguration")
     def update(self, request, *args, **kwargs):
         self.serializer_class = CollectorConfigurationUpdateSerializer
-        return super().update(request, *args, **kwargs)
+        response = super().update(request, *args, **kwargs)
+        if succeeded(response):
+            _log_configuration(request, OperationLog.ACTION_UPDATE, "编辑采集配置", getattr(response, "data", None))
+        return response
 
+    @HasPermission("cloud_region_node-View,cloud_region_node-EditMainConfiguration")
     def retrieve(self, request, *args, **kwargs):
         return super().retrieve(request, *args, **kwargs)
 
@@ -125,6 +146,13 @@ class CollectorConfigurationViewSet(MaintainerViewSet):
         if error_response:
             return error_response
         CollectorConfiguration.objects.filter(id__in=[config.id for config in configurations]).delete()
+        log_node(
+            request,
+            OperationLog.ACTION_DELETE,
+            batch_summary("批量删除采集配置", len(configurations)),
+            target_type="collector_configuration",
+            detail={"ids": [config.id for config in configurations], "total": len(configurations)},
+        )
         return WebUtils.response_success()
 
     @action(methods=["post"], detail=False, url_path="apply_to_node")
@@ -153,6 +181,17 @@ class CollectorConfigurationViewSet(MaintainerViewSet):
                 }
             )
 
+        applied = [
+            {"node_id": item["node_id"], "collector_configuration_id": item["collector_configuration_id"]} for item in result if item["success"]
+        ]
+        if applied:
+            log_node(
+                request,
+                OperationLog.ACTION_EXECUTE,
+                "应用采集配置",
+                target_type="collector_configuration",
+                detail={"items": applied, "total": len(applied)},
+            )
         return WebUtils.response_success(result)
 
     @action(methods=["post"], detail=False, url_path="cancel_apply_to_node")
@@ -170,6 +209,28 @@ class CollectorConfigurationViewSet(MaintainerViewSet):
             config = configurations[0]
             node = nodes[0]
             config.nodes.remove(node)
+            log_node(
+                request,
+                OperationLog.ACTION_EXECUTE,
+                "取消应用采集配置",
+                target_type="collector_configuration",
+                target_id=config.id,
+                target_name=config.name,
+                detail={"node_id": node.id, "collector_configuration_id": config.id},
+            )
             return WebUtils.response_success()
         except Exception as e:
             return WebUtils.response_error(error_message=str(e))
+
+
+def _log_configuration(request, action_type, summary, payload):
+    data = payload if isinstance(payload, dict) else {}
+    log_node(
+        request,
+        action_type,
+        summary,
+        target_type="collector_configuration",
+        target_id=data.get("id") or "",
+        target_name=data.get("name") or "",
+        detail={"id": data.get("id")},
+    )

@@ -1,8 +1,13 @@
+import json
 import os
+import shutil
 import tempfile
+from pathlib import Path
+from urllib.parse import urlparse
 
-from django.http import JsonResponse
-from django.db.models import Q
+import yaml
+from django.db.models import Case, Q, When
+from django.http import HttpResponse, JsonResponse
 from django_filters import filters
 from django_filters.rest_framework import FilterSet
 from redis.exceptions import RedisError
@@ -15,48 +20,113 @@ from apps.core.decorators.api_permission import HasPermission
 from apps.core.logger import opspilot_logger as logger
 from apps.core.mixinx import EncryptMixin
 from apps.core.utils.loader import LanguageLoader
+from apps.core.utils.platform_scope import bypasses_write_guard, has_unrestricted_org_scope
 from apps.core.utils.ssrf_validator import SSRFError, SSRFValidator
 from apps.core.utils.team_utils import get_current_team
-from apps.core.utils.viewset_utils import AuthViewSet, LanguageViewSet
+from apps.core.utils.viewset_utils import AuthViewSet, LanguageViewSet, team_access_denied_message, user_group_id_set
+from apps.opspilot.metis.llm.common.llm_client_factory import DEFAULT_CHAT_TEMPERATURE
 from apps.opspilot.metis.llm.tools.elasticsearch.connection import normalize_es_instance, test_es_instance
 from apps.opspilot.metis.llm.tools.jenkins.connection import normalize_jenkins_instance, test_jenkins_instance
-from apps.opspilot.metis.llm.tools.kubernetes.connection import normalize_kubernetes_instance, test_kubernetes_instance
+from apps.opspilot.metis.llm.tools.kubernetes.connection import (
+    build_kubernetes_config_from_instance,
+    normalize_kubernetes_instance,
+    test_kubernetes_instance,
+)
 from apps.opspilot.metis.llm.tools.mysql.connection import normalize_mysql_instance, test_mysql_instance
 from apps.opspilot.metis.llm.tools.oracle.connection import normalize_oracle_instance, test_oracle_instance
 from apps.opspilot.metis.llm.tools.postgres.connection import normalize_postgres_instance, test_postgres_instance
 from apps.opspilot.metis.llm.tools.redis.connection import normalize_redis_instance, test_redis_instance
+from apps.opspilot.metis.llm.tools.resident_builtins import picker_hidden_catalog_names
+from apps.opspilot.metis.llm.tools.tools_loader import ToolsLoader
 from apps.opspilot.models import LLMModel, LLMSkill, SkillPackage, SkillRequestLog, SkillTools, UserPin
 from apps.opspilot.serializers.llm_serializer import (
     LLMModelSerializer,
     LLMSerializer,
     SkillPackageSerializer,
     SkillRequestLogSerializer,
+    SkillTemplateSerializer,
     SkillToolsSerializer,
 )
+from apps.opspilot.serializers.request_serializers import read_chat_choice_options
+from apps.opspilot.services.agent_transfer import (
+    AgentArchiveError,
+    build_agent_zip,
+    import_agent_recipe,
+    missing_builtin_message,
+    permission_denied_message,
+    read_agent_zip,
+    read_bounded_upload,
+)
+from apps.opspilot.services.asset_tags import apply_fallback_tool_tags
 from apps.opspilot.services.builtin_tools import (
+    BUILTIN_ACTIVEDIRECTORY_TOOL_NAME,
+    BUILTIN_ALERTS_TOOL_NAME,
     BUILTIN_ATTACHMENT_FILE_TOOL_NAME,
+    BUILTIN_CMDB_TOOL_NAME,
+    BUILTIN_CONVERSATION_SKILL_PACKAGE_TOOL_NAME,
+    BUILTIN_JOB_MGMT_TOOL_NAME,
+    BUILTIN_LOG_TOOL_NAME,
+    BUILTIN_MLOPS_TOOL_NAME,
     BUILTIN_MONITOR_TOOL_NAME,
     BUILTIN_MSSQL_TOOL_NAME,
     BUILTIN_MYSQL_TOOL_NAME,
     BUILTIN_ORACLE_TOOL_NAME,
     BUILTIN_REDIS_TOOL_NAME,
+    build_builtin_activedirectory_tool,
+    build_builtin_alerts_tool,
     build_builtin_attachment_file_tool,
+    build_builtin_cmdb_tool,
+    build_builtin_conversation_skill_package_tool,
+    build_builtin_job_mgmt_tool,
+    build_builtin_log_tool,
+    build_builtin_mlops_tool,
     build_builtin_monitor_tool,
     build_builtin_mssql_tool,
     build_builtin_mysql_tool,
     build_builtin_oracle_tool,
     build_builtin_redis_tool,
 )
-from apps.opspilot.services.skill_package.importer import SkillPackageImporter
+from apps.opspilot.services.caller_identity import CALLER_IDENTITY_CONFIG_KEY, CallerIdentityError, capture_caller_identity
+from apps.opspilot.services.chat_attachment_service import ChatAttachmentError, apply_current_turn_attachments
+from apps.opspilot.services.conversation_skill_package import AUTHORING_EXTRA_KEY, ENTRY_SKILL_TEST, authoring_context
+from apps.opspilot.services.llm_context_budget import parse_context_window_tokens
+from apps.opspilot.services.mcp_client import MCPClient
+from apps.opspilot.services.skill_channel_chat_service import saas_external_user_id
+from apps.opspilot.services.skill_channel_service import sync_skill_channel_usage_teams
+from apps.opspilot.services.skill_channel_tool_organization import discard_client_tool_actor
+from apps.opspilot.services.skill_memory_service import (
+    SkillMemoryConfigError,
+    normalize_memory_space_id,
+    normalize_write_rounds,
+    validate_skill_memory_binding,
+)
+from apps.opspilot.services.skill_package.importer import DEFAULT_SKILL_PACKAGE_ROOT, SkillPackageImporter
 from apps.opspilot.services.skill_package.runtime import build_skill_package_prompt, build_skill_package_strategy, hydrate_skill_packages
+from apps.opspilot.services.tool_connection_vault import (
+    VaultActor,
+    VaultSaveRejected,
+    VaultTestRejected,
+    open_for_test,
+    open_mcp_submission,
+    params_claim_vault,
+    seal_skill_tools,
+    seal_tool_params,
+)
+from apps.opspilot.services.usage_team import merge_usage_team
+from apps.opspilot.services.wiki.chat_material_service import WIKI_MATERIAL_ACTOR_KEY, actor_for_platform_user
 from apps.opspilot.utils.agui_chat import stream_agui_chat
 from apps.opspilot.utils.mcp_cache import get_cached_mcp_tools, set_cached_mcp_tools
-from apps.opspilot.services.mcp_client import MCPClient
 from apps.opspilot.utils.pin_mixin import PinMixin
+from apps.opspilot.utils.prompt_utils import merge_skill_params
 from apps.opspilot.utils.skill_execution_params import resolve_request_tools
-from apps.opspilot.utils.sse_chat import stream_chat
+from apps.opspilot.utils.skill_package_params import annotate_packages_missing_params, merge_package_params, validate_package_params
+from apps.opspilot.utils.skill_tool_log import log_skill_tools_replaced, skill_tools_before_save
+from apps.opspilot.utils.sse_chat import create_error_stream_response, stream_chat
+from apps.opspilot.utils.user_message import user_message
 from apps.opspilot.utils.vendor_model_mixin import VendorModelMixin
+from apps.system_mgmt.utils.network_whitelist_error import build_network_whitelist_error_payload
 from apps.system_mgmt.utils.operation_log_utils import log_operation
+from config.drf.renderers import CustomRenderer, EventStreamRenderer
 
 
 class LLMFilter(FilterSet):
@@ -93,10 +163,12 @@ class LLMViewSet(PinMixin, AuthViewSet):
             "conversation_window_size",
             "introduction",
             "team",
+            "usage_team",
             "show_think",
             "tools",
             "skill_params",
             "skill_packages",
+            "skill_package_params",
             "temperature",
             "skill_type",
             "is_template",
@@ -105,6 +177,11 @@ class LLMViewSet(PinMixin, AuthViewSet):
             "enable_query_rewrite",
             "instance_id",
             "skill_id",
+            "force_wiki_grounded",
+            "allow_wiki_material_write",
+            "memory_space_id",
+            "memory_write_rounds",
+            "run_model_call_limit",
         }
     )
 
@@ -120,8 +197,10 @@ class LLMViewSet(PinMixin, AuthViewSet):
     @action(methods=["GET"], detail=False)
     @HasPermission("skill_list-View")
     def get_template_list(self, request):
-        skill_list = LLMSkill.objects.filter(is_template=True)
-        serializer = self.get_serializer(skill_list, many=True)
+        skill_list = LLMSkill.objects.filter(is_template=True, is_builtin=True).order_by(
+            Case(When(skill_id="builtin:opspilot:ai_assistant", then=0), default=1), "id"
+        )
+        serializer = SkillTemplateSerializer(skill_list, many=True)
         return Response(serializer.data)
 
     @HasPermission("skill_list-View")
@@ -143,6 +222,9 @@ class LLMViewSet(PinMixin, AuthViewSet):
         params["team"] = params.get("team", []) or [int(request.COOKIES.get("current_team"))]
         # 校验用户是否有目标组织的权限
         self._validate_org_field_permission(request, params["team"])
+        usage_team = params.get("usage_team") or []
+        self._validate_org_field_permission(request, [org for org in usage_team if org not in params["team"]])
+        params["usage_team"] = merge_usage_team(params["team"], usage_team)
         validate_msg = self._validate_name(params["name"], request.user.group_list, params["team"])
         if validate_msg:
             message = (
@@ -151,20 +233,40 @@ class LLMViewSet(PinMixin, AuthViewSet):
             if self.loader:
                 message = message.format(validate_msg=validate_msg)
             return JsonResponse({"result": False, "message": message})
-        params["enable_conversation_history"] = True
-        params[
-            "skill_prompt"
-        ] = """你是关于专业机器人，请按照以下要求进行回复
-1、请根据用户的问题，从知识库检索关联的知识进行总结回复
-2、请根据用户需求，从工具中选取适当的工具进行执行
-3、回复的语句请保证准确，不要杜撰
-4、请按照要点有条理的梳理答案"""
+        params.setdefault("enable_conversation_history", True)
+        supplied_prompt = params.get("skill_prompt")
+        if not isinstance(supplied_prompt, str) or not supplied_prompt.strip():
+            params["skill_prompt"] = (self.loader.get("skill.default_prompt") if self.loader else None) or (
+                "You are a professional assistant. Reply according to these rules:\n"
+                "1. For the user's question, retrieve related knowledge from the knowledge base and summarize the answer.\n"
+                "2. Based on the user's need, choose and run the appropriate tool.\n"
+                "3. Keep the reply accurate. Do not make things up.\n"
+                "4. Organize the answer in clear points."
+            )
         for item in params.get("skill_params", []):
             if item.get("type") == "password":
                 EncryptMixin.encrypt_field("value", item)
+        if "skill_package_params" in params:
+            try:
+                validated = validate_package_params(params.get("skill_package_params"))
+                params["skill_package_params"] = merge_package_params(validated, {})
+            except ValueError as exc:
+                return JsonResponse({"result": False, "message": str(exc)})
+        if "tools" in params:
+            params["tools"] = ToolsLoader.omit_catalog_hidden_skill_tools(params.get("tools"))
+            try:
+                params["tools"] = seal_skill_tools(params.get("tools"), [], VaultActor.from_request(request))
+            except VaultSaveRejected as exc:
+                return JsonResponse({"result": False, "message": str(exc)})
         serializer = self.get_serializer(data=params)
         serializer.is_valid(raise_exception=True)
         self.perform_create(serializer)
+        instance = getattr(serializer, "instance", None)
+        if instance is not None and "tools" in params:
+            log_skill_tools_replaced(skill_id=instance.id, actor=request.user.username, before=[], after=instance.tools)
+        if instance is not None and "skill_package_params" in params:
+            instance.skill_package_params = params["skill_package_params"]
+            instance.save(update_fields=["skill_package_params"])
         headers = self.get_success_headers(serializer.data)
         response = Response(serializer.data, status=status.HTTP_201_CREATED, headers=headers)
         skill_name = response.data.get("name") if isinstance(response.data, dict) else None
@@ -172,6 +274,52 @@ class LLMViewSet(PinMixin, AuthViewSet):
             skill_name = request.data.get("name", "")
         log_operation(request, "create", "opspilot", f"新增智能体: {skill_name}")
         return response
+
+    @staticmethod
+    def _normalize_skill_param_passwords(params, instance: LLMSkill) -> None:
+        old_skill_params = {p.get("key"): p for p in (instance.skill_params or [])}
+        for item in params.get("skill_params", []):
+            if item.get("type") != "password":
+                continue
+            if item.get("value") == "******":
+                old_param = old_skill_params.get(item.get("key"))
+                if old_param:
+                    item["value"] = old_param["value"]
+            else:
+                EncryptMixin.encrypt_field("value", item)
+
+    @staticmethod
+    def _normalize_skill_package_params_for_update(request, params, instance: LLMSkill):
+        """校验并合并 skill_package_params；失败返回 JsonResponse，成功返回 None。"""
+        if "skill_package_params" not in params:
+            return None
+        try:
+            validated = validate_package_params(params.get("skill_package_params"))
+            params["skill_package_params"] = merge_package_params(validated, instance.skill_package_params or {})
+        except ValueError as exc:
+            return JsonResponse({"result": False, "message": str(exc)})
+        param_names = []
+        for items in (params.get("skill_package_params") or {}).values():
+            for item in items or []:
+                if isinstance(item, dict) and item.get("key"):
+                    param_names.append(str(item["key"]))
+        if param_names:
+            log_operation(request, "update", "opspilot", f"编辑智能体技能包参数: {instance.name} 变量: {','.join(param_names)}")
+        return None
+
+    def _normalize_run_model_call_limit(self, params):
+        """校验每步调用次数；失败返回 JsonResponse，成功返回 None。"""
+        if "run_model_call_limit" not in params:
+            return None
+        try:
+            run_model_call_limit = int(params.get("run_model_call_limit"))
+        except (TypeError, ValueError):
+            run_model_call_limit = 0
+        if not 1 <= run_model_call_limit <= 100:
+            message = self.loader.get("error.run_model_call_limit_range") if self.loader else "每步调用次数须在 1 到 100 之间"
+            return JsonResponse({"result": False, "message": message or "每步调用次数须在 1 到 100 之间"})
+        params["run_model_call_limit"] = run_model_call_limit
+        return None
 
     @HasPermission("skill_setting-Edit")
     def update(self, request, *args, **kwargs):
@@ -209,37 +357,166 @@ class LLMViewSet(PinMixin, AuthViewSet):
         if "team" in params:
             delete_team = [i for i in instance.team if i not in params["team"]]
             self.delete_rules(instance.id, delete_team)
+            self._validate_org_field_permission(request, [org for org in params["team"] if org not in instance.team])
+        if "usage_team" in params:
+            extra_orgs = [org for org in (params["usage_team"] or []) if org not in (params.get("team") or instance.team)]
+            self._validate_org_field_permission(request, extra_orgs)
         if "llm_model" in params:
             params["llm_model_id"] = params.pop("llm_model")
+        if "memory_space" in params or "memory_space_id" in params:
+            raw_space = params.pop("memory_space", None)
+            if "memory_space_id" in params:
+                raw_space = params.pop("memory_space_id")
+            try:
+                space_id = normalize_memory_space_id(raw_space)
+                validate_skill_memory_binding(space_id, request.user)
+            except SkillMemoryConfigError as exc:
+                return JsonResponse({"result": False, "message": str(exc)})
+            params["memory_space_id"] = space_id
+        if "memory_write_rounds" in params:
+            try:
+                params["memory_write_rounds"] = normalize_write_rounds(params.get("memory_write_rounds"))
+            except SkillMemoryConfigError as exc:
+                return JsonResponse({"result": False, "message": str(exc)})
+        limit_error = self._normalize_run_model_call_limit(params)
+        if limit_error is not None:
+            return limit_error
+        if "tools" in params:
+            params["tools"] = ToolsLoader.omit_catalog_hidden_skill_tools(params.get("tools"))
+            try:
+                params["tools"] = seal_skill_tools(params.get("tools"), instance.tools, VaultActor.from_request(request))
+            except VaultSaveRejected as exc:
+                return JsonResponse({"result": False, "message": str(exc)})
         for tool in params.get("tools", []):
             for i in tool.get("kwargs", []):
                 if i.get("type") == "password":
                     EncryptMixin.decrypt_field("value", i)
                     EncryptMixin.encrypt_field("value", i)
-        # 处理 skill_params 中 password 类型的加密/保留
-        old_skill_params = {p.get("key"): p for p in (instance.skill_params or [])}
-        for item in params.get("skill_params", []):
-            if item.get("type") == "password":
-                if item.get("value") == "******":
-                    old_param = old_skill_params.get(item.get("key"))
-                    if old_param:
-                        item["value"] = old_param["value"]
-                else:
-                    EncryptMixin.encrypt_field("value", item)
+        previous_tools = skill_tools_before_save(params, instance.tools)
+        self._normalize_skill_param_passwords(params, instance)
+        package_params_error = self._normalize_skill_package_params_for_update(request, params, instance)
+        if package_params_error is not None:
+            return package_params_error
         # F017: 仅允许写入显式白名单内的字段，杜绝把任意 request.data 键
         # 盲目 setattr 到模型（mass-assignment）。受保护字段（id/created_by/
         # domain/is_builtin 等）即便随请求传入也被忽略。
-        for key in self.UPDATABLE_SKILL_FIELDS:
-            if key in params and hasattr(instance, key):
-                setattr(instance, key, params[key])
+        update_fields = set(self.UPDATABLE_SKILL_FIELDS.intersection(params))
+        for key in update_fields:
+            setattr(instance, key, params[key])
+        # 使用组织不变式：显式传 usage_team，或仅改 team 时重新并入。
+        if "usage_team" in params or "team" in params:
+            instance.usage_team = merge_usage_team(instance.team, instance.usage_team)
+            update_fields.add("usage_team")
+        if not instance.instance_id:
+            update_fields.add("instance_id")  # LLMSkill.save initializes legacy rows.
         instance.updated_by = request.user.username
-        instance.save()
+        update_fields.add("updated_by")
+        instance.save(update_fields=update_fields)
+        log_skill_tools_replaced(
+            skill_id=instance.id,
+            actor=request.user.username,
+            before=previous_tools,
+            after=instance.tools,
+        )
+        sync_skill_channel_usage_teams(instance)
         # wiki_knowledge_bases 是 ManyToMany,Django 禁止直接 setattr 赋值,需在保存后用 set() 持久化关联。
         # 否则智能体选择的 Wiki 知识库不会入库(保存后刷新即丢失)。
         if "wiki_knowledge_bases" in params:
             instance.wiki_knowledge_bases.set(params.get("wiki_knowledge_bases") or [])
         log_operation(request, "update", "opspilot", f"编辑智能体: {instance.name}")
         return JsonResponse({"result": True})
+
+    @HasPermission("skill_setting-Edit")
+    @action(methods=["POST"], detail=True)
+    def authorize_usage_team(self, request, pk=None):
+        """授权使用组织：与 Bot.authorize_usage_team 对齐；变更后同步到所有渠道组副本。"""
+        obj: LLMSkill = self.get_object()
+        if not request.user.is_superuser:
+            current_team = self._validate_current_team_permission(request)
+            include_children = request.COOKIES.get("include_children", "0") == "1"
+            has_permission = self.get_has_permission(request.user, obj, current_team, include_children=include_children)
+            if not has_permission:
+                msg = self.loader.get("error.permission_update_denied") if self.loader else "You do not have permission to update this instance"
+                return JsonResponse({"result": False, "message": msg})
+        requested = request.data.get("usage_team", []) or []
+        extra_orgs = [org for org in requested if org not in obj.team]
+        self._validate_org_field_permission(request, extra_orgs)
+        obj.usage_team = merge_usage_team(obj.team, requested)
+        obj.updated_by = request.user.username
+        obj.save(update_fields=["usage_team", "updated_by"])
+        sync_skill_channel_usage_teams(obj)
+        response = JsonResponse({"result": True, "data": {"usage_team": obj.usage_team}})
+        log_operation(request, "update", "opspilot", f"授权使用组织: {obj.name}")
+        return response
+
+    @action(methods=["get"], detail=True, url_path="export")
+    def export_agent(self, request, pk=None):
+        denied = permission_denied_message(request.user, "skill_setting-Edit")
+        if denied:
+            return JsonResponse({"result": False, "message": denied}, status=403)
+        skill = self.get_object()
+        if not getattr(request.user, "is_superuser", False):
+            try:
+                current_team = self._validate_current_team_permission(request)
+            except PermissionDenied as exc:
+                detail = getattr(exc, "detail", None)
+                return JsonResponse({"result": False, "message": str(detail if detail is not None else exc)}, status=403)
+            include_children = request.COOKIES.get("include_children", "0") == "1"
+            if not self.get_has_permission(request.user, skill, current_team, include_children=include_children):
+                message = self.loader.get("error.permission_update_denied") if self.loader else ""
+                return JsonResponse(
+                    {"result": False, "message": message or "You do not have permission to update this instance"},
+                    status=403,
+                )
+        try:
+            payload = build_agent_zip(skill)
+        except AgentArchiveError as exc:
+            return JsonResponse({"result": False, "message": str(exc)}, status=400)
+        logger.info("agent export finished skill_id=%s", skill.id)
+        response = HttpResponse(payload, content_type="application/zip")
+        response["Content-Disposition"] = f'attachment; filename="agent-{skill.id}.zip"'
+        log_operation(request, "export", "opspilot", f"导出智能体: {skill.name}")
+        return response
+
+    @action(methods=["post"], detail=False, url_path="import_agent")
+    def import_agent(self, request):
+        upload = request.FILES.get("file")
+        try:
+            data = read_bounded_upload(upload)
+            recipe = read_agent_zip(data)
+        except AgentArchiveError as exc:
+            return JsonResponse({"result": False, "message": str(exc)}, status=400)
+        if recipe is None:
+            return JsonResponse({"result": False, "message": "文件无法识别，导入已取消"}, status=400)
+        denied = permission_denied_message(request.user, "skill_list-Add")
+        if denied:
+            return JsonResponse({"result": False, "message": denied}, status=403)
+        if recipe.needs_tool_add:
+            denied = permission_denied_message(request.user, "tool_list-Add")
+            if denied:
+                return JsonResponse({"result": False, "message": denied}, status=403)
+        try:
+            team_id = self._validate_current_team_permission(request)
+        except PermissionDenied:
+            return JsonResponse({"result": False, "message": "当前组织无效，导入已取消"}, status=400)
+        missing = missing_builtin_message(recipe)
+        if missing:
+            return JsonResponse({"result": False, "message": missing}, status=400)
+        try:
+            result = import_agent_recipe(
+                recipe,
+                team_id=team_id,
+                user=request.user,
+                name_taken=lambda name: bool(self._validate_name(name, request.user.group_list or [], [team_id])),
+            )
+        except AgentArchiveError as exc:
+            return JsonResponse({"result": False, "message": str(exc)}, status=400)
+        except Exception:
+            logger.exception("agent import failed")
+            return JsonResponse({"result": False, "message": "导入失败"}, status=500)
+        logger.info("agent import finished skill_id=%s note_count=%s", result["id"], len(result["notes"]))
+        log_operation(request, "create", "opspilot", f"导入智能体: {result['name']}")
+        return JsonResponse({"result": True, "data": result})
 
     @staticmethod
     def create_error_stream_response(error_message):
@@ -249,7 +526,6 @@ class LLMViewSet(PinMixin, AuthViewSet):
         实际实现位于 utils.sse_chat.create_error_stream_response，此处保留
         静态方法仅为兼容既有调用方。
         """
-        from apps.opspilot.utils.sse_chat import create_error_stream_response
 
         return create_error_stream_response(error_message)
 
@@ -269,8 +545,18 @@ class LLMViewSet(PinMixin, AuthViewSet):
         }
         """
         params = request.data
+        try:
+            read_chat_choice_options(params)
+        except ValueError as e:
+            return self.create_error_stream_response(str(e))
+        discard_client_tool_actor(params)
+        params.pop("cluster_attachment_ids", None)
         params["username"] = request.user.username
         params["user_id"] = request.user.id
+        try:
+            params[CALLER_IDENTITY_CONFIG_KEY] = capture_caller_identity(request, request.user)
+        except CallerIdentityError as e:
+            return self.create_error_stream_response(str(e))
         try:
             # 获取客户端IP
             skill_obj = LLMSkill.objects.get(id=int(params["skill_id"]))
@@ -299,16 +585,22 @@ class LLMViewSet(PinMixin, AuthViewSet):
             params["skill_type"] = skill_obj.skill_type
             params["tools"] = resolve_request_tools(params.get("tools"), skill_obj.tools)
             params["group"] = params["group"] if params.get("group") else skill_obj.team[0]
-            params["enable_suggest"] = params["enable_suggest"] if params.get("enable_suggest") else skill_obj.enable_suggest
-            params["enable_query_rewrite"] = params["enable_query_rewrite"] if params.get("enable_query_rewrite") else skill_obj.enable_query_rewrite
-            params["show_think"] = params["show_think"] if params.get("show_think") is not None else skill_obj.show_think
-            params["locale"] = getattr(request.user, "locale", "en")  # 用户语言设置
+            params["enable_suggest"] = False
+            params["enable_query_rewrite"] = False
+            params["show_think"] = False
+            params["temperature"] = DEFAULT_CHAT_TEMPERATURE
+            params["locale"] = self.loader.default_lang if self.loader else (getattr(request.user, "locale", "en") or "en")
+            params["user_timezone"] = getattr(request.user, "timezone", "") or ""
             # 透传技能绑定的 Wiki 知识库,触发 format_chat_server_kwargs 的检索增强;
             # 否则智能体对话不会引用知识库内容,易凭 LLM 自身知识作答(幻觉)。
             params["wiki_kb_ids"] = list(skill_obj.wiki_knowledge_bases.values_list("id", flat=True))
+            params["force_wiki_grounded"] = bool(getattr(skill_obj, "force_wiki_grounded", False))
+            params[WIKI_MATERIAL_ACTOR_KEY] = actor_for_platform_user(request.user)
+            error_message = self._prepare_skill_package_params(params, skill_obj)
+            if error_message:
+                return self.create_error_stream_response(error_message)
             self._apply_skill_packages_to_params(params, skill_obj)
             # 合并前端传入的 skill_params 和 DB 中的值（处理 ****** 掩码）
-            from apps.opspilot.utils.prompt_utils import merge_skill_params
 
             params["skill_params"] = merge_skill_params(params.get("skill_params", []), skill_obj.skill_params or [])
             # 调用stream_chat函数返回流式响应
@@ -320,7 +612,11 @@ class LLMViewSet(PinMixin, AuthViewSet):
             logger.exception("Skill execute failed: skill_id=%s", params.get("skill_id"))
             return self.create_error_stream_response(str(e))
 
-    @action(methods=["POST"], detail=False)
+    @action(
+        methods=["POST"],
+        detail=False,
+        renderer_classes=[CustomRenderer, EventStreamRenderer],
+    )
     @HasPermission("skill_setting-View")
     def execute_agui(self, request):
         """
@@ -343,8 +639,18 @@ class LLMViewSet(PinMixin, AuthViewSet):
         返回AGUI协议格式的流式响应
         """
         params = request.data
+        try:
+            read_chat_choice_options(params)
+        except ValueError as e:
+            return self.create_error_stream_response(str(e))
+        discard_client_tool_actor(params)
+        params.pop("cluster_attachment_ids", None)
         params["username"] = request.user.username
         params["user_id"] = request.user.id
+        try:
+            params[CALLER_IDENTITY_CONFIG_KEY] = capture_caller_identity(request, request.user)
+        except CallerIdentityError as e:
+            return self.create_error_stream_response(str(e))
         try:
             skill_obj = LLMSkill.objects.get(id=int(params["skill_id"]))
             if not request.user.is_superuser:
@@ -372,21 +678,64 @@ class LLMViewSet(PinMixin, AuthViewSet):
             params["skill_type"] = skill_obj.skill_type
             params["tools"] = resolve_request_tools(params.get("tools"), skill_obj.tools)
             params["group"] = params["group"] if params.get("group") else skill_obj.team[0]
-            params["enable_suggest"] = params["enable_suggest"] if params.get("enable_suggest") else skill_obj.enable_suggest
-            params["enable_query_rewrite"] = params["enable_query_rewrite"] if params.get("enable_query_rewrite") else skill_obj.enable_query_rewrite
-            params["show_think"] = params["show_think"] if params.get("show_think") is not None else skill_obj.show_think
-            params["locale"] = getattr(request.user, "locale", "en")  # 用户语言设置
+            params["enable_suggest"] = False
+            params["enable_query_rewrite"] = False
+            params["show_think"] = False
+            params["temperature"] = DEFAULT_CHAT_TEMPERATURE
+            params["locale"] = self.loader.default_lang if self.loader else (getattr(request.user, "locale", "en") or "en")
+            params["user_timezone"] = getattr(request.user, "timezone", "") or ""
             params["browser_use_force_task"] = True
             # 同 execute:透传 Wiki 知识库以触发检索增强,避免智能体不查知识库而凭空作答。
             params["wiki_kb_ids"] = list(skill_obj.wiki_knowledge_bases.values_list("id", flat=True))
+            params["force_wiki_grounded"] = bool(getattr(skill_obj, "force_wiki_grounded", False))
+            params[WIKI_MATERIAL_ACTOR_KEY] = actor_for_platform_user(request.user)
+            error_message = self._prepare_skill_package_params(params, skill_obj)
+            if error_message:
+                return self.create_error_stream_response(error_message)
             self._apply_skill_packages_to_params(params, skill_obj)
             # 合并前端传入的 skill_params 和 DB 中的值（处理 ****** 掩码）
-            from apps.opspilot.utils.prompt_utils import merge_skill_params
 
             params["skill_params"] = merge_skill_params(params.get("skill_params", []), skill_obj.skill_params or [])
+            from apps.opspilot.services.chat_attachment_service import load_sendable_attachments
+            from apps.opspilot.services.python_sandbox.attachments import ATTACHMENT_GRANT_KEY, issue_attachment_grant
 
-            # 调用AGUI协议的流式响应
-            return stream_agui_chat(params, skill_obj.name, {}, current_ip, params["user_message"])
+            params.pop(ATTACHMENT_GRANT_KEY, None)
+            user_reply = params.get("user_message") or ""
+            raw_attachment_ids = params.pop("attachment_ids", None)
+            if raw_attachment_ids:
+                llm_model = LLMModel.objects.filter(id=params.get("llm_model")).first()
+                owner_key = saas_external_user_id(request.user)
+                team_id = str(get_current_team(request, "0"))
+                try:
+                    authorized = load_sendable_attachments(raw_attachment_ids, owner_key, team_id)
+                    params["user_message"] = apply_current_turn_attachments(
+                        params.get("user_message") or "",
+                        raw_attachment_ids,
+                        owner_key=owner_key,
+                        team_id=team_id,
+                        llm_model=llm_model,
+                    )
+                    params["cluster_attachment_ids"] = [item.id for item in authorized]
+                    params[ATTACHMENT_GRANT_KEY] = issue_attachment_grant(
+                        owner_key=owner_key,
+                        team_id=team_id,
+                        attachments=authorized,
+                    )
+                except ChatAttachmentError as exc:
+                    return self.create_error_stream_response(exc.message)
+
+            # 调用AGUI协议的流式响应。调试聊天不回填附件消息，历史不回显。
+            params["choice_id"] = str(params.get("choice_id") or "")
+            params["choice_option"] = str(params.get("choice_option") or "")
+            params[AUTHORING_EXTRA_KEY] = authoring_context(request.user, ENTRY_SKILL_TEST)
+            return stream_agui_chat(
+                params,
+                skill_obj.name,
+                {},
+                current_ip,
+                user_reply,
+                skill_id=skill_obj.id,
+            )
         except LLMSkill.DoesNotExist:
             message = self.loader.get("error.skill_not_found_detail") if self.loader else "Skill not found."
             return self.create_error_stream_response(message)
@@ -398,8 +747,29 @@ class LLMViewSet(PinMixin, AuthViewSet):
     def _tool_names(tools):
         return {tool.get("name") for tool in (tools or []) if isinstance(tool, dict) and tool.get("name")}
 
+    @staticmethod
+    def _prepare_skill_package_params(params, skill_obj: LLMSkill) -> str | None:
+        """合并测试面板未保存值与库中密文。失败返回错误文案。"""
+        stored = getattr(skill_obj, "skill_package_params", None) or {}
+        if "skill_package_params" not in params:
+            if stored:
+                params["skill_package_params_overlay"] = stored
+            return None
+        try:
+            validated = validate_package_params(params.get("skill_package_params"))
+            merged = merge_package_params(validated, stored)
+        except ValueError as exc:
+            return str(exc)
+        params["skill_package_params"] = merged
+        params["skill_package_params_overlay"] = merged
+        return None
+
     def _apply_skill_packages_to_params(self, params, skill_obj: LLMSkill):
         skill_packages = hydrate_skill_packages(getattr(skill_obj, "skill_packages", []) or [])
+        configured = params.get("skill_package_params")
+        if configured is None:
+            configured = getattr(skill_obj, "skill_package_params", None) or {}
+        skill_packages = annotate_packages_missing_params(skill_packages, configured)
         base_prompt = params.get("skill_prompt") or skill_obj.skill_prompt or ""
         skill_prompt, matched_skill_packages = build_skill_package_prompt(
             base_prompt=base_prompt,
@@ -409,6 +779,11 @@ class LLMViewSet(PinMixin, AuthViewSet):
         )
         params["skill_prompt"] = skill_prompt
         params["matched_skill_packages"] = matched_skill_packages
+        # 用户显式选中的全集:不受 substring 匹配限制,用于 backend 物化。
+        # 解决"用户在设置里选了 N 个包,但用户消息不含描述关键词 → 后端一个都没物化"的丢包问题。
+        params["enabled_skill_packages"] = skill_packages
+        # 报告门禁只看 matched：避免寒暄轮仅因「包已启用」就打开
+        # config_analysis_report / repair_diff_report。物化仍用 enabled 全集。
         params.update(build_skill_package_strategy(matched_skill_packages))
 
 
@@ -423,7 +798,83 @@ class ObjFilter(FilterSet):
         if not value:
             return qs
         enabled = value == "1"
-        return qs.filter(enabled=enabled)
+        if enabled:
+            return qs.filter(enabled=True, vendor__enabled=True)
+        return qs.filter(enabled=False)
+
+    @action(methods=["POST"], detail=False)
+    def fetch_k8s_deployment_yaml(self, request):
+        """按 namespace + name 拉真实 k8s deployment YAML(给前端 diff 模态按需用)。
+
+        前端 modal 默认显示文字描述(issue + 修复建议),点"查看实际 deployment"
+        才 fetch 一次,减少不必要请求。SSRF 校验复用 _guard_kubeconfig。
+        前端传 skill_id,后端按 skill_id → cluster_name 找 kubeconfig,不暴露给前端。
+        """
+        from kubernetes import client
+
+        namespace = (request.data.get("namespace") or "").strip()
+        name = (request.data.get("name") or "").strip()
+        cluster_name = (request.data.get("cluster_name") or "").strip()
+        skill_id = request.data.get("skill_id")
+        if not namespace or not name or not skill_id or not cluster_name:
+            return Response(
+                {"result": False, "message": "namespace, name, cluster_name, skill_id are required", "code": "40000"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        try:
+            # 按 skill_id 查 LLMSkill 找匹配的 kubernetes_instances
+
+            skill = LLMSkill.objects.filter(id=skill_id).first()
+            if not skill or not skill.tools:
+                return Response(
+                    {"result": False, "message": "skill not found or no tools", "code": "40400"},
+                    status=status.HTTP_404_NOT_FOUND,
+                )
+            kubeconfig_data = None
+            for tool in skill.tools:
+                if tool.get("name") != "kubernetes":
+                    continue
+                for kw in tool.get("kwargs") or []:
+                    if kw.get("key") != "kubernetes_instances":
+                        continue
+                    instances = kw.get("value")
+                    if not isinstance(instances, list):
+                        try:
+                            instances = json.loads(instances)
+                        except Exception:
+                            continue
+                    for inst in instances:
+                        if isinstance(inst, dict) and inst.get("name") == cluster_name:
+                            kubeconfig_data = inst.get("kubeconfig_data")
+                            break
+                if kubeconfig_data:
+                    break
+            if not kubeconfig_data:
+                return Response(
+                    {"result": False, "message": f"cluster {cluster_name} not found in skill tools", "code": "40400"},
+                    status=status.HTTP_404_NOT_FOUND,
+                )
+            self._guard_kubeconfig(kubeconfig_data)
+
+            instance_cfg = build_kubernetes_config_from_instance({"kubeconfig_data": kubeconfig_data})
+            configuration = client.Configuration()
+            if instance_cfg.get("verify_ssl") is not None:
+                configuration.verify_ssl = instance_cfg["verify_ssl"]
+            api_client = client.ApiClient(configuration=configuration)
+            apps_v1 = client.AppsV1Api(api_client=api_client)
+            dep = apps_v1.read_namespaced_deployment(name, namespace)
+            manifest = api_client.sanitize_for_serialization(dep)
+            yaml_str = yaml.safe_dump(manifest, allow_unicode=True, sort_keys=False)
+            return Response(
+                {"result": True, "data": {"yaml": yaml_str, "name": name, "namespace": namespace}, "code": "20000"},
+                status=status.HTTP_200_OK,
+            )
+        except Exception as e:
+            logger.warning(f"fetch_k8s_deployment_yaml failed: {e}")
+            return Response(
+                {"result": False, "message": str(e), "code": "50000"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
 
 
 class LLMModelViewSet(VendorModelMixin, AuthViewSet):
@@ -506,6 +957,10 @@ class LLMModelViewSet(VendorModelMixin, AuthViewSet):
             if self.loader:
                 message = message.format(validate_msg=validate_msg)
             return JsonResponse({"result": False, "message": message})
+        try:
+            context_window_tokens = parse_context_window_tokens(params.get("context_window_tokens"))
+        except ValueError as error:
+            return JsonResponse({"result": False, "message": str(error)})
         LLMModel.objects.create(
             name=params["name"],
             vendor_id=params["vendor"],
@@ -514,6 +969,8 @@ class LLMModelViewSet(VendorModelMixin, AuthViewSet):
             team=params.get("team"),
             label=params.get("label"),
             is_build_in=False,
+            is_multimodal=params.get("is_multimodal", True),
+            context_window_tokens=context_window_tokens,
         )
         response = JsonResponse({"result": True})
         log_operation(request, "create", "opspilot", f"新增模型: {params['name']}")
@@ -590,12 +1047,13 @@ class SkillRequestLogViewSet(LanguageViewSet):
             message = self.loader.get("error.skill_not_found") if self.loader else "Skill not found"
             return JsonResponse({"result": False, "message": message})
 
-        # 验证 current_team 权限
+        # 验证 current_team 权限。模块角色不必属于该组织，但仍只能看当前组织下的技能日志。
         if not request.user.is_superuser:
             current_team = self._parse_current_team_cookie(request)
-            user_group_ids = {g["id"] for g in getattr(request.user, "group_list", [])}
-            if current_team not in user_group_ids:
-                raise PermissionDenied(self.loader.get("error.no_permission_access_team") if self.loader else "无权访问该团队数据")
+            if not has_unrestricted_org_scope(request.user, "opspilot"):
+                user_group_ids = {g["id"] for g in getattr(request.user, "group_list", [])}
+                if current_team not in user_group_ids:
+                    raise PermissionDenied(self.loader.get("error.no_permission_access_team") if self.loader else "无权访问该团队数据")
             if current_team not in (skill.team or []):
                 raise PermissionDenied(self.loader.get("error.no_permission_access_skill") if self.loader else "无权访问该技能的日志")
 
@@ -611,8 +1069,97 @@ class SkillPackageViewSet(AuthViewSet):
     queryset = SkillPackage.objects.all().order_by("-id")
     permission_key = "tools"
 
+    @staticmethod
+    def _cleanup_storage_path(storage_path_text: str) -> bool:
+        """删技能包时清掉磁盘 storage_path(物化的 SKILL.md + extracted 资源)。
+
+        Safety:目标路径必须落在 DEFAULT_SKILL_PACKAGE_ROOT 之下,避免 storage_path
+        被恶意改成 host 任意路径后误删。失败只 warn 不抛——留个孤儿目录比
+        直接拒绝删除友好,管理员可以手动 rmtree。
+        """
+        if not storage_path_text:
+            return False
+        try:
+            target = Path(storage_path_text).resolve()
+            root = DEFAULT_SKILL_PACKAGE_ROOT.resolve()
+            if root in target.parents and target.exists():
+                shutil.rmtree(target)
+                logger.info("[skill-package] 清理磁盘目录: %s", target)
+                return True
+        except Exception as e:
+            logger.warning("[skill-package] 清理磁盘目录失败 %s: %r", storage_path_text, e)
+        return False
+
+    def get_queryset_by_permission(self, request, queryset, permission_key=None):
+        """技能包按调用者的域可见，不再按分组或工具实例规则过滤。"""
+        user = getattr(request, "user", None)
+        if not user:
+            message = self.loader.get("error.user_not_found") if self.loader else "User not found in request"
+            return self.value_error(message)
+        if not has_unrestricted_org_scope(user):
+            current_team = self._parse_current_team_cookie(request)
+            if current_team not in user_group_id_set(user):
+                raise PermissionDenied(team_access_denied_message(request, getattr(self, "loader", None)))
+        domain = getattr(user, "domain", "") or ""
+        return queryset.filter(domain=domain)
+
+    def get_has_permission(self, user, instance, current_team, is_list=False, is_check=False, include_children=False):
+        """同一域即可查看和操作。分组不作为技能包的行级边界。"""
+        return (getattr(user, "domain", "") or "") == (getattr(instance, "domain", "") or "")
+
+    def _validate_update_access(self, request, instance, data):
+        """允许同域其他分组修改标签。不要求当前组属于技能包的分组。"""
+        user = getattr(request, "user", None)
+        if bypasses_write_guard(user):
+            return None
+        if getattr(user, "is_auditor", False):
+            message = self.loader.get("error.no_permission_update") if self.loader else "User does not have permission to update this instance"
+            return self.value_error(message)
+        current_team = self._parse_current_team_cookie(request, default=None)
+        if current_team is None:
+            message = self.loader.get("error.invalid_current_team") if self.loader else "Invalid current_team cookie"
+            return self.value_error(message)
+        if not has_unrestricted_org_scope(user) and current_team not in user_group_id_set(user):
+            raise PermissionDenied(team_access_denied_message(request, getattr(self, "loader", None)))
+        if not self.get_has_permission(user, instance, current_team):
+            message = self.loader.get("error.no_permission_update") if self.loader else "User does not have permission to update this instance"
+            return self.value_error(message)
+        return None
+
+    @staticmethod
+    def _drop_incoming_team(request):
+        data = getattr(request, "data", None)
+        if not isinstance(data, dict) or "team" not in data:
+            return
+        if getattr(data, "_mutable", None) is False:
+            data._mutable = True
+            data.pop("team", None)
+            data._mutable = False
+            return
+        data.pop("team", None)
+
+    @HasPermission("tool_list-Delete")
+    def destroy(self, request, *args, **kwargs):
+        """删技能包:DRF 默认 destroy 删 DB 行,再调 _cleanup_storage_path 清磁盘。"""
+        instance = self.get_object()
+        if getattr(instance, "is_build_in", False):
+            return Response(
+                {"result": False, "message": user_message(request, "error.builtin_skill_package_not_deletable", "内置技能包不可删除", self.loader)},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        storage_path_text = str(getattr(instance, "storage_path", "") or "")
+        response = super().destroy(request, *args, **kwargs)
+        if not SkillPackage.objects.filter(pk=instance.pk).exists():
+            self._cleanup_storage_path(storage_path_text)
+        return response
+
     def get_queryset(self):
         queryset = super().get_queryset()
+        user = getattr(getattr(self, "request", None), "user", None)
+        if not getattr(user, "is_authenticated", False):
+            queryset = queryset.none()
+        else:
+            queryset = queryset.filter(domain=getattr(user, "domain", "") or "")
         is_enabled = self.request.query_params.get("is_enabled")
         if is_enabled not in (None, ""):
             queryset = queryset.filter(is_enabled=str(is_enabled).lower() in ("1", "true", "yes"))
@@ -620,41 +1167,57 @@ class SkillPackageViewSet(AuthViewSet):
         keyword = (self.request.query_params.get("search") or "").strip()
         if keyword:
             queryset = queryset.filter(
-                Q(name__icontains=keyword)
-                | Q(package_id__icontains=keyword)
-                | Q(description__icontains=keyword)
-                | Q(category__icontains=keyword)
+                Q(name__icontains=keyword) | Q(package_id__icontains=keyword) | Q(description__icontains=keyword) | Q(category__icontains=keyword)
             )
         return queryset
 
-    @HasPermission("tools_list-View")
+    @HasPermission("tool_list-View")
     def list(self, request, *args, **kwargs):
         return super().list(request, *args, **kwargs)
 
-    @HasPermission("tools_list-View")
+    @HasPermission("tool_list-View")
     def retrieve(self, request, *args, **kwargs):
         return super().retrieve(request, *args, **kwargs)
 
-    @HasPermission("tools_list-Edit")
+    @HasPermission("tool_list-Edit")
     def update(self, request, *args, **kwargs):
+        self._drop_incoming_team(request)
         return super().update(request, *args, **kwargs)
 
-    @HasPermission("tools_list-Edit")
+    @HasPermission("tool_list-Edit")
     def partial_update(self, request, *args, **kwargs):
         return super().partial_update(request, *args, **kwargs)
 
-    @HasPermission("tools_list-Delete")
-    def destroy(self, request, *args, **kwargs):
-        return super().destroy(request, *args, **kwargs)
+    def _skill_package_import_message(self, request, exc: ValueError) -> str:
+        """导入失败时按页面语言返回文案。导入器仍抛中文原句，这里只翻译返回给页面的句子。"""
+        text = str(exc)
+        if text == "技能包文件不存在":
+            return user_message(request, "error.skill_package_file_missing", text, self.loader)
+        missing_prefix = "技能包缺少 "
+        if text.startswith(missing_prefix):
+            template = user_message(
+                request,
+                "error.skill_package_missing_file",
+                "技能包缺少 {filename}",
+                self.loader,
+            )
+            return template.format(filename=text[len(missing_prefix) :])
+        return text
 
     @action(methods=["POST"], detail=False)
-    @HasPermission("tools_list-Add")
+    @HasPermission("tool_list-Add")
     def import_zip(self, request):
         upload = request.FILES.get("file")
         if not upload:
-            return Response({"result": False, "message": "请上传技能包 ZIP 文件"}, status=status.HTTP_400_BAD_REQUEST)
+            return Response(
+                {"result": False, "message": user_message(request, "error.skill_package_zip_required", "请上传技能包 ZIP 文件", self.loader)},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         if not upload.name.lower().endswith(".zip"):
-            return Response({"result": False, "message": "技能包必须是 ZIP 文件"}, status=status.HTTP_400_BAD_REQUEST)
+            return Response(
+                {"result": False, "message": user_message(request, "error.skill_package_must_be_zip", "技能包必须是 ZIP 文件", self.loader)},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
         temp_path = ""
         try:
@@ -695,7 +1258,10 @@ class SkillPackageViewSet(AuthViewSet):
             log_operation(request, "create", "opspilot", f"导入技能包: {package.name}")
             return Response({"result": True, "data": serializer.data})
         except ValueError as exc:
-            return Response({"result": False, "message": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+            return Response(
+                {"result": False, "message": self._skill_package_import_message(request, exc)},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         except Exception as exc:
             logger.exception("Import skill package failed")
             return Response({"result": False, "message": str(exc)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
@@ -705,6 +1271,68 @@ class SkillPackageViewSet(AuthViewSet):
                     os.unlink(temp_path)
                 except OSError:
                     pass
+
+    @action(methods=["POST"], detail=False)
+    @HasPermission("tool_list-Add")
+    def import_local(self, request):
+        """从本地服务器目录导入技能包。
+
+        适配 Anthropic Agent Skills 风格的本地目录(如从 GitHub 下载的
+        ``<repo>/<skill-name>/SKILL.md`` 布局)。
+        与 ``import_zip`` 共享同一存储布局,DB 行通过 ``package_id+version+domain``
+        去重,多次导入同一包会覆盖。
+
+        请求参数:
+          source_dir: 绝对路径,必须在 ``DEFAULT_SKILL_PACKAGE_ROOT`` 之下(防越界)。
+        """
+        source_dir = (request.data.get("source_dir") or "").strip()
+        if not source_dir:
+            return Response(
+                {"result": False, "message": "请提供技能包目录路径(source_dir)"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            organization_id = str(request.COOKIES.get("current_team") or "default")
+            result = SkillPackageImporter().import_local_dir(source_dir, organization_id=organization_id)
+            domain = getattr(request.user, "domain", "domain.com") or "domain.com"
+            team = [int(organization_id)] if organization_id.isdigit() else []
+            package, created = SkillPackage.objects.update_or_create(
+                package_id=result.skill_id,
+                version=result.version,
+                domain=domain,
+                defaults={
+                    "name": result.name,
+                    "description": result.description,
+                    "category": result.category,
+                    "source_type": "local",
+                    "source_url": source_dir,
+                    "storage_path": str(result.storage_path),
+                    "manifest": result.manifest,
+                    "skill_markdown": result.skill_markdown,
+                    "required_tools": result.required_tools,
+                    "triggers": result.triggers,
+                    "team": team,
+                    "updated_by": request.user.username,
+                    "updated_by_domain": domain,
+                    "is_enabled": True,
+                },
+            )
+            if created:
+                package.created_by = request.user.username
+                package.domain = domain
+                package.save(update_fields=["created_by", "domain"])
+            serializer = self.get_serializer(package)
+            log_operation(request, "create", "opspilot", f"导入技能包(本地): {package.name}")
+            return Response({"result": True, "data": serializer.data})
+        except ValueError as exc:
+            return Response(
+                {"result": False, "message": self._skill_package_import_message(request, exc)},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        except Exception as exc:
+            logger.exception("Import local skill package failed")
+            return Response({"result": False, "message": str(exc)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 class ToolsFilter(FilterSet):
@@ -717,10 +1345,57 @@ class SkillToolsViewSet(AuthViewSet):
     filterset_class = ToolsFilter
     permission_key = "tools"
 
+    def get_queryset_by_permission(self, request, queryset, permission_key=None):
+        """MCP 仍按分组过滤。内置工具对各组可见。"""
+        result = super().get_queryset_by_permission(request, queryset, permission_key)
+        if isinstance(result, JsonResponse):
+            return result
+        return (result | queryset.filter(is_build_in=True)).distinct()
+
+    def get_has_permission(self, user, instance, current_team, is_list=False, is_check=False, include_children=False):
+        if getattr(instance, "is_build_in", False):
+            return True
+        return super().get_has_permission(user, instance, current_team, is_list, is_check, include_children)
+
+    def _validate_update_access(self, request, instance, data):
+        if not getattr(instance, "is_build_in", False):
+            return super()._validate_update_access(request, instance, data)
+        user = getattr(request, "user", None)
+        if bypasses_write_guard(user):
+            return None
+        if getattr(user, "is_auditor", False):
+            message = self.loader.get("error.no_permission_update") if self.loader else "User does not have permission to update this instance"
+            return self.value_error(message)
+        current_team = self._parse_current_team_cookie(request, default=None)
+        if current_team is None:
+            message = self.loader.get("error.invalid_current_team") if self.loader else "Invalid current_team cookie"
+            return self.value_error(message)
+        if not has_unrestricted_org_scope(user) and current_team not in user_group_id_set(user):
+            raise PermissionDenied(team_access_denied_message(request, getattr(self, "loader", None)))
+        return None
+
+    def get_queryset(self):
+        hidden = ToolsLoader.CATALOG_HIDDEN_TOOL_NAMES | picker_hidden_catalog_names()
+        return super().get_queryset().exclude(is_build_in=True, name__in=hidden)
+
     def _ssrf_error_response(self, error):
-        """统一的 SSRF 拦截响应（保持 {result, message} 形状）。"""
-        message = self.loader.get("error.connection_target_forbidden") if self.loader else "Connection target is not allowed"
-        return JsonResponse({"result": False, "message": f"{message}: {error}"}, status=status.HTTP_400_BAD_REQUEST)
+        """统一 SSRF 拦截响应，并为可通过白名单放行的目标提供稳定契约。"""
+        error_code = getattr(error, "code", "CONNECTION_TARGET_FORBIDDEN")
+        if error_code == "NETWORK_WHITELIST_REQUIRED":
+            return JsonResponse(
+                build_network_whitelist_error_payload(self.loader),
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        message = (
+            self.loader.get("error.connection_target_forbidden", "Connection target is not allowed")
+            if self.loader
+            else "Connection target is not allowed"
+        )
+        return JsonResponse(
+            {"result": False, "code": error_code, "message": message},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
 
     @staticmethod
     def _guard_connection_host(host, port=None):
@@ -739,8 +1414,6 @@ class SkillToolsViewSet(AuthViewSet):
         # 去除可能误带的协议前缀，仅取主机名用于校验。
         netloc = host
         if "://" in netloc:
-            from urllib.parse import urlparse
-
             netloc = urlparse(host).hostname or host
         target = f"http://{netloc}"
         if port not in (None, ""):
@@ -763,7 +1436,6 @@ class SkillToolsViewSet(AuthViewSet):
         """
         if not kubeconfig_data or not str(kubeconfig_data).strip():
             return
-        import yaml
 
         try:
             kubeconfig = yaml.safe_load(kubeconfig_data)
@@ -780,6 +1452,58 @@ class SkillToolsViewSet(AuthViewSet):
             if server:
                 SSRFValidator.validate(str(server).strip())
 
+    @action(detail=False, methods=["get"], url_path="timeseries_predict_servings")
+    @HasPermission("tool_list-View")
+    def timeseries_predict_servings(self, request):
+        """列出当前组织可选的时序预测服务，供智能体绑定。"""
+        # 延迟导入：mlops.nats_api 会拉起时序预测视图，避免 OpsPilot 启动时加载。
+        from apps.mlops.nats_api import get_mlops_module_data
+
+        team_id = get_current_team(request)
+        if not team_id:
+            return Response({"result": False, "message": "当前组织不能为空"}, status=status.HTTP_400_BAD_REQUEST)
+        actor_context = {
+            "is_superuser": bool(getattr(request.user, "is_superuser", False)),
+            "group_list": getattr(request.user, "group_list", None) or [],
+            "locale": getattr(request.user, "locale", None) or "zh-Hans",
+        }
+        result = get_mlops_module_data(
+            "serving",
+            "timeseries_predict_serving",
+            1,
+            500,
+            team_id,
+            actor_context=actor_context,
+            predictable_only=True,
+        )
+        return Response(result)
+
+    @action(detail=False, methods=["get"], url_path="log_clustering_servings")
+    @HasPermission("tool_list-View")
+    def log_clustering_servings(self, request):
+        """列出当前组织可选的日志聚类发布记录，供智能体绑定。"""
+        # 延迟导入：mlops.nats_api 会拉起预测视图，避免 OpsPilot 启动时加载。
+        from apps.mlops.nats_api import get_mlops_module_data
+
+        team_id = get_current_team(request)
+        if not team_id:
+            return Response({"result": False, "message": "当前组织不能为空"}, status=status.HTTP_400_BAD_REQUEST)
+        actor_context = {
+            "is_superuser": bool(getattr(request.user, "is_superuser", False)),
+            "group_list": getattr(request.user, "group_list", None) or [],
+            "locale": getattr(request.user, "locale", None) or "zh-Hans",
+        }
+        result = get_mlops_module_data(
+            "serving",
+            "log_clustering_serving",
+            1,
+            500,
+            team_id,
+            actor_context=actor_context,
+            predictable_only=True,
+        )
+        return Response(result)
+
     @HasPermission("tool_list-View")
     def list(self, request, *args, **kwargs):
         response = super().list(request, *args, **kwargs)
@@ -789,6 +1513,12 @@ class SkillToolsViewSet(AuthViewSet):
                 response.data.append(build_builtin_attachment_file_tool(loader))
             if not any(item.get("name") == BUILTIN_MONITOR_TOOL_NAME for item in response.data):
                 response.data.append(build_builtin_monitor_tool(loader))
+            if not any(item.get("name") == BUILTIN_CMDB_TOOL_NAME for item in response.data):
+                response.data.append(build_builtin_cmdb_tool(loader))
+            if not any(item.get("name") == BUILTIN_ALERTS_TOOL_NAME for item in response.data):
+                response.data.append(build_builtin_alerts_tool(loader))
+            if not any(item.get("name") == BUILTIN_LOG_TOOL_NAME for item in response.data):
+                response.data.append(build_builtin_log_tool(loader))
             if not any(item.get("name") == BUILTIN_REDIS_TOOL_NAME for item in response.data):
                 response.data.append(build_builtin_redis_tool(loader))
             if not any(item.get("name") == BUILTIN_MYSQL_TOOL_NAME for item in response.data):
@@ -797,10 +1527,34 @@ class SkillToolsViewSet(AuthViewSet):
                 response.data.append(build_builtin_oracle_tool(loader))
             if not any(item.get("name") == BUILTIN_MSSQL_TOOL_NAME for item in response.data):
                 response.data.append(build_builtin_mssql_tool(loader))
+            if not any(item.get("name") == BUILTIN_ACTIVEDIRECTORY_TOOL_NAME for item in response.data):
+                response.data.append(build_builtin_activedirectory_tool(loader))
+            if not any(item.get("name") == BUILTIN_MLOPS_TOOL_NAME for item in response.data):
+                response.data.append(build_builtin_mlops_tool(loader))
+            if not any(item.get("name") == BUILTIN_JOB_MGMT_TOOL_NAME for item in response.data):
+                response.data.append(build_builtin_job_mgmt_tool(loader))
+            if not any(item.get("name") == BUILTIN_CONVERSATION_SKILL_PACKAGE_TOOL_NAME for item in response.data):
+                response.data.append(build_builtin_conversation_skill_package_tool(loader))
+            for item in response.data:
+                if isinstance(item, dict) and isinstance(item.get("id"), int) and item["id"] < 0:
+                    apply_fallback_tool_tags(item)
         return response
+
+    def _seal_tool_params_request(self, request):
+        data = request.data
+        if not isinstance(data, dict) or not isinstance(data.get("params"), dict):
+            return None
+        try:
+            data["params"] = seal_tool_params(data["params"], VaultActor.from_request(request))
+        except VaultSaveRejected as exc:
+            return JsonResponse({"result": False, "message": str(exc)})
+        return None
 
     @HasPermission("tool_list-Add")
     def create(self, request, *args, **kwargs):
+        rejected = self._seal_tool_params_request(request)
+        if rejected is not None:
+            return rejected
         response = super().create(request, *args, **kwargs)
         if response.status_code >= 200 and response.status_code < 300:
             tool_name = response.data.get("name") if isinstance(response.data, dict) else None
@@ -811,6 +1565,11 @@ class SkillToolsViewSet(AuthViewSet):
 
     @HasPermission("tool_list-Setting")
     def update(self, request, *args, **kwargs):
+        instance = self.get_object()
+        if not getattr(instance, "is_build_in", False):
+            rejected = self._seal_tool_params_request(request)
+            if rejected is not None:
+                return rejected
         response = super().update(request, *args, **kwargs)
         if response.status_code >= 200 and response.status_code < 300:
             tool_name = response.data.get("name") if isinstance(response.data, dict) else None
@@ -821,12 +1580,19 @@ class SkillToolsViewSet(AuthViewSet):
 
     @HasPermission("tool_list-Delete")
     def destroy(self, request, *args, **kwargs):
+        instance = self.get_object()
+        if getattr(instance, "is_build_in", False):
+            return Response(
+                {"result": False, "message": user_message(request, "error.builtin_tool_not_deletable", "内置工具不可删除", self.loader)},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         response = super().destroy(request, *args, **kwargs)
-        if response.status_code >= 200 and response.status_code < 300:
-            tool_name = response.data.get("name") if isinstance(response.data, dict) else None
-            if not tool_name:
-                tool_name = request.data.get("name", "")
-            log_operation(request, "delete", "opspilot", f"删除工具: {tool_name}")
+        if SkillTools.objects.filter(pk=instance.pk).exists():
+            return response
+        tool_name = response.data.get("name") if isinstance(response.data, dict) else None
+        if not tool_name:
+            tool_name = request.data.get("name", "")
+        log_operation(request, "delete", "opspilot", f"删除工具: {tool_name}")
         return response
 
     @action(methods=["POST"], detail=False)
@@ -878,6 +1644,15 @@ class SkillToolsViewSet(AuthViewSet):
             message = self.loader.get("error.mcp_server_url_forbidden") if self.loader else "MCP server URL is not allowed"
             return JsonResponse({"result": False, "message": f"{message}: {error}"})
 
+        if isinstance(request.data, dict) and params_claim_vault(request.data):
+            try:
+                _opened, vault_token = open_mcp_submission(request.data, VaultActor.from_request(request))
+            except VaultTestRejected as exc:
+                return JsonResponse({"result": False, "message": str(exc)})
+            if vault_token is not None:
+                auth_token = vault_token
+                enable_auth = True
+
         # 先查缓存（非强制刷新时）
         if not force_refresh:
             cached_tools = get_cached_mcp_tools(server_url, auth_token, transport)
@@ -914,7 +1689,8 @@ class SkillToolsViewSet(AuthViewSet):
             self._guard_connection_url(request.data.get("url"))
             if not request.data.get("url"):
                 self._guard_connection_host(request.data.get("host"), request.data.get("port"))
-            instance = normalize_redis_instance(request.data)
+            opened = open_for_test("redis", request.data, VaultActor.from_request(request))
+            instance = normalize_redis_instance(opened)
             if test_redis_instance(instance):
                 return JsonResponse({"result": True, "data": {"success": True}})
         except SSRFError as error:
@@ -932,7 +1708,8 @@ class SkillToolsViewSet(AuthViewSet):
     def test_mysql_connection(self, request):
         try:
             self._guard_connection_host(request.data.get("host"), request.data.get("port"))
-            instance = normalize_mysql_instance(request.data)
+            opened = open_for_test("mysql", request.data, VaultActor.from_request(request))
+            instance = normalize_mysql_instance(opened)
             if test_mysql_instance(instance):
                 return JsonResponse({"result": True, "data": {"success": True}})
         except SSRFError as error:
@@ -948,7 +1725,8 @@ class SkillToolsViewSet(AuthViewSet):
     def test_oracle_connection(self, request):
         try:
             self._guard_connection_host(request.data.get("host"), request.data.get("port"))
-            instance = normalize_oracle_instance(request.data)
+            opened = open_for_test("oracle", request.data, VaultActor.from_request(request))
+            instance = normalize_oracle_instance(opened)
             if test_oracle_instance(instance):
                 return JsonResponse({"result": True, "data": {"success": True}})
         except SSRFError as error:
@@ -966,7 +1744,8 @@ class SkillToolsViewSet(AuthViewSet):
 
         try:
             self._guard_connection_host(request.data.get("host"), request.data.get("port"))
-            instance = normalize_mssql_instance(request.data)
+            opened = open_for_test("mssql", request.data, VaultActor.from_request(request))
+            instance = normalize_mssql_instance(opened)
             if test_mssql_instance(instance):
                 return JsonResponse({"result": True, "data": {"success": True}})
         except SSRFError as error:
@@ -982,7 +1761,8 @@ class SkillToolsViewSet(AuthViewSet):
     def test_postgres_connection(self, request):
         try:
             self._guard_connection_host(request.data.get("host"), request.data.get("port"))
-            instance = normalize_postgres_instance(request.data)
+            opened = open_for_test("postgres", request.data, VaultActor.from_request(request))
+            instance = normalize_postgres_instance(opened)
             if test_postgres_instance(instance):
                 return JsonResponse({"result": True, "data": {"success": True}})
         except SSRFError as error:
@@ -998,7 +1778,8 @@ class SkillToolsViewSet(AuthViewSet):
     def test_es_connection(self, request):
         try:
             self._guard_connection_url(request.data.get("url"))
-            instance = normalize_es_instance(request.data)
+            opened = open_for_test("elasticsearch", request.data, VaultActor.from_request(request))
+            instance = normalize_es_instance(opened)
             if test_es_instance(instance):
                 return JsonResponse({"result": True, "data": {"success": True}})
         except SSRFError as error:
@@ -1014,7 +1795,8 @@ class SkillToolsViewSet(AuthViewSet):
     def test_jenkins_connection(self, request):
         try:
             self._guard_connection_url(request.data.get("jenkins_url"))
-            instance = normalize_jenkins_instance(request.data)
+            opened = open_for_test("jenkins", request.data, VaultActor.from_request(request))
+            instance = normalize_jenkins_instance(opened)
             if test_jenkins_instance(instance):
                 return JsonResponse({"result": True, "data": {"success": True}})
         except SSRFError as error:
@@ -1030,7 +1812,9 @@ class SkillToolsViewSet(AuthViewSet):
     def test_kubernetes_connection(self, request):
         try:
             self._guard_kubeconfig(request.data.get("kubeconfig_data"))
-            instance = normalize_kubernetes_instance(request.data)
+            opened = open_for_test("kubernetes", request.data, VaultActor.from_request(request))
+            self._guard_kubeconfig(opened.get("kubeconfig_data"))
+            instance = normalize_kubernetes_instance(opened)
             if test_kubernetes_instance(instance):
                 return JsonResponse({"result": True, "data": {"success": True}})
         except SSRFError as error:
@@ -1040,3 +1824,22 @@ class SkillToolsViewSet(AuthViewSet):
         except Exception as error:
             return JsonResponse({"result": False, "message": f"Kubernetes connection test failed: {error}"}, status=status.HTTP_400_BAD_REQUEST)
         return JsonResponse({"result": False, "message": "Kubernetes connection test failed"}, status=status.HTTP_400_BAD_REQUEST)
+
+    @action(methods=["POST"], detail=False)
+    @HasPermission("tool_list-View")
+    def test_ad_connection(self, request):
+        from apps.opspilot.metis.llm.tools.activedirectory.connection import normalize_ad_instance, test_ad_instance
+
+        try:
+            self._guard_connection_host(request.data.get("host"), request.data.get("port"))
+            opened = open_for_test("activedirectory", request.data, VaultActor.from_request(request))
+            instance = normalize_ad_instance(opened)
+            if test_ad_instance(instance):
+                return JsonResponse({"result": True, "data": {"success": True}})
+        except SSRFError as error:
+            return self._ssrf_error_response(error)
+        except ValueError as error:
+            return JsonResponse({"result": False, "message": str(error)}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as error:
+            return JsonResponse({"result": False, "message": f"Active Directory connection test failed: {error}"}, status=status.HTTP_400_BAD_REQUEST)
+        return JsonResponse({"result": False, "message": "Active Directory connection test failed"}, status=status.HTTP_400_BAD_REQUEST)

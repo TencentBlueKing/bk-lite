@@ -33,6 +33,9 @@ from pathlib import Path
 import pytest
 import yaml
 
+from apps.core.utils.loader import LanguageLoader
+from apps.monitor.tests.snmp_contract_helpers import same_metric_field
+
 SERVER_ROOT = Path(__file__).resolve().parents[3]
 PLUGINS = SERVER_ROOT / "apps" / "monitor" / "support-files" / "plugins" / "Telegraf"
 FH_DIR = PLUGINS / "snmp" / "switch_fiberhome"
@@ -93,7 +96,7 @@ def toml_text():
 @pytest.fixture(scope="module")
 def languages():
     return {
-        lang: yaml.safe_load((LANGUAGE_DIR / f"{lang}.yaml").read_text(encoding="utf-8"))
+        lang: LanguageLoader("monitor", lang).translations
         for lang in ("zh-Hans", "en")
     }
 
@@ -216,9 +219,7 @@ def test_interface_hc_metrics_match_cisco(metrics, cisco_metrics):
     for name in INTERFACE_METRICS:
         assert name in fh, f"{name} must be declared"
         for field in ("metric_group", "unit", "query", "dimensions"):
-            assert fh[name][field] == cis[name][field], f"{name}.{field} drift vs Cisco"
-
-
+            assert same_metric_field(field, fh[name][field], cis[name][field]), f"{name}.{field} drift vs Cisco"
 @pytest.mark.unit
 def test_toml_collects_ifhc_counters(toml_text):
     assert "ifHCInOctets" in toml_text and "ifHCOutOctets" in toml_text
@@ -451,5 +452,7 @@ def test_shared_dashboard_no_brand_special_case():
 # --------------------------------------------------------------------------- #
 @pytest.mark.unit
 def test_passwords_use_template_vars_not_plaintext(toml_text):
-    for field in ("auth_password", "priv_password"):
-        assert f'{field} = "{{{{ {field} }}}}"' in toml_text, f"{field} must be templated"
+    assert 'auth_password = "${AUTH_PASSWORD__{{ config_id }}}"' in toml_text
+    assert 'priv_password = "${PRIV_PASSWORD__{{ config_id }}}"' in toml_text
+    assert '{{ auth_password }}' not in toml_text
+    assert '{{ priv_password }}' not in toml_text

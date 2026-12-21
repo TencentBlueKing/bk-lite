@@ -1,17 +1,43 @@
 """指标查询服务 - 负责指标数据的查询和格式化"""
 
+import copy
 import json
 import math
+import re
 
 from apps.core.exceptions.base_app_exception import BaseAppException
+from apps.core.logger import celery_logger as logger
+from apps.monitor.constants.alert_policy import AlertConstants
 from apps.monitor.expression.conditions import compile_filter_to_query
 from apps.monitor.expression.query import build_formula_query
 from apps.monitor.models import Metric
-from apps.monitor.tasks.utils.policy_methods import METHOD, period_to_seconds, query_formula_policy_metrics
-from apps.monitor.utils.dimension import parse_instance_id
-from apps.monitor.utils.victoriametrics_api import VictoriaMetricsAPI
+from apps.monitor.tasks.utils.policy_methods import (
+    COMPARE_MODE_ABSOLUTE,
+    COMPARE_MODE_TIMELEFT,
+    compile_baseline_query,
+    compile_existence_query,
+    compile_policy_query,
+    compile_window_query,
+)
+from apps.monitor.tasks.utils.policy_methods import format_period as format_policy_period
+from apps.monitor.tasks.utils.policy_methods import period_to_seconds, resolve_result_unit
+from apps.monitor.tasks.utils.policy_multi import (
+    condition_metric_items,
+    condition_policy_like,
+    formula_query_condition,
+    is_formula_condition,
+    is_multi_query,
+    multi_queries,
+)
+from apps.monitor.utils.dimension import (
+    ScopedInstanceMatcher,
+    build_dimensions,
+    is_metric_instance_fingerprint,
+    metric_instance_storage_key,
+    parse_instance_id,
+)
 from apps.monitor.utils.unit_converter import UnitConverter
-from apps.core.logger import celery_logger as logger
+from apps.monitor.utils.victoriametrics_api import VictoriaMetricsAPI
 
 
 def _parse_finite_float(value):
@@ -46,12 +72,19 @@ class MetricQueryService:
         self.instance_id_keys = None
         self.metric = None
         self.compiled_formula = None
-        # 单位转换配置
+        self._multi_metrics = None
+        self._scoped_instance_matcher = ScopedInstanceMatcher(
+            getattr(getattr(self.policy, "monitor_object", None), "instance_id_keys", None) or [],
+            self.instances_map,
+        )
+        self._result_unit = resolve_result_unit(self.policy)
         self._unit_conversion_enabled = bool(
-            self.policy.metric_unit
+            self._result_unit.conversion_enabled
+            and self.policy.metric_unit
             and self.policy.calculation_unit
             and self.policy.metric_unit != self.policy.calculation_unit
         )
+        self._overlay_last_values = None
 
     def set_monitor_obj_instance_key(self):
         """设置监控对象实例标识键
@@ -68,18 +101,20 @@ class MetricQueryService:
             if self.policy.collect_type == "trap":
                 self.instance_id_keys = ["source"]
             else:
-                self.instance_id_keys = self.policy.query_condition.get(
-                    "instance_id_keys", ["instance_id"]
-                )
+                self.instance_id_keys = self.policy.query_condition.get("instance_id_keys", ["instance_id"])
             return
 
         if query_type == "formula":
             self._ensure_formula_compiled()
             return
 
+        if query_type == "multi":
+            self._load_multi_metrics()
+            return
+
         # Metric类型: 从metric配置中获取instance_id_keys
         metric_id = self.policy.query_condition["metric_id"]
-        self.metric = Metric.objects.filter(id=metric_id).first()
+        self.metric = Metric.objects.filter(id=metric_id).select_related("monitor_plugin").first()
 
         if not self.metric:
             raise BaseAppException(f"metric does not exist [{metric_id}]")
@@ -90,34 +125,25 @@ class MetricQueryService:
         """格式化周期为VictoriaMetrics查询步长格式
 
         Args:
-            period: 周期配置 {"type": "min|hour|day", "value": int}
+            period: 周期配置 {"type": "sec|min|hour|day", "value": int}
             points: 兼容参数，不改变步长；连续触发只扩展查询范围
 
         Returns:
-            str: 格式化后的步长字符串,如 "5m", "1h", "1d"
+            str: 格式化后的步长字符串,如 "10s", "5m", "1h", "1d"
 
         Raises:
             BaseAppException: 周期为空或类型无效
         """
         if not period:
             raise BaseAppException("policy period is empty")
+        return format_policy_period(period, points)
 
-        period_type = period["type"]
-        period_value = int(period["value"])
-
-        period_unit_map = {
-            "min": "m",
-            "hour": "h",
-            "day": "d",
-        }
-
-        if period_type not in period_unit_map:
-            raise BaseAppException(f"invalid period type: {period_type}")
-
-        return f"{period_value}{period_unit_map[period_type]}"
-
-    def format_pmq(self):
+    def format_pmq(self, base_filters=None):
         """格式化PromQL/MetricQL查询语句
+
+        Args:
+            base_filters: 注入到 ``__$labels__`` 的范围过滤条件（实例 selector）。
+                为空时保持原查询语义。
 
         Returns:
             str: 格式化后的查询语句
@@ -130,81 +156,188 @@ class MetricQueryService:
             return query_condition.get("query")
 
         if query_type == "formula":
-            return self._ensure_formula_compiled().query
+            if not base_filters:
+                return self._ensure_formula_compiled().query
+            return self._compile_scoped_formula(base_filters).query
 
-        return compile_filter_to_query(self.metric.query, query_condition.get("filter", []))
+        return compile_filter_to_query(
+            self.metric.query,
+            query_condition.get("filter", []),
+            base_filters=base_filters or None,
+            metric=self.metric,
+        )
 
-    def query_aggregation_metrics(self, period, points=1):
-        """查询聚合指标数据
+    def _scope_instance_id_keys(self):
+        """范围下推使用的对象身份键；无法可靠映射到 label 时返回空列表。"""
+        if self.policy.query_condition.get("type") not in ("metric", "formula", "multi"):
+            return []
+        if getattr(self.policy, "collect_type", "") == "trap":
+            return []
+        return list(self._scoped_instance_matcher.object_instance_id_keys)
+
+    def _scope_batches(self, instance_ids=None):
+        """把实例范围切成有界批次，每批是可注入 ``__$labels__`` 的 base_filters。
+
+        返回 ``[None]`` 表示不下推（无范围、pmq 查询或身份无法映射），
+        此时沿用 ``format_aggregation_metrics`` 的 Python 侧过滤。
+        """
+        keys = self._scope_instance_id_keys()
+        if not keys:
+            return [None]
+        ordered = list(instance_ids) if instance_ids is not None else list(self.instances_map)
+        if not ordered:
+            return [None]
+
+        values_by_id = {}
+        for instance_id in ordered:
+            values = parse_instance_id(instance_id)
+            if len(values) < len(keys) or any(value in (None, "") for value in values[: len(keys)]):
+                return [None]
+            values_by_id[instance_id] = values
+
+        batch_size = AlertConstants.SCAN_SCOPE_BATCH_SIZE
+        batches = []
+        for start in range(0, len(ordered), batch_size):
+            chunk = ordered[start : start + batch_size]
+            filters = []
+            for index, key in enumerate(keys):
+                label_values = sorted({str(values_by_id[item][index]) for item in chunk})
+                filters.append(
+                    {
+                        "name": key,
+                        "method": "=~",
+                        "value": "|".join(re.escape(value) for value in label_values),
+                    }
+                )
+            batches.append(filters)
+        return batches
+
+    def _compile_scoped_formula(self, base_filters):
+        refs = [item.get("ref") for item in self.policy.query_condition.get("queries") or [] if item.get("ref")]
+        compiled = build_formula_query(
+            self.policy.query_condition,
+            base_filters_by_ref={ref: base_filters for ref in refs},
+        )
+        if self.compiled_formula is None:
+            self.compiled_formula = compiled
+            self.instance_id_keys = list(compiled.group_by)
+        return compiled
+
+    @staticmethod
+    def _merge_range_payloads(payloads):
+        merged = None
+        results = []
+        for payload in payloads:
+            if not isinstance(payload, dict):
+                continue
+            if payload.get("status") not in (None, "success"):
+                # 保留错误响应原样交给调用方判定，不把部分成功伪装成完整结果。
+                return payload
+            data = payload.get("data") or {}
+            if merged is None:
+                merged = {key: value for key, value in payload.items() if key != "data"}
+                merged["data"] = {key: value for key, value in data.items() if key != "result"}
+            results.extend(data.get("result") or [])
+        if merged is None:
+            return {"data": {"result": []}}
+        merged["data"]["result"] = results
+        return merged
+
+    def _run_scoped_range(
+        self,
+        build_query,
+        period,
+        points=1,
+        instance_ids=None,
+        end_timestamp=None,
+        format_base=None,
+    ):
+        """按实例范围分批执行 query_range 并合并结果。
 
         Args:
-            period: 周期配置
-            points: 需要返回的连续汇聚点数；查询范围扩展为 period * points，步长仍为 period
-
-        Returns:
-            dict: VictoriaMetrics返回的指标数据
-
-        Raises:
-            BaseAppException: 算法方法无效时抛出
+            build_query: ``(base_query, step) -> promql``
+            instance_ids: 显式范围；None 表示使用策略 ``instances_map``。
+            end_timestamp: 窗口右端；None 表示 ``policy.last_run_time``。
         """
-        # 计算查询时间范围
-        end_timestamp = int(self.policy.last_run_time.timestamp())
+        if end_timestamp is None:
+            end_timestamp = int(self.policy.last_run_time.timestamp())
         period_seconds = period_to_seconds(period)
         points = max(1, int(points or 1))
         start_timestamp = end_timestamp - period_seconds * points
-
-        # 准备查询参数
-        query = self.format_pmq()
         step = self.format_period(period, points)
-        group_by = ",".join(self.get_result_group_by())
 
-        # 获取聚合方法
-        method = METHOD.get(self.policy.algorithm)
-        if not method:
-            raise BaseAppException(f"invalid algorithm method: {self.policy.algorithm}")
+        batches = self._scope_batches(instance_ids)
+        format_base = format_base or self.format_pmq
+        payloads = []
+        for base_filters in batches:
+            query = build_query(format_base(base_filters), step)
+            payload = VictoriaMetricsAPI().query_range(query, start_timestamp, end_timestamp, step)
+            if len(batches) == 1:
+                return payload
+            payloads.append(payload)
+        return self._merge_range_payloads(payloads)
 
-        if self.policy.query_condition.get("type") == "formula":
-            return query_formula_policy_metrics(
-                self.policy.algorithm,
-                query,
-                start_timestamp,
-                end_timestamp,
-                step,
+    def _compiled_group_by(self):
+        return ",".join(self.get_result_group_by())
+
+    def _build_policy_query(self, base_query, step):
+        return compile_policy_query(self.policy, base_query, step, self._compiled_group_by())
+
+    def query_comparison_metrics(self, period, points=1):
+        """带 algorithm / compare_mode 变换的比较查询。"""
+        if self.is_multi():
+            raise BaseAppException("多指标条件需要按条件分别查询")
+        return self._run_scoped_range(self._build_policy_query, period, points)
+
+    def query_multi_comparison_metrics(self, period, points=1, instance_ids=None, end_timestamp=None):
+        """每个条件各执行一次比较查询，按 ref 收集。"""
+        self._ensure_multi_metrics()
+        results = {}
+        for condition in self.multi_conditions():
+            results[condition.get("ref")] = self._query_condition_range(
+                condition,
+                compile_policy_query,
+                period,
+                points,
+                instance_ids=instance_ids,
+                end_timestamp=end_timestamp,
             )
+        return results
 
-        return method(
-            query,
-            start_timestamp,
-            end_timestamp,
-            step,
-            group_by,
-            getattr(self.policy, "group_algorithm", None),
-        )
+    def query_multi_window_metrics(self, period, instance_ids=None, end_timestamp=None):
+        """快照窗口：每个条件一条与比较查询同形的查询。"""
+        if instance_ids is not None and not instance_ids:
+            return {condition.get("ref"): {"data": {"result": []}} for condition in self.multi_conditions()}
+        return self.query_multi_comparison_metrics(period, 1, instance_ids=instance_ids, end_timestamp=end_timestamp)
 
-    def query_raw_metrics(self, period, points=1):
-        """查询原始指标数据(不进行聚合)
+    def query_existence_metrics(self, period, points=1):
+        """不带比较基准的存在性查询，供无数据检测/恢复与基线同步。"""
+        if self.is_multi():
+            self._ensure_multi_metrics()
+            anchor = self.multi_conditions()[0]
+            return self._query_condition_range(anchor, compile_existence_query, period, points)
 
-        Args:
-            period: 周期配置
-            points: 数据点数
+        def build_query(base_query, step):
+            return compile_existence_query(self.policy, base_query, step, self._compiled_group_by())
 
-        Returns:
-            dict: VictoriaMetrics返回的原始指标数据
+        return self._run_scoped_range(build_query, period, points)
+
+    def query_policy_window_metrics(self, period, instance_ids=None, end_timestamp=None):
+        """只查给定监控实例的策略窗口结果，供快照兜底与告警前点使用。
+
+        与 ``query_comparison_metrics`` 使用同一 PromQL 编译，回包受
+        ``by (group_by)`` 与实例 selector 双重收敛；不再拉取无聚合的原始序列。
+        ``instance_ids`` 为空列表时不发起查询。
         """
-        # 计算查询时间范围
-        end_timestamp = int(self.policy.last_run_time.timestamp())
-        period_seconds = period_to_seconds(period)
-        start_timestamp = end_timestamp - period_seconds
-
-        # 准备查询参数
-        query = self.format_pmq()
-        step = self.format_period(period, points)
-
-        # 直接查询原始数据
-        raw_metrics = VictoriaMetricsAPI().query_range(
-            query, start_timestamp, end_timestamp, step
+        if instance_ids is not None and not instance_ids:
+            return {"data": {"result": []}}
+        return self._run_scoped_range(
+            self._build_policy_query,
+            period,
+            1,
+            instance_ids=instance_ids,
+            end_timestamp=end_timestamp,
         )
-        return raw_metrics
 
     def convert_metric_values(self, vm_data):
         """转换指标数值到计算单位
@@ -219,18 +352,14 @@ class MetricQueryService:
             return vm_data
 
         # 检查单位是否可以转换
-        if not UnitConverter.is_convertible(
-            self.policy.metric_unit, self.policy.calculation_unit
-        ):
-            logger.warning(
-                f"策略 {self.policy.id}: 单位 '{self.policy.metric_unit}' 和 "
-                f"'{self.policy.calculation_unit}' 不属于同一体系，跳过单位转换"
-            )
+        if not UnitConverter.is_convertible(self.policy.metric_unit, self.policy.calculation_unit):
+            logger.warning(f"策略 {self.policy.id}: 单位 '{self.policy.metric_unit}' 和 " f"'{self.policy.calculation_unit}' 不属于同一体系，跳过单位转换")
             return vm_data
 
+        converted_data = copy.deepcopy(vm_data)
         try:
-            # 遍历所有result，转换values中的数值
-            for result in vm_data.get("data", {}).get("result", []):
+            # 先在副本上转换，全部成功后再返回，避免中途失败留下混合单位。
+            for result in converted_data.get("data", {}).get("result", []):
                 if "values" not in result:
                     continue
 
@@ -240,23 +369,49 @@ class MetricQueryService:
                     continue
 
                 # 进行单位转换
-                converted_values = UnitConverter.convert_values(
-                    values, self.policy.metric_unit, self.policy.calculation_unit
-                )
+                converted_values = UnitConverter.convert_values(values, self.policy.metric_unit, self.policy.calculation_unit)
 
-                # 更新result中的values
+                # 更新副本中的values
                 for i, (timestamp, _) in enumerate(result["values"]):
                     result["values"][i] = [timestamp, str(converted_values[i])]
 
-            logger.info(
-                f"策略 {self.policy.id}: 成功转换指标单位 "
-                f"{self.policy.metric_unit} -> {self.policy.calculation_unit}"
-            )
+            logger.info(f"策略 {self.policy.id}: 成功转换指标单位 " f"{self.policy.metric_unit} -> {self.policy.calculation_unit}")
+            return converted_data
 
         except Exception as e:
             logger.error(f"策略 {self.policy.id}: 单位转换失败: {e}")
+            return vm_data
 
-        return vm_data
+    def get_effective_calculation_unit(self):
+        """返回最终结果单位，变换后量纲由 resolve_result_unit 决定。"""
+        return self._result_unit.unit or self.policy.calculation_unit or self.policy.metric_unit or ""
+
+    def get_effective_threshold_unit(self):
+        """返回阈值输入单位；结果不再是指标量纲时锁死为结果单位。"""
+        if not self._result_unit.conversion_enabled:
+            return self._result_unit.unit or ""
+        return getattr(self.policy, "threshold_unit", "") or self.get_effective_calculation_unit()
+
+    def convert_thresholds(self, thresholds):
+        """把阈值临时副本换算到最终结果单位，不改写策略配置。"""
+        converted = copy.deepcopy(thresholds)
+        if not converted:
+            return converted
+        if not self._result_unit.conversion_enabled:
+            return converted
+
+        source_unit = self.get_effective_threshold_unit()
+        target_unit = self.get_effective_calculation_unit()
+        if not source_unit or not target_unit:
+            return converted
+        if not UnitConverter.is_convertible(source_unit, target_unit):
+            raise BaseAppException(f"策略 {self.policy.id}: 阈值单位 '{source_unit}' " f"不能转换为结果单位 '{target_unit}'")
+
+        values = [float(item["value"]) for item in converted]
+        converted_values = UnitConverter.convert_values(values, source_unit, target_unit)
+        for item, value in zip(converted, converted_values):
+            item["value"] = value
+        return converted
 
     def get_display_unit(self):
         """获取用于展示的单位
@@ -264,12 +419,40 @@ class MetricQueryService:
         Returns:
             str: 展示单位
         """
-        if self._unit_conversion_enabled:
-            return UnitConverter.get_display_unit(self.policy.calculation_unit)
-        elif self.policy.metric_unit:
-            return UnitConverter.get_display_unit(self.policy.metric_unit)
-        else:
-            return ""
+        unit = self.get_effective_calculation_unit()
+        return UnitConverter.get_display_unit(unit) if unit else ""
+
+    def get_source_display_unit(self):
+        unit = self.policy.calculation_unit or self.policy.metric_unit or ""
+        return UnitConverter.get_display_unit(unit) if unit else ""
+
+    def query_overlay_last_values(self):
+        if self._overlay_last_values is None:
+            self._overlay_last_values = self._load_overlay_last_values()
+        return self._overlay_last_values
+
+    def _load_overlay_last_values(self):
+        compare_mode = getattr(self.policy, "compare_mode", None) or COMPARE_MODE_ABSOLUTE
+        if compare_mode in ("", COMPARE_MODE_ABSOLUTE):
+            return {}, {}
+        group_by = self._compiled_group_by()
+
+        def build_current(base_query, step):
+            return compile_window_query(self.policy, base_query, step, group_by)
+
+        def build_baseline(base_query, step):
+            return compile_baseline_query(self.policy, base_query, step, group_by)
+
+        current_data = self.convert_metric_values(self._run_scoped_range(build_current, self.policy.period, 1))
+        current_map = self._last_numeric_map(current_data)
+        if compare_mode == COMPARE_MODE_TIMELEFT:
+            return current_map, {}
+        baseline_data = self.convert_metric_values(self._run_scoped_range(build_baseline, self.policy.period, 1))
+        return current_map, self._last_numeric_map(baseline_data)
+
+    def _last_numeric_map(self, vm_data):
+        formatted = self.format_aggregation_metrics(vm_data)
+        return {key: item["value"] for key, item in formatted.items() if item.get("value") is not None}
 
     def get_enum_value_map(self) -> dict:
         """获取枚举类型指标的值到名称的映射
@@ -285,11 +468,7 @@ class MetricQueryService:
 
         try:
             enum_list = json.loads(self.metric.unit)
-            return {
-                item["id"]: item["name"]
-                for item in enum_list
-                if "id" in item and "name" in item
-            }
+            return {item["id"]: item["name"] for item in enum_list if "id" in item and "name" in item}
         except (json.JSONDecodeError, TypeError, KeyError):
             return {}
 
@@ -314,17 +493,11 @@ class MetricQueryService:
         group_by_keys = self.get_result_group_by()
 
         for metric_info in metrics.get("data", {}).get("result", []):
-            instance_id_tuple = tuple(
-                [metric_info["metric"].get(key) for key in group_by_keys]
-            )
-            metric_instance_id = str(instance_id_tuple)
-
-            if self.instances_map:
-                monitor_instance_id = self.get_monitor_instance_id_from_tuple(
-                    instance_id_tuple, group_by_keys
-                )
-                if monitor_instance_id not in self.instances_map:
-                    continue
+            instance_id_tuple = tuple(metric_info["metric"].get(key) for key in group_by_keys)
+            metric_instance_id = metric_instance_storage_key(instance_id_tuple)
+            monitor_instance_id = self.get_monitor_instance_id_from_tuple(instance_id_tuple, group_by_keys)
+            if self.instances_map and monitor_instance_id not in self.instances_map:
+                continue
 
             value = metric_info["values"][-1]
             parsed_value = _parse_finite_float(value[1])
@@ -333,6 +506,8 @@ class MetricQueryService:
             result[metric_instance_id] = {
                 "value": parsed_value,
                 "raw_data": metric_info,
+                "monitor_instance_id": monitor_instance_id,
+                "dimensions": build_dimensions(instance_id_tuple, group_by_keys),
             }
 
         return result
@@ -343,9 +518,170 @@ class MetricQueryService:
             self.instance_id_keys = list(self.compiled_formula.group_by)
         return self.compiled_formula
 
+    def is_multi(self) -> bool:
+        return is_multi_query(getattr(self.policy, "query_condition", None) or {})
+
+    def multi_conditions(self) -> list[dict]:
+        return multi_queries(getattr(self.policy, "query_condition", None) or {})
+
+    def _ensure_multi_metrics(self):
+        if self._multi_metrics is None:
+            self._load_multi_metrics()
+        return self._multi_metrics
+
+    def _load_multi_metrics(self):
+        conditions = self.multi_conditions()
+        metric_ids = []
+        for condition in conditions:
+            metric_ids.extend(item.get("metric_id") for item in condition_metric_items(condition))
+        metrics = {item.id: item for item in Metric.objects.filter(id__in=metric_ids).select_related("monitor_plugin")}
+        missing = [metric_id for metric_id in metric_ids if metric_id not in metrics]
+        if missing:
+            raise BaseAppException(f"metric does not exist [{missing[0]}]")
+        self._multi_metrics = metrics
+        anchor = conditions[0] if conditions else {}
+        if is_formula_condition(anchor):
+            operands = condition_metric_items(anchor)
+            first_id = operands[0].get("metric_id") if operands else None
+            self.metric = metrics.get(first_id)
+        else:
+            self.metric = metrics.get(anchor.get("metric_id"))
+        self.instance_id_keys = list(anchor.get("group_by") or [])
+        return metrics
+
+    def _query_condition_range(
+        self,
+        condition,
+        compile_fn,
+        period,
+        points=1,
+        instance_ids=None,
+        end_timestamp=None,
+    ):
+        metrics = self._ensure_multi_metrics()
+        metric = None
+        if not is_formula_condition(condition):
+            metric = metrics.get(condition.get("metric_id"))
+            if metric is None:
+                raise BaseAppException(f"metric does not exist [{condition.get('metric_id')}]")
+        policy_like = condition_policy_like(self.policy, condition)
+        group_by = ",".join(condition.get("group_by") or [])
+
+        def format_base(base_filters, metric=metric, condition=condition):
+            if is_formula_condition(condition):
+                operands = condition_metric_items(condition)
+                compiled = build_formula_query(
+                    formula_query_condition(condition),
+                    base_filters_by_ref={item.get("ref"): base_filters or [] for item in operands if item.get("ref")},
+                )
+                return compiled.query
+            return compile_filter_to_query(
+                metric.query or "",
+                condition.get("filter") or [],
+                base_filters=base_filters or None,
+                metric=metric,
+            )
+
+        def build_query(base_query, step, policy_like=policy_like, group_by=group_by):
+            return compile_fn(policy_like, base_query, step, group_by)
+
+        return self._run_scoped_range(
+            build_query,
+            period,
+            points,
+            instance_ids=instance_ids,
+            end_timestamp=end_timestamp,
+            format_base=format_base,
+        )
+
+    def convert_condition_values(self, vm_data, condition):
+        """按该条件自己的单位换算序列副本，不改策略配置。"""
+        policy_like = condition_policy_like(self.policy, condition)
+        result_unit = resolve_result_unit(policy_like)
+        metric_unit = condition.get("metric_unit") or ""
+        calculation_unit = condition.get("calculation_unit") or ""
+        if not result_unit.conversion_enabled or not metric_unit or not calculation_unit or metric_unit == calculation_unit:
+            return vm_data
+        if not UnitConverter.is_convertible(metric_unit, calculation_unit):
+            raise BaseAppException(
+                f"策略 {getattr(self.policy, 'id', '')}: 条件 {condition.get('ref')} " f"单位 '{metric_unit}' 不能转换为 '{calculation_unit}'"
+            )
+        converted_data = copy.deepcopy(vm_data)
+        for result in converted_data.get("data", {}).get("result", []):
+            if "values" not in result:
+                continue
+            values = [_parse_finite_float(item[1]) for item in result["values"]]
+            if any(value is None for value in values):
+                continue
+            converted_values = UnitConverter.convert_values(values, metric_unit, calculation_unit)
+            for index, (timestamp, _) in enumerate(result["values"]):
+                result["values"][index] = [timestamp, str(converted_values[index])]
+        return converted_data
+
+    def convert_condition_thresholds(self, condition):
+        """按该条件自己的阈值单位换算副本，不改写 queries[]。"""
+        converted = copy.deepcopy(condition.get("threshold") or [])
+        if not converted:
+            return converted
+        policy_like = condition_policy_like(self.policy, condition)
+        result_unit = resolve_result_unit(policy_like)
+        if not result_unit.conversion_enabled:
+            return converted
+        source_unit = condition.get("threshold_unit") or result_unit.unit or ""
+        target_unit = result_unit.unit or condition.get("calculation_unit") or ""
+        if not source_unit or not target_unit or source_unit == target_unit:
+            return converted
+        if not UnitConverter.is_convertible(source_unit, target_unit):
+            raise BaseAppException(f"策略 {getattr(self.policy, 'id', '')}: 条件 {condition.get('ref')} " f"阈值单位 '{source_unit}' 不能转换为 '{target_unit}'")
+        values = [float(item["value"]) for item in converted]
+        converted_values = UnitConverter.convert_values(values, source_unit, target_unit)
+        for item, value in zip(converted, converted_values):
+            item["value"] = value
+        return converted
+
+    def condition_with_converted_thresholds(self, condition):
+        copied = dict(condition)
+        copied["threshold"] = self.convert_condition_thresholds(condition)
+        return copied
+
+    def condition_result_unit(self, condition) -> str:
+        result_unit = resolve_result_unit(condition_policy_like(self.policy, condition))
+        return result_unit.unit or condition.get("calculation_unit") or condition.get("metric_unit") or ""
+
+    def condition_display_unit(self, condition) -> str:
+        unit = self.condition_result_unit(condition)
+        return UnitConverter.get_display_unit(unit) if unit else ""
+
+    def condition_enum_map(self, condition) -> dict:
+        if is_formula_condition(condition):
+            return {}
+        metric = (self._multi_metrics or {}).get(condition.get("metric_id"))
+        if metric is None or getattr(metric, "data_type", "") != "Enum":
+            return {}
+        try:
+            enum_list = json.loads(metric.unit)
+        except (json.JSONDecodeError, TypeError):
+            return {}
+        return {item["id"]: item["name"] for item in enum_list if isinstance(item, dict) and "id" in item and "name" in item}
+
+    def condition_metric_name(self, condition) -> str:
+        if is_formula_condition(condition):
+            name = str(condition.get("metric_name") or "").strip()
+            return name or str(condition.get("ref") or "")
+        metric = (self._multi_metrics or {}).get(condition.get("metric_id"))
+        if metric is None:
+            return str(condition.get("ref") or "")
+        return metric.display_name or metric.name or str(condition.get("ref") or "")
+
     def get_result_group_by(self) -> list:
-        if self.policy.query_condition.get("type") == "formula":
+        query = self.policy.query_condition or {}
+        if query.get("type") == "formula":
             return list(self._ensure_formula_compiled().group_by)
+        if query.get("type") == "multi":
+            conditions = self.multi_conditions()
+            if not conditions:
+                return []
+            return list(conditions[0].get("group_by") or [])
         return self.policy.group_by or []
 
     def get_monitor_instance_id_key(self) -> str:
@@ -362,13 +698,15 @@ class MetricQueryService:
             return query_instance_keys[0]
         return result_group_by[0] if result_group_by else ""
 
-    def get_monitor_instance_id_from_tuple(
-        self, instance_id_tuple: tuple, group_by_keys: list | None = None
-    ) -> str:
+    def get_monitor_instance_id_from_tuple(self, instance_id_tuple: tuple, group_by_keys: list | None = None) -> str:
         if not instance_id_tuple:
             return ""
 
         group_by_keys = group_by_keys or self.get_result_group_by()
+        scoped_instance_id = self._scoped_instance_matcher.resolve(instance_id_tuple, group_by_keys)
+        if scoped_instance_id:
+            return scoped_instance_id
+
         monitor_key = self.get_monitor_instance_id_key()
         if monitor_key in group_by_keys:
             index = group_by_keys.index(monitor_key)
@@ -377,7 +715,8 @@ class MetricQueryService:
 
         return str((instance_id_tuple[0],))
 
-    def get_monitor_instance_id_from_metric_instance_id(
-        self, metric_instance_id: str
-    ) -> str:
+    def get_monitor_instance_id_from_metric_instance_id(self, metric_instance_id: str) -> str:
+        """从已落库的身份反查监控实例。指纹不能拆，调用方应使用同时保存的维度值。"""
+        if is_metric_instance_fingerprint(metric_instance_id):
+            return ""
         return self.get_monitor_instance_id_from_tuple(parse_instance_id(metric_instance_id))

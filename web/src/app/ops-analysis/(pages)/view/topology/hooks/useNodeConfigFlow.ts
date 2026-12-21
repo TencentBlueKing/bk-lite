@@ -1,11 +1,15 @@
 import { useCallback, useMemo, useState } from 'react';
 import { v4 as uuidv4 } from 'uuid';
-import { buildDefaultFilterBindings } from '@/app/ops-analysis/utils/widgetDataTransform';
+import {
+  buildDefaultFilterBindings,
+  preserveUnfollowedFilterBindings,
+} from '@/app/ops-analysis/utils/widgetDataTransform';
 import type { DatasourceItem } from '@/app/ops-analysis/types/dataSource';
 import type {
   FilterValue,
   UnifiedFilterDefinition,
   ValueConfig,
+  WidgetConfig,
 } from '@/app/ops-analysis/types/dashBoard';
 import type {
   DropPosition,
@@ -13,9 +17,10 @@ import type {
   NodeType,
   NodeTypeId,
   TopologyNodeData,
-  ViewConfigFormValues,
 } from '@/app/ops-analysis/types/topology';
 import type { useTopologyState } from './useTopologyState';
+import { isFiniteNumber } from '@/app/ops-analysis/utils/thresholdUtils';
+import { scalarCalcFromForm, singleValueSourceReady } from '@/app/ops-analysis/utils/scalarReduction';
 
 const DEFAULT_DROP_POSITION: DropPosition = { x: 300, y: 200 };
 
@@ -38,7 +43,7 @@ interface UseTopologyNodeConfigControllerParams {
     isSingleValue?: boolean,
   ) => string | null;
   handleAddChartNode: (
-    values: ViewConfigFormValues,
+    values: WidgetConfig,
     isNewNode?: boolean,
   ) => Promise<
     | {
@@ -55,7 +60,7 @@ interface UseTopologyNodeConfigControllerParams {
     namespaceId?: number,
   ) => Promise<void>;
   handleViewConfigConfirm: (
-    values: ViewConfigFormValues,
+    values: WidgetConfig,
     filterValues?: Record<string, FilterValue>,
     definitions?: UnifiedFilterDefinition[],
     dataSources?: DatasourceItem[],
@@ -71,6 +76,7 @@ interface UseTopologyNodeConfigControllerParams {
   ) => void;
   scheduleTopologyPostMutation: (
     callback?: (payload: PostMutationPayload) => void,
+    confirmedNodeId?: string,
   ) => void;
   updateSingleNodeData: (
     nodeConfig: TopologyNodeData,
@@ -157,7 +163,7 @@ export const useNodeConfigFlow = ({
   }, [state]);
 
   const handleTopologyViewConfigConfirm = useCallback(
-    async (values: ViewConfigFormValues) => {
+    async (values: WidgetConfig) => {
       if (!state.editingNodeData) return;
       if (state.editingNodeData.isNewNode && state.editingNodeData.position) {
         const result = await handleAddChartNode(values, true);
@@ -175,15 +181,20 @@ export const useNodeConfigFlow = ({
               const dataSource = canvasDataSources.find(
                 (ds) => ds.id === result.valueConfig?.dataSource,
               );
+              const bindingParams = Array.isArray(result.valueConfig.dataSourceParams) &&
+                result.valueConfig.dataSourceParams.length > 0
+                ? result.valueConfig.dataSourceParams
+                : dataSource?.params;
               const nextValueConfig = {
                 ...result.valueConfig,
-                filterBindings: buildDefaultFilterBindings(
-                  Array.isArray(result.valueConfig.dataSourceParams) &&
-                    result.valueConfig.dataSourceParams.length > 0
-                    ? result.valueConfig.dataSourceParams
-                    : dataSource?.params,
-                  newDefinitions,
+                filterBindings: preserveUnfollowedFilterBindings(
                   result.valueConfig.filterBindings,
+                  bindingParams,
+                  buildDefaultFilterBindings(
+                    bindingParams,
+                    newDefinitions,
+                    result.valueConfig.filterBindings,
+                  ),
                 ),
               };
 
@@ -209,6 +220,7 @@ export const useNodeConfigFlow = ({
               );
             }
           },
+          result?.nodeId,
         );
       } else {
         await handleViewConfigConfirm(
@@ -218,7 +230,7 @@ export const useNodeConfigFlow = ({
           dataSources,
           appliedNamespaceId,
         );
-        scheduleTopologyPostMutation();
+        scheduleTopologyPostMutation(undefined, state.editingNodeData.id);
       }
     },
     [
@@ -254,20 +266,33 @@ export const useNodeConfigFlow = ({
           type: selectedNodeType.id,
           name: values.name || selectedNodeType.name,
           unit: values.unit,
-          conversionFactor: values.conversionFactor,
-          decimalPlaces: values.decimalPlaces,
+          conversionFactor: isFiniteNumber(values.conversionFactor)
+            ? values.conversionFactor
+            : undefined,
+          decimalPlaces: isFiniteNumber(values.decimalPlaces)
+            ? values.decimalPlaces
+            : undefined,
           position: dropPosition,
           logoType: values.logoType,
           logoIcon: values.logoIcon,
           logoUrl: values.logoUrl,
           valueConfig: {
             compare: !!values.compare,
+            compareMode: values.compareMode || 'percent',
             selectedFields: values.selectedFields || [],
             chartType: values.chartType,
             dataSource: values.dataSource,
             dataSourceParams: values.dataSourceParams || [],
+            ...(values.filterBindings && Object.keys(values.filterBindings).length > 0
+              ? { filterBindings: values.filterBindings }
+              : {}),
             unitId: values.unitId || undefined,
             valueMappings: values.valueMappings || undefined,
+            scalarCalc: scalarCalcFromForm({
+              method: values.scalarCalcMethod,
+              field: values.selectedFields?.[0],
+              timeField: values.scalarCalcTimeField,
+            }),
           },
           styleConfig: {
             width: values.width,
@@ -288,8 +313,7 @@ export const useNodeConfigFlow = ({
         };
         const isSingleValue =
           selectedNodeType.id === 'single-value' &&
-          !!nodeConfig.valueConfig?.dataSource &&
-          (nodeConfig.valueConfig?.selectedFields?.length ?? 0) > 0;
+          singleValueSourceReady(nodeConfig.valueConfig);
         const nodeId = addNewNode(nodeConfig, isSingleValue);
         scheduleTopologyPostMutation(
           ({
@@ -306,6 +330,7 @@ export const useNodeConfigFlow = ({
               );
             }
           },
+          nodeId ?? undefined,
         );
       } else {
         await handleNodeUpdate(
@@ -314,7 +339,7 @@ export const useNodeConfigFlow = ({
           definitions,
           appliedNamespaceId,
         );
-        scheduleTopologyPostMutation();
+        scheduleTopologyPostMutation(undefined, state.editingNodeData?.id);
       }
       handleNodeEditClose();
     },

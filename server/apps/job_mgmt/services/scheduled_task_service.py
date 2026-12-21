@@ -3,10 +3,21 @@
 import json
 from typing import Optional
 
+from django.utils import timezone as dj_timezone
 from django_celery_beat.models import ClockedSchedule, CrontabSchedule, PeriodicTask
 
 from apps.core.logger import job_logger as logger
+from apps.job_mgmt.config import JOB_CELERY_QUEUE
 from apps.job_mgmt.constants import ScheduleType
+
+
+def _job_crontab_timezone():
+    """作业 Cron 使用的时区。
+
+    与 crontab 预览以及 OpsPilot 等用户侧 Beat 调度一致，取当前 Django 时区。
+    已登录请求会激活用户时区；未激活时为 TIME_ZONE，亦即 CELERY_TIMEZONE。
+    """
+    return dj_timezone.get_current_timezone()
 
 
 class ScheduledTaskService:
@@ -63,13 +74,15 @@ class ScheduledTaskService:
 
             minute, hour, day_of_month, month_of_year, day_of_week = parts
 
-            # 获取或创建 CrontabSchedule
+            # 时区必须进入查找条件。同一五段表达式可能同时存在 UTC 与
+            # Asia/Shanghai 等系统调度行，缺时区时 get_or_create 会 MultipleObjectsReturned。
             schedule, _ = CrontabSchedule.objects.get_or_create(
                 minute=minute,
                 hour=hour,
                 day_of_month=day_of_month,
                 month_of_year=month_of_year,
                 day_of_week=day_of_week,
+                timezone=_job_crontab_timezone(),
             )
 
             # 创建或更新 PeriodicTask
@@ -83,6 +96,7 @@ class ScheduledTaskService:
                     "kwargs": json.dumps({}),
                     "enabled": scheduled_task.is_enabled,
                     "one_off": False,
+                    "queue": JOB_CELERY_QUEUE,
                 },
             )
 
@@ -93,7 +107,7 @@ class ScheduledTaskService:
 
         except Exception as e:
             logger.exception(f"创建 Cron 任务失败: {e}")
-            return None
+            raise
 
     @classmethod
     def _create_once_task(cls, scheduled_task, task_name: str) -> Optional[PeriodicTask]:
@@ -120,6 +134,7 @@ class ScheduledTaskService:
                     "kwargs": json.dumps({}),
                     "enabled": scheduled_task.is_enabled,
                     "one_off": True,  # 单次执行
+                    "queue": JOB_CELERY_QUEUE,
                 },
             )
 
@@ -130,7 +145,7 @@ class ScheduledTaskService:
 
         except Exception as e:
             logger.exception(f"创建单次执行任务失败: {e}")
-            return None
+            raise
 
     @classmethod
     def update_periodic_task(cls, scheduled_task) -> Optional[PeriodicTask]:
@@ -184,20 +199,29 @@ class ScheduledTaskService:
         Returns:
             是否操作成功
         """
-        task_name = cls.get_periodic_task_name(scheduled_task_id)
-
         try:
-            updated_count = PeriodicTask.objects.filter(name=task_name).update(enabled=enabled)
-            if updated_count > 0:
-                action = "启用" if enabled else "禁用"
-                logger.info(f"{action}周期任务: {task_name}")
-                return True
-            else:
-                logger.warning(f"未找到要操作的周期任务: {task_name}")
-                return False
+            return cls.toggle_periodic_task_or_raise(scheduled_task_id, enabled)
         except Exception as e:
+            task_name = cls.get_periodic_task_name(scheduled_task_id)
             logger.exception(f"切换周期任务状态失败: {task_name}, 错误: {e}")
             return False
+
+    @classmethod
+    def toggle_periodic_task_or_raise(cls, scheduled_task_id: int, enabled: bool) -> bool:
+        """切换 PeriodicTask 状态，并保留数据库异常供事务调用方处理。"""
+
+        task_name = cls.get_periodic_task_name(scheduled_task_id)
+        updated_count = PeriodicTask.objects.filter(name=task_name).update(enabled=enabled)
+        if updated_count > 0:
+            action = "启用" if enabled else "禁用"
+            logger.info(f"{action}周期任务: {task_name}")
+            return True
+        if not enabled:
+            # 禁用不存在的调度等价于目标状态已经满足，保证重复治理可幂等重试。
+            logger.info(f"周期任务不存在，视为已禁用: {task_name}")
+            return True
+        logger.warning(f"未找到要操作的周期任务: {task_name}")
+        return False
 
     @classmethod
     def sync_periodic_task(cls, scheduled_task) -> Optional[int]:

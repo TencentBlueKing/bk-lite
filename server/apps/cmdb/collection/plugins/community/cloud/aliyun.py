@@ -17,6 +17,7 @@ class AliyunAccountCollectionPlugin(AutoRegisterCollectionPluginMixin, AliyunCol
         "aliyun_mongodb_info_gauge",
         "aliyun_mysql_info_gauge",
         "aliyun_pgsql_info_gauge",
+        "aliyun_polardb_info_gauge",
         "aliyun_redis_info_gauge",
     ]
 
@@ -32,6 +33,7 @@ class AliyunAccountCollectionPlugin(AutoRegisterCollectionPluginMixin, AliyunCol
             "cross_region_replication": "cross_region_replication",
             "block_public_access": "block_public_access",
             "creation_date": (AliyunCollectMetrics.convert_datetime_format, "creation_date"),
+            "tag": "tag",
             "assos": AliyunCollectMetrics.set_asso_instances,
         },
         "aliyun_clb": {
@@ -47,6 +49,7 @@ class AliyunAccountCollectionPlugin(AutoRegisterCollectionPluginMixin, AliyunCol
             "class": "class",
             "charge_type": "charge_type",
             "create_time": (AliyunCollectMetrics.convert_datetime_format, "create_time"),
+            "tag": "tag",
             "assos": AliyunCollectMetrics.set_asso_instances,
         },
         "aliyun_ecs": {
@@ -66,6 +69,7 @@ class AliyunAccountCollectionPlugin(AutoRegisterCollectionPluginMixin, AliyunCol
             "charge_type": "charge_type",
             "create_time": (AliyunCollectMetrics.convert_datetime_format, "create_time"),
             "expired_time": (AliyunCollectMetrics.convert_datetime_format, "expired_time"),
+            "tag": "tag",
             "assos": AliyunCollectMetrics.set_asso_instances,
         },
         "aliyun_kafka_inst": {
@@ -77,14 +81,15 @@ class AliyunAccountCollectionPlugin(AutoRegisterCollectionPluginMixin, AliyunCol
             "vpc": "vpc",
             "status": "status",
             "class": "class",
-            "storage_gb": (int, "storage_gb"),
+            "storage_gb": (AliyunCollectMetrics.optional_int, "storage_gb"),
             "storage_type": "storage_type",
-            "msg_retain": (int, "msg_retain"),
-            "topoc_num": (int, "topoc_num"),
-            "io_max_read": (int, "io_max_read"),
-            "io_max_write": (int, "io_max_write"),
+            "msg_retain": (AliyunCollectMetrics.optional_int, "msg_retain"),
+            "topoc_num": (AliyunCollectMetrics.optional_int, "topoc_num"),
+            "io_max_read": (AliyunCollectMetrics.optional_int, "io_max_read"),
+            "io_max_write": (AliyunCollectMetrics.optional_int, "io_max_write"),
             "charge_type": "charge_type",
             "create_time": (AliyunCollectMetrics.convert_datetime_format, "create_time"),
+            "tag": "tag",
             "assos": AliyunCollectMetrics.set_asso_instances,
         },
         "aliyun_mongodb": {
@@ -104,6 +109,7 @@ class AliyunAccountCollectionPlugin(AutoRegisterCollectionPluginMixin, AliyunCol
             "lock_mode": "lock_mode",
             "charge_type": "charge_type",
             "expire_time": (AliyunCollectMetrics.convert_datetime_format, "expire_time"),
+            "tag": "tag",
             "assos": AliyunCollectMetrics.set_asso_instances,
         },
         "aliyun_mysql": {
@@ -127,6 +133,7 @@ class AliyunAccountCollectionPlugin(AutoRegisterCollectionPluginMixin, AliyunCol
             "memory_mb": (int, "memory_mb"),
             "charge_type": "charge_type",
             "expire_time": (AliyunCollectMetrics.convert_datetime_format, "expire_time"),
+            "tag": "tag",
             "assos": AliyunCollectMetrics.set_asso_instances,
         },
         "aliyun_pgsql": {
@@ -150,6 +157,32 @@ class AliyunAccountCollectionPlugin(AutoRegisterCollectionPluginMixin, AliyunCol
             "memory_mb": (int, "memory_mb"),
             "charge_type": "charge_type",
             "expire_time": (AliyunCollectMetrics.convert_datetime_format, "expire_time"),
+            "tag": "tag",
+            "assos": AliyunCollectMetrics.set_asso_instances,
+        },
+        "aliyun_polardb": {
+            "inst_name": AliyunCollectMetrics.set_instance_inst_name,
+            "resource_name": "resource_name",
+            "resource_id": "resource_id",
+            "region": "region",
+            "zone": "zone",
+            "vpc": "vpc",
+            "engine": "engine",
+            "version": "version",
+            "status": "status",
+            "class": "class",
+            "node_count": (AliyunCollectMetrics.optional_int, "node_count"),
+            "cpu": (AliyunCollectMetrics.optional_int, "cpu"),
+            "memory_mb": (AliyunCollectMetrics.optional_int, "memory_mb"),
+            "storage_type": "storage_type",
+            "storage_gb": (AliyunCollectMetrics.optional_int, "storage_gb"),
+            "network_type": "network_type",
+            "lock_mode": "lock_mode",
+            "charge_type": "charge_type",
+            "serverless_type": "serverless_type",
+            "create_time": (AliyunCollectMetrics.convert_datetime_format, "create_time"),
+            "expire_time": (AliyunCollectMetrics.convert_datetime_format, "expire_time"),
+            "tag": "tag",
             "assos": AliyunCollectMetrics.set_asso_instances,
         },
         "aliyun_redis": {
@@ -172,6 +205,7 @@ class AliyunAccountCollectionPlugin(AutoRegisterCollectionPluginMixin, AliyunCol
             "charge_type": "charge_type",
             "end_time": (AliyunCollectMetrics.convert_datetime_format, "end_time"),
             "create_time": (AliyunCollectMetrics.convert_datetime_format, "create_time"),
+            "tag": "tag",
             "assos": AliyunCollectMetrics.set_asso_instances,
         },
     }
@@ -182,7 +216,4 @@ class AliyunAccountCollectionPlugin(AutoRegisterCollectionPluginMixin, AliyunCol
 
     @property
     def model_field_mapping(self):
-        return {
-            model_id: bind_collection_mapping(self, mapping)
-            for model_id, mapping in self.field_mappings.items()
-        }
+        return {model_id: bind_collection_mapping(self, mapping) for model_id, mapping in self.field_mappings.items()}

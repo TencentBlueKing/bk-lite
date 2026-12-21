@@ -1,7 +1,7 @@
 import React, { useMemo, useCallback, useEffect, useState } from 'react';
 import { Tag, Dropdown } from 'antd';
 import { CloseCircleFilled, DownOutlined } from '@ant-design/icons';
-import { useUserInfoContext } from '@/context/userInfo';
+import { useOperableGroupTree } from '@/hooks/useOperableGroupTree';
 import { convertGroupTreeToTreeSelectData } from '@/utils/index';
 import { createStrategy } from './strategies';
 import MultiCascadePanel from '@/components/multi-cascade-panel';
@@ -10,12 +10,14 @@ import type { CascadeNode } from '@/components/multi-cascade-panel';
 import { useTranslation } from '@/utils/i18n';
 
 const GroupTreeSelect: React.FC<GroupTreeSelectProps> = ({
+  treeData,
   value = [],
   onChange,
   placeholder,
   multiple = true,
   disabled = false,
   allowClear = false,
+  className,
   style = { width: '100%' },
   mode = 'ownership',
   height = 300,
@@ -23,7 +25,7 @@ const GroupTreeSelect: React.FC<GroupTreeSelectProps> = ({
   filterByRootId,
   lockedValues = [],
 }) => {
-  const { groupTree } = useUserInfoContext();
+  const groupTree = useOperableGroupTree();
   const { t } = useTranslation();
   const [internalValue, setInternalValue] = useState<number[]>([]);
   const [open, setOpen] = useState(false);
@@ -34,8 +36,11 @@ const GroupTreeSelect: React.FC<GroupTreeSelectProps> = ({
   const lockedSet = useMemo(() => new Set<number>(lockedIds), [lockedIds]);
 
   const treeSelectData = useMemo(() => {
+    if (treeData !== undefined) {
+      return treeData;
+    }
     return convertGroupTreeToTreeSelectData(groupTree);
-  }, [groupTree]);
+  }, [treeData, groupTree]);
 
   // 根据 filterByRootId 过滤树数据
   const filteredTreeData = useMemo(() => {
@@ -128,7 +133,8 @@ const GroupTreeSelect: React.FC<GroupTreeSelectProps> = ({
     const normalizedValue = normalizeValue(value);
     const validValues = normalizedValue.filter(id => isValidValue(id));
     // 锁定项始终保留（即便外部 value 暂未包含），且仅保留树中有效的锁定项
-    const withLocked = Array.from(new Set([...validValues, ...lockedIds.filter(id => isValidValue(id))]));
+    const lockedInTree = lockedIds.filter(id => isValidValue(id));
+    const withLocked = Array.from(new Set([...validValues, ...lockedInTree]));
 
     // Update internal state only when value actually changes
     const currentValueString = JSON.stringify(internalValue);
@@ -137,7 +143,20 @@ const GroupTreeSelect: React.FC<GroupTreeSelectProps> = ({
     if (currentValueString !== newValueString) {
       setInternalValue(withLocked);
     }
-  }, [valueString, processedTreeData, isValidValue, normalizeValue, lockedIds]);
+
+    // 只把缺失的锁定项补进表单。树上暂时没有的已选 id 留在原值里，
+    // 避免打开选择器就把它们删掉，并把表单误标成已修改。
+    const missingLocked = lockedInTree.filter(id => !normalizedValue.includes(id));
+    if (missingLocked.length === 0) {
+      return;
+    }
+    const nextValue = Array.from(new Set([...normalizedValue, ...missingLocked]));
+    if (multiple) {
+      onChange?.(nextValue);
+    } else {
+      onChange?.(nextValue.length > 0 ? nextValue[0] : undefined);
+    }
+  }, [valueString, processedTreeData, isValidValue, normalizeValue, lockedIds, multiple, onChange]);
 
   // 处理 MultiCascadePanel 值变化
   const handlePanelChange = useCallback((newValue: number[]) => {
@@ -169,7 +188,7 @@ const GroupTreeSelect: React.FC<GroupTreeSelectProps> = ({
 
   const dropdownContent = (
     <div
-      className="rounded shadow-lg"
+      className="overflow-hidden rounded-md border border-[var(--color-border)] bg-[var(--color-bg)] shadow-[var(--ant-box-shadow-secondary)]"
       onClick={(e) => e.stopPropagation()}
     >
       <MultiCascadePanel
@@ -181,7 +200,7 @@ const GroupTreeSelect: React.FC<GroupTreeSelectProps> = ({
         columnWidth={200}
         disabled={disabled}
         searchable={showSearch}
-        searchPlaceholder={placeholder}
+        searchPlaceholder={t('common.search', '搜索')}
         single={!multiple}
       />
     </div>
@@ -213,7 +232,7 @@ const GroupTreeSelect: React.FC<GroupTreeSelectProps> = ({
   }, [internalValue, multiple, disabled, placeholder, processedTreeData, getFullPathLabel, handleRemoveTag, lockedSet]);
 
   return (
-    <div style={style}>
+    <div className={className} style={style}>
       <Dropdown
         open={open}
         onOpenChange={setOpen}

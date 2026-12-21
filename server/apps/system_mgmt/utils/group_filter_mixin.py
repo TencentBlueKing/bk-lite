@@ -1,11 +1,13 @@
 from django.db import connection
-from django.db.models import Q
+from django.db.models import Exists, OuterRef, Q
 from django.http import JsonResponse
 from rest_framework.exceptions import PermissionDenied
 
-from apps.core.logger import system_mgmt_logger as logger
 from apps.core.utils.team_utils import get_current_team
-from apps.system_mgmt.models import Group, User
+from apps.core.utils.viewset_utils import build_json_membership_query
+from apps.system_mgmt.models import User
+from apps.system_mgmt.utils.group_utils import GroupUtils
+from apps.system_mgmt.utils.i18n import system_mgmt_request_message
 
 
 def normalize_group_id_set(group_list):
@@ -44,11 +46,7 @@ def filter_queryset_by_group_ids(queryset, group_ids, group_field="group_list"):
             query |= Q(**{f"{group_field}__contains": group_id})
         return queryset.filter(query)
 
-    matched_ids = [
-        item.id
-        for item in queryset.only("id", group_field)
-        if normalize_group_id_set(getattr(item, group_field)).intersection(group_ids)
-    ]
+    matched_ids = [item.id for item in queryset.only("id", group_field) if normalize_group_id_set(getattr(item, group_field)).intersection(group_ids)]
     return queryset.filter(id__in=matched_ids)
 
 
@@ -171,38 +169,19 @@ class GroupFilterMixin:
         """验证用户有权限访问 current_team，返回 current_team 值
 
         - 如果 current_team 无效或用户无权访问，抛出 PermissionDenied
-        - superuser 跳过 group_list 验证，但仍需要有效的 current_team
+        - 已归档或不存在的组织一律拒绝（含超管）
+        - superuser 跳过 group_list 验证，但仍需要有效的活动 current_team
         """
         current_team = self._parse_current_team_cookie(request)
         if not current_team:
-            raise PermissionDenied("无权访问该团队数据")
+            raise PermissionDenied(system_mgmt_request_message(request, "error.no_permission_access_team"))
+        if not GroupUtils.active_queryset(id=current_team).exists():
+            raise PermissionDenied(system_mgmt_request_message(request, "error.current_team_archived_or_missing"))
         if not getattr(request.user, "is_superuser", False):
             user_group_ids = {g["id"] for g in getattr(request.user, "group_list", [])}
             if current_team not in user_group_ids:
-                raise PermissionDenied("无权访问该团队数据")
+                raise PermissionDenied(system_mgmt_request_message(request, "error.no_permission_access_team"))
         return current_team
-
-    def _get_child_group_ids(self, parent_id, group_model):
-        """
-        递归获取所有子组ID
-
-        Args:
-            parent_id: 父组ID
-            group_model: Group模型类
-
-        Returns:
-            set: 包含父组及所有子孙组的ID集合
-        """
-        group_ids = {parent_id}
-
-        # 查找直接子组
-        child_groups = group_model.objects.filter(parent_id=parent_id)
-
-        # 递归获取每个子组的子组
-        for child in child_groups:
-            group_ids.update(self._get_child_group_ids(child.id, group_model))
-
-        return group_ids
 
     def get_queryset(self):
         """
@@ -215,43 +194,19 @@ class GroupFilterMixin:
         - 无效或无权限的 current_team 将抛出 PermissionDenied
         """
         queryset = super().get_queryset()
-
-        # 验证 current_team 权限（会抛出 PermissionDenied 如果无权限）
         team_id = self._validate_current_team_permission(self.request)
-
-        # 获取是否需要递归查询子组
         include_children = self.request.COOKIES.get("include_children", "0") == "1"
-        logger.debug(f"当前组ID: {team_id}, 递归子组: {include_children}")
-
-        # 确定需要查询的组ID集合
         if include_children:
-            # 递归获取当前组及所有子组的ID
-            group_ids = self._get_child_group_ids(team_id, Group)
-            logger.debug(f"递归获取到的组ID集合: {group_ids}")
+            group_ids = GroupUtils.get_group_with_descendants(team_id)
         else:
-            # 仅查询当前组
-            group_ids = {team_id}
-
-        # 查询属于这些组的所有用户（group_list包含任一组ID）
-        user_conditions_for_groups = Q()
-        for gid in group_ids:
-            user_conditions_for_groups |= Q(group_list__contains=[gid])
-
-        users_in_group = User.objects.filter(user_conditions_for_groups)
-        user_count = users_in_group.count()
-        logger.debug(f"找到 {user_count} 个用户属于组 {group_ids}")
-
-        # 构建username和domain的组合条件（因为username+domain才能确定唯一用户）
-        user_conditions = Q()
-        for user in users_in_group:
-            user_conditions |= Q(username=user.username, domain=user.domain)
-
-        if user_conditions:
-            queryset = queryset.filter(user_conditions)
-            logger.debug(f"按组过滤后的日志数量: {queryset.count()}")
-        else:
-            # 如果组内没有用户，返回空查询集
-            logger.debug(f"组{group_ids}中没有用户，返回空结果")
-            queryset = queryset.none()
-
-        return queryset
+            group_ids = [team_id]
+        membership = build_json_membership_query(User.objects.all(), "group_list", group_ids)
+        return queryset.filter(
+            Exists(
+                User.objects.filter(
+                    membership,
+                    username=OuterRef("username"),
+                    domain=OuterRef("domain"),
+                )
+            )
+        )

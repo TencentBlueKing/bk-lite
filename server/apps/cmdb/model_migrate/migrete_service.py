@@ -18,6 +18,7 @@ from apps.cmdb.constants.constants import (
     MODEL_ASSOCIATION,
     ORGANIZATION,
     SUBORDINATE_MODEL,
+    UPDATE_MODEL_CHECK_ATTR_MAP,
 )
 from apps.cmdb.constants.field_constraints import (
     DEFAULT_NUMBER_CONSTRAINT,
@@ -29,9 +30,12 @@ from apps.cmdb.constants.field_constraints import (
 )
 from apps.cmdb.display_field import ExcludeFieldsCache
 from apps.cmdb.graph.drivers.graph_client import GraphClient
+from apps.cmdb.language.service import is_truthy_flag
+from apps.cmdb.model_migrate.quick_filter import QUICK_FILTER_FIELD, quick_filter_from_row, stored_quick_filter
 from apps.cmdb.model_ops.extensions import get_model_enterprise_extension
 from apps.cmdb.models.field_group import FieldGroup
 from apps.cmdb.models.public_enum_library import PublicEnumLibrary
+from apps.cmdb.services.app_topo_layer import default_app_topo_layer, normalize_app_topo_layer
 from apps.cmdb.services.model import ModelManage
 from apps.cmdb.services.public_enum_library import enqueue_library_snapshot_refresh
 from apps.cmdb.utils.base import get_default_group_id
@@ -68,9 +72,10 @@ class ModelMigrate:
     DEFAULT_FILE_PATH = "apps/cmdb/support-files/model_config.xlsx"
     PUBLIC_ENUM_LIBRARY_SHEET = "public_enum_libraries"
 
-    def __init__(self, file_source=None, is_pre=True):
+    def __init__(self, file_source=None, is_pre=True, sync_app_topo_layer=False):
         self.file_source = file_source
         self.is_pre = is_pre
+        self.sync_app_topo_layer = bool(sync_app_topo_layer)
         self.model_config = self.get_model_config()
         self.default_group_id = get_default_group_id()
 
@@ -157,6 +162,18 @@ class ModelMigrate:
 
         user_prompt = attr.get("prompt", "") or attr.get("user_prompt", "")
         attr["user_prompt"] = str(user_prompt) if user_prompt else ""
+
+        # 治理标记：关键属性 / 时效性（来自 xlsx 末尾两列）
+        governance = {}
+        # pandas 从 xlsx 读 True/False 时类型是 float64（1.0/0.0），需要兼容
+        key_value = attr.get("key_attribute")
+        if key_value is True or key_value == "true" or key_value == "True" or key_value == 1 or key_value == 1.0:
+            governance["key_attribute"] = True
+        freshness_value = attr.get("freshness")
+        if freshness_value and not pd.isna(freshness_value) and str(freshness_value).strip():
+            governance["freshness"] = str(freshness_value).strip()
+        if governance:
+            attr["governance"] = governance
 
         return get_model_enterprise_extension().normalize_import_attr(attr)
 
@@ -278,14 +295,15 @@ class ModelMigrate:
             except (ValueError, TypeError):
                 continue
 
-            result.append(
-                {
-                    "column_id": str(column_id),
-                    "column_name": str(column_name),
-                    "column_type": str(column_type),
-                    "order": order_int,
-                }
-            )
+            column = {
+                "column_id": str(column_id),
+                "column_name": str(column_name),
+                "column_type": str(column_type),
+                "order": order_int,
+            }
+            if col.get("is_row_key") is True:
+                column["is_row_key"] = True
+            result.append(column)
 
         return result
 
@@ -523,6 +541,12 @@ class ModelMigrate:
 
             model_data = dict(model)
             model_data.update(is_pre=self.is_pre)
+
+            raw_layer = model_data.get("app_topo_layer")
+            if str(raw_layer or "").strip():
+                model_data["app_topo_layer"] = normalize_app_topo_layer(raw_layer)
+            else:
+                model_data["app_topo_layer"] = default_app_topo_layer(model_id, str(model_data.get("classification_id") or ""))
             self.model_add_organization(model_data)
 
             attr_key = f"attr-{model_id}"
@@ -565,6 +589,7 @@ class ModelMigrate:
     def _merge_existing_attr_config(existing_attr: dict, incoming_attr: dict) -> bool:
         changed = False
 
+        preserve_tag_options = existing_attr.get("attr_type") == "tag"
         incoming_attr_type = incoming_attr.get("attr_type")
         if incoming_attr_type and existing_attr.get("attr_type") != incoming_attr_type:
             existing_attr["attr_type"] = incoming_attr_type
@@ -581,7 +606,8 @@ class ModelMigrate:
                 existing_attr["user_prompt"] = user_prompt
                 changed = True
 
-        if "option" in incoming_attr and existing_attr.get("option") != incoming_attr.get("option"):
+        # 已经是 tag 的候选项由用户积累，model_init 不覆盖。str 迁到 tag 时仍写入种子 option。
+        if "option" in incoming_attr and not preserve_tag_options and existing_attr.get("option") != incoming_attr.get("option"):
             existing_attr["option"] = incoming_attr.get("option")
             changed = True
 
@@ -632,61 +658,64 @@ class ModelMigrate:
         updated_group_count = 0
         created_group_count = 0
 
-        for model_id in target_model_ids:
-            existing_model = existing_model_map[model_id]
-            existing_attrs = self._parse_model_attrs(existing_model.get("attrs", "[]"))
-            existing_attr_map = {attr.get("attr_id"): attr for attr in existing_attrs if isinstance(attr, dict) and attr.get("attr_id")}
-            existing_attr_ids = {attr.get("attr_id") for attr in existing_attrs if isinstance(attr, dict) and attr.get("attr_id")}
+        try:
+            for model_id in target_model_ids:
+                existing_model = existing_model_map[model_id]
+                existing_attrs = self._parse_model_attrs(existing_model.get("attrs", "[]"))
+                existing_attr_map = {attr.get("attr_id"): attr for attr in existing_attrs if isinstance(attr, dict) and attr.get("attr_id")}
 
-            added_attrs = []
-            model_updated_attr_count = 0
-            for attr in attrs_by_model_id.get(model_id, []):
-                attr_id = attr.get("attr_id")
-                if not attr_id:
+                added_attrs = []
+                model_updated_attr_count = 0
+                for attr in attrs_by_model_id.get(model_id, []):
+                    attr_id = attr.get("attr_id")
+                    if not attr_id:
+                        continue
+
+                    existing_attr = existing_attr_map.get(attr_id)
+                    if existing_attr:
+                        # 内置初始化不改环境里已经存在的字段，避免覆盖客户改过的类型和约束。
+                        # 模型配置导入仍按种子表合并同 attr_id。
+                        if self.is_pre:
+                            continue
+                        if self._merge_existing_attr_config(existing_attr, attr):
+                            model_updated_attr_count += 1
+                        continue
+
+                    added_attrs.append(attr)
+
+                if not added_attrs and model_updated_attr_count == 0:
                     continue
 
-                existing_attr = existing_attr_map.get(attr_id)
-                if existing_attr:
-                    # 命中同 attr_id：做配置更新而非重复追加。
-                    if self._merge_existing_attr_config(existing_attr, attr):
-                        model_updated_attr_count += 1
-                    continue
-
-                existing_attr_ids.add(attr_id)
-                added_attrs.append(attr)
-
-            if not added_attrs and model_updated_attr_count == 0:
-                continue
-
-            merged_attrs = [*existing_attrs, *added_attrs]
-            ag.set_entity_properties(
-                MODEL,
-                [existing_model["_id"]],
-                {"attrs": json.dumps(merged_attrs, ensure_ascii=False)},
-                {},
-                [],
-                False,
-            )
-
-            model_group_updates = 0
-            model_group_creates = 0
-            if added_attrs:
-                model_group_updates, model_group_creates = self._sync_added_attrs_field_groups(
-                    model_id=model_id,
-                    added_attrs=added_attrs,
-                    field_group_map=field_group_map,
-                    max_group_order=max_group_order,
+                merged_attrs = [*existing_attrs, *added_attrs]
+                ag.set_entity_properties(
+                    MODEL,
+                    [existing_model["_id"]],
+                    {"attrs": json.dumps(merged_attrs, ensure_ascii=False)},
+                    {},
+                    [],
+                    False,
                 )
+                # Graph 写入成功即登记，确保后续分组同步失败时仍会失效已变更模型。
+                updated_models.append(model_id)
 
-            updated_group_count += model_group_updates
-            created_group_count += model_group_creates
-            added_attr_count += len(added_attrs)
-            updated_attr_count += model_updated_attr_count
-            updated_models.append(model_id)
+                model_group_updates = 0
+                model_group_creates = 0
+                if added_attrs:
+                    model_group_updates, model_group_creates = self._sync_added_attrs_field_groups(
+                        model_id=model_id,
+                        added_attrs=added_attrs,
+                        field_group_map=field_group_map,
+                        max_group_order=max_group_order,
+                    )
 
-        if updated_models:
-            # 导入批次内统一刷新一次缓存，避免每模型触发全量刷新导致耗时放大。
-            ExcludeFieldsCache.refresh_cache()
+                updated_group_count += model_group_updates
+                created_group_count += model_group_creates
+                added_attr_count += len(added_attrs)
+                updated_attr_count += model_updated_attr_count
+        finally:
+            if updated_models:
+                # 导入批次内统一失效；部分成功后发生异常也不能保留旧缓存。
+                ExcludeFieldsCache.invalidate_models(updated_models)
 
         return {
             "updated_models": updated_models,
@@ -748,9 +777,128 @@ class ModelMigrate:
 
         return updated_group_count, created_group_count
 
+    # 单次初始化最多下线的内置模型数。超过则视为配置残缺，整批跳过，避免误删目录。
+    _MAX_STALE_BUILTIN_RETIRE_PER_RUN = 32
+
+    @staticmethod
+    def _normalize_model_id(value):
+        return str(value or "").strip()
+
+    @staticmethod
+    def _is_official_builtin_model(model):
+        value = model.get("is_pre")
+        if isinstance(value, str):
+            return value.strip().lower() in {"true", "1", "yes"}
+        return value is True or value == 1
+
+    @staticmethod
+    def _has_confirmed_zero_instances(instance_rows, instance_count):
+        if instance_rows:
+            return False
+        return isinstance(instance_count, int) and instance_count == 0
+
+    def _retire_stale_builtin_models(self, ag, exist_items, config_model_ids):
+        """下线 model_config 中已移除的内置模型；实例数未知或有实例时保留。"""
+        if not self.is_pre:
+            return {"deleted": [], "skipped_with_instances": []}
+
+        config_model_ids = {self._normalize_model_id(model_id) for model_id in (config_model_ids or set()) if self._normalize_model_id(model_id)}
+        if not config_model_ids:
+            return {"deleted": [], "skipped_with_instances": []}
+
+        candidates = []
+        for model in exist_items:
+            if not self._is_official_builtin_model(model):
+                continue
+            model_id = self._normalize_model_id(model.get("model_id"))
+            node_id = model.get("_id")
+            if not model_id or node_id is None or model_id in config_model_ids:
+                continue
+            candidates.append((model_id, node_id))
+
+        if not candidates:
+            return {"deleted": [], "skipped_with_instances": []}
+        if len(candidates) > self._MAX_STALE_BUILTIN_RETIRE_PER_RUN:
+            logger.warning(
+                "event=cmdb_stale_builtin_models_retire_aborted stale_count=%s max_per_run=%s failed_stage=%s",
+                len(candidates),
+                self._MAX_STALE_BUILTIN_RETIRE_PER_RUN,
+                "retire_stale_builtin_guard",
+            )
+            return {"deleted": [], "skipped_with_instances": []}
+
+        deleted = []
+        skipped = []
+        for model_id, node_id in candidates:
+            try:
+                try:
+                    instance_rows, instance_count = ag.query_entity(
+                        INSTANCE,
+                        [{"field": "model_id", "type": "str=", "value": model_id}],
+                        page={"skip": 0, "limit": 1},
+                        include_count=True,
+                    )
+                except Exception as exc:
+                    logger.exception(
+                        "event=cmdb_stale_builtin_model_retire_failed model_id=%s failed_stage=%s error_type=%s",
+                        model_id,
+                        "query_stale_builtin_instances",
+                        type(exc).__name__,
+                    )
+                    continue
+
+                if not self._has_confirmed_zero_instances(instance_rows, instance_count):
+                    if instance_rows or (isinstance(instance_count, int) and instance_count > 0):
+                        skipped.append(model_id)
+                    continue
+
+                ag.batch_delete_entity(MODEL, [node_id])
+                FIELD_GROUP_MANAGER.filter(model_id=model_id).delete()
+                deleted.append(model_id)
+            except Exception as exc:
+                logger.exception(
+                    "event=cmdb_stale_builtin_model_retire_failed model_id=%s failed_stage=%s error_type=%s",
+                    model_id,
+                    "delete_stale_builtin_model",
+                    type(exc).__name__,
+                )
+
+        if deleted:
+            ExcludeFieldsCache.invalidate_models(deleted)
+            logger.info(
+                "event=cmdb_stale_builtin_models_retired deleted_count=%s deleted_model_ids=%s",
+                len(deleted),
+                ",".join(deleted),
+            )
+        if skipped:
+            logger.warning(
+                "event=cmdb_stale_builtin_models_kept_with_instances skipped_count=%s skipped_model_ids=%s",
+                len(skipped),
+                ",".join(skipped),
+            )
+        return {"deleted": deleted, "skipped_with_instances": skipped}
+
+    def _app_topo_layer_updates(self, model: dict, existing_model: dict) -> dict:
+        incoming = model.get("app_topo_layer")
+        existing_layer = existing_model.get("app_topo_layer")
+        existing_empty = existing_layer in (None, "")
+        original = next(
+            (row for row in self.model_config.get("models", []) if row.get("model_id") == model.get("model_id")),
+            {},
+        )
+        has_excel_value = str(original.get("app_topo_layer") or "").strip() != ""
+        if self.sync_app_topo_layer and incoming and incoming != existing_layer:
+            return {"app_topo_layer": incoming}
+        if existing_empty and incoming and (self.is_pre or has_excel_value):
+            return {"app_topo_layer": incoming}
+        if has_excel_value and not self.is_pre and incoming != existing_layer:
+            return {"app_topo_layer": incoming}
+        return {}
+
     def migrate_models(self):
         """初始化模型"""
         models, attrs_by_model_id = self._build_model_payload()
+        config_model_ids = {self._normalize_model_id(item.get("model_id")) for item in models if self._normalize_model_id(item.get("model_id"))}
         self._validate_public_library_references(attrs_by_model_id)
 
         with GraphClient() as ag:
@@ -759,10 +907,35 @@ class ModelMigrate:
             exist_classifications, _ = ag.query_entity(CLASSIFICATION, [])
             classification_map = {i["classification_id"]: i["_id"] for i in exist_classifications}
             models = [i for i in models if i.get("classification_id") in classification_map]
+            for model in models:
+                existing_model = exist_model_map.get(model.get("model_id"))
+                if not existing_model:
+                    continue
+                updates = {}
+                incoming_name = str(model.get("model_name") or "").strip()
+                name_customized = is_truthy_flag(existing_model.get("model_name_customized"))
+                if incoming_name and existing_model.get("model_name") != incoming_name and not name_customized:
+                    updates["model_name"] = incoming_name
+                updates.update(self._app_topo_layer_updates(model, existing_model))
+                if not updates:
+                    continue
+                other_models = [item for item in exist_items if item.get("_id") != existing_model.get("_id")]
+                ag.set_entity_properties(
+                    MODEL,
+                    [existing_model["_id"]],
+                    updates,
+                    UPDATE_MODEL_CHECK_ATTR_MAP,
+                    other_models,
+                )
+                existing_model.update(updates)
             new_models = [i for i in models if i.get("model_id") not in exist_model_map]
             result = ag.batch_create_entity(MODEL, new_models, CREATE_MODEL_CHECK_ATTR, exist_items) if new_models else []
 
             success_models = [i["data"] for i in result if i["success"]]
+            created_model_ids = [model["model_id"] for model in success_models if model.get("model_id")]
+            if created_model_ids:
+                # 创建结果可能部分成功，先失效已落库模型，再继续创建关联和字段分组。
+                ExcludeFieldsCache.invalidate_models(created_model_ids)
             asso_list = [
                 dict(
                     src_id=classification_map[i["classification_id"]],
@@ -788,6 +961,18 @@ class ModelMigrate:
                 attrs_by_model_id=attrs_by_model_id,
                 existing_model_map=exist_model_map,
             )
+            try:
+                self._retire_stale_builtin_models(
+                    ag,
+                    exist_items=exist_items,
+                    config_model_ids=config_model_ids,
+                )
+            except Exception as exc:
+                logger.exception(
+                    "event=cmdb_stale_builtin_models_retire_failed failed_stage=%s error_type=%s",
+                    "retire_stale_builtin_models",
+                    type(exc).__name__,
+                )
 
         if sync_result["updated_models"]:
             logger.info(
@@ -848,7 +1033,11 @@ class ModelMigrate:
                 )
 
     def migrate_associations(self):
-        """初始模型关联"""
+        """初始模型关联。
+
+        quick_filter 以 Excel 为准：列存在时，新建和已有关联都写成该值。
+        列不存在时新建为关，已有关联保持原样，避免旧表导入把已打开的开关关掉。
+        """
         allowed_fields = {
             "src_model_id",
             "dst_model_id",
@@ -857,6 +1046,7 @@ class ModelMigrate:
             "mapping",
             "on_delete",
             "is_pre",
+            QUICK_FILTER_FIELD,
         }
         associations = []
         for model in self.model_config.get("models", []):
@@ -870,18 +1060,46 @@ class ModelMigrate:
         with GraphClient() as ag:
             models, _ = ag.query_entity(MODEL, [])
             model_map = {i["model_id"]: i["_id"] for i in models}
-            asso_list = [
-                dict(
-                    dst_id=model_map.get(i["dst_model_id"]),
-                    src_id=model_map.get(i["src_model_id"]),
-                    model_asst_id=f"{i['src_model_id']}_{i['asst_id']}_{i['dst_model_id']}",
-                    **{key: value for key, value in i.items() if key in allowed_fields},
+            asso_list = []
+            quick_filters = {}
+            for row in associations:
+                src_id = model_map.get(row["src_model_id"])
+                dst_id = model_map.get(row["dst_model_id"])
+                if not src_id or not dst_id:
+                    continue
+                model_asst_id = f"{row['src_model_id']}_{row['asst_id']}_{row['dst_model_id']}"
+                props = {key: value for key, value in row.items() if key in allowed_fields}
+                flag = quick_filter_from_row(row)
+                props[QUICK_FILTER_FIELD] = False if flag is None else flag
+                if flag is not None:
+                    quick_filters[model_asst_id] = flag
+                asso_list.append(
+                    dict(
+                        dst_id=dst_id,
+                        src_id=src_id,
+                        model_asst_id=model_asst_id,
+                        **props,
+                    )
                 )
-                for i in associations
-                if model_map.get(i["src_model_id"]) and model_map.get(i["dst_model_id"])
-            ]
             result = ag.batch_create_edge(MODEL_ASSOCIATION, MODEL, MODEL, asso_list, "model_asst_id")
+            self._apply_quick_filters(ag, quick_filters)
         return result
+
+    @staticmethod
+    def _apply_quick_filters(ag, quick_filters: dict):
+        if not quick_filters:
+            return
+        edges = ag.query_edge(MODEL_ASSOCIATION, [])
+        if isinstance(edges, tuple):
+            edges = edges[0]
+        for edge in edges or []:
+            if not isinstance(edge, dict):
+                continue
+            model_asst_id = edge.get("model_asst_id")
+            target = quick_filters.get(model_asst_id)
+            if target is None or stored_quick_filter(edge.get(QUICK_FILTER_FIELD)) is target:
+                continue
+            ag.set_edge_properties(edge["_id"], {QUICK_FILTER_FIELD: target})
 
     def main(self):
         # 创建模型分类
@@ -892,22 +1110,6 @@ class ModelMigrate:
 
         # 创建模型关联
         association_resp = self.migrate_associations()
-
-        try:
-            # 检查并补充旧模型的组织字段
-            self.check_and_update_old_models_group()
-        except Exception as err:  # noqa
-            import traceback
-
-            logger.error(f"Error updating old models group: {traceback.format_exc()}")
-
-        try:
-            # 检查并修复旧实例的 organization 字段类型
-            self.check_and_update_old_instances_organization()
-        except Exception as err:  # noqa
-            import traceback
-
-            logger.error(f"Error updating old instances organization: {traceback.format_exc()}")
 
         return dict(
             classification=classification_resp,
@@ -941,9 +1143,10 @@ class ModelMigrate:
                 )
 
     def check_and_update_old_instances_organization(self):
-        """检查并修复旧实例的 organization 字段类型
+        """检查并修复旧实例的 organization 字段类型。
 
-        将单个整数类型的 organization 转换为列表类型，以保持与模型定义一致
+        启动不再调用这个方法。存量实例改由运行期一次性任务按页修复。
+        将单个整数类型的 organization 转换为列表类型，以保持与模型定义一致。
         """
         with GraphClient() as ag:
             # 查询所有实例

@@ -6,7 +6,7 @@ import React, {
   useState,
 } from 'react';
 import ReactEcharts from 'echarts-for-react';
-import { Spin, Empty } from 'antd';
+import { Spin } from 'antd';
 import {
   getColorByThreshold,
   formatDisplayValue,
@@ -20,26 +20,48 @@ import {
 } from '@/app/ops-analysis/types/dashBoard';
 import {
   getOpsChartThemeByMode,
+  isScreenChartThemeMode,
 } from '@/app/ops-analysis/utils/chartTheme';
 import {
   extractComparableValue,
   getChangePercent,
   toComparableNumber,
 } from '@/app/ops-analysis/utils/compareQuery';
+import {
+  readScalarCalc,
+  reduceScalarRecords,
+} from '@/app/ops-analysis/utils/scalarReduction';
 import { getValueByPath } from '@/app/ops-analysis/utils/objectPath';
 import { buildFallbackSparkline } from '@/app/ops-analysis/utils/singleValueSparkline';
-import { useTranslation } from '@/utils/i18n';
+import { resolveSingleDescriptionText } from '@/app/ops-analysis/utils/singleDescription';
 import {
-  getScreenWidgetScale,
+  resolveSingleValueMetaLayout,
+  SINGLE_META_TYPOGRAPHY,
+} from '@/app/ops-analysis/utils/singleMetaTypography';
+import { useTranslation } from '@/utils/i18n';
+import OpsAnalysisMetricValue, {
+  OPS_METRIC_DEFAULT_HEIGHT_FILL_RATIO,
+  resolveMetricFontSize,
+} from '@/app/ops-analysis/components/ops-analysis-metric-value';
+import { useWidgetDataLink } from '@/app/ops-analysis/components/interactionTitleIcon';
+import DataLinkHoverMark from '@/app/ops-analysis/components/dataLinkHoverMark';
+import { buildInteractionPoints } from '@/app/ops-analysis/utils/interactionPoints';
+import WidgetState from '@/app/ops-analysis/components/widget-state';
+import { useWidgetViewport } from '@/app/ops-analysis/components/widget-viewport';
+import {
   scaleScreenMetric,
   scaleScreenMetricFloat,
 } from './shared/screenMetrics';
+import { getModelIconUrl } from '@/app/cmdb/utils/modelIcon';
+import {
+  readSingleValueStyle,
+  resolveSingleValueIconBox,
+  resolveSingleValueIconSrc,
+  type SingleValueContentAlign,
+} from '@/app/ops-analysis/utils/singleValueStyle';
 
 const MAX_SPARKLINE_POINTS = 24;
-const MIN_VALUE_FONT_SIZE = 18;
 const UNIT_FONT_SCALE = 0.48;
-const MIN_UNIT_GAP = 8;
-const MAX_UNIT_GAP = 12;
 
 const toAlphaColor = (color: string, alpha: number) => {
   const normalized = color.trim();
@@ -91,35 +113,6 @@ const limitSparklinePoints = (
 
   sampled.push(values[lastIndex]);
   return sampled;
-};
-
-const getBaseFontSizeByWidth = (
-  width: number,
-  screenDark = false,
-) => {
-  const safeWidth = Math.max(width, 120);
-  return screenDark
-    ? Math.max(24, Math.min(54, safeWidth / 4.4))
-    : Math.max(24, Math.min(52, safeWidth / 4.75));
-};
-
-const getBaseFontSizeByHeight = (
-  height: number,
-  hasCompare: boolean,
-  screenDark = false,
-) => {
-  const safeHeight = Math.max(height, 120);
-  if (screenDark) {
-    return Math.max(
-      24,
-      Math.min(58, safeHeight * (hasCompare ? 0.28 : 0.34)),
-    );
-  }
-
-  return Math.max(
-    MIN_VALUE_FONT_SIZE,
-    Math.min(58, safeHeight * (hasCompare ? 0.29 : 0.36)),
-  );
 };
 
 const splitValueAndUnit = (value: string) => {
@@ -197,41 +190,60 @@ const ComSingle: React.FC<ComSingleProps> = ({
   onReady,
 }) => {
   const { t } = useTranslation();
+  const { scale } = useWidgetViewport();
   const chartTheme = getOpsChartThemeByMode(config?.chartThemeMode);
-  const usesScreenDarkTheme = config?.chartThemeMode === 'screen-dark';
-  const widgetScale = getScreenWidgetScale(screenRenderContext);
+  const usesScreenTheme = isScreenChartThemeMode(config?.chartThemeMode);
   const contentAreaRef = useRef<HTMLDivElement>(null);
-  const valueAreaRef = useRef<HTMLDivElement>(null);
-  const measureRef = useRef<HTMLDivElement>(null);
-  const [valueFontSize, setValueFontSize] = useState(36);
-  const [compareSpacing, setCompareSpacing] = useState(10);
+  const iconRowRef = useRef<HTMLDivElement>(null);
+  const textMeasureRef = useRef<HTMLSpanElement>(null);
   const [contentAreaHeight, setContentAreaHeight] = useState(0);
+  const [iconRowWidth, setIconRowWidth] = useState(0);
+  const [iconRowHeight, setIconRowHeight] = useState(0);
+  const [valueTextWidth, setValueTextWidth] = useState(0);
+  const [iconMeasure, setIconMeasure] = useState({ src: '', aspect: 1 });
 
   const selectedField = config?.selectedFields?.[0];
-  const rawValue = extractComparableValue(rawData, selectedField);
-  const baselineRawValue = extractComparableValue(baselineData, selectedField);
-  const numericValue =
-    rawValue !== null
-      ? typeof rawValue === 'string'
-        ? parseFloat(rawValue)
-        : rawValue
-      : null;
+  const scalarCalc = readScalarCalc(config?.scalarCalc);
+  const reduction = scalarCalc ? reduceScalarRecords(rawData, scalarCalc) : null;
+  const baselineReduction = scalarCalc ? reduceScalarRecords(baselineData, scalarCalc) : null;
+  const { active: dataLinkActive, openPoint, hoverHint } = useWidgetDataLink(config);
+  const singlePoint = useMemo(
+    () => buildInteractionPoints('single', rawData, config)[0],
+    [config, rawData],
+  );
+  const rawValue = reduction
+    ? (reduction.status === 'value' ? reduction.value : null)
+    : extractComparableValue(rawData, selectedField);
+  const descriptionText = resolveSingleDescriptionText(
+    rawData,
+    config?.descriptionField,
+  );
+  const baselineRawValue = baselineReduction
+    ? (baselineReduction.status === 'value' ? baselineReduction.value : null)
+    : extractComparableValue(baselineData, selectedField);
+  const numericValue = toComparableNumber(rawValue);
   const baselineNumericValue = toComparableNumber(baselineRawValue);
   const changePercent = config?.compare
     ? getChangePercent(toComparableNumber(rawValue), baselineNumericValue)
     : null;
+  const currentNumericValue = toComparableNumber(rawValue);
+  const changeValue = config?.compare && currentNumericValue !== null && baselineNumericValue !== null
+    ? currentNumericValue - baselineNumericValue
+    : null;
 
   const thresholds: ThresholdColorConfig[] =
     config?.thresholdColors ?? DEFAULT_THRESHOLD_COLORS;
-  const color = getColorByThreshold(numericValue, thresholds, '#000000');
-  const isDataReady = rawValue !== null;
-  const displayValue = formatDisplayValue(
-    numericValue,
-    undefined,
-    config?.decimalPlaces,
-    config?.conversionFactor,
-    config?.unitId,
-  );
+  const color = getColorByThreshold(numericValue, thresholds, chartTheme.singleValueColor);
+  const isDataReady = reduction ? reduction.status === 'value' : rawValue !== null;
+  const displayValue = typeof rawValue === 'boolean'
+    ? String(rawValue)
+    : formatDisplayValue(
+      numericValue,
+      undefined,
+      config?.decimalPlaces,
+      config?.conversionFactor,
+      config?.unitId,
+    );
   const unitText = config?.unit?.trim() || '';
   const fallbackSparklineSeed = useMemo(
     () =>
@@ -264,7 +276,8 @@ const ComSingle: React.FC<ComSingleProps> = ({
       sourceSparklineData,
     ],
   );
-  const showSparkline = Boolean(config?.compare) && sparklineData.length > 1;
+  const sparklineAvailable =
+    Boolean(config?.compare) && sparklineData.length > 1;
   const displayText = formatWithThousands(displayValue);
   const { main: displayMainValue, unit: displayUnit } = useMemo(
     () => splitValueAndUnit(displayText),
@@ -278,78 +291,6 @@ const ComSingle: React.FC<ComSingleProps> = ({
   }, [isDataReady, loading, onReady]);
 
   useLayoutEffect(() => {
-    const valueArea = valueAreaRef.current;
-    const measureElement = measureRef.current;
-    if (!valueArea || !measureElement) {
-      return;
-    }
-
-    let frameId = 0;
-
-    const updateFontSize = () => {
-      const availableWidth = valueArea.clientWidth;
-      if (availableWidth <= 0) return;
-
-      const availableHeight = contentAreaRef.current?.clientHeight ?? 0;
-      let nextFontSize = Math.min(
-        getBaseFontSizeByWidth(availableWidth, usesScreenDarkTheme) *
-          widgetScale,
-        getBaseFontSizeByHeight(
-          availableHeight,
-          Boolean(config?.compare),
-          usesScreenDarkTheme,
-        ) * widgetScale,
-      );
-      if (usesScreenDarkTheme && screenRenderContext?.enabled) {
-        const minScreenFontSize = scaleScreenMetric(18, screenRenderContext);
-        const maxScreenFontSize = scaleScreenMetric(
-          config?.compare ? 22 : 24,
-          screenRenderContext,
-        );
-        nextFontSize = Math.min(
-          Math.max(nextFontSize, minScreenFontSize),
-          maxScreenFontSize,
-        );
-      }
-      measureElement.style.fontSize = `${nextFontSize}px`;
-
-      while (
-        nextFontSize > MIN_VALUE_FONT_SIZE &&
-        measureElement.scrollWidth > availableWidth
-      ) {
-        nextFontSize -= 0.5;
-        measureElement.style.fontSize = `${nextFontSize}px`;
-      }
-
-      setValueFontSize((prev) =>
-        Math.abs(prev - nextFontSize) < 0.1 ? prev : nextFontSize,
-      );
-    };
-
-    updateFontSize();
-
-    const observer = new ResizeObserver(() => {
-      cancelAnimationFrame(frameId);
-      frameId = requestAnimationFrame(updateFontSize);
-    });
-
-    observer.observe(valueArea);
-
-    return () => {
-      cancelAnimationFrame(frameId);
-      observer.disconnect();
-    };
-  }, [
-    config?.compare,
-    displayMainValue,
-    displayUnit,
-    showSparkline,
-    unitText,
-    usesScreenDarkTheme,
-    widgetScale,
-  ]);
-
-  useLayoutEffect(() => {
     const contentArea = contentAreaRef.current;
     if (!contentArea) {
       return;
@@ -357,25 +298,17 @@ const ComSingle: React.FC<ComSingleProps> = ({
 
     let frameId = 0;
 
-    const updateCompareSpacing = () => {
+    const updateContentAreaHeight = () => {
       setContentAreaHeight((prev) =>
         prev === contentArea.clientHeight ? prev : contentArea.clientHeight,
       );
-      const nextSpacing = Math.max(
-        scaleScreenMetric(10, screenRenderContext),
-        Math.min(
-          scaleScreenMetric(24, screenRenderContext),
-          Math.round(contentArea.clientHeight * 0.1),
-        ),
-      );
-      setCompareSpacing((prev) => (prev === nextSpacing ? prev : nextSpacing));
     };
 
-    updateCompareSpacing();
+    updateContentAreaHeight();
 
     const observer = new ResizeObserver(() => {
       cancelAnimationFrame(frameId);
-      frameId = requestAnimationFrame(updateCompareSpacing);
+      frameId = requestAnimationFrame(updateContentAreaHeight);
     });
 
     observer.observe(contentArea);
@@ -384,84 +317,182 @@ const ComSingle: React.FC<ComSingleProps> = ({
       cancelAnimationFrame(frameId);
       observer.disconnect();
     };
-  }, [screenRenderContext, showSparkline]);
+  }, [isDataReady, loading]);
 
   // 值映射：命中时覆盖展示文本与颜色（优先于数值/阈值色）
   const valueMappingResult = applyValueMapping(rawValue, config?.valueMappings);
   const metricColor =
     valueMappingResult?.color || color || chartTheme.singleValueColor;
+  const compareUnitLabel =
+    valueMappingResult?.text !== undefined ? '' : displayUnit || unitText;
+  const compareAmount = config?.compareMode === 'value' ? changeValue : changePercent;
   const compareTextColor =
-    changePercent === null
+    compareAmount === null
       ? chartTheme.singleValueMetaColor
-      : changePercent > 0
+      : compareAmount > 0
         ? '#ff4d4f'
-        : changePercent < 0
+        : compareAmount < 0
           ? '#52c41a'
           : chartTheme.singleValueMetaColor;
   const compareDisplayText =
-    changePercent === null
+    compareAmount === null
       ? '--'
-      : `${changePercent > 0 ? '↑' : changePercent < 0 ? '↓' : ''}${Math.abs(changePercent).toFixed(1)}%`;
-  const heightDrivenCompareSize = Math.max(
-    scaleScreenMetric(12, screenRenderContext),
-    Math.min(
-      scaleScreenMetric(20, screenRenderContext),
-      Math.round(contentAreaHeight * 0.1),
-    ),
-  );
-  const compareLabelFontSize = Math.max(
-    scaleScreenMetric(11, screenRenderContext),
-    Math.min(
-      scaleScreenMetric(16, screenRenderContext),
-      Math.max(Math.round(valueFontSize * 0.27), heightDrivenCompareSize - 3),
-    ),
-  );
-  const compareValueFontSize = Math.max(
-    scaleScreenMetric(13, screenRenderContext),
-    Math.min(
-      scaleScreenMetric(22, screenRenderContext),
-      Math.max(Math.round(valueFontSize * 0.38), heightDrivenCompareSize),
-    ),
-  );
+      : `${compareAmount > 0 ? '↑' : compareAmount < 0 ? '↓' : ''}${Math.abs(compareAmount).toFixed(config?.compareMode === 'value' ? (config.decimalPlaces ?? 0) : 1)}${config?.compareMode === 'value' ? compareUnitLabel : '%'}`;
+  const showSparkline = sparklineAvailable;
+  const sparklineHeight = showSparkline
+    ? scaleScreenMetric(28, screenRenderContext) +
+      scaleScreenMetric(6, screenRenderContext)
+    : 0;
+  const hasDescription = Boolean(descriptionText);
+  const {
+    typography: {
+      descriptionFontSize,
+      compareLabelFontSize,
+      compareValueFontSize,
+      spacing: metaSpacing,
+    },
+    mainSlotHeight,
+    targetMainFontSize,
+  } = resolveSingleValueMetaLayout({
+    contentAreaHeight,
+    sparklineHeight,
+    scale,
+    hasDescription,
+    hasCompare: Boolean(config?.compare),
+  });
   const sparklineTrendColor = config?.compare ? compareTextColor : metricColor;
   // 命中值映射文本时，用映射文本替换数值并隐藏单位
   const shownMainValue =
     valueMappingResult?.text !== undefined
       ? valueMappingResult.text
       : displayMainValue;
-  const unitLabel =
-    valueMappingResult?.text !== undefined ? '' : displayUnit || unitText;
-  const valueGap = unitLabel
-    ? Math.min(
-      MAX_UNIT_GAP * widgetScale,
-      Math.max(MIN_UNIT_GAP * widgetScale, Math.round(valueFontSize * 0.14)),
-    )
-    : 0;
-  const sparklineLineColor = {
-    type: 'linear' as const,
-    x: 0,
-    y: 0,
-    x2: 1,
-    y2: 0,
-    colorStops: [
-      { offset: 0, color: toAlphaColor(sparklineTrendColor, 0.05) },
-      { offset: 0.18, color: toAlphaColor(sparklineTrendColor, 0.46) },
-      { offset: 0.82, color: toAlphaColor(sparklineTrendColor, 0.46) },
-      { offset: 1, color: toAlphaColor(sparklineTrendColor, 0.05) },
-    ],
+  const unitLabel = compareUnitLabel;
+  const sparklineLineColor = useMemo(
+    () => ({
+      type: 'linear' as const,
+      x: 0,
+      y: 0,
+      x2: 1,
+      y2: 0,
+      colorStops: [
+        { offset: 0, color: toAlphaColor(sparklineTrendColor, 0.05) },
+        { offset: 0.18, color: toAlphaColor(sparklineTrendColor, 0.46) },
+        { offset: 0.82, color: toAlphaColor(sparklineTrendColor, 0.46) },
+        { offset: 1, color: toAlphaColor(sparklineTrendColor, 0.05) },
+      ],
+    }),
+    [sparklineTrendColor],
+  );
+  const sparklineAreaColor = useMemo(
+    () => ({
+      type: 'linear' as const,
+      x: 0,
+      y: 0,
+      x2: 0,
+      y2: 1,
+      colorStops: [
+        { offset: 0, color: toAlphaColor(sparklineTrendColor, 0.2) },
+        { offset: 0.55, color: toAlphaColor(sparklineTrendColor, 0.08) },
+        { offset: 1, color: toAlphaColor(sparklineTrendColor, 0) },
+      ],
+    }),
+    [sparklineTrendColor],
+  );
+  const singleStyle = readSingleValueStyle(config?.singleStyle);
+  const iconSrc = resolveSingleValueIconSrc(singleStyle, (iconKey) =>
+    getModelIconUrl({ icn: iconKey, model_id: '' }),
+  );
+  if ((iconSrc ?? '') !== iconMeasure.src) {
+    setIconMeasure({ src: iconSrc ?? '', aspect: 1 });
+  }
+  const iconAspect = iconMeasure.src === (iconSrc ?? '') ? iconMeasure.aspect : 1;
+  const handleIconLoad = (event: React.SyntheticEvent<HTMLImageElement>) => {
+    const img = event.currentTarget;
+    if (!(img.naturalWidth > 0) || !(img.naturalHeight > 0)) return;
+    const next = img.naturalWidth / img.naturalHeight;
+    setIconMeasure((prev) => {
+      if (prev.src !== (iconSrc ?? '') || Math.abs(prev.aspect - next) < 0.02) return prev;
+      return { src: prev.src, aspect: next };
+    });
   };
-  const sparklineAreaColor = {
-    type: 'linear' as const,
-    x: 0,
-    y: 0,
-    x2: 0,
-    y2: 1,
-    colorStops: [
-      { offset: 0, color: toAlphaColor(sparklineTrendColor, 0.2) },
-      { offset: 0.55, color: toAlphaColor(sparklineTrendColor, 0.08) },
-      { offset: 1, color: toAlphaColor(sparklineTrendColor, 0) },
-    ],
-  };
+  const iconFontSize = iconRowHeight > 0
+    ? resolveMetricFontSize({
+      height: iconRowHeight,
+      width: iconRowWidth,
+      scale,
+      minVisibleFontSize: SINGLE_META_TYPOGRAPHY.minVisibleMainFont,
+      maxVisibleFontSize: SINGLE_META_TYPOGRAPHY.maxVisibleMainFont,
+      heightFillRatio: hasDescription
+        ? SINGLE_META_TYPOGRAPHY.groupedMetricHeightFillRatio
+        : OPS_METRIC_DEFAULT_HEIGHT_FILL_RATIO,
+    })
+    : targetMainFontSize;
+  const iconBox = resolveSingleValueIconBox({
+    rowWidth: iconRowWidth,
+    fontSize: iconFontSize,
+    textWidth: valueTextWidth,
+    size: singleStyle.iconSize,
+    aspect: iconAspect,
+  });
+  const iconVisible = Boolean(iconSrc) && iconBox.visible;
+  const valueAlign: SingleValueContentAlign =
+    singleStyle.align ?? (usesScreenTheme ? 'center' : 'left');
+  const metaAlign: SingleValueContentAlign = singleStyle.align ?? 'left';
+  const valueJustifyClass =
+    valueAlign === 'center'
+      ? 'justify-center'
+      : valueAlign === 'right'
+        ? 'justify-end'
+        : 'justify-start';
+  const metaJustifyClass =
+    metaAlign === 'center'
+      ? 'justify-center'
+      : metaAlign === 'right'
+        ? 'justify-end'
+        : '';
+  const metaTextAlign =
+    metaAlign === 'center' ? 'center' : metaAlign === 'right' ? 'right' : undefined;
+  const metricJustifyClass = iconVisible
+    ? 'justify-start'
+    : valueAlign === 'center'
+      ? 'justify-center'
+      : valueAlign === 'right'
+        ? 'justify-end'
+        : '';
+  const valueSlotWidth =
+    iconVisible && iconRowWidth > 0 && valueTextWidth > 0
+      ? Math.min(
+        valueTextWidth,
+        Math.max(0, iconRowWidth - iconBox.width - iconBox.gap),
+      )
+      : undefined;
+
+  useLayoutEffect(() => {
+    const row = iconRowRef.current;
+    if (!row) return undefined;
+
+    let frameId = 0;
+    const updateIconBox = () => {
+      const nextRow = row.clientWidth;
+      const nextHeight = row.clientHeight;
+      const nextText = textMeasureRef.current?.offsetWidth ?? 0;
+      setIconRowWidth((prev) => (prev === nextRow ? prev : nextRow));
+      setIconRowHeight((prev) => (prev === nextHeight ? prev : nextHeight));
+      setValueTextWidth((prev) => (prev === nextText ? prev : nextText));
+    };
+
+    updateIconBox();
+    const observer = new ResizeObserver(() => {
+      cancelAnimationFrame(frameId);
+      frameId = requestAnimationFrame(updateIconBox);
+    });
+    observer.observe(row);
+    return () => {
+      cancelAnimationFrame(frameId);
+      observer.disconnect();
+    };
+  }, [isDataReady, loading, shownMainValue, iconFontSize, unitLabel]);
+
   const sparklineOption = useMemo(
     () => ({
       animation: false,
@@ -503,116 +534,188 @@ const ComSingle: React.FC<ComSingleProps> = ({
     );
   }
 
+  if (reduction?.status === 'uncomputable') {
+    return <WidgetState description={t('dashboard.noComputableValue')} />;
+  }
+  if (reduction?.status === 'empty') {
+    return <WidgetState />;
+  }
   // 命中值映射文本（如 null→"无数据"）时仍正常展示，不走空态
   if (
+    !reduction &&
     (!isDataReady || rawValue === null) &&
     valueMappingResult?.text === undefined
   ) {
-    return (
-      <div className="h-full flex flex-col items-center justify-center">
-        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} />
-      </div>
-    );
+    return <WidgetState />;
   }
 
   return (
     <div
-      className={`flex h-full w-full flex-col overflow-hidden ${
-        usesScreenDarkTheme ? 'px-7 py-4' : 'px-2'
-      }`}
-      style={
-        usesScreenDarkTheme
-          ? {
-            padding: `${scaleScreenMetric(8, screenRenderContext)}px ${scaleScreenMetric(12, screenRenderContext)}px`,
-          }
-          : undefined
-      }
+      className={`group/data-link relative flex h-full w-full flex-col overflow-hidden ${
+        usesScreenTheme ? '' : 'px-2'
+      } ${dataLinkActive && singlePoint ? 'cursor-pointer' : ''}`}
+      onClick={dataLinkActive ? () => openPoint(singlePoint) : undefined}
     >
+      <DataLinkHoverMark
+        show={Boolean(dataLinkActive && singlePoint)}
+        label={hoverHint}
+        className="absolute right-1 top-1 z-10"
+      />
       <div
         ref={contentAreaRef}
-        className="flex min-h-0 flex-1 flex-col justify-center"
+        className="flex min-h-0 flex-1 flex-col"
       >
-        <div className="min-w-0">
-          <div ref={valueAreaRef} className="relative min-w-0 max-w-full">
+        <div
+          data-testid="single-value-body"
+          data-value-align={valueAlign}
+          data-meta-align={metaAlign}
+          className="flex min-h-0 flex-1 flex-col"
+        >
+        <div className="flex min-h-0 flex-1 flex-col justify-center">
+          <div
+            className={
+              mainSlotHeight == null
+                ? 'min-h-0 w-full flex-1'
+                : 'w-full shrink-0'
+            }
+            style={
+              mainSlotHeight == null ? undefined : { height: mainSlotHeight }
+            }
+          >
             <div
-              className="inline-flex max-w-full items-baseline whitespace-nowrap font-semibold leading-none"
-              style={{
-                color: metricColor,
-                fontSize: `${valueFontSize}px`,
-                fontVariantNumeric: 'tabular-nums',
-                letterSpacing: 0,
-                gap: `${valueGap}px`,
-                textShadow: chartTheme.singleValueGlow,
-              }}
+              ref={iconRowRef}
+              className={`relative flex h-full w-full items-center ${valueJustifyClass}`}
             >
-              <span>{shownMainValue}</span>
-              {unitLabel ? (
-                <span
-                  className="shrink-0 font-medium leading-none"
-                  style={{
-                    color: toAlphaColor(metricColor, 0.78),
-                    fontSize: `${UNIT_FONT_SCALE}em`,
-                    transform: 'translateY(-0.02em)',
-                  }}
+              <span
+                ref={textMeasureRef}
+                aria-hidden
+                className="pointer-events-none absolute whitespace-nowrap font-semibold opacity-0"
+                style={{
+                  fontSize: iconFontSize,
+                  fontVariantNumeric: 'tabular-nums',
+                }}
+              >
+                {shownMainValue}
+                {unitLabel ? (
+                  <span
+                    style={{
+                      fontSize: `${UNIT_FONT_SCALE}em`,
+                      marginLeft: '0.14em',
+                    }}
+                  >
+                    {unitLabel}
+                  </span>
+                ) : null}
+              </span>
+              <div
+                className={`flex h-full min-w-0 items-center ${
+                  iconVisible && valueSlotWidth != null ? 'max-w-full' : 'w-full'
+                }`}
+                style={{ gap: iconVisible ? iconBox.gap : 0 }}
+              >
+                {iconVisible && singleStyle.iconPosition === 'left' && iconSrc ? (
+                  <img
+                    src={iconSrc}
+                    alt=""
+                    data-testid="single-value-icon"
+                    draggable={false}
+                    className="shrink-0 object-contain"
+                    style={{ height: iconBox.size, width: 'auto' }}
+                    onLoad={handleIconLoad}
+                  />
+                ) : null}
+                <div
+                  className="h-full min-w-0"
+                  style={
+                    valueSlotWidth == null
+                      ? { flex: '1 1 auto', maxWidth: '100%' }
+                      : { width: valueSlotWidth, flex: '0 0 auto', maxWidth: '100%' }
+                  }
                 >
-                  {unitLabel}
-                </span>
-              ) : null}
-            </div>
-            <div
-              ref={measureRef}
-              className="pointer-events-none absolute left-0 top-0 inline-flex items-baseline whitespace-nowrap font-semibold leading-none opacity-0"
-              aria-hidden
-              style={{
-                fontVariantNumeric: 'tabular-nums',
-                gap: `${valueGap}px`,
-                letterSpacing: 0,
-              }}
-            >
-              <span>{shownMainValue}</span>
-              {unitLabel ? (
-                <span
-                  className="shrink-0 font-medium leading-none"
-                  style={{
-                    fontSize: `${UNIT_FONT_SCALE}em`,
-                    transform: 'translateY(-0.02em)',
-                  }}
-                >
-                  {unitLabel}
-                </span>
-              ) : null}
+                  <OpsAnalysisMetricValue
+                    main={shownMainValue}
+                    unit={unitLabel || undefined}
+                    color={metricColor}
+                    unitColor={toAlphaColor(metricColor, 0.78)}
+                    className={`items-center ${metricJustifyClass}`}
+                    valueClassName="font-semibold"
+                    unitClassName="font-medium"
+                    fontVariantNumeric="tabular-nums"
+                    textShadow={chartTheme.singleValueGlow}
+                    unitScale={UNIT_FONT_SCALE}
+                    unitTransform="translateY(-0.02em)"
+                    heightFillRatio={
+                      hasDescription
+                        ? SINGLE_META_TYPOGRAPHY.groupedMetricHeightFillRatio
+                        : undefined
+                    }
+                  />
+                </div>
+                {iconVisible && singleStyle.iconPosition === 'right' && iconSrc ? (
+                  <img
+                    src={iconSrc}
+                    alt=""
+                    data-testid="single-value-icon"
+                    draggable={false}
+                    className="shrink-0 object-contain"
+                    style={{ height: iconBox.size, width: 'auto' }}
+                    onLoad={handleIconLoad}
+                  />
+                ) : null}
+              </div>
             </div>
           </div>
 
-          {config?.compare && (
+          {descriptionText ? (
             <div
-              className="flex flex-wrap items-center gap-1"
+              data-testid="single-description"
+              className="w-full min-w-0 shrink-0"
               style={{
-                marginTop: compareSpacing,
+                marginTop: metaSpacing,
                 color: chartTheme.singleValueMetaColor,
-                lineHeight: 1.2,
+                fontSize: descriptionFontSize,
+                lineHeight: SINGLE_META_TYPOGRAPHY.descriptionLineHeight,
+                textAlign: metaTextAlign,
               }}
             >
-              <span
-                style={{
-                  color: chartTheme.singleValueMetaColor,
-                  fontSize: compareLabelFontSize,
-                }}
-              >
-                {t('dashboard.comparePreviousShortLabel')}
-              </span>
-              <span
-                className="font-semibold"
-                style={{
-                  color: compareTextColor,
-                  fontSize: compareValueFontSize,
-                  lineHeight: 1,
-                }}
-              >
-                {compareDisplayText}
-              </span>
+              <div className="line-clamp-2 break-words" title={descriptionText}>
+                {descriptionText}
+              </div>
             </div>
-          )}
+          ) : null}
+        </div>
+
+        {config?.compare && (
+          <div
+            data-testid="single-compare"
+            className={`flex w-full min-w-0 shrink-0 flex-nowrap items-center gap-1 overflow-hidden ${metaJustifyClass}`}
+            style={{
+              marginTop: metaSpacing,
+              color: chartTheme.singleValueMetaColor,
+              lineHeight: SINGLE_META_TYPOGRAPHY.compareLineHeight,
+            }}
+          >
+            <span
+              className="min-w-0 truncate"
+              style={{
+                color: chartTheme.singleValueMetaColor,
+                fontSize: compareLabelFontSize,
+              }}
+            >
+              {t('dashboard.comparePreviousShortLabel')}
+            </span>
+            <span
+              className="shrink-0 font-semibold"
+              style={{
+                color: compareTextColor,
+                fontSize: compareValueFontSize,
+                lineHeight: 1,
+              }}
+            >
+              {compareDisplayText}
+            </span>
+          </div>
+        )}
         </div>
 
         {showSparkline ? (

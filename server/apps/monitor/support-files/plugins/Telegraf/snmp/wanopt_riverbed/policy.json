@@ -1,0 +1,131 @@
+{
+  "object": "Wanopt",
+  "plugin": "Wanopt Riverbed SNMP",
+  "templates": [
+    {
+      "name": "Riverbed SteelHead CPU使用率过高",
+      "alert_name": "WAN优化${resource_name} CPU 使用率过高，当前 ${value}",
+      "description": "监控 Riverbed SteelHead 一分钟滚动 CPU 使用率（cpuUtil1），当持续高于阈值时触发告警，提示可能存在优化服务过载或即将进入准入控制。",
+      "metric_name": "device_cpu_usage",
+      "algorithm": "last_over_time",
+      "threshold": [
+        {
+          "level": "critical",
+          "value": 90,
+          "method": ">"
+        },
+        {
+          "level": "error",
+          "value": 80,
+          "method": ">"
+        },
+        {
+          "level": "warning",
+          "value": 70,
+          "method": ">"
+        }
+      ],
+      "group_algorithm": "avg"
+    },
+    {
+      "name": "Riverbed SteelHead温度过高",
+      "alert_name": "WAN优化${resource_name} 温度过高，当前 ${value}",
+      "description": "监控 Riverbed SteelHead 系统温度（systemTemperature），当持续高于阈值时触发告警，提示可能存在散热不良或环境温度过高。",
+      "metric_name": "device_temperature_celsius",
+      "algorithm": "last_over_time",
+      "threshold": [
+        {
+          "level": "critical",
+          "value": 70,
+          "method": ">"
+        },
+        {
+          "level": "error",
+          "value": 60,
+          "method": ">"
+        },
+        {
+          "level": "warning",
+          "value": 55,
+          "method": ">"
+        }
+      ],
+      "group_algorithm": "avg"
+    },
+    {
+      "name": "Riverbed SteelHead系统健康异常",
+      "alert_name": "WAN优化${resource_name} 系统健康异常",
+      "description": "监控 Riverbed SteelHead 系统健康（systemHealth，归一为 1=healthy / 2=非 healthy）。值大于 1 表示 degraded、admissionControl 或 critical，应立即排查优化服务与准入控制。",
+      "metric_name": "device_health_state",
+      "algorithm": "last_over_time",
+      "threshold": [
+        {
+          "level": "critical",
+          "value": 1,
+          "method": ">"
+        }
+      ],
+      "group_algorithm": "max"
+    },
+    {
+      "name": "Riverbed SteelHead优化服务未运行",
+      "alert_name": "WAN优化${resource_name} 优化服务未运行",
+      "description": "监控 Riverbed SteelHead 优化服务健康（optServiceStatus 派生，1=running，2=其余状态）。值为 2 表示优化服务不是 running，加速可能已停止。",
+      "metric_name": "opt_service_ok",
+      "algorithm": "last_over_time",
+      "threshold": [
+        {
+          "level": "critical",
+          "value": 2,
+          "method": "=="
+        }
+      ],
+      "group_algorithm": "max"
+    },
+    {
+      "name": "Riverbed SteelHead优化连接为0",
+      "alert_name": "WAN优化${resource_name} 优化连接为 0，当前 ${value}",
+      "description": "监控 Riverbed SteelHead 当前优化连接数。在业务应在加速时值为 0，表示优化已停止或连接全部变为 passthrough。",
+      "metric_name": "optimized_connections",
+      "algorithm": "last_over_time",
+      "threshold": [
+        {
+          "level": "warning",
+          "value": 0,
+          "method": "=="
+        }
+      ],
+      "group_algorithm": "min"
+    },
+    {
+      "name": "Riverbed SteelHead对端消失",
+      "alert_name": "WAN优化${resource_name} 对端消失，当前 ${value}",
+      "description": "监控 Riverbed SteelHead 优化对端行数。行数从有到 0 表示对端全部掉线或不可达。设备仍在上报时，空表会计为 0。",
+      "metric_name": "steelhead_peer_count",
+      "algorithm": "last_over_time",
+      "threshold": [
+        {
+          "level": "critical",
+          "value": 0,
+          "method": "=="
+        }
+      ],
+      "group_algorithm": "min"
+    },
+    {
+      "name": "Riverbed SteelHead半开连接持续升高",
+      "alert_name": "WAN优化${resource_name} 半开连接持续升高，当前 ${value}",
+      "description": "监控 Riverbed SteelHead 半开优化连接数（halfOpenedConnections）。窗口内最小值仍大于 0，说明半开连接没有回落，会话建立卡住。",
+      "metric_name": "half_opened_connections",
+      "algorithm": "min_over_time",
+      "threshold": [
+        {
+          "level": "warning",
+          "value": 0,
+          "method": ">"
+        }
+      ],
+      "group_algorithm": "min"
+    }
+  ]
+}

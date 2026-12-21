@@ -1,5 +1,6 @@
-import React, { useState, useMemo, useCallback, useEffect } from 'react';
-import { Transfer, Spin } from 'antd';
+import React, { useState, useMemo, useCallback, useEffect, useRef } from 'react';
+import { Input, Transfer, Spin } from 'antd';
+import { SearchOutlined } from '@ant-design/icons';
 import type { DataNode as TreeDataNode } from 'antd/lib/tree';
 import { useTranslation } from '@/utils/i18n';
 import PermissionModal from './permissionModal';
@@ -8,8 +9,8 @@ import TransferRightTree from './TransferRightTree';
 import {
   flattenRoleData,
   filterTreeData,
-  getSubtreeKeys,
   getAllKeys,
+  resolveLeftExpandedKeys,
   filterTreeNode,
   getSearchExpandedKeys,
   getAllLeafNodes,
@@ -40,6 +41,13 @@ interface TreeTransferProps {
   enableSubGroupSelect?: boolean;
   inheritedRoleIds?: React.Key[];
   inheritedRoleSourceMap?: Record<string, string>;
+  titles?: React.ReactNode[];
+  targetContent?: React.ReactNode;
+  treeHeight?: number;
+  /** 占满父级剩余高度，列表内部滚动，不把外层撑出滚动条。 */
+  fillHeight?: boolean;
+  searchInHeader?: boolean;
+  defaultExpandAll?: boolean;
 }
 
 export { flattenRoleData };
@@ -60,28 +68,44 @@ const RoleTransfer: React.FC<TreeTransferProps> = ({
   enableSubGroupSelect = false,
   inheritedRoleIds = [],
   inheritedRoleSourceMap = {},
+  titles,
+  targetContent,
+  treeHeight,
+  fillHeight = false,
+  searchInHeader = false,
+  defaultExpandAll = false,
 }) => {
   const { t } = useTranslation();
   const [isPermissionModalVisible, setIsPermissionModalVisible] = useState<boolean>(false);
   const [currentNode, setCurrentNode] = useState<TreeDataNode | null>(null);
   const [currentRules, setCurrentRules] = useState<{ [app: string]: number }>({});
   const [leftSearchValue, setLeftSearchValue] = useState<string>('');
+  const [leftSearchDraft, setLeftSearchDraft] = useState<string>('');
   const [rightSearchValue, setRightSearchValue] = useState<string>('');
   const [leftExpandedKeys, setLeftExpandedKeys] = useState<React.Key[]>([]);
   const [rightExpandedKeys, setRightExpandedKeys] = useState<React.Key[]>([]);
+  const selectedKeysRef = useRef(selectedKeys);
+  selectedKeysRef.current = selectedKeys;
+  const leftExpandedKeysRef = useRef(leftExpandedKeys);
+  leftExpandedKeysRef.current = leftExpandedKeys;
+  const keysBeforeSearchRef = useRef<React.Key[] | null>(null);
+  const userHasExpandedRef = useRef(false);
 
   const handleSubGroupToggle = useCallback((node: TreeDataNode, includeAll: boolean) => {
-    if (disabled || loading) return;
+    if (disabled || loading || node.disabled) return;
 
+    const enabledSubtreeKeys = (root: TreeDataNode): React.Key[] => {
+      const nested = (root.children ?? []).flatMap((child) => enabledSubtreeKeys(child));
+      return root.disabled ? nested : [root.key, ...nested];
+    };
+    const subtreeKeys = enabledSubtreeKeys(node);
     let newSelectedKeys: React.Key[] = [...selectedKeys];
 
     if (includeAll) {
-      const allChildrenIds = getSubtreeKeys(node);
-      const idsToAdd = allChildrenIds.filter(id => !newSelectedKeys.some((key) => String(key) === String(id)));
+      const idsToAdd = subtreeKeys.filter(id => !newSelectedKeys.some((key) => String(key) === String(id)));
       newSelectedKeys = [...newSelectedKeys, ...idsToAdd];
     } else {
-      const allChildrenIds = getSubtreeKeys(node);
-      newSelectedKeys = newSelectedKeys.filter(id => !allChildrenIds.some((key) => String(key) === String(id)));
+      newSelectedKeys = newSelectedKeys.filter(id => !subtreeKeys.some((key) => String(key) === String(id)));
     }
 
     onChange(newSelectedKeys);
@@ -91,38 +115,51 @@ const RoleTransfer: React.FC<TreeTransferProps> = ({
     if (!leftSearchValue) return treeData;
 
     return treeData
-      .map(node => filterTreeNode(node, leftSearchValue))
+      .map(node => filterTreeNode(node, leftSearchValue, t))
       .filter(Boolean) as TreeDataNode[];
-  }, [treeData, leftSearchValue]);
+  }, [treeData, leftSearchValue, t]);
 
   useEffect(() => {
-    const nextExpandedKeys = leftSearchValue
-      ? getSearchExpandedKeys(treeData, leftSearchValue)
-      : getAllKeys(treeData);
-
-    setLeftExpandedKeys((prevKeys) => (areKeysEqual(prevKeys, nextExpandedKeys) ? prevKeys : nextExpandedKeys));
-  }, [leftSearchValue, treeData]);
+    const resolved = resolveLeftExpandedKeys({
+      searchValue: leftSearchValue,
+      mode,
+      treeData,
+      selectedKeys: selectedKeysRef.current,
+      prevExpandedKeys: leftExpandedKeysRef.current,
+      keysBeforeSearch: keysBeforeSearchRef.current,
+      userHasExpanded: userHasExpandedRef.current,
+      defaultExpandAll,
+      t,
+    });
+    keysBeforeSearchRef.current = resolved.keysBeforeSearch;
+    setLeftExpandedKeys((prevKeys) => (
+      areKeysEqual(prevKeys, resolved.expandedKeys) ? prevKeys : resolved.expandedKeys
+    ));
+    // selectedKeys 不进 deps：勾选 / 「全部子组织」不得按祖先重开已收起的长列表。
+    // 编辑态由 loading 卸挂保证首次挂载已带真实选中项；此处读 selectedKeysRef。
+  }, [leftSearchValue, treeData, mode, defaultExpandAll, t]);
 
   const filteredRightData = useMemo(() => {
-    const allRightKeys = [...new Map([...selectedKeys, ...inheritedRoleIds].map((key) => [String(key), key])).values()];
+    const allRightKeys = [...new Map([...selectedKeys, ...inheritedRoleIds].map((key) => [String(key), key])).values()]
+      .filter((key): key is Exclude<React.Key, symbol> => typeof key !== 'symbol');
     let filtered = filterTreeData(treeData, allRightKeys);
 
     if (rightSearchValue) {
       filtered = filtered
-        .map(node => filterTreeNode(node, rightSearchValue))
+        .map(node => filterTreeNode(node, rightSearchValue, t))
         .filter(Boolean) as TreeDataNode[];
     }
 
     return filtered;
-  }, [treeData, selectedKeys, inheritedRoleIds, rightSearchValue]);
+  }, [treeData, selectedKeys, inheritedRoleIds, rightSearchValue, t]);
 
   useEffect(() => {
     const nextExpandedKeys = rightSearchValue
-      ? getSearchExpandedKeys(filteredRightData, rightSearchValue)
+      ? getSearchExpandedKeys(filteredRightData, rightSearchValue, t)
       : getAllKeys(filteredRightData);
 
     setRightExpandedKeys((prevKeys) => (areKeysEqual(prevKeys, nextExpandedKeys) ? prevKeys : nextExpandedKeys));
-  }, [rightSearchValue, filteredRightData]);
+  }, [rightSearchValue, filteredRightData, t]);
 
   const flattenedRoleData = useMemo(() => flattenRoleData(leftTreeData), [leftTreeData]);
 
@@ -159,12 +196,35 @@ const RoleTransfer: React.FC<TreeTransferProps> = ({
 
   return (
     <>
-      <Spin spinning={loading}>
+      <Spin
+        spinning={loading}
+        wrapperClassName={fillHeight ? 'flex h-full min-h-0 flex-1 flex-col overflow-hidden [&_.ant-spin-container]:flex [&_.ant-spin-container]:h-full [&_.ant-spin-container]:min-h-0 [&_.ant-spin-container]:flex-1 [&_.ant-spin-container]:flex-col [&_.ant-spin-container]:overflow-hidden' : undefined}
+      >
         <Transfer
           oneWay
           dataSource={transferDataSource}
           targetKeys={selectedKeys.map((key) => String(key))}
-          className="tree-transfer"
+          titles={searchInHeader ? [
+            <Input
+              key="header-search"
+              prefix={<SearchOutlined />}
+              placeholder={t('common.search')}
+              value={leftSearchDraft}
+              allowClear
+              className="w-full"
+              onMouseDown={(event) => event.stopPropagation()}
+              onChange={(event) => {
+                const next = event.target.value;
+                setLeftSearchDraft(next);
+                if (!next) {
+                  setLeftSearchValue('');
+                }
+              }}
+              onPressEnter={() => setLeftSearchValue(leftSearchDraft.trim())}
+            />,
+            titles?.[1],
+          ] : titles}
+          className={`tree-transfer${fillHeight ? ' h-full min-h-0 flex-1 overflow-hidden [&_.ant-transfer-list]:!flex [&_.ant-transfer-list]:!h-full [&_.ant-transfer-list]:!min-h-0 [&_.ant-transfer-list]:!flex-col [&_.ant-transfer-list]:overflow-hidden [&_.ant-transfer-list-body]:!min-h-0 [&_.ant-transfer-list-body]:!flex-1 [&_.ant-transfer-list-body]:!overflow-hidden [&_.ant-transfer-list-body-customize-wrapper]:flex [&_.ant-transfer-list-body-customize-wrapper]:h-full [&_.ant-transfer-list-body-customize-wrapper]:min-h-0 [&_.ant-transfer-list-body-customize-wrapper]:flex-1 [&_.ant-transfer-list-body-customize-wrapper]:flex-col [&_.ant-transfer-list-body-customize-wrapper]:overflow-hidden' : ''}${targetContent ? ' [&_.ant-transfer-list-header-selected]:hidden' : ''}${searchInHeader ? ' [&_.ant-transfer-list-header]:!h-auto [&_.ant-transfer-list-header]:!px-3 [&_.ant-transfer-list-header]:!py-3 [&_.ant-transfer-list-header-title]:min-w-0 [&_.ant-transfer-list-header-title]:flex-1 [&_.ant-transfer-list-header-title]:!overflow-visible [&_.ant-transfer-list-header-title]:!whitespace-normal' : ''}`}
           render={(item) => item.title}
           showSelectAll={false}
           disabled={disabled || loading}
@@ -193,12 +253,21 @@ const RoleTransfer: React.FC<TreeTransferProps> = ({
                   enableSubGroupSelect={enableSubGroupSelect}
                   t={t}
                   onSearchChange={setLeftSearchValue}
-                  onExpandedKeysChange={setLeftExpandedKeys}
+                  onExpandedKeysChange={(keys) => {
+                    userHasExpandedRef.current = true;
+                    setLeftExpandedKeys(keys);
+                  }}
                   onChange={onChange}
                   onSubGroupToggle={handleSubGroupToggle}
+                  treeHeight={treeHeight}
+                  fillHeight={fillHeight}
+                  showSearch={!searchInHeader}
                 />
               );
             } else if (direction === 'right') {
+              if (targetContent) {
+                return targetContent;
+              }
               return (
                 <TransferRightTree
                   treeData={treeData}

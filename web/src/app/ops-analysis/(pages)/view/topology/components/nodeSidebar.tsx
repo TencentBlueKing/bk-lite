@@ -171,7 +171,7 @@ const Sidebar: React.FC<NodeSidebarProps> = ({
         }`}
         style={{
           background:
-            'linear-gradient(180deg, color-mix(in srgb, var(--color-bg-1) 92%, #eef4ff 8%) 0%, var(--color-fill-1) 100%)',
+            'linear-gradient(180deg, color-mix(in srgb, var(--color-bg-1) 92%, var(--color-primary) 8%) 0%, var(--color-fill-1) 100%)',
         }}
       >
         <Button
@@ -193,18 +193,24 @@ const Sidebar: React.FC<NodeSidebarProps> = ({
           }}
         />
 
-        {!collapsed && (
-          <div className="h-full p-2 pt-1 opacity-100 transition-opacity duration-300">
+        <div
+          className={`h-full p-2 pt-1 transition-opacity duration-300 ${
+            collapsed
+              ? 'pointer-events-none opacity-0'
+              : 'opacity-100'
+          }`}
+          aria-hidden={collapsed}
+        >
             <div className="h-full overflow-auto rounded-r-2xl pr-1">
               <div className="mb-3 px-1 pb-2">
                 <div className="flex items-center gap-2">
                   <span className="inline-flex h-1.5 w-1.5 rounded-full bg-[#5b8cff]" />
                   <div className="text-[11px] font-semibold tracking-[0.08em] uppercase text-(--color-text-3)">
-                    组件库
+                    {t('topology.componentLibrary')}
                   </div>
                 </div>
                 <div className="mt-1 pl-3.5 text-[11px] leading-4 text-(--color-text-3)">
-                  拖拽组件到右侧画布
+                  {t('topology.dragHint')}
                 </div>
               </div>
               <div className="space-y-2">
@@ -235,8 +241,7 @@ const Sidebar: React.FC<NodeSidebarProps> = ({
               </div>
             </div>
           </div>
-        )}
-      </div>
+        </div>
     </>
   );
 };

@@ -14,9 +14,74 @@ export interface IntegrationSummaryItem {
   value: string;
   tone: IntegrationSummaryTone;
 }
-export const INTEGRATION_DETAIL_TAB_ORDER = ['base', 'user_sync', 'login_auth', 'im_notification'] as const;
+
+export const INTEGRATION_DETAIL_TAB_ORDER = ['base', 'user_sync', 'login_auth', 'im_notification', 'im_group'] as const;
+
+export const INTEGRATION_INSTANCE_IN_USE_CODE = 'INTEGRATION_INSTANCE_IN_USE';
 
 export type IntegrationDetailTab = typeof INTEGRATION_DETAIL_TAB_ORDER[number];
+
+export interface IntegrationInstanceCapabilityReference {
+  type: string;
+  id: number;
+  name: string;
+}
+
+const IN_USE_REFERENCE_LABEL_KEYS: Record<string, string> = {
+  user_sync: 'system.integrationCenter.capability.userSync',
+  login_auth: 'system.integrationCenter.capability.loginAuth',
+  im_notification: 'system.integrationCenter.capability.imNotification',
+};
+
+export function readIntegrationInstanceInUseReferences(
+  error: unknown,
+): IntegrationInstanceCapabilityReference[] {
+  if (!error || typeof error !== 'object') {
+    return [];
+  }
+  const record = error as { code?: unknown; payload?: unknown };
+  if (record.code !== INTEGRATION_INSTANCE_IN_USE_CODE) {
+    return [];
+  }
+  const payload = record.payload;
+  if (!payload || typeof payload !== 'object') {
+    return [];
+  }
+  const data = (payload as { data?: unknown }).data;
+  if (!data || typeof data !== 'object') {
+    return [];
+  }
+  const refs = (data as { references?: unknown }).references;
+  if (!Array.isArray(refs)) {
+    return [];
+  }
+  return refs.filter((item): item is IntegrationInstanceCapabilityReference => {
+    if (!item || typeof item !== 'object') {
+      return false;
+    }
+    const row = item as { type?: unknown; id?: unknown; name?: unknown };
+    return typeof row.type === 'string' && typeof row.id === 'number' && typeof row.name === 'string';
+  });
+}
+
+export function formatIntegrationInstanceDeleteError(
+  error: unknown,
+  t: (key: string, fallback?: string, values?: Record<string, string>) => string,
+  fallback: string,
+): string {
+  const refs = readIntegrationInstanceInUseReferences(error);
+  if (refs.length === 0) {
+    return error instanceof Error && error.message ? error.message : fallback;
+  }
+  const names = refs
+    .map((ref) => `${t(IN_USE_REFERENCE_LABEL_KEYS[ref.type] || ref.type)}「${ref.name}」`)
+    .join('、');
+  return t(
+    'system.integrationCenter.deleteBlockedInUse',
+    '该集成实例仍被其他配置引用，请先删除这些配置后再试：{names}',
+    { names },
+  );
+}
 
 export function getAvailableIntegrationTabs(
   instance: Pick<IntegrationInstance, 'capability_status'>,
@@ -41,6 +106,41 @@ export function canEnterCreateInfoStep(provider: Pick<ProviderManifest, 'key'> |
   return Boolean(provider);
 }
 
+export const CAPABILITY_TAG_GAP = 4;
+
+/** 按容器宽度计算一行能放下几个标签；放不下时预留 +N，并至少保留 1 个可截断标签。 */
+export function computeVisibleCapabilityTagCount(
+  tagWidths: number[],
+  containerWidth: number,
+  overflowBadgeWidth: number,
+  gap = CAPABILITY_TAG_GAP,
+): number {
+  if (tagWidths.length === 0 || containerWidth <= 0) {
+    return 0;
+  }
+
+  let allUsed = 0;
+  for (let i = 0; i < tagWidths.length; i += 1) {
+    allUsed += tagWidths[i] + (i > 0 ? gap : 0);
+  }
+  if (allUsed <= containerWidth) {
+    return tagWidths.length;
+  }
+
+  const reserve = Math.max(overflowBadgeWidth, 0) + gap;
+  let used = 0;
+  let count = 0;
+  for (let i = 0; i < tagWidths.length; i += 1) {
+    const next = used + (count > 0 ? gap : 0) + tagWidths[i];
+    if (next + reserve > containerWidth) {
+      break;
+    }
+    used = next;
+    count += 1;
+  }
+  return Math.max(count, 1);
+}
+
 export function getCreateModalFooterMode(input: {
   step: 'provider' | 'basic_info';
   hasSelection: boolean;
@@ -63,20 +163,6 @@ export function getCreateModalFooterMode(input: {
   };
 }
 
-
-export function resolveIntegrationProviderIcon(providerKey: string) {
-  const providerIconMap: Record<string, string> = {
-    feishu: 'feishu',
-    ad: 'ad',
-    ldap: 'LDAP',
-    oidc: 'OIDC',
-    saml: 'SAML',
-    github: 'github-fill',
-    wechat: 'wechat'
-  };
-  return providerIconMap[providerKey] || 'jicheng';
-}
-
 export function filterIntegrationInstancesByName<T extends { name: string }>(
   instances: T[],
   keyword: string
@@ -89,19 +175,71 @@ export function filterIntegrationInstancesByName<T extends { name: string }>(
   return instances.filter((item) => item.name.toLowerCase().includes(normalizedKeyword));
 }
 
-export function filterIntegrationProvidersByQuery<T extends { name: string; description: string }>(
+export interface IntegrationProviderQueryItem {
+  name: string;
+  description: string;
+  raw?: Pick<ProviderManifest, 'capabilities'>;
+}
+
+export function excludeNotificationChannelProviders<T extends { capabilities?: Array<{ key?: string }> }>(
   providers: T[],
-  keyword: string
+): T[] {
+  return providers.filter(
+    (provider) => !(provider.capabilities || []).some((capability) => capability.key === 'notification_channel'),
+  );
+}
+
+export function collectIntegrationCapabilityFilterOptions(
+  providers: Array<{ capabilities?: Array<{ key: string }> }>,
+  t: (key: string, fallback?: string) => string,
+): Array<{ label: string; value: string }> {
+  const present = new Set<string>();
+  providers.forEach((provider) => {
+    (provider.capabilities || []).forEach((capability) => {
+      if (capability.key && capability.key !== 'notification_channel') {
+        present.add(capability.key);
+      }
+    });
+  });
+
+  const ordered = INTEGRATION_DETAIL_TAB_ORDER.filter((key) => key !== 'base' && present.has(key));
+  const extras = [...present]
+    .filter((key) => !ordered.includes(key as (typeof ordered)[number]))
+    .sort();
+
+  return [...ordered, ...extras].map((key) => ({
+    value: key,
+    label: getIntegrationCapabilityLabel(key, t),
+  }));
+}
+
+function getProviderQueryCapabilityKeys(item: IntegrationProviderQueryItem): string[] {
+  return (item.raw?.capabilities || []).map((capability) => capability.key).filter(Boolean);
+}
+
+export function filterIntegrationProvidersByQuery<T extends IntegrationProviderQueryItem>(
+  providers: T[],
+  keyword: string,
+  capabilityKeys: string[] = [],
+  t?: (key: string, fallback?: string) => string,
 ) {
-  const normalizedKeyword = keyword.trim().toLowerCase();
-  if (!normalizedKeyword) {
-    return providers;
-  }
+  const tokens = keyword.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const requiredKeys = capabilityKeys.filter(Boolean);
 
   return providers.filter((item) => {
-    const name = item.name.toLowerCase();
-    const description = (item.description || '').toLowerCase();
-    return name.includes(normalizedKeyword) || description.includes(normalizedKeyword);
+    const itemKeys = getProviderQueryCapabilityKeys(item);
+    if (requiredKeys.length > 0 && !requiredKeys.every((key) => itemKeys.includes(key))) {
+      return false;
+    }
+    if (!tokens.length) {
+      return true;
+    }
+
+    const capabilityLabels = itemKeys.map((key) => getIntegrationCapabilityLabel(key, t).toLowerCase());
+    const haystack = [item.name, item.description, ...itemKeys, ...capabilityLabels]
+      .join('\n')
+      .toLowerCase();
+    return tokens.every((token) => haystack.includes(token));
   });
 }
 
@@ -144,6 +282,17 @@ export function resolveIntegrationPrimaryStatusColor(tone: IntegrationPrimarySta
   return 'default';
 }
 
+export type IntegrationCardStatusTone = 'ok' | 'mute' | 'run' | 'warn' | 'error';
+
+export function toIntegrationCardStatusTone(
+  meta: { key: IntegrationPrimaryStatusKey; tone: IntegrationPrimaryStatusTone },
+): IntegrationCardStatusTone {
+  if (meta.tone === 'success') return 'ok';
+  if (meta.tone === 'error') return 'error';
+  if (meta.key === 'pending') return 'run';
+  return 'mute';
+}
+
 export function formatIntegrationInstanceDisplayName(
   instance: {
     name: string;
@@ -151,9 +300,9 @@ export function formatIntegrationInstanceDisplayName(
     provider_name?: string;
     provider?: { name: string } | null;
   },
-  t: (key: string, fallback?: string) => string,
 ): string {
-  const providerDisplayName = t(`system.integrationCenter.provider.${instance.provider_key}`);
+  const providerDisplayName =
+    instance.provider?.name || instance.provider_name || instance.provider_key;
   return `${instance.name} / ${providerDisplayName}`;
 }
 
@@ -183,25 +332,15 @@ export interface IntegrationInstanceCardItem {
   provider?: ProviderManifest;
 }
 
-export function getIntegrationProviderDisplayName(
-  providerKey: string,
-  t: (key: string, fallback?: string) => string,
-): string {
-  return t(`system.integrationCenter.provider.${providerKey}`, providerKey);
-}
-
 export function buildIntegrationInstanceCardItem(
   instance: IntegrationInstance,
   provider?: ProviderManifest,
-  t?: (key: string, fallback?: string) => string,
 ): IntegrationInstanceCardItem {
   return {
     id: instance.id,
     name: instance.name,
-    icon: resolveIntegrationProviderIcon(instance.provider_key),
-    description: t
-      ? getIntegrationProviderDisplayName(instance.provider_key, t)
-      : instance.provider?.name || instance.provider_key,
+    icon: instance.provider_key,
+    description: instance.provider?.name || instance.provider_key,
     tagList: [],
     raw: instance,
     provider,
@@ -216,6 +355,7 @@ export function getIntegrationCapabilityLabel(
     user_sync: t ? t('system.integrationCenter.capability.userSync') : 'user_sync',
     login_auth: t ? t('system.integrationCenter.capability.loginAuth') : 'login_auth',
     im_notification: t ? t('system.integrationCenter.capability.imNotification') : 'im_notification',
+    im_group: t ? t('system.integrationCenter.capability.imGroup') : 'im_group',
   };
 
   return capabilityLabelMap[key] || key;
@@ -280,11 +420,57 @@ export function getIntegrationBaseTestStatusMeta(
   return { text: t('system.integrationCenter.testStatusUntested'), tone: 'neutral' };
 }
 
+export function getIntegrationBaseCapabilityStatusItems(input: {
+  instance: Pick<IntegrationInstance, 'status' | 'capability_status' | 'capability_enabled'>;
+  t: (key: string, fallback?: string) => string;
+}): IntegrationSummaryItem[] {
+  const { instance, t } = input;
+
+  return getAvailableIntegrationTabs(instance)
+    .filter((tabKey) => tabKey !== 'base')
+    .map((capabilityKey) => {
+      const capabilityEnabled = Boolean(instance.capability_enabled?.[capabilityKey]);
+      const capabilityTestStatus = !capabilityEnabled
+        ? { text: t('system.integrationCenter.disabled'), tone: 'neutral' as const }
+        : instance.status === 'ready'
+          ? instance.capability_status?.[capabilityKey] === 'ready'
+            ? { text: t('system.integrationCenter.capabilityValidationPassed'), tone: 'success' as const }
+            : instance.capability_status?.[capabilityKey] === 'verification_failed'
+              ? { text: t('system.integrationCenter.capabilityValidationFailed'), tone: 'error' as const }
+              : { text: t('system.integrationCenter.capabilityValidationPending'), tone: 'neutral' as const }
+          : instance.status === 'verification_failed'
+            ? { text: t('system.integrationCenter.baseConnectionAbnormal'), tone: 'error' as const }
+            : { text: t('system.integrationCenter.baseConnectionPending'), tone: 'neutral' as const };
+
+      return {
+        label: getIntegrationCapabilityLabel(capabilityKey, t),
+        value: capabilityTestStatus.text,
+        tone: capabilityTestStatus.tone,
+      };
+    });
+}
+
+export function getIntegrationDiagnosticMessage(
+  code: string | undefined,
+  t: (key: string, fallback?: string) => string,
+): string {
+  const diagnosticKeyMap: Record<string, string> = {
+    'provider.invalid_config': 'system.integrationCenter.diagnosticInvalidConfig',
+    'provider.auth_failed': 'system.integrationCenter.diagnosticAuthFailed',
+    'provider.timeout': 'system.integrationCenter.diagnosticTimeout',
+    'provider.invalid_response': 'system.integrationCenter.diagnosticInvalidResponse',
+    'provider.request_failed': 'system.integrationCenter.diagnosticRequestFailed',
+    'provider.permission_unverified': 'system.integrationCenter.diagnosticPermissionUnverified',
+    'provider.bot_not_enabled': 'system.integrationCenter.diagnosticBotNotEnabled',
+  };
+  return t(diagnosticKeyMap[code || ''] || 'system.integrationCenter.diagnosticRequestFailed');
+}
+
 export function getIntegrationDetailTopSectionContent(
-  instance: Pick<IntegrationInstance, 'provider_key' | 'description'>,
+  instance: Pick<IntegrationInstance, 'provider_key' | 'description' | 'provider'>,
   t: (key: string, fallback?: string) => string,
 ) {
-  const providerName = getIntegrationProviderDisplayName(instance.provider_key, t);
+  const providerName = instance.provider?.name || instance.provider_key;
   const providerLabel = `${t('system.integrationCenter.providerTypeLabel')}: ${providerName}`;
   return instance.description ? `${providerLabel} · ${instance.description}` : providerLabel;
 }
@@ -320,24 +506,33 @@ export function getIntegrationDetailSummaryItems(input: {
   const { activeTab, instance, t } = input;
 
   if (activeTab === 'base') {
-    const connectionStatus = getIntegrationHealthStatusMeta(instance.status, t);
     const testStatus = getIntegrationBaseTestStatusMeta(instance.status, t);
     return [
-      { label: t('system.integrationCenter.connectionStatus'), value: connectionStatus.text, tone: connectionStatus.tone },
-      { label: t('system.integrationCenter.testStatus'), value: testStatus.text, tone: testStatus.tone },
+      { label: t('system.integrationCenter.configurationValidation'), value: testStatus.text, tone: testStatus.tone },
     ];
   }
 
   const capabilityEnabled = Boolean(instance.capability_enabled?.[activeTab]);
-  const capabilityStatus = getIntegrationHealthStatusMeta(instance.capability_status?.[activeTab], t);
-  const capabilityTestStatus = getIntegrationBaseTestStatusMeta(instance.capability_status?.[activeTab], t);
+  const capabilityStatusValue = instance.capability_status?.[activeTab];
+  const capabilityTestStatus = instance.status === 'ready'
+    ? capabilityStatusValue === 'ready'
+      ? { text: t('system.integrationCenter.capabilityValidationPassed'), tone: 'success' as const }
+      : capabilityStatusValue === 'verification_failed'
+        ? { text: t('system.integrationCenter.capabilityValidationFailed'), tone: 'error' as const }
+        : { text: t('system.integrationCenter.capabilityValidationPending'), tone: 'neutral' as const }
+    : instance.status === 'verification_failed'
+      ? { text: t('system.integrationCenter.baseConnectionAbnormal'), tone: 'error' as const }
+      : { text: t('system.integrationCenter.baseConnectionPending'), tone: 'neutral' as const };
   return [
     {
       label: t('system.integrationCenter.enableStatus'),
-      value: capabilityEnabled ? t('system.integrationCenter.enabled') : t('system.integrationCenter.disabled'),
+      value: t(capabilityEnabled ? 'system.integrationCenter.enabled' : 'system.integrationCenter.disabled'),
       tone: capabilityEnabled ? 'success' : 'neutral',
     },
-    { label: t('system.integrationCenter.connectionStatus'), value: capabilityStatus.text, tone: capabilityStatus.tone },
-    { label: t('system.integrationCenter.testStatus'), value: capabilityTestStatus.text, tone: capabilityTestStatus.tone },
+    {
+      label: t('system.integrationCenter.capabilityConfigurationValidation'),
+      value: capabilityTestStatus.text,
+      tone: capabilityTestStatus.tone,
+    },
   ];
 }

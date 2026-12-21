@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState, useCallback, Suspense } from 'react';
+import React, { useEffect, useState, useCallback, useRef, Suspense } from 'react';
 import {
   Button,
   Form,
@@ -13,19 +13,28 @@ import {
   Segmented,
   message,
   Spin,
+  Skeleton,
   Tooltip,
 } from 'antd';
 import { InfoCircleOutlined } from '@ant-design/icons';
 import { ArrowLeftOutlined } from '@ant-design/icons';
 import { useTranslation } from '@/utils/i18n';
 import useApiClient from '@/utils/request';
+import { describeCron } from '@/app/job/utils/scheduleDescription';
 import useJobApi from '@/app/job/api';
-import { JobType, ScheduleType, ScheduledTaskFormData, Script, Playbook } from '@/app/job/types';
+import { JobType, ScheduleType, ScheduledTaskFormData, Script, Playbook, ScriptParam } from '@/app/job/types';
 import { useRouter, useSearchParams } from 'next/navigation';
 import dayjs from 'dayjs';
-import HostSelectionModal, { HostItem, TargetSourceType } from '@/app/job/components/host-selection-modal';
+import HostSelectionModal, { HostItem, TargetSourceType } from '@/app/job/components/jobHostSelectionModalRuntime';
+import { executionStageFormClassName } from '@/app/job/components/execution-stage-form';
 import { AddTargetHostButton, TargetSourceSelector } from '@/app/job/components/target-selection-controls';
-import { useUserInfoContext } from '@/context/userInfo';
+import { buildScheduledTaskTemplatePayload, buildTemplateParamsPayload, resolveScheduledTaskConcurrencyPolicy, restoreScheduledTaskTemplateUi, toSingleScheduledTeam } from '@/app/job/utils/scheduledTaskPayload';
+import ScheduledTaskTeamField from '@/app/job/components/scheduled-task-team-field';
+import { replayTemplateParamFields } from '@/app/job/utils/execution-record';
+import { TemplateParamFields } from '@/app/job/components/template-param-fields';
+import Permission from '@/components/permission';
+
+const CRON_TASK_PERMISSION_PATH = '/job/execution/cron-task';
 
 const EditCronTaskContent = () => {
   const { t } = useTranslation();
@@ -38,9 +47,10 @@ const EditCronTaskContent = () => {
     updateScheduledTask,
     getScriptList,
     getPlaybookList,
+    getScriptDetail,
+    getPlaybookDetail,
     getCrontabPreview,
   } = useJobApi();
-  const { selectedGroup } = useUserInfoContext();
 
   const [form] = Form.useForm();
   const [submitting, setSubmitting] = useState(false);
@@ -52,6 +62,15 @@ const EditCronTaskContent = () => {
 
   const [scripts, setScripts] = useState<Script[]>([]);
   const [playbooks, setPlaybooks] = useState<Playbook[]>([]);
+  const [templateParams, setTemplateParams] = useState<ScriptParam[]>([]);
+  const [editedTemplateParams, setEditedTemplateParams] = useState<Record<string, boolean>>({});
+  const savedParamsRef = useRef<{ templateType: 'script' | 'playbook'; templateId?: number; params?: ScheduledTaskFormData['params'] } | null>(null);
+  const selectedScriptId = Form.useWatch('script', form);
+  const selectedPlaybookId = Form.useWatch('playbook', form);
+  const getScriptDetailRef = useRef(getScriptDetail);
+  const getPlaybookDetailRef = useRef(getPlaybookDetail);
+  getScriptDetailRef.current = getScriptDetail;
+  getPlaybookDetailRef.current = getPlaybookDetail;
 
   // Host selection state
   const [hostModalOpen, setHostModalOpen] = useState(false);
@@ -123,9 +142,16 @@ const EditCronTaskContent = () => {
     setPageLoading(true);
     try {
       const task = await getScheduledTaskDetail(taskId);
-      setJobType(task.job_type);
+      const restoredTemplate = restoreScheduledTaskTemplateUi(task);
+      setJobType(restoredTemplate.jobType);
+      setTemplateType(restoredTemplate.templateType);
 
       form.setFieldsValue?.({}) // ensure form is ready
+      savedParamsRef.current = {
+        templateType: restoredTemplate.templateType,
+        templateId: restoredTemplate.templateType === 'playbook' ? (task as any).playbook : (task as any).script,
+        params: (task as any).params,
+      };
       form.setFieldsValue({
         name: task.name,
         description: task.description,
@@ -134,16 +160,8 @@ const EditCronTaskContent = () => {
         script: (task as any).script,
         playbook: (task as any).playbook,
         target_path: (task as any).target_path,
+        team: toSingleScheduledTeam(task.team)?.[0],
       });
-
-      // Set template type based on job_type and presence of playbook
-      if (task.job_type === 'script') {
-        if ((task as any).playbook) {
-          setTemplateType('playbook');
-        } else {
-          setTemplateType('script');
-        }
-      }
 
       // Set host selection from target_list
       const taskTargetSource = (task as any).target_source;
@@ -200,6 +218,39 @@ const EditCronTaskContent = () => {
     }
   }, [isApiReady]);
 
+  useEffect(() => {
+    const templateId = templateType === 'script' ? selectedScriptId : selectedPlaybookId;
+    if (jobType !== 'script' || !templateId) {
+      setTemplateParams([]);
+      setEditedTemplateParams({});
+      return;
+    }
+    let cancelled = false;
+    const loadDetail = templateType === 'script'
+      ? getScriptDetailRef.current(templateId)
+      : getPlaybookDetailRef.current(templateId);
+    loadDetail
+      .then((detail) => {
+        if (cancelled) return;
+        const nextParams = (detail?.params || []) as ScriptParam[];
+        setTemplateParams(nextParams);
+        setEditedTemplateParams({});
+        const defaults = Object.fromEntries(nextParams.map((param) => [`param_${param.name}`, param.default || undefined]));
+        const saved = savedParamsRef.current;
+        const savedValues = saved && saved.templateType === templateType && saved.templateId === templateId && saved.params
+          ? replayTemplateParamFields(saved.params)
+          : {};
+        if (saved && saved.templateId === templateId) savedParamsRef.current = null;
+        form.setFieldsValue({ ...defaults, ...savedValues });
+      })
+      .catch(() => {
+        if (!cancelled) setTemplateParams([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [form, jobType, selectedPlaybookId, selectedScriptId, templateType]);
+
   const getCronExpression = (): string => {
     return `${cronMinute} ${cronHour} ${cronDay} ${cronMonth} ${cronWeek}`;
   };
@@ -228,42 +279,6 @@ const EditCronTaskContent = () => {
       return () => clearTimeout(timer);
     }
   }, [cronMinute, cronHour, cronDay, cronMonth, cronWeek, scheduleStrategy, pageLoading]);
-
-  const describeCron = (): string => {
-    if (cronMinute === '*' && cronHour === '*' && cronDay === '*' && cronMonth === '*' && cronWeek === '*') {
-      return t('job.cronEveryMinute');
-    }
-
-    const parts: string[] = [];
-
-    if (cronMonth !== '*') {
-      parts.push(t('job.cronDescMonth').replace('{month}', cronMonth));
-    }
-    if (cronDay !== '*') {
-      if (cronMonth === '*') {
-        parts.push(t('job.cronDescEveryMonthDay').replace('{day}', cronDay));
-      } else {
-        parts.push(t('job.cronDescDay').replace('{day}', cronDay));
-      }
-    }
-    if (cronWeek !== '*') {
-      parts.push(t('job.cronDescWeek').replace('{week}', cronWeek));
-    }
-    if (cronHour !== '*') {
-      if (cronHour.includes('/')) {
-        parts.push(t('job.cronDescHourInterval').replace('{interval}', cronHour.replace('*/', '')));
-      } else {
-        parts.push(t('job.cronDescHour').replace('{hour}', cronHour));
-      }
-    } else if (cronDay !== '*' || cronWeek !== '*') {
-      parts.push(t('job.cronDescEveryHour'));
-    }
-    if (cronMinute !== '*') {
-      parts.push(t('job.cronDescMinute').replace('{minute}', cronMinute.padStart(2, '0')));
-    }
-
-    return parts.join(' ') || getCronExpression();
-  };
 
   const getSimpleCronExpression = (): { cron_expression?: string; scheduled_time?: string; schedule_type: ScheduleType } => {
     const dailyTime = form.getFieldValue('dailyTime');
@@ -297,6 +312,11 @@ const EditCronTaskContent = () => {
   const handleSubmit = async (enableAfterSave: boolean = false) => {
     try {
       const values = await form.validateFields();
+      const team = toSingleScheduledTeam(values.team);
+      if (!team) {
+        form.setFields([{ name: 'team', errors: [t('job.scheduledTaskSingleTeamRequired')] }]);
+        return;
+      }
       setSubmitting(true);
 
       let scheduleData: { cron_expression?: string; scheduled_time?: string; schedule_type: ScheduleType };
@@ -320,27 +340,29 @@ const EditCronTaskContent = () => {
         os: h.osType?.toLowerCase() as 'linux' | 'windows',
       }));
 
+      if (jobType === 'file') {
+        message.warning(t('job.cronFileDistNotSupported'));
+        return;
+      }
+
       const formData: ScheduledTaskFormData = {
         name: values.name,
         description: values.description,
-        job_type: jobType,
+        ...buildScheduledTaskTemplatePayload({
+          jobType,
+          templateType,
+          script: values.script,
+          playbook: values.playbook,
+        }),
         ...scheduleData,
         target_source: targetSource === 'node_manager' ? 'node_mgmt' : 'manual',
         target_list: targetList,
         timeout: values.timeout || 60,
+        params: buildTemplateParamsPayload(templateParams, values, editedTemplateParams),
         is_enabled: enableAfterSave,
-        team: selectedGroup ? [Number(selectedGroup.id)] : [],
+        concurrency_policy: resolveScheduledTaskConcurrencyPolicy(values.concurrency_policy),
+        team,
       };
-
-      if (jobType === 'script') {
-        if (templateType === 'script') {
-          formData.script = values.script;
-        } else {
-          formData.playbook = values.playbook;
-        }
-      } else if (jobType === 'file') {
-        formData.target_path = values.target_path;
-      }
 
       await updateScheduledTask(taskId, formData);
       message.success(t('job.editTaskSuccess'));
@@ -373,6 +395,9 @@ const EditCronTaskContent = () => {
       return;
     }
     setTemplateType(value as 'script' | 'playbook');
+    setTemplateParams([]);
+    setEditedTemplateParams({});
+    savedParamsRef.current = null;
     if (value === 'script') {
       form.setFieldValue('playbook', undefined);
     } else {
@@ -382,8 +407,8 @@ const EditCronTaskContent = () => {
 
   if (pageLoading) {
     return (
-      <div className="w-full h-full flex items-center justify-center">
-        <Spin size="large" />
+      <div className="h-full w-full p-6">
+        <Skeleton active paragraph={{ rows: 10 }} />
       </div>
     );
   }
@@ -391,11 +416,7 @@ const EditCronTaskContent = () => {
   return (
     <div className="w-full h-full overflow-auto pb-6">
       <div
-        className="rounded-lg px-6 py-4 mb-4"
-        style={{
-          background: 'var(--color-bg-1)',
-          border: '1px solid var(--color-border-1)',
-        }}
+        className="rounded-lg px-6 py-4 mb-4 bg-[var(--color-bg-1)] border border-[var(--color-border-1)]"
       >
         <div className="flex items-center gap-2 mb-1">
           <Button
@@ -404,7 +425,7 @@ const EditCronTaskContent = () => {
             onClick={() => router.back()}
             className="p-1!"
           />
-          <h2 className="text-base font-medium m-0" style={{ color: 'var(--color-text-1)' }}>
+          <h2 className="text-base font-medium m-0 text-[var(--color-text-1)]">
             {t('job.editTask')}
           </h2>
         </div>
@@ -412,23 +433,19 @@ const EditCronTaskContent = () => {
           <div className="p-1! invisible">
             <ArrowLeftOutlined />
           </div>
-          <p className="text-sm m-0" style={{ color: 'var(--color-text-3)' }}>
+          <p className="text-sm m-0 text-[var(--color-text-3)]">
             {t('job.editTaskDesc')}
           </p>
         </div>
       </div>
 
       <div
-        className="rounded-lg px-6 py-6"
-        style={{
-          background: 'var(--color-bg-1)',
-          border: '1px solid var(--color-border-1)',
-        }}
+        className="rounded-lg px-6 py-6 bg-[var(--color-bg-1)] border border-[var(--color-border-1)]"
       >
         <Form
           form={form}
           layout="vertical"
-          className="w-full"
+          className={`max-w-xl ${executionStageFormClassName}`}
           initialValues={{
             timeout: 300,
             dailyTime: dayjs().hour(2).minute(0),
@@ -451,6 +468,8 @@ const EditCronTaskContent = () => {
             />
           </Form.Item>
 
+          <ScheduledTaskTeamField />
+
           <Form.Item label={t('job.targetSource')} required>
             <TargetSourceSelector
               value={targetSource}
@@ -471,8 +490,10 @@ const EditCronTaskContent = () => {
               onChange={(e) => setJobType(e.target.value)}
             >
               <Radio value="script">{t('job.scriptExecution')}</Radio>
-              <Radio value="file">{t('job.fileDistribution')}</Radio>
             </Radio.Group>
+            <p className="text-xs mt-2 m-0 text-[var(--color-text-3)]">
+              {t('job.cronFileDistNotSupported')}
+            </p>
           </Form.Item>
 
           {jobType === 'script' && (
@@ -540,14 +561,11 @@ const EditCronTaskContent = () => {
             </Form.Item>
           )}
 
-          {jobType === 'file' && (
-            <Form.Item
-              label={t('job.fileDistTargetPath')}
-              name="target_path"
-              rules={[{ required: true, message: t('job.targetPathRequired') }]}
-            >
-              <Input placeholder={t('job.fileDistTargetPathPlaceholder')} />
-            </Form.Item>
+          {jobType === 'script' && (
+            <TemplateParamFields
+              params={templateParams}
+              onEncryptedReset={(name) => setEditedTemplateParams((prev) => ({ ...prev, [name]: true }))}
+            />
           )}
 
           <Form.Item label={t('job.scheduleStrategy')} required>
@@ -610,11 +628,11 @@ const EditCronTaskContent = () => {
             ) : (
               <div className="space-y-3">
                 <div className="text-(--color-text-3) flex gap-2 pl-1 text-xs">
-                  <span className="w-12 text-center">{t('job.cronMinute')}</span>
-                  <span className="w-12 text-center">{t('job.cronHour')}</span>
-                  <span className="w-12 text-center">{t('job.cronDay')}</span>
-                  <span className="w-12 text-center">{t('job.cronMonth')}</span>
-                  <span className="w-12 text-center">{t('job.cronWeek')}</span>
+                  <span className="w-20 text-center">{t('job.cronMinute')}</span>
+                  <span className="w-20 text-center">{t('job.cronHour')}</span>
+                  <span className="w-20 text-center">{t('job.cronDay')}</span>
+                  <span className="w-20 text-center">{t('job.cronMonth')}</span>
+                  <span className="w-20 text-center">{t('job.cronWeek')}</span>
                 </div>
                 <div className="flex gap-2">
                   {[
@@ -629,15 +647,14 @@ const EditCronTaskContent = () => {
                       value={field.value}
                       onChange={(e) => field.setter(e.target.value)}
                       onBlur={(e) => { if (!e.target.value.trim()) field.setter('*'); }}
-                      className="w-12 text-center font-mono"
-                      style={{ borderColor: 'var(--color-primary)' }}
+                      className="w-20 border-[var(--color-primary)] text-center font-mono"
                     />
                   ))}
                 </div>
-                <div className="text-(--color-text-2) text-center text-sm" style={{ width: '296px' }}>
-                  {describeCron()}
+                <div className="w-[27rem] text-center text-sm text-(--color-text-2)">
+                  {describeCron(getCronExpression(), t)}
                 </div>
-                <div className="text-sm text-center" style={{ width: '296px' }}>
+                <div className="w-[27rem] text-center text-sm">
                   {previewLoading ? (
                     <>
                       <span className="text-(--color-text-3) text-xs">{t('job.cronNextRun')}</span>
@@ -664,7 +681,7 @@ const EditCronTaskContent = () => {
           </Form.Item>
 
           <Form.Item label={t('job.concurrencyStrategy')} name="concurrency_policy">
-            <Select defaultValue="skip">
+            <Select>
               <Select.Option value="skip">{t('job.skipIfRunning')}</Select.Option>
               <Select.Option value="run">{t('job.runAnyway')}</Select.Option>
               <Select.Option value="queue">{t('job.queueWait')}</Select.Option>
@@ -677,12 +694,16 @@ const EditCronTaskContent = () => {
 
           <Form.Item className="mb-0">
             <div className="border-(--color-border) flex gap-3 border-t pt-4">
-              <Button type="primary" loading={submitting} onClick={() => handleSubmit(true)}>
-                {t('job.saveAndEnable')}
-              </Button>
-              <Button loading={submitting} onClick={() => handleSubmit(false)}>
-                {t('job.saveOnly')}
-              </Button>
+              <Permission requiredPermissions={['Edit']} permissionPath={CRON_TASK_PERMISSION_PATH}>
+                <Button type="primary" loading={submitting} onClick={() => handleSubmit(true)}>
+                  {t('job.saveAndEnable')}
+                </Button>
+              </Permission>
+              <Permission requiredPermissions={['Edit']} permissionPath={CRON_TASK_PERMISSION_PATH}>
+                <Button loading={submitting} onClick={() => handleSubmit(false)}>
+                  {t('job.saveOnly')}
+                </Button>
+              </Permission>
               <Button onClick={() => router.back()}>
                 {t('job.cancel')}
               </Button>
@@ -694,6 +715,7 @@ const EditCronTaskContent = () => {
       <HostSelectionModal
         open={hostModalOpen}
         selectedKeys={selectedHostKeys}
+        selectedHosts={selectedHosts}
         source={targetSource}
         onConfirm={handleHostConfirm}
         onCancel={() => setHostModalOpen(false)}
@@ -705,8 +727,8 @@ const EditCronTaskContent = () => {
 const EditCronTaskPage = () => {
   return (
     <Suspense fallback={
-      <div className="w-full h-full flex items-center justify-center">
-        <Spin size="large" />
+      <div className="h-full w-full p-6">
+        <Skeleton active paragraph={{ rows: 10 }} />
       </div>
     }>
       <EditCronTaskContent />

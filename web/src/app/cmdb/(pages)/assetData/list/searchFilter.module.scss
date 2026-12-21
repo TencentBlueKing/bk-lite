@@ -12,7 +12,30 @@
   border-radius: 0;
 }
 
-.searchFilter :global(.ant-checkbox-wrapper) {
+.searchFilter.toolbarSearch :global(.ant-input-clear-icon-hidden) {
+  display: none;
+}
+
+.searchFilter.toolbarSearch :global(.ant-checkbox-wrapper) {
+  display: inline-flex;
+  align-items: center;
+  box-sizing: border-box;
+  height: 32px;
+  margin: 0;
+  padding: 0 8px;
+  border: var(--ant-line-width) var(--ant-line-type) var(--ant-color-border);
+  border-radius: 6px;
+  font-size: 13px;
+  line-height: 20px;
+  white-space: nowrap;
+  background: var(--color-bg);
+}
+
+.searchFilter.toolbarSearch :global(.ant-checkbox-label) {
+  padding-inline: 4px 0;
+}
+
+.searchFilter:not(.toolbarSearch) :global(.ant-checkbox-wrapper) {
   border: var(--ant-line-width) var(--ant-line-type) var(--ant-color-border);
   padding: 4px 4px 4px 8px;
   height: 32px;
@@ -20,22 +43,24 @@
   white-space: nowrap;
 }
 
-.savedFiltersWrapper {
-  display: flex;
+.savedFiltersTrigger {
+  display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 4px;
   flex-shrink: 0;
-  margin-left: 6px;
-  margin-right: 6px;
-}
-
-.savedFiltersLabel {
-  display: flex;
-  align-items: center;
-  gap: 2px;
+  margin-left: 8px;
+  height: 32px;
+  padding: 0 8px;
+  border-radius: 4px;
   color: var(--ant-color-text-secondary);
   font-size: 13px;
   white-space: nowrap;
+  cursor: pointer;
+
+  &:hover {
+    background: var(--ant-color-fill-secondary);
+    color: var(--ant-color-text);
+  }
 }
 
 .starIcon {

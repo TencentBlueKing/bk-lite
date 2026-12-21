@@ -1,0 +1,31 @@
+{
+  "version": "1.1.1-patch-6",
+  "private": true,
+  "description": "Vendored Isoflow source for BK-Lite architecture diagrams. This directory is not an npm package: the name field is omitted so dependency scanners do not treat an unregistered package name as an installable dependency. Next imports this directory; main and types point at dist. Build dependencies live in the web package devDependencies. Source: x-isoflow-react-19@1.1.1 (gitHead 0dd5948c) with the 1.1.1-patch-6 behavior deltas.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/markmanx/isoflow.git"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/Isoflow.d.ts",
+  "scripts": {
+    "build": "webpack --config ./webpack/prod.config.js && tsc --declaration --emitDeclarationOnly && tsc-alias"
+  },
+  "peerDependencies": {
+    "react": ">=17",
+    "react-dom": ">=17"
+  },
+  "browserslist": {
+    "production": [
+      ">0.2%",
+      "not dead",
+      "not op_mini all"
+    ],
+    "development": [
+      "last 1 chrome version",
+      "last 1 firefox version",
+      "last 1 safari version"
+    ]
+  }
+}

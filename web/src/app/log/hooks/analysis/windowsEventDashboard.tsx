@@ -1,8 +1,7 @@
 import { useTranslation } from '@/utils/i18n';
 import { v4 as uuidv4 } from 'uuid';
 
-const WIN_BASE =
-  'collect_type:"winlogbeat" service.name:"bk-lite-analysis-sample" event.dataset:"winlogbeat"';
+import { WINDOWS_EVENT_BASE_QUERY as WIN_BASE } from './windowsEventLogQueries';
 const WIN_EVENT_ID = 'winlog.event_id';
 const WIN_CHANNEL = 'winlog.channel';
 const WIN_PROVIDER = 'winlog.provider_name';
@@ -248,7 +247,7 @@ export const useWindowsEventDashboard = () => {
           dataSource: 1,
           showIndex: false,
           columns: [
-            { title: '时间', dataIndex: '@timestamp', key: '@timestamp', width: 176 },
+            { title: '时间', dataIndex: '_time', key: '_time', width: 176 },
             { title: '主机', dataIndex: 'winlog.computer_name', key: 'winlog.computer_name', width: 120 },
             { title: '用户', dataIndex: 'winlog.user.name', key: 'winlog.user.name', width: 92 },
             { title: '事件 ID', dataIndex: 'winlog.event_id', key: 'winlog.event_id', width: 80 },
@@ -274,7 +273,7 @@ export const useWindowsEventDashboard = () => {
           dataSource: 1,
           showIndex: false,
           columns: [
-            { title: '时间', dataIndex: '@timestamp', key: '@timestamp', width: 176 },
+            { title: '时间', dataIndex: '_time', key: '_time', width: 176 },
             { title: '主机', dataIndex: 'winlog.computer_name', key: 'winlog.computer_name', width: 120 },
             { title: '通道', dataIndex: 'winlog.channel', key: 'winlog.channel', width: 90 },
             { title: '级别', dataIndex: 'log.level', key: 'log.level', width: 80, render: renderEventLevel },

@@ -10,6 +10,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+from apps.core.utils.loader import LanguageLoader
+
 SERVER_ROOT = Path(__file__).resolve().parents[3]
 PLUGINS = SERVER_ROOT / "apps" / "monitor" / "support-files" / "plugins" / "Telegraf"
 BRAND_DIR = PLUGINS / "snmp" / "access_arris"
@@ -49,10 +51,13 @@ VENDOR_METRICS = {
     "device_psu_state",
     "device_disk_usage",
     "device_disk_state",
+    "device_cpu_usage",
+    "device_memory_total",
+    "device_memory_free",
+    "device_memory_used",
+    "device_memory_usage",
 }
 UNSUPPORTED_METRICS = {
-    "device_cpu_usage",
-    "device_memory_usage",
     "device_fan_state",
     "docsis_channel_state",
     "docsis_cable_modem_state",
@@ -86,7 +91,7 @@ def toml_text():
 @pytest.fixture(scope="module")
 def languages():
     return {
-        lang: yaml.safe_load((LANGUAGE_DIR / f"{lang}.yaml").read_text(encoding="utf-8"))
+        lang: LanguageLoader("monitor", lang).translations
         for lang in ("zh-Hans", "en")
     }
 
@@ -131,8 +136,9 @@ def test_ui_is_pure_snmp_form(ui):
 @pytest.mark.unit
 def test_metrics_json_declares_only_vendor_delta_child(metrics):
     names = {metric["name"] for metric in metrics["metrics"]}
-    assert names == VENDOR_METRICS
-    assert names & BASE_METRICS == set()
+    floor = {"snmp_uptime", "interface_ifHCInOctets", "interface_ifHCOutOctets"}
+    assert names - floor == VENDOR_METRICS
+    assert floor <= names
     assert names & UNSUPPORTED_METRICS == set()
     assert set(metrics["supplementary_indicators"]) <= names
 
@@ -163,8 +169,16 @@ def test_health_metric_queries_and_units(metrics):
     assert by["device_card_temperature_level"]["unit"] == "none"
     for name in ("device_card_state", "device_psu_state", "device_disk_state"):
         assert by[name]["data_type"] == "Enum"
-        assert by[name]["query"].replace(" ", "").startswith("max(")
-        assert "by(instance_id)" in by[name]["query"].replace(" ", "")
+        compact = by[name]["query"].replace(" ", "")
+        assert compact.startswith(f"{name}{{")
+        assert "instance_type='access'" in compact
+    if "device_cpu_usage" in by:
+        assert by["device_cpu_usage"]["unit"] == "percent"
+    if "device_memory_usage" in by:
+        assert by["device_memory_usage"]["unit"] == "percent"
+        assert by["device_memory_total"]["unit"] == "bytes"
+        assert by["device_memory_free"]["unit"] == "bytes"
+        assert by["device_memory_used"]["unit"] == "bytes"
 
 
 @pytest.mark.unit

@@ -1,17 +1,13 @@
 'use client';
 
-import React, { useState, forwardRef, useImperativeHandle } from 'react';
-import axios from 'axios';
+import React, { useState, forwardRef, useImperativeHandle, useRef } from 'react';
 import OperateModal from '@/components/operate-modal';
-import { Checkbox, Button, Spin, message } from 'antd';
+import { Alert, Checkbox, Button, Spin, message } from 'antd';
 import { HolderOutlined } from '@ant-design/icons';
 import { useTranslation } from '@/utils/i18n';
 import { useModelApi } from '@/app/cmdb/api';
-import { useSession } from 'next-auth/react';
-import { useAuth } from '@/context/auth';
 import {
   AssoFieldType,
-  ModelItem,
   AssoTypeItem,
   ColumnItem,
 } from '@/app/cmdb/types/assetManage';
@@ -21,14 +17,16 @@ import {
   ExportModalConfig,
   ExportModalRef,
 } from '@/app/cmdb/types/assetData';
+import { useTransferApi } from '@/app/cmdb/api/transfer';
+import { createIdempotencyKey } from '@/app/cmdb/utils/idempotencyKey';
+import { exportFilterPayload } from '../list/advancedFilter';
 
 const ExportModal = forwardRef<ExportModalRef, ExportModalProps>(
-  ({ models, assoTypes }, ref) => {
+  ({ assoTypes, onSubmitStart, onSubmitted, canSubmit }, ref) => {
     const { t } = useTranslation();
     const { getModelAssociations } = useModelApi();
-    const { data: session } = useSession();
-    const authContext = useAuth();
-    const token = (session?.user as any)?.token || authContext?.token || null;
+    const transferApi = useTransferApi();
+    const submission = useRef({ content: '', key: '' });
 
     const [visible, setVisible] = useState(false);
     const [loading, setLoading] = useState(false);
@@ -40,6 +38,10 @@ const ExportModal = forwardRef<ExportModalRef, ExportModalProps>(
       'selected' | 'currentPage' | 'all'
     >('all');
     const [tableData, setTableData] = useState<any[]>([]);
+    const [queryList, setQueryList] = useState<any[]>([]);
+    const [advancedFilter, setAdvancedFilter] = useState<ExportModalConfig['advancedFilter']>(null);
+    const [relationFilters, setRelationFilters] = useState<ExportModalConfig['relationFilters']>([]);
+    const [total, setTotal] = useState<number | undefined>(undefined);
 
     const [availableColumns, setAvailableColumns] = useState<ColumnItem[]>([]);
     const [selectedAttrs, setSelectedAttrs] = useState<string[]>([]);
@@ -57,6 +59,10 @@ const ExportModal = forwardRef<ExportModalRef, ExportModalProps>(
         setSelectedKeys(config.selectedKeys);
         setExportType(config.exportType);
         setTableData(config.tableData || []);
+        setQueryList(config.queryList || []);
+        setAdvancedFilter(config.advancedFilter || null);
+        setRelationFilters(config.relationFilters || []);
+        setTotal(typeof config.total === 'number' ? config.total : undefined);
 
         const filteredColumns = config.columns.filter(
           (col) => col.key !== 'action'
@@ -94,10 +100,10 @@ const ExportModal = forwardRef<ExportModalRef, ExportModalProps>(
         const formattedRelations: RelationItem[] = associations.map(
           (item: AssoFieldType) => ({
             ...item,
-            name: `${showModelName(item.src_model_id)}-${showConnectType(
+            name: `${item.src_model_name || item.src_model_id}-${showConnectType(
               item.asst_id,
               'asst_name'
-            )}-${showModelName(item.dst_model_id)}`,
+            )}-${item.dst_model_name || item.dst_model_id}`,
             relation_key: `${item.src_model_id}_${item.asst_id}_${item.dst_model_id}`,
           })
         );
@@ -109,13 +115,6 @@ const ExportModal = forwardRef<ExportModalRef, ExportModalProps>(
       } finally {
         setLoading(false);
       }
-    };
-
-    const showModelName = (id: string) => {
-      return (
-        models.find((item: ModelItem) => item.model_id === id)?.model_name ||
-        '--'
-      );
     };
 
     const showConnectType = (id: string, key: string) => {
@@ -187,17 +186,17 @@ const ExportModal = forwardRef<ExportModalRef, ExportModalProps>(
 
       setExporting(true);
       try {
-        let instIds: any[] = [];
+        let instUuids: any[] = [];
 
         switch (exportType) {
           case 'selected':
-            instIds = selectedKeys;
+            instUuids = selectedKeys;
             break;
           case 'currentPage':
-            instIds = tableData.map((item) => item._id);
+            instUuids = tableData.map((item) => item.inst_uuid);
             break;
           case 'all':
-            instIds = [];
+            instUuids = [];
             break;
         }
 
@@ -207,34 +206,25 @@ const ExportModal = forwardRef<ExportModalRef, ExportModalProps>(
           .map((col) => col.key as string);
 
         const exportData = {
-          inst_ids: instIds,
+          model_id: modelId,
+          scope: exportType,
+          inst_uuids: instUuids,
           attr_list: orderedAttrs,
           association_list: selectedRelations,
+          ...exportFilterPayload(exportType, queryList, advancedFilter, relationFilters),
         };
 
-        const response = await axios({
-          url: `/api/proxy/cmdb/api/instance/${modelId}/inst_export/`,
-          method: 'POST',
-          responseType: 'blob',
-          data: exportData,
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
-        });
-
-        const blob = new Blob([response.data], {
-          type: response.headers['content-type'] as string,
-        });
-        const link = document.createElement('a');
-        link.href = URL.createObjectURL(blob);
-        link.download = `${modelId}${t('Model.assetList')}.xlsx`;
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
-
-        message.success(t('Model.exportSuccess'));
+        const content = JSON.stringify(exportData);
+        if (submission.current.content !== content) submission.current = { content, key: createIdempotencyKey() };
+        setVisible(false);
+        onSubmitStart?.();
+        const task = await transferApi.exportFile(exportData, submission.current.key);
+        onSubmitted(task);
+        submission.current = { content: '', key: '' };
+        message.success(t('Transfer.accepted'));
         setVisible(false);
       } catch (error: any) {
+        setVisible(true);
         console.error('Export failed:', error);
         message.error(error.message || t('Model.exportFailed'));
       } finally {
@@ -255,6 +245,10 @@ const ExportModal = forwardRef<ExportModalRef, ExportModalProps>(
       selectedRelations.length > 0 &&
       selectedRelations.length < relationList.length;
     const isRelationCheckAll = selectedRelations.length === relationList.length;
+    const assetCount = exportType === 'currentPage' ? tableData.length : selectedKeys.length;
+    const assetCountText = exportType === 'all'
+      ? (typeof total === 'number' ? `${t('all')}（${total}）` : t('all'))
+      : String(assetCount);
 
     return (
       <OperateModal
@@ -263,27 +257,31 @@ const ExportModal = forwardRef<ExportModalRef, ExportModalProps>(
         onCancel={handleCancel}
         width={650}
         footer={
-          <div>
+          <div className="flex justify-end gap-2">
+            <Button onClick={handleCancel}>{t('common.cancel')}</Button>
             <Button
-              className="mr-[10px]"
               type="primary"
               loading={exporting}
               onClick={handleExport}
-              disabled={selectedAttrs.length === 0}
+              disabled={selectedAttrs.length === 0 || !canSubmit}
             >
-              {t('common.confirm')}
+              {t('Transfer.submitExport')}
             </Button>
-            <Button onClick={handleCancel}>{t('common.cancel')}</Button>
           </div>
         }
       >
+        {!canSubmit && <Alert type="info" showIcon message={t('Transfer.activeHint')} className="mb-4" />}
         <Spin spinning={loading}>
           <div
             style={{ maxHeight: '500px', overflowY: 'auto', padding: '8px' }}
           >
+            <div className="mb-4 rounded-lg border border-[var(--color-border)] bg-[var(--color-fill-1)] px-4 py-3 text-sm text-[var(--color-text-2)]">
+              <span>{t('Model.exportAssetCount')}</span>
+              <span className="font-medium text-[var(--color-text-1)]">{assetCountText}</span>
+            </div>
             <div className="mb-6">
               <div className="flex items-center justify-between mb-4">
-                <div className="text-sm font-medium text-gray-700">
+                <div className="text-sm font-medium text-[var(--color-text-2)]">
                   {t('Model.selectAttributes')}
                 </div>
                 <Checkbox
@@ -295,7 +293,7 @@ const ExportModal = forwardRef<ExportModalRef, ExportModalProps>(
                   {t('selectAll')}
                 </Checkbox>
               </div>
-              <div className="border border-gray-200 rounded-lg p-4 bg-gray-50 max-h-60 overflow-y-auto">
+              <div className="border border-[var(--color-border)] rounded-lg p-4 bg-[var(--color-fill-1)] max-h-60 overflow-y-auto">
                 <Checkbox.Group
                   value={selectedAttrs}
                   onChange={handleAttrChange}
@@ -325,11 +323,11 @@ const ExportModal = forwardRef<ExportModalRef, ExportModalProps>(
                         }}
                       >
                         <HolderOutlined
-                          className="mr-1 text-gray-400"
+                          className="mr-1 text-[var(--color-text-4)]"
                           style={{ fontSize: '12px', cursor: 'grab' }}
                         />
                         <Checkbox value={column.key} className="text-sm w-full">
-                          <span className="text-sm text-gray-700 truncate block">
+                          <span className="text-sm text-[var(--color-text-2)] truncate block">
                             {column.title}
                           </span>
                         </Checkbox>
@@ -342,7 +340,7 @@ const ExportModal = forwardRef<ExportModalRef, ExportModalProps>(
 
             <div>
               <div className="flex items-center justify-between mb-4">
-                <div className="text-sm font-medium text-gray-700">
+                <div className="text-sm font-medium text-[var(--color-text-2)]">
                   {t('Model.selectAssociations')}
                 </div>
                 {relationList.length > 0 && (
@@ -357,7 +355,7 @@ const ExportModal = forwardRef<ExportModalRef, ExportModalProps>(
                 )}
               </div>
               {relationList.length > 0 ? (
-                <div className="border border-gray-200 rounded-lg p-4 bg-gray-50 max-h-48 overflow-y-auto">
+                <div className="border border-[var(--color-border)] rounded-lg p-4 bg-[var(--color-fill-1)] max-h-48 overflow-y-auto">
                   <Checkbox.Group
                     value={selectedRelations}
                     onChange={handleRelationChange}
@@ -373,7 +371,7 @@ const ExportModal = forwardRef<ExportModalRef, ExportModalProps>(
                             value={relation.relation_key}
                             className="text-sm"
                           >
-                            <span className="text-sm text-gray-700">
+                            <span className="text-sm text-[var(--color-text-2)]">
                               {relation.name}
                             </span>
                           </Checkbox>
@@ -383,8 +381,8 @@ const ExportModal = forwardRef<ExportModalRef, ExportModalProps>(
                   </Checkbox.Group>
                 </div>
               ) : (
-                <div className="border border-gray-200 rounded-lg p-6 bg-gray-50">
-                  <div className="text-sm text-gray-400 text-center">
+                <div className="border border-[var(--color-border)] rounded-lg p-6 bg-[var(--color-fill-1)]">
+                  <div className="text-sm text-[var(--color-text-4)] text-center">
                     {t('Model.noAssociations')}
                   </div>
                 </div>

@@ -5,6 +5,11 @@ import { useGraphStore, useGraphInstance } from '@antv/xflow';
 import { TopoDataProps, NodeData } from '@/app/cmdb/types/assetData';
 import { registerReverseCurveConnector } from '@/app/cmdb/utils/reverse_curve';
 import { useInstanceApi } from '@/app/cmdb/api';
+import {
+  buildFirstLevelIndex,
+  lookupFirstLevel,
+  resolveTopoEdgeEndpoints,
+} from './topoLevelIndex';
 
 const CONFIG = {
   verticalGap: 100,
@@ -172,8 +177,8 @@ export const InitNode: React.FC<TopoDataProps> = ({
       // 获取更多实例的请求数据
       const params = {
         model_id: nodeData.modelId,
-        inst_id: nodeId,
-        parent_id: neighbors.map((item) => item.id),
+        inst_uuid: nodeId,
+        parent_uuid: neighbors.map((item) => item.id),
       };
 
       // 获取更多实例的请求数据
@@ -207,7 +212,7 @@ export const InitNode: React.FC<TopoDataProps> = ({
           let isBidirectional = false;
 
           // 获取子节点的ID
-          const childId = child._id.toString();
+          const childId = child.inst_uuid;
 
           // 跳过父节点本身
           if (childId === nodeId) return;
@@ -407,7 +412,7 @@ export const InitNode: React.FC<TopoDataProps> = ({
       // 遍历子节点以显示或隐藏节点
       children.forEach((child: NodeData) => {
         // 获取子节点，并获取子节点的前序节点数组
-        const childNode = graph?.getCellById(child._id.toString());
+        const childNode = graph?.getCellById(child.inst_uuid);
         const child_all_predecessors = graph?.getPredecessors(childNode)?.map((item: any) => item.id);
 
         // 如果子节点存在，则获取子节点数据
@@ -483,7 +488,7 @@ export const InitNode: React.FC<TopoDataProps> = ({
       model_name: showModelName(row.modelId),
       model_id: row.modelId,
       classification_id: '',
-      inst_id: node.id,
+      inst_uuid: node.id,
       inst_name: row.inst_name || '',
     };
     const queryString = new URLSearchParams(params).toString();
@@ -514,9 +519,9 @@ export const InitNode: React.FC<TopoDataProps> = ({
       }>;
     }
   ) => {
-    if (!node._id) return;
+    if (!node.inst_uuid) return;
 
-    const id = node._id.toString();
+    const id = node.inst_uuid;
     if (!levelNodes[level]) levelNodes[level] = [];
 
     levelNodes[level].push({ id, parentId, node });
@@ -602,33 +607,24 @@ export const InitNode: React.FC<TopoDataProps> = ({
     type: string,
     node: NodeData,
     parentId: string | null,
-    levelNodes: {
-      [key: number]: Array<{
-        id: string;
-        parentId: string | null;
-        node: NodeData;
-      }>;
-    },
+    levelIndex: Map<string, number>,
     nodePositions: { [key: string]: { x: number; y: number } },
     isSrc: boolean,
     nodes: any[],
     edges: any[],
     layoutInfo: { hasSrc: boolean; hasDst: boolean }
   ) => {
-    if (!node._id) return;
+    if (!node.inst_uuid) return;
 
     // 注意node对象是Cell对象，不是数据对象
-    const id = node._id.toString();
+    const id = node.inst_uuid;
     const has_more = !!node.children?.length;
     const position = nodePositions[id];
     const { hasSrc, hasDst } = layoutInfo;
 
     if (!position) return;
 
-    const level = Object.keys(levelNodes).find((lvl) =>
-      levelNodes[Number(lvl)]?.some((n) => n.id === id)
-    );
-    const currentLevel = Number(level);
+    const currentLevel = Number(lookupFirstLevel(levelIndex, id));
     const isExpanded = currentLevel < CONFIG.maxExpandedLevel;
     const hasLeftBtn = (currentLevel === 1 && hasSrc) || (currentLevel !== 1 && isSrc && has_more)
     const hasRightBtn = (currentLevel === 1 && hasDst) || (currentLevel !== 1 && !isSrc && has_more) || node.has_more;
@@ -696,10 +692,11 @@ export const InitNode: React.FC<TopoDataProps> = ({
     // 如果父节点存在且父节点不是回退节点，则创建边
     if (parentId) {
       // type为当前节点类型（src或dst）
+      const { source, target } = resolveTopoEdgeEndpoints(type, id, parentId);
       edges.push({
         // 设置源节点和目标节点
-        source: type === "src" ? parentId : id,
-        target: type === "dst" ? parentId : id,
+        source,
+        target,
         attrs: {
           line: { stroke: 'var(--color-border-3)', strokeWidth: 1 },
         },
@@ -724,7 +721,7 @@ export const InitNode: React.FC<TopoDataProps> = ({
           type,
           child,
           id,
-          levelNodes,
+          levelIndex,
           nodePositions,
           isSrc,
           nodes,
@@ -751,12 +748,13 @@ export const InitNode: React.FC<TopoDataProps> = ({
     } = {};
 
     collectLevelInfo(data, null, 1, levelNodes);
+    const levelIndex = buildFirstLevelIndex(levelNodes);
     calculateNodePosition(levelNodes, nodePositions, isSrc);
     createNodesAndEdges(
       type,
       data,
       null,
-      levelNodes,
+      levelIndex,
       nodePositions,
       isSrc,
       nodes,

@@ -1,15 +1,15 @@
 """SFTP文件传输工具"""
+
 import os
 import stat
-from typing import Optional, Dict, Any, List
+from typing import Any, Dict, Optional
+
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 
 from apps.opspilot.metis.llm.tools.ssh.connection import create_ssh_client
-from apps.opspilot.metis.llm.tools.ssh.utils import (
-    prepare_ssh_config,
-    format_file_size,
-)
+from apps.opspilot.metis.llm.tools.ssh.utils import format_file_size, prepare_ssh_config
+from apps.opspilot.services.tool_connection_vault import ChatVaultFailure, caller_stop_sentence
 
 
 @tool()
@@ -22,7 +22,7 @@ def upload_file(
     private_key_path: Optional[str] = None,
     port: int = 22,
     create_directories: bool = True,
-    config: RunnableConfig = None
+    config: RunnableConfig = None,
 ) -> Dict[str, Any]:
     """
     通过SFTP上传文件到远程服务器
@@ -91,7 +91,8 @@ def upload_file(
             password=password,
             private_key_path=private_key_path,
             port=port,
-            timeout=ssh_config.get('timeout', 20),
+            timeout=ssh_config.get("timeout", 20),
+            config=config,
         )
 
         # 打开SFTP会话
@@ -110,13 +111,15 @@ def upload_file(
         sftp.put(local_path, remote_path)
 
         return {
-            'success': True,
-            'local_path': local_path,
-            'remote_path': remote_path,
-            'file_size': format_file_size(file_size),
-            'bytes_transferred': file_size,
+            "success": True,
+            "local_path": local_path,
+            "remote_path": remote_path,
+            "file_size": format_file_size(file_size),
+            "bytes_transferred": file_size,
         }
 
+    except ChatVaultFailure:
+        return caller_stop_sentence(config)
     except Exception as e:
         raise Exception(f"文件上传失败: {str(e)}")
     finally:
@@ -136,7 +139,7 @@ def download_file(
     private_key_path: Optional[str] = None,
     port: int = 22,
     create_directories: bool = True,
-    config: RunnableConfig = None
+    config: RunnableConfig = None,
 ) -> Dict[str, Any]:
     """
     从远程服务器下载文件
@@ -189,7 +192,8 @@ def download_file(
             password=password,
             private_key_path=private_key_path,
             port=port,
-            timeout=ssh_config.get('timeout', 20),
+            timeout=ssh_config.get("timeout", 20),
+            config=config,
         )
 
         # 打开SFTP会话
@@ -202,13 +206,15 @@ def download_file(
         file_size = os.path.getsize(local_path)
 
         return {
-            'success': True,
-            'remote_path': remote_path,
-            'local_path': local_path,
-            'file_size': format_file_size(file_size),
-            'bytes_transferred': file_size,
+            "success": True,
+            "remote_path": remote_path,
+            "local_path": local_path,
+            "file_size": format_file_size(file_size),
+            "bytes_transferred": file_size,
         }
 
+    except ChatVaultFailure:
+        return caller_stop_sentence(config)
     except Exception as e:
         raise Exception(f"文件下载失败: {str(e)}")
     finally:
@@ -227,7 +233,7 @@ def list_remote_directory(
     private_key_path: Optional[str] = None,
     port: int = 22,
     show_hidden: bool = False,
-    config: RunnableConfig = None
+    config: RunnableConfig = None,
 ) -> Dict[str, Any]:
     """
     列出远程目录内容
@@ -272,7 +278,8 @@ def list_remote_directory(
             password=password,
             private_key_path=private_key_path,
             port=port,
-            timeout=ssh_config.get('timeout', 20),
+            timeout=ssh_config.get("timeout", 20),
+            config=config,
         )
 
         # 打开SFTP会话
@@ -286,15 +293,15 @@ def list_remote_directory(
 
         for item in items:
             # 跳过隐藏文件
-            if not show_hidden and item.filename.startswith('.'):
+            if not show_hidden and item.filename.startswith("."):
                 continue
 
             item_info = {
-                'name': item.filename,
-                'size': format_file_size(item.st_size) if item.st_size else '0 B',
-                'size_bytes': item.st_size,
-                'permissions': stat.filemode(item.st_mode),
-                'modified': item.st_mtime,
+                "name": item.filename,
+                "size": format_file_size(item.st_size) if item.st_size else "0 B",
+                "size_bytes": item.st_size,
+                "permissions": stat.filemode(item.st_mode),
+                "modified": item.st_mtime,
             }
 
             # 区分文件和目录
@@ -304,12 +311,14 @@ def list_remote_directory(
                 files.append(item_info)
 
         return {
-            'path': remote_path,
-            'files': files,
-            'directories': directories,
-            'total_items': len(files) + len(directories),
+            "path": remote_path,
+            "files": files,
+            "directories": directories,
+            "total_items": len(files) + len(directories),
         }
 
+    except ChatVaultFailure:
+        return caller_stop_sentence(config)
     except Exception as e:
         raise Exception(f"列出目录失败: {str(e)}")
     finally:
@@ -327,7 +336,7 @@ def delete_remote_file(
     password: Optional[str] = None,
     private_key_path: Optional[str] = None,
     port: int = 22,
-    config: RunnableConfig = None
+    config: RunnableConfig = None,
 ) -> Dict[str, Any]:
     """
     删除远程服务器上的文件
@@ -367,7 +376,8 @@ def delete_remote_file(
             password=password,
             private_key_path=private_key_path,
             port=port,
-            timeout=ssh_config.get('timeout', 20),
+            timeout=ssh_config.get("timeout", 20),
+            config=config,
         )
 
         # 打开SFTP会话
@@ -376,12 +386,10 @@ def delete_remote_file(
         # 删除文件
         sftp.remove(remote_path)
 
-        return {
-            'success': True,
-            'remote_path': remote_path,
-            'message': f'成功删除文件: {remote_path}'
-        }
+        return {"success": True, "remote_path": remote_path, "message": f"成功删除文件: {remote_path}"}
 
+    except ChatVaultFailure:
+        return caller_stop_sentence(config)
     except Exception as e:
         raise Exception(f"删除文件失败: {str(e)}")
     finally:
@@ -393,7 +401,7 @@ def delete_remote_file(
 
 def _create_remote_directory(sftp, remote_dir: str):
     """递归创建远程目录"""
-    if not remote_dir or remote_dir == '/':
+    if not remote_dir or remote_dir == "/":
         return
 
     try:

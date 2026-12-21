@@ -5,12 +5,16 @@
 断言指标分流（host_proc 聚合 / 失败状态过滤 / 过期时间戳熔断）、字段映射
 转换（int 转换 / MAC 规范化 / CPU 架构 / OS 类型 / 进程 JSON）后的真实输出。
 """
-import pydantic.root_model  # noqa: F401  预热
+import json
 import time
 
+import pydantic.root_model  # noqa: F401  预热
 import pytest
 
+from apps.cmdb.collection.collect_plugin import host as host_module
 from apps.cmdb.collection.collect_plugin.host import HostCollectMetrics
+
+pytestmark = pytest.mark.unit
 
 
 class _FakeTask:
@@ -28,7 +32,7 @@ def runner(monkeypatch):
         r,
         "get_collect_inst",
         lambda: _FakeTask(
-            instances=[{"ip_addr": "10.0.0.9", "cloud": "vpc-1", "cloud_name": "生产云"}],
+            instances=[{"ip_addr": "10.0.0.9", "cloud": 1, "cloud_name": "生产云"}],
             params={},
         ),
     )
@@ -72,15 +76,83 @@ def test_format_data_skips_failed_status(runner):
     assert runner.collection_metrics_dict["host_info_gauge"] == []
 
 
-def test_format_data_proc_metric_aggregates_not_appended(runner):
-    proc_row = _metric_row(
-        "host_proc_usage_info_gauge", ip_addr="10.0.0.1", pid="100", proc_name="nginx"
+def test_shared_task_instance_id_keeps_each_host_process_list(runner):
+    """一个任务的 instance_id 是 cmdb_{task_id}，不能把多台主机的进程并成一份。"""
+    rows = []
+    for ip, pid, name in (
+        ("10.0.0.1", "101", "nginx"),
+        ("10.0.0.2", "202", "snmptrapd"),
+    ):
+        rows.append(_metric_row("host_info_gauge", ip_addr=ip, host=ip, hostname=ip, instance_id="cmdb_1"))
+        proc = _metric_row(
+            "host_proc_usage_info_gauge",
+            ip_addr=ip,
+            host=ip,
+            instance_id="cmdb_1",
+            pid=pid,
+            arg=name,
+        )
+        proc["metric"]["name"] = name
+        rows.append(proc)
+
+    runner.format_data({"result": rows})
+    runner.format_metrics()
+    by_ip = {item["ip_addr"]: json.loads(item["proc"]) for item in runner.result["host"]}
+
+    assert [proc["name"] for proc in by_ip["10.0.0.1"]] == ["nginx"]
+    assert [proc["name"] for proc in by_ip["10.0.0.2"]] == ["snmptrapd"]
+    assert "cmdb_1" not in runner.host_proc_map
+
+
+def test_format_metrics_keeps_redis_process_when_metric_uses_ip(runner):
+    proc_row = _metric_row("host_proc_usage_info_gauge", ip="10.0.0.9", pid="6379", arg="*:6379", ports="6379")
+    proc_row["metric"]["name"] = "redis-server"
+    runner.format_data(
+        {
+            "result": [
+                _metric_row("host_info_gauge", ip="10.0.0.9", hostname="redis-host"),
+                proc_row,
+            ]
+        }
     )
+    runner.format_metrics()
+    item = runner.result["host"][0]
+    assert item["ip_addr"] == "10.0.0.9"
+    procs = json.loads(item["proc"])
+    assert procs == [{"pid": "6379", "name": "redis-server", "arg": "*:6379", "exe": "", "cwd": "", "ports": "6379"}]
+
+
+def test_format_data_proc_metric_aggregates_not_appended(runner):
+    proc_row = _metric_row("host_proc_usage_info_gauge", ip_addr="10.0.0.1", pid="100", proc_name="nginx")
     proc_row["metric"]["name"] = "nginx"
     runner.format_data({"result": [proc_row]})
     # host_proc 指标不进入 collection_metrics_dict，而是聚合到 host_proc_map
     assert runner.collection_metrics_dict["host_proc_usage_info_gauge"] == []
     assert runner.host_proc_map["10.0.0.1"][0]["name"] == "nginx"
+
+
+def test_format_data_mount_and_nic_metrics_fold_into_host_tables(runner):
+    mount_row = _metric_row(
+        "host_mount_info_gauge",
+        ip_addr="10.0.0.1",
+        device="/dev/sda1",
+        mount="/",
+        fstype="ext4",
+        size_gb="40.0",
+    )
+    nic_row = _metric_row(
+        "host_nic_info_gauge",
+        ip_addr="10.0.0.1",
+        mac="aa-bb-cc-dd-ee-ff",
+        ip="10.0.0.1",
+    )
+    nic_row["metric"]["name"] = "eth0"
+    runner.format_data({"result": [mount_row, nic_row]})
+
+    assert runner.collection_metrics_dict["host_mount_info_gauge"] == []
+    assert runner.collection_metrics_dict["host_nic_info_gauge"] == []
+    assert runner.host_mount_map["10.0.0.1"][0]["mount"] == "/"
+    assert runner.host_nic_map["10.0.0.1"][0]["mac"] == "AA:BB:CC:DD:EE:FF"
 
 
 def test_format_data_breaks_on_stale_timestamp(runner):
@@ -99,7 +171,8 @@ def test_format_data_breaks_on_stale_timestamp(runner):
 # ---------------------------------------------------------------------------
 
 
-def test_format_metrics_full_field_mapping(runner):
+def test_format_metrics_full_field_mapping(runner, mocker, capsys):
+    debug = mocker.patch.object(host_module.logger, "debug")
     runner.host_proc_map = {}
     index = {
         "index_key": "host_info_gauge",
@@ -131,8 +204,14 @@ def test_format_metrics_full_field_mapping(runner):
     assert item["cpu_arch"] == "x64"  # x86_64 -> x64
     assert item["inner_mac"] == "AA:BB:CC:DD:EE:FF"
     assert item["proc"] == "[]"  # 无聚合进程，get_host_proc 返回空列表 JSON
-    assert item["cloud"] == "vpc-1"  # 来自快照 instance 的 cloud
+    assert item["cloud"] == 1  # 来自快照 instance 的云区域 ID
     assert item["inst_name"] == "10.0.0.9[生产云]"  # ip[云标签]
+    assert capsys.readouterr().out == ""
+    debug.assert_called_once_with(
+        "event=host_metrics_formatted model_count=%s item_count=%s",
+        1,
+        1,
+    )
 
 
 def test_format_metrics_tuple_missing_field_defaults(runner):

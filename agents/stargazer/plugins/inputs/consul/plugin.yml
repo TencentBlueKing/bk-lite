@@ -1,26 +1,26 @@
 name: consul
-version: "2.0.0"
+version: 2.0.0
 category: middleware
-
 metadata:
-  display_name: "Consul"
-  description: "Consul 中间件采集插件（脚本方式）"
-  author: "WeOps"
-  tags: [middleware, consul]
+  display_name: Consul
+  description: Consul 中间件采集插件（脚本方式）
+  author: WeOps
+  tags:
+  - middleware
+  - consul
   cloud_protocol: false
-
-# ============================================================================
-# 执行器配置
-# ============================================================================
+  model_id: consul
 executors:
   job:
     type: job
-    timeout: 60
+    execution_mode: remote
+    capacity_group: remote_job
     scripts:
       linux: plugins/inputs/consul/consul_default_discover.sh
     collector:
       module: plugins.script_executor
       class: SSHPlugin
     default_script: linux
-
+    target_policy:
+      mode: remote_channel
 default_executor: job

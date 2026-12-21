@@ -1,12 +1,12 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Button, Card, Descriptions, Drawer, Space, Table, Tag, Typography, message } from 'antd';
+import { Alert, Badge, Button, Card, Descriptions, Drawer, Space, Table, Tag, Typography, message } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import dayjs from 'dayjs';
 import { useTranslation } from '@/utils/i18n';
 import { useCustomReportingApi } from '@/app/cmdb/api/customReporting';
-import { useUserInfoContext } from '@/context/userInfo';
+import { useOperableGroupTree } from '@/hooks/useOperableGroupTree';
 import type {
   CustomReportingBatch,
   CustomReportingCredential,
@@ -15,6 +15,8 @@ import type {
   CustomReportingTask,
   CustomReportingTaskDetail,
 } from '@/app/cmdb/types/customReporting';
+import { buildCustomReportingCurlPayload } from '@/app/cmdb/utils/customReportingDocument';
+import { StatusToneBadge, type StatusTone } from '@/app/cmdb/utils/statusTone';
 
 interface TaskDetailProps {
   open: boolean;
@@ -45,7 +47,7 @@ export default function TaskDetail({
   onOpenBatchReview,
 }: TaskDetailProps) {
   const { t } = useTranslation();
-  const { groupTree } = useUserInfoContext();
+  const groupTree = useOperableGroupTree();
   const {
     getTaskDetail,
     getOnboardingDocument,
@@ -70,7 +72,7 @@ export default function TaskDetail({
 
   // 把接入文档拼成一条可直接复制运行的 curl：
   // - 客户脚本应直连 CMDB 后端（非前端代理），host 用 <CMDB_HOST> 占位，交付时替换为真实后端/网关地址；
-  // - 载荷只放最小可跑的 instances（单条、身份键占位）做首次上报，关系/批次元数据见下方「示例载荷」；
+  // - 载荷复用后端接入文档的首条实例；标准模型会包含身份键和必填字段，关系见下方「示例载荷」；
   // - JSON 多行美化后用单引号包裹，bash 下仍是一次性可粘贴执行；
   // - 有明文 token 时填入，否则保留 <token> 占位由交付人员替换。
   const curlCommand = useMemo(() => {
@@ -83,14 +85,7 @@ export default function TaskDetail({
     const authValue = token
       ? documentData.auth_header.format.replace('<token>', token)
       : documentData.auth_header.format;
-    const identityKeys = documentData.identity_keys?.length
-      ? documentData.identity_keys
-      : ['inst_name'];
-    const sampleInstance = identityKeys.reduce<Record<string, string>>((acc, key) => {
-      acc[key] = `<${key}>`;
-      return acc;
-    }, {});
-    const payload = JSON.stringify({ instances: [sampleInstance] }, null, 2);
+    const payload = JSON.stringify(buildCustomReportingCurlPayload(documentData), null, 2);
     return [
       `curl -X POST "${url}" \\`,
       `  -H "${documentData.auth_header.name}: ${authValue}" \\`,
@@ -229,15 +224,19 @@ export default function TaskDetail({
   const teamLabels = (task?.team || []).map(
     (item) => groupNameMap[item] || `${item}`,
   );
+  const credentialIssuedAt =
+    credential?.last_used_at ||
+    credential?.credential_data?.rotated_at ||
+    credential?.credential_data?.issued_at;
 
-  const batchStatusColor = (status: string) =>
+  const batchStatusTone = (status: string): StatusTone =>
     status === 'success'
       ? 'success'
       : status === 'failed'
-        ? 'error'
+        ? 'fail'
         : status === 'running'
-          ? 'processing'
-          : 'default';
+          ? 'primary'
+          : 'neutral';
 
   const batchColumns: ColumnsType<CustomReportingBatch> = [
     {
@@ -274,9 +273,10 @@ export default function TaskDetail({
       dataIndex: 'status',
       key: 'status',
       render: (status: string) => (
-        <Tag color={batchStatusColor(status)}>
-          {t(`CustomReporting.statusLabel.${status}`)}
-        </Tag>
+        <StatusToneBadge
+          tone={batchStatusTone(status)}
+          label={t(`CustomReporting.statusLabel.${status}`)}
+        />
       ),
     },
   ];
@@ -291,9 +291,15 @@ export default function TaskDetail({
       extra={
         task ? (
           <Space>
-            <Button onClick={() => onOpenBatchReview(task)}>
-              {t('CustomReporting.batchReview')}
-            </Button>
+            <Badge
+              count={task.review_status_summary?.pending ?? 0}
+              size="small"
+              offset={[-4, 4]}
+            >
+              <Button onClick={() => onOpenBatchReview(task)}>
+                {t('CustomReporting.batchReview')}
+              </Button>
+            </Badge>
             <Button type="primary" onClick={() => onEdit(task)}>
               {t('common.edit')}
             </Button>
@@ -396,10 +402,9 @@ export default function TaskDetail({
                     {credential.is_enabled ? t('yes') : t('no')}
                   </Descriptions.Item>
                   <Descriptions.Item label={t('CustomReporting.lastUsedAt')}>
-                    {credential.last_used_at ||
-                      credential.credential_data?.rotated_at ||
-                      credential.credential_data?.issued_at ||
-                      '--'}
+                    {credentialIssuedAt
+                      ? dayjs(credentialIssuedAt).format('YYYY-MM-DD HH:mm:ss')
+                      : '--'}
                   </Descriptions.Item>
                 </Descriptions>
                 <Alert
@@ -436,10 +441,22 @@ export default function TaskDetail({
               <Descriptions column={1} size="small">
                 <Descriptions.Item label={t('CustomReporting.reviewStatusSummary')}>
                   <Space wrap>
-                    <Tag color="warning">{`${t('CustomReporting.statusLabel.pending')}: ${task.review_status_summary?.pending ?? 0}`}</Tag>
-                    <Tag color="success">{`${t('CustomReporting.statusLabel.approved')}: ${task.review_status_summary?.approved ?? 0}`}</Tag>
-                    <Tag color="error">{`${t('CustomReporting.statusLabel.rejected')}: ${task.review_status_summary?.rejected ?? 0}`}</Tag>
-                    <Tag>{`${t('CustomReporting.totalCount')}: ${task.review_status_summary?.total ?? 0}`}</Tag>
+                    <StatusToneBadge
+                      tone="warning"
+                      label={`${t('CustomReporting.statusLabel.pending')}: ${task.review_status_summary?.pending ?? 0}`}
+                    />
+                    <StatusToneBadge
+                      tone="success"
+                      label={`${t('CustomReporting.statusLabel.approved')}: ${task.review_status_summary?.approved ?? 0}`}
+                    />
+                    <StatusToneBadge
+                      tone="fail"
+                      label={`${t('CustomReporting.statusLabel.rejected')}: ${task.review_status_summary?.rejected ?? 0}`}
+                    />
+                    <StatusToneBadge
+                      tone="neutral"
+                      label={`${t('CustomReporting.totalCount')}: ${task.review_status_summary?.total ?? 0}`}
+                    />
                   </Space>
                 </Descriptions.Item>
               </Descriptions>
@@ -553,9 +570,10 @@ export default function TaskDetail({
                       <Space>
                         <span>{row.recommended_type}</span>
                         {row.is_undefined ? (
-                          <Tag color="warning">
-                            {t('CustomReporting.undefinedType')}
-                          </Tag>
+                          <StatusToneBadge
+                            tone="warning"
+                            label={t('CustomReporting.undefinedType')}
+                          />
                         ) : null}
                       </Space>
                     ),

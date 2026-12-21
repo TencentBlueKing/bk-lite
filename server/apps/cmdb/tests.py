@@ -25,7 +25,6 @@ from unittest.mock import MagicMock, patch
 from django.test import SimpleTestCase
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
-from apps.core.exceptions.base_app_exception import BaseAppException
 
 # 检查是否在Django环境中
 if __name__ == "__main__":
@@ -41,10 +40,10 @@ if __name__ == "__main__":
 
     django.setup()
 
-from apps.cmdb.constants.constants import PERMISSION_INSTANCES, VIEW
+from apps.cmdb.constants.constants import PERMISSION_INSTANCES, VIEW, CollectRunStatusType
 from apps.cmdb.graph.drivers.graph_client import GraphClient
-from apps.cmdb.services.instance import InstanceManage
 from apps.cmdb.services.collect_tool_service import CollectToolService
+from apps.cmdb.services.instance import InstanceManage
 from apps.cmdb.utils.permission_util import DENY_PERMISSION_PLACEHOLDER, CmdbRulesFormatUtil
 from apps.core.logger import cmdb_logger as logger
 
@@ -130,19 +129,25 @@ def test_model_init_reuses_shared_post_import_extras():
     with (
         patch("apps.cmdb.management.commands.model_init.ModelMigrate") as mock_migrator_cls,
         patch("apps.cmdb.management.commands.model_init.ModelManage._apply_model_config_post_import_extras") as mock_apply_extras,
+        patch("apps.cmdb.display_field.initializer.DisplayFieldInitializer") as display_init,
+        patch("apps.cmdb.services.startup_seed.mark_seed"),
     ):
         mock_migrator = MagicMock()
         mock_migrator.model_config = {"attr-host": []}
         mock_migrator.main.return_value = {"ok": True}
         mock_migrator_cls.return_value = mock_migrator
+        display_init.return_value.initialize_all.return_value = {"success": True}
 
         from django.core.management import call_command
 
         call_command("model_init")
 
-        mock_migrator_cls.assert_called_once_with()
+        mock_migrator_cls.assert_called_once_with(sync_app_topo_layer=False)
         mock_migrator.main.assert_called_once_with()
-        mock_apply_extras.assert_called_once_with(mock_migrator.model_config)
+        mock_apply_extras.assert_called_once_with(
+            mock_migrator.model_config,
+            keep_existing_unique_rules_on_conflict=True,
+        )
 
 
 def test_instance_association_instance_list_denies_user_without_object_permission():
@@ -1075,21 +1080,25 @@ def test_task_status_excludes_hidden_system_tasks_from_statistics():
 
     filtered_queryset = MagicMock(name="filtered_queryset")
     visible_queryset = MagicMock(name="visible_queryset")
-    only_queryset = MagicMock(name="only_queryset")
+    values_queryset = MagicMock(name="values_queryset")
     filtered_queryset.filter.return_value = visible_queryset
-    visible_queryset.only.return_value = only_queryset
+    visible_queryset.values.return_value = values_queryset
+    values_queryset.annotate.return_value = []
 
     with (
         patch.object(CollectModelViewSet, "get_queryset", return_value=filtered_queryset),
         patch.object(CollectModelViewSet, "get_queryset_by_permission", return_value=filtered_queryset),
-        patch("apps.cmdb.views.collect.CollectModelIdStatusSerializer") as mock_serializer,
     ):
-        mock_serializer.return_value.data = []
         response = view.task_status(request)
 
     assert response.status_code == 200
     filtered_queryset.filter.assert_called_once_with(is_visible=True)
-    visible_queryset.only.assert_called_once_with("model_id", "driver_type", "exec_status")
+    visible_queryset.values.assert_called_once_with(
+        "model_id",
+        "driver_type",
+        "exec_status",
+        "params__collection_protocol",
+    )
 
 
 def test_task_status_splits_same_model_by_driver_type():
@@ -1103,28 +1112,40 @@ def test_task_status_splits_same_model_by_driver_type():
 
     filtered_queryset = MagicMock(name="filtered_queryset")
     visible_queryset = MagicMock(name="visible_queryset")
-    only_queryset = MagicMock(name="only_queryset")
+    values_queryset = MagicMock(name="values_queryset")
     filtered_queryset.filter.return_value = visible_queryset
-    visible_queryset.only.return_value = only_queryset
+    visible_queryset.values.return_value = values_queryset
 
-    serializer_rows = [
-        {"model_id": "physcial_server", "driver_type": "job", "exec_status": "success"},
-        {"model_id": "physcial_server", "driver_type": "protocol", "exec_status": "running"},
+    status_rows = [
+        {
+            "model_id": "physcial_server",
+            "driver_type": "job",
+            "exec_status": CollectRunStatusType.SUCCESS,
+            "params__collection_protocol": None,
+            "total": 1,
+        },
+        {
+            "model_id": "physcial_server",
+            "driver_type": "protocol",
+            "exec_status": CollectRunStatusType.RUNNING,
+            "params__collection_protocol": None,
+            "total": 1,
+        },
     ]
+    values_queryset.annotate.return_value = status_rows
 
     with (
         patch.object(CollectModelViewSet, "get_queryset", return_value=filtered_queryset),
         patch.object(CollectModelViewSet, "get_queryset_by_permission", return_value=filtered_queryset),
-        patch("apps.cmdb.views.collect.CollectModelIdStatusSerializer") as mock_serializer,
     ):
-        mock_serializer.return_value.data = serializer_rows
         response = view.task_status(request)
 
     payload = _response_json(response)
     assert payload["result"] is True
     assert payload["data"] == {
-        "physcial_server__job": {"success": 1, "failed": 0, "running": 0},
-        "physcial_server__protocol": {"success": 0, "failed": 0, "running": 1},
+        "physcial_server__job": {"success": 1, "failed": 0, "running": 0, "partial_success": 0},
+        "physcial_server__protocol": {"success": 0, "failed": 0, "running": 1, "partial_success": 0},
+        "physcial_server__protocol__ipmi": {"success": 0, "failed": 0, "running": 1, "partial_success": 0},
     }
 
 
@@ -1357,7 +1378,13 @@ def test_node_mgmt_sync_service_fetch_non_container_nodes_uses_rpc_payload():
             "_error": "",
         }
     ]
-    node_mgmt.node_list.assert_called_once_with({"page": 1, "page_size": -1, "is_container": False})
+    node_mgmt.node_list.assert_called_once_with(
+        {
+            "page": 1,
+            "page_size": NodeMgmtSyncService.NODE_MGMT_SYNC_PAGE_SIZE,
+            "is_container": False,
+        }
+    )
 
 
 def test_node_mgmt_sync_service_pick_access_point_uses_rpc_payload():
@@ -1377,7 +1404,14 @@ def test_node_mgmt_sync_service_pick_access_point_uses_rpc_payload():
         result = NodeMgmtSyncService._pick_access_point(1)
 
     assert result == {"id": "container-new", "name": "new", "cloud": 1, "cloud_name": "default"}
-    node_mgmt.node_list.assert_called_once_with({"page": 1, "page_size": -1, "cloud_region_id": 1, "is_container": True})
+    node_mgmt.node_list.assert_called_once_with(
+        {
+            "page": 1,
+            "page_size": NodeMgmtSyncService.NODE_MGMT_SYNC_PAGE_SIZE,
+            "cloud_region_id": 1,
+            "is_container": True,
+        }
+    )
 
 
 def test_node_mgmt_sync_service_serialize_config_returns_defaults():
@@ -1994,7 +2028,6 @@ def test_node_mgmt_sync_service_sync_hosts_creates_run_with_task():
         error_message="",
         save=MagicMock(),
     )
-    hidden_task = SimpleNamespace(id=9, save=MagicMock())
     graph_instance = {
         "_id": 101,
         "id": "node-host-1",
@@ -2024,9 +2057,7 @@ def test_node_mgmt_sync_service_sync_hosts_creates_run_with_task():
         patch.object(NodeMgmtSyncService, "_fetch_non_container_nodes", return_value=nodes),
         patch.object(NodeMgmtSyncService, "_group_nodes_by_region", return_value={1: nodes}),
         patch.object(NodeMgmtSyncService, "_pick_access_point", return_value=None),
-        patch.object(NodeMgmtSyncService, "_ensure_region_collect_task", return_value=hidden_task) as mock_ensure_task,
         patch.object(NodeMgmtSyncService, "_load_existing_host_map", return_value={}),
-        patch.object(NodeMgmtSyncService, "_query_region_host_instances", return_value=[graph_instance]),
         patch.object(NodeMgmtSyncService, "_build_sync_run", return_value=sync_run) as mock_build_run,
         patch("apps.cmdb.services.node_mgmt_sync_service.InstanceManage.instance_create", return_value=graph_instance) as mock_create_instance,
     ):
@@ -2034,7 +2065,6 @@ def test_node_mgmt_sync_service_sync_hosts_creates_run_with_task():
 
     mock_build_run.assert_called_once_with(task=task)
     mock_create_instance.assert_called_once()
-    assert mock_ensure_task.call_args.kwargs["instances"] == [graph_instance]
     assert payload["task_id"] == 1
 
 
@@ -2919,9 +2949,7 @@ class CmdbPermissionScopeRegressionTests(SimpleTestCase):
             1: {"permission_instances_map": {}, "inst_names": []},
             2: {"permission_instances_map": {deny_inst_name: []}, "inst_names": [deny_inst_name]},
         }
-        graph_client, full_text_stats_mock = self._build_graph_client_context_with_driver_methods(
-            "full_text_stats", {"total": 0, "model_stats": []}
-        )
+        graph_client, full_text_stats_mock = self._build_graph_client_context_with_driver_methods("full_text_stats", {"total": 0, "model_stats": []})
 
         with (
             patch.object(GraphClient, "_get_driver_type", return_value=GraphClient.DRIVER_FALKORDB),
@@ -3006,155 +3034,3 @@ class CmdbPermissionScopeRegressionTests(SimpleTestCase):
 
         mock_build.assert_called_once_with(user_teams=[1, 2], permission_rules={"team": [1], "instance": []}, fallback_team_id=1)
         self.assertEqual(result[2]["inst_names"], [DENY_PERMISSION_PLACEHOLDER])
-def test_config_file_collect_triggers_stargazer_and_returns_pending_result():
-    from apps.cmdb.collection.collect_tasks.config_file_collect import ConfigFileCollect
-
-    task = SimpleNamespace(
-        id=267,
-        params={"config_file_path": "/opt/bk-lite/common.env"},
-        instances=[{"inst_name": "10.0.0.1[default]"}],
-        timeout=30,
-    )
-    node_params = MagicMock()
-    node_params.custom_headers.return_value = {
-        "cmdbplugin_name": "config_file_info",
-        "cmdbhosts": "10.0.0.1[default]",
-        "cmdbcollect_task_id": "267",
-    }
-    node_params.tags = {
-        "instance_id": "cmdb_267",
-        "instance_type": "cmdb_config_file",
-        "collect_type": "http",
-        "config_type": "config_file",
-    }
-    response = MagicMock(status_code=200, headers={"X-Task-Status": "queued"})
-    pending_result = ({"config_file": {"status": "pending"}}, {"all": 0})
-
-    with (
-        patch("apps.cmdb.collection.collect_tasks.config_file_collect.CollectModels.objects.get", return_value=task),
-        patch("apps.cmdb.collection.collect_tasks.config_file_collect.NodeParamsFactory.get_node_params", return_value=node_params),
-        patch("apps.cmdb.collection.collect_tasks.config_file_collect.requests.get", return_value=response) as mock_get,
-        patch("apps.cmdb.collection.collect_tasks.config_file_collect.ConfigFileService.build_pending_result", return_value=pending_result) as mock_pending,
-    ):
-        result = ConfigFileCollect(task.id)()
-
-    assert result == pending_result
-    mock_get.assert_called_once_with(
-        "http://stargazer:8083/api/collect/collect_info",
-        params={
-            "plugin_name": "config_file_info",
-            "hosts": "10.0.0.1[default]",
-            "collect_task_id": "267",
-        },
-        headers={
-            "X-Instance-ID": "cmdb_267",
-            "X-Instance-Type": "cmdb_config_file",
-            "X-Collect-Type": "http",
-            "X-Config-Type": "config_file",
-        },
-        timeout=30,
-    )
-    mock_pending.assert_called_once_with(task)
-
-
-def test_config_file_collect_raises_when_stargazer_does_not_accept_trigger():
-    from apps.cmdb.collection.collect_tasks.config_file_collect import ConfigFileCollect
-
-    task = SimpleNamespace(
-        id=267,
-        params={"config_file_path": "/opt/bk-lite/common.env"},
-        instances=[{"inst_name": "10.0.0.1[default]"}],
-        timeout=30,
-    )
-    node_params = MagicMock()
-    node_params.custom_headers.return_value = {
-        "cmdbplugin_name": "config_file_info",
-        "cmdbhosts": "10.0.0.1[default]",
-    }
-    node_params.tags = {
-        "instance_id": "cmdb_267",
-        "instance_type": "cmdb_config_file",
-        "collect_type": "http",
-        "config_type": "config_file",
-    }
-    response = MagicMock(status_code=200, headers={"X-Task-Status": "failed"}, text="failed")
-
-    with (
-        patch("apps.cmdb.collection.collect_tasks.config_file_collect.CollectModels.objects.get", return_value=task),
-        patch("apps.cmdb.collection.collect_tasks.config_file_collect.NodeParamsFactory.get_node_params", return_value=node_params),
-        patch("apps.cmdb.collection.collect_tasks.config_file_collect.requests.get", return_value=response),
-    ):
-        try:
-            ConfigFileCollect(task.id)()
-        except BaseAppException as err:
-            assert "配置文件采集触发失败" in str(err)
-        else:
-            raise AssertionError("Expected BaseAppException when trigger was not accepted")
-
-
-def test_sync_collect_task_skips_pending_save_when_callback_already_wrote_data():
-    from apps.cmdb.constants.constants import CollectPluginTypes, CollectRunStatusType
-    from apps.cmdb.tasks import celery_tasks
-
-    instance = SimpleNamespace(
-        id=267,
-        is_job=True,
-        task_type=CollectPluginTypes.CONFIG_FILE,
-        exec_status=CollectRunStatusType.RUNNING,
-        exec_time=None,
-        collect_data={},
-        format_data={},
-        collect_digest={},
-        save=MagicMock(),
-    )
-    first_qs = MagicMock()
-    first_qs.first.return_value = instance
-    update_qs = MagicMock()
-    pending_qs = MagicMock()
-    pending_qs.update.return_value = 0
-    manager = MagicMock()
-    manager.filter.side_effect = [first_qs, update_qs, pending_qs]
-    collect_models = SimpleNamespace(_default_manager=manager)
-    collect = MagicMock()
-    collect.main.return_value = ({"config_file": {"status": "pending"}}, {})
-
-    collect_model_service = SimpleNamespace(repair_host_cloud_snapshot=MagicMock())
-
-    with (
-        patch.object(celery_tasks, "CollectModels", collect_models),
-        patch.object(celery_tasks, "JobCollect", return_value=collect),
-        patch.dict(
-            "sys.modules",
-            {"apps.cmdb.services.collect_service": SimpleNamespace(CollectModelService=collect_model_service)},
-        ),
-    ):
-        celery_tasks.sync_collect_task(instance.id)
-
-    update_qs.update.assert_called_once()
-    pending_qs.update.assert_called_once()
-    assert pending_qs.update.call_args.kwargs["collect_digest"]["message"] == "配置文件采集已触发，等待回传中"
-    instance.save.assert_not_called()
-
-
-def test_sync_periodic_update_task_status_sets_config_file_timeout_message():
-    from apps.cmdb.constants.constants import CollectRunStatusType
-    from apps.cmdb.tasks import celery_tasks
-
-    config_file_qs = MagicMock()
-    config_file_qs.update.return_value = 2
-    non_config_qs = MagicMock()
-    exclude_qs = MagicMock()
-    exclude_qs.update.return_value = 3
-    non_config_qs.exclude.return_value = exclude_qs
-    manager = MagicMock()
-    manager.filter.side_effect = [config_file_qs, non_config_qs]
-    collect_models = SimpleNamespace(_default_manager=manager)
-
-    with patch.object(celery_tasks, "CollectModels", collect_models):
-        celery_tasks.sync_periodic_update_task_status()
-
-    config_file_qs.update.assert_called_once_with(
-        exec_status=CollectRunStatusType.ERROR,
-        collect_digest={"message": "配置文件采集已触发，但在 5 分钟内未收到回传结果"},
-    )
-    exclude_qs.update.assert_called_once_with(exec_status=CollectRunStatusType.ERROR)

@@ -1,3 +1,5 @@
+import type { SelectTool } from './tool';
+
 export interface Skill {
   id: number;
   name: string;
@@ -5,11 +7,14 @@ export interface Skill {
   created_by: string;
   team: string[];
   team_name: string;
+  usage_team?: number[] | string[];
   is_pinned?: boolean;
   permissions?: string[];
   skill_type?: number;
   is_template?: boolean;
   llm_model_name?: string;
+  created_at?: string;
+  updated_at?: string;
 }
 
 export interface ModifySkillModalProps {
@@ -66,21 +71,49 @@ export interface SkillParam {
   type: 'text' | 'password';
 }
 
+export interface SkillPackageParam {
+  key: string;
+  value: string;
+  type: 'text' | 'password' | 'textarea';
+  multiline?: boolean;
+}
+
+export interface SkillPackageVariableDecl {
+  name: string;
+  required?: boolean;
+  secret?: boolean;
+  description?: string;
+  /** 声明类型：text 单行明文、password 加密、textarea 多行明文。 */
+  type?: 'text' | 'password' | 'textarea';
+  /** 脚本带的默认值。用户没保存过时配置页用它预填，保存后以用户填的值为准。 */
+  default?: string | number | boolean;
+  /** 兼容旧声明；优先认 type。 */
+  input?: 'text' | 'textarea';
+  multiline?: boolean;
+}
+
 export interface SkillDetail extends Skill {
+  llm_model_vendor_name?: string;
+  llm_model_available?: boolean | null;
   llm_model?: number;
   tool_ids?: number[];
   prompt_template?: string;
   temperature?: number;
   skill_prompt?: string;
   skill_params?: SkillParam[];
+  skill_package_params?: Record<string, SkillPackageParam[]>;
   guide?: string;
   show_think?: boolean;
   enable_suggest?: boolean;
   enable_query_rewrite?: boolean;
   enable_conversation_history?: boolean;
   conversation_window_size?: number;
-  tools?: unknown[];
+  tools?: SelectTool[];
   wiki_knowledge_bases?: number[];
+  force_wiki_grounded?: boolean;
+  allow_wiki_material_write?: boolean;
+  memory_space?: number | null;
+  memory_write_rounds?: number;
   desc?: string;
   skill_packages?: SkillPackage[];
 }
@@ -148,6 +181,7 @@ export interface LlmModel {
   provider?: string;
   llm_model_type?: string;
   vendor_name?: string;
+  vendor_enabled?: boolean;
 }
 
 export interface SkillDetailPayload {
@@ -158,6 +192,9 @@ export interface SkillDetailPayload {
   tool_ids?: number[];
   prompt_template?: string;
   skill_packages?: Partial<SkillPackage>[];
+  wiki_knowledge_bases?: number[];
+  force_wiki_grounded?: boolean;
+  allow_wiki_material_write?: boolean;
   [key: string]: unknown;
 }
 
@@ -186,21 +223,42 @@ export interface SkillTool {
   description_tr?: string;
   icon?: string;
   enabled: boolean;
+  is_build_in?: boolean;
+  system_tags?: string[];
+  user_tags?: string[];
   params: SkillToolParams;
 }
 
-export interface SkillTemplate {
+export type SkillTemplateSettings = Pick<SkillDetail,
+  | 'skill_prompt'
+  | 'guide'
+  | 'enable_conversation_history'
+  | 'conversation_window_size'
+  | 'temperature'
+  | 'show_think'
+  | 'enable_suggest'
+  | 'enable_query_rewrite'
+  | 'force_wiki_grounded'
+  | 'allow_wiki_material_write'
+  | 'memory_write_rounds'
+>;
+
+export interface SkillTemplate extends SkillTemplateSettings {
   id: number;
   name: string;
   introduction: string;
   skill_type: number;
+  tools?: { name: string }[];
+  is_builtin?: boolean;
 }
 
-export interface CreateSkillPayload {
+export interface CreateSkillPayload extends SkillTemplateSettings {
   name: string;
   introduction: string;
-  team: string[];
+  team?: number[] | string[];
+  usage_team?: number[] | string[];
   skill_type: number;
+  tools?: { id?: number; name: string; icon?: string; kwargs: [] }[];
 }
 
 export interface SkillPackage {
@@ -209,6 +267,8 @@ export interface SkillPackage {
   name: string;
   version: string;
   description?: string;
+  display_name?: string;
+  description_tr?: string;
   category?: string;
   source_type?: string;
   source_url?: string;
@@ -218,10 +278,14 @@ export interface SkillPackage {
   required_tools?: string[];
   triggers?: string[];
   team?: string[];
+  system_tags?: string[];
+  user_tags?: string[];
   is_enabled?: boolean;
+  is_build_in?: boolean;
   permissions?: string[];
   created_at?: string;
   updated_at?: string;
+  variables?: SkillPackageVariableDecl[];
 }
 
 export interface SkillPackageListResponse {

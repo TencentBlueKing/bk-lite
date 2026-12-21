@@ -3,8 +3,8 @@ import importlib
 import inspect
 
 from langchain_core.tools import StructuredTool
-from loguru import logger
 
+from apps.core.logger import opspilot_logger as logger
 from apps.opspilot.metis.utils.template_loader import TemplateLoader
 
 
@@ -30,26 +30,38 @@ class ToolsLoader:
     # 惰性定义所有工具模块映射
     TOOL_MODULES = {
         "attachment_file": ("apps.opspilot.metis.llm.tools.attachment", False),
+        "conversation_skill_package": ("apps.opspilot.metis.llm.tools.conversation_skill_package", False),
         "agent_browser": ("apps.opspilot.metis.llm.tools.agent_browser", False),
         "browser_use": ("apps.opspilot.metis.llm.tools.browser_use", False),
-        # "cmdb": ("apps.opspilot.metis.llm.tools.cmdb", False),  # 临时关闭 CMDB tools
+        "cmdb": ("apps.opspilot.metis.llm.tools.cmdb", False),
+        "alerts": ("apps.opspilot.metis.llm.tools.alerts", False),
+        "log": ("apps.opspilot.metis.llm.tools.log", False),
         "current_time": ("apps.opspilot.metis.llm.tools.date", False),
         "duckduckgo": ("apps.opspilot.metis.llm.tools.search", False),
         "elasticsearch": ("apps.opspilot.metis.llm.tools.elasticsearch", True),
         "fetch": ("apps.opspilot.metis.llm.tools.fetch", False),
         "github": ("apps.opspilot.metis.llm.tools.github", False),
         "jenkins": ("apps.opspilot.metis.llm.tools.jenkins", True),
+        "job_mgmt": ("apps.opspilot.metis.llm.tools.job_mgmt", False),
         "kubernetes": ("apps.opspilot.metis.llm.tools.kubernetes", True),
-        "kubernetes_data_collection": ("apps.opspilot.metis.llm.tools.kubernetes_data_collection", True),
         "mssql": ("apps.opspilot.metis.llm.tools.mssql", True),
         "mysql": ("apps.opspilot.metis.llm.tools.mysql", True),
+        "monitor": ("apps.opspilot.metis.llm.tools.monitor", False),
+        "wiki_material": ("apps.opspilot.metis.llm.tools.wiki_material", False),
+        "mlops": ("apps.opspilot.metis.llm.tools.mlops", True),
+        "ops_analysis_dashboard": ("apps.opspilot.metis.llm.tools.ops_analysis_dashboard", False),
         "oracle": ("apps.opspilot.metis.llm.tools.oracle", True),
         "postgres": ("apps.opspilot.metis.llm.tools.postgres", True),
         "python": ("apps.opspilot.metis.llm.tools.python", False),
         "redis": ("apps.opspilot.metis.llm.tools.redis", True),
+        "activedirectory": ("apps.opspilot.metis.llm.tools.activedirectory", True),
         "shell": ("apps.opspilot.metis.llm.tools.shell", False),
         "ssh": ("apps.opspilot.metis.llm.tools.ssh", False),
     }
+    # 运行时按 langchain: 名称加载，但不进入工具目录，也不能被智能体勾选。
+    CATALOG_HIDDEN_TOOL_NAMES = frozenset({"wiki_material"})
+    # 已从目录撤下的内置工具。同步时删除残留行，避免旧卡片继续出现。
+    RETIRED_BUILTIN_TOOL_NAMES = frozenset({"kubernetes_data_collection"})
 
     @staticmethod
     def _discover_tools():
@@ -163,7 +175,14 @@ class ToolsLoader:
 
     @staticmethod
     def _apply_extra_prompts(func, extra_tools_prompt: str, extra_param_prompt: dict):
-        """为工具函数应用额外提示"""
+        """为工具函数应用额外提示。MLOps 按工具名只追加一句，不再走包说明和参数模板。"""
+        prompts = extra_param_prompt.get("prompts_by_tool") if isinstance(extra_param_prompt, dict) else None
+        if isinstance(prompts, dict):
+            sentence = prompts.get(getattr(func, "name", ""))
+            if isinstance(sentence, str) and sentence:
+                func.description += "\n" + sentence
+            return
+
         if extra_tools_prompt:
             func.description += f"\n{extra_tools_prompt}"
 
@@ -252,6 +271,8 @@ class ToolsLoader:
         metadata_list = []
 
         for tool_category, (module_or_path, enable_extra_prompt) in ToolsLoader.TOOL_MODULES.items():
+            if tool_category in ToolsLoader.CATALOG_HIDDEN_TOOL_NAMES:
+                continue
             module = ToolsLoader._resolve_tool_module(tool_category, module_or_path)
             if module is None:
                 continue
@@ -315,3 +336,11 @@ class ToolsLoader:
 
         logger.info(f"总共提取 {len(metadata_list)} 个工具/工具集的元数据")
         return metadata_list
+
+    @staticmethod
+    def omit_catalog_hidden_skill_tools(tools):
+        """丢掉目录里不展示的内置工具，避免智能体设置把它存成可选项。"""
+        if not isinstance(tools, list):
+            return tools
+        hidden = ToolsLoader.CATALOG_HIDDEN_TOOL_NAMES
+        return [tool for tool in tools if not (isinstance(tool, dict) and tool.get("name") in hidden)]

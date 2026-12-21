@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import informationList from './list.module.scss';
-import { Form, Button, Collapse, Descriptions, message, Select, Tooltip } from 'antd';
+import { Form, Button, Collapse, Descriptions, message, Modal, Popover, Select } from 'antd';
 import {
   deepClone,
   getFieldItem,
@@ -25,20 +25,37 @@ import {
   CaretRightOutlined,
   DownOutlined,
   UpOutlined,
-  QuestionCircleOutlined,
+  LockOutlined,
+  SyncOutlined,
+  LinkOutlined,
+  DisconnectOutlined,
+  SwapOutlined,
 } from '@ant-design/icons';
 import { useInstanceApi } from '@/app/cmdb/api';
+import { isCloudRegionAttr, toCloudSelectValue } from '@/app/cmdb/utils/cloudRegion';
 import useAssetDataStore from '@/app/cmdb/store/useAssetDataStore';
+import AttrFieldHint from '@/app/cmdb/components/attrFieldHint';
 import { useUserInfoContext } from '@/context/userInfo';
-import TagCapsuleGroup from '@/app/cmdb/components/tag-capsule-group';
+import { useClientData } from '@/context/client';
+import TagCapsuleGroup from '@/components/tag-capsule-group';
+import {
+  canSyncMonitor,
+  showNodeId,
+  canOpenMonitorLink,
+  resolveMonitorLinkMessage,
+} from '@/app/cmdb/utils/systemLinkage';
+import MonitorBindModal from './MonitorBindModal';
+import InstUuidCopy from '../../instUuidCopy';
+import { HandledRequestError } from '@/utils/request';
+import { DESCRIPTION_COLUMN, layoutDescriptionItems } from './descriptionLayout';
 
-const { Panel } = Collapse;
 const InfoList: React.FC<AssetDataFieldProps> = ({
   propertyList,
   userList,
   instDetail,
   onsuccessEdit,
   onSubscribe,
+  readOnly = false,
 }) => {
   const [form] = Form.useForm();
   const [fieldList, setFieldList] = useState<DescriptionsProps['items']>([]);
@@ -47,19 +64,29 @@ const InfoList: React.FC<AssetDataFieldProps> = ({
   const [isBatchSaving, setIsBatchSaving] = useState<boolean>(false);
   const [editScenario, setEditScenario] = useState<string>('ordinary_attribute_change');
   const [collapsedTableFields, setCollapsedTableFields] = useState<Record<string, boolean>>({});
+  const [isSyncingMonitor, setIsSyncingMonitor] = useState(false);
+  const [isUnbindingMonitor, setIsUnbindingMonitor] = useState(false);
+  const [bindModalOpen, setBindModalOpen] = useState(false);
   const { t } = useTranslation();
   const { flatGroups } = useUserInfoContext();
+  const { clientData, loading: clientLoading } = useClientData();
 
-  const { updateInstance, getInstanceProxys } = useInstanceApi();
+  const { updateInstance, getInstanceProxys, pushToMonitor, unbindMonitor, restoreCollect } = useInstanceApi();
 
   const searchParams = useSearchParams();
-  const modelId: string = searchParams.get('model_id') || '';
-  const instId: string = searchParams.get('inst_id') || '';
+  const modelId: string =
+    searchParams.get('model_id') || String(instDetail.model_id || '');
+  const instUuid: string =
+    searchParams.get('inst_uuid') || String(instDetail.inst_uuid || '');
 
   const cloudOptions = (useAssetDataStore.getState().cloud_list || []).map((item: any) => ({
     proxy_id: String(item.proxy_id),
     proxy_name: item.proxy_name,
   }));
+
+  useEffect(() => {
+    setBindModalOpen(false);
+  }, [instUuid]);
 
   useEffect(() => {
     if (['host', 'subnet'].includes(modelId)) {
@@ -74,7 +101,16 @@ const InfoList: React.FC<AssetDataFieldProps> = ({
   }, []);
 
   useEffect(() => {
-    const list = deepClone(propertyList);
+    const list = deepClone(propertyList)
+      .map((group: any) => ({
+        ...group,
+        attrs: (group.attrs || []).filter(
+          (item: any) =>
+            !item?.is_system_link &&
+            !['node_id', 'monitor_id'].includes(item?.attr_id)
+        ),
+      }))
+      .filter((group: any) => (group.attrs || []).length > 0);
     setAttrList(list);
   }, [propertyList]);
 
@@ -99,7 +135,7 @@ const InfoList: React.FC<AssetDataFieldProps> = ({
 
     const params: any = { _scenario: editScenario };
     params[fieldKey] = fieldValue;
-    await updateInstance(instId, params);
+    await updateInstance(instUuid, params);
     message.success(t('successfullyModified'));
     const list = deepClone(attrList);
 
@@ -114,7 +150,7 @@ const InfoList: React.FC<AssetDataFieldProps> = ({
       }
     }
     setAttrList(list);
-    onsuccessEdit();
+    onsuccessEdit?.();
     useAssetDataStore.getState().setNeedRefresh(true);
   };
 
@@ -136,8 +172,8 @@ const InfoList: React.FC<AssetDataFieldProps> = ({
       );
       value = filtered.length > 0 ? filtered : undefined;
     }
-    if (fieldKey === 'cloud' || fieldKey === 'cloud_id') {
-      return String(value);
+    if (isCloudRegionAttr(fieldKey)) {
+      return toCloudSelectValue(value);
     }
     return value;
   };
@@ -197,7 +233,7 @@ const InfoList: React.FC<AssetDataFieldProps> = ({
       });
 
       params._scenario = editScenario;
-      await updateInstance(instId, params);
+      await updateInstance(instUuid, params);
       message.success(t('successfullyModified'));
 
       const list = deepClone(attrList);
@@ -214,7 +250,7 @@ const InfoList: React.FC<AssetDataFieldProps> = ({
 
       setAttrList(list);
       setIsBatchEdit(false);
-      onsuccessEdit();
+      onsuccessEdit?.();
       useAssetDataStore.getState().setNeedRefresh(true);
     } finally {
       setIsBatchSaving(false);
@@ -239,13 +275,55 @@ const InfoList: React.FC<AssetDataFieldProps> = ({
         item.label = (
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0 flex-1">
-              {item.attr_name}
-              {item.is_required && <span className={informationList.required}></span>}
-              {item.user_prompt && (
-                <Tooltip title={item.user_prompt}>
-                  <QuestionCircleOutlined className="ml-1 text-gray-400 cursor-help" />
-                </Tooltip>
-              )}
+              <AttrFieldHint
+                name={item.attr_name}
+                attrType={item.attr_type}
+                userPrompt={item.user_prompt}
+                t={t}
+              />
+              {Array.isArray(instDetail.manual_fields) && instDetail.manual_fields.includes(item.attr_id) ? (
+                <Popover
+                  trigger="hover"
+                  placement="topLeft"
+                  mouseEnterDelay={0.15}
+                  mouseLeaveDelay={0.3}
+                  content={(
+                    <div className="max-w-[220px]">
+                      <p className="m-0 text-xs leading-5 text-[var(--color-text-2)]">
+                        {t('Collection.reconcileManualHint')}
+                      </p>
+                      <Button
+                        type="link"
+                        size="small"
+                        className="!mt-1 !h-auto !px-0 text-xs"
+                        onClick={async (event) => {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          await restoreCollect(instUuid, [item.attr_id]);
+                          onsuccessEdit?.();
+                        }}
+                      >
+                        {t('Collection.reconcileUnlock')}
+                      </Button>
+                    </div>
+                  )}
+                >
+                  <button
+                    type="button"
+                    className="ml-1 inline-flex h-4 items-center border-0 bg-transparent p-0 align-[-2px] text-[var(--color-text-3)] hover:text-[var(--color-primary)]"
+                    aria-label={t('Collection.reconcileManual')}
+                    onClick={(event) => {
+                      event.preventDefault();
+                      event.stopPropagation();
+                    }}
+                  >
+                    <LockOutlined />
+                  </button>
+                </Popover>
+              ) : null}
+              {item.is_required ? (
+                <span className={informationList.required}></span>
+              ) : null}
             </div>
             {item.attr_type === 'table' && !item.isEdit && (
               <Button
@@ -274,9 +352,9 @@ const InfoList: React.FC<AssetDataFieldProps> = ({
           >
             <div
               key={item.key}
-              className={`flex items-center ${informationList.formItem}`}
+              className={`flex w-full ${item.attr_type === 'table' ? 'items-start' : 'items-center'} ${informationList.formItem}`}
             >
-              <div className="flex items-center flex-1 min-w-0">
+              <div className={`flex min-w-0 flex-1 ${item.attr_type === 'table' ? 'items-start' : 'items-center'}`}>
                 {item.isEdit ? (
                   <Form.Item
                     name={item.key}
@@ -291,7 +369,7 @@ const InfoList: React.FC<AssetDataFieldProps> = ({
                       ) ? (
                         <Select placeholder={t('common.selectTip')}>
                           {cloudOptions.map((opt) => (
-                            <Select.Option key={opt.proxy_id} value={opt.proxy_id}>
+                            <Select.Option key={String(opt.proxy_id)} value={Number(opt.proxy_id)}>
                               {opt.proxy_name}
                             </Select.Option>
                           ))}
@@ -325,7 +403,7 @@ const InfoList: React.FC<AssetDataFieldProps> = ({
                 )}
               </div>
               <div
-                className={`flex flex-shrink-0 ${informationList.operateBtn} ${item.isEdit && item.attr_type === 'table' ? 'items-start self-start' : 'items-center'}`}
+                className={`flex flex-shrink-0 ${informationList.operateBtn} ${item.attr_type === 'table' ? 'items-start self-start' : 'items-center'}`}
               >
                 {item.isEdit ? (
                   <>
@@ -351,7 +429,7 @@ const InfoList: React.FC<AssetDataFieldProps> = ({
                   </>
                 ) : (
                   <>
-                    {item.editable && (
+                    {item.editable && !readOnly && (
                       <PermissionWrapper
                         requiredPermissions={['Edit']}
                         instPermissions={instDetail.permission}
@@ -379,9 +457,6 @@ const InfoList: React.FC<AssetDataFieldProps> = ({
             </div>
           </Form>
         );
-        if (item.attr_type === 'table') {
-          item.span = 2;
-        }
       });
     })
 
@@ -504,19 +579,106 @@ const InfoList: React.FC<AssetDataFieldProps> = ({
     )
   );
 
+  const showSystemLinkage =
+    canSyncMonitor(modelId) ||
+    instDetail?.node_id ||
+    instDetail?.monitor_id;
+  const systemLinkageItems = showSystemLinkage
+    ? [
+      ...(showNodeId(modelId)
+        ? [
+          {
+            key: 'node_id',
+            label: t('Model.systemLinkageNodeId'),
+            children: (
+              <span className="font-mono text-[13px] break-all">
+                {instDetail?.node_id || t('Model.systemLinkageEmpty')}
+              </span>
+            ),
+          },
+        ]
+        : []),
+      {
+        key: 'monitor_id',
+        label: t('Model.systemLinkageMonitorId'),
+        children: (
+          <span className="font-mono text-[13px] break-all">
+            {instDetail?.monitor_id || t('Model.systemLinkageEmpty')}
+          </span>
+        ),
+      },
+    ]
+    : [];
+
+  const handleSyncMonitor = async () => {
+    setIsSyncingMonitor(true);
+    try {
+      const res = await pushToMonitor(instUuid);
+      const key = resolveMonitorLinkMessage(res);
+      const text = t(key);
+      const status = res?.link_status;
+      if (status === 'ok') {
+        message.success(text);
+        onsuccessEdit?.();
+      } else if (status === 'not_found' || status === 'conflict') {
+        message.warning(text);
+      } else {
+        message.error(text);
+      }
+    } catch {
+      message.error(t('Model.systemLinkageSyncFailed'));
+    } finally {
+      setIsSyncingMonitor(false);
+    }
+  };
+
+  const isMonitorLinked = Boolean(String(instDetail?.monitor_id || '').trim());
+  const canOperateMonitor =
+    canSyncMonitor(modelId) && canOpenMonitorLink(clientData, clientLoading, modelId);
+  const showManualBind = canOperateMonitor && !isMonitorLinked;
+  const showRebind = canOperateMonitor && isMonitorLinked;
+  const showUnbind = canOperateMonitor && isMonitorLinked;
+
+  const handleUnbindMonitor = () => {
+    Modal.confirm({
+      centered: true,
+      title: t('Model.systemLinkageUnbindConfirm'),
+      okText: t('common.confirm'),
+      cancelText: t('common.cancel'),
+      onOk: async () => {
+        setIsUnbindingMonitor(true);
+        try {
+          await unbindMonitor(instUuid);
+          message.success(t('Model.systemLinkageUnbindSuccess'));
+          onsuccessEdit?.();
+        } catch (error) {
+          if (!(error instanceof HandledRequestError)) {
+            message.error(t('Model.systemLinkageUnbindFailed'));
+          }
+        } finally {
+          setIsUnbindingMonitor(false);
+        }
+      },
+    });
+  };
+
+  const handleBindSuccess = () => {
+    setBindModalOpen(false);
+    onsuccessEdit?.();
+  };
+
   return (
     <div>
-      {hasEditableField && (
-        <div className="flex items-center justify-end mb-2">
+      {hasEditableField && !readOnly && (
+        <div className="mb-2 flex flex-wrap items-center justify-end gap-2">
           {isBatchEdit ? (
             <>
-              <span className="mr-1 text-[12px] text-[var(--color-text-3)]">
+              <span className="text-[12px] text-[var(--color-text-3)]">
                 {t('OperationLog.scenario')}:
               </span>
               <Select
                 size="small"
-                style={{ width: 140 }}
-                className="mr-2"
+                className="w-[140px]"
                 value={editScenario}
                 onChange={(val) => setEditScenario(val)}
                 options={[
@@ -534,7 +696,6 @@ const InfoList: React.FC<AssetDataFieldProps> = ({
                 type="primary"
                 size="small"
                 loading={isBatchSaving}
-                className="mr-2"
                 onClick={handleBatchSave}
               >
                 {t('common.save')}
@@ -548,7 +709,6 @@ const InfoList: React.FC<AssetDataFieldProps> = ({
               <Button
                 size="small"
                 icon={<BellOutlined />}
-                className="mr-2"
                 onClick={onSubscribe}
               >
                 {t('subscription.subscribe')}
@@ -569,38 +729,112 @@ const InfoList: React.FC<AssetDataFieldProps> = ({
           )}
         </div>
       )}
-      {/* 通过遍历 fieldList，自动添加Collapse折叠面板容器，并设置默认展开 */}
+      {instUuid ? (
+        <InstUuidCopy
+          value={instUuid}
+          showLabel
+          wrap
+          className="font-mono text-xs leading-4"
+          rowClassName="mb-3"
+        />
+      ) : null}
       {displayGroups && displayGroups.length > 0 && (
         <Collapse
-          style={{ background: 'var(--color-bg-1) ' }}
           bordered={false}
-          className={informationList.list}
-          // accordion // 手风琴效果先不用，看后面需求来决定是否使用
-          // 默认展开的相关逻辑（后端传一个默认展开的id数组）
+          className={`${informationList.list}${readOnly ? ` ${informationList.embed}` : ''} bg-transparent [&_.ant-collapse-item]:mb-4 [&_.ant-collapse-item]:overflow-hidden [&_.ant-collapse-item]:rounded-lg [&_.ant-collapse-item]:border [&_.ant-collapse-item]:border-[var(--color-border-1)] [&_.ant-collapse-item]:bg-[var(--color-bg)] [&_.ant-collapse-item]:shadow-[0_1px_3px_rgba(0,0,0,0.03)] [&_.ant-collapse-header]:!bg-[var(--color-fill-1)]/35 [&_.ant-collapse-header]:!text-[13px] [&_.ant-collapse-header]:!font-semibold [&_.ant-collapse-header]:!text-[var(--color-text-1)] [&_.ant-collapse-content-box]:!p-0`}
           defaultActiveKey={displayGroups
             .filter((item: any) => !item.is_collapsed)
             .map((item: any) => String(item.id))}
-          // 折叠面板的展开图标
           expandIcon={({ isActive }) => (
             <CaretRightOutlined rotate={isActive ? 90 : 0} />
           )}
-        >
-          {displayGroups.map((group: any) => {
-            return (
-              <Panel
-                key={String(group.id)}
-                header={group.group_name}
-              >
-                <Descriptions
-                  bordered
-                  items={group.attrs || []}
-                  column={2}
-                />
-              </Panel>
-            )
-          })}
-        </Collapse>
+          items={displayGroups.map((group: any) => ({
+            key: String(group.id),
+            label: (
+              <span className="flex items-center gap-2">
+                <span>{group.display_name || group.group_name}</span>
+                {(group.attrs || []).length > 0 && (
+                  <span className="inline-flex h-5 min-w-[20px] items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--color-primary)_12%,var(--color-bg))] px-1.5 text-xs font-semibold tabular-nums text-[var(--color-primary)]">
+                    {(group.attrs || []).length}
+                  </span>
+                )}
+              </span>
+            ),
+            children: (
+              <Descriptions
+                bordered
+                items={layoutDescriptionItems(group.attrs || [], DESCRIPTION_COLUMN)}
+                column={DESCRIPTION_COLUMN}
+              />
+            ),
+          }))}
+        />
       )}
+      {showSystemLinkage && (
+        <section className="mt-4 overflow-hidden rounded-lg border border-[var(--color-border-1)] bg-[var(--color-bg)] shadow-[0_1px_3px_rgba(0,0,0,0.03)]">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--color-border-1)] bg-[var(--color-fill-1)]/35 px-4 py-2.5">
+            <h2 className="m-0 text-[13px] font-semibold text-[var(--color-text-1)]">
+              {t('Model.systemLinkage')}
+            </h2>
+            {canOperateMonitor && !readOnly && (
+              <PermissionWrapper
+                requiredPermissions={['Edit']}
+                instPermissions={instDetail.permission}
+              >
+                <div className="flex items-center gap-2">
+                  {showManualBind && (
+                    <Button
+                      size="small"
+                      icon={<LinkOutlined />}
+                      onClick={() => setBindModalOpen(true)}
+                    >
+                      {t('Model.systemLinkageManualBind')}
+                    </Button>
+                  )}
+                  {showRebind && (
+                    <Button
+                      size="small"
+                      icon={<SwapOutlined />}
+                      onClick={() => setBindModalOpen(true)}
+                    >
+                      {t('Model.systemLinkageRebind')}
+                    </Button>
+                  )}
+                  {showUnbind && (
+                    <Button
+                      size="small"
+                      icon={<DisconnectOutlined />}
+                      loading={isUnbindingMonitor}
+                      onClick={handleUnbindMonitor}
+                    >
+                      {t('Model.systemLinkageUnbind')}
+                    </Button>
+                  )}
+                  <Button
+                    size="small"
+                    icon={<SyncOutlined />}
+                    loading={isSyncingMonitor}
+                    onClick={handleSyncMonitor}
+                  >
+                    {t('Model.systemLinkageSync')}
+                  </Button>
+                </div>
+              </PermissionWrapper>
+            )}
+          </div>
+          <div className="px-4 pb-3 pt-2 text-xs text-[var(--color-text-3)]">
+            {t('Model.systemLinkageHint')}
+          </div>
+          <Descriptions bordered size="small" column={1} items={systemLinkageItems} />
+        </section>
+      )}
+      <MonitorBindModal
+        open={bindModalOpen}
+        instUuid={instUuid}
+        alreadyLinked={isMonitorLinked}
+        onCancel={() => setBindModalOpen(false)}
+        onSuccess={handleBindSuccess}
+      />
     </div>
   );
 };

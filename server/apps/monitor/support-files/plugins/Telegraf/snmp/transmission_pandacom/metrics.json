@@ -2,8 +2,11 @@
   "collector": "Telegraf",
   "collect_type": "snmp_pandacom",
   "plugin": "Transmission Pan Dacom SNMP",
-  "plugin_desc": "Pan Dacom optical transmission SNMP child template. The currently verified profile is a clean baseline built on standard MIB-II and IF-MIB ifXTable; no stable vendor-specific row-filter-free health gauges are confirmed for link state, temperature, optical power, fan or power state. This child therefore declares no vendor-specific metric deltas in metrics.json. The shared Transmission SNMP floor supplies uptime, IF-MIB interface metrics and aggregate traffic through the generic snmp/transmission metric model while this plugin provides the Pan Dacom collect_type, UI and Telegraf child template. Supported brands/models — Pan Dacom CWDM and optical transmission devices.",
+  "plugin_desc": "SNMP monitoring template for Pan Dacom transmission device. It reports uptime, temperature, fan, and interface traffic, for CWDM optical transmission chassis (enterprise PEN 3652).",
+  "support_collect_detect": true,
   "status_query": "any({instance_type='transmission', collect_type='snmp_pandacom'}) by (instance_id)",
+  "instance_fact_bindings": [{"fact":"asset.ip","value_type":"ip","resolver":"input","options":{"field":"ip"}}],
+  "instance_summary_columns": [{"fact":"asset.ip","title":"monitor.views.assetIp","order":10}],
   "name": "Transmission",
   "icon": "mm-pandacom_pandacom",
   "type": "Network Device",
@@ -12,6 +15,128 @@
   "instance_id_keys": [
     "instance_id"
   ],
-  "supplementary_indicators": [],
-  "metrics": []
+  "supplementary_indicators": [
+    "snmp_uptime",
+    "temperature_celsius",
+    "psu1_status",
+    "psu2_status",
+    "fan_status",
+    "psu3_status"
+  ],
+  "metrics": [
+    {
+      "metric_group": "Temperature",
+      "name": "temperature_celsius",
+      "query": "max(temperature_celsius{instance_type='transmission', collect_type='snmp_pandacom', __$labels__}) by (instance_id)",
+      "display_name": "NMS Board Temperature",
+      "data_type": "Number",
+      "unit": "celsius",
+      "dimensions": [],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "NMS board temperature in degrees Celsius from nmATemperature under PEN 3652. High values may indicate cooling problems, high ambient temperature or overloaded hardware."
+    },
+    {
+      "metric_group": "Hardware Status",
+      "name": "psu1_status",
+      "query": "psu1_status{instance_type='transmission', collect_type='snmp_pandacom', __$labels__}",
+      "display_name": "PSU1 Status",
+      "data_type": "Enum",
+      "unit": "[{\"name\":\"notInstalled\",\"id\":0,\"color\":\"#8c8c8c\"},{\"name\":\"fail\",\"id\":1,\"color\":\"#ff4d4f\"},{\"name\":\"temperatureWarning\",\"id\":2,\"color\":\"#faad14\"},{\"name\":\"pass\",\"id\":3,\"color\":\"#1ac44a\"}]",
+      "dimensions": [],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "Operational state of chassis power supply 1 from nmPSU1Status. Native codes are notInstalled (0), fail (1), temperatureWarning (2), and pass (3). fail or temperatureWarning should be investigated; notInstalled means the slot is unused."
+    },
+    {
+      "metric_group": "Hardware Status",
+      "name": "psu2_status",
+      "query": "psu2_status{instance_type='transmission', collect_type='snmp_pandacom', __$labels__}",
+      "display_name": "PSU2 Status",
+      "data_type": "Enum",
+      "unit": "[{\"name\":\"notInstalled\",\"id\":0,\"color\":\"#8c8c8c\"},{\"name\":\"fail\",\"id\":1,\"color\":\"#ff4d4f\"},{\"name\":\"temperatureWarning\",\"id\":2,\"color\":\"#faad14\"},{\"name\":\"pass\",\"id\":3,\"color\":\"#1ac44a\"}]",
+      "dimensions": [],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "Operational state of chassis power supply 2 from nmPSU2Status. Native codes are notInstalled (0), fail (1), temperatureWarning (2), and pass (3). fail or temperatureWarning should be investigated; notInstalled means the slot is unused."
+    },
+    {
+      "metric_group": "Hardware Status",
+      "name": "fan_status",
+      "query": "fan_status{instance_type='transmission', collect_type='snmp_pandacom', __$labels__}",
+      "display_name": "Fan Status",
+      "data_type": "Enum",
+      "unit": "[{\"name\":\"notAvailable\",\"id\":0,\"color\":\"#8c8c8c\"},{\"name\":\"pass\",\"id\":3,\"color\":\"#1ac44a\"},{\"name\":\"fail\",\"id\":4,\"color\":\"#ff4d4f\"},{\"name\":\"notInstalled\",\"id\":5,\"color\":\"#8c8c8c\"}]",
+      "dimensions": [],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "Optional chassis fan state from nmFanState. Native codes are notAvailable (0), pass (3), fail (4), and notInstalled (5). fail indicates a cooling-module fault; notAvailable or notInstalled means the object is unused on this chassis."
+    },
+    {
+      "metric_group": "Hardware Status",
+      "name": "psu3_status",
+      "query": "psu3_status{instance_type='transmission', collect_type='snmp_pandacom', __$labels__}",
+      "display_name": "PSU3 Status",
+      "data_type": "Enum",
+      "unit": "[{\"name\":\"notInstalled\",\"id\":0,\"color\":\"#8c8c8c\"},{\"name\":\"fail\",\"id\":1,\"color\":\"#ff4d4f\"},{\"name\":\"temperatureWarning\",\"id\":2,\"color\":\"#faad14\"},{\"name\":\"pass\",\"id\":3,\"color\":\"#1ac44a\"},{\"name\":\"notAvailable\",\"id\":255,\"color\":\"#8c8c8c\"}]",
+      "dimensions": [],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "Optional chassis power supply 3 state from nmPSU3Status. Native codes are notInstalled (0), fail (1), temperatureWarning (2), pass (3), and notAvailable (255). fail or temperatureWarning should be investigated; notInstalled and notAvailable mean the slot is unused or unsupported."
+    },
+    {
+      "metric_group": "Traffic",
+      "name": "interface_ifHCInOctets",
+      "query": "rate(interface_ifHCInOctets{instance_type='transmission', collect_type='snmp_pandacom', __$labels__}[5m])",
+      "display_name": "Interface Incoming Traffic Rate (HC)",
+      "data_type": "Number",
+      "unit": "byteps",
+      "dimensions": [
+        {
+          "name": "ifDescr",
+          "description": "ifDescr"
+        }
+      ],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "This metric indicates the average rate of bytes received over the past 5 minutes, based on the 64-bit ifHCInOctets counter which does not wrap on high-speed interfaces."
+    },
+    {
+      "metric_group": "Traffic",
+      "name": "interface_ifHCOutOctets",
+      "query": "rate(interface_ifHCOutOctets{instance_type='transmission', collect_type='snmp_pandacom', __$labels__}[5m])",
+      "display_name": "Interface Outgoing Traffic Rate (HC)",
+      "data_type": "Number",
+      "unit": "byteps",
+      "dimensions": [
+        {
+          "name": "ifDescr",
+          "description": "ifDescr"
+        }
+      ],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "This metric indicates the average rate of bytes sent over the past 5 minutes, based on the 64-bit ifHCOutOctets counter which does not wrap on high-speed interfaces."
+    },
+    {
+      "metric_group": "Base",
+      "name": "snmp_uptime",
+      "query": "sum(snmp_uptime{instance_type='transmission', collect_type='snmp_pandacom', __$labels__}/100) by (instance_id)",
+      "display_name": "System Uptime",
+      "data_type": "Number",
+      "unit": "s",
+      "dimensions": [],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "This metric indicates the uptime of the device since the last restart. By monitoring the uptime, network administrators can understand the stability and reliability of the device and identify potential reboot or failure issues."
+    }
+  ]
 }

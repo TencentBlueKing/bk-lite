@@ -1,6 +1,8 @@
 'use client';
 
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import AlarmStatusText from '@/app/alarm/components/alarm-status-text';
+import EventLevelTag from '@/app/alarm/components/event-level-tag';
 import Icon from '@/components/icon';
 import CustomBreadcrumb from '@/app/alarm/components/customBreadcrumb';
 import styles from './page.module.scss';
@@ -19,7 +21,9 @@ import { useCommon } from '@/app/alarm/context/common';
 import { useTranslation } from '@/utils/i18n';
 import { useSearchParams } from 'next/navigation';
 import { useIncidentsApi } from '@/app/alarm/api/incidents';
-import { message, Spin, Modal, Timeline, Empty } from 'antd';
+import { collectSelectedAlertIds } from '@/app/alarm/utils/incidentAlertRelations';
+import { message, Spin, Modal, Timeline, Empty, Skeleton } from 'antd';
+import ToolbarSplitShell from '@/components/toolbar-split-shell';
 import { IncidentTableDataItem } from '@/app/alarm/types/incidents';
 import { useStateMap } from '@/app/alarm/constants/alarm';
 import {
@@ -27,8 +31,12 @@ import {
   CheckOutlined,
   CloseOutlined,
   AppstoreOutlined,
+  ApartmentOutlined,
   ReloadOutlined,
 } from '@ant-design/icons';
+import ImpactTopologyView from './ImpactTopologyView';
+import { collectSeedUuids } from './impactTopology';
+import type { ImpactTopologyPayload } from './impactTopology';
 import {
   Breadcrumb,
   Descriptions,
@@ -37,34 +45,54 @@ import {
   Button,
   Segmented,
   Select,
-  Tag,
 } from 'antd';
 import { useSettingApi } from '@/app/alarm/api/settings';
 import { useLocalizedTime } from '@/hooks/useLocalizedTime';
 import { TimeLineItem } from '@/app/alarm/types/types';
 import { useUserInfoContext } from '@/context/userInfo';
 import GroupTreeSelect from '@/components/group-tree-select';
+import { useAiPageContext } from '@/components/ai-page-context';
+import { buildIncidentDetailPageContext } from './incidentDetail.context';
+import { PublicWidgetPane } from '@/app/alarm/components/public-widget-pane';
+import { listIncidentAssetOptions } from '@/app/alarm/utils/alarmSnapshotObjects';
+import { useAppWidget } from '@/context/appCapabilities';
+import {
+  canShowIncidentAssetChangeTab,
+  resolveIncidentSelectedAssetUuid,
+} from './incidentPublicAssetChange';
 
 const { TabPane } = Tabs;
 
 const IncidentDetail: React.FC = () => {
   const { t } = useTranslation();
+  const assetChange = useAppWidget('cmdb.assetChange');
   const { getLogList } = useSettingApi();
   const { convertToLocalizedTime } = useLocalizedTime();
   const { flatGroups } = useUserInfoContext();
   const abortControllerRef = useRef<AbortController | null>(null);
   const [timeLineData, setTimeLineData] = useState<TimeLineItem[]>([]);
   const [recordLoading, setRecordLoading] = useState<boolean>(false);
-  const { levelListIncident, levelMapIncident, userList } = useCommon();
+  const { levelListIncident, levelMapIncident, levelList, levelMap, userList } = useCommon();
   const { getAlarmList } = useAlarmApi();
-  const { getIncidentDetail, modifyIncidentDetail } = useIncidentsApi();
+  const {
+    getIncidentDetail,
+    modifyIncidentDetail,
+    addAlertsToIncident,
+    removeAlertsFromIncident,
+    getImpactTopology,
+    getImpactTopologyAlerts,
+  } = useIncidentsApi();
   const STATE_MAP = useStateMap();
   const searchParams = useSearchParams();
   const rowDetailId = searchParams.get('id') || '';
   const incidentId = searchParams.get('incident_id') || '';
   const [tableData, setTableData] = useState<AlarmTableDataItem[]>([]);
   const [tabLoading, setTabLoading] = useState<boolean>(false);
-  const [viewType, setViewType] = useState<'table' | 'gantt'>('table');
+  const [viewType, setViewType] = useState<'table' | 'gantt' | 'topology'>('table');
+  const [topologyRefresh, setTopologyRefresh] = useState(0);
+  const [impactPayload, setImpactPayload] = useState<ImpactTopologyPayload | null>(null);
+  const [impactResultKey, setImpactResultKey] = useState('');
+  const [impactLoading, setImpactLoading] = useState(false);
   const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
   const [operateVisible, setOperateVisible] = useState(false);
   const [editingAssignee, setEditingAssignee] = useState(false);
@@ -85,6 +113,31 @@ const IncidentDetail: React.FC = () => {
   const [selectedTeams, setSelectedTeams] = useState<number[]>([]);
   const [preTeams, setPreTeams] = useState<number[]>([]);
   const [teamLoading, setTeamLoading] = useState(false);
+  const [activeTab, setActiveTab] = useState('alert');
+  const [selectedAssetUuid, setSelectedAssetUuid] = useState('');
+
+  const assetOptions = useMemo(
+    () => listIncidentAssetOptions(tableData),
+    [tableData],
+  );
+  const instUuids = useMemo(
+    () => assetOptions.map((item) => item.instUuid),
+    [assetOptions],
+  );
+  const showAssetChange = canShowIncidentAssetChangeTab({
+    declared: assetChange.declared,
+    instUuids,
+  });
+  const currentAssetUuid = resolveIncidentSelectedAssetUuid(
+    instUuids,
+    selectedAssetUuid,
+  );
+
+  useEffect(() => {
+    if (activeTab === 'assetChange' && !showAssetChange) {
+      setActiveTab('alert');
+    }
+  }, [activeTab, showAssetChange]);
 
   const alarmAttrList = useMemo(() => [
     {
@@ -149,6 +202,43 @@ const IncidentDetail: React.FC = () => {
       setTabLoading(false);
     }
   };
+
+  const impactSeedKey = useMemo(() => collectSeedUuids(tableData).join('\n'), [tableData]);
+  const impactRequestKey = `${rowDetailId}|${tableData.length}|${impactSeedKey}|${topologyRefresh}`;
+  const impactReady = viewType === 'topology' && impactResultKey === impactRequestKey;
+
+  useEffect(() => {
+    if (viewType !== 'topology' || !rowDetailId || tableData.length === 0) {
+      setImpactLoading(false);
+      return undefined;
+    }
+    let cancelled = false;
+    const requestKey = impactRequestKey;
+    setImpactLoading(true);
+    getImpactTopology(rowDetailId, impactSeedKey ? impactSeedKey.split('\n') : [])
+      .then((data: ImpactTopologyPayload) => {
+        if (cancelled) return;
+        setImpactPayload(data);
+        setImpactResultKey(requestKey);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setImpactPayload({
+          relation_status: 'unavailable',
+          message: t('incidents.impactUnavailable', '配置关系暂时查不到'),
+          truncated: false,
+          nodes: [],
+          links: [],
+        });
+        setImpactResultKey(requestKey);
+      })
+      .finally(() => {
+        if (!cancelled) setImpactLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [viewType, impactRequestKey]);
 
   const userOptions = useMemo(() => userList.map((u: UserItem) => ({
     label: `${u.display_name} (${u.username})`,
@@ -247,6 +337,44 @@ const IncidentDetail: React.FC = () => {
       .join(', ');
   }, [preTeams, flatGroups]);
 
+  const incidentContextLabels = useMemo(
+    () => ({
+      level: (value?: string | number) =>
+        levelListIncident.find((item) => item.level_id === Number(value))
+          ?.level_display_name || String(value ?? '--'),
+      state: (value?: string) =>
+        (value ? STATE_MAP[value as keyof typeof STATE_MAP] : undefined) ||
+        value ||
+        '--',
+      formatTime: (value?: string) =>
+        value ? convertToLocalizedTime(value) : '--',
+      team: () => {
+        const text = getTeamDisplay();
+        return text && text !== '--' ? text : '';
+      },
+    }),
+    [STATE_MAP, convertToLocalizedTime, getTeamDisplay, levelListIncident],
+  );
+
+  useAiPageContext(
+    () =>
+      buildIncidentDetailPageContext({
+        visible: true,
+        pageLoading: loadingDetail,
+        alertLoading: tabLoading,
+        incident: incidentDetail,
+        alerts: tableData,
+        labels: incidentContextLabels,
+      }),
+    [
+      loadingDetail,
+      tabLoading,
+      incidentDetail,
+      tableData,
+      incidentContextLabels,
+    ],
+  );
+
   const onTabTableChange = useCallback(() => {
     fetchAlarmList();
   }, []);
@@ -265,12 +393,9 @@ const IncidentDetail: React.FC = () => {
         else setUnlinkLoading(true);
 
         try {
-          const toRemove = keys ?? selectedRowKeys;
-          if (!toRemove.length) return;
-          const remainingIds = tableData
-            .map((i) => i.id)
-            .filter((id) => !toRemove.includes(id));
-          await modifyIncidentDetail(rowDetailId, { alert: remainingIds });
+          const selectedIds = collectSelectedAlertIds(keys ?? selectedRowKeys);
+          if (!selectedIds.length) return;
+          await removeAlertsFromIncident(rowDetailId, selectedIds);
           message.success(
             t('alarmCommon.unlinkAlert') + t('alarmCommon.success')
           );
@@ -292,13 +417,11 @@ const IncidentDetail: React.FC = () => {
   }, []);
 
   const handleLinkConfirm = async (selectedKeys: React.Key[]) => {
+    const selectedIds = collectSelectedAlertIds(selectedKeys);
+    if (!selectedIds.length) return;
     setLinkingLoading(true);
     try {
-      const existingIds = tableData.map((i) => i.id);
-      const newIds = Array.from(
-        new Set([...existingIds, ...(selectedKeys as number[])])
-      );
-      await modifyIncidentDetail(rowDetailId, { alert: newIds });
+      await addAlertsToIncident(rowDetailId, selectedIds);
       message.success(t('alarmCommon.linkAlert') + t('alarmCommon.success'));
       setOperateVisible(false);
       fetchAlarmList();
@@ -362,8 +485,14 @@ const IncidentDetail: React.FC = () => {
           <Descriptions.Item label={label} key={idx}>
             <div className={`${styles.descContent} flex items-start`}>
               <span className="mr-4">
-                {STATE_MAP[incidentDetail?.[key] as keyof typeof STATE_MAP] ||
-                  '--'}
+                <AlarmStatusText
+                  quiet
+                  status={incidentDetail?.[key] as string}
+                  label={
+                    STATE_MAP[incidentDetail?.[key] as keyof typeof STATE_MAP] ||
+                    '--'
+                  }
+                />
               </span>
               <AlarmAction
                 from="incident"
@@ -569,12 +698,17 @@ const IncidentDetail: React.FC = () => {
           <Breadcrumb.Item>
             <span className="mr-[10px]">{incidentDetail?.title}</span>
             {incidentDetail && (
-              <Tag
+              <EventLevelTag
                 color={
                   levelMapIncident[incidentDetail?.level as string] as string
                 }
-              >
-                <div className="flex items-center">
+                label={
+                  levelListIncident.find(
+                    (item) =>
+                      item.level_id === Number(incidentDetail?.level)
+                  )?.level_display_name || '--'
+                }
+                icon={
                   <Icon
                     type={
                       levelListIncident.find(
@@ -582,13 +716,10 @@ const IncidentDetail: React.FC = () => {
                           item.level_id === Number(incidentDetail?.level)
                       )?.icon || ''
                     }
-                    className="mr-1"
+                    className="text-sm"
                   />
-                  {levelListIncident.find(
-                    (item) => item.level_id === Number(incidentDetail?.level)
-                  )?.level_display_name || '--'}
-                </div>
-              </Tag>
+                }
+              />
             )}
           </Breadcrumb.Item>
         </CustomBreadcrumb>
@@ -605,8 +736,15 @@ const IncidentDetail: React.FC = () => {
       </div>
       <div className={styles.detailContent}>
         {loadingDetail ? (
-          <div className="flex justify-center pt-[20px] h-[72px] ">
-            <Spin spinning={loadingDetail}></Spin>
+          <div className="grid grid-cols-1 gap-4 py-2 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4">
+            {Array.from({ length: 6 }).map((_, index) => (
+              <Skeleton
+                key={index}
+                active
+                title={{ width: 72 }}
+                paragraph={{ rows: 1, width: '90%' }}
+              />
+            ))}
           </div>
         ) : (
           <Descriptions
@@ -618,20 +756,12 @@ const IncidentDetail: React.FC = () => {
           </Descriptions>
         )}
         <div className={`${styles.tabsWrapper} w-full`}>
-          <Tabs defaultActiveKey="alert">
+          <Tabs activeKey={activeTab} onChange={setActiveTab}>
             <TabPane tab={t('alarms.alert')} key="alert">
               <div className={styles.tabContent}>
-                <div className={styles.filterRow}>
-                  <div className={styles.switchWrapper}>
-                    <SearchFilter
-                      attrList={alarmAttrList}
-                      onSearch={(condition) => {
-                        setSelectedRowKeys([]);
-                        fetchAlarmList(undefined, condition);
-                      }}
-                    />
+                <ToolbarSplitShell
+                  leading={(
                     <Segmented
-                      className="ml-[12px]"
                       defaultValue="table"
                       options={[
                         {
@@ -648,32 +778,51 @@ const IncidentDetail: React.FC = () => {
                             </span>
                           ),
                         },
+                        {
+                          value: 'topology',
+                          label: (
+                            <span className="inline-flex items-center">
+                              <ApartmentOutlined className="mr-1" />
+                              {t('incidents.impactTopology')}
+                            </span>
+                          ),
+                        },
                       ]}
                       onChange={setViewType as any}
                     />
-                  </div>
-                  <div>
-                    <PermissionWrapper requiredPermissions={['Edit']}>
-                      <Button
-                        type="primary"
-                        className="mr-[12px]"
-                        onClick={() => handleLink()}
-                      >
-                        {t('alarmCommon.linkAlert')}
-                      </Button>
-                    </PermissionWrapper>
-                    <PermissionWrapper requiredPermissions={['Edit']}>
-                      <Button
-                        disabled={!selectedRowKeys.length}
-                        type="primary"
-                        onClick={() => handleUnlink()}
-                        loading={unlinkLoading}
-                      >
-                        {t('alarmCommon.unlinkAlert')}
-                      </Button>
-                    </PermissionWrapper>
-                  </div>
-                </div>
+                  )}
+                  trailing={(
+                    <>
+                      {viewType === 'topology' ? (
+                        <Button icon={<ReloadOutlined />} onClick={() => setTopologyRefresh((value) => value + 1)}>
+                          {t('incidents.refreshTopology')}
+                        </Button>
+                      ) : null}
+                      <SearchFilter
+                        attrList={alarmAttrList}
+                        onSearch={(condition) => {
+                          setSelectedRowKeys([]);
+                          fetchAlarmList(undefined, condition);
+                        }}
+                      />
+                      <PermissionWrapper requiredPermissions={['Edit']}>
+                        <Button type="primary" onClick={() => handleLink()}>
+                          {t('alarmCommon.linkAlert')}
+                        </Button>
+                      </PermissionWrapper>
+                      <PermissionWrapper requiredPermissions={['Edit']}>
+                        <Button
+                          disabled={!selectedRowKeys.length}
+                          type="primary"
+                          onClick={() => handleUnlink()}
+                          loading={unlinkLoading}
+                        >
+                          {t('alarmCommon.unlinkAlert')}
+                        </Button>
+                      </PermissionWrapper>
+                    </>
+                  )}
+                />
                 {viewType === 'table' ? (
                   <AlarmTable
                     dataSource={tableData}
@@ -696,16 +845,52 @@ const IncidentDetail: React.FC = () => {
                       </PermissionWrapper>
                     )}
                   />
+                ) : viewType === 'gantt' ? (
+                  <div className="min-h-0 min-w-0 w-full flex-1">
+                    <GanttChart
+                      loading={tabLoading}
+                      alarmData={tableData}
+                      selectedTasks={collectSelectedAlertIds(selectedRowKeys)}
+                      onSelectionChange={(keys) => setSelectedRowKeys(keys)}
+                    />
+                  </div>
                 ) : (
-                  <GanttChart
-                    loading={tabLoading}
-                    alarmData={tableData}
-                    selectedTasks={selectedRowKeys as number[]}
-                    onSelectionChange={(keys) => setSelectedRowKeys(keys)}
+                  <ImpactTopologyView
+                    alerts={tableData}
+                    payload={impactReady ? impactPayload : null}
+                    loading={tabLoading || impactLoading || (tableData.length > 0 && !impactReady)}
+                    levels={levelList}
+                    levelColors={levelMap}
+                    loadAlerts={(instUuid, page) => getImpactTopologyAlerts(rowDetailId, instUuid, page)}
                   />
                 )}
               </div>
             </TabPane>
+            {showAssetChange && (
+              <TabPane tab={t('alarms.assetChange')} key="assetChange">
+                <div className={styles.tabContent}>
+                  <PublicWidgetPane
+                    active={activeTab === 'assetChange'}
+                    loadWidget={assetChange.loadWidget}
+                    identifier={currentAssetUuid}
+                    identifierProp="instUuid"
+                    toolbarStart={
+                      instUuids.length > 1 ? (
+                        <Select
+                          className="w-[240px]"
+                          value={currentAssetUuid}
+                          options={assetOptions.map(({ instUuid, label }) => ({
+                            value: instUuid,
+                            label,
+                          }))}
+                          onChange={setSelectedAssetUuid}
+                        />
+                      ) : null
+                    }
+                  />
+                </div>
+              </TabPane>
+            )}
             <TabPane tab={t('incidents.collaboration')} key="collaboration">
               <CollaborationTab
                 incidentDetail={incidentDetail}

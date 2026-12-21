@@ -10,14 +10,14 @@ import {
   KpiSection,
   TrendSection,
   FlexiblePanelSection,
-  DetailPanelCard
-} from '../common/dashboard-components';
+  DetailPanelCard, DashboardSectionLabel } from '../common/dashboard-components';
 import { RingChartPanel, HorizontalBarPanel } from '../../shared/widgets';
-import { buildSearchParams, parseLegacyParamList, normalizeDisplayText } from '../../shared/utils';
+import { buildSearchParams } from '../../shared/utils';
 import { buildTopBars, coresDisplay, bytesDisplay } from '../k8s-cluster/parse';
-import { TOP_N } from '../k8s-cluster/queries';
+import { createNodeTopPodLoadCoordinator } from '../common/nodeTopPodLoad';
 import { NODE_DASHBOARD_CONFIG } from './config';
 import styles from './index.module.scss';
+import { K8S_NODE_TOP_POD_CPU, K8S_NODE_TOP_POD_MEM } from './queries';
 
 export default function K8sNodeDashboardPage() {
   const dashboard = useSimpleDashboardData(NODE_DASHBOARD_CONFIG);
@@ -25,37 +25,47 @@ export default function K8sNodeDashboardPage() {
   const { getInstanceQuery } = useViewApi();
   const searchParams = useSearchParams();
   const instanceIdKeys = (searchParams.get('instance_id_keys') || 'instance_id,node').split(',').filter(Boolean);
-  const idValues = useMemo(() => {
-    const explicit = parseLegacyParamList(searchParams.get('instance_id_values'));
-    if (explicit.length > 0) return explicit;
-    const legacy = parseLegacyParamList(searchParams.get('instance_id') || '');
-    if (legacy.length > 0) return legacy;
-    const normalized = normalizeDisplayText(searchParams.get('instance_id') || '');
-    return normalized ? [normalized] : [];
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchParams]);
-  const idValuesKey = idValues.join('|');
+  const idValues = dashboard.idValues;
+  const idValuesKey = JSON.stringify(idValues);
 
   const [topPodCpuRaw, setTopPodCpuRaw] = useState<any>(null);
   const [topPodMemRaw, setTopPodMemRaw] = useState<any>(null);
 
-  const NODE_TOP_POD_CPU = `topk(${TOP_N}, sum by (pod) (rate(prometheus_remote_write_container_cpu_usage_seconds_total{instance_type="k8s",__$labels__}[5m])))`;
-  const NODE_TOP_POD_MEM = `topk(${TOP_N}, sum by (pod) (prometheus_remote_write_container_memory_working_set_bytes{instance_type="k8s",__$labels__}))`;
-
   useEffect(() => {
-    if (idValues.length === 0) return;
-    let active = true;
+    if (!dashboard.isDashboardMode || idValues.length === 0) {
+      setTopPodCpuRaw(null);
+      setTopPodMemRaw(null);
+      return;
+    }
+    const coordinator = createNodeTopPodLoadCoordinator();
+    const generation = coordinator.begin();
     const tv: TimeValuesProps = dashboard.timeValues;
-    getInstanceQuery(buildSearchParams(NODE_TOP_POD_CPU, 'none', idValues, instanceIdKeys, tv, undefined, undefined, dashboard.currentInstanceInterval))
-      .then((r) => { if (active) setTopPodCpuRaw(r); })
-      .catch(() => { if (active) setTopPodCpuRaw(null); });
+    getInstanceQuery(buildSearchParams(K8S_NODE_TOP_POD_CPU, 'none', idValues, instanceIdKeys, tv, undefined, false, dashboard.currentInstanceInterval, {
+      monitorObjectId: dashboard.monitorObjectId,
+      instanceId: dashboard.instanceId,
+    }))
+      .then((r) => { if (coordinator.shouldApply(generation)) setTopPodCpuRaw(r); })
+      .catch(() => { if (coordinator.shouldApply(generation)) setTopPodCpuRaw(null); });
     // 内存为字节类指标:禁用服务端单位自动换算,否则与前端 bytesDisplay 双重换算(见 k8s-cluster 同因)。
-    getInstanceQuery(buildSearchParams(NODE_TOP_POD_MEM, 'bytes', idValues, instanceIdKeys, tv, undefined, false, dashboard.currentInstanceInterval))
-      .then((r) => { if (active) setTopPodMemRaw(r); })
-      .catch(() => { if (active) setTopPodMemRaw(null); });
-    return () => { active = false; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [idValuesKey, dashboard.currentInstanceInterval, dashboard.timeValues]);
+    getInstanceQuery(buildSearchParams(K8S_NODE_TOP_POD_MEM, 'bytes', idValues, instanceIdKeys, tv, undefined, false, dashboard.currentInstanceInterval, {
+      monitorObjectId: dashboard.monitorObjectId,
+      instanceId: dashboard.instanceId,
+    }))
+      .then((r) => { if (coordinator.shouldApply(generation)) setTopPodMemRaw(r); })
+      .catch(() => { if (coordinator.shouldApply(generation)) setTopPodMemRaw(null); });
+    return () => { coordinator.begin(); };
+  }, [
+    dashboard.currentInstanceInterval,
+    dashboard.instanceId,
+    dashboard.isDashboardMode,
+    dashboard.loadTick,
+    dashboard.monitorObjectId,
+    dashboard.timeValues,
+    getInstanceQuery,
+    idValues,
+    idValuesKey,
+    instanceIdKeys,
+  ]);
 
   const nodeTopPodCpuBars = useMemo(() => buildTopBars(topPodCpuRaw, 'pod', '#9254de', coresDisplay), [topPodCpuRaw]);
   const nodeTopPodMemBars = useMemo(() => buildTopBars(topPodMemRaw, 'pod', '#13c2c2', bytesDisplay), [topPodMemRaw]);
@@ -66,9 +76,9 @@ export default function K8sNodeDashboardPage() {
       styles={styles}
       dashboardContent={
         <>
-          <div className={styles.sectionLabel}>节点概览</div>
+          <DashboardSectionLabel styles={styles}>健康概览</DashboardSectionLabel>
           <KpiSection dashboard={dashboard} summaryCards={dashboard.summaryCards} kpiCols={6} styles={styles} />
-          <div className={styles.sectionLabel}>资源趋势</div>
+          <DashboardSectionLabel styles={styles}>资源趋势</DashboardSectionLabel>
           <TrendSection
             charts={dashboard.chartPanels}
             onXRangeChange={dashboard.onXRangeChange}
@@ -76,7 +86,7 @@ export default function K8sNodeDashboardPage() {
             spanClass={() => `${styles.span6} ${styles.compactTrend}`}
             styles={styles}
           />
-          <div className={styles.sectionLabel}>分布与详情</div>
+          <DashboardSectionLabel styles={styles}>分布与详情</DashboardSectionLabel>
           <FlexiblePanelSection styles={styles}>
             {dashboard.ringPanels.map((ring) => (
               <RingChartPanel
@@ -101,7 +111,7 @@ export default function K8sNodeDashboardPage() {
               />
             ))}
           </FlexiblePanelSection>
-          <div className={styles.sectionLabel}>Pod 资源排行</div>
+          <DashboardSectionLabel styles={styles}>Pod 资源排行</DashboardSectionLabel>
           <FlexiblePanelSection styles={styles}>
             <HorizontalBarPanel
               title="Top Pod · CPU"

@@ -2,6 +2,7 @@ import json
 import os
 import uuid
 from dataclasses import asdict
+from hashlib import sha256
 from typing import Any, Callable
 
 from django.core.cache import cache
@@ -22,11 +23,19 @@ from apps.cmdb.constants.constants import (
     UPDATE_MODEL_CHECK_ATTR_MAP,
     USER,
 )
-from apps.cmdb.constants.field_constraints import TAG_ATTR_ID, TAG_MODE_FREE
+from apps.cmdb.constants.field_constraints import (
+    DEFAULT_NUMBER_CONSTRAINT,
+    DEFAULT_STRING_CONSTRAINT,
+    DEFAULT_TIME_CONSTRAINT,
+    TAG_ATTR_ID,
+    TAG_MODE_FREE,
+)
 from apps.cmdb.custom_reporting.extensions import get_custom_reporting_extension
 from apps.cmdb.display_field.constants import DISPLAY_FIELD_TYPES, DISPLAY_SUFFIX
 from apps.cmdb.graph.drivers.graph_client import GraphClient
-from apps.cmdb.language.service import SettingLanguage
+from apps.cmdb.graph.validators import MAX_BATCH_UPDATE_PROPERTY_VALUES
+from apps.cmdb.language.service import catalog_display_name, mark_catalog_name_customized
+from apps.cmdb.model_migrate.quick_filter import parse_quick_filter_cell
 from apps.cmdb.model_ops.extensions import get_model_enterprise_extension, is_file_attr_type
 from apps.cmdb.models import CREATE_INST, DELETE_INST, UPDATE_INST, FieldGroup
 from apps.cmdb.models.change_record import MODEL_MANAGEMENT_CHANGE
@@ -43,6 +52,8 @@ from apps.cmdb.services.auto_relation_rule import (
     validate_auto_relation_rule_set_payload,
 )
 from apps.cmdb.services.classification import ClassificationManage
+from apps.cmdb.services.model_attribute_policy import ModelAttributePolicy
+from apps.cmdb.services.model_visibility import BusinessModelVisibility
 from apps.cmdb.services.unique_rule import (
     UniqueRulePayload,
     apply_unique_rules_to_attr_export_rows,
@@ -55,12 +66,12 @@ from apps.cmdb.services.unique_rule import (
     guard_attr_change_against_unique_rules,
     list_unique_rule_candidate_fields,
     list_unique_rules,
+    parse_unique_rules,
     update_unique_rule,
     validate_unique_rules_against_existing_instances,
 )
 from apps.cmdb.utils.change_record import create_change_record
 from apps.cmdb.validators import IdentifierValidator
-from apps.cmdb.validators.field_validator import normalize_tag_field_option as normalize_tag_field_option_config
 from apps.core.exceptions.base_app_exception import BaseAppException
 from apps.core.logger import cmdb_logger as logger
 from apps.core.services.user_group import UserGroup
@@ -71,56 +82,143 @@ PROTECTED_MODEL_ATTR_IDS = frozenset({ORGANIZATION})
 MODEL_ATTR_OPTION_CACHE_TTL = int(os.getenv("CMDB_MODEL_ATTR_OPTION_CACHE_TTL", "300"))
 MODEL_ATTR_ORGANIZATION_OPTION_CACHE_KEY = "cmdb:model_attr_options:organization"
 MODEL_ATTR_USER_OPTION_CACHE_KEY = "cmdb:model_attr_options:user"
+ENUM_DISPLAY_BACKFILL_CHECKPOINT_TTL = 24 * 60 * 60
 
 
 class ModelManage(object):
+    @staticmethod
+    def _enum_display_backfill_checkpoint(model_id: str, attr_id: str, new_options: list) -> tuple[str, str]:
+        options_digest = sha256(json.dumps(new_options, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        return f"cmdb:enum-display-backfill:{model_id}:{attr_id}", options_digest
+
+    @staticmethod
+    def _get_enum_display_backfill_checkpoint(checkpoint_key: str, options_digest: str) -> tuple[int | None, bool]:
+        try:
+            checkpoint = cache.get(checkpoint_key)
+            if not isinstance(checkpoint, dict):
+                return None, True
+            if checkpoint.get("options_digest") != options_digest:
+                cache.delete(checkpoint_key)
+                return None, True
+            return int(checkpoint["cursor"]), True
+        except Exception as e:
+            logger.warning(
+                "[update_enum_instances_display] 读取回填断点失败，将从头幂等执行: error_type=%s, error=%s",
+                type(e).__name__,
+                e,
+            )
+            return None, False
+
+    @staticmethod
+    def _save_enum_display_backfill_checkpoint(checkpoint_key: str, options_digest: str, cursor: int) -> bool:
+        try:
+            cache.set(
+                checkpoint_key,
+                {"options_digest": options_digest, "cursor": cursor},
+                timeout=ENUM_DISPLAY_BACKFILL_CHECKPOINT_TTL,
+            )
+            return True
+        except Exception as e:
+            logger.warning(
+                "[update_enum_instances_display] 保存回填断点失败，后续重试将从头幂等执行: cursor=%s, error_type=%s, error=%s",
+                cursor,
+                type(e).__name__,
+                e,
+            )
+            return False
+
+    @staticmethod
+    def _clear_enum_display_backfill_checkpoint(checkpoint_key: str) -> None:
+        try:
+            cache.delete(checkpoint_key)
+        except Exception as e:
+            logger.warning(
+                "[update_enum_instances_display] 清理回填断点失败，后续会幂等续扫: error_type=%s, error=%s",
+                type(e).__name__,
+                e,
+            )
+
+    @staticmethod
+    def _write_enum_display_batch(ag, display_field_id: str, property_values: list[dict]) -> int:
+        for attempt in range(2):
+            try:
+                written = ag.batch_update_node_property_values(INSTANCE, display_field_id, property_values)
+                return len(written)
+            except Exception as e:
+                if attempt:
+                    raise
+                logger.warning(
+                    "[update_enum_instances_display] 图写失败，将从当前成功游标重试一次: error_type=%s, error=%s",
+                    type(e).__name__,
+                    e,
+                )
+        return 0
+
     @staticmethod
     def _clone_options(option: list[dict]) -> list[dict]:
         return [dict(item) for item in option]
 
     @staticmethod
     def _normalize_default_value(raw_value: Any) -> list[str]:
-        if raw_value in (None, ""):
-            return []
-
-        source = raw_value if isinstance(raw_value, list) else [raw_value]
-        seen: set[str] = set()
-        normalized: list[str] = []
-        for item in source:
-            value = str(item or "").strip()
-            if not value or value in seen:
-                continue
-            seen.add(value)
-            normalized.append(value)
-        return normalized
+        return ModelAttributePolicy._normalize_default_value(raw_value)
 
     @staticmethod
     def sanitize_attr_default_value(attr: dict, log_context: str = "") -> dict:
-        item = dict(attr)
-        normalized = ModelManage._normalize_default_value(item.get("default_value"))
-        if item.get("attr_type") != "enum":
-            item["default_value"] = normalized
-            return item
+        return ModelAttributePolicy._sanitize_attr_default_value(
+            attr,
+            log_context,
+            ModelManage._normalize_default_value,
+            ModelManage.resolve_runtime_enum_options,
+            logger,
+        )
 
-        runtime_options = ModelManage.resolve_runtime_enum_options(item)
-        valid_ids = {str(option.get("id")).strip() for option in runtime_options if isinstance(option, dict) and str(option.get("id", "")).strip()}
-        sanitized = [value for value in normalized if value in valid_ids]
-        select_mode = item.get("enum_select_mode", ENUM_SELECT_MODE_DEFAULT)
-        if select_mode != "multiple":
-            sanitized = sanitized[:1]
+    @staticmethod
+    def normalize_enum_public_binding(attr_info: dict, current_attr: dict | None = None) -> dict:
+        return ModelAttributePolicy._normalize_enum_public_binding(attr_info, current_attr, logger)
 
-        removed_values = [value for value in normalized if value not in sanitized]
-        if removed_values:
-            logger.info(
-                "[ModelDefaultValue] pruned stale defaults context=%s attr_id=%s removed=%s rule_type=%s",
-                log_context or "runtime",
-                item.get("attr_id"),
-                removed_values,
-                item.get("enum_rule_type", "custom"),
-            )
+    @staticmethod
+    def validate_enum_rule_immutable(current_attr: dict, incoming_attr: dict) -> None:
+        return ModelAttributePolicy.validate_enum_rule_immutable(current_attr, incoming_attr)
 
-        item["default_value"] = sanitized
-        return item
+    @staticmethod
+    def ensure_enum_select_mode(attr_info: dict) -> dict:
+        return ModelAttributePolicy.ensure_enum_select_mode(attr_info)
+
+    @staticmethod
+    def validate_enum_select_mode_immutable(current_attr: dict, incoming_attr: dict) -> None:
+        return ModelAttributePolicy.validate_enum_select_mode_immutable(current_attr, incoming_attr)
+
+    @staticmethod
+    def resolve_runtime_enum_options(attr: dict) -> list[dict]:
+        return ModelAttributePolicy._resolve_runtime_enum_options(attr, logger)
+
+    @staticmethod
+    def ensure_attr_constraint_defaults(attr_info: dict) -> dict:
+        """调用方没给的约束补默认值。已经传入的键保持原值。"""
+        attr = dict(attr_info)
+        if "user_prompt" not in attr or attr.get("user_prompt") is None:
+            attr["user_prompt"] = ""
+        attr_type = attr.get("attr_type")
+        option = attr.get("option")
+        if attr_type == "str":
+            current = dict(option) if isinstance(option, dict) else {}
+            if "validation_type" not in current:
+                merged = dict(DEFAULT_STRING_CONSTRAINT)
+                merged.update(current)
+                attr["option"] = merged
+        elif attr_type in ("int", "float"):
+            current = dict(option) if isinstance(option, dict) else {}
+            if "min_value" not in current and "max_value" not in current:
+                merged = dict(DEFAULT_NUMBER_CONSTRAINT)
+                merged.update(current)
+                attr["option"] = merged
+        elif attr_type == "time":
+            current = dict(option) if isinstance(option, dict) else {}
+            if "display_format" not in current:
+                merged = dict(DEFAULT_TIME_CONSTRAINT)
+                merged.update(current)
+                attr["option"] = merged
+        return attr
 
     @staticmethod
     def _normalize_attr_constraints(attrs: list[dict]) -> list[dict]:
@@ -139,35 +237,15 @@ class ModelManage(object):
 
     @staticmethod
     def _is_tag_attr(attr: dict) -> bool:
-        return attr.get("attr_type") == "tag" or attr.get("attr_id") == TAG_ATTR_ID
+        return ModelAttributePolicy._is_tag_attr(attr)
 
     @staticmethod
     def validate_tag_attr_definition(attrs: list[dict], incoming_attr: dict) -> None:
-        attr_type = incoming_attr.get("attr_type")
-        incoming_attr_id = incoming_attr.get("attr_id")
-
-        if attr_type == "tag" and incoming_attr_id != TAG_ATTR_ID:
-            raise BaseAppException("tag 字段 attr_id 必须固定为 tag")
-
-        if incoming_attr_id == TAG_ATTR_ID and attr_type != "tag":
-            raise BaseAppException("attr_id 为 tag 的字段类型必须为 tag")
-
-        if attr_type != "tag":
-            return
-
-        tag_count = sum(1 for attr in attrs if ModelManage._is_tag_attr(attr))
-        if tag_count >= 1:
-            raise BaseAppException("单模型最多允许一个 tag 字段")
+        return ModelAttributePolicy.validate_tag_attr_definition(attrs, incoming_attr)
 
     @staticmethod
     def normalize_tag_field_option(option: dict | list[Any] | None) -> dict:
-        if isinstance(option, list):
-            option = {"mode": TAG_MODE_FREE, "options": option}
-        config = normalize_tag_field_option_config(option)
-        return {
-            "mode": config.mode,
-            "options": [{"key": item.key, "value": item.value} for item in config.options],
-        }
+        return ModelAttributePolicy.normalize_tag_field_option(option)
 
     @staticmethod
     def merge_tag_options_from_values(model_id: str, values: list[str]) -> None:
@@ -189,12 +267,15 @@ class ModelManage(object):
             (str(item.get("key", "")).strip(), str(item.get("value", "")).strip()) for item in option.get("options", []) if isinstance(item, dict)
         }
         changed = False
+        from apps.cmdb.validators.field_validator import split_collected_tag
+
         for raw in values:
-            if not isinstance(raw, str) or raw.count(":") != 1:
+            if not isinstance(raw, str):
                 continue
-            key, value = [part.strip() for part in raw.split(":", 1)]
-            if not key or not value:
+            parsed = split_collected_tag(raw)
+            if parsed is None:
                 continue
+            key, value = parsed
             pair = (key, value)
             if pair in existing:
                 continue
@@ -220,6 +301,10 @@ class ModelManage(object):
                 False,
             )
 
+        from apps.cmdb.display_field import ExcludeFieldsCache
+
+        ExcludeFieldsCache.invalidate_model_attrs(model_id)
+
     @staticmethod
     def _validate_attr_id(attr_id: str):
         if not IdentifierValidator.is_valid(attr_id):
@@ -234,184 +319,6 @@ class ModelManage(object):
     def _guard_protected_model_attr(attr_id: str, action: str):
         if attr_id in PROTECTED_MODEL_ATTR_IDS:
             raise BaseAppException(f"模型字段 {attr_id} 为系统字段，不允许{action}")
-
-    @staticmethod
-    def normalize_enum_public_binding(attr_info: dict, current_attr: dict | None = None) -> dict:
-        """
-        规范化 enum 公共选项库绑定信息并回填 option 快照。
-
-        处理逻辑：
-        1. 若 attr_type != enum，直接返回原 attr_info，不做处理。
-        2. enum_rule_type 默认为 custom。
-        3. 若 enum_rule_type == public_library：
-           - 校验 public_library_id 必填
-           - 从公共库拉取最新 options 并写入 option 字段（快照）
-        4. 若 enum_rule_type == custom：
-           - 清空 public_library_id
-           - 保持 option 不变
-
-        Args:
-            attr_info: 前端传入的属性配置
-            current_attr: 当前已存在的属性（更新场景下传入）
-
-        Returns:
-            dict: 规范化后的 attr_info（原地修改并返回）
-
-        Raises:
-            BaseAppException: 公共库不存在或配置不合法时抛出
-        """
-        if attr_info.get("attr_type") != "enum":
-            return attr_info
-
-        option_value = attr_info.get("option")
-        if isinstance(option_value, dict) and option_value.get("enum_rule_type"):
-            attr_info["enum_rule_type"] = option_value.get("enum_rule_type", "custom")
-            attr_info["public_library_id"] = option_value.get("public_library_id")
-            if "enum_select_mode" in option_value:
-                attr_info["enum_select_mode"] = option_value.get("enum_select_mode")
-            attr_info["option"] = option_value.get("option", [])
-
-        enum_rule_type = attr_info.get("enum_rule_type", "custom")
-        attr_info["enum_rule_type"] = enum_rule_type
-
-        if enum_rule_type == "public_library":
-            public_library_id = attr_info.get("public_library_id")
-            if not public_library_id:
-                raise BaseAppException("绑定公共选项库时 public_library_id 必填")
-
-            from apps.cmdb.services.public_enum_library import get_library_or_raise
-
-            library = get_library_or_raise(public_library_id)
-            attr_info["option"] = library.options
-            attr_info["public_library_id"] = public_library_id
-
-            logger.info(
-                f"[EnumPublicBinding] normalized attr_id={attr_info.get('attr_id')}, "
-                f"enum_rule_type={enum_rule_type}, public_library_id={public_library_id}"
-            )
-        else:
-            attr_info["enum_rule_type"] = "custom"
-            attr_info["public_library_id"] = None
-
-        return attr_info
-
-    @staticmethod
-    def validate_enum_rule_immutable(current_attr: dict, incoming_attr: dict) -> None:
-        """
-        校验字段创建后 enum_rule_type 不可切换。
-
-        规则：
-        - 仅对 attr_type == enum 的字段生效
-        - 创建时：任意 enum_rule_type（custom / public_library）均可
-        - 更新时：不允许从 custom 切换到 public_library，或反之
-
-        Args:
-            current_attr: 当前已存储的属性定义
-            incoming_attr: 本次请求传入的属性定义
-
-        Raises:
-            BaseAppException: 规则类型切换时抛出
-        """
-        if current_attr.get("attr_type") != "enum":
-            return
-        if incoming_attr.get("attr_type") != "enum":
-            return
-
-        current_rule = current_attr.get("enum_rule_type", "custom")
-        incoming_rule = incoming_attr.get("enum_rule_type", "custom")
-
-        if current_rule != incoming_rule:
-            raise BaseAppException(f"枚举字段创建后规则类型不可切换（当前: {current_rule}）")
-
-    @staticmethod
-    def ensure_enum_select_mode(attr_info: dict) -> dict:
-        """
-        确保枚举字段具有 enum_select_mode 属性。
-
-        规则：
-        - 仅对 attr_type == enum 的字段生效
-        - 若未提供 enum_select_mode，则默认设置为 single
-
-        Args:
-            attr_info: 属性配置字典
-
-        Returns:
-            dict: 规范化后的 attr_info（原地修改并返回）
-        """
-        if attr_info.get("attr_type") != "enum":
-            return attr_info
-
-        if "enum_select_mode" not in attr_info:
-            attr_info["enum_select_mode"] = ENUM_SELECT_MODE_DEFAULT
-
-        return attr_info
-
-    @staticmethod
-    def validate_enum_select_mode_immutable(current_attr: dict, incoming_attr: dict) -> None:
-        """
-        校验字段创建后 enum_select_mode 不可切换。
-
-        规则：
-        - 仅对 attr_type == enum 的字段生效
-        - 创建时：任意 enum_select_mode（single / multiple）均可
-        - 更新时：不允许从 single 切换到 multiple，或反之
-
-        Args:
-            current_attr: 当前已存储的属性定义
-            incoming_attr: 本次请求传入的属性定义
-
-        Raises:
-            BaseAppException: 选择模式切换时抛出
-        """
-        if current_attr.get("attr_type") != "enum":
-            return
-        if incoming_attr.get("attr_type") != "enum":
-            return
-
-        current_mode = current_attr.get("enum_select_mode", ENUM_SELECT_MODE_DEFAULT)
-        incoming_mode = incoming_attr.get("enum_select_mode", current_mode)
-
-        if current_mode != incoming_mode:
-            raise BaseAppException(f"枚举字段创建后选择模式不可切换（当前: {current_mode}）")
-
-    @staticmethod
-    def resolve_runtime_enum_options(attr: dict) -> list[dict]:
-        """
-        运行时解析枚举选项。
-
-        口径：
-        - 若 enum_rule_type == public_library，优先从公共库实时拉取
-        - 若公共库不存在或查询失败，回退到字段快照（attr.option）
-        - 若 enum_rule_type == custom，直接返回 attr.option
-
-        Args:
-            attr: 字段属性定义
-
-        Returns:
-            list[dict]: 枚举选项列表 [{"id": str, "name": str}, ...]
-        """
-        if attr.get("attr_type") != "enum":
-            return []
-
-        enum_rule_type = attr.get("enum_rule_type", "custom")
-        option = attr.get("option", [])
-
-        if enum_rule_type != "public_library":
-            return option if isinstance(option, list) else []
-
-        public_library_id = str(attr.get("public_library_id") or "").strip()
-        if not public_library_id:
-            return option if isinstance(option, list) else []
-
-        try:
-            from apps.cmdb.services.public_enum_library import get_library_or_raise
-
-            library = get_library_or_raise(public_library_id)
-            runtime_options = library.options
-            return runtime_options if isinstance(runtime_options, list) else []
-        except Exception as e:
-            logger.warning(f"[EnumPublicBinding] resolve_runtime_enum_options fallback to snapshot, public_library_id={public_library_id}, error={e}")
-            return option if isinstance(option, list) else []
 
     @staticmethod
     def _add_display_field_to_attrs(attrs: list, attr_info: dict, model_id: str, is_pre: bool = False):
@@ -452,6 +359,13 @@ class ModelManage(object):
 
         attrs.append(display_field)
         return True
+
+    @staticmethod
+    def _request_display_instance_backfill(model_id: str | None = None) -> None:
+        """新的展示字段定义出现后，只打开该模型的存量回填并投递一次。"""
+        from apps.cmdb.tasks.display_field_backfill import request_display_instance_backfill
+
+        request_display_instance_backfill(model_id)
 
     @staticmethod
     def _remove_display_field_from_attrs(attrs: list, attr_id: str):
@@ -511,6 +425,30 @@ class ModelManage(object):
         return attrs
 
     @staticmethod
+    def _resolve_app_topo_layer(model_id: str, stored_value=None) -> str:
+        from apps.cmdb.services.app_topo_layer import resolve_app_topo_layer
+
+        return resolve_app_topo_layer(model_id, stored_value)
+
+    @staticmethod
+    def _apply_app_topo_layer(data: dict, *, missing: str) -> dict:
+        from apps.cmdb.services.app_topo_layer import normalize_app_topo_layer
+
+        if missing == "skip" and "app_topo_layer" not in data:
+            return data
+        raw = data.get("app_topo_layer")
+        if raw in (None, "") and missing == "default":
+            from apps.cmdb.services.app_topo_layer import default_app_topo_layer
+
+            data["app_topo_layer"] = default_app_topo_layer(
+                str(data.get("model_id") or ""),
+                str(data.get("classification_id") or ""),
+            )
+            return data
+        data["app_topo_layer"] = normalize_app_topo_layer(raw)
+        return data
+
+    @staticmethod
     def create_model(data: dict, username="admin"):
         """
         创建模型
@@ -524,6 +462,7 @@ class ModelManage(object):
             ModelManage._add_display_field_to_attrs(attrs, attr, model_id, is_pre=True)
 
         data.update(attrs=json.dumps(attrs), unique_rules="[]")
+        ModelManage._apply_app_topo_layer(data, missing="default")
 
         with GraphClient() as ag:
             # 仅查询与新模型存在唯一性冲突可能的节点（model_id 或 model_name 匹配），
@@ -548,7 +487,7 @@ class ModelManage(object):
                 "classification_model_asst_id",
             )
 
-        # 初始化排除字段缓存
+        # 模型结构已变化，失效相关字段缓存
         from apps.cmdb.display_field import ExcludeFieldsCache
 
         ExcludeFieldsCache.update_on_model_change(data["model_id"])
@@ -688,6 +627,10 @@ class ModelManage(object):
             "icn": icn if icn is not None else src_model_info.get("icn", ""),
             "attrs": json.dumps(attrs),
             "unique_rules": "[]",
+            "app_topo_layer": ModelManage._resolve_app_topo_layer(
+                src_model_id,
+                src_model_info.get("app_topo_layer"),
+            ),
         }
 
         # 一次性创建模型（包含所有属性）
@@ -713,7 +656,7 @@ class ModelManage(object):
                 "classification_model_asst_id",
             )
 
-        # 初始化排除字段缓存
+        # 模型结构已变化，失效相关字段缓存
         from apps.cmdb.display_field import ExcludeFieldsCache
 
         ExcludeFieldsCache.update_on_model_change(new_model_id)
@@ -779,6 +722,7 @@ class ModelManage(object):
                             mapping=assoc.get("mapping", "1:n"),
                             on_delete=assoc.get("on_delete", "none"),
                             is_pre=assoc.get("is_pre", False),
+                            quick_filter=parse_quick_filter_cell(assoc.get("quick_filter")),
                             model_asst_id=new_model_asst_id,
                         )
                     except BaseAppException:
@@ -802,18 +746,28 @@ class ModelManage(object):
         except Exception as e:
             # 如果复制过程中出错，删除已创建的模型
             try:
-                ModelManage.delete_model(new_model["_id"])
+                ModelManage.delete_model(new_model["_id"], new_model_id)
             except Exception:  # noqa: BLE001 - 清理失败不应掩盖原始错误
                 pass
             raise e
 
     @staticmethod
-    def delete_model(id: int):
+    def delete_model(id: int, model_id: str = ""):
         """
         删除模型
         """
+        from apps.cmdb.services.custom_collect_plugin import ensure_model_deletable
+
         with GraphClient() as ag:
+            if not model_id:
+                model_info = ag.query_entity_by_id(id)
+                model_id = str((model_info or {}).get("model_id") or "")
+            ensure_model_deletable(model_id)
             ag.batch_delete_entity(MODEL, [id])
+
+        from apps.cmdb.display_field import ExcludeFieldsCache
+
+        ExcludeFieldsCache.update_on_model_change(model_id)
 
     @staticmethod
     def update_model(id: int, data: dict):
@@ -822,11 +776,35 @@ class ModelManage(object):
         TODO 不能单独更新一个字段，如只更新icon，传递全部字段会导致其他字段校验不通过 model_name 后续考虑优化
         """
         model_id = data.pop("model_id", "")  # 不能更新model_id
+        data = dict(data)
+        updates_attrs = "attrs" in data
+        updates_unique_rules = "unique_rules" in data
+        ModelManage._apply_app_topo_layer(data, missing="skip")
         with GraphClient() as ag:
             exist_items, _ = ag.query_entity(MODEL, [{"field": "model_id", "type": "str<>", "value": model_id}])
             # 排除当前正在更新的模型，避免自己和自己比较
-            exist_items = [i for i in exist_items if i["_id"] != id]
+            current = next((item for item in exist_items if item.get("_id") == id), None)
+            if current is None and model_id:
+                current_items, _ = ag.query_entity(MODEL, [{"field": "model_id", "type": "str=", "value": model_id}])
+                current = next((item for item in current_items if item.get("_id") == id), None)
+            exist_items = [item for item in exist_items if item.get("_id") != id]
+            data = mark_catalog_name_customized(
+                current,
+                data,
+                kind="MODEL",
+                key=str((current or {}).get("model_id") or model_id),
+                name_field="model_name",
+                flag_field="model_name_customized",
+            )
             model = ag.set_entity_properties(MODEL, [id], data, UPDATE_MODEL_CHECK_ATTR_MAP, exist_items)
+
+        if updates_attrs or updates_unique_rules:
+            from apps.cmdb.display_field import ExcludeFieldsCache
+
+            if updates_attrs:
+                ExcludeFieldsCache.update_on_model_change(model_id)
+            else:
+                ExcludeFieldsCache.invalidate_model_attrs(model_id)
         return model[0]
 
     @staticmethod
@@ -885,31 +863,45 @@ class ModelManage(object):
                 organization_field="group",
             )
             models, _ = ag.query_entity(**query)
-
-        lan = SettingLanguage(language)
+            if not include_hidden:
+                visible_models = BusinessModelVisibility.filter_models(
+                    models,
+                    graph=ag,
+                )
+                models = [model for model in models if model["model_id"] in visible_models]
 
         for model in models:
-            model["model_name"] = lan.get_val("MODEL", model["model_id"]) or model["model_name"]
+            model["model_name"] = catalog_display_name(
+                "MODEL",
+                model["model_id"],
+                model.get("model_name"),
+                customized=model.get("model_name_customized"),
+                language=language,
+            )
             # 确保所有模型都有order_id
             if "order_id" not in model:
                 model["order_id"] = 0
             if "is_visible" not in model:
                 model["is_visible"] = True
 
-        if not include_hidden:
-            models = [m for m in models if m.get("is_visible", True)]
-
         return models
 
     @staticmethod
     def parse_attrs(attrs: str):
-        return json.loads(attrs.replace('\\"', '"'))
+        from apps.cmdb.services.model_graph_query import parse_attrs as parse_model_attrs
+
+        return parse_model_attrs(attrs)
 
     @staticmethod
     def create_model_attr(model_id, attr_info, username="admin"):
         """
         创建模型属性
         """
+        if attr_info.get("attr_type") == "table":
+            from apps.cmdb.validators.field_validator import FieldValidator
+
+            FieldValidator.validate_table_option(attr_info.get("option"))
+
         with GraphClient() as ag:
             if attr_info.get("attr_type") == "tag":
                 attr_info["attr_id"] = TAG_ATTR_ID
@@ -923,6 +915,7 @@ class ModelManage(object):
                 ModelManage.ensure_enum_select_mode(attr_info)
 
             attr_info = ModelManage.sanitize_attr_default_value(attr_info, log_context="create_model_attr")
+            attr_info = ModelManage.ensure_attr_constraint_defaults(attr_info)
 
             # 企业版字段类型规则（附件/图片：强制可选、非唯一、无约束旋钮）
             enterprise_ext = get_model_enterprise_extension()
@@ -941,11 +934,14 @@ class ModelManage(object):
                 raise BaseAppException("model attr repetition")
             attrs.append(attr_info)
 
-            ModelManage._add_display_field_to_attrs(attrs, attr_info, model_id)
+            added_display = ModelManage._add_display_field_to_attrs(attrs, attr_info, model_id)
 
             result = ag.set_entity_properties(MODEL, [model_info["_id"]], dict(attrs=json.dumps(attrs)), {}, [], False)
 
-        # 更新排除字段缓存
+        if added_display:
+            ModelManage._request_display_instance_backfill(model_id)
+
+        # 新字段可能影响全文检索排除项，失效模型与全局字段缓存
         from apps.cmdb.display_field import ExcludeFieldsCache
 
         updated_attrs = ModelManage.parse_attrs(result[0].get("attrs", "[]"))
@@ -982,6 +978,11 @@ class ModelManage(object):
         """
         更新模型属性
         """
+        if attr_info.get("attr_type") == "table":
+            from apps.cmdb.validators.field_validator import FieldValidator
+
+            FieldValidator.validate_table_option(attr_info.get("option"))
+
         ModelManage._guard_protected_model_attr(attr_info["attr_id"], "修改")
         with GraphClient() as ag:
             ModelManage._validate_attr_id(attr_info["attr_id"])
@@ -1070,10 +1071,10 @@ class ModelManage(object):
 
         attrs = ModelManage.parse_attrs(result[0].get("attrs", "[]"))
 
-        # 更新排除字段缓存
+        # 字段展示配置变化只影响当前模型 attrs 缓存
         from apps.cmdb.display_field import ExcludeFieldsCache
 
-        ExcludeFieldsCache.update_on_model_change(model_id)
+        ExcludeFieldsCache.invalidate_model_attrs(model_id)
 
         attr = None
         for attr in attrs:
@@ -1114,25 +1115,97 @@ class ModelManage(object):
 
         updated_count = 0
         display_field_id = f"{attr_id}_display"
+        checkpoint_key, options_digest = ModelManage._enum_display_backfill_checkpoint(model_id, attr_id, new_options)
 
         try:
             with GraphClient() as ag:
-                # 查询该模型的所有实例
-                instances, _ = ag.query_entity(INSTANCE, [{"field": "model_id", "type": "str=", "value": model_id}])
+                scan_cursor, checkpoint_available = ModelManage._get_enum_display_backfill_checkpoint(
+                    checkpoint_key,
+                    options_digest,
+                )
+                if not checkpoint_available:
+                    raise RuntimeError("枚举显示字段回填断点不可用，已安全跳过本轮图写")
+                property_values = []
+                while True:
+                    query_params = [{"field": "model_id", "type": "str=", "value": model_id}]
+                    if scan_cursor is not None:
+                        query_params.append(
+                            {
+                                "field": "id",
+                                "type": "id>",
+                                "value": scan_cursor,
+                            }
+                        )
+                    instances, _ = ag.query_entity(
+                        INSTANCE,
+                        query_params,
+                        page={"skip": 0, "limit": MAX_BATCH_UPDATE_PROPERTY_VALUES},
+                        include_count=False,
+                    )
+                    if not instances:
+                        if property_values:
+                            updated_count += ModelManage._write_enum_display_batch(
+                                ag,
+                                display_field_id,
+                                property_values,
+                            )
+                            checkpoint_available = (
+                                ModelManage._save_enum_display_backfill_checkpoint(
+                                    checkpoint_key,
+                                    options_digest,
+                                    property_values[-1]["id"],
+                                )
+                                and checkpoint_available
+                            )
+                        ModelManage._clear_enum_display_backfill_checkpoint(checkpoint_key)
+                        break
 
-                # 批量更新实例的 _display 字段
-                for instance in instances:
-                    # 检查实例是否有该枚举字段
-                    if attr_id in instance and instance[attr_id]:
-                        enum_value = instance[attr_id]
+                    next_instance_id = int(instances[-1]["_id"])
+                    if scan_cursor is not None and next_instance_id <= scan_cursor:
+                        raise RuntimeError(f"枚举显示字段回填游标未推进: cursor={scan_cursor}, next_cursor={next_instance_id}")
 
-                        # 使用统一的转换器生成新的 _display 值
-                        new_display_value = DisplayFieldConverter.convert_enum(enum_value, new_options)
+                    for instance in instances:
+                        if attr_id not in instance or not instance[attr_id]:
+                            continue
+                        property_values.append(
+                            {
+                                "id": instance["_id"],
+                                "value": DisplayFieldConverter.convert_enum(instance[attr_id], new_options),
+                            }
+                        )
+                        if len(property_values) == MAX_BATCH_UPDATE_PROPERTY_VALUES:
+                            updated_count += ModelManage._write_enum_display_batch(
+                                ag,
+                                display_field_id,
+                                property_values,
+                            )
+                            checkpoint_available = (
+                                ModelManage._save_enum_display_backfill_checkpoint(
+                                    checkpoint_key,
+                                    options_digest,
+                                    property_values[-1]["id"],
+                                )
+                                and checkpoint_available
+                            )
+                            property_values = []
 
-                        # 更新实例的 _display 字段
-                        update_data = {display_field_id: new_display_value}
-                        ag.batch_update_node_properties(INSTANCE, [instance["_id"]], update_data)
-                        updated_count += 1
+                    scan_cursor = next_instance_id
+                    if not property_values:
+                        checkpoint_available = (
+                            ModelManage._save_enum_display_backfill_checkpoint(
+                                checkpoint_key,
+                                options_digest,
+                                scan_cursor,
+                            )
+                            and checkpoint_available
+                        )
+
+                if not checkpoint_available:
+                    logger.warning(
+                        "[update_enum_instances_display] 断点写入不可用，本轮写入保持幂等，后续请求将从头执行: 模型=%s, 字段=%s",
+                        model_id,
+                        attr_id,
+                    )
 
                 if updated_count > 0:
                     logger.info(
@@ -1144,7 +1217,7 @@ class ModelManage(object):
                 f"[update_enum_instances_display] 更新实例枚举 _display 字段失败: 模型={model_id}, 字段={attr_id}, 错误={e}",
                 exc_info=True,
             )
-            # 不抛出异常，避免中断主流程
+            raise BaseAppException("枚举属性已更新，但实例展示字段刷新失败，请重试保存") from e
 
         return updated_count
 
@@ -1169,21 +1242,59 @@ class ModelManage(object):
 
         try:
             with GraphClient() as ag:
-                instances, _ = ag.query_entity(INSTANCE, [{"field": "model_id", "type": "str=", "value": model_id}])
+                last_instance_id = None
+                property_values = []
+                while True:
+                    query_params = [{"field": "model_id", "type": "str=", "value": model_id}]
+                    if last_instance_id is not None:
+                        query_params.append(
+                            {
+                                "field": "id",
+                                "type": "id>",
+                                "value": last_instance_id,
+                            }
+                        )
+                    instances, _ = ag.query_entity(
+                        INSTANCE,
+                        query_params,
+                        page={"skip": 0, "limit": MAX_BATCH_UPDATE_PROPERTY_VALUES},
+                        include_count=False,
+                    )
+                    if not instances:
+                        break
 
-                for instance in instances:
-                    # 仅处理含该文件字段值的实例
-                    if attr_id in instance and instance[attr_id]:
-                        new_display_value = DisplayFieldConverter.convert_file(instance[attr_id])
-                        update_data = {display_field_id: new_display_value}
-                        ag.batch_update_node_properties(INSTANCE, [instance["_id"]], update_data)
-                        updated_count += 1
+                    for instance in instances:
+                        if attr_id not in instance or not instance[attr_id]:
+                            continue
+                        property_values.append(
+                            {
+                                "id": instance["_id"],
+                                "value": DisplayFieldConverter.convert_file(instance[attr_id]),
+                            }
+                        )
+                        if len(property_values) == MAX_BATCH_UPDATE_PROPERTY_VALUES:
+                            ag.batch_update_node_property_values(
+                                INSTANCE,
+                                display_field_id,
+                                property_values,
+                            )
+                            updated_count += len(property_values)
+                            property_values = []
+
+                    if len(instances) < MAX_BATCH_UPDATE_PROPERTY_VALUES:
+                        break
+                    last_instance_id = instances[-1]["_id"]
+
+                if property_values:
+                    ag.batch_update_node_property_values(
+                        INSTANCE,
+                        display_field_id,
+                        property_values,
+                    )
+                    updated_count += len(property_values)
 
                 if updated_count > 0:
-                    logger.info(
-                        f"[rebuild_file_instances_display] 已回填 {updated_count} 个实例的 {display_field_id} 字段, "
-                        f"模型: {model_id}, 字段: {attr_id}"
-                    )
+                    logger.info(f"[rebuild_file_instances_display] 已回填 {updated_count} 个实例的 {display_field_id} 字段, " f"模型: {model_id}, 字段: {attr_id}")
 
         except Exception as e:
             logger.error(
@@ -1238,7 +1349,7 @@ class ModelManage(object):
             model_params = [{"field": "model_id", "type": "str=", "value": model_id}]
             ag.remove_entitys_properties(INSTANCE, model_params, fields_to_remove)
 
-        # 更新排除字段缓存
+        # 删除字段可能影响全文检索排除项，失效模型与全局字段缓存
         from apps.cmdb.display_field import ExcludeFieldsCache
 
         updated_attrs = ModelManage.parse_attrs(result[0].get("attrs", "[]"))
@@ -1262,24 +1373,16 @@ class ModelManage(object):
         """
         查询模型详情
         """
-        query_data = [{"field": "model_id", "type": "str=", "value": model_id}]
-        with GraphClient() as ag:
-            models, _ = ag.query_entity(MODEL, query_data)
-        if len(models) == 0:
-            return {}
+        from apps.cmdb.services.model_graph_query import search_model_info as query_model_info
 
-        model = models[0]
+        return query_model_info(model_id)
 
-        # if not display_field:
-        #     return model
-        #
-        # # 过滤掉 is_display_field 为 true 的字段
-        # if "attrs" in model and model["attrs"]:
-        #     attrs = ModelManage.parse_attrs(model["attrs"])
-        #     filtered_attrs = [attr for attr in attrs if not attr.get("is_display_field")]
-        #     model["attrs"] = json.dumps(filtered_attrs, ensure_ascii=False)
+    @staticmethod
+    def search_models_by_ids(model_ids: list[str]) -> dict[str, dict]:
+        """一次查询多个模型实体，供属性批量接口复用。"""
+        from apps.cmdb.services.model_graph_query import search_models_by_ids as query_models_by_ids
 
-        return model
+        return query_models_by_ids(model_ids)
 
     @staticmethod
     def get_organization_option(items: list, result: list, name_prefix: str = ""):
@@ -1345,31 +1448,36 @@ class ModelManage(object):
         return ModelManage._clone_options(option)
 
     @staticmethod
-    def search_model_attr(model_id: str, language: str = "en"):
+    def search_model_attr(model_id: str, language: str = "zh-Hans", *, model_info: dict | None = None):
         """
-        查询模型属性
+        查询模型属性。
+
+        传入已加载的 model_info 时不再访问图库，唯一规则直接取模型节点上的 unique_rules。
         """
-        model_info = ModelManage.search_model_info(model_id)
+        if model_info is None:
+            model_info = ModelManage.search_model_info(model_id)
+        if not model_info:
+            raise BaseAppException("模型不存在")
         attrs = ModelManage._normalize_attr_constraints(ModelManage.parse_attrs(model_info.get("attrs", "[]")))
         attrs = [ModelManage.sanitize_attr_default_value(attr, log_context="search_model_attr") for attr in attrs]
-        unique_rules = build_unique_rule_context(model_id).unique_rules
-        # TODO 语言包
-        # lan = SettingLanguage(language)
-        # model_attr = lan.get_val("ATTR", model_id)
-        # for attr in attrs:
-        #     if model_attr:
-        #         attr["attr_name"] = model_attr.get(attr["attr_id"]) or attr["attr_name"]
-        #
-        return enrich_attrs_with_unique_display(attrs, unique_rules, model_id)
+        unique_rules = parse_unique_rules(model_info.get("unique_rules", "[]"))
+        from apps.cmdb.language.service import apply_attr_translations
+
+        resolved_model_id = model_info.get("model_id") or model_id
+        attrs = apply_attr_translations(attrs, resolved_model_id, language)
+        return enrich_attrs_with_unique_display(attrs, unique_rules, resolved_model_id)
 
     @staticmethod
-    def search_model_attr_v2(model_id: str):
+    def search_model_attr_v2(model_id: str, language: str = "zh-Hans", *, attr_ids: list[str] | None = None):
         """
         查询模型属性
         """
         model_info = ModelManage.search_model_info(model_id)
         attrs = ModelManage._normalize_attr_constraints(ModelManage.parse_attrs(model_info.get("attrs", "[]")))
         attrs = [ModelManage.sanitize_attr_default_value(attr, log_context="search_model_attr_v2") for attr in attrs]
+        if attr_ids is not None:
+            attrs_by_id = {attr["attr_id"]: attr for attr in attrs}
+            attrs = [attrs_by_id[attr_id] for attr_id in attr_ids if attr_id in attrs_by_id]
         unique_rules = build_unique_rule_context(model_id).unique_rules
         attr_types = {attr["attr_type"] for attr in attrs}
         system_mgmt_client = None
@@ -1392,6 +1500,9 @@ class ModelManage(object):
                 if attr["attr_type"] == USER:
                     attr.update(option=option)
 
+        from apps.cmdb.language.service import apply_attr_translations
+
+        attrs = apply_attr_translations(attrs, model_id, language)
         return enrich_attrs_with_unique_display(attrs, unique_rules, model_id)
 
     @staticmethod
@@ -1476,30 +1587,54 @@ class ModelManage(object):
         """
         查询模型关联详情
         """
-        with GraphClient() as ag:
-            query_data = {
-                "field": "model_asst_id",
-                "type": "str=",
-                "value": model_asst_id,
-            }
-            edges = ag.query_edge(MODEL_ASSOCIATION, [query_data])
-        if len(edges) == 0:
-            return {}
-        return edges[0]
+        from apps.cmdb.services.model_graph_query import model_association_info_search as query_association_info
+
+        return query_association_info(model_asst_id)
 
     @staticmethod
-    def model_association_search(model_id: str):
+    def set_association_context_link(model_asst_id, context_link):
+        """把模型关系的 context_link 写成 follow/include/exclude，并排队重算应用上下文。"""
+        asso = ModelManage.model_association_info_search(model_asst_id)
+        if not asso:
+            raise BaseAppException("association not found!")
+        from apps.cmdb.services.ci_context_policy import normalize_context_link
+
+        link = normalize_context_link(context_link)
+        with GraphClient() as ag:
+            updated = ag.set_edge_properties(asso["_id"], {"context_link": link})
+        from apps.cmdb.services.ci_context import schedule_ci_context_pending
+
+        schedule_ci_context_pending(model_asst_ids=[model_asst_id])
+        if isinstance(updated, dict) and updated:
+            return updated
+        return {"model_asst_id": model_asst_id, "context_link": link}
+
+    @staticmethod
+    def set_association_quick_filter(model_asst_id, enabled):
+        """资产列表顶部是否按这条关联的对端实例筛选。"""
+        from apps.cmdb.model_migrate.quick_filter import parse_quick_filter_cell
+
+        asso = ModelManage.model_association_info_search(model_asst_id)
+        if not asso:
+            raise BaseAppException("association not found!")
+        flag = enabled if isinstance(enabled, bool) else parse_quick_filter_cell(enabled)
+        with GraphClient() as ag:
+            ag.set_edge_properties(asso["_id"], {"quick_filter": flag})
+        return {"model_asst_id": model_asst_id, "quick_filter": flag}
+
+    @staticmethod
+    def model_association_search(
+        model_id: str,
+        *,
+        business_only: bool = False,
+        language: str = "en",
+    ):
         """
         查询模型所有的关联
         """
-        query_list = [
-            {"field": "src_model_id", "type": "str=", "value": model_id},
-            {"field": "dst_model_id", "type": "str=", "value": model_id},
-        ]
-        with GraphClient() as ag:
-            edges = ag.query_edge(MODEL_ASSOCIATION, query_list, param_type="OR")
+        from apps.cmdb.services.model_graph_query import model_association_search as query_associations
 
-        return edges
+        return query_associations(model_id, business_only=business_only, language=language)
 
     @staticmethod
     def get_model_auto_relation_rules(model_id: str):
@@ -1913,8 +2048,8 @@ class ModelManage(object):
         CLASSIFICATION_HEADERS_CN = ["模型分类ID", "模型分类名称"]
         CLASSIFICATION_HEADERS_EN = ["classification_id", "classification_name"]
 
-        MODEL_HEADERS_CN = ["模型ID", "模型名称", "模型图标", "模型分类ID"]
-        MODEL_HEADERS_EN = ["model_id", "model_name", "icn", "classification_id"]
+        MODEL_HEADERS_CN = ["模型ID", "模型名称", "模型图标", "模型分类ID", "应用拓扑层级"]
+        MODEL_HEADERS_EN = ["model_id", "model_name", "icn", "classification_id", "app_topo_layer"]
 
         ATTR_HEADERS_CN = [
             "英文名",
@@ -1947,8 +2082,8 @@ class ModelManage(object):
         ATTR_HEADERS_CN.extend(extra_attr_headers_cn)
         ATTR_HEADERS_EN.extend(extra_attr_headers_en)
 
-        ASSO_HEADERS_CN = ["源模型", "目标模型", "关联关系", "源-目标约束", "自动关联规则"]
-        ASSO_HEADERS_EN = ["src_model_id", "dst_model_id", "asst_id", "mapping", "auto_relation_rule"]
+        ASSO_HEADERS_CN = ["源模型", "目标模型", "关联关系", "源-目标约束", "自动关联规则", "快捷筛选"]
+        ASSO_HEADERS_EN = ["src_model_id", "dst_model_id", "asst_id", "mapping", "auto_relation_rule", "quick_filter"]
         PUBLIC_ENUM_LIBRARY_HEADERS_CN = [
             "公共选项库ID",
             "公共选项库名称",
@@ -2011,6 +2146,8 @@ class ModelManage(object):
             )
 
         # 快速模型（自定义上报）不参与模型管理的导入导出，避免污染正式模型的跨环境流转
+        from apps.cmdb.services.app_topo_layer import resolve_app_topo_layer
+
         models = [m for m in models if not m.get("is_custom_reporting")]
         for model in models:
             ws_models.append(
@@ -2019,6 +2156,7 @@ class ModelManage(object):
                     model.get("model_name", ""),
                     model.get("icn", ""),
                     model.get("classification_id", ""),
+                    resolve_app_topo_layer(model.get("model_id", ""), model.get("app_topo_layer")),
                 ]
             )
 
@@ -2074,13 +2212,15 @@ class ModelManage(object):
             for row in attr_rows:
                 ws_attr.append([row.get(header, "") for header in ATTR_HEADERS_EN])
 
-            associations = ModelManage.model_association_search(model_id)
+            associations = ModelManage.model_association_search(
+                model_id,
+                business_only=True,
+                language=language,
+            )
             if associations:
                 if selected_ids is not None:
                     associations = [
-                        a for a in associations
-                        if a.get("src_model_id", "") in selected_ids
-                        and a.get("dst_model_id", "") in selected_ids
+                        a for a in associations if a.get("src_model_id", "") in selected_ids and a.get("dst_model_id", "") in selected_ids
                     ]
                 if associations:
                     ws_asso = workbook.create_sheet(title=f"asso-{model_id}")
@@ -2098,6 +2238,7 @@ class ModelManage(object):
                                 asso.get("asst_id", ""),
                                 asso.get("mapping", ""),
                                 rule_set_value,
+                                parse_quick_filter_cell(asso.get("quick_filter")),
                             ]
                         )
 
@@ -2108,17 +2249,39 @@ class ModelManage(object):
         return file_stream
 
     @staticmethod
-    def _apply_model_config_post_import_extras(model_config: dict[str, list[dict]]):
+    def _apply_model_config_post_import_extras(
+        model_config: dict[str, list[dict]],
+        *,
+        keep_existing_unique_rules_on_conflict: bool = False,
+    ):
         with GraphClient() as ag:
-            for sheet_name, rows in model_config.items():
-                if not sheet_name.startswith("attr-"):
-                    continue
+            attr_sheets = [(name, rows) for name, rows in model_config.items() if name.startswith("attr-")]
+            model_ids = [name.replace("attr-", "", 1) for name, _rows in attr_sheets]
+            models_by_id = {}
+            if model_ids:
+                found, _ = ag.query_entity(MODEL, [{"field": "model_id", "type": "str[]", "value": model_ids}])
+                models_by_id = {item.get("model_id"): item for item in found if item.get("model_id")}
+            for sheet_name, rows in attr_sheets:
                 model_id = sheet_name.replace("attr-", "", 1)
-                model_info = ModelManage.search_model_info(model_id)
+                model_info = models_by_id.get(model_id)
                 if not model_info:
                     continue
                 try:
-                    rules = build_unique_rules_from_attr_rows(model_id, rows)
+                    rules = build_unique_rules_from_attr_rows(
+                        model_id,
+                        rows,
+                        model_info=model_info,
+                        preserve_existing_ids=True,
+                    )
+                    stored_groups = tuple(tuple(rule.field_ids) for rule in parse_unique_rules(model_info.get("unique_rules")))
+                    desired_groups = tuple(tuple(rule.field_ids) for rule in rules)
+                    if stored_groups == desired_groups:
+                        continue
+                    if keep_existing_unique_rules_on_conflict:
+                        from apps.cmdb.services.instance_shape_repair import defer_unique_rule
+
+                        defer_unique_rule(model_id, desired_groups)
+                        continue
                     exist_items, _ = ag.query_entity(
                         INSTANCE,
                         [{"field": "model_id", "type": "str=", "value": model_id}],
@@ -2138,6 +2301,9 @@ class ModelManage(object):
                         [],
                         False,
                     )
+                    from apps.cmdb.display_field import ExcludeFieldsCache
+
+                    ExcludeFieldsCache.invalidate_model_attrs(model_id)
                     logger.info(
                         "[UniqueRule] attr import success model_id=%s sheet_name=%s rule_count=%s",
                         model_id,
@@ -2155,6 +2321,16 @@ class ModelManage(object):
                     raise
 
         ModelManage._import_auto_relation_rule_sets_from_asso_sheets(model_config)
+        # push/ingest 依赖可写 node_id / monitor_id；模型导入后对一期支持模型幂等补齐
+        from apps.cmdb.services.module_ingest import SUPPORTED_INGEST_MODELS, ensure_model_monitor_id_attr, ensure_model_node_id_attr
+
+        for mid in sorted(SUPPORTED_INGEST_MODELS):
+            ensure_model_node_id_attr(mid, username="admin")
+            ensure_model_monitor_id_attr(mid, username="admin")
+
+        from apps.cmdb.services.host_zombie_whitelist import ensure_host_zombie_whitelist_attr
+
+        ensure_host_zombie_whitelist_attr(username="admin")
 
     @staticmethod
     def import_model_config(file):

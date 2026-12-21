@@ -1,3 +1,9 @@
+import {
+  buildWebsiteRequestUrl,
+  normalizeWebsiteRequestEntries,
+  validateWebsiteRequestHeaders,
+} from './http-request-config';
+
 /**
  * 数据映射和转换处理器
  * 负责在 JSON 配置和 API 请求之间进行数据转换
@@ -71,6 +77,27 @@ export class DataMapper {
           const match = processedValue.match(new RegExp(to_form.regex));
           processedValue = match ? match[1] || match[0] : processedValue;
         }
+        // 逗号串拆成数组（腾讯云地域多选回显）
+        if (to_form.split) {
+          const sep = typeof to_form.split === 'string' ? to_form.split : ',';
+          if (typeof processedValue === 'string') {
+            processedValue = processedValue
+              .split(sep)
+              .map((item: string) => item.trim())
+              .filter(Boolean);
+          } else if (processedValue == null || processedValue === '') {
+            processedValue = [];
+          }
+        }
+        // 数组用分隔符拼成字符串（SNMP ifDescr 黑白名单回显）
+        if (to_form.array_join) {
+          const sep = typeof to_form.array_join === 'string' ? to_form.array_join : ',';
+          if (Array.isArray(processedValue)) {
+            processedValue = processedValue.join(sep);
+          } else if (processedValue == null) {
+            processedValue = '';
+          }
+        }
         // 类型转换
         if (to_form.type) {
           switch (to_form.type) {
@@ -94,6 +121,30 @@ export class DataMapper {
                 processedValue && typeof processedValue === 'object'
                   ? JSON.stringify(processedValue, null, 2)
                   : '';
+              break;
+            case 'key_value_list':
+              if (Array.isArray(processedValue)) {
+                processedValue = processedValue.map((item) => {
+                  if (typeof item === 'string') {
+                    const eqIdx = item.indexOf('=');
+                    if (eqIdx !== -1) {
+                      return {
+                        key: item.slice(0, eqIdx),
+                        value: item.slice(eqIdx + 1)
+                      };
+                    }
+                    return { key: item, value: '' };
+                  }
+                  return item;
+                });
+              } else if (processedValue && typeof processedValue === 'object') {
+                processedValue = Object.entries(processedValue).map(([key, itemValue]) => ({
+                  key,
+                  value: String(itemValue ?? '')
+                }));
+              } else {
+                processedValue = [];
+              }
               break;
           }
         }
@@ -150,6 +201,22 @@ export class DataMapper {
               throw new Error('自定义请求头不能包含保留字段 X-BK-Auth-Type');
             }
             break;
+          case 'key_value_map':
+            processedValue = Array.isArray(processedValue)
+              ? Object.fromEntries(
+                processedValue
+                  .filter((item: any) => String(item?.key || '').trim())
+                  .map((item: any) => [String(item.key).trim(), String(item.value ?? '')])
+              )
+              : {};
+            break;
+          case 'key_value_env_array':
+            processedValue = Array.isArray(processedValue)
+              ? processedValue
+                .filter((item: any) => String(item?.key || '').trim())
+                .map((item: any) => `${String(item.key).trim()}=${String(item.value ?? '')}`)
+              : [];
+            break;
         }
       }
       // 添加前缀
@@ -168,6 +235,30 @@ export class DataMapper {
       ) {
         processedValue = String(processedValue) + to_api.suffix;
       }
+      // 多选数组拼成逗号串（腾讯云地域提交）
+      if (to_api.join) {
+        const sep = typeof to_api.join === 'string' ? to_api.join : ',';
+        if (Array.isArray(processedValue)) {
+          processedValue = processedValue
+            .map((item) => String(item).trim())
+            .filter(Boolean)
+            .join(sep);
+        } else if (processedValue == null) {
+          processedValue = '';
+        }
+      }
+      // 字符串按分隔符拆成数组（SNMP ifDescr 黑白名单提交）
+      if (to_api.split) {
+        const sep = typeof to_api.split === 'string' ? to_api.split : ',';
+        if (typeof processedValue === 'string') {
+          processedValue = processedValue
+            .split(sep)
+            .map((item: string) => item.trim())
+            .filter(Boolean);
+        } else if (processedValue == null || processedValue === '') {
+          processedValue = [];
+        }
+      }
       // 模板拼接（支持从 formData 获取其他字段）
       if (to_api.template && formData) {
         const templateResult = this.applyTemplate(
@@ -178,8 +269,73 @@ export class DataMapper {
         // 如果目标是数组(如 agents),包装成数组
         processedValue = to_api.array ? [templateResult] : templateResult;
       }
+      if (to_api.flag) {
+        processedValue = this.formatOptionalFlag(processedValue, to_api.flag);
+      }
     }
     return processedValue;
+  }
+
+  /**
+   * 可选命令行开关：有值才拼成 `--flag value`，留空写成空串，避免把空参数传给进程。
+   * 0 是有效值，不能当成未填写。
+   */
+  private static formatOptionalFlag(value: any, flag: string): string {
+    if (value === undefined || value === null) return '';
+    const text = String(value).trim();
+    if (!text) return '';
+    return `${flag} ${text}`;
+  }
+
+  /**
+   * encrypted 字段默认仍 URL 编码：host 族 `credential_encoding=url` 与
+   * postgres/mongodb DSN 会把口令嵌进 URL，Stargazer/Telegraf 依赖编码值。
+   * SNMPv3 与 HTTP 头/专用 password 字段是明文消费者（Sidecar 只 AES 解密），
+   * 编码后 Telegraf 会拿到 `%40` 而非 `@`。
+   * 自定义 PULL（UI collect_type=bkpull, config_type=custom_pull）的 ENV_PASSWORD
+   * 写入 Telegraf prometheus `password`，同样是明文消费者。
+   */
+  static shouldUrlEncodeEncryptedSecret(
+    fieldName: string,
+    context: { collect_type?: string; config_type?: string | string[] }
+  ): boolean {
+    const name = String(fieldName || '');
+    if (name === 'ENV_AUTH_PASSWORD' || name === 'ENV_PRIV_PASSWORD') {
+      return false;
+    }
+    if (name === 'ENV_BEARER_TOKEN') {
+      return false;
+    }
+    if (name === 'ENV_PASSWORD') {
+      if (
+        ['web', 'bkpull', 'custom_pull'].includes(
+          String(context.collect_type || '')
+        )
+      ) {
+        return false;
+      }
+      const pluginTypes = Array.isArray(context.config_type)
+        ? context.config_type
+        : context.config_type
+          ? [context.config_type]
+          : [];
+      if (
+        pluginTypes.some((type) =>
+          [
+            'qcloud',
+            'windows_wmi',
+            'cisco_meraki',
+            'aliyun',
+            'cnware',
+            'custom_pull',
+            'bkpull',
+          ].includes(String(type))
+        )
+      ) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /**
@@ -224,8 +380,11 @@ export class DataMapper {
       context.formFields.forEach((field: any) => {
         const { name, transform_on_create, encrypted } = field;
         let fieldValue = formData[name];
-        // 如果字段标记为加密，使用 URL 编码
-        if (encrypted && fieldValue) {
+        if (
+          encrypted &&
+          fieldValue &&
+          this.shouldUrlEncodeEncryptedSecret(name, context)
+        ) {
           fieldValue = encodeURIComponent(String(fieldValue));
         }
         // 如果有 transform_on_create.mapping 配置，应用映射转换（auto 模式专用）
@@ -255,7 +414,28 @@ export class DataMapper {
             case 'string':
               fieldValue = String(fieldValue);
               break;
+            case 'key_value_env_array':
+              fieldValue = Array.isArray(fieldValue)
+                ? fieldValue
+                  .filter((item: any) => String(item?.key || '').trim())
+                  .map((item: any) => `${String(item.key).trim()}=${String(item.value ?? '')}`)
+                : [];
+              break;
           }
+        }
+        if (
+          fieldValue !== undefined &&
+          typeof fieldValue === 'string' &&
+          transform_on_create?.split
+        ) {
+          const sep =
+            typeof transform_on_create.split === 'string'
+              ? transform_on_create.split
+              : ',';
+          fieldValue = fieldValue
+            .split(sep)
+            .map((s: string) => s.trim())
+            .filter(Boolean);
         }
         if (
           fieldValue !== undefined &&
@@ -263,6 +443,12 @@ export class DataMapper {
           transform_on_create?.suffix
         ) {
           fieldValue = String(fieldValue) + transform_on_create.suffix;
+        }
+        if (transform_on_create?.flag) {
+          fieldValue = DataMapper.formatOptionalFlag(
+            fieldValue,
+            transform_on_create.flag
+          );
         }
         if (fieldValue !== undefined && transform_on_create?.target_path) {
           // 如果字段有 transform_on_create.target_path 配置，设置到指定路径
@@ -293,6 +479,16 @@ export class DataMapper {
       // 没有 formFields 配置时，直接使用原始 formData
       Object.assign(processedFormData, formData);
     }
+    if (context.instance_type === 'web') {
+      processedFormData.request_params = normalizeWebsiteRequestEntries(
+        processedFormData.request_params || [],
+        '请求参数',
+      );
+      processedFormData.request_headers = validateWebsiteRequestHeaders(
+        processedFormData.request_headers || []
+      );
+    }
+
     // 构建configs数组：每个config_type生成一个config
     const configs = configTypes.map((type: string) => ({
       ...processedFormData,
@@ -312,25 +508,70 @@ export class DataMapper {
         // 单选模式，将字符串转为数组
         nodeIds = [row.node_ids];
       }
-      // 生成 instance_id（如果有模板）,使用 SHA256 哈希编码
+      // 网络设备实例(Switch/Router/Firewall/Loadbalance)需要把
+      // 选中节点的 cloud_region_id 透传到后端,后端
+      // _extract_network_device_identity_parts 才会校验通过,
+      // 否则抛 "network device instance requires cloud_region and ip"。
+      // nodeList 由接入页通过 context.nodeList 传入,字段名以 NodeMgmt().node_list
+      // 返回为准(可能含 id 或 value 两种 key 形式)。
+      const firstNodeId = nodeIds[0];
+      const matchedNode = firstNodeId
+        ? context.nodeList?.find(
+          (n: any) => n?.value === firstNodeId || n?.id === firstNodeId
+        )
+        : undefined;
+      // 脚本采集必须沿用已选实例的存储键，不能再按模板哈希出新实例。
+      const scriptCollect =
+        String(context.collect_type || '') === 'script' ||
+        String(row.collect_type || '') === 'script';
       let instance_id = row.instance_id;
-      if (!instance_id && context.instance_id) {
-        instance_id = this.hashInstanceId(
-          this.applyTemplate(context.instance_id, row, context)
-        );
+      if (scriptCollect) {
+        instance_id = String(row.storage_instance_key || row.instance_id || '');
+      } else if (!instance_id && context.instance_id) {
+        // form_fields（如 qcloud 的 username/region）在顶层表单，不在表格行；
+        // 生成 instance_id 时需合并，否则 {{username}}/{{region}} 无法替换。
+        const instanceValues = { ...processedFormData, ...row };
+        if (
+          formData.credential_source === 'vault' &&
+          formData.vault_credential_id &&
+          context.instance_id.includes('{{username}}') &&
+          (instanceValues.username === undefined ||
+            instanceValues.username === null ||
+            instanceValues.username === '')
+        ) {
+          instanceValues.username = String(formData.vault_credential_id);
+        }
+        instance_id =
+          context.instance_id === '{{uuid}}'
+            ? String(row.key).replaceAll('-', '').toLowerCase()
+            : this.hashInstanceId(
+              this.applyTemplate(
+                context.instance_id,
+                instanceValues,
+                context
+              )
+            );
       }
       // 过滤掉 key 字段和所有 _error 字段，并处理加密字段
       const cleanedInstanceData = Object.keys(row)
         .filter(
-          (fieldKey) => fieldKey !== 'key' && !fieldKey.endsWith('_error')
+          (fieldKey) =>
+            fieldKey !== 'key' &&
+            fieldKey !== 'attach_instance_id' &&
+            fieldKey !== 'native_interval' &&
+            !fieldKey.endsWith('_error') &&
+            !fieldKey.endsWith('_warning')
         )
         .reduce((acc, fieldKey) => {
           let fieldValue = row[fieldKey];
-          // 检查该字段是否需要加密（从 tableColumns 中查找配置）
           const fieldConfig = context.tableColumns?.find(
             (f: any) => f.name === fieldKey
           );
-          if (fieldConfig?.encrypted && fieldValue) {
+          if (
+            fieldConfig?.encrypted &&
+            fieldValue &&
+            this.shouldUrlEncodeEncryptedSecret(fieldKey, context)
+          ) {
             fieldValue = encodeURIComponent(String(fieldValue));
           }
           acc[fieldKey] = fieldValue;
@@ -339,9 +580,25 @@ export class DataMapper {
 
       return {
         ...cleanedInstanceData,
+        ...(context.instance_type === 'web'
+          ? {
+            request_url: buildWebsiteRequestUrl(
+              String(row.url || ''),
+              processedFormData.request_params || []
+            )
+          }
+          : {}),
         instance_id,
+        ...(scriptCollect && instance_id
+          ? { storage_instance_key: instance_id }
+          : {}),
         node_ids: nodeIds,
-        instance_type: context.instance_type
+        instance_type: context.instance_type,
+        // NodeSerializer.Meta.fields 输出的是 ForeignKey 字段名 cloud_region
+        // (DRF 渲染为 PK 整数值,语义等价后端 cloud_region_id);
+        // 老代码偶有 nodeList 项含 cloud_region_id,这里两条路径都吃。
+        cloud_region_id:
+          matchedNode?.cloud_region_id ?? matchedNode?.cloud_region
       };
     });
 
@@ -410,18 +667,34 @@ export class DataMapper {
     context: any
   ): string {
     let result = template;
+    const replaceVars = (source: Record<string, any> | null | undefined) => {
+      if (!source) return;
+      const vars: Record<string, string> = {};
+      Object.entries(source).forEach(([key, value]) => {
+        if (value !== null && value !== undefined) {
+          vars[key] = String(value);
+        }
+      });
+      // UI 模板约定 {{cloud_region}}；节点可能只回 cloud_region 或 cloud_region_id。
+      if (!vars.cloud_region && vars.cloud_region_id) {
+        vars.cloud_region = vars.cloud_region_id;
+      }
+      // Host Remote 用 {{host}}，本地节点字段是 ip。
+      if (!vars.host && vars.ip) {
+        vars.host = vars.ip;
+      }
+      if (!vars.ip && vars.host) {
+        vars.ip = vars.host;
+      }
+      Object.entries(vars).forEach(([key, value]) => {
+        result = result.replace(new RegExp(`{{${key}}}`, 'g'), value);
+      });
+    };
+
     // 1. 替换数据字段（当前行的字段）
-    Object.entries(data).forEach(([key, value]) => {
-      if (value !== null && value !== undefined) {
-        result = result.replace(new RegExp(`{{${key}}}`, 'g'), String(value));
-      }
-    });
+    replaceVars(data);
     // 2. 替换上下文字段
-    Object.entries(context).forEach(([key, value]) => {
-      if (value !== null && value !== undefined) {
-        result = result.replace(new RegExp(`{{${key}}}`, 'g'), String(value));
-      }
-    });
+    replaceVars(context);
     // 3. 从节点数据中提取字段（如果有 node_ids 和 nodeList）
     if (data.node_ids && context.nodeList) {
       // 获取第一个选中的节点ID
@@ -434,15 +707,7 @@ export class DataMapper {
           (n: any) => n.value === firstNodeId || n.id === firstNodeId
         );
         if (node) {
-          // 替换节点中的所有字段
-          Object.entries(node).forEach(([key, value]) => {
-            if (value !== null && value !== undefined) {
-              result = result.replace(
-                new RegExp(`{{${key}}}`, 'g'),
-                String(value)
-              );
-            }
-          });
+          replaceVars(node);
         }
       }
     }
@@ -527,5 +792,35 @@ export class DataMapper {
     } else {
       current[lastPart] = value;
     }
+  }
+
+  /**
+   * 删除嵌套路径上的键。路径不存在时不创建中间对象。
+   */
+  static deleteNestedValue(obj: any, path: string): void {
+    if (!obj || !path) return;
+    const parts = path.split('.');
+    let current = obj;
+    for (let i = 0; i < parts.length - 1; i++) {
+      if (!current) return;
+      const part = parts[i];
+      const arrayMatch = part.match(/^(\w+)\[(\d+)\]$/);
+      if (arrayMatch) {
+        current = current[arrayMatch[1]]?.[parseInt(arrayMatch[2], 10)];
+      } else {
+        current = current[part];
+      }
+    }
+    if (!current) return;
+    const lastPart = parts[parts.length - 1];
+    const arrayMatch = lastPart.match(/^(\w+)\[(\d+)\]$/);
+    if (arrayMatch) {
+      const list = current[arrayMatch[1]];
+      if (Array.isArray(list)) {
+        delete list[parseInt(arrayMatch[2], 10)];
+      }
+      return;
+    }
+    delete current[lastPart];
   }
 }

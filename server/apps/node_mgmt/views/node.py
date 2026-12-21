@@ -1,8 +1,13 @@
+from datetime import datetime, timedelta
 from typing import Any, cast
+
+from django.db import transaction
+from django.db.models import Count, Exists, OuterRef, Q
+from django.http import HttpResponse
+from django.utils import timezone as dj_timezone
 from rest_framework import mixins
 from rest_framework.decorators import action
 from rest_framework.viewsets import GenericViewSet
-from django.db.models import Count, Q
 
 from apps.core.decorators.api_permission import HasPermission
 from apps.core.utils.loader import LanguageLoader
@@ -12,26 +17,57 @@ from apps.node_mgmt.constants.collector import CollectorConstants
 from apps.node_mgmt.constants.controller import ControllerConstants
 from apps.node_mgmt.constants.language import LanguageConstants
 from apps.node_mgmt.constants.node import NodeConstants
-from apps.node_mgmt.models.sidecar import Node, NodeOrganization
-from config.drf.pagination import CustomPageNumberPagination
+from apps.node_mgmt.models.action import CollectorActionTaskNode
+from apps.node_mgmt.models.cloud_region import CloudRegion
+from apps.node_mgmt.models.installer import NodeCollectorInstallStatus
+from apps.node_mgmt.models.sidecar import Collector, CollectorDispatchHold, Node, NodeOrganization
+from apps.node_mgmt.operation_log import batch_summary, log_node
 from apps.node_mgmt.serializers.node import (
-    NodeSerializer,
     BatchBindingNodeConfigurationSerializer,
     BatchOperateNodeCollectorSerializer,
+    BatchUpdateNodeOrganizationsSerializer,
+    ModulePushSerializer,
+    NodeSerializer,
     TaskNodesQuerySerializer,
 )
+from apps.node_mgmt.services.module_push import ModulePushService, build_module_push_actor_scope
 from apps.node_mgmt.services.node import NodeService
-from apps.node_mgmt.tasks.sidecar_config import sync_node_properties_to_sidecar
-from apps.node_mgmt.models.action import CollectorActionTaskNode, CollectorActionTask
+from apps.node_mgmt.services.node_collection_exit import NodeCollectionExitService, log_collection_exit_failure
+from apps.node_mgmt.services.node_export import (
+    EXPORT_LIMIT,
+    build_export_filename,
+    build_export_row,
+    build_export_workbook_bytes,
+    content_disposition,
+    export_labels,
+    load_organization_names,
+)
+from apps.node_mgmt.services.node_status_filter import (
+    ACTIVE_WINDOW_SECONDS,
+    collector_status_codes_from_filter_values,
+    hosted_collectors_for_filter,
+    node_matches_collector_filter,
+)
+from apps.node_mgmt.services.probe_log import build_probe_log_payload, parse_probe_log_minutes
+from apps.node_mgmt.services.sidecar_cache import invalidate_node_configuration_etags
+from apps.node_mgmt.tasks.sidecar_config import sync_node_properties_to_sidecar, sync_nodes_organizations_to_sidecar
 from apps.node_mgmt.utils.permission import (
     add_node_permissions,
     authorize_mutable_collector_configuration_ids,
     authorize_node_ids,
     authorize_target_organizations,
     get_authorized_node_queryset,
+    get_catalog_node_queryset,
     get_node_permission,
 )
-from apps.node_mgmt.utils.task_result_schema import normalize_task_result_for_read
+from apps.node_mgmt.utils.task_result_schema import normalize_task_result_for_read, project_task_status_from_summary
+from apps.system_mgmt.models.operation_log import OperationLog
+from config.drf.pagination import CustomPageNumberPagination
+
+
+def _probe_log_response(response):
+    response["Cache-Control"] = "no-store"
+    return response
 
 
 class NodeFilterHandler:
@@ -132,6 +168,103 @@ class NodeFilterHandler:
             return queryset.exclude(id__in=upgradeable_node_ids)
 
     @staticmethod
+    def _condition_values(conditions):
+        values = []
+        if not conditions or not isinstance(conditions, list):
+            return values
+        for condition in conditions:
+            if not isinstance(condition, dict):
+                continue
+            value = condition.get("value")
+            if value is None or value == "":
+                continue
+            if isinstance(value, (list, tuple)):
+                values.extend(value)
+            else:
+                values.append(value)
+        return values
+
+    @staticmethod
+    def handle_keyword_filter(queryset, conditions):
+        """主机名或 IP 的模糊匹配。固定 icontains，忽略调用方传入的 lookup。"""
+        keywords = []
+        for value in NodeFilterHandler._condition_values(conditions):
+            text = str(value).strip()
+            if text:
+                keywords.append(text)
+        if not keywords:
+            return queryset
+        matched = Q()
+        for keyword in keywords:
+            matched |= Q(name__icontains=keyword) | Q(ip__icontains=keyword)
+        return queryset.filter(matched)
+
+    @staticmethod
+    def handle_active_filter(queryset, conditions):
+        values = NodeFilterHandler._condition_values(conditions)
+        wanted = set()
+        for value in values:
+            normalized = NodeFilterHandler.normalize_bool_value(value)
+            if normalized is not None:
+                wanted.add(normalized)
+        if not wanted or (True in wanted and False in wanted):
+            return queryset
+        cutoff = dj_timezone.now() - timedelta(seconds=ACTIVE_WINDOW_SECONDS)
+        if True in wanted:
+            return queryset.filter(updated_at__gt=cutoff)
+        return queryset.filter(updated_at__lte=cutoff)
+
+    @staticmethod
+    def handle_collector_status_filter(queryset, conditions, collector_name_conditions=None):
+        wanted_codes = collector_status_codes_from_filter_values(NodeFilterHandler._condition_values(conditions))
+        if not wanted_codes:
+            return queryset
+        name_values = [str(item).strip() for item in NodeFilterHandler._condition_values(collector_name_conditions) if str(item).strip()]
+
+        node_rows = list(queryset.values_list("id", "status"))
+        if not node_rows:
+            return queryset.none()
+
+        node_ids = [node_id for node_id, _ in node_rows]
+        collector_name_by_id = dict(Collector.objects.values_list("id", "name"))
+        install_by_node = {}
+        for row in NodeCollectorInstallStatus.objects.filter(node_id__in=node_ids).values("node_id", "collector_id", "status"):
+            install_by_node.setdefault(row["node_id"], []).append(row)
+
+        matched_ids = []
+        for node_id, status in node_rows:
+            reported = status.get("collectors") if isinstance(status, dict) else None
+            hosted = hosted_collectors_for_filter(
+                reported,
+                install_by_node.get(node_id, []),
+                collector_name_by_id,
+            )
+            if not name_values:
+                if node_matches_collector_filter(hosted, wanted_codes):
+                    matched_ids.append(node_id)
+            elif any(node_matches_collector_filter(hosted, wanted_codes, name) for name in name_values):
+                matched_ids.append(node_id)
+        return queryset.filter(id__in=matched_ids)
+
+    @staticmethod
+    def handle_dispatch_stopped_filter(queryset, conditions, collector_name_conditions=None):
+        wanted = set()
+        for value in NodeFilterHandler._condition_values(conditions):
+            normalized = NodeFilterHandler.normalize_bool_value(value)
+            if normalized is not None:
+                wanted.add(normalized)
+        if not wanted or (True in wanted and False in wanted):
+            return queryset
+        name_values = [str(item).strip() for item in NodeFilterHandler._condition_values(collector_name_conditions) if str(item).strip()]
+        hold_qs = CollectorDispatchHold.objects.filter(node_id=OuterRef("pk"))
+        if name_values:
+            hold_qs = hold_qs.filter(collector__name__in=name_values)
+        matched = Exists(hold_qs)
+        if True in wanted:
+            return queryset.filter(matched)
+        return queryset.filter(~matched)
+
+    @staticmethod
     def build_standard_filters(params):
         """
         构建标准字段的 Q 对象过滤条件
@@ -202,8 +335,8 @@ class NodeFilterHandler:
         # 特殊字段列表（需要自定义处理逻辑）
         SPECIAL_FIELDS = {
             "upgradeable": cls.handle_upgradeable_filter,
-            # 未来可以在这里添加其他特殊字段处理器
-            # 'custom_field': cls.handle_custom_field_filter,
+            "active": cls.handle_active_filter,
+            "keyword": cls.handle_keyword_filter,
         }
 
         # 分离特殊字段和标准字段
@@ -213,6 +346,8 @@ class NodeFilterHandler:
         for field_name, conditions in filters.items():
             if field_name in SPECIAL_FIELDS:
                 special_filters[field_name] = conditions
+            elif field_name in ("collector_status", "collector_name", "dispatch_stopped"):
+                continue
             else:
                 standard_filters[field_name] = conditions
 
@@ -226,6 +361,19 @@ class NodeFilterHandler:
         for field_name, conditions in special_filters.items():
             handler = SPECIAL_FIELDS[field_name]
             queryset = handler(queryset, conditions)
+
+        if "collector_status" in filters:
+            queryset = cls.handle_collector_status_filter(
+                queryset,
+                filters["collector_status"],
+                collector_name_conditions=filters.get("collector_name"),
+            )
+        if "dispatch_stopped" in filters:
+            queryset = cls.handle_dispatch_stopped_filter(
+                queryset,
+                filters["dispatch_stopped"],
+                collector_name_conditions=filters.get("collector_name"),
+            )
 
         return queryset
 
@@ -242,7 +390,7 @@ class NodeViewSet(mixins.DestroyModelMixin, GenericViewSet):
     @action(methods=["post"], detail=False, url_path=r"search")
     def search(self, request, *args, **kwargs):
         permission = get_node_permission(request)
-        queryset = get_authorized_node_queryset(request, permission)
+        queryset = get_catalog_node_queryset(request, permission)
 
         # 应用自定义查询参数格式化（统一处理所有过滤条件）
         custom_filters = request.data.get("filters")
@@ -286,13 +434,87 @@ class NodeViewSet(mixins.DestroyModelMixin, GenericViewSet):
 
         return WebUtils.response_success(processed_data)
 
+    @action(methods=["post"], detail=False, url_path="export_excel")
+    def export_excel(self, request, *args, **kwargs):
+        labels = export_labels(getattr(request.user, "locale", None))
+        permission = get_node_permission(request)
+        queryset = get_catalog_node_queryset(request, permission)
+        raw_selected_ids = request.data.get("selected_ids")
+        if raw_selected_ids is None:
+            raw_selected_ids = []
+        elif not isinstance(raw_selected_ids, (list, tuple)):
+            return WebUtils.response_error(error_message="selected_ids must be a list")
+        selected_ids = [str(item).strip() for item in raw_selected_ids if str(item).strip()]
+
+        cloud_region_id = request.query_params.get("cloud_region_id") or request.data.get("cloud_region_id")
+        if not cloud_region_id:
+            return WebUtils.response_error(error_message="cloud_region_id is required")
+        queryset = queryset.filter(cloud_region_id=cloud_region_id)
+
+        if selected_ids:
+            queryset = queryset.filter(id__in=selected_ids)
+        else:
+            custom_filters = request.data.get("filters")
+            if custom_filters:
+                queryset = NodeFilterHandler.apply_filters(queryset, custom_filters)
+            organization_ids = request.query_params.get("organization_ids") or request.data.get("organization_ids")
+            if organization_ids:
+                organization_ids = organization_ids.split(",")
+                queryset = queryset.filter(nodeorganization__organization__in=organization_ids).distinct()
+
+        queryset = NodeSerializer.setup_eager_loading(queryset).order_by("-created_at")
+        total = queryset.count()
+        if total == 0:
+            return WebUtils.response_error(error_message=labels["empty"])
+        if total > EXPORT_LIMIT:
+            return WebUtils.response_error(error_message=labels["over_limit"].format(limit=EXPORT_LIMIT, count=total))
+
+        serializer = NodeSerializer(queryset, many=True)
+        processed = NodeService.process_node_data(serializer.data)
+        org_ids = []
+        for node in processed:
+            org_ids.extend(node.get("organization") or [])
+        organization_names = load_organization_names(org_ids)
+        rows = [build_export_row(node, labels, organization_names) for node in processed]
+        content = build_export_workbook_bytes(rows, labels["headers"])
+        region_name = CloudRegion.objects.filter(id=cloud_region_id).values_list("name", flat=True).first() or ""
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        filename = build_export_filename(region_name, stamp)
+        response = HttpResponse(
+            content,
+            content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+        response["Content-Disposition"] = content_disposition(filename)
+        return response
+
     @HasPermission("cloud_region_node-Delete")
     def destroy(self, request, *args, **kwargs):
         nodes, error_response = authorize_node_ids(request, [kwargs.get("pk")])
         if error_response:
             return error_response
         instance = nodes[0]
+        # 删除节点必须清 CMDB 上悬挂的 node_id（实例保留）。
+        # 联动监控主机随动软退役；非联动采集只标记节点已删除。失败不阻断删除。
+        user = getattr(request, "user", None)
+        operator = getattr(user, "username", "") or "system"
+        try:
+            NodeCollectionExitService.apply(instance, operator=operator)
+        except Exception as exc:
+            log_collection_exit_failure(instance.id, "apply", exc)
+        actor_scope = build_module_push_actor_scope(request)
+        ModulePushService.best_effort_unlink_cmdb(instance, actor_scope=actor_scope)
+        node_id = instance.id
+        node_name = instance.name
         self.perform_destroy(instance)
+        log_node(
+            request,
+            OperationLog.ACTION_DELETE,
+            "删除节点",
+            target_type="node",
+            target_id=node_id,
+            target_name=node_name,
+            detail={"node_id": node_id},
+        )
         return WebUtils.response_success()
 
     @action(methods=["patch"], detail=True, url_path="update")
@@ -309,9 +531,12 @@ class NodeViewSet(mixins.DestroyModelMixin, GenericViewSet):
         if error_response:
             return error_response
 
+        name_changed = name is not None and name != node.name
         if name is not None:
             node.name = name
             node.save()
+            if name_changed:
+                invalidate_node_configuration_etags([node.id])
 
         if organizations is not None:
             NodeOrganization.objects.filter(node=node).delete()
@@ -321,7 +546,118 @@ class NodeViewSet(mixins.DestroyModelMixin, GenericViewSet):
         if name is not None or organizations is not None:
             sync_node_properties_to_sidecar.delay(node_id=node.id, name=name, organizations=organizations)
 
+        log_node(
+            request,
+            OperationLog.ACTION_UPDATE,
+            "编辑节点",
+            target_type="node",
+            target_id=node.id,
+            target_name=node.name,
+            detail={"node_id": node.id},
+        )
         return WebUtils.response_success()
+
+    @action(methods=["get"], detail=True, url_path="probe_log")
+    @HasPermission("cloud_region_node-View")
+    def probe_log(self, request, pk=None):
+        node = get_catalog_node_queryset(request, get_node_permission(request)).filter(pk=pk).first()
+        if node is None:
+            return _probe_log_response(WebUtils.response_error(error_message="node not found", status_code=404))
+
+        collector_id = str(request.query_params.get("collector_id") or "").strip()
+        if not collector_id:
+            return _probe_log_response(WebUtils.response_error(error_message="collector_id is required"))
+        minutes = parse_probe_log_minutes(request.query_params.get("minutes"))
+        if minutes is None:
+            return _probe_log_response(WebUtils.response_error(error_message="minutes must be 5, 15, 30, or 60"))
+
+        collector = Collector.objects.filter(id=collector_id).only("id", "name").first()
+        if collector is None:
+            return _probe_log_response(WebUtils.response_error(error_message="collector not found"))
+        return _probe_log_response(WebUtils.response_success(build_probe_log_payload(node, collector, minutes)))
+
+    @action(methods=["post"], detail=False, url_path="batch_update_organizations")
+    @HasPermission("cloud_region_node-Edit")
+    def batch_update_organizations(self, request):
+        serializer = BatchUpdateNodeOrganizationsSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        node_ids = serializer.validated_data["node_ids"]
+        organizations = serializer.validated_data["organizations"]
+
+        with transaction.atomic():
+            list(Node.objects.select_for_update().filter(id__in=node_ids))
+            nodes, error_response = authorize_node_ids(request, node_ids)
+            if error_response:
+                return error_response
+
+            error_response = authorize_target_organizations(request, nodes[0], organizations)
+            if error_response:
+                return error_response
+
+            NodeOrganization.objects.filter(node_id__in=node_ids).delete()
+            NodeOrganization.objects.bulk_create(
+                [NodeOrganization(node=node, organization=organization_id) for node in nodes for organization_id in organizations]
+            )
+            log_node(
+                request,
+                OperationLog.ACTION_UPDATE,
+                batch_summary("批量修改节点组织", len(nodes)),
+                target_type="node",
+                detail={"node_ids": [str(node.id) for node in nodes], "total": len(nodes)},
+            )
+
+            def enqueue_sidecar_sync():
+                sync_nodes_organizations_to_sidecar.delay(
+                    node_ids=list(node_ids),
+                    organizations=list(organizations),
+                )
+
+            transaction.on_commit(
+                enqueue_sidecar_sync,
+                robust=True,
+            )
+
+        return WebUtils.response_success({"updated_count": len(nodes)})
+
+    @action(methods=["post"], detail=True, url_path="module_push")
+    @HasPermission("cloud_region_node-Edit")
+    def module_push(self, request, pk=None):
+        """详情补推/重同步：仅推送请求中列出的 targets，无级联。"""
+        nodes, error_response = authorize_node_ids(request, [pk])
+        if error_response:
+            return error_response
+        serializer = ModulePushSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        targets = serializer.validated_data["targets"]
+        actor_scope = build_module_push_actor_scope(request)
+        results = ModulePushService.best_effort_push_node(
+            nodes[0].id,
+            targets=targets,
+            actor_scope=actor_scope,
+        )
+        log_node(
+            request,
+            OperationLog.ACTION_EXECUTE,
+            "下发节点模块",
+            target_type="node",
+            target_id=nodes[0].id,
+            target_name=nodes[0].name,
+            detail={"node_id": nodes[0].id, "targets": list(targets)},
+        )
+        return WebUtils.response_success(
+            {
+                "node_id": nodes[0].id,
+                "targets": list(targets),
+                "results": {
+                    target: {
+                        "state": status.state,
+                        "error": status.error,
+                        "attempts": status.attempts,
+                    }
+                    for target, status in (results or {}).items()
+                },
+            }
+        )
 
     @action(methods=["get"], detail=False, url_path=r"enum", filter_backends=[])
     def enum(self, request, *args, **kwargs):
@@ -381,6 +717,18 @@ class NodeViewSet(mixins.DestroyModelMixin, GenericViewSet):
         result, message = NodeService.batch_binding_node_configuration(node_ids, collector_configuration_id)
 
         if result:
+            log_node(
+                request,
+                OperationLog.ACTION_EXECUTE,
+                "绑定采集配置",
+                target_type="collector_configuration",
+                target_id=collector_configuration_id if len(node_ids) == 1 else "",
+                detail={
+                    "collector_configuration_id": collector_configuration_id,
+                    "node_ids": [str(item) for item in node_ids],
+                    "total": len(node_ids),
+                },
+            )
             return WebUtils.response_success(message)
         else:
             return WebUtils.response_error(error_message=message)
@@ -404,7 +752,20 @@ class NodeViewSet(mixins.DestroyModelMixin, GenericViewSet):
             domain=getattr(request.user, "domain", "domain.com"),
             updated_by_domain=getattr(request.user, "domain", "domain.com"),
         )
-
+        log_node(
+            request,
+            OperationLog.ACTION_EXECUTE,
+            "操作采集器",
+            target_type="collector_task",
+            target_id="" if len(node_ids) != 1 else task_id,
+            detail={
+                "task_id": task_id,
+                "collector_id": collector_id,
+                "operation": operation,
+                "node_ids": [str(item) for item in node_ids],
+                "total": len(node_ids),
+            },
+        )
         return WebUtils.response_success(dict(task_id=task_id))
 
     @action(
@@ -448,9 +809,7 @@ class NodeViewSet(mixins.DestroyModelMixin, GenericViewSet):
             for obj in items
         ]
 
-        agg = CollectorActionTaskNode.objects.filter(
-            task_id=task_id, node_id__in=authorized_node_ids
-        ).aggregate(
+        agg = CollectorActionTaskNode.objects.filter(task_id=task_id, node_id__in=authorized_node_ids).aggregate(
             total=Count("id"),
             waiting=Count("id", filter=Q(status="waiting")),
             running=Count("id", filter=Q(status="running")),
@@ -469,13 +828,10 @@ class NodeViewSet(mixins.DestroyModelMixin, GenericViewSet):
             "cancelled": agg["cancelled"],
         }
 
-        task_obj = CollectorActionTask.objects.filter(id=task_id).first()
-        task_status = task_obj.status if task_obj else "waiting"
-
         return WebUtils.response_success(
             {
                 "task_id": task_id,
-                "status": task_status,
+                "status": project_task_status_from_summary(summary),
                 "summary": summary,
                 "items": data,
                 "count": total,
@@ -489,11 +845,7 @@ class NodeViewSet(mixins.DestroyModelMixin, GenericViewSet):
         cloud_region_id = request.data.get("cloud_region_id")
         if not cloud_region_id:
             return WebUtils.response_error(error_message="cloud_region_id is required")
-        nodes = (
-            get_authorized_node_queryset(request)
-            .prefetch_related("collectorconfiguration_set")
-            .filter(cloud_region_id=cloud_region_id)
-        )
+        nodes = get_authorized_node_queryset(request).prefetch_related("collectorconfiguration_set").filter(cloud_region_id=cloud_region_id)
         if request.data.get("ids"):
             nodes = nodes.filter(id__in=request.data["ids"])
 

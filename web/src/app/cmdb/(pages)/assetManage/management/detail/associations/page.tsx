@@ -1,13 +1,14 @@
 'use client';
 
 import React, { useState, useEffect, useRef } from 'react';
-import { Input, Button, Modal, message } from 'antd';
+import { Alert, Button, Dropdown, Modal, Switch, Tooltip, message } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
+import SearchActionBar from '@/components/search-action-bar';
 import type { TableRowSelection } from 'antd/es/table/interface';
 import CustomTable from '@/components/custom-table';
 import AssociationsModal from './associationsModal';
-import { Tag } from 'antd';
 import type { TableColumnsType } from 'antd';
+import { StatusToneBadge } from '@/app/cmdb/utils/statusTone';
 import { CONSTRAINT_List } from '@/app/cmdb/constants/asset';
 import {
   ModelItem,
@@ -20,6 +21,7 @@ import { deepClone } from '@/app/cmdb/utils/common';
 import PermissionWrapper from '@/components/permission';
 import { useModelDetail } from '../context';
 import { useCommon } from '@/app/cmdb/context/common';
+import { isQuickFilterOn } from '@/app/cmdb/(pages)/assetData/list/relationQuickFilter';
 
 const { confirm } = Modal;
 
@@ -29,6 +31,10 @@ const Associations: React.FC = () => {
     batchDeleteModelAssociations,
     getModelAssociations,
     getModelAssociationTypes,
+    setModelAssociationRequired,
+    setAssociationContextLink,
+    setAssociationQuickFilter,
+    getModelIslandCounts,
   } = useModelApi();
   const { getClassificationList } = useClassificationApi();
   const commonContext = useCommon();
@@ -52,6 +58,7 @@ const Associations: React.FC = () => {
   const [modelList, setModelList] = useState<ModelItem[]>([]);
   const [assoTypeList, setAssoTypeList] = useState<AssoTypeItem[]>([]);
   const [groups, setGroups] = useState<GroupItem[]>([]);
+  const [islandCounts, setIslandCounts] = useState<Record<string, number>>({});
   const columns: TableColumnsType<any> = [
     {
       title: t('name'),
@@ -101,20 +108,67 @@ const Associations: React.FC = () => {
       ),
     },
     {
+      title: (
+        <Tooltip title={t('Model.quickFilterHint')}>
+          <span>{t('Model.quickFilter')}</span>
+        </Tooltip>
+      ),
+      dataIndex: 'quick_filter',
+      key: 'quick_filter',
+      width: 110,
+      render: (_, record) => (
+        <PermissionWrapper requiredPermissions={['Edit Model']} instPermissions={modelPermission}>
+          <Switch
+            checked={isQuickFilterOn(record.quick_filter)}
+            onChange={(checked) => updateQuickFilter(record, checked)}
+          />
+        </PermissionWrapper>
+      ),
+    },
+    {
+      title: t('Governance.requiredRelation'),
+      dataIndex: 'required',
+      key: 'required',
+      width: 90,
+      render: (_, record) => (
+        <PermissionWrapper requiredPermissions={['Edit Model']} instPermissions={modelPermission}>
+          <Switch
+            checked={record.required === true}
+            onChange={(checked) => updateRequired(record, checked)}
+          />
+        </PermissionWrapper>
+      ),
+    },
+    {
+      title: (
+        <Tooltip title={t('Governance.islandSourceHint')}>
+          <span>{t('Governance.islandCount')}</span>
+        </Tooltip>
+      ),
+      dataIndex: 'island_count',
+      key: 'island_count',
+      width: 110,
+      render: (_, record) => {
+        if (record.required !== true) {
+          return <span className="text-[var(--color-text-3)]">{t('Governance.notChecked')}</span>;
+        }
+        return <span>{islandCounts[record.model_asst_id] || 0}</span>;
+      },
+    },
+    {
       title: t('type'),
       key: 'asst_id',
       dataIndex: 'asst_id',
       render: (_, { asst_id }) => {
         return (
           <>
-            {
-              <Tag color="green">
-                {(() => {
-                  const matched = assoTypeList.find((item) => item.asst_id === asst_id);
-                  return matched ? `${matched.asst_name}(${asst_id})` : '--';
-                })()}
-              </Tag>
-            }
+            <StatusToneBadge
+              tone="primary"
+              label={(() => {
+                const matched = assoTypeList.find((item) => item.asst_id === asst_id);
+                return matched ? `${matched.asst_name}(${asst_id})` : '--';
+              })()}
+            />
           </>
         );
       },
@@ -122,22 +176,59 @@ const Associations: React.FC = () => {
     {
       title: t('common.actions'),
       key: 'action',
-      render: (_, record) => (
-        <>
-          <PermissionWrapper
-            requiredPermissions={['Edit Model']}
-            instPermissions={modelPermission}
-          >
-            <Button
-              type="link"
-              danger
-              onClick={() => showDeleteConfirm(record.model_asst_id)}
+      render: (_, record) => {
+        const contextLink = record.context_link === 'include' || record.context_link === 'exclude'
+          ? record.context_link
+          : 'follow';
+        return (
+          <>
+            {modelId === 'application' ? (
+              <PermissionWrapper
+                requiredPermissions={['Edit Model']}
+                instPermissions={modelPermission}
+              >
+                <Dropdown
+                  menu={{
+                    selectable: true,
+                    selectedKeys: [contextLink],
+                    items: [
+                      {
+                        key: 'follow',
+                        label: t('Model.ciContextFollow'),
+                        onClick: () => updateContextLink(record.model_asst_id, 'follow'),
+                      },
+                      {
+                        key: 'include',
+                        label: t('Model.ciContextInclude'),
+                        onClick: () => updateContextLink(record.model_asst_id, 'include'),
+                      },
+                      {
+                        key: 'exclude',
+                        label: t('Model.ciContextExclude'),
+                        onClick: () => updateContextLink(record.model_asst_id, 'exclude'),
+                      },
+                    ],
+                  }}
+                >
+                  <Button type="link">{t('Model.ciContextMore')}</Button>
+                </Dropdown>
+              </PermissionWrapper>
+            ) : null}
+            <PermissionWrapper
+              requiredPermissions={['Edit Model']}
+              instPermissions={modelPermission}
             >
-              {t('common.delete')}
-            </Button>
-          </PermissionWrapper>
-        </>
-      ),
+              <Button
+                type="link"
+                danger
+                onClick={() => showDeleteConfirm(record.model_asst_id)}
+              >
+                {t('common.delete')}
+              </Button>
+            </PermissionWrapper>
+          </>
+        );
+      },
     },
   ];
 
@@ -270,11 +361,56 @@ const Associations: React.FC = () => {
     setPagination(pagination);
   };
 
+  const loadIslandCounts = async () => {
+    if (!modelId) return;
+    const counts = await getModelIslandCounts(modelId);
+    setIslandCounts(counts || {});
+  };
+
+  const updateContextLink = async (
+    modelAsstId: string,
+    contextLink: 'follow' | 'include' | 'exclude',
+  ) => {
+    try {
+      await setAssociationContextLink(modelAsstId, contextLink);
+      message.success(t('successfullyModified'));
+      await fetchData();
+    } catch {
+      // 请求层已提示失败
+    }
+  };
+
+  const updateQuickFilter = async (record: { model_asst_id: string }, quickFilter: boolean) => {
+    const previous = tableData;
+    setTableData((rows) => rows.map((row) => (
+      row.model_asst_id === record.model_asst_id ? { ...row, quick_filter: quickFilter } : row
+    )));
+    try {
+      await setAssociationQuickFilter(record.model_asst_id, quickFilter);
+    } catch {
+      setTableData(previous);
+    }
+  };
+
+  const updateRequired = async (record: { model_asst_id: string }, required: boolean) => {
+    const previous = tableData;
+    setTableData((rows) => rows.map((row) => (
+      row.model_asst_id === record.model_asst_id ? { ...row, required } : row
+    )));
+    try {
+      await setModelAssociationRequired(modelId!, { model_asst_id: record.model_asst_id, required });
+      await loadIslandCounts();
+    } catch {
+      setTableData(previous);
+    }
+  };
+
   const fetchData = async () => {
     setLoading(true);
     try {
       const data = await getModelAssociations(modelId!);
       setTableData(data);
+      await loadIslandCounts();
     } finally {
       setLoading(false);
     }
@@ -311,6 +447,7 @@ const Associations: React.FC = () => {
         setAssoTypeList(assoTypeData);
         setModelList(modelListFromContext);
         setTableData(assoTableData);
+        loadIslandCounts().catch(() => setIslandCounts({}));
         pagination.total = res[1].length || 0;
         setPagination(pagination);
       })
@@ -320,48 +457,53 @@ const Associations: React.FC = () => {
   };
 
   return (
-    <div>
+    <div className="min-w-0 w-full">
       <div>
-        <div className="nav-box flex justify-end mb-[16px]">
-          <div className="left-side w-[240px] mr-[8px]">
-            <Input
-              placeholder={t('common.search')}
-              value={searchText}
-              allowClear
-              onChange={onSearchTxtChange}
-              onPressEnter={onTxtPressEnter}
-              onClear={onTxtClear}
-            />
-          </div>
-          <div className="right-side">
+        <Alert className="mb-4" type="info" showIcon message={t('Governance.relationTip')} />
+        {modelId === 'application' ? (
+          <Alert className="mb-4" type="info" showIcon message={t('Model.ciContextHint')} />
+        ) : null}
+        <SearchActionBar
+          className="mb-4"
+          spacing="flush"
+          searchClassName="!w-[240px]"
+          searchProps={{
+            placeholder: t('common.search'),
+            value: searchText,
+            allowClear: true,
+            onChange: onSearchTxtChange,
+            onSearch: onTxtPressEnter,
+            onClear: onTxtClear,
+          }}
+          actions={(
             <PermissionWrapper
               requiredPermissions={['Edit Model']}
               instPermissions={modelPermission}
             >
-              <Button
-                danger
-                className="mr-[8px]"
-                disabled={!selectedRowKeys.length}
-                loading={batchDeleting}
-                onClick={showBatchDeleteConfirm}
-              >
-                {t('common.batchDelete')}
-                {selectedRowKeys.length > 0 ? `(${selectedRowKeys.length})` : ''}
-              </Button>
-              <Button
-                type="primary"
-                className="mr-[8px]"
-                icon={<PlusOutlined />}
-                onClick={() => showAssoModal('add')}
-              >
-                {t('common.addNew')}
-              </Button>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  danger
+                  disabled={!selectedRowKeys.length}
+                  loading={batchDeleting}
+                  onClick={showBatchDeleteConfirm}
+                >
+                  {t('common.batchDelete')}
+                  {selectedRowKeys.length > 0 ? `(${selectedRowKeys.length})` : ''}
+                </Button>
+                <Button
+                  type="primary"
+                  icon={<PlusOutlined />}
+                  onClick={() => showAssoModal('add')}
+                >
+                  {t('common.new')}
+                </Button>
+              </div>
             </PermissionWrapper>
-          </div>
-        </div>
+          )}
+        />
         <CustomTable
           size="middle"
-          scroll={{ y: 'calc(100vh - 340px)' }}
+          scroll={{ y: 'calc(100vh - 321px)' }}
           columns={columns}
           dataSource={tableData}
           pagination={pagination}

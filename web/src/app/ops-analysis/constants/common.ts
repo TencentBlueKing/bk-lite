@@ -9,10 +9,16 @@ export const getChartTypeList = (): ChartTypeItem[] => {
     { label: 'dataSource.barChart', value: 'bar' },
     { label: 'dataSource.pieChart', value: 'pie' },
     { label: 'dataSource.singleValue', value: 'single' },
+    { label: 'dataSource.multiValue', value: 'multiValue' },
     { label: 'dataSource.gauge', value: 'gauge' },
     { label: 'dataSource.table', value: 'table' },
     { label: 'dataSource.eventTable', value: 'eventTable' },
+    { label: 'dataSource.eventTimeline', value: 'eventTimeline' },
     { label: 'dataSource.topN', value: 'topN' },
+    { label: 'dataSource.radar', value: 'radar' },
+    { label: 'dataSource.cardList', value: 'cardList' },
+    { label: 'dataSource.nodeGraph', value: 'nodeGraph' },
+    { label: 'dataSource.topologyMap', value: 'topologyMap' },
   ];
 };
 

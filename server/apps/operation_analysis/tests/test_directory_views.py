@@ -1,6 +1,6 @@
 """目录/仪表盘/拓扑/架构 视图、序列化器、目录服务与树构建的覆盖测试。
 
-对照 spec/prd/运营分析：视图按组织隔离、内置对象只读、目录树聚合各类画布节点。
+对照 specs/capabilities/legacy-prd-运营分析-运营分析.md：视图按组织隔离、内置对象只读、目录树聚合各类画布节点。
 """
 
 import json
@@ -10,7 +10,7 @@ from rest_framework import status
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.test import APIRequestFactory, force_authenticate
 
-from apps.operation_analysis.models.models import Architecture, Dashboard, Directory, Topology
+from apps.operation_analysis.models.models import Architecture, Dashboard, Directory, Report, Screen, Topology
 from apps.operation_analysis.services.directory_service import DictDirectoryService
 from apps.operation_analysis.services.node_tree import TreeNodeBuilder
 from apps.operation_analysis.views import view as view_module
@@ -24,7 +24,8 @@ def _request(method, path, user, data=None, team="1", include_children="0"):
         request = fn(path)
     else:
         request = fn(path, data=data, format="json")
-    request.COOKIES["current_team"] = team
+    if team is not None:
+        request.COOKIES["current_team"] = team
     request.COOKIES["include_children"] = include_children
     force_authenticate(request, user=user)
     return request
@@ -140,6 +141,110 @@ def test_directory_partial_update_builtin_is_forbidden(authenticated_user):
 
 
 @pytest.mark.django_db
+@pytest.mark.integration
+def test_directory_partial_update_builtin_allows_visibility_only(authenticated_user):
+    user = _superuser(authenticated_user)
+    builtin = Directory.objects.create(name="内置目录可见性", groups=[1], is_build_in=True, build_in_key="visibility-directory")
+    request = _request("patch", f"/directory/{builtin.id}/", user, data={"groups": [1, 2]})
+
+    response = view_module.DirectoryModelViewSet.as_view({"patch": "partial_update"})(request, pk=str(builtin.id))
+    _render(response)
+
+    builtin.refresh_from_db()
+    assert response.status_code == status.HTTP_200_OK
+    assert builtin.name == "内置目录可见性"
+    assert builtin.groups == [1, 2]
+
+
+@pytest.mark.django_db
+@pytest.mark.integration
+@pytest.mark.parametrize("invalid_groups", [[1, 2.0], [1, True], [1, "2"], [1, {"id": 2}]])
+def test_directory_partial_update_builtin_rejects_non_integer_group_ids(authenticated_user, invalid_groups):
+    user = _superuser(authenticated_user)
+    builtin = Directory.objects.create(
+        name="内置目录非法组织类型",
+        groups=[1],
+        is_build_in=True,
+        build_in_key="visibility-directory-invalid-groups",
+    )
+    request = _request("patch", f"/directory/{builtin.id}/", user, data={"groups": invalid_groups})
+
+    response = view_module.DirectoryModelViewSet.as_view({"patch": "partial_update"})(request, pk=str(builtin.id))
+    _render(response)
+
+    builtin.refresh_from_db()
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert builtin.groups == [1]
+
+
+@pytest.mark.django_db
+@pytest.mark.integration
+def test_directory_partial_update_builtin_visibility_allows_operator(authenticated_user):
+    authenticated_user.is_superuser = False
+    authenticated_user.permission = {"ops-analysis": {"view-EditCatalogue"}}
+    authenticated_user.group_list = [{"id": 1, "name": "Default"}, {"id": 2, "name": "Other"}]
+    builtin = Directory.objects.create(
+        name="内置目录操作员可见性",
+        groups=[1],
+        is_build_in=True,
+        build_in_key="visibility-directory-operator",
+    )
+    request = _request("patch", f"/directory/{builtin.id}/", authenticated_user, data={"groups": [1, 2]})
+
+    response = view_module.DirectoryModelViewSet.as_view({"patch": "partial_update"})(request, pk=str(builtin.id))
+    _render(response)
+
+    builtin.refresh_from_db()
+    assert response.status_code == status.HTTP_200_OK
+    assert builtin.name == "内置目录操作员可见性"
+    assert builtin.groups == [1, 2]
+
+
+@pytest.mark.django_db
+@pytest.mark.integration
+def test_directory_partial_update_builtin_visibility_requires_edit_permission(authenticated_user):
+    builtin = Directory.objects.create(
+        name="内置目录权限边界",
+        groups=[1],
+        is_build_in=True,
+        build_in_key="visibility-directory-permission",
+    )
+    request = _request("patch", f"/directory/{builtin.id}/", authenticated_user, data={"groups": [1, 2]})
+
+    response = view_module.DirectoryModelViewSet.as_view({"patch": "partial_update"})(request, pk=str(builtin.id))
+
+    builtin.refresh_from_db()
+    assert response.status_code == status.HTTP_403_FORBIDDEN
+    assert builtin.groups == [1]
+
+
+@pytest.mark.django_db
+@pytest.mark.integration
+def test_directory_partial_update_builtin_rejects_visibility_mixed_with_content(authenticated_user):
+    user = _superuser(authenticated_user)
+    builtin = Directory.objects.create(
+        name="内置目录混合字段",
+        groups=[1],
+        is_build_in=True,
+        build_in_key="visibility-directory-mixed-fields",
+    )
+    request = _request(
+        "patch",
+        f"/directory/{builtin.id}/",
+        user,
+        data={"groups": [1, 2], "name": "不允许改名"},
+    )
+
+    response = view_module.DirectoryModelViewSet.as_view({"patch": "partial_update"})(request, pk=str(builtin.id))
+    _render(response)
+
+    builtin.refresh_from_db()
+    assert response.status_code == status.HTTP_403_FORBIDDEN
+    assert builtin.name == "内置目录混合字段"
+    assert builtin.groups == [1]
+
+
+@pytest.mark.django_db
 def test_directory_partial_update_normal_superuser(authenticated_user):
     user = _superuser(authenticated_user)
     obj = Directory.objects.create(name="原名", groups=[1], created_by="testuser")
@@ -149,6 +254,7 @@ def test_directory_partial_update_normal_superuser(authenticated_user):
 
     assert response.status_code == status.HTTP_200_OK
     assert payload["data"]["desc"] == "新描述"
+    assert payload["data"]["permissions"] == ["View", "Operate"]
 
 
 # --------------------------------------------------------------------------
@@ -229,6 +335,180 @@ def test_dashboard_update_builtin_forbidden(authenticated_user):
     assert response.status_code == status.HTTP_403_FORBIDDEN
 
 
+@pytest.mark.django_db
+@pytest.mark.integration
+def test_dashboard_partial_update_builtin_allows_visibility_only(authenticated_user):
+    user = _superuser(authenticated_user)
+    directory = Directory.objects.create(name="内置盘目录", groups=[1, 2], created_by="system")
+    builtin = Dashboard.objects.create(
+        name="内置盘可见性",
+        groups=[1],
+        directory=directory,
+        is_build_in=True,
+        build_in_key="visibility-dashboard",
+    )
+    request = _request("patch", f"/dashboard/{builtin.id}/", user, data={"groups": [1, 2]})
+
+    response = view_module.DashboardModelViewSet.as_view({"patch": "partial_update"})(request, pk=str(builtin.id))
+    _render(response)
+
+    builtin.refresh_from_db()
+    assert response.status_code == status.HTTP_200_OK
+    assert builtin.name == "内置盘可见性"
+    assert builtin.groups == [1, 2]
+
+
+_BUILTIN_CANVAS_VIEWSETS = [
+    (Dashboard, "DashboardModelViewSet"),
+    (Topology, "TopologyModelViewSet"),
+    (Architecture, "ArchitectureModelViewSet"),
+    (Screen, "ScreenModelViewSet"),
+    (Report, "ReportModelViewSet"),
+]
+
+
+def _create_builtin_canvas(model, viewset_name, *, root_groups, child_groups, canvas_groups):
+    root = Directory.objects.create(name=f"根-{viewset_name}", groups=root_groups, created_by="system")
+    child = Directory.objects.create(
+        name=f"子-{viewset_name}",
+        groups=child_groups,
+        parent=root,
+        created_by="system",
+    )
+    return model.objects.create(
+        name=f"内置-{viewset_name}",
+        desc="原始描述",
+        groups=canvas_groups,
+        directory=child,
+        is_build_in=True,
+        build_in_key=f"visibility-{viewset_name}",
+    )
+
+
+@pytest.mark.django_db
+@pytest.mark.integration
+@pytest.mark.parametrize("model,viewset_name", _BUILTIN_CANVAS_VIEWSETS)
+def test_builtin_canvas_partial_update_rejects_groups_outside_directory_chain(authenticated_user, model, viewset_name):
+    user = _superuser(authenticated_user)
+    builtin = _create_builtin_canvas(
+        model,
+        viewset_name,
+        root_groups=[1],
+        child_groups=[1, 2],
+        canvas_groups=[1],
+    )
+    request = _request("patch", f"/canvas/{builtin.id}/", user, data={"groups": [2]})
+
+    response = getattr(view_module, viewset_name).as_view({"patch": "partial_update"})(request, pk=str(builtin.id))
+    payload = _render(response)
+
+    builtin.refresh_from_db()
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert "超出目录可见范围" in json.dumps(payload, ensure_ascii=False)
+    assert builtin.groups == [1]
+    assert builtin.name == f"内置-{viewset_name}"
+    assert builtin.desc == "原始描述"
+
+
+@pytest.mark.django_db
+@pytest.mark.integration
+@pytest.mark.parametrize("model,viewset_name", _BUILTIN_CANVAS_VIEWSETS)
+def test_builtin_canvas_partial_update_rejects_non_group_fields(authenticated_user, model, viewset_name):
+    user = _superuser(authenticated_user)
+    builtin = _create_builtin_canvas(
+        model,
+        viewset_name,
+        root_groups=[1, 2],
+        child_groups=[1, 2],
+        canvas_groups=[1],
+    )
+    request = _request(
+        "patch",
+        f"/canvas/{builtin.id}/",
+        user,
+        data={"groups": [1, 2], "name": "不允许改名", "desc": "不允许改描述"},
+    )
+
+    response = getattr(view_module, viewset_name).as_view({"patch": "partial_update"})(request, pk=str(builtin.id))
+    _render(response)
+
+    builtin.refresh_from_db()
+    assert response.status_code == status.HTTP_403_FORBIDDEN
+    assert builtin.groups == [1]
+    assert builtin.name == f"内置-{viewset_name}"
+    assert builtin.desc == "原始描述"
+
+
+@pytest.mark.django_db
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    "model,viewset_name",
+    [item for item in _BUILTIN_CANVAS_VIEWSETS if item[0] is not Dashboard],
+)
+def test_builtin_canvas_partial_update_allows_groups_within_directory_chain(authenticated_user, model, viewset_name):
+    user = _superuser(authenticated_user)
+    builtin = _create_builtin_canvas(
+        model,
+        viewset_name,
+        root_groups=[1, 2],
+        child_groups=[1, 2],
+        canvas_groups=[1],
+    )
+    request = _request("patch", f"/canvas/{builtin.id}/", user, data={"groups": [2]})
+
+    response = getattr(view_module, viewset_name).as_view({"patch": "partial_update"})(request, pk=str(builtin.id))
+    _render(response)
+
+    builtin.refresh_from_db()
+    assert response.status_code == status.HTTP_200_OK
+    assert builtin.groups == [2]
+    assert builtin.name == f"内置-{viewset_name}"
+    assert builtin.desc == "原始描述"
+
+
+@pytest.mark.django_db
+@pytest.mark.integration
+def test_builtin_canvas_partial_update_allows_catalogue_editor(authenticated_user):
+    authenticated_user.is_superuser = False
+    authenticated_user.permission = {"ops-analysis": {"view-EditCatalogue"}}
+    authenticated_user.group_list = [{"id": 1, "name": "Default"}, {"id": 2, "name": "Other"}]
+    builtin = _create_builtin_canvas(
+        Dashboard,
+        "catalogue-editor",
+        root_groups=[1, 2],
+        child_groups=[1, 2],
+        canvas_groups=[1],
+    )
+    request = _request("patch", f"/dashboard/{builtin.id}/", authenticated_user, data={"groups": [1, 2]})
+
+    response = view_module.DashboardModelViewSet.as_view({"patch": "partial_update"})(request, pk=str(builtin.id))
+    _render(response)
+
+    builtin.refresh_from_db()
+    assert response.status_code == status.HTTP_200_OK
+    assert builtin.groups == [1, 2]
+    assert builtin.name == "内置-catalogue-editor"
+
+
+@pytest.mark.django_db
+@pytest.mark.integration
+def test_catalogue_editor_cannot_partial_update_custom_canvas(authenticated_user):
+    authenticated_user.is_superuser = False
+    authenticated_user.permission = {"ops-analysis": {"view-EditCatalogue"}}
+    authenticated_user.group_list = [{"id": 1, "name": "Default"}]
+    directory = Directory.objects.create(name="自定义目录", groups=[1], created_by="owner")
+    canvas = Dashboard.objects.create(name="自定义盘", desc="原始描述", groups=[1], directory=directory, created_by="owner")
+    request = _request("patch", f"/dashboard/{canvas.id}/", authenticated_user, data={"groups": [1], "name": "改名"})
+
+    response = view_module.DashboardModelViewSet.as_view({"patch": "partial_update"})(request, pk=str(canvas.id))
+    _render(response)
+
+    canvas.refresh_from_db()
+    assert response.status_code == status.HTTP_403_FORBIDDEN
+    assert canvas.name == "自定义盘"
+    assert canvas.groups == [1]
+
+
 # --------------------------------------------------------------------------
 # DirectoryChainVisibilityMixin（组织超出目录可见范围）
 # --------------------------------------------------------------------------
@@ -272,6 +552,39 @@ def test_tree_endpoint_builds_nested_structure(authenticated_user):
     assert any(g["type"] == "dashboard" for g in child_node["children"])
 
 
+@pytest.mark.django_db
+def test_tree_shows_peer_org_dashboard_without_instance_permission(authenticated_user):
+    """同组织非创建者时，目录树仍应展示画布（不依赖实例数据权限）。"""
+    authenticated_user.is_superuser = False
+    authenticated_user.group_list = [{"id": 1, "name": "Default"}]
+    authenticated_user.username = "peer-user"
+    authenticated_user.permission = {"ops-analysis": {"view-View"}}
+
+    root = Directory.objects.create(name="组织目录", groups=[1], created_by="owner")
+    Dashboard.objects.create(name="他人仪表盘", groups=[1], directory=root, created_by="owner")
+
+    request = _request("get", "/directory/tree/", authenticated_user)
+    response = view_module.DirectoryModelViewSet.as_view({"get": "tree"})(request)
+    payload = _render(response)
+
+    assert response.status_code == status.HTTP_200_OK
+    root_node = next(n for n in payload["data"] if n["data_id"] == root.id)
+    assert any(child["type"] == "dashboard" and child["name"] == "他人仪表盘" for child in root_node["children"])
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("team", [None, "not-a-number"])
+def test_tree_endpoint_rejects_missing_or_invalid_current_team(authenticated_user, team):
+    user = _superuser(authenticated_user)
+    request = _request("get", "/directory/tree/", user, team=team)
+
+    response = view_module.DirectoryModelViewSet.as_view({"get": "tree"})(request)
+    payload = _render(response)
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert "current_team cookie 缺失或格式错误" in payload["message"]
+
+
 # --------------------------------------------------------------------------
 # DictDirectoryService 模块数据
 # --------------------------------------------------------------------------
@@ -285,6 +598,20 @@ def test_get_directory_modules_data_dashboard(authenticated_user):
 
     assert result["count"] == 1
     assert "【目录X】盘1" == result["items"][0]["name"]
+
+
+@pytest.mark.django_db
+def test_get_directory_modules_data_preloads_directories(authenticated_user, django_assert_num_queries):
+    first_directory = Directory.objects.create(name="目录一", groups=[1], created_by="testuser")
+    second_directory = Directory.objects.create(name="目录二", groups=[1], created_by="testuser")
+    Dashboard.objects.create(name="盘一", groups=[1], directory=first_directory, created_by="testuser")
+    Dashboard.objects.create(name="盘二", groups=[1], directory=second_directory, created_by="testuser")
+
+    with django_assert_num_queries(2):
+        result = DictDirectoryService.get_directory_modules_data("dashboard", page=1, page_size=10, group_id=1)
+
+    assert result["count"] == 2
+    assert {item["name"] for item in result["items"]} == {"【目录一】盘一", "【目录二】盘二"}
 
 
 @pytest.mark.django_db
@@ -346,9 +673,11 @@ def test_tree_node_builder_topology_and_architecture_nodes(authenticated_user):
 def test_canvas_registry_contains_all_first_class_canvas_types():
     from apps.operation_analysis.services.canvas.registry import CANVAS_TYPE_REGISTRY
 
-    assert set(CANVAS_TYPE_REGISTRY.keys()) == {"dashboard", "topology", "architecture", "screen", "report"}
+    assert set(CANVAS_TYPE_REGISTRY.keys()) == {"dashboard", "topology", "architecture", "screen", "report", "networkTopology"}
     assert CANVAS_TYPE_REGISTRY["screen"].permission_key == "directory.screen"
     assert CANVAS_TYPE_REGISTRY["report"].section_name == "reports"
+    assert CANVAS_TYPE_REGISTRY["networkTopology"].model.__name__ == "NetworkTopology"
+    assert CANVAS_TYPE_REGISTRY["networkTopology"].section_name == "network_topologies"
 
 
 def test_all_canvas_serializers_share_canvas_object_base():
@@ -405,8 +734,97 @@ def test_screen_and_report_create_with_directory_succeed(authenticated_user):
     assert screen_payload["data"]["name"] == "值班大屏"
     assert report_response.status_code == status.HTTP_201_CREATED
     assert report_payload["data"]["name"] == "周报"
+    assert report_payload["data"]["view_sets"] == {
+        "schema_version": 1,
+        "filters": [],
+        "sections": [],
+    }
     assert Screen.objects.filter(name="值班大屏", directory=directory).exists()
     assert Report.objects.filter(name="周报", directory=directory).exists()
+
+
+@pytest.mark.django_db
+def test_report_view_sets_update_requires_current_version(authenticated_user):
+    from apps.operation_analysis.models.models import Report
+
+    user = _superuser(authenticated_user)
+    directory = Directory.objects.create(name="并发报表目录", groups=[1], created_by="testuser")
+    report = Report.objects.create(
+        name="并发周报",
+        groups=[1],
+        directory=directory,
+        created_by="testuser",
+        view_sets={"schema_version": 1, "filters": [], "sections": []},
+    )
+    stale_version = report.updated_at.isoformat()
+    report.name = "其他用户已修改"
+    report.save(update_fields=["name", "updated_at"])
+
+    request = _request(
+        "patch",
+        f"/report/{report.id}/",
+        user,
+        data={
+            "expected_updated_at": stale_version,
+            "view_sets": {"schema_version": 1, "filters": [], "sections": []},
+        },
+    )
+    response = view_module.ReportModelViewSet.as_view({"patch": "partial_update"})(request, pk=str(report.id))
+    _render(response)
+
+    report.refresh_from_db()
+    assert response.status_code == status.HTTP_409_CONFLICT
+    assert report.view_sets["filters"] == []
+
+
+@pytest.mark.django_db
+def test_report_view_sets_update_accepts_matching_version(authenticated_user):
+    from apps.operation_analysis.models.models import Report
+
+    user = _superuser(authenticated_user)
+    directory = Directory.objects.create(name="保存报表目录", groups=[1], created_by="testuser")
+    report = Report.objects.create(
+        name="可保存周报",
+        groups=[1],
+        directory=directory,
+        created_by="testuser",
+        view_sets={"schema_version": 1, "filters": [], "sections": []},
+    )
+    Report.objects.filter(pk=report.pk).update(updated_at=report.updated_at.replace(microsecond=654321))
+    detail_request = _request("get", f"/report/{report.id}/", user)
+    detail_response = view_module.ReportModelViewSet.as_view({"get": "retrieve"})(detail_request, pk=str(report.id))
+    detail_payload = _render(detail_response)
+    assert ".654321" in detail_payload["data"]["updated_at"]
+
+    request = _request(
+        "patch",
+        f"/report/{report.id}/",
+        user,
+        data={
+            "expected_updated_at": detail_payload["data"]["updated_at"],
+            "view_sets": {
+                "schema_version": 1,
+                "filters": [
+                    {
+                        "id": "billing_period__dateRange",
+                        "key": "billing_period",
+                        "name": "账期",
+                        "type": "dateRange",
+                        "order": 0,
+                        "enabled": True,
+                    }
+                ],
+                "sections": [],
+            },
+        },
+    )
+    response = view_module.ReportModelViewSet.as_view({"patch": "partial_update"})(request, pk=str(report.id))
+    payload = _render(response)
+
+    report.refresh_from_db()
+    assert response.status_code == status.HTTP_200_OK
+    assert payload["data"]["view_sets"]["filters"][0]["key"] == "billing_period"
+    assert report.view_sets["filters"][0]["key"] == "billing_period"
 
 
 @pytest.mark.django_db

@@ -1,13 +1,38 @@
 import json
-from typing import Dict, List, Any, Optional
 import uuid
+from typing import Any, Dict, List, Optional
+
+from django.db import transaction
 from django.utils import timezone
-from apps.alerts.models.models import Alert, Event, Level
-from apps.alerts.models.alert_operator import AlarmStrategy
-from apps.alerts.constants.constants import AlertStatus, SessionStatus, LevelType
+
+from apps.alerts.aggregation.batching import AGGREGATION_BATCH_SIZE
+from apps.alerts.aggregation.builder.event_reducer import EventFieldReducer
 from apps.alerts.aggregation.window.factory import WindowFactory
+from apps.alerts.constants.constants import AlertStatus, EventAction, LevelType, SessionStatus
+from apps.alerts.enrichment.merge import merge_namespace_payload
+from apps.alerts.models.alert_operator import AlarmStrategy
+from apps.alerts.models.models import Alert, Event, Level
+from apps.alerts.service.monitor_sources import remember_snapshot
 from apps.alerts.utils.permission_scope import normalize_team_ids
+from apps.alerts.utils.queryset import iter_queryset_in_pk_batches
 from apps.core.logger import alert_logger as logger
+
+MAX_ALERT_OWNERS = 50
+# 全量归约写回的字段。不含状态、级别和事件时间，避免覆盖锁外期间的并发变更。
+REDUCED_ALERT_FIELDS = (
+    "source_name",
+    "push_source_ids",
+    "resource_id",
+    "resource_name",
+    "resource_type",
+    "item",
+    "labels",
+    "enrichment",
+    "enrichment_meta",
+    "dimensions",
+    "monitor_objects",
+    "owners",
+)
 
 
 class AlertBuilder:
@@ -29,11 +54,7 @@ class AlertBuilder:
             set: ALERT类型的level_id集合，如{0, 1, 2}
         """
         if cls._valid_alert_levels is None:
-            cls._valid_alert_levels = set(
-                Level.objects.filter(level_type=LevelType.ALERT).values_list(
-                    "level_id", flat=True
-                )
-            )
+            cls._valid_alert_levels = set(Level.objects.filter(level_type=LevelType.ALERT).values_list("level_id", flat=True))
             logger.info("[AlertBuild] 加载ALERT类型有效级别: %s", sorted(cls._valid_alert_levels))
         return cls._valid_alert_levels
 
@@ -75,21 +96,24 @@ class AlertBuilder:
             mapped_level = sorted_levels[0]
             logger.debug(
                 "[AlertBuild] Event级别%s比ALERT最严重级别还严重，映射到%s(最严重)",
-                level_id, mapped_level,
+                level_id,
+                mapped_level,
             )
         elif level_id > sorted_levels[-1]:
             # Event比ALERT最轻微的级别还要轻微，映射到ALERT最轻微级别
             mapped_level = sorted_levels[-1]
             logger.warning(
                 "[AlertBuild] Event级别%s(更轻微)超出ALERT范围，映射到%s(ALERT最轻微级别)",
-                level_id, mapped_level,
+                level_id,
+                mapped_level,
             )
         else:
             # 在范围内但不存在，向更严重方向取最接近的有效值
             mapped_level = max(lvl for lvl in sorted_levels if lvl < level_id)
             logger.debug(
                 "[AlertBuild] Event级别%s不存在于ALERT，向严重方向映射到%s",
-                level_id, mapped_level,
+                level_id,
+                mapped_level,
             )
 
         return str(mapped_level)
@@ -120,24 +144,26 @@ class AlertBuilder:
 
     @staticmethod
     def _merge_enrichment(events) -> dict:
-        """按命名空间合并成员事件 enrichment：首条非空者优先。"""
-        merged = {}
+        """合并成员事件 enrichment；命名空间保持稳定对象，冲突写入 _meta。"""
+        merged_by_namespace = {}
         for event in events:
             data = getattr(event, "enrichment", None) or {}
             for namespace, payload in data.items():
-                if namespace not in merged and payload:
-                    merged[namespace] = payload
-        return merged
+                if not payload:
+                    continue
+                existing = merged_by_namespace.get(namespace)
+                if existing is None:
+                    merged_by_namespace[namespace], _ = merge_namespace_payload({}, payload)
+                elif existing != payload:
+                    merged_by_namespace[namespace], _ = merge_namespace_payload(existing, payload)
+        return merged_by_namespace
 
     @staticmethod
     def _get_consistent_labels(events: List[Event]) -> Dict[str, Any]:
         if not events:
             return {}
 
-        serialized_labels = [
-            json.dumps(event.labels or {}, sort_keys=True, ensure_ascii=False)
-            for event in events
-        ]
+        serialized_labels = [json.dumps(event.labels or {}, sort_keys=True, ensure_ascii=False) for event in events]
 
         if len(set(serialized_labels)) == 1:
             return events[0].labels or {}
@@ -145,69 +171,135 @@ class AlertBuilder:
         return {}
 
     @staticmethod
-    def _resolve_standard_fields(events) -> Dict[str, Any]:
-        event_list = list(events)
-        if not event_list:
-            return {
-                "source_name": None,
-                "resource_id": None,
-                "resource_name": None,
-                "resource_type": None,
-                "item": None,
-                "labels": {},
-                "enrichment": {},
-            }
-
+    def _merge_enrichment_meta(events) -> dict:
+        status_counts: Dict[str, int] = {}
+        event_count = 0
+        for event in events:
+            event_count += 1
+            status = (getattr(event, "enrichment_meta", None) or {}).get("status", "skipped")
+            status_counts[status] = status_counts.get(status, 0) + 1
         return {
-            "source_name": AlertBuilder._get_unique_scalar_value(
-                [event.source.name for event in event_list]
-            ),
-            "resource_id": AlertBuilder._get_unique_scalar_value(
-                [event.resource_id for event in event_list]
-            ),
-            "resource_name": AlertBuilder._get_unique_scalar_value(
-                [event.resource_name for event in event_list]
-            ),
-            "resource_type": AlertBuilder._get_unique_scalar_value(
-                [event.resource_type for event in event_list]
-            ),
-            "item": AlertBuilder._get_unique_scalar_value(
-                [event.item for event in event_list]
-            ),
-            "labels": AlertBuilder._get_consistent_labels(event_list),
-            "enrichment": AlertBuilder._merge_enrichment(event_list),
+            "schema_version": 1,
+            "event_count": event_count,
+            "status_counts": status_counts,
         }
 
     @staticmethod
-    def _resolve_dimensions(events: List[Event], group_by_field: str) -> Dict[str, str]:
-        event_list = list(events)
-        if not event_list or not group_by_field:
-            return {}
-
-        dimension_names = [item.strip() for item in group_by_field.split(",") if item.strip()]
-        dimensions: Dict[str, str] = {}
-
-        for dimension_name in dimension_names:
-            values = set()
-            for event in event_list:
-                value = getattr(event, dimension_name, None)
-                if value is None:
+    def _collect_owners(events) -> list:
+        """创建事件责任人的有序并集。恢复和关闭事件不参与。"""
+        owners = []
+        seen = set()
+        for event in events:
+            if getattr(event, "action", None) != EventAction.CREATED:
+                continue
+            for name in getattr(event, "assignee", None) or []:
+                if not isinstance(name, str):
                     continue
-                normalized_value = str(value).strip()
-                if normalized_value:
-                    values.add(normalized_value)
-
-            if len(values) == 1:
-                dimensions[dimension_name] = values.pop()
-
-        return dimensions
+                username = name.strip()
+                if not username or username in seen:
+                    continue
+                seen.add(username)
+                owners.append(username)
+                if len(owners) >= MAX_ALERT_OWNERS:
+                    return owners
+        return owners
 
     @staticmethod
-    def _get_events_by_ids(event_ids: List) -> List[Event]:
-        return list(
-            Event.objects.select_related("source")
-            .filter(event_id__in=event_ids)
-            .order_by("pk")
+    def _reduce_events(events, group_by_field: str = "") -> EventFieldReducer:
+        reducer = EventFieldReducer(group_by_field)
+        batch = []
+        for event in events:
+            batch.append(event)
+            if len(batch) >= AGGREGATION_BATCH_SIZE:
+                reducer.consume(batch)
+                batch = []
+        if batch:
+            reducer.consume(batch)
+        return reducer
+
+    @staticmethod
+    def _resolve_standard_fields(events) -> Dict[str, Any]:
+        return AlertBuilder._reduce_events(events).standard_fields()
+
+    @staticmethod
+    def _resolve_dimensions(events: List[Event], group_by_field: str) -> Dict[str, str]:
+        if not group_by_field:
+            return {}
+        return AlertBuilder._reduce_events(events, group_by_field).dimensions()
+
+    @staticmethod
+    def _pk_batches_for_event_ids(event_ids: List):
+        if not event_ids:
+            return
+        # 只取主键。按 event_id 找行时不需要把 raw_data 解出来。
+        pks = list(Event.objects.filter(event_id__in=event_ids).order_by("pk").values_list("pk", flat=True))
+        for offset in range(0, len(pks), AGGREGATION_BATCH_SIZE):
+            yield pks[offset : offset + AGGREGATION_BATCH_SIZE]
+
+    @staticmethod
+    def _link_pk_batches(alert: Alert, pk_batches) -> int:
+        added = 0
+        for pks in pk_batches or []:
+            if not pks:
+                continue
+            existing = set(alert.events.filter(pk__in=pks).values_list("pk", flat=True))
+            new_pks = [pk for pk in pks if pk not in existing]
+            if not new_pks:
+                continue
+            alert.events.add(*new_pks)
+            added += len(new_pks)
+        return added
+
+    @staticmethod
+    def _fill_reduced_fields(alert: Alert, group_by_field: str) -> int:
+        reducer = EventFieldReducer(group_by_field)
+        # 归约不读原始报文。defer 必须留在游标查询上，避免把 raw_data 解出来。
+        related = alert.events.select_related("source").defer("raw_data")
+        consumed = 0
+        for batch in iter_queryset_in_pk_batches(related, AGGREGATION_BATCH_SIZE):
+            reducer.consume(batch)
+            consumed += len(batch)
+        fields = reducer.standard_fields()
+        alert.source_name = fields["source_name"]
+        alert.push_source_ids = fields["push_source_ids"]
+        alert.resource_id = fields["resource_id"]
+        alert.resource_name = fields["resource_name"]
+        alert.resource_type = fields["resource_type"]
+        alert.item = fields["item"]
+        alert.labels = fields["labels"]
+        alert.enrichment = fields["enrichment"]
+        alert.enrichment_meta = fields["enrichment_meta"]
+        alert.dimensions = reducer.dimensions()
+        alert.monitor_objects = reducer.monitor_objects
+        alert.owners = reducer.owners
+        return consumed
+
+    @staticmethod
+    def _linked_event_count(alert: Alert) -> int:
+        return alert.events.count()
+
+    @staticmethod
+    def _persist_reduced_fields(alert: Alert, group_by_field: str) -> None:
+        """在告警行锁外扫描历史事件，再用短锁写回归约字段。"""
+        for _attempt in range(2):
+            consumed = AlertBuilder._fill_reduced_fields(alert, group_by_field)
+            values = {name: getattr(alert, name) for name in REDUCED_ALERT_FIELDS}
+            with transaction.atomic():
+                locked = Alert.objects.select_for_update().get(pk=alert.pk)
+                if AlertBuilder._linked_event_count(locked) != consumed:
+                    continue
+                for name, value in values.items():
+                    setattr(locked, name, value)
+                locked.save(update_fields=list(REDUCED_ALERT_FIELDS))
+            remember_snapshot(alert)
+            return
+
+        stored = Alert.objects.get(pk=alert.pk)
+        for name in REDUCED_ALERT_FIELDS:
+            setattr(alert, name, getattr(stored, name))
+        logger.warning(
+            "[AlertAggregation] skip stale reduced fields alert_id=%s",
+            alert.alert_id,
         )
 
     @staticmethod
@@ -215,55 +307,60 @@ class AlertBuilder:
         aggregation_result: Dict[str, Any],
         strategy: AlarmStrategy,
         group_by_field: str = "",
+        window_end=None,
+        member_pk_batches=None,
     ) -> Alert:
         """
-        创建或更新Alert（并发安全版本）
+        创建或更新 Alert。
 
-        使用行级锁防止多进程并发创建相同fingerprint的Alert
+        更新先在短事务里挂上新事件并保存时间与级别，提交后释放告警行锁，
+        再在锁外做全量归约。调用方不要把恢复匹配包进同一个事务。
         """
         fingerprint = aggregation_result.get("fingerprint")
         event_ids = aggregation_result.get("event_ids", [])
+        if member_pk_batches is None:
+            member_pk_batches = AlertBuilder._pk_batches_for_event_ids(event_ids)
 
-        # 使用 select_for_update 行级锁确保并发安全
-        # 注意：必须在外层transaction.atomic()中调用（由aggregation_processor保证）
-        existing_alerts = Alert.objects.select_for_update().filter(
-            fingerprint=fingerprint,
-            status__in=AlertStatus.ACTIVATE_STATUS,
-        )
+        from apps.alerts.service.active_fingerprint import bind_active_fingerprint, claim_active_fingerprint
 
-        if existing_alerts.exists():
-            # 防御性检查：如果存在多个活跃Alert（理论上不应该发生）
-            alert_count = existing_alerts.count()
-            if alert_count > 1:
-                logger.warning(
-                    "[AlertBuild] 发现 %s 个相同fingerprint的活跃Alert: %s, 使用最新的Alert",
-                    alert_count, fingerprint,
+        with transaction.atomic():
+            lease, alert = claim_active_fingerprint(fingerprint)
+            if alert:
+                alert = AlertBuilder._update_existing_alert(
+                    alert,
+                    aggregation_result,
+                    member_pk_batches,
+                    strategy,
+                    window_end,
                 )
-
-            alert = existing_alerts.order_by("-updated_at").first()
-            return AlertBuilder._update_existing_alert(
-                alert, aggregation_result, event_ids, strategy
-            )
-        else:
-            # 不存在活跃Alert，创建新的
-            # 此时其他进程的select_for_update已被阻塞，等待锁释放后会看到新创建的Alert
-            return AlertBuilder._create_new_alert(
-                aggregation_result, strategy, event_ids, group_by_field
-            )
+                reduce_group_by = group_by_field or alert.group_by_field or ""
+                should_reduce = True
+            else:
+                alert = AlertBuilder._create_new_alert(
+                    aggregation_result,
+                    strategy,
+                    member_pk_batches,
+                    group_by_field,
+                    window_end,
+                )
+                bind_active_fingerprint(lease, alert)
+                should_reduce = False
+                reduce_group_by = ""
+        if should_reduce:
+            AlertBuilder._persist_reduced_fields(alert, reduce_group_by)
+        return alert
 
     @staticmethod
+    @transaction.atomic
     def _create_new_alert(
         result: Dict[str, Any],
         strategy: AlarmStrategy,
-        event_ids: List,
+        member_pk_batches,
         group_by_field: str,
+        window_end=None,
     ) -> Alert:
         alert_id = f"ALERT-{uuid.uuid4().hex.upper()}"
-        events = AlertBuilder._get_events_by_ids(event_ids) if event_ids else []
-        standard_fields = AlertBuilder._resolve_standard_fields(events)
-        dimensions = AlertBuilder._resolve_dimensions(events, group_by_field)
-
-        window_config = WindowFactory.create_from_strategy(strategy)
+        window_config = WindowFactory.create_from_strategy(strategy, window_end=window_end)
 
         is_session_alert = window_config.is_session_window
         session_timeout_minutes = getattr(window_config, "session_timeout_minutes", 0)
@@ -280,36 +377,43 @@ class AlertBuilder:
             status=AlertStatus.UNASSIGNED,
             first_event_time=result["first_event_time"],
             last_event_time=result["last_event_time"],
-            labels=standard_fields["labels"],
-            enrichment=standard_fields["enrichment"],
-            item=standard_fields["item"],
-            resource_id=standard_fields["resource_id"],
-            resource_name=standard_fields["resource_name"],
-            resource_type=standard_fields["resource_type"],
-            source_name=standard_fields["source_name"],
+            labels={},
+            enrichment={},
+            enrichment_meta={"schema_version": 1, "event_count": 0, "status_counts": {}},
+            item=None,
+            resource_id=None,
+            resource_name=None,
+            resource_type=None,
+            monitor_objects=[],
+            owners=[],
+            source_name=None,
+            push_source_ids=[],
             group_by_field=group_by_field,
-            dimensions=dimensions,
+            dimensions={},
             is_session_alert=is_session_alert,
-            session_status=SessionStatus.OBSERVING
-            if is_session_alert and session_timeout_minutes
-            else None,
-            session_end_time=window_config.get_session_end_time()
-            if is_session_alert and session_timeout_minutes
-            else None,
+            session_status=SessionStatus.OBSERVING if is_session_alert and session_timeout_minutes else None,
+            session_end_time=window_config.get_session_end_time() if is_session_alert and session_timeout_minutes else None,
             rule_id=strategy.id,  # 软关联告警策略
             team=AlertBuilder._get_safe_strategy_team(strategy),
         )
 
-        if events:
-            alert.events.add(*events)
+        added = AlertBuilder._link_pk_batches(alert, member_pk_batches)
+        # 新建告警只归约本批事件，写完后再注册创建回调，避免回调读到空字段。
+        AlertBuilder._fill_reduced_fields(alert, group_by_field)
+        alert.save(update_fields=[*REDUCED_ALERT_FIELDS, "updated_at"])
+        alert.aggregation_linked_new_events = added
 
-            # 初始化新创建Alert的缓存
-            AlertBuilder._alert_event_cache[alert.pk] = set(event_ids)
+        remember_snapshot(alert)
+
+        from apps.alerts.itsm.service import enqueue_creation
+
+        enqueue_creation(alert)
 
         from django.db import transaction
-        from apps.alerts.action.engine import ActionEngine
 
-        transaction.on_commit(lambda aid=alert.alert_id: ActionEngine.dispatch_async(aid, "created"))
+        from apps.alerts.service.alert_lifecycle import dispatch_alert_lifecycle
+
+        transaction.on_commit(lambda aid=alert.alert_id: dispatch_alert_lifecycle([aid], "created"))
 
         return alert
 
@@ -317,10 +421,12 @@ class AlertBuilder:
     def _update_existing_alert(
         alert: Alert,
         result: Dict[str, Any],
-        event_ids: List,
+        member_pk_batches,
         strategy: AlarmStrategy,
+        window_end=None,
     ) -> Alert:
-        events_to_validate = AlertBuilder._get_events_by_ids(event_ids) if event_ids else []
+        # 锁内只重读、挂接新事件并保存标量。历史归约在事务提交后进行。
+        alert = Alert.objects.select_for_update().get(pk=alert.pk)
         alert.last_event_time = result["last_event_time"]
         # 确保level在ALERT类型的有效范围内
         alert.level = AlertBuilder._map_event_level_to_alert(result["alert_level"])
@@ -331,54 +437,17 @@ class AlertBuilder:
             time_out = params.get("time_out", False)
 
             if time_out:
-                window_config = WindowFactory.create_from_strategy(strategy)
+                window_config = WindowFactory.create_from_strategy(strategy, window_end=window_end)
                 alert.session_end_time = window_config.get_session_end_time()
 
-        if event_ids:
-            # 性能优化：使用类级别缓存避免重复查询已关联的event_id
-            if alert.pk not in AlertBuilder._alert_event_cache:
-                AlertBuilder._alert_event_cache[alert.pk] = set(
-                    alert.events.values_list("event_id", flat=True)
-                )
-
-            existing_event_ids = AlertBuilder._alert_event_cache[alert.pk]
-            new_event_ids = [eid for eid in event_ids if eid not in existing_event_ids]
-
-            if new_event_ids:
-                new_events = Event.objects.filter(event_id__in=new_event_ids)
-                alert.events.add(*new_events)
-                # 更新缓存
-                existing_event_ids.update(new_event_ids)
-
-        standard_fields = AlertBuilder._resolve_standard_fields(
-            alert.events.select_related("source").all().order_by("pk")
-        )
-        dimensions = AlertBuilder._resolve_dimensions(
-            alert.events.all().order_by("pk"),
-            alert.group_by_field or "",
-        )
-        alert.source_name = standard_fields["source_name"]
-        alert.resource_id = standard_fields["resource_id"]
-        alert.resource_name = standard_fields["resource_name"]
-        alert.resource_type = standard_fields["resource_type"]
-        alert.item = standard_fields["item"]
-        alert.labels = standard_fields["labels"]
-        alert.enrichment = standard_fields["enrichment"]
-        alert.dimensions = dimensions
+        added = AlertBuilder._link_pk_batches(alert, member_pk_batches)
+        alert.aggregation_linked_new_events = added
         alert.save(
             update_fields=[
                 "last_event_time",
                 "level",
                 "updated_at",
                 "session_end_time",
-                "source_name",
-                "resource_id",
-                "resource_name",
-                "resource_type",
-                "item",
-                "labels",
-                "enrichment",
-                "dimensions",
             ]
         )
         return alert

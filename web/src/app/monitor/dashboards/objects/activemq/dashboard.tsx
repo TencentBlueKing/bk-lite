@@ -7,13 +7,12 @@ import {
   KpiSection,
   TrendSection,
   useFilteredChartPanels,
-  useFilteredSummaryCards
-} from '../common/dashboard-components';
+  useFilteredSummaryCards, DashboardSectionLabel } from '../common/dashboard-components';
 import { ACTIVEMQ_DASHBOARD_CONFIG } from './config';
 import styles from './index.module.scss';
 
 const SUMMARY_TITLES = ['当前积压', '净流入速率', '入队速率', '出队速率', '消费者数'];
-const THROUGHPUT_CHART_TITLES = ['消息吞吐趋势', '入出队总量趋势'];
+const THROUGHPUT_CHART_TITLES = ['消息吞吐趋势'];
 const QUEUE_CHART_TITLES = ['当前积压趋势', '消费者数趋势'];
 
 export default function ActiveMQDashboardPage() {
@@ -28,13 +27,13 @@ export default function ActiveMQDashboardPage() {
       styles={styles}
       dashboardContent={
         <>
-          <div className={styles.sectionLabel}>健康概览</div>
+          <DashboardSectionLabel styles={styles}>健康概览</DashboardSectionLabel>
           <KpiSection dashboard={dashboard} summaryCards={summaryCards} kpiCols={6} styles={styles} />
 
-          <div className={styles.sectionLabel}>消息吞吐</div>
+          <DashboardSectionLabel styles={styles}>消息吞吐</DashboardSectionLabel>
           <TrendSection charts={throughputCharts} onXRangeChange={dashboard.onXRangeChange} loading={dashboard.loading} styles={styles} />
 
-          <div className={styles.sectionLabel}>积压与消费</div>
+          <DashboardSectionLabel styles={styles}>积压与消费</DashboardSectionLabel>
           <TrendSection charts={queueCharts} onXRangeChange={dashboard.onXRangeChange} loading={dashboard.loading} styles={styles} />
         </>
       }

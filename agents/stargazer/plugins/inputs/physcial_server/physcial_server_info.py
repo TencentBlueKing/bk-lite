@@ -2,16 +2,41 @@
 # @File: physcial_server_info.py.py
 # @Time: 2025/12/25 11:14
 # @Author: windyzhao
-import re
+import asyncio
 import json
-from typing import Dict, Any
+from typing import Any, Dict
+
+from plugins.inputs.physcial_server.redfish_info import PhyscialServerRedfishInfo
+from plugins.inputs.physcial_server.server_info_parse import parse_server_info
+from plugins.script_executor import SSHPlugin
 from sanic.log import logger
 
-from plugins.script_executor import SSHPlugin
+
+class PhyscialServerProtocolInfo:
+    """物理服务器带外协议入口；旧任务默认走 IPMI。"""
+
+    def __init__(self, kwargs, *, transport=None):
+        protocol = str(kwargs.get("collection_protocol") or "ipmi").strip().lower()
+        if protocol == "redfish":
+            self.collector = PhyscialServerRedfishInfo(kwargs, transport=transport)
+        elif protocol == "ipmi":
+            self.collector = PhyscialServerIPMIInfo(kwargs)
+        else:
+            raise ValueError("physical server protocol must be ipmi or redfish")
+
+    async def list_all_resources(self):
+        return await self.collector.list_all_resources()
+
+    async def probe(self):
+        probe = getattr(self.collector, "probe", None)
+        if probe is None:
+            from core.collection.contracts import AccessProbeResult, AccessProbeStatus
+
+            return AccessProbeResult(status=AccessProbeStatus.NOT_SUPPORTED)
+        return await probe()
 
 
 class PhyscialServerInfo(SSHPlugin):
-
     async def list_all_resources(self, need_raw=False):
         """
         Convert collected data to a standard format.
@@ -19,13 +44,13 @@ class PhyscialServerInfo(SSHPlugin):
         model_id = self.model_id or "physcial_server"
         try:
             data = await super().list_all_resources(need_raw=True)
-            if "===" in data.get("result", ''):
-                parsed_data = parse_server_info(data.get("result", ''))
+            if "===" in data.get("result", ""):
+                parsed_data = parse_server_info(data.get("result", ""))
                 self_device = self.host
-                disk_info = parsed_data.pop('disk')
-                mem_info = parsed_data.pop('memory')
-                nic_info = parsed_data.pop('nic')
-                gpu_info = parsed_data.pop('gpu')
+                disk_info = parsed_data.pop("disk")
+                mem_info = parsed_data.pop("memory")
+                nic_info = parsed_data.pop("nic")
+                gpu_info = parsed_data.pop("gpu")
                 return_data = {
                     model_id: [parsed_data],
                     "disk": [{**i, "self_device": self_device} for i in disk_info],
@@ -37,22 +62,31 @@ class PhyscialServerInfo(SSHPlugin):
             else:
                 result = {"success": True, "result": {model_id: [{}]}}
         except Exception as err:
-            import traceback
-            logger.error(f"{self.__class__.__name__} main error! {traceback.format_exc()}")
+            logger.exception(
+                "event=physcial_server_collect_failed host=%s model_id=%s task_id=%s failed_stage=%s error_type=%s",
+                self.host,
+                self.model_id,
+                self.collection_task_id,
+                "list_all_resources",
+                type(err).__name__,
+            )
             result = {"result": {"cmdb_collect_error": str(err)}, "success": False}
         return result
 
 
 class PhyscialServerIPMIInfo:
     def __init__(self, kwargs):
-        self.host = kwargs.get('host', '')
-        self.port = int(kwargs.get('port', 623))
-        self.username = kwargs.get('username', kwargs.get('user', ''))
-        self.password = kwargs.get('password', '')
-        self.privilege = kwargs.get('privilege')
-        self.model_id = kwargs.get('model_id', 'physcial_server')
+        self.host = kwargs.get("host", "")
+        self.port = int(kwargs.get("port", 623))
+        self.username = kwargs.get("username", kwargs.get("user", ""))
+        self.password = kwargs.get("password", "")
+        self.privilege = kwargs.get("privilege")
+        self.model_id = kwargs.get("model_id", "physcial_server")
 
-    def list_all_resources(self):
+    async def list_all_resources(self):
+        return await asyncio.to_thread(self._list_all_resources_sync)
+
+    def _list_all_resources_sync(self):
         try:
             try:
                 from pyghmi.ipmi.command import Command
@@ -68,24 +102,24 @@ class PhyscialServerIPMIInfo:
                 privlevel=self.privilege,
             )
             inventory = dict(command.get_inventory())
-            system_info = inventory.get('System', {}) or {}
+            system_info = inventory.get("System", {}) or {}
 
             result_data = {
                 # 返回字段直接对齐 physcial_server IPMI 白名单，便于后续 formatter 做最小映射。
-                'ip_addr': self.host,
-                'port': self.port,
-                'serial_number': first_value(system_info, 'Serial Number'),
-                'model': first_value(system_info, 'Model', 'Product name'),
-                'brand': first_value(system_info, 'Manufacturer'),
-                'asset_code': first_value(system_info, 'Asset Number'),
-                'board_vendor': first_value(system_info, 'Board manufacturer'),
-                'board_model': first_value(system_info, 'Board model', 'Board product name'),
-                'board_serial': first_value(system_info, 'Board serial number'),
-                'raw_payload': json.dumps(system_info, ensure_ascii=False),
+                "ip_addr": self.host,
+                "port": self.port,
+                "serial_number": first_value(system_info, "Serial Number"),
+                "model": first_value(system_info, "Model", "Product name"),
+                "brand": first_value(system_info, "Manufacturer"),
+                "asset_code": first_value(system_info, "Asset Number"),
+                "board_vendor": first_value(system_info, "Board manufacturer"),
+                "board_model": first_value(system_info, "Board model", "Board product name"),
+                "board_serial": first_value(system_info, "Board serial number"),
+                "raw_payload": json.dumps(system_info, ensure_ascii=False),
             }
             return {
-                'success': True,
-                'result': {
+                "success": True,
+                "result": {
                     self.model_id: [result_data],
                 },
             }
@@ -98,105 +132,6 @@ def first_value(data: Dict[str, Any], *keys: str):
     """按候选字段顺序取第一个非空值，用于兼容不同厂商 FRU/inventory 返回的字段名差异。"""
     for key in keys:
         value = data.get(key)
-        if value not in (None, ''):
+        if value not in (None, ""):
             return value
-    return ''
-
-
-def parse_server_info(shell_output: str) -> Dict[str, Any]:
-    """
-    解析物理服务器shell输出为JSON格式
-
-    基于 === section === 标记来识别不同类型的数据
-
-    Args:
-        shell_output: shell脚本的输出文本
-
-    Returns:
-        包含服务器信息的字典
-    """
-    result: Dict[str, Any] = {
-        "disk": [],
-        "memory": [],
-        "nic": [],
-        "gpu": []
-    }
-
-    lines = shell_output.strip().split('\n')
-    current_section = None
-    current_item = {}
-
-    # 定义哪些section的数据应该存为列表
-    list_sections = {
-        'disk_info': 'disk',
-        'mem_info': 'memory',
-        'NIC info': 'nic',
-        'GPU info': 'gpu'
-    }
-
-    for line in lines:
-        line = line.strip()
-        # 跳过空行和无关内容
-        if not line or line.startswith('【') or line.startswith('---'):
-            continue
-
-        # 检测section标记 === xxx ===
-        if line.startswith('===') and line.endswith('==='):
-            # 保存上一个section的item
-            if current_section and current_item:
-                if current_section in list_sections:
-                    result[list_sections[current_section]].append(current_item)
-                current_item = {}
-
-            # 提取新的section名称
-            section_match = re.search(r'===\s*(.+?)\s*===', line)
-            if section_match:
-                current_section = section_match.group(1).strip()
-            continue
-
-        # 解析键值对
-        if '=' in line and current_section:
-            key, value = line.split('=', 1)
-            key = key.strip()
-            value = value.strip()
-
-            # 根据当前section判断数据归属
-            if current_section in list_sections:
-                # 需要存为列表的section
-                # 检测是否是新对象的开始(通常是第一个字段)
-                if current_item and is_new_item_start(key, current_section):
-                    result[list_sections[current_section]].append(current_item)
-                    current_item = {}
-                current_item[key] = value
-            else:
-                # 直接合并到根对象的section
-                result[key] = value
-
-    # 处理最后一个item
-    if current_section and current_item:
-        if current_section in list_sections:
-            result[list_sections[current_section]].append(current_item)
-
-    return result
-
-
-def is_new_item_start(key: str, section: str) -> bool:
-    """
-    判断当前key是否是新对象的开始
-
-    Args:
-        key: 当前的键名
-        section: 当前所在的section
-
-    Returns:
-        是否是新对象的第一个字段
-    """
-    # 定义每个section中标识新对象开始的字段
-    start_keys = {
-        'disk_info': 'disk_name',
-        'mem_info': 'mem_locator',
-        'NIC info': 'nic_pci_addr',
-        'GPU info': 'gpu_name'
-    }
-
-    return key == start_keys.get(section)
+    return ""

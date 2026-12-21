@@ -4,6 +4,7 @@ import React, {
   useRef,
   useEffect,
   useCallback,
+  useMemo,
   forwardRef,
   useImperativeHandle,
 } from 'react';
@@ -20,10 +21,17 @@ import terminalstyles from './index.module.scss';
 import { useAuth } from '@/context/auth';
 import useApiClient from '@/utils/request';
 import { useTranslation } from '@/utils/i18n';
-import { isJSON } from '@/app/log/utils/common';
+import SearchHighlight from '@/app/log/components/search-highlight';
+import { extractHighlightTerms } from '@/app/log/utils/searchHighlight';
+import {
+  createSseLogStreamState,
+  parseSseLogChunk,
+} from './sseLogStream';
+
+const MAX_LOGS_COUNT = 1000;
 
 const LogTerminal = forwardRef<LogTerminalRef, LogTerminalProps>(
-  ({ query, className = '', fetchData }, ref) => {
+  ({ query, highlightQuery, className = '', fetchData }, ref) => {
     const { isLoading } = useApiClient();
     const { t } = useTranslation();
     const authContext = useAuth();
@@ -38,7 +46,14 @@ const LogTerminal = forwardRef<LogTerminalRef, LogTerminalProps>(
     );
     const containerRef = useRef<HTMLDivElement>(null);
     const abortControllerRef = useRef<AbortController | null>(null);
-    const MAX_LOGS_COUNT = 1000; //终端最多展示多少条日志
+    const sseParseStateRef = useRef(createSseLogStreamState());
+    const streamGenerationRef = useRef(0);
+    const fetchDataRef = useRef(fetchData);
+    fetchDataRef.current = fetchData;
+    const highlightTerms = useMemo(
+      () => extractHighlightTerms(highlightQuery ?? query.query),
+      [highlightQuery, query.query]
+    );
 
     // 自动滚动到底部
     const scrollToBottom = useCallback(() => {
@@ -60,32 +75,21 @@ const LogTerminal = forwardRef<LogTerminalRef, LogTerminalProps>(
       }
     }, [isFullscreen]);
 
-    // 停止日志流
-    const stopLogStream = useCallback((): Promise<void> => {
-      return new Promise((resolve) => {
-        isStreaming.current = false;
-        // 优先使用AbortController来取消请求，这会自动处理reader
-        if (abortControllerRef.current) {
-          try {
-            abortControllerRef.current.abort();
-          } catch {
-            // AbortController可能已经被取消
-          }
-          abortControllerRef.current = null;
-        }
-        // 如果reader还存在，手动清理
-        if (readerRef.current) {
-          try {
-            readerRef.current.releaseLock();
-          } catch {
-            // Lock可能已经被释放
-          }
-          readerRef.current = null;
-        }
-        setTimeout(() => {
-          resolve();
-        }, 0);
-      });
+    // 停止日志流。abort 必须同步发生，调用方才能在发下一个请求前断开上游。
+    const stopLogStream = useCallback(() => {
+      streamGenerationRef.current += 1;
+      isStreaming.current = false;
+      const abortController = abortControllerRef.current;
+      abortControllerRef.current = null;
+      abortController?.abort();
+      const reader = readerRef.current;
+      readerRef.current = null;
+      if (reader) {
+        reader.cancel().catch(() => {
+          // 读取已经结束或锁已释放
+        });
+      }
+      fetchDataRef.current?.(false);
     }, []);
 
     // 清空日志
@@ -93,128 +97,129 @@ const LogTerminal = forwardRef<LogTerminalRef, LogTerminalProps>(
       setLogs([]);
     }, []);
 
-    // 切换暂停状态
-    const togglePause = useCallback(() => {
-      setIsPaused((prev) => !prev);
+    const appendLogs = useCallback((newLogs: string[]) => {
+      setLogs((prevLogs) => {
+        const logList = [...prevLogs, ...newLogs];
+        return logList.slice(-MAX_LOGS_COUNT);
+      });
     }, []);
 
-    const updateLogs = (list: string) => {
-      setLogs((prevLogs) => {
-        const logList = [...prevLogs, list];
-        const length = logList.length;
-        if (length <= MAX_LOGS_COUNT) return logList;
-        return logList.slice(length - MAX_LOGS_COUNT, length);
-      });
-    };
+    const streamIsCurrent = (
+      generation: number,
+      abortController: AbortController
+    ) =>
+      generation === streamGenerationRef.current &&
+      !abortController.signal.aborted;
 
     // 开始日志流
-    const startLogStream = useCallback(async () => {
-      // 先停止当前流和清除日志
-      await stopLogStream();
-      setLogs([]);
-      if (!token) return;
-      if (isStreaming.current) return;
+    const startLogStream = useCallback(async (preserveLogs = false) => {
+      // 先停掉上一条。新的代际在 stop 之后再加，避免把自己作废。
+      const previousGeneration = streamGenerationRef.current;
+      stopLogStream();
+      const generation = previousGeneration + 1;
+      setIsPaused(false);
+      if (!preserveLogs) {
+        setLogs([]);
+      }
+      if (!token || generation !== streamGenerationRef.current) return;
+      const groups = query.log_groups || [];
+      const queryParams = new URLSearchParams({
+        query: query.query || '*',
+        log_groups: groups.join(','),
+      });
+      if (!groups?.length) {
+        message.error(t('log.search.searchError'));
+        return;
+      }
+      const abortController = new AbortController();
+      abortControllerRef.current = abortController;
+      let streamReader: ReadableStreamDefaultReader<Uint8Array> | null = null;
       try {
         isStreaming.current = true;
-        // 构建查询参数
-        const groups = query.log_groups || [];
-        const queryParams = new URLSearchParams({
-          query: query.query || '*',
-          log_groups: groups.join(','),
-        });
-        if (!groups?.length) {
-          return message.error(t('log.search.searchError'));
-        }
-        // 创建AbortController用于取消请求
-        const abortController = new AbortController();
-        abortControllerRef.current = abortController;
-        // 直接使用fetch来处理EventStream，使用GET请求
-        fetchData?.(true);
+        fetchDataRef.current?.(true);
         const response = await fetch(
           `/api/proxy/log/search/tail?${queryParams.toString()}`,
           {
             method: 'GET',
             headers: {
+              Accept: 'text/event-stream',
               Authorization: `Bearer ${token}`,
             },
             signal: abortController.signal,
           }
         );
-        fetchData?.(false);
-        // 检查响应状态
+        if (!streamIsCurrent(generation, abortController)) {
+          return;
+        }
+        fetchDataRef.current?.(false);
         if (!response.ok) {
           throw new Error(`HTTP error! status: ${response.status}`);
         }
-        // 检查响应是否包含可读流
         if (!response.body) {
           isStreaming.current = false;
           return;
         }
         const reader = response.body.getReader();
+        streamReader = reader;
         readerRef.current = reader;
         const decoder = new TextDecoder();
-        // 持续读取流数据
-        while (!abortController.signal.aborted) {
+        sseParseStateRef.current = createSseLogStreamState();
+        while (streamIsCurrent(generation, abortController)) {
           try {
             const { done, value } = await reader.read();
+            if (!streamIsCurrent(generation, abortController)) break;
             if (done) break;
             const chunk = decoder.decode(value, { stream: true });
-            const lines = chunk.split('data:');
-            for (const line of lines) {
-              const trimmed = line.trim();
-              // 跳过空行和心跳检测
-              if (!trimmed || trimmed.startsWith(':')) {
-                continue;
-              }
-              // 处理SSE格式数据
-              try {
-                if (isJSON(trimmed)) {
-                  // 尝试解析JSON
-                  const logData = JSON.parse(trimmed);
-                  const msg = logData._msg || trimmed;
-                  updateLogs(msg);
-                } else {
-                  const msgMatch = trimmed.match(/"_msg"\s*:\s*"(.*?)",/);
-                  if (msgMatch?.[1]) {
-                    updateLogs(msgMatch[1]);
-                  }
-                }
-              } catch {
-                console.log('error', trimmed);
-              }
+            const messages = parseSseLogChunk(chunk, sseParseStateRef.current);
+            if (messages.length) {
+              appendLogs(messages);
             }
           } catch (error: any) {
-            if (error?.name === 'AbortError') {
-              console.log('Log stream was cancelled');
-              break;
+            if (error?.name !== 'AbortError') {
+              console.log(error);
             }
             break;
           }
         }
       } catch (error: any) {
-        console.log(error);
-        fetchData?.(false);
-      } finally {
-        isStreaming.current = false;
-        if (readerRef.current) {
-          try {
-            readerRef.current.releaseLock();
-          } catch {
-            // Reader可能已经被释放
-          }
-          readerRef.current = null;
+        if (error?.name !== 'AbortError') {
+          console.log(error);
         }
-        abortControllerRef.current = null;
+        if (generation === streamGenerationRef.current) {
+          fetchDataRef.current?.(false);
+        }
+      } finally {
+        if (streamReader && readerRef.current === streamReader) {
+          readerRef.current = null;
+          streamReader.cancel().catch(() => {
+            // 读取已经结束或锁已释放
+          });
+        }
+        if (abortControllerRef.current === abortController) {
+          abortControllerRef.current = null;
+          isStreaming.current = false;
+        }
       }
-    }, [query, stopLogStream, t, fetchData, token]);
+    }, [query, stopLogStream, t, token, appendLogs]);
+
+    // 暂停会真正关闭实时查询；继续时从当前时刻建立新的 tail 连接。
+    const togglePause = useCallback(async () => {
+      if (isPaused) {
+        await startLogStream(true);
+        return;
+      }
+      setIsPaused(true);
+      stopLogStream();
+    }, [isPaused, startLogStream, stopLogStream]);
 
     // 通过 ref 暴露方法
     useImperativeHandle(
       ref,
       () => ({
         startLogStream,
+        stopLogStream,
       }),
-      [startLogStream]
+      [startLogStream, stopLogStream]
     );
 
     // 自动滚动效果
@@ -262,12 +267,18 @@ const LogTerminal = forwardRef<LogTerminalRef, LogTerminalProps>(
               }
               title={
                 isPaused
-                  ? t('log.search.enableScrolling')
-                  : t('log.search.stopScrolling')
+                  ? t('log.search.resumeLogs')
+                  : t('log.search.pauseLogs')
               }
             >
               <Button
                 size="small"
+                aria-label={
+                  isPaused
+                    ? t('log.search.resumeLogs')
+                    : t('log.search.pauseLogs')
+                }
+                aria-pressed={isPaused}
                 icon={isPaused ? <CaretRightOutlined /> : <PauseOutlined />}
                 onClick={togglePause}
               />
@@ -281,6 +292,7 @@ const LogTerminal = forwardRef<LogTerminalRef, LogTerminalProps>(
             >
               <Button
                 size="small"
+                aria-label={t('log.search.clearLogs')}
                 icon={<ClearOutlined />}
                 onClick={clearLogs}
               />
@@ -294,6 +306,9 @@ const LogTerminal = forwardRef<LogTerminalRef, LogTerminalProps>(
             >
               <Button
                 size="small"
+                aria-label={
+                  isFullscreen ? t('log.search.exit') : t('log.search.full')
+                }
                 icon={
                   isFullscreen ? (
                     <FullscreenExitOutlined />
@@ -310,7 +325,9 @@ const LogTerminal = forwardRef<LogTerminalRef, LogTerminalProps>(
           {logs.map((log, index) => (
             <div key={index} className={terminalstyles.logLine}>
               <span className={terminalstyles.lineNumber}>{index + 1}</span>
-              <span className={terminalstyles.logContent}>{log}</span>
+              <span className={terminalstyles.logContent}>
+                <SearchHighlight text={log} terms={highlightTerms} empty="" />
+              </span>
             </div>
           ))}
         </div>

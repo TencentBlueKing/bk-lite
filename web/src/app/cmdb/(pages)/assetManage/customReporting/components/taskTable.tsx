@@ -1,14 +1,16 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Button, Input, Modal, Space, Switch, Tag, Tooltip, Typography, message } from 'antd';
+import { Button, Modal, Space, Switch, Tag, Tooltip, Typography, message } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import dayjs from 'dayjs';
 import CustomTable from '@/components/custom-table';
+import SearchActionBar from '@/components/search-action-bar';
 import { useTranslation } from '@/utils/i18n';
 import { useCustomReportingApi } from '@/app/cmdb/api/customReporting';
-import { useUserInfoContext } from '@/context/userInfo';
+import { useOperableGroupTree } from '@/hooks/useOperableGroupTree';
 import type { CustomReportingStats, CustomReportingTask } from '@/app/cmdb/types/customReporting';
+import { StatusToneBadge, type StatusTone } from '@/app/cmdb/utils/statusTone';
 
 interface TaskTableProps {
   refreshToken: number;
@@ -65,7 +67,7 @@ export default function TaskTable({
   onOpenBatchReview,
 }: TaskTableProps) {
   const { t } = useTranslation();
-  const { groupTree } = useUserInfoContext();
+  const groupTree = useOperableGroupTree();
   const { getTaskList, getStats, deleteTask, updateTask, rotateCredential } =
     useCustomReportingApi();
   const [loading, setLoading] = useState(false);
@@ -271,14 +273,17 @@ export default function TaskTable({
       width: 120,
       render: (_, task) => {
         const status = task.status || 'no_report';
-        const color =
+        const tone: StatusTone =
           status === 'receiving'
             ? 'success'
             : status === 'pending_review'
               ? 'warning'
-              : 'default';
+              : 'neutral';
         return (
-          <Tag color={color}>{t(`CustomReporting.taskStatusLabel.${status}`)}</Tag>
+          <StatusToneBadge
+            tone={tone}
+            label={t(`CustomReporting.taskStatusLabel.${status}`)}
+          />
         );
       },
     },
@@ -302,7 +307,7 @@ export default function TaskTable({
         value ? dayjs(value).format('YYYY-MM-DD HH:mm:ss') : '--',
     },
     {
-      title: t('action'),
+      title: t('common.actions'),
       key: 'action',
       width: 320,
       fixed: 'right',
@@ -331,53 +336,63 @@ export default function TaskTable({
   ];
 
   return (
-    <div className="flex-1 min-h-0 rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-[16px]">
-      <div className="mb-[16px] grid grid-cols-3 gap-[12px]">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-[16px]">
+      <div className="mb-[16px] grid shrink-0 grid-cols-3 gap-[12px]">
         <div className="rounded border border-[var(--color-border)] p-[16px]">
-          <div className="text-[13px] text-[var(--color-text-3)]">
+          <div className="text-xs text-[var(--color-text-3)]">
             {t('CustomReporting.statTotal')}
           </div>
-          <div className="mt-[4px] text-[24px] font-[600]">{stats.total}</div>
+          <div className="mt-[4px] text-sm font-[600] tabular-nums">
+            {stats.total}
+          </div>
         </div>
         <div className="rounded border border-[var(--color-border)] p-[16px]">
-          <div className="text-[13px] text-[var(--color-text-3)]">
+          <div className="text-xs text-[var(--color-text-3)]">
             {t('CustomReporting.statReceiving')}
           </div>
-          <div className="mt-[4px] text-[24px] font-[600] text-[var(--color-success)]">
+          <div className="mt-[4px] text-sm font-[600] tabular-nums text-[var(--color-success)]">
             {stats.receiving}
           </div>
         </div>
         <div className="rounded border border-[var(--color-border)] p-[16px]">
-          <div className="text-[13px] text-[var(--color-text-3)]">
+          <div className="text-xs text-[var(--color-text-3)]">
             {t('CustomReporting.statPendingReview')}
           </div>
-          <div className="mt-[4px] text-[24px] font-[600] text-[var(--color-warning)]">
+          <div className="mt-[4px] text-sm font-[600] tabular-nums text-[var(--color-warning)]">
             {stats.pending_review}
           </div>
         </div>
       </div>
-      <div className="mb-[12px] flex items-center justify-between gap-[12px]">
-        <Space>
-          <div className="text-[14px] font-[600]">{t('CustomReporting.taskList')}</div>
-          <Input.Search
-            allowClear
-            className="w-[240px]"
-            placeholder={t('CustomReporting.searchPlaceholder')}
-            onSearch={(value) => {
+      <div className="mb-[12px] flex shrink-0 items-center gap-[12px]">
+        <div className="text-[14px] font-[600]">
+          {t('CustomReporting.taskList')}
+        </div>
+        <SearchActionBar
+          className="min-w-0 flex-1"
+          spacing="flush"
+          searchClassName="!w-[240px]"
+          searchProps={{
+            allowClear: true,
+            placeholder: t('CustomReporting.searchPlaceholder'),
+            onSearch: (value) => {
               const next = value.trim();
               setSearchName(next);
               void loadTasks({ ...pagination, current: 1 }, next);
-            }}
-          />
-        </Space>
-        <Space>
-          <Button onClick={() => void loadTasks()}>{t('common.refresh')}</Button>
-          <Button type="primary" onClick={onCreate}>
-            {t('CustomReporting.createTask')}
-          </Button>
-        </Space>
+            },
+          }}
+          actions={(
+            <>
+              <Button onClick={() => void loadTasks()}>
+                {t('common.refresh')}
+              </Button>
+              <Button type="primary" onClick={onCreate}>
+                {t('common.new')}
+              </Button>
+            </>
+          )}
+        />
       </div>
-      <div className="h-[calc(100%-48px)]">
+      <div className="min-h-0 min-w-0 flex-1 overflow-hidden">
         <CustomTable<CustomReportingTask>
           rowKey="id"
           loading={loading}
@@ -394,7 +409,7 @@ export default function TaskTable({
                 pageSize,
               }),
           }}
-          scroll={{ x: 1560, y: 'calc(100vh - 330px)' }}
+          scroll={{ x: 1560 }}
         />
       </div>
     </div>

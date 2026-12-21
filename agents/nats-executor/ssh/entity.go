@@ -1,18 +1,19 @@
 package ssh
 
 type ExecuteRequest struct {
-	Command        string `json:"command"`
-	ExecuteTimeout int    `json:"execute_timeout"`
-	Host           string `json:"host"`
-	Port           uint   `json:"port"`
-	User           string `json:"user"`
-	Password       string `json:"password"`    // 密码认证（可选）
-	PrivateKey     string `json:"private_key"` // PEM 格式私钥内容（可选）
-	Passphrase     string `json:"passphrase"`  // 私钥密码短语（可选）
-	ConnectionTest bool   `json:"connection_test,omitempty"`
-	ExecutionID    string `json:"execution_id,omitempty"`
-	StreamLogs     bool   `json:"stream_logs,omitempty"`
-	StreamLogTopic string `json:"stream_log_topic,omitempty"`
+	Command        string            `json:"command"`
+	ExecuteTimeout int               `json:"execute_timeout"`
+	Host           string            `json:"host"`
+	Port           uint              `json:"port"`
+	User           string            `json:"user"`
+	Password       string            `json:"password"`    // 密码认证（可选）
+	PrivateKey     string            `json:"private_key"` // PEM 格式私钥内容（可选）
+	Passphrase     string            `json:"passphrase"`  // 私钥密码短语（可选）
+	Env            map[string]string `json:"env,omitempty"`
+	ConnectionTest bool              `json:"connection_test,omitempty"`
+	ExecutionID    string            `json:"execution_id,omitempty"`
+	StreamLogs     bool              `json:"stream_logs,omitempty"`
+	StreamLogTopic string            `json:"stream_log_topic,omitempty"`
 }
 
 type ExecuteResponse struct {
@@ -39,6 +40,8 @@ type DownloadFileRequest struct {
 	Passphrase     string `json:"passphrase"`  // 私钥密码短语（可选）
 	FastFail       bool   `json:"fast_fail,omitempty"`
 	ExecuteTimeout int    `json:"execute_timeout"`
+	// Overwrite 缺省或为 true 时替换远程同名文件；只有明确为 false 才保留已有文件。
+	Overwrite *bool `json:"overwrite,omitempty"`
 }
 
 type UploadFileRequest struct {

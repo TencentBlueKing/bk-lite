@@ -1,28 +1,45 @@
-from rest_framework import viewsets, status
+from rest_framework import status, viewsets
 from rest_framework.decorators import action
 
-from apps.cmdb.constants.constants import (
-    ASSOCIATION_TYPE,
-    OPERATOR_MODEL,
-    PERMISSION_MODEL,
-    OPERATE,
-    VIEW,
-)
-from apps.cmdb.constants.field_constraints import TAG_ATTR_ID
-from apps.cmdb.model_ops.extensions import is_file_attr_type
-from apps.cmdb.validators import IdentifierValidator
+from apps.cmdb.constants.constants import ASSOCIATION_TYPE, OPERATE, OPERATOR_MODEL, PERMISSION_MODEL, VIEW
+from apps.cmdb.constants.monitor_link import CMDB_MODEL_HAS_MONITOR_OBJECT
 from apps.cmdb.language.service import SettingLanguage
+from apps.cmdb.model_ops.extensions import is_file_attr_type
 from apps.cmdb.models import DELETE_INST, UPDATE_INST, FieldGroup
 from apps.cmdb.models.change_record import MODEL_MANAGEMENT_CHANGE
 from apps.cmdb.services.classification import ClassificationManage
 from apps.cmdb.services.model import ModelManage
-from apps.cmdb.utils.base import get_default_group_id, get_current_team_from_request
+from apps.cmdb.services.model_visibility import BusinessModelVisibility
+from apps.cmdb.utils.base import get_current_team_from_request, get_default_group_id
 from apps.cmdb.utils.change_record import create_change_record
 from apps.cmdb.utils.permission_util import CmdbRulesFormatUtil
+from apps.cmdb.validators import IdentifierValidator
 from apps.cmdb.views.mixins import CmdbPermissionMixin
-from apps.core.exceptions.base_app_exception import BaseAppException
 from apps.core.decorators.api_permission import HasPermission
+from apps.core.exceptions.base_app_exception import BaseAppException
+from apps.core.logger import cmdb_logger as logger
 from apps.core.utils.web_utils import WebUtils
+
+MODEL_ATTR_LIST_BATCH_LIMIT = 50
+
+
+def _monitor_syncable_model_ids(current_team: int | None) -> set[str]:
+    """可联动的模型 id：监控中心有对端对象的模型 ∪ 本团队已配过映射的模型。"""
+    linkable = set(CMDB_MODEL_HAS_MONITOR_OBJECT)
+    try:
+        from apps.module_link.services.cmdb_monitor import CmdbMonitorTaskService
+
+        linkable |= CmdbMonitorTaskService.team_mapped_model_ids(current_team)
+    except Exception:
+        # 胶水模块未装 / 查表失败：退回内置目录，不因能力位查询失败而让模型列表整体报错
+        logger.warning("event=cmdb_model_monitor_syncable_degraded team=%s", current_team, exc_info=True)
+    return linkable
+
+
+def _public_model_attrs(attrs: list) -> list:
+    from apps.cmdb.services.module_ingest import filter_user_facing_attrs
+
+    return [attr for attr in filter_user_facing_attrs(attrs) if not attr.get("is_display_field")]
 
 
 class ModelViewSet(CmdbPermissionMixin, viewsets.ViewSet):
@@ -69,7 +86,7 @@ class ModelViewSet(CmdbPermissionMixin, viewsets.ViewSet):
     @action(detail=False, methods=["get"], url_path="get_model_info/(?P<model_id>.+?)")
     def get_model_info(self, request, model_id: str):
         model_info = ModelManage.search_model_info(model_id)
-        if not model_info:
+        if not BusinessModelVisibility.is_visible(model_info):
             return WebUtils.response_error("模型不存在", status_code=status.HTTP_404_NOT_FOUND)
 
         permissions_map = CmdbRulesFormatUtil.format_user_groups_permissions(
@@ -120,15 +137,17 @@ class ModelViewSet(CmdbPermissionMixin, viewsets.ViewSet):
         permissions_map[default_group_id] = default_group_id_permission
 
         raw_include = request.query_params.get("include_hidden", "").lower()
-        include_hidden = (
-            raw_include in ("1", "true", "yes") and bool(getattr(request.user, "is_superuser", False))
-        )
+        include_hidden = raw_include in ("1", "true", "yes") and bool(getattr(request.user, "is_superuser", False))
 
         result = ModelManage.search_model(
             language=request.user.locale,
             permissions_map=permissions_map,
             include_hidden=include_hidden,
         )
+        # 回填联动能力位：前端据此决定是否出现「同步到监控」入口与新建后的同步确认
+        syncable_models = _monitor_syncable_model_ids(current_team)
+        for model in result:
+            model["monitor_syncable"] = model.get("model_id") in syncable_models
         # 重新把配置了的默认组织权限加上，因为默认组织权限是全部人都有查看的权限的 但是操作权限需要单独配置
         permissions_map[default_group_id]["inst_names"] = default_group_id_permission["inst_names"]
         # 补充权限
@@ -144,7 +163,8 @@ class ModelViewSet(CmdbPermissionMixin, viewsets.ViewSet):
     def save_layout(self, request):
         if not getattr(request.user, "is_superuser", False):
             return WebUtils.response_error(
-                "permission denied", status_code=status.HTTP_403_FORBIDDEN,
+                "permission denied",
+                status_code=status.HTTP_403_FORBIDDEN,
             )
         classifications = request.data.get("classifications") or []
         models = request.data.get("models") or []
@@ -173,7 +193,7 @@ class ModelViewSet(CmdbPermissionMixin, viewsets.ViewSet):
     def destroy(self, request, pk: str):
         model_id = pk
         model_info = ModelManage.search_model_info(pk)
-        if not model_info:
+        if not BusinessModelVisibility.is_visible(model_info):
             return WebUtils.response_error("模型不存在", status_code=status.HTTP_404_NOT_FOUND)
 
         permissions_map = CmdbRulesFormatUtil.format_user_groups_permissions(
@@ -204,7 +224,7 @@ class ModelViewSet(CmdbPermissionMixin, viewsets.ViewSet):
         ModelManage.check_model_exist_inst(pk)
         # 执行删除
         model_info = ModelManage.search_model_info(pk)
-        ModelManage.delete_model(model_info.get("_id"))
+        ModelManage.delete_model(model_info.get("_id"), model_info["model_id"])
 
         create_change_record(
             operator=request.user.username,
@@ -226,7 +246,7 @@ class ModelViewSet(CmdbPermissionMixin, viewsets.ViewSet):
     def update(self, request, pk: str):
         model_id = pk
         model_info = ModelManage.search_model_info(pk)
-        if not model_info:
+        if not BusinessModelVisibility.is_visible(model_info):
             return WebUtils.response_error("模型不存在", status_code=status.HTTP_404_NOT_FOUND)
 
         permissions_map = CmdbRulesFormatUtil.format_user_groups_permissions(
@@ -272,7 +292,7 @@ class ModelViewSet(CmdbPermissionMixin, viewsets.ViewSet):
 
         # 检查源模型权限
         src_model_info = ModelManage.search_model_info(src_model_id)
-        if not src_model_info:
+        if not BusinessModelVisibility.is_visible(src_model_info):
             return WebUtils.response_error("源模型不存在", status_code=status.HTTP_404_NOT_FOUND)
 
         permissions_map = CmdbRulesFormatUtil.format_user_groups_permissions(request=request, model_id=src_model_id, permission_type=PERMISSION_MODEL)
@@ -295,7 +315,7 @@ class ModelViewSet(CmdbPermissionMixin, viewsets.ViewSet):
 
         # 检查目标模型权限
         dst_model_info = ModelManage.search_model_info(dst_model_id)
-        if not dst_model_info:
+        if not BusinessModelVisibility.is_visible(dst_model_info):
             return WebUtils.response_error("目标模型不存在", status_code=status.HTTP_404_NOT_FOUND)
 
         permissions_map = CmdbRulesFormatUtil.format_user_groups_permissions(request=request, model_id=dst_model_id, permission_type=PERMISSION_MODEL)
@@ -323,6 +343,28 @@ class ModelViewSet(CmdbPermissionMixin, viewsets.ViewSet):
             model_asst_id=model_asst_id,
             **request.data,
         )
+        return WebUtils.response_success(result)
+
+    @HasPermission("model_management-Edit Model")
+    @action(detail=False, methods=["put"], url_path="association/(?P<model_asst_id>.+)/context_link")
+    def model_association_context_link(self, request, model_asst_id: str):
+        association_info, reason, error_code = self._association_operate_permission(request, model_asst_id)
+        if not association_info:
+            status_code = status.HTTP_403_FORBIDDEN if error_code == "permission_denied" else status.HTTP_404_NOT_FOUND
+            return WebUtils.response_error(reason, status_code=status_code)
+        payload = request.data if hasattr(request.data, "get") else {}
+        result = ModelManage.set_association_context_link(model_asst_id, payload.get("context_link"))
+        return WebUtils.response_success(result)
+
+    @HasPermission("model_management-Edit Model")
+    @action(detail=False, methods=["put"], url_path="association/(?P<model_asst_id>.+)/quick_filter")
+    def model_association_quick_filter(self, request, model_asst_id: str):
+        association_info, reason, error_code = self._association_operate_permission(request, model_asst_id)
+        if not association_info:
+            status_code = status.HTTP_403_FORBIDDEN if error_code == "permission_denied" else status.HTTP_404_NOT_FOUND
+            return WebUtils.response_error(reason, status_code=status_code)
+        payload = request.data if hasattr(request.data, "get") else {}
+        result = ModelManage.set_association_quick_filter(model_asst_id, payload.get("quick_filter"))
         return WebUtils.response_success(result)
 
     @HasPermission("model_management-Delete Model")
@@ -374,7 +416,7 @@ class ModelViewSet(CmdbPermissionMixin, viewsets.ViewSet):
     @action(detail=False, methods=["get"], url_path="(?P<model_id>.+?)/association")
     def model_association_list(self, request, model_id: str):
         model_info = ModelManage.search_model_info(model_id)
-        if not model_info:
+        if not BusinessModelVisibility.is_visible(model_info):
             return WebUtils.response_error("模型不存在", status_code=status.HTTP_404_NOT_FOUND)
 
         permissions_map = CmdbRulesFormatUtil.format_user_groups_permissions(request=request, model_id=model_id, permission_type=PERMISSION_MODEL)
@@ -389,14 +431,18 @@ class ModelViewSet(CmdbPermissionMixin, viewsets.ViewSet):
         if permission_error:
             return permission_error
 
-        result = ModelManage.model_association_search(model_id)
+        result = ModelManage.model_association_search(
+            model_id,
+            business_only=True,
+            language=request.user.locale,
+        )
         return WebUtils.response_success(result)
 
     @HasPermission("model_management-View")
     @action(detail=False, methods=["get", "post"], url_path="(?P<model_id>.+?)/auto_association_rules")
     def model_auto_association_rules(self, request, model_id: str):
         model_info = ModelManage.search_model_info(model_id)
-        if not model_info:
+        if not BusinessModelVisibility.is_visible(model_info):
             return WebUtils.response_error("模型不存在", status_code=status.HTTP_404_NOT_FOUND)
 
         permissions_map = CmdbRulesFormatUtil.format_user_groups_permissions(
@@ -453,7 +499,7 @@ class ModelViewSet(CmdbPermissionMixin, viewsets.ViewSet):
     @action(detail=False, methods=["put", "delete"], url_path="(?P<model_id>.+?)/auto_association_rules/(?P<model_asst_id>.+?)/(?P<rule_id>.+?)")
     def model_auto_association_rule_detail(self, request, model_id: str, model_asst_id: str, rule_id: str):
         model_info = ModelManage.search_model_info(model_id)
-        if not model_info:
+        if not BusinessModelVisibility.is_visible(model_info):
             return WebUtils.response_error("模型不存在", status_code=status.HTTP_404_NOT_FOUND)
 
         permissions_map = CmdbRulesFormatUtil.format_user_groups_permissions(
@@ -498,7 +544,7 @@ class ModelViewSet(CmdbPermissionMixin, viewsets.ViewSet):
     @action(detail=False, methods=["post"], url_path="(?P<model_id>.+?)/attr")
     def model_attr_create(self, request, model_id):
         model_info = ModelManage.search_model_info(model_id)
-        if not model_info:
+        if not BusinessModelVisibility.is_visible(model_info):
             return WebUtils.response_error("模型不存在", status_code=status.HTTP_404_NOT_FOUND)
 
         permissions_map = CmdbRulesFormatUtil.format_user_groups_permissions(request=request, model_id=model_id, permission_type=PERMISSION_MODEL)
@@ -537,7 +583,7 @@ class ModelViewSet(CmdbPermissionMixin, viewsets.ViewSet):
     @action(detail=False, methods=["put"], url_path="(?P<model_id>.+?)/attr_update")
     def model_attr_update(self, request, model_id):
         model_info = ModelManage.search_model_info(model_id)
-        if not model_info:
+        if not BusinessModelVisibility.is_visible(model_info):
             return WebUtils.response_error("模型不存在", status_code=status.HTTP_404_NOT_FOUND)
 
         permissions_map = CmdbRulesFormatUtil.format_user_groups_permissions(request=request, model_id=model_id, permission_type=PERMISSION_MODEL)
@@ -592,7 +638,7 @@ class ModelViewSet(CmdbPermissionMixin, viewsets.ViewSet):
     )
     def model_attr_delete(self, request, model_id: str, attr_id: str):
         model_info = ModelManage.search_model_info(model_id)
-        if not model_info:
+        if not BusinessModelVisibility.is_visible(model_info):
             return WebUtils.response_error("模型不存在", status_code=status.HTTP_404_NOT_FOUND)
 
         permissions_map = CmdbRulesFormatUtil.format_user_groups_permissions(request=request, model_id=model_id, permission_type=PERMISSION_MODEL)
@@ -627,7 +673,7 @@ class ModelViewSet(CmdbPermissionMixin, viewsets.ViewSet):
     @action(detail=False, methods=["get"], url_path="(?P<model_id>.+?)/attr_list")
     def model_attr_list(self, request, model_id: str):
         model_info = ModelManage.search_model_info(model_id)
-        if not model_info:
+        if not BusinessModelVisibility.is_visible(model_info):
             return WebUtils.response_error("模型不存在", status_code=status.HTTP_404_NOT_FOUND)
 
         permissions_map = CmdbRulesFormatUtil.format_user_groups_permissions(request=request, model_id=model_id, permission_type=PERMISSION_MODEL)
@@ -642,9 +688,61 @@ class ModelViewSet(CmdbPermissionMixin, viewsets.ViewSet):
         if permission_error:
             return permission_error
 
-        result = ModelManage.search_model_attr(model_id, request.user.locale)
-        filtered_attrs = [attr for attr in result if not attr.get("is_display_field")]
-        return WebUtils.response_success(filtered_attrs)
+        result = ModelManage.search_model_attr(model_id, request.user.locale, model_info=model_info)
+        return WebUtils.response_success(_public_model_attrs(result))
+
+    @HasPermission("model_management-View")
+    @action(detail=False, methods=["post"], url_path="attr_list/batch")
+    def model_attr_list_batch(self, request):
+        """一次返回多个模型的用户可见属性。逐个模型校验查看权限，任一失败则整批拒绝。"""
+        model_ids = request.data.get("model_ids") if isinstance(request.data, dict) else None
+        if not isinstance(model_ids, list) or not model_ids:
+            return WebUtils.response_error("model_ids 不能为空", status_code=status.HTTP_400_BAD_REQUEST)
+        if len(model_ids) > MODEL_ATTR_LIST_BATCH_LIMIT:
+            return WebUtils.response_error(
+                f"单次最多查询{MODEL_ATTR_LIST_BATCH_LIMIT}个模型属性",
+                status_code=status.HTTP_400_BAD_REQUEST,
+            )
+
+        normalized: list[str] = []
+        seen: set[str] = set()
+        for model_id in model_ids:
+            if not isinstance(model_id, str) or not model_id or len(model_id) > 128:
+                return WebUtils.response_error("model_ids 含非法模型 ID", status_code=status.HTTP_400_BAD_REQUEST)
+            if model_id in seen:
+                continue
+            seen.add(model_id)
+            normalized.append(model_id)
+
+        model_map = ModelManage.search_models_by_ids(normalized)
+        visible_models = BusinessModelVisibility.filter_models(model_map.values())
+        permitted: list[dict] = []
+        for model_id in normalized:
+            model_info = visible_models.get(model_id)
+            if not model_info:
+                return WebUtils.response_error("模型不存在", status_code=status.HTTP_404_NOT_FOUND)
+            permissions_map = CmdbRulesFormatUtil.format_user_groups_permissions(
+                request=request,
+                model_id=model_id,
+                permission_type=PERMISSION_MODEL,
+            )
+            permission_error = self.require_model_view_permission(
+                request,
+                model_info,
+                default_group_id=self.default_group_id,
+                error_message="抱歉！您没有此模型的权限",
+                permissions_map=permissions_map,
+            )
+            if permission_error:
+                return permission_error
+            permitted.append(model_info)
+
+        locale = getattr(request.user, "locale", None) or "zh-Hans"
+        attrs = {
+            model_info["model_id"]: _public_model_attrs(ModelManage.search_model_attr(model_info["model_id"], locale, model_info=model_info))
+            for model_info in permitted
+        }
+        return WebUtils.response_success({"attrs": attrs})
 
     @HasPermission("model_management-View")
     def _model_unique_rule_list(self, request, model_id: str):
@@ -684,12 +782,16 @@ class ModelViewSet(CmdbPermissionMixin, viewsets.ViewSet):
 
     @action(detail=False, methods=["get", "post"], url_path="(?P<model_id>.+?)/unique_rules")
     def model_unique_rules(self, request, model_id: str):
+        if not BusinessModelVisibility.is_visible(ModelManage.search_model_info(model_id)):
+            return WebUtils.response_error("模型不存在", status_code=status.HTTP_404_NOT_FOUND)
         if request.method == "GET":
             return self._model_unique_rule_list(request, model_id)
         return self._model_unique_rule_create(request, model_id)
 
     @action(detail=False, methods=["put", "delete"], url_path="(?P<model_id>.+?)/unique_rules/(?P<rule_id>.+?)")
     def model_unique_rule_detail(self, request, model_id: str, rule_id: str):
+        if not BusinessModelVisibility.is_visible(ModelManage.search_model_info(model_id)):
+            return WebUtils.response_error("模型不存在", status_code=status.HTTP_404_NOT_FOUND)
         if request.method == "PUT":
             return self._model_unique_rule_update(request, model_id, rule_id)
         return self._model_unique_rule_delete(request, model_id, rule_id)
@@ -710,10 +812,8 @@ class ModelViewSet(CmdbPermissionMixin, viewsets.ViewSet):
         """
         # 检查源模型是否存在
         model_info = ModelManage.search_model_info(model_id)
-        if not model_info:
-            return WebUtils.response_error(
-                error_message="源模型不存在", status_code=status.HTTP_404_NOT_FOUND
-            )
+        if not BusinessModelVisibility.is_visible(model_info):
+            return WebUtils.response_error(error_message="源模型不存在", status_code=status.HTTP_404_NOT_FOUND)
 
         # 检查源模型权限
         permissions_map = CmdbRulesFormatUtil.format_user_groups_permissions(request=request, model_id=model_id, permission_type=PERMISSION_MODEL)
@@ -812,9 +912,7 @@ class ModelViewSet(CmdbPermissionMixin, viewsets.ViewSet):
 
         model_ids = request.data.get("model_ids") or []
 
-        file_stream = ModelManage.export_model_config(
-            language=request.user.locale, model_ids=model_ids
-        )
+        file_stream = ModelManage.export_model_config(language=request.user.locale, model_ids=model_ids)
 
         response = HttpResponse(
             file_stream.read(),
@@ -835,61 +933,113 @@ class ModelViewSet(CmdbPermissionMixin, viewsets.ViewSet):
 
         ModelManage.import_model_config(file)
         return WebUtils.response_success(response_data="", message="模型配置导入成功")
-    def _delete_model_association_with_permission(self, request, model_asst_id: str):
+
+    def _model_end_operate_permission(self, request, model_id: str, *, missing_message: str, denied_message: str):
+        model_info = ModelManage.search_model_info(model_id)
+        if not BusinessModelVisibility.is_visible(model_info):
+            return False, missing_message, "not_found"
+
+        permissions_map = CmdbRulesFormatUtil.format_user_groups_permissions(request=request, model_id=model_id, permission_type=PERMISSION_MODEL)
+        organizations = self.organizations(request, model_info)
+        if not organizations:
+            return False, denied_message, "permission_denied"
+
+        has_permission = CmdbRulesFormatUtil.has_object_permission(
+            obj_type=PERMISSION_MODEL,
+            operator=OPERATE,
+            model_id=model_id,
+            permission_instances_map=permissions_map,
+            instance=model_info,
+            default_group_id=self.default_group_id,
+        )
+        if not has_permission:
+            return False, denied_message, "permission_denied"
+        return True, "", ""
+
+    def _association_operate_permission(self, request, model_asst_id: str):
         association_info = ModelManage.model_association_info_search(model_asst_id)
         if not association_info:
-            return False, "模型关联不存在", "not_found"
+            return None, "模型关联不存在", "not_found"
 
-        src_model_id = association_info["src_model_id"]
-        dst_model_id = association_info["dst_model_id"]
-
-        # 检查源模型权限
-        src_model_info = ModelManage.search_model_info(src_model_id)
-        if not src_model_info:
-            return False, "源模型不存在", "not_found"
-
-        src_permissions_map = CmdbRulesFormatUtil.format_user_groups_permissions(
-            request=request, model_id=src_model_id, permission_type=PERMISSION_MODEL
+        ok, reason, error_code = self._model_end_operate_permission(
+            request,
+            association_info["src_model_id"],
+            missing_message="源模型不存在",
+            denied_message="抱歉！您没有源模型的权限",
         )
+        if not ok:
+            return None, reason, error_code
 
-        organizations = self.organizations(request, src_model_info)
-        if not organizations:
-            return False, "抱歉！您没有源模型的权限", "permission_denied"
-
-        src_has_permission = CmdbRulesFormatUtil.has_object_permission(
-            obj_type=PERMISSION_MODEL,
-            operator=OPERATE,
-            model_id=src_model_id,
-            permission_instances_map=src_permissions_map,
-            instance=src_model_info,
-            default_group_id=self.default_group_id,
+        ok, reason, error_code = self._model_end_operate_permission(
+            request,
+            association_info["dst_model_id"],
+            missing_message="目标模型不存在",
+            denied_message="抱歉！您没有目标模型的权限",
         )
-        if not src_has_permission:
-            return False, "抱歉！您没有源模型的权限", "permission_denied"
+        if not ok:
+            return None, reason, error_code
+        return association_info, "", ""
 
-        # 检查目标模型权限
-        dst_model_info = ModelManage.search_model_info(dst_model_id)
-        if not dst_model_info:
-            return False, "目标模型不存在", "not_found"
-
-        dst_permissions_map = CmdbRulesFormatUtil.format_user_groups_permissions(
-            request=request, model_id=dst_model_id, permission_type=PERMISSION_MODEL
-        )
-
-        organizations = self.organizations(request, dst_model_info)
-        if not organizations:
-            return False, "抱歉！您没有目标模型的权限", "permission_denied"
-
-        dst_has_permission = CmdbRulesFormatUtil.has_object_permission(
-            obj_type=PERMISSION_MODEL,
-            operator=OPERATE,
-            model_id=dst_model_id,
-            permission_instances_map=dst_permissions_map,
-            instance=dst_model_info,
-            default_group_id=self.default_group_id,
-        )
-        if not dst_has_permission:
-            return False, "抱歉！您没有目标模型的权限", "permission_denied"
+    def _delete_model_association_with_permission(self, request, model_asst_id: str):
+        association_info, reason, error_code = self._association_operate_permission(request, model_asst_id)
+        if not association_info:
+            return False, reason, error_code
 
         ModelManage.model_association_delete(association_info["_id"])
         return True, "", ""
+
+    @action(detail=False, methods=["get", "post"], url_path="(?P<model_id>.+?)/duplicate_rules")
+    def model_duplicate_rules(self, request, model_id: str):
+        if request.method == "GET":
+            return self._model_duplicate_rule_list(request, model_id)
+        return self._model_duplicate_rule_create(request, model_id)
+
+    @action(detail=False, methods=["put", "delete"], url_path="(?P<model_id>.+?)/duplicate_rules/(?P<rule_id>.+?)")
+    def model_duplicate_rule_detail(self, request, model_id: str, rule_id: str):
+        if request.method == "PUT":
+            return self._model_duplicate_rule_update(request, model_id, rule_id)
+        return self._model_duplicate_rule_delete(request, model_id, rule_id)
+
+    @HasPermission("model_management-View")
+    def _model_duplicate_rule_list(self, request, model_id: str):
+        return WebUtils.response_success(_duplicate_rules().list_duplicate_rules(model_id))
+
+    @HasPermission("model_management-Edit Model")
+    def _model_duplicate_rule_create(self, request, model_id: str):
+        return WebUtils.response_success(
+            _duplicate_rules().create_duplicate_rule(model_id, request.data.get("field_ids") or [], request.user.username)
+        )
+
+    @HasPermission("model_management-Edit Model")
+    def _model_duplicate_rule_update(self, request, model_id: str, rule_id: str):
+        return WebUtils.response_success(
+            _duplicate_rules().update_duplicate_rule(model_id, rule_id, request.data.get("field_ids") or [], request.user.username)
+        )
+
+    @HasPermission("model_management-Edit Model")
+    def _model_duplicate_rule_delete(self, request, model_id: str, rule_id: str):
+        return WebUtils.response_success(_duplicate_rules().delete_duplicate_rule(model_id, rule_id, request.user.username))
+
+    @HasPermission("model_management-Edit Model")
+    @action(detail=False, methods=["put"], url_path="(?P<model_id>.+?)/association_required")
+    def model_association_required(self, request, model_id: str):
+        result = _duplicate_rules().set_association_required(
+            model_id,
+            request.data.get("model_asst_id") or "",
+            request.data.get("required"),
+            request.user.username,
+        )
+        return WebUtils.response_success(result)
+
+    @HasPermission("model_management-View")
+    @action(detail=False, methods=["get"], url_path="(?P<model_id>.+?)/island_counts")
+    def model_island_counts(self, request, model_id: str):
+        return WebUtils.response_success(_duplicate_rules().island_counts(model_id))
+
+
+def _duplicate_rules():
+    try:
+        from apps.cmdb_enterprise.governance import rule_store
+    except ImportError as exc:
+        raise BaseAppException("当前版本不支持数据治理规则") from exc
+    return rule_store

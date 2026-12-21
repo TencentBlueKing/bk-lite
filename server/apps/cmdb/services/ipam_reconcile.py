@@ -1,34 +1,108 @@
 # -- coding: utf-8 --
 """IPAM 与 CMDB 自动对账。规格 §5。"""
+import bisect
+import ipaddress
 from datetime import datetime
+
+from django.conf import settings
+
 from apps.cmdb.constants.constants import INSTANCE
 from apps.cmdb.graph.drivers.graph_client import GraphClient
-from apps.cmdb.utils.ipam_cidr import parse_subnet, ip_in_subnet
+from apps.cmdb.utils.ipam_cidr import ip_in_subnet, parse_subnet
 from apps.core.logger import cmdb_logger as logger
+
+
+class IPAMReconcileLimitExceeded(RuntimeError):
+    pass
+
+
+def _load_bounded_reference(model_id: str, reference_name: str, limit: int | None = None) -> list:
+    configured_limit = limit or getattr(settings, "IPAM_RECONCILE_REFERENCE_LIMIT", 200000)
+    safe_limit = max(1, min(int(configured_limit), 1000000))
+    with GraphClient() as ag:
+        rows, _ = ag.query_entity(
+            INSTANCE,
+            [{"field": "model_id", "type": "str=", "value": model_id}],
+            page={"skip": 0, "limit": safe_limit + 1},
+            include_count=False,
+        )
+    rows = rows or []
+    if len(rows) > safe_limit:
+        raise IPAMReconcileLimitExceeded(f"{reference_name} exceeds configured limit {safe_limit}")
+    return rows
 
 
 # ---------------------------------------------------------------------------
 # 纯逻辑：无 DB/IO 依赖
 # ---------------------------------------------------------------------------
 
-def match_subnet_for_ip(ip: str, subnets: list):
-    """返回唯一包含该 IP 的子网（子网两两不重叠，故至多一个）。无则 None。
 
-    DEFECT D fix: malformed (non-empty but syntactically invalid) subnet records
-    no longer abort the whole reconcile — they are silently skipped so that the
-    remaining valid subnets are still checked.
-    """
+def _prepare_subnet_index(subnets: list) -> dict:
+    """本轮每个子网只解析一次。按起点排序后做相邻扫描，判断是否存在重叠。"""
     from apps.core.exceptions.base_app_exception import BaseAppException
+
+    entries = []
     for sn in subnets:
         addr, mask = sn.get("subnet_address"), sn.get("subnet_mask")
         if not addr or mask in (None, ""):
             continue
         try:
-            if ip_in_subnet(ip, parse_subnet(addr, mask)):
-                return sn
+            entries.append((sn, parse_subnet(addr, mask)))
         except (BaseAppException, ValueError):
             continue
+
+    by_start = sorted(entries, key=lambda item: int(item[1].network_address))
+    overlapped = False
+    for prev, nxt in zip(by_start, by_start[1:]):
+        if int(nxt[1].network_address) <= int(prev[1].broadcast_address):
+            overlapped = True
+            break
+    return {
+        "entries": entries,
+        "by_start": by_start,
+        "starts": [int(item[1].network_address) for item in by_start],
+        "overlapped": overlapped,
+    }
+
+
+def _ipv4_to_int(ip: str):
+    try:
+        parsed = ipaddress.ip_address(str(ip).strip())
+    except (ValueError, TypeError):
+        return None
+    if parsed.version != 4:
+        return None
+    return int(parsed)
+
+
+def _match_prepared_subnet(ip: str, prepared: dict):
+    """无重叠时按起点二分；有重叠时按原顺序返回第一个命中的原子网字典。"""
+    if prepared["overlapped"]:
+        for sn, net in prepared["entries"]:
+            if ip_in_subnet(ip, net):
+                return sn
+        return None
+
+    ip_int = _ipv4_to_int(ip)
+    if ip_int is None:
+        return None
+    idx = bisect.bisect_right(prepared["starts"], ip_int) - 1
+    if idx < 0:
+        return None
+    sn, net = prepared["by_start"][idx]
+    if ip_int <= int(net.broadcast_address):
+        return sn
     return None
+
+
+def match_subnet_for_ip(ip: str, subnets: list):
+    """返回包含该 IP 的子网原字典。无则 None。
+
+    文档约定子网两两不重叠，此时至多一个命中，按起点二分。
+    历史重叠数据仍按原列表顺序返回第一个命中。
+    空地址、空掩码和非法网段跳过，不中断对其余子网的匹配。
+    """
+    return _match_prepared_subnet(ip, _prepare_subnet_index(subnets))
 
 
 def decide_ip_status(occupant_keys: list) -> str:
@@ -45,37 +119,67 @@ def decide_ip_status(occupant_keys: list) -> str:
 # IO helpers（单测时被 monkeypatch 替换）
 # ---------------------------------------------------------------------------
 
+
 def _load_sources() -> list:
     from apps.cmdb.models.ipam_models import IPAMReconcileSource
+
     return list(IPAMReconcileSource.objects.filter(enabled=True).values("model_id", "ip_attr_id"))
 
 
-def _load_subnets() -> list:
+def _load_subnets(limit: int | None = None) -> list:
+    return _load_bounded_reference("subnet", "subnets", limit=limit)
+
+
+def _load_ci_with_ip(model_id: str, ip_attr_id: str, batch_size: int | None = None):
+    """按递增图节点 ID 游标分批读取来源 CI，避免 offset 漂移与无界结果集。"""
+    size = max(1, min(int(batch_size or getattr(settings, "IPAM_RECONCILE_BATCH_SIZE", 500)), 5000))
+    cursor = None
     with GraphClient() as ag:
-        rows, _ = ag.query_entity(INSTANCE, [{"field": "model_id", "type": "str=", "value": "subnet"}])
-    return rows or []
+        while True:
+            params = [{"field": "model_id", "type": "str=", "value": model_id}]
+            if cursor is not None:
+                params.append({"field": "id", "type": "id>", "value": cursor})
+            try:
+                rows, _ = ag.query_entity(
+                    INSTANCE,
+                    params,
+                    page={"skip": 0, "limit": size},
+                    include_count=False,
+                )
+            except Exception as exc:
+                logger.error(
+                    "[IPAM] 来源 CI 分批读取失败 model_id=%s cursor=%s error_type=%s",
+                    model_id,
+                    cursor,
+                    exc.__class__.__name__,
+                )
+                raise
+            if not rows:
+                break
+            next_cursor = int(rows[-1]["_id"])
+            if cursor is not None and next_cursor <= cursor:
+                raise RuntimeError(f"IPAM 来源 CI 游标未推进: model_id={model_id}, cursor={cursor}")
+            for row in rows:
+                ip = row.get(ip_attr_id)
+                if ip:
+                    yield {
+                        "_id": row["_id"],
+                        "model_id": model_id,
+                        "ip_addr": ip,
+                        "inst_name": row.get("inst_name"),
+                    }
+            cursor = next_cursor
+            if len(rows) < size:
+                break
 
 
-def _load_ci_with_ip(model_id: str, ip_attr_id: str) -> list:
-    with GraphClient() as ag:
-        rows, _ = ag.query_entity(INSTANCE, [{"field": "model_id", "type": "str=", "value": model_id}])
-    out = []
-    for r in rows or []:
-        ip = r.get(ip_attr_id)
-        if ip:
-            out.append({"_id": r["_id"], "model_id": model_id, "ip_addr": ip, "inst_name": r.get("inst_name")})
-    return out
+def _load_existing_ips(limit: int | None = None) -> list:
+    return _load_bounded_reference("ip", "existing_ips", limit=limit)
 
 
-def _load_existing_ips() -> list:
-    with GraphClient() as ag:
-        rows, _ = ag.query_entity(INSTANCE, [{"field": "model_id", "type": "str=", "value": "ip"}])
-    return rows or []
+def _upsert_ip_instance(existing_id=None, subnet_id=None, ip_addr=None, ip_status=None, auto_collect=True, occupants=None, organization=None) -> dict:
+    from apps.cmdb.services.system_instance_write import system_create_or_update
 
-
-def _upsert_ip_instance(existing_id=None, subnet_id=None, ip_addr=None, ip_status=None,
-                        auto_collect=True, occupants=None, organization=None) -> dict:
-    from apps.cmdb.services.instance import InstanceManage
     payload = {
         "ip_addr": ip_addr,
         "inst_name": ip_addr,
@@ -86,15 +190,8 @@ def _upsert_ip_instance(existing_id=None, subnet_id=None, ip_addr=None, ip_statu
         "organization": organization or [],
         "collect_time": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
     }
-    if existing_id:
-        InstanceManage.instance_update(
-            [], [], existing_id, payload, "system",
-            skip_permission_check=True, record_change=False,
-        )
-        ip_id = existing_id
-    else:
-        res = InstanceManage.instance_create("ip", payload, "system", record_change=False)
-        ip_id = res["_id"]
+    saved = system_create_or_update("ip", payload, existing_id=existing_id, organization=organization)
+    ip_id = saved["_id"]
     _ensure_associations(ip_id, subnet_id, occupants or [])
     return {"_id": ip_id}
 
@@ -134,37 +231,52 @@ def _ensure_associations(ip_id, subnet_id, occupants):
 def _mark_offline(ip_id):
     """把 ip 实例现网状态置为 offline（auto_collect 记录本轮无 CI 命中时）。"""
     from apps.cmdb.services.instance import InstanceManage
+
     InstanceManage.instance_update(
-        [], [], ip_id, {"ip_status": ["offline"]}, "system",
-        skip_permission_check=True, record_change=False,
+        [],
+        [],
+        ip_id,
+        {"ip_status": ["offline"]},
+        "system",
+        skip_permission_check=True,
+        record_change=False,
     )
 
 
 def _writeback_subnet_utilization(subnet_ids):
     from apps.cmdb.services.instance import InstanceManage
     from apps.cmdb.utils.ipam_cidr import parse_subnet, subnet_capacity
+
     for sid in subnet_ids:
         subnet = InstanceManage.query_entity_by_id(int(sid))
         if not subnet:
             continue
         with GraphClient() as ag:
-            ips, _ = ag.query_entity(INSTANCE, [
-                {"field": "model_id", "type": "str=", "value": "ip"},
-                {"field": "subnet_id", "type": "str=", "value": str(sid)},
-            ])
+            ips, _ = ag.query_entity(
+                INSTANCE,
+                [
+                    {"field": "model_id", "type": "str=", "value": "ip"},
+                    {"field": "subnet_id", "type": "str=", "value": str(sid)},
+                ],
+            )
         net = parse_subnet(subnet["subnet_address"], subnet["subnet_mask"])
         size = subnet_capacity(net)
         used = len(ips or [])
         InstanceManage.instance_update(
-            [], [], int(sid),
+            [],
+            [],
+            int(sid),
             {"subnet_size": size, "subnet_used_size": used, "subnet_available_size": size - used},
-            "system", skip_permission_check=True, record_change=False,
+            "system",
+            skip_permission_check=True,
+            record_change=False,
         )
 
 
 # ---------------------------------------------------------------------------
 # 编排入口
 # ---------------------------------------------------------------------------
+
 
 def run_reconciliation() -> dict:
     """执行一次完整对账，返回统计字典：created/updated/skipped_manual/conflicts。"""
@@ -177,15 +289,21 @@ def run_reconciliation() -> dict:
 
     # 归集每个 (subnet, ip) 的占用者列表
     occupants: dict = {}
+    occupant_limit = max(
+        1,
+        min(int(getattr(settings, "IPAM_RECONCILE_OCCUPANT_LIMIT", 200000)), 1000000),
+    )
+    # 解析次数随本轮子网数增长，而不是随 CI 数乘子网数增长。索引只活在这一轮。
+    prepared_subnets = _prepare_subnet_index(subnets)
     for src in sources:
         for ci in _load_ci_with_ip(src["model_id"], src["ip_attr_id"]):
-            sn = match_subnet_for_ip(ci["ip_addr"], subnets)
+            sn = _match_prepared_subnet(ci["ip_addr"], prepared_subnets)
             if not sn:
                 continue
             key = (str(sn["_id"]), ci["ip_addr"])
-            occupants.setdefault(key, {"subnet": sn, "ips": []})["ips"].append(
-                f'{ci["model_id"]}:{ci["_id"]}'
-            )
+            if key not in occupants and len(occupants) >= occupant_limit:
+                raise IPAMReconcileLimitExceeded(f"occupants exceeds configured limit {occupant_limit}")
+            occupants.setdefault(key, {"subnet": sn, "ips": []})["ips"].append(f'{ci["model_id"]}:{ci["_id"]}')
 
     created = updated = skipped_manual = conflicts = 0
     affected_subnets: set = set()

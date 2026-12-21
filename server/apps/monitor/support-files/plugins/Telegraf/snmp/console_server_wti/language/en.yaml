@@ -1,0 +1,73 @@
+ConsoleServer WTI SNMP:
+  name: WTI Console Server (Telegraf)
+  desc: "SNMP monitoring template for WTI console server. It reports uptime, temperature, power supply status, per-branch current, voltage and power of the environment units, and interface traffic (enterprise PEN 2634)."
+monitor_object:
+  ConsoleServer: ConsoleServer
+monitor_object_type:
+  Network Device: Network Equipment
+monitor_object_metric:
+  ConsoleServer:
+    snmp_uptime:
+      name: System Uptime
+      desc: This metric indicates the uptime of the device since the last restart, derived from sysUpTime. Monitoring uptime helps administrators understand device stability and identify unexpected reboots or failures.
+    interface_ifHCInOctets:
+      name: Interface Incoming Traffic Rate
+      desc: This metric indicates the average rate of bytes received over the past
+        5 minutes, measured in bytes per second, from the 64-bit IF-MIB ifHCInOctets
+        counter (ifXTable). The 64-bit counter avoids the rapid wrap of the 32-bit
+        ifInOctets on high-speed ports, keeping the rate accurate.
+    interface_ifHCOutOctets:
+      name: Interface Outgoing Traffic Rate
+      desc: This metric calculates the average rate of bytes sent over the past 5
+        minutes, measured in bytes per second, from the 64-bit IF-MIB ifHCOutOctets
+        counter (ifXTable). The 64-bit counter avoids the rapid wrap of the 32-bit
+        ifOutOctets on high-speed ports, keeping the rate accurate.
+    device_total_incoming_traffic:
+      name: Device Total Incoming Traffic Rate
+      desc: This metric indicates the average rate of total bytes received by the
+        entire device over the past 5 minutes, measured in bytes per second, summed
+        across all interfaces from the 64-bit ifHCInOctets counter. It helps administrators
+        obtain an overview of incoming traffic for overall monitoring and capacity
+        planning.
+    device_total_outgoing_traffic:
+      name: Device Total Outgoing Traffic Rate
+      desc: This metric represents the average rate of total bytes sent by the entire
+        device over the past 5 minutes, measured in bytes per second, summed across
+        all interfaces from the 64-bit ifHCOutOctets counter. It helps administrators
+        assess sending performance for traffic management and optimization.
+    device_temperature_celsius:
+      name: Temperature
+      desc: Temperature reading of the console server in degrees Celsius. High values
+        may indicate cooling or ambient-temperature risk.
+    device_psu_state:
+      name: Power Supply Status
+      desc: Input power state of the console server, normalized to 1=healthy and 2=fault.
+        Any unknown or non-normal code should be investigated as a power-path risk.
+    wti_input_power_1_state:
+      name: WTI Input Power 1 State
+      desc: State of WTI input power 1, normalized to normal or abnormal.
+    wti_input_power_2_state:
+      name: WTI Input Power 2 State
+      desc: State of WTI input power 2, normalized to normal or abnormal.
+    wti_input_power_3_state:
+      name: WTI Input Power 3 State
+      desc: State of WTI input power 3, normalized to normal or abnormal.
+    wti_input_power_4_state:
+      name: WTI Input Power 4 State
+      desc: State of WTI input power 4, normalized to normal or abnormal.
+    wti_branch_current_amps:
+      name: Branch Current (A)
+      desc: Current drawn on each power branch of the environment unit in amperes.
+    wti_branch_voltage_volts:
+      name: Branch Voltage
+      desc: Voltage of each power branch of the environment unit in volts.
+    wti_branch_power_watts:
+      name: Branch Power
+      desc: Power used by each power branch of the environment unit in watts.
+monitor_object_metric_group:
+  ConsoleServer:
+    Base: Base
+    Traffic: Traffic
+    Temperature: Temperature
+    Hardware Status: Hardware Status
+    Power: Power

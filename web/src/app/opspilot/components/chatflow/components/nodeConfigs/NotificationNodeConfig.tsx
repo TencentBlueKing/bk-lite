@@ -3,7 +3,7 @@ import { Form, Input, Select, Radio, Typography } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
 import Link from 'next/link';
 import type { NotificationNodeConfigProps } from './types';
-import { filterModelOption, getModelOptionText, renderModelOptionLabel } from '@/app/opspilot/utils/modelOption';
+import { filterModelOption, getLlmModelOptions } from '@/app/opspilot/utils/modelOption';
 
 const { Option } = Select;
 const { TextArea } = Input;
@@ -21,6 +21,8 @@ export const NotificationNodeConfig: React.FC<NotificationNodeConfigProps> = ({
   loadingUsers,
   form,
 }) => {
+  const llmOptimizeModel = Form.useWatch('llmOptimizeModel', form);
+  const modelChoices = getLlmModelOptions(llmModels, llmOptimizeModel, t);
   return (
     <>
       <Form.Item name="notificationType" label={t('chatflow.notificationCategory')} initialValue="email" rules={[{ required: true }]}>
@@ -73,14 +75,8 @@ export const NotificationNodeConfig: React.FC<NotificationNodeConfigProps> = ({
               showSearch
               allowClear
               filterOption={filterModelOption}
-            >
-              <Option value={0}>{t('chatflow.none')}</Option>
-              {llmModels.map((model) => (
-                <Option key={model.id} value={model.id} disabled={!model.enabled} title={getModelOptionText(model)}>
-                  {renderModelOptionLabel(model)}
-                </Option>
-              ))}
-            </Select>
+              options={[{ value: 0, label: t('chatflow.none'), title: t('chatflow.none') }, ...modelChoices]}
+            />
           </Form.Item>
           <Form.Item name="notificationTitle" label={t('chatflow.notificationTitle')} rules={[{ required: true }]}>
             <Input placeholder={t('chatflow.enterNotificationTitle')} />

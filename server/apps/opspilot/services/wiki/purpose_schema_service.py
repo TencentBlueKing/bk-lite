@@ -1,198 +1,156 @@
-"""Wiki 知识库的 Purpose / Schema 模板与 AI 辅助生成。
+"""Wiki 知识库冻结目录骨架。
 
-Purpose 描述目标/范围/关键问题/成功标准;Schema 描述知识类型/字段/正文约定/命名/关系/冲突处理。
-两者以 Markdown 为唯一事实来源。AI 辅助根据模板 + 用户描述生成草稿,失败时回退到模板骨架。
+结构固定为五个知识根加资料根「来源」。模板 / Purpose / Schema 生成已下线；
+`get_template_structure` 仍按原入口返回这份唯一骨架，供 bootstrap 与回填复用。
 """
 
-import logging
+from copy import deepcopy
+from typing import Optional
 
-from apps.opspilot.metis.llm.chain.entity import BasicLLMRequest
-from apps.opspilot.metis.llm.common.llm_client_factory import LLMClientFactory
-from apps.opspilot.models import LLMModel
+import unicodedata
 
-logger = logging.getLogger("opspilot")
 
-_PURPOSE_SKELETON = """# Purpose
+def normalize_folder_name(value: str) -> str:
+    return unicodedata.normalize("NFKC", str(value or "")).strip().casefold()
 
-## 目标
-{{description}}
 
-## 范围
-- 收录:
-- 不收录:
+def _directory(key, name, page_type, description, parent_key=None, *, default=True, accepts_pages=True):
+    allowed = [page_type] if page_type else []
+    defaults = [page_type] if default and page_type else []
+    return {
+        "key": key,
+        "name": name,
+        "description": description,
+        "parent_key": parent_key,
+        "order": 10,
+        "accepts_pages": accepts_pages,
+        "rules": {
+            "allowed_page_types": allowed,
+            "default_for_page_types": defaults,
+        },
+    }
 
-## 关键问题
-1.
 
-## 成功标准
--
-"""
+def _structure(*directories):
+    page_types = []
+    seen = set()
+    for directory in directories:
+        for page_type in directory["rules"]["allowed_page_types"]:
+            if page_type in seen:
+                continue
+            seen.add(page_type)
+            page_types.append(page_type)
+    return {
+        "format_version": 1,
+        "page_types": page_types,
+        "directories": [
+            {
+                **directory,
+                "order": (index + 1) * 10,
+            }
+            for index, directory in enumerate(directories)
+        ],
+    }
 
-_TEMPLATES = {
-    "ops_qa": {
-        "name": "运维知识问答",
-        "description": "面向运维问答场景,沉淀可复用的问题与解决方案。",
-        "purpose_md": _PURPOSE_SKELETON,
-        "schema_md": """# Schema
 
-## 知识类型
-- 问答(question/answer/适用范围)
-- 概念(定义/要点)
-- 操作步骤(前置条件/步骤/校验)
-
-## 命名
-- 标题用简洁短语,kebab 风格 slug。
-
-## 关系
-- 问答可引用概念与操作步骤。
-
-## 冲突处理
-- 同一问题出现不同答案时,保留并标注适用条件,进入检查。
-""",
+FROZEN_KNOWLEDGE_ROOTS = (
+    {
+        "key": "schema_entity",
+        "name": "实体",
+        "page_type": "entity",
+        "description": "产品、平台、组件、系统、组织、数据集等稳定命名对象",
+        "accepts_pages": True,
     },
-    "fault_diagnosis": {
-        "name": "故障诊断",
-        "description": "沉淀故障现象、根因与处置,支持快速定位。",
-        "purpose_md": _PURPOSE_SKELETON,
-        "schema_md": """# Schema
-
-## 知识类型
-- 故障案例(现象/影响/根因/处置/复盘)
-- 根因(描述/触发条件)
-- 处置预案(步骤/回滚)
-
-## 关系
-- 故障案例关联根因与处置预案。
-
-## 冲突处理
-- 同现象多根因时并列保留,标注判别依据。
-""",
+    {
+        "key": "schema_concept",
+        "name": "概念",
+        "page_type": "concept",
+        "description": "架构、机制、流程、依赖关系、方法和其他可复用抽象主题",
+        "accepts_pages": True,
     },
-    "operation_guide": {
-        "name": "操作指导",
-        "description": "标准化操作手册与最佳实践。",
-        "purpose_md": _PURPOSE_SKELETON,
-        "schema_md": """# Schema
-
-## 知识类型
-- 操作指南(目标/前置/步骤/校验/风险)
-- 最佳实践(建议/反例)
-
-## 关系
-- 操作指南可引用最佳实践与概念。
-
-## 冲突处理
-- 步骤差异保留版本上下文,过期内容进入检查。
-""",
+    {
+        "key": "schema_query",
+        "name": "待研究问题",
+        "page_type": "query",
+        "description": "资料明确提出但没有给出答案、需要后续补充证据的问题",
+        "accepts_pages": True,
     },
-    "product_support": {
-        "name": "产品支持",
-        "description": "产品功能、配置与常见问题支持知识。",
-        "purpose_md": _PURPOSE_SKELETON,
-        "schema_md": """# Schema
-
-## 知识类型
-- 功能说明(用途/配置/限制)
-- 常见问题(问题/解答)
-- 版本变更(版本/变更点)
-
-## 关系
-- 常见问题关联功能说明。
-
-## 冲突处理
-- 跨版本差异按版本标注,旧版本进入过期检查。
-""",
+    {
+        "key": "schema_comparison",
+        "name": "对比",
+        "page_type": "comparison",
+        "description": "资料中具有共同维度和明确事实依据的对象对比",
+        "accepts_pages": True,
     },
-    "general": {
-        "name": "通用知识库",
-        "description": "通用结构化知识,适配多数场景。",
-        "purpose_md": _PURPOSE_SKELETON,
-        "schema_md": """# Schema
-
-## 知识类型
-- 概念(定义/要点)
-- 实体(属性/关系)
-- 主题综述(概述/要点)
-
-## 命名
-- 标题用名词短语。
-
-## 关系
-- 页面之间用引用建立关联。
-
-## 冲突处理
-- 冲突信息保留多观点并进入检查。
-""",
+    {
+        "key": "schema_synthesis",
+        "name": "综合",
+        "page_type": "synthesis",
+        "description": "跨主题或多来源证据支持的综合结论和适用边界",
+        "accepts_pages": True,
     },
+)
+
+MATERIALS_ROOT = {
+    "key": "schema_source",
+    "name": "来源",
+    "page_type": None,
+    "description": "原始资料与解析预览，不存放知识页",
+    "accepts_pages": False,
 }
 
+FROZEN_ROOTS = (*FROZEN_KNOWLEDGE_ROOTS, MATERIALS_ROOT)
+FROZEN_ROOT_KEYS = frozenset(item["key"] for item in FROZEN_ROOTS)
+FROZEN_ROOT_BY_KEY = {item["key"]: item for item in FROZEN_ROOTS}
+MATERIALS_ROOT_KEY = MATERIALS_ROOT["key"]
+MATERIALS_ROOT_IMPORT_NAME = "来源(导入)"
+FROZEN_PAGE_TYPES = tuple(item["page_type"] for item in FROZEN_KNOWLEDGE_ROOTS)
+DEFAULT_TEMPLATE_KEY = "general"
 
-def list_templates():
-    """返回模板元数据 + 固定正文骨架(供前端选模板后直接填充,用户再编辑)。"""
-    return [
-        {
-            "key": key,
-            "name": tpl["name"],
-            "description": tpl["description"],
-            "purpose_md": tpl["purpose_md"],
-            "schema_md": tpl["schema_md"],
-        }
-        for key, tpl in _TEMPLATES.items()
-    ]
+_FROZEN_KNOWLEDGE_BY_NAME = {normalize_folder_name(item["name"]): item for item in FROZEN_KNOWLEDGE_ROOTS}
+_MATERIALS_ROOT_NAME = normalize_folder_name(MATERIALS_ROOT["name"])
 
-
-def _get_template(template_key):
-    return _TEMPLATES.get(template_key) or _TEMPLATES["general"]
-
-
-def _fallback(template, description):
-    purpose = template["purpose_md"].replace("{{description}}", (description or "").strip())
-    return purpose, template["schema_md"]
-
-
-def _parse_llm_output(content):
-    """解析 ===PURPOSE=== / ===SCHEMA=== 两段输出;解析不出则抛错由上层回退。"""
-    upper = content
-    if "===SCHEMA===" not in upper or "===PURPOSE===" not in upper:
-        raise ValueError("LLM output missing PURPOSE/SCHEMA markers")
-    after_purpose = upper.split("===PURPOSE===", 1)[1]
-    purpose_part, schema_part = after_purpose.split("===SCHEMA===", 1)
-    purpose = purpose_part.strip()
-    schema = schema_part.strip()
-    if not purpose or not schema:
-        raise ValueError("LLM output empty PURPOSE/SCHEMA")
-    return purpose, schema
-
-
-def _llm_generate(template, description, llm_model_id):
-    """有 llm_model_id 时调用 LLM 生成;无或失败时回退到模板骨架。"""
-    if not llm_model_id:
-        return _fallback(template, description)
-    try:
-        llm = LLMModel.objects.get(id=llm_model_id)
-        prompt = (
-            "你是企业知识库设计助手。请根据下面的模板骨架和用户描述,生成该知识库的 Purpose 与 Schema(Markdown)。\n"
-            "严格按如下格式输出,不要多余内容:\n"
-            "===PURPOSE===\n<Purpose markdown>\n===SCHEMA===\n<Schema markdown>\n\n"
-            f"# 用户描述\n{(description or '').strip()}\n\n"
-            f"# Purpose 模板骨架\n{template['purpose_md']}\n\n"
-            f"# Schema 模板骨架\n{template['schema_md']}\n"
+_FROZEN_STRUCTURE = _structure(
+    *(
+        _directory(
+            item["key"],
+            item["name"],
+            item["page_type"],
+            item["description"],
+            accepts_pages=item["accepts_pages"],
         )
-        request = BasicLLMRequest(
-            openai_api_base=llm.openai_api_base,
-            openai_api_key=llm.openai_api_key,
-            model=llm.model_name,
-            temperature=0.3,
-            user_message=prompt,
-        )
-        content = LLMClientFactory.invoke_isolated(request, [{"role": "user", "content": prompt}])
-        return _parse_llm_output(content)
-    except Exception:
-        logger.exception("wiki purpose/schema LLM 生成失败,回退到模板骨架")
-        return _fallback(template, description)
+        for item in FROZEN_ROOTS
+    )
+)
 
 
-def generate_purpose_schema(template_key, description, llm_model_id):
-    """根据模板 + 描述生成 (purpose_md, schema_md)。"""
-    template = _get_template(template_key)
-    return _llm_generate(template, description, llm_model_id)
+def match_frozen_knowledge_root_name(name: str) -> Optional[dict]:
+    """按显示名对齐知识根。英文 entity 等不视为同名；「来源」不算知识根。"""
+
+    return _FROZEN_KNOWLEDGE_BY_NAME.get(normalize_folder_name(name))
+
+
+def is_materials_root_name(name: str) -> bool:
+    return normalize_folder_name(name) == _MATERIALS_ROOT_NAME
+
+
+def import_folder_display_name(name: str, *, parent_is_root: bool) -> str:
+    """根上的「来源」不能与资料根同名并列，改落到普通知识目录。"""
+
+    if parent_is_root and is_materials_root_name(name):
+        return MATERIALS_ROOT_IMPORT_NAME
+    return name
+
+
+def is_frozen_root_name(name: str) -> bool:
+    return match_frozen_knowledge_root_name(name) is not None or is_materials_root_name(name)
+
+
+def get_frozen_structure():
+    return deepcopy(_FROZEN_STRUCTURE)
+
+
+def get_template_structure(template_key):
+    """兼容原入口：任意 template_key 都返回同一份冻结骨架。"""
+
+    return get_frozen_structure()

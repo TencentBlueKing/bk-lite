@@ -6,10 +6,11 @@ These tests exercise the full path:
 
 Real database, fake node executors (no LLM calls).
 """
+
 import pytest
 from django.utils import timezone
 
-from apps.opspilot.enum import WorkFlowTaskStatus
+from apps.opspilot.enum import SkillTypeChoices, WorkFlowTaskStatus
 from apps.opspilot.models import LLMSkill, WorkflowAttachmentAsset
 from apps.opspilot.models.bot_mgmt import WorkFlowConversationHistory, WorkFlowTaskNodeResult, WorkFlowTaskResult
 from apps.opspilot.services import builtin_tools
@@ -203,7 +204,7 @@ def test_agent_node_sets_attachment_link_variable(mocker):
         ],
     )
 
-    def invoke_chat_side_effect(params):
+    def invoke_chat_side_effect(params, *, execution_timeout_seconds=None):
         create_workflow_attachment_asset(
             execution_id=params["execution_id"],
             attachment_id="agent_node",
@@ -253,6 +254,63 @@ def test_agent_node_sets_attachment_link_variable(mocker):
     assert resolve_signed_attachment_token(_token_of(result["agent_node"])).id == asset.id
     assert resolve_signed_attachment_token(_token_of(variable_manager.get_variable("agent_node"))).id == asset.id
     assert result["generated_attachment"]["filename"] == "report.md"
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize(
+    ("skill_type", "passes_link"),
+    [
+        (SkillTypeChoices.BASIC_TOOL, True),
+        (SkillTypeChoices.KNOWLEDGE_TOOL, False),
+    ],
+)
+def test_agent_node_passes_resident_attachment_without_listing_the_tool(mocker, skill_type, passes_link):
+    variable_manager = VariableManager()
+    variable_manager.set_variable("flow_id", "flow-1")
+    variable_manager.set_variable(
+        "flow_input",
+        {
+            "execution_id": f"exec-resident-{skill_type}",
+            "user_id": "tester",
+            "node_id": "agent_node",
+            "locale": "zh-Hans",
+        },
+    )
+    skill = LLMSkill.objects.create(
+        name=f"resident-attachment-{skill_type}",
+        team=[1],
+        created_by="tester",
+        domain="test.com",
+        skill_prompt="system",
+        skill_type=skill_type,
+        tools=[{"name": "monitor", "kwargs": []}],
+    )
+    mocker.patch(
+        "apps.opspilot.services.workflow_attachment_service._upload_workflow_attachment_bytes",
+        return_value="workflow/report.md",
+    )
+
+    def invoke_chat_side_effect(params, *, execution_timeout_seconds=None):
+        create_workflow_attachment_asset(
+            execution_id=params["execution_id"],
+            attachment_id="agent_node",
+            filename="report.md",
+            content_bytes=b"# workflow report",
+            mime_type="text/markdown",
+            source_node_id="agent_node",
+            flow_id="flow-1",
+            created_by="tester",
+        )
+        return ({"message": "attachment generated", "success": True, "browser_steps": []}, {}, {})
+
+    mocker.patch("apps.opspilot.utils.chat_flow_utils.nodes.agent.agent.ChatService.invoke_chat", side_effect=invoke_chat_side_effect)
+    result = AgentNode(variable_manager).execute(
+        "agent_node",
+        {"data": {"config": {"inputParams": "last_message", "outputParams": "last_message", "agent": skill.id}}},
+        {"last_message": "generate report"},
+    )
+
+    assert ("generated_attachment" in result) is passes_link
 
 
 @pytest.mark.django_db(transaction=True)
@@ -347,6 +405,7 @@ def test_notification_node_optimizes_email_content_before_sending(mocker):
     variable_manager = VariableManager()
     variable_manager.set_variable("execution_id", "exec-notify")
     variable_manager.set_variable("last_message", "ignored")
+    variable_manager.set_variable("flow_input", {"locale": "en"})
     optimizer_mock = mocker.patch(
         "apps.opspilot.utils.chat_flow_utils.nodes.action.action.optimize_email_content_with_llm",
         return_value="优化后的邮件正文",
@@ -376,7 +435,7 @@ def test_notification_node_optimizes_email_content_before_sending(mocker):
         {"last_message": "ignored"},
     )
 
-    optimizer_mock.assert_called_once_with(model_id=8, title="Daily Report", content="ignored", node_id="notify_node")
+    optimizer_mock.assert_called_once_with(model_id=8, title="Daily Report", content="ignored", node_id="notify_node", locale="en")
     assert send_mock.call_args.kwargs["content"] == "优化后的邮件正文"
     info_mock.assert_any_call("通知节点 notify_node 邮件正文已完成 LLM 优化: model_id=8")
 
@@ -444,7 +503,102 @@ def test_email_content_optimizer_requests_html_output(mocker):
     system_prompt = messages[0].content
     assert "HTML" in system_prompt
     assert "Markdown" in system_prompt
+    assert "保留全部事实信息" in system_prompt
+    assert "请用简体中文回复" in system_prompt
     assert "<p>" in result
+
+
+def test_email_content_optimizer_requests_english_for_en_locale(mocker):
+    llm_model = mocker.Mock()
+    llm_model.openai_api_base = "https://example.com/v1"
+    llm_model.openai_api_key = "key"
+    llm_model.model_name = "gpt-4o"
+    llm_model.protocol_type = "openai"
+    llm_model.vendor_id = None
+    filter_mock = mocker.patch("apps.opspilot.utils.chat_flow_utils.nodes.action.action.LLMModel.objects.filter")
+    filter_mock.return_value.select_related.return_value.first.return_value = llm_model
+
+    llm_client = mocker.Mock()
+    llm_client.invoke.return_value = mocker.Mock(content="<p>Optimized</p>")
+    mocker.patch(
+        "apps.opspilot.utils.chat_flow_utils.nodes.action.action.LLMClientFactory.create_client",
+        return_value=llm_client,
+    )
+
+    result = optimize_email_content_with_llm(
+        model_id=8,
+        title="Daily Report",
+        content="**cause**: FailedScheduling",
+        node_id="notify_node",
+        locale="en",
+    )
+
+    system_prompt = llm_client.invoke.call_args.args[0][0].content
+    assert "HTML" in system_prompt
+    assert "保留全部事实信息" in system_prompt
+    assert "Reply in English" in system_prompt
+    assert "请用简体中文回复" not in system_prompt
+    assert "<p>" in result
+
+
+def test_email_content_optimizer_omits_temperature_for_kimi(mocker):
+    llm_model = mocker.Mock()
+    llm_model.openai_api_base = "https://api.moonshot.cn/v1"
+    llm_model.openai_api_key = "key"
+    llm_model.model_name = "k3-256k"
+    llm_model.protocol_type = "openai"
+    llm_model.vendor_id = None
+    llm_model.vendor = None
+    filter_mock = mocker.patch("apps.opspilot.utils.chat_flow_utils.nodes.action.action.LLMModel.objects.filter")
+    filter_mock.return_value.select_related.return_value.first.return_value = llm_model
+
+    llm_client = mocker.Mock()
+    llm_client.invoke.return_value = mocker.Mock(content="<p>优化后的邮件正文</p>")
+    create_client = mocker.patch(
+        "apps.opspilot.utils.chat_flow_utils.nodes.action.action.LLMClientFactory.create_client",
+        return_value=llm_client,
+    )
+
+    optimize_email_content_with_llm(
+        model_id=8,
+        title="Daily Report",
+        content="**根因**: FailedScheduling",
+        node_id="notify_node",
+    )
+
+    assert create_client.call_args.args[0].temperature is None
+
+
+@pytest.mark.parametrize(("configured_timeout", "expected_timeout"), [("17", 17), (None, 300), ("", 300)])
+def test_email_content_optimizer_resolves_agent_execute_timeout(mocker, monkeypatch, configured_timeout, expected_timeout):
+    if configured_timeout is None:
+        monkeypatch.delenv("AGENT_EXECUTE_TIMEOUT", raising=False)
+    else:
+        monkeypatch.setenv("AGENT_EXECUTE_TIMEOUT", configured_timeout)
+    llm_model = mocker.Mock()
+    llm_model.openai_api_base = "https://example.com/v1"
+    llm_model.openai_api_key = "key"
+    llm_model.model_name = "gpt-4o"
+    llm_model.protocol_type = "openai"
+    llm_model.vendor_id = None
+    filter_mock = mocker.patch("apps.opspilot.utils.chat_flow_utils.nodes.action.action.LLMModel.objects.filter")
+    filter_mock.return_value.select_related.return_value.first.return_value = llm_model
+
+    llm_client = mocker.Mock()
+    llm_client.invoke.return_value = mocker.Mock(content="<p>优化后的邮件正文</p>")
+    create_client_mock = mocker.patch(
+        "apps.opspilot.utils.chat_flow_utils.nodes.action.action.LLMClientFactory.create_client",
+        return_value=llm_client,
+    )
+
+    optimize_email_content_with_llm(
+        model_id=8,
+        title="Daily Report",
+        content="原始正文",
+        node_id="notify_node",
+    )
+
+    assert create_client_mock.call_args.kwargs["timeout"] == expected_timeout
 
 
 @pytest.mark.django_db(transaction=True)

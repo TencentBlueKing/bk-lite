@@ -50,9 +50,25 @@ export const RABBITMQ_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       name: 'rabbitmq_overview_messages_published_rate',
       display_name: '消息发布速率',
       description: 'RabbitMQ 消息发布速率，反映生产侧写入压力。',
-      unit: 'counts',
-      query: 'rate(rabbitmq_overview_messages_published{__$labels__}[5m])',
+      unit: 'cps',
+      query: 'rate(rabbitmq_overview_messages_published{__$labels__}[__$window__])',
       color: '#27c274'
+    },
+    {
+      name: 'rabbitmq_overview_messages_delivered_rate',
+      display_name: '消息投递速率',
+      description: '消息投递速率。',
+      unit: 'cps',
+      query: 'rate(rabbitmq_overview_messages_delivered{__$labels__}[__$window__])',
+      color: '#13c2c2'
+    },
+    {
+      name: 'rabbitmq_overview_messages_acked_rate',
+      display_name: '消息确认速率',
+      description: '消息确认速率。',
+      unit: 'cps',
+      query: 'rate(rabbitmq_overview_messages_acked{__$labels__}[__$window__])',
+      color: '#8a5cff'
     },
     // ── Diagnostics (phase 2) ──
     {
@@ -60,7 +76,7 @@ export const RABBITMQ_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       display_name: '节点运行时长',
       description: 'RabbitMQ 节点自启动以来的运行时长。',
       unit: 's',
-      query: 'rabbitmq_node_uptime{__$labels__}',
+      query: 'rabbitmq_node_uptime{__$labels__} / 1000',
       color: '#27c274'
     },
     {
@@ -155,8 +171,8 @@ export const RABBITMQ_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       name: 'rabbitmq_node_mnesia_disk_tx_count_rate',
       display_name: 'Mnesia 磁盘事务速率',
       description: 'RabbitMQ Mnesia 数据库磁盘事务速率。',
-      unit: 'counts',
-      query: 'rate(rabbitmq_node_mnesia_disk_tx_count{__$labels__}[5m])',
+      unit: 'cps',
+      query: 'rate(rabbitmq_node_mnesia_disk_tx_count{__$labels__}[__$window__])',
       color: '#13c2c2'
     },
     {
@@ -182,6 +198,42 @@ export const RABBITMQ_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       unit: 'counts',
       query: 'rabbitmq_node_proc_used{__$labels__}',
       color: '#8a5cff'
+    },
+    {
+      name: 'rabbitmq_queue_messages',
+      display_name: '队列深度',
+      description: '按队列统计的消息总数。',
+      unit: 'counts',
+      query: 'sum by (queue, vhost) (rabbitmq_queue_messages{__$labels__})',
+      color: '#2f6bff',
+      dimensions: [{ name: 'queue', description: '队列' }, { name: 'vhost', description: 'vhost' }]
+    },
+    {
+      name: 'rabbitmq_queue_messages_ready',
+      display_name: '队列就绪',
+      description: '按队列统计的就绪消息。',
+      unit: 'counts',
+      query: 'sum by (queue, vhost) (rabbitmq_queue_messages_ready{__$labels__})',
+      color: '#ff8a1f',
+      dimensions: [{ name: 'queue', description: '队列' }, { name: 'vhost', description: 'vhost' }]
+    },
+    {
+      name: 'rabbitmq_queue_messages_unack',
+      display_name: '队列未确认',
+      description: '按队列统计的未确认消息。',
+      unit: 'counts',
+      query: 'sum by (queue, vhost) (rabbitmq_queue_messages_unack{__$labels__})',
+      color: '#faad14',
+      dimensions: [{ name: 'queue', description: '队列' }, { name: 'vhost', description: 'vhost' }]
+    },
+    {
+      name: 'rabbitmq_queue_consumers',
+      display_name: '队列消费者',
+      description: '按队列统计的消费者数。',
+      unit: 'counts',
+      query: 'sum by (queue, vhost) (rabbitmq_queue_consumers{__$labels__})',
+      color: '#27c274',
+      dimensions: [{ name: 'queue', description: '队列' }, { name: 'vhost', description: 'vhost' }]
     }
   ],
   summaryCards: [
@@ -246,7 +298,7 @@ export const RABBITMQ_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       compareFavorableDirection: 'down',
       guide: [{ label: '消息积压', detail: '等待消费的 ready 消息。持续上升说明生产快于消费，需扩消费者或排查消费阻塞。' }],
       footer: [
-        { label: '发布速率', metric: 'rabbitmq_overview_messages_published_rate', unit: 'counts' },
+        { label: '发布速率', metric: 'rabbitmq_overview_messages_published_rate', unit: 'cps' },
         { label: '消费者', metric: 'rabbitmq_overview_consumers', unit: 'counts' }
       ]
     }
@@ -263,15 +315,40 @@ export const RABBITMQ_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       ]
     },
     {
-      title: '消息流转趋势',
-      subtitle: '总量、Ready、未确认、发布速率',
+      title: '消息存量趋势',
+      subtitle: '总量、Ready、未确认',
       metric: 'rabbitmq_overview_messages',
-      guide: [{ label: '消息流转', detail: '对比总消息、ready、未确认与发布速率，识别积压结构是堆积未消费还是确认滞后。' }],
+      guide: [{ label: '消息存量', detail: '对比总消息、ready、未确认，识别积压结构是堆积未消费还是确认滞后。' }],
       series: [
         { metric: 'rabbitmq_overview_messages', label: '总消息', color: '#2f6bff', unit: 'counts' },
-        { metric: 'rabbitmq_overview_messages_ready', label: 'Ready', color: '#ff8a1f', unit: 'counts' },
-        { metric: 'rabbitmq_overview_messages_unacked', label: '未确认', color: '#faad14', unit: 'counts' },
-        { metric: 'rabbitmq_overview_messages_published_rate', label: '发布速率', color: '#27c274', unit: 'counts' }
+        { metric: 'rabbitmq_overview_messages_ready', label: '待消费', color: '#ff8a1f', unit: 'counts' },
+        { metric: 'rabbitmq_overview_messages_unacked', label: '未确认', color: '#8a5cff', unit: 'counts' }
+      ]
+    },
+    {
+      title: '投递速率',
+      subtitle: '发布 / 投递 / 确认',
+      metric: 'rabbitmq_overview_messages_published_rate',
+      guide: [{ label: '投递速率', detail: '发布、投递与确认速率。' }],
+      series: [
+        {
+          metric: 'rabbitmq_overview_messages_published_rate',
+          label: '发布',
+          color: '#27c274',
+          unit: 'cps'
+        },
+        {
+          metric: 'rabbitmq_overview_messages_delivered_rate',
+          label: '投递',
+          color: '#13c2c2',
+          unit: 'cps'
+        },
+        {
+          metric: 'rabbitmq_overview_messages_acked_rate',
+          label: '确认',
+          color: '#8a5cff',
+          unit: 'cps'
+        }
       ]
     },
     {
@@ -286,13 +363,66 @@ export const RABBITMQ_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       ]
     },
     {
-      title: '节点负载趋势',
-      subtitle: '运行队列、Mnesia 事务',
+      title: '运行队列趋势',
+      subtitle: 'Erlang 调度运行队列',
       metric: 'rabbitmq_node_run_queue',
-      guide: [{ label: '节点负载', detail: '运行队列反映 CPU 排队压力，Mnesia 事务速率反映元数据写盘压力。' }],
+      guide: [{ label: '运行队列', detail: '运行队列反映 CPU 排队压力。' }],
       series: [
-        { metric: 'rabbitmq_node_run_queue', label: '运行队列', color: '#ff8a1f', unit: 'counts' },
-        { metric: 'rabbitmq_node_mnesia_disk_tx_count_rate', label: 'Mnesia 事务', color: '#13c2c2', unit: 'counts' }
+        { metric: 'rabbitmq_node_run_queue', label: '运行队列', color: '#ff8a1f', unit: 'counts' }
+      ]
+    },
+    {
+      title: 'Mnesia 事务趋势',
+      subtitle: '元数据写盘事务速率',
+      metric: 'rabbitmq_node_mnesia_disk_tx_count_rate',
+      guide: [{ label: 'Mnesia 事务', detail: 'Mnesia 事务速率反映元数据写盘压力。' }],
+      series: [
+        {
+          metric: 'rabbitmq_node_mnesia_disk_tx_count_rate',
+          label: 'Mnesia 事务',
+          color: '#13c2c2',
+          unit: 'cps'
+        }
+      ]
+    },
+    {
+      title: '队列深度',
+      subtitle: '按队列 / vhost',
+      metric: 'rabbitmq_queue_messages',
+      keepDimensionSeries: true,
+      guide: [{ label: '队列深度', detail: '开启采集队列后按 queue、vhost 展示。' }],
+      series: [
+        { metric: 'rabbitmq_queue_messages', label: '深度', color: '#2f6bff', unit: 'counts' }
+      ]
+    },
+    {
+      title: '队列就绪',
+      subtitle: '按队列 / vhost',
+      metric: 'rabbitmq_queue_messages_ready',
+      keepDimensionSeries: true,
+      guide: [{ label: '队列就绪', detail: '各队列就绪消息。' }],
+      series: [
+        { metric: 'rabbitmq_queue_messages_ready', label: '就绪', color: '#ff8a1f', unit: 'counts' }
+      ]
+    },
+    {
+      title: '队列未确认',
+      subtitle: '按队列 / vhost',
+      metric: 'rabbitmq_queue_messages_unack',
+      keepDimensionSeries: true,
+      guide: [{ label: '队列未确认', detail: '各队列未确认消息。' }],
+      series: [
+        { metric: 'rabbitmq_queue_messages_unack', label: '未确认', color: '#faad14', unit: 'counts' }
+      ]
+    },
+    {
+      title: '队列消费者',
+      subtitle: '按队列 / vhost',
+      metric: 'rabbitmq_queue_consumers',
+      keepDimensionSeries: true,
+      guide: [{ label: '队列消费者', detail: '各队列消费者数。' }],
+      series: [
+        { metric: 'rabbitmq_queue_consumers', label: '消费者', color: '#27c274', unit: 'counts' }
       ]
     }
   ],
@@ -314,10 +444,9 @@ export const RABBITMQ_DASHBOARD_CONFIG: SimpleDashboardConfig = {
   details: [
     {
       title: '队列与资源详情',
-      subtitle: '队列、磁盘、连接',
+      subtitle: '队列与连接',
       rows: [
         { label: '队列数', metric: 'rabbitmq_overview_queues', unit: 'counts' },
-        { label: '磁盘剩余空间', metric: 'rabbitmq_node_disk_free', unit: 'bytes' },
         { label: '连接数', metric: 'rabbitmq_overview_connections', unit: 'counts' }
       ]
     }

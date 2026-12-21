@@ -1,8 +1,7 @@
 'use client';
 import React, { useState, useEffect } from 'react';
 import useApiClient from '@/utils/request';
-import { Form, Input, Select, InputNumber, Button, Radio } from 'antd';
-import { InfoCircleOutlined } from '@ant-design/icons';
+import { Form, Input, Select, InputNumber, Button, Radio, message } from 'antd';
 import { useTranslation } from '@/utils/i18n';
 import { useSearchParams } from 'next/navigation';
 import Icon from '@/components/icon';
@@ -11,14 +10,28 @@ import useIntegrationApi from '@/app/monitor/api/integration';
 import useMonitorApi from '@/app/monitor/api';
 import { v4 as uuidv4 } from 'uuid';
 import { AccessConfigProps } from '@/app/monitor/types/integration';
+import IntegrationStepCallout, {
+  createMonitorK8sStepCalloutPreset,
+} from '@/components/integration-step-callout';
+import {
+  DEFAULT_K8S_IMAGE_REGISTRY_PREFIX,
+  isValidK8sImageRegistryPrefix,
+} from '@/utils/k8sImageRegistry';
+import { parseIntegrationObjectId } from '@/app/monitor/utils/integrationEntryContext';
+import { appendSentence } from '@/app/monitor/hooks/integration/collectionFieldHints';
+import {
+  K8sDaemonSetTolerationsEditor,
+  createK8sTolerationsEditorCopy,
+  k8sTolerationRuleMessage,
+  toRequestTolerations,
+  validateK8sDaemonSetTolerations,
+} from '@/app/monitor/components/k8s-collector-install-step';
 
 const AccessConfig: React.FC<AccessConfigProps> = ({ onNext, commandData }) => {
   const { t } = useTranslation();
   const [form] = Form.useForm();
   const searchParams = useSearchParams();
-  const objectId = searchParams.get('id')
-    ? Number(searchParams.get('id'))
-    : undefined;
+  const objectId = parseIntegrationObjectId(searchParams.get('id'));
   const { isLoading } = useApiClient();
   const { getCloudRegionList, createK8sInstance, getK8sCommand } =
     useIntegrationApi();
@@ -36,7 +49,9 @@ const AccessConfig: React.FC<AccessConfigProps> = ({ onNext, commandData }) => {
   useEffect(() => {
     if (!isLoading) {
       getCloudRegions();
-      getK8sClusters();
+      if (objectId) {
+        getK8sClusters();
+      }
     }
   }, [isLoading]);
 
@@ -46,6 +61,12 @@ const AccessConfig: React.FC<AccessConfigProps> = ({ onNext, commandData }) => {
       form.setFieldsValue({
         accessType: 'existing',
         interval: commandData.interval,
+        image_registry_prefix:
+          commandData.image_registry_prefix || DEFAULT_K8S_IMAGE_REGISTRY_PREFIX,
+        tolerations:
+          commandData.tolerations === undefined
+            ? null
+            : commandData.tolerations,
       });
     }
   }, [commandData, form]);
@@ -81,12 +102,24 @@ const AccessConfig: React.FC<AccessConfigProps> = ({ onNext, commandData }) => {
   };
 
   const handleSubmit = async () => {
+    if (!objectId) {
+      message.error(t('monitor.integrations.missingEntryContext'));
+      return;
+    }
     try {
       setSubmitLoading(true);
       const values = await form.validateFields();
+      const intervalSeconds =
+        unit === 'minutes'
+          ? values.interval * 60
+          : unit === 'hours'
+            ? values.interval * 3600
+            : values.interval;
       const commandParams = {
         cloud_region_id: values.cloud_region_id,
-        interval: values.interval,
+        interval: intervalSeconds,
+        image_registry_prefix: values.image_registry_prefix,
+        tolerations: toRequestTolerations(values.tolerations),
       };
       if (values.accessType === 'new') {
         // 新建资产：先创建实例，再获取命令
@@ -96,6 +129,7 @@ const AccessConfig: React.FC<AccessConfigProps> = ({ onNext, commandData }) => {
           organizations: values.organizations,
           monitor_object_id: objectId,
           id,
+          interval: intervalSeconds,
         };
         const createResult = await createK8sInstance(createParams);
         const commandResult = await getK8sCommand({
@@ -130,33 +164,7 @@ const AccessConfig: React.FC<AccessConfigProps> = ({ onNext, commandData }) => {
 
   return (
     <div className="p-0">
-      <div>
-        <div className="flex items-center mb-3">
-          <InfoCircleOutlined className="text-yellow-600 text-lg mr-2" />
-          <h3 className="text-base font-semibold">
-            {t('monitor.integrations.k8s.prerequisites')}
-          </h3>
-        </div>
-        <div className="mb-8 bg-yellow-50 border-l-4 border-yellow-400 p-4 rounded-md">
-          <p className="text-sm text-gray-500 mb-3">
-            {t('monitor.integrations.k8s.prerequisitesDesc')}
-          </p>
-          <ul className="space-y-2 text-sm text-gray-500">
-            <li className="flex items-start">
-              <span className="mr-2">•</span>
-              <span>{t('monitor.integrations.k8s.k8sVersionRequirement')}</span>
-            </li>
-            <li className="flex items-start">
-              <span className="mr-2">•</span>
-              <span>{t('monitor.integrations.k8s.resourceRequirement')}</span>
-            </li>
-            <li className="flex items-start">
-              <span className="mr-2">•</span>
-              <span>{t('monitor.integrations.k8s.permissionRequirement')}</span>
-            </li>
-          </ul>
-        </div>
-      </div>
+      <IntegrationStepCallout {...createMonitorK8sStepCalloutPreset(t)} />
 
       <Form
         form={form}
@@ -165,6 +173,8 @@ const AccessConfig: React.FC<AccessConfigProps> = ({ onNext, commandData }) => {
         initialValues={{
           accessType: 'new',
           interval: 60,
+          image_registry_prefix: DEFAULT_K8S_IMAGE_REGISTRY_PREFIX,
+          tolerations: null,
         }}
       >
         {/* 接入配置标题 */}
@@ -331,6 +341,68 @@ const AccessConfig: React.FC<AccessConfigProps> = ({ onNext, commandData }) => {
             </div>
           </div>
         </Form.Item>
+        <Form.Item
+          label={t('monitor.integrations.k8s.imageRegistryPrefix')}
+          required
+        >
+          <div className="flex items-start gap-4">
+            <Form.Item
+              name="image_registry_prefix"
+              noStyle
+              validateTrigger="onBlur"
+              rules={[
+                { required: true, message: t('common.required') },
+                {
+                  validator: (_, value) =>
+                    isValidK8sImageRegistryPrefix(value)
+                      ? Promise.resolve()
+                      : Promise.reject(
+                        new Error(
+                          t('monitor.integrations.k8s.imageRegistryInvalid')
+                        )
+                      ),
+                },
+              ]}
+            >
+              <Input
+                placeholder={DEFAULT_K8S_IMAGE_REGISTRY_PREFIX}
+                style={{ width: FORM_CONTROL_WIDTH }}
+              />
+            </Form.Item>
+            <div className="text-[var(--color-text-3)] flex-1">
+              {t('monitor.integrations.k8s.imageRegistryPrefixDesc')}
+            </div>
+          </div>
+        </Form.Item>
+        <Form.Item
+          label={t('monitor.integrations.k8s.taintTolerations')}
+          name="tolerations"
+          extra={t('monitor.integrations.k8s.taintTolerationsDesc')}
+          rules={[
+            {
+              validator: (_, value) => {
+                const code = validateK8sDaemonSetTolerations(value);
+                if (!code) return Promise.resolve();
+                return Promise.reject(
+                  new Error(
+                    k8sTolerationRuleMessage(
+                      t,
+                      'monitor.integrations.k8s',
+                      code
+                    )
+                  )
+                );
+              },
+            },
+          ]}
+        >
+          <K8sDaemonSetTolerationsEditor
+            copy={createK8sTolerationsEditorCopy(
+              t,
+              'monitor.integrations.k8s'
+            )}
+          />
+        </Form.Item>
         {/* 上报间隔 */}
         <Form.Item
           label={t('monitor.integrations.k8s.uploadInterval')}
@@ -374,14 +446,25 @@ const AccessConfig: React.FC<AccessConfigProps> = ({ onNext, commandData }) => {
               />
             </Form.Item>
             <div className="text-[var(--color-text-3)] flex-1">
-              {t('monitor.integrations.k8s.uploadIntervalDesc')}
+              {appendSentence(
+                t('monitor.integrations.k8s.uploadIntervalDesc'),
+                t(
+                  'monitor.integrations.intervalRelationSupplement',
+                  '指标采集的时间间隔。建议不大于告警策略的汇聚周期，否则单个汇聚窗口内的样本可能不足。该参数与告警策略的检测频率相互独立。'
+                )
+              )}
             </div>
           </div>
         </Form.Item>
 
         {/* 下一步按钮 */}
         <div className="flex justify-end mt-6">
-          <Button type="primary" loading={submitLoading} onClick={handleSubmit}>
+          <Button
+            type="primary"
+            loading={submitLoading}
+            disabled={!objectId}
+            onClick={handleSubmit}
+          >
             {t('common.next')} →
           </Button>
         </div>
